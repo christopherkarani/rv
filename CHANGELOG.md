@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - Custom packs (G5, Q8): write your own rules in `~/.config/rv/packs/<name>.json`, in the same format as a bundled pack, as `custom.<name>`. They load next to the bundled packs, show in `rv packs` under `custom (yours)`, are tested with `rv packs test custom.<name>` (or `rv packs test ./file.json` before you install one) and turned on with `rv protect <name>`. `rv packs new <name>` writes a starter pack that passes its test. A custom pack can only add stops: no `safe_patterns`, only critical or high rules, each with a safer command and a stop example, and an id that can never be a bundled pack, category or preset. A pack that is not valid JSON, has a pattern that does not compile, is over the size limits, is a link or can be changed by another account is refused alone, with a one-line reason in `rv packs` and `rv packs test`; the bundled packs keep working. The folder is rv's own config: agents cannot write it, and `rv packs new` is the owner's. Editing a pack that is on takes effect on the next command checked. With no custom packs, everything is exactly as before.
@@ -491,7 +493,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
