@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - `rv tune` (H5): five of this week's judge calls, each answered y (rv was right to worry) or n (a false alarm), as in the Everyday Magic Tune frame (`1/5  rm -rf ./dist   risk 0.81  n`). It picks calls the judge stopped or would have stopped, from the decision log, the judge log and unlock overrides: ones you unlocked first, then ones the judge keeps flagging, then its least sure scores, each command once and never one you already answered. Answers are kept owner-only in `~/.config/rv/tune/labels.jsonl` (commands redacted as in the decision log) as training data for the judge's next retrain; `rv tune --export` prints them as Laya eval corpus rows (`id`, `set`, `category`, `command`, `heldout`). It changes nothing rv does: the judge's mode, thresholds, rules and packs stay as they are. Answering needs a terminal and an agent's `rv tune` is stopped as rv protecting itself; `rv tune --json` (`rv.tune.v1`) and `--export` only read. Judge-log rows now name their hook call (`call`), so a score pairs with its command without command text in the judge log; rows from an rvd too old to tag either log pair on time only when one command is near, and only an unlock (allow-once) marks a call as unlocked.
@@ -491,7 +493,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
