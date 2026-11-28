@@ -16,11 +16,12 @@ import Synchronization
 
 /// `rv term`: the full-screen view of what rv is doing (v5c, "the cut").
 ///
-/// Read-only. It reads what rvd and the hook write (the audit log, the
-/// local decision log, the pending requests file and the guard mode) and
-/// never writes any of them, never talks to rvd, and never answers a
-/// request. Glance, Stream and Needs you; keys 1 to 3, space, tab, f, esc,
-/// ? and q.
+/// It reads what rvd and the hook write (the audit log, the local decision
+/// log, the requests waiting and the guard mode) and never writes any of
+/// them. Glance, Stream and Needs you; keys 1 to 3, space, tab, f, esc, ?
+/// and q. `a` and `d` answer the first request only by running the rv
+/// command a person would type for it, at the owner's terminal, with that
+/// command's own owner check (`TermAsks`); otherwise they show the command.
 struct Term: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "term",
@@ -47,6 +48,7 @@ struct Term: AsyncParsableCommand {
         var sources = TermSources(home: home)
         var state = TermState(now: Date(), mode: sources.mode(), start: start)
         state.pausedUntil = sources.pausedUntil()
+        state.guardOffer = sources.guardOffer()
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
         sources.refresh(&state)
@@ -56,6 +58,7 @@ struct Term: AsyncParsableCommand {
             depth: depth,
             background: depth == .none
                 ? .dark : ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false).background)
+        state.canAnswer = interactive && LoosenRoute.isOwnerTerminal()
         guard interactive else {
             let size = TermTerminal.size() ?? (columns: 80, rows: 24)
             let frame = TermScreen.render(state, width: size.columns, height: size.rows)
@@ -83,6 +86,12 @@ struct TermSources: Sendable {
     func mode(now: Date = Date()) -> TermMode {
         let config = GuardConfig.read(home: home)
         return config.activePause(at: now) != nil || config.machineMode == .observe ? .watching : .guarding
+    }
+
+    /// Start guarding stays closed while the judge is in shadow (the
+    /// default, and whenever `judge.mode` is unset or unreadable).
+    func guardOffer() -> TermGuardOffer {
+        GuardConfig.read(home: home).judgeMode == .live ? .comesNext : .closed
     }
 
     /// When the owner's `rv pause` ends, while one is open.
@@ -114,12 +123,8 @@ struct TermSources: Sendable {
             state.absorb(decisions: read.records.filter { $0.time >= now.addingTimeInterval(-TermTally.weekWindow) }, now: now)
         }
         state.absorb(audit: audit, now: now)
-        let store = PendingApprovalStore(baseDirectory: configDirectory)
-        state.asks = store.awaitingSnapshot(now: now).map { record in
-            let item = PendingListProjection.item(from: record)
-            return TermAsk(agent: item.host.rawValue, summary: "asks for: \(item.actionKind)", since: record.createdAt,
-                           detail: "in \(item.folder)")
-        }
+        state.guardOffer = guardOffer()
+        state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
     }
 }
 
@@ -180,9 +185,33 @@ enum TermLoop {
             case .key(.input(let key)):
                 let width = TermTerminal.size()?.columns ?? 80
                 guard state.press(key, width: width) else { return }
+                if let request = state.takeRequest() {
+                    let outcome = await answer(request)
+                    state.finish(request, ok: outcome.ok, line: outcome.line)
+                    sources.refresh(&state)
+                }
             }
             draw(state, palette: palette)
         }
+    }
+
+    /// Runs one request on the normal screen, where the command's own
+    /// prompts (rvd's Touch ID, the login password) and words appear, then
+    /// takes the screen back. A refusal stays up until the person has read
+    /// it.
+    static func answer(_ request: TermRequest) async -> TermAnswerRun.Outcome {
+        await TermTerminal.pauseKeys()
+        TermTerminal.restore()
+        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  \(request.command)\n\n")
+        let outcome = await TermAnswerRun.perform(request)
+        if !outcome.ok {
+            TermTerminal.write("\n\(CommandVocabulary.Glyph.stopped.rawValue) \(outcome.line)\n"
+                + "\(CommandVocabulary.Glyph.next.rawValue) press return to go back to rv term\n")
+            await TermTerminal.waitForReturn()
+        }
+        _ = TermTerminal.engage()
+        TermTerminal.resumeKeys()
+        return outcome
     }
 
     static func draw(_ state: TermState, palette: TermPaint.Palette) {
@@ -411,14 +440,34 @@ enum TermTerminal {
         }
     }
 
+    private struct Reader {
+        var paused = false
+        var parked = false
+    }
+
+    private static let reader = Mutex(Reader())
+
     /// Reads stdin on its own thread, so a blocking read never holds a
-    /// Swift concurrency thread.
+    /// Swift concurrency thread. It polls, so `pauseKeys` can park it while
+    /// a command reads the same terminal (a password prompt).
     static func readKeys(_ deliver: @escaping @Sendable (TermKey) -> Void) {
         let thread = Thread {
             var buffer = [UInt8](repeating: 0, count: 64)
             while true {
+                let paused = reader.withLock { state -> Bool in
+                    if state.paused { state.parked = true }
+                    return state.paused
+                }
+                if paused {
+                    usleep(20_000)
+                    continue
+                }
+                var ready = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+                let polled = poll(&ready, 1, 50)
+                if polled < 0, errno == EINTR { continue }
+                if polled == 0 || reader.withLock({ $0.paused }) { continue }
                 let count = buffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, $0.count) }
-                if count < 0, errno == EINTR { continue }
+                if count < 0, errno == EINTR || errno == EAGAIN { continue }
                 guard count > 0 else {
                     deliver(.exit)
                     return
@@ -427,5 +476,33 @@ enum TermTerminal {
             }
         }
         thread.start()
+    }
+
+    /// Stops reading keys and returns once the reader is parked.
+    static func pauseKeys() async {
+        reader.withLock {
+            $0.paused = true
+            $0.parked = false
+        }
+        while !reader.withLock({ $0.parked }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    static func resumeKeys() {
+        reader.withLock {
+            $0.paused = false
+            $0.parked = false
+        }
+    }
+
+    /// Waits for a line on stdin (the terminal is back in its normal mode).
+    static func waitForReturn() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            Thread {
+                _ = readLine()
+                done.resume()
+            }.start()
+        }
     }
 }

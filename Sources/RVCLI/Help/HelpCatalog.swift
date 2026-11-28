@@ -213,11 +213,13 @@ enum HelpCatalog {
                 HelpRow(name: "space", description: "Swap Glance and Stream"),
                 HelpRow(name: "↑↓ ⏎", description: "Stream: move, and why a command ran or stopped"),
                 HelpRow(name: "f", description: "Stream: would-stops and stops only"),
+                HelpRow(name: "a d", description: "Allow or deny the first request: runs the rv command for it, with its owner check"),
                 HelpRow(name: "?", description: "Every key"),
                 HelpRow(name: "esc / q", description: "Back / quit"),
             ]),
             HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the pending requests; never writes them and never answers a request"),
+                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the requests waiting; never writes them"),
+                HelpRow(name: "answering", description: "A proposal runs rv \(CommandVocabulary.Command.proposals.rawValue) approve or reject at your terminal, and rvd's check (\(OwnerAuthWording.method)) decides. Anything else shows the command to type"),
                 HelpRow(name: "commands checked", description: "Needs an rvd that keeps the decision log; an older one shows only would-stops and stops"),
             ]),
         ]
