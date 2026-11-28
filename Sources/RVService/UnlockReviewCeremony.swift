@@ -134,8 +134,10 @@ enum UnlockReviewRules {
     /// agent could lock the owner out through prompts nobody saw.
     static func isStrike(_ outcome: UIAuthenticationOutcome) -> Bool {
         switch outcome {
-        case .cancelled, .timedOut, .invalidated, .failed: true
-        case .authenticated, .unavailable: false
+        case .cancelled, .timedOut, .failed: true
+        // `.invalidated` is the system taking the prompt away (screen
+        // lock, focus loss): rvd's own prompt counts that as no answer.
+        case .authenticated, .unavailable, .invalidated: false
         }
     }
 }
@@ -163,7 +165,8 @@ struct UnlockReviewRecorder: Sendable {
     var audit: @Sendable (_ summary: String, _ approved: Bool, _ outcome: String, _ context: AuthenticatedRequestContext)
         async -> Bool
     /// Leaves the exact command allowed from now on; true only when the
-    /// allowlist as written (and the blocklist) now let it run.
+    /// allowlist as written and the blocklist then let it run. When they
+    /// would not, nothing is written.
     var pinAllowlist: @Sendable (_ entry: AllowlistEntry, _ command: ShellCommand, _ now: Date) -> Bool
 
     static func live(home: HomeDirectory?) -> UnlockReviewRecorder {
@@ -174,13 +177,15 @@ struct UnlockReviewRecorder: Sendable {
             },
             pinAllowlist: { entry, command, now in
                 guard let home else { return false }
-                let store = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
+                let directory = RVPolicyPaths.configDirectory(home: home)
+                let store = AllowlistStore(baseDirectory: directory)
+                let blocked = DenylistStore(baseDirectory: directory).loadSnapshot()
                 do {
-                    let written = try ConfigChangeAudit.$authorization.withValue(UnlockReviewLimits.authorization) {
-                        try store.pinExact(entry)
+                    return try ConfigChangeAudit.$authorization.withValue(UnlockReviewLimits.authorization) {
+                        try store.pinExact(entry) { written in
+                            UnlockReviewRules.covers(written, blocked: blocked, command: command, now: now)
+                        }
                     }
-                    return UnlockReviewRules.covers(written, command: command, now: now)
-                        && UnlockReviewRules.covers(store.loadUserSnapshot(workspacePath: nil, now: now), command, now: now)
                 } catch {
                     return false
                 }
@@ -191,8 +196,10 @@ struct UnlockReviewRecorder: Sendable {
 extension UnlockReviewRules {
     /// Whether `entries` let exactly `command` run by an exact-command
     /// entry (never a rule entry).
-    static func covers(_ entries: [AllowlistEntry], command: ShellCommand, now: Date) -> Bool {
-        covers(AllowlistSnapshot(entries: entries.filter { $0.isActive(at: now) }), command, now: now)
+    static func covers(
+        _ entries: [AllowlistEntry], blocked: DenylistSnapshot = .empty, command: ShellCommand, now: Date
+    ) -> Bool {
+        covers(AllowlistSnapshot(entries: entries.filter { $0.isActive(at: now) }, blocked: blocked), command, now: now)
     }
 
     static func covers(_ snapshot: AllowlistSnapshot, _ command: ShellCommand, now: Date) -> Bool {
@@ -307,11 +314,13 @@ actor UnlockReviewCeremonyService {
             return .lockedOut
         }
         guard completion.outcome == .authenticated else {
+            // The strike counts first, as on the terminal path: a log that
+            // cannot be written must not stop declines from counting.
+            let locked = UnlockReviewRules.isStrike(completion.outcome) ? await presence.recordDecline() : false
             guard await recorder.audit(summary, false, completion.outcome.rawValue, context) else {
                 throw .notRecorded
             }
-            guard UnlockReviewRules.isStrike(completion.outcome) else { return .declined }
-            return await presence.recordDecline() ? .lockedOut : .declined
+            return locked ? .lockedOut : .declined
         }
         guard UnlockReviewRules.promptText(issued) != nil else { throw .notShowable }
         let entry: AllowlistEntry?

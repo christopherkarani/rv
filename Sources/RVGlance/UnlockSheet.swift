@@ -121,7 +121,8 @@ public struct UnlockSheet: Sendable, Equatable {
         case .allowOnce:
             return "\(prompt), \(words)"
         case .alwaysAllow:
-            return "always allow from now on, and \(prompt), \(words)"
+            // Words first: a long command may be cut off in the dialog.
+            return "always allow from now on (\(words)): \(prompt)"
         }
     }
 
