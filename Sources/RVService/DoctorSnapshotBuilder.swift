@@ -25,11 +25,7 @@ public enum DoctorSnapshotBuilder {
         var checks: [DoctorCheck] = [
             DoctorCheck(id: .xpc, status: .ok, message: "mach service \(RVService.machServiceName)"),
             DoctorCheck(id: .protocol, status: .ok, message: ProtocolVersion.name),
-            DoctorCheck(
-                id: .packs,
-                status: corePacksReady ? .ok : .error,
-                message: corePacksReady ? dayOnePacksLoadedMessage : "core packs unavailable"
-            ),
+            packsCheck(corePacksReady: corePacksReady, home: home),
             DoctorCheck(
                 id: .launchd,
                 status: .ok,
@@ -192,6 +188,20 @@ public enum DoctorSnapshotBuilder {
     /// `text` as one POSIX shell word: single-quoted, each `'` as `'\''`.
     static func shellWord(_ text: String) -> String {
         "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
+
+    /// Core packs, plus any custom pack `[packs]` turns on that did not
+    /// load (G5): a warning naming it and why, never a silent skip.
+    private static func packsCheck(corePacksReady: Bool, home: HomeDirectory?) -> DoctorCheck {
+        guard corePacksReady else { return DoctorCheck(id: .packs, status: .error, message: "core packs unavailable") }
+        let refused = home.map(PacksFacade.refusedEnabledCustomPacks(home:)) ?? []
+        guard refused.isEmpty == false else {
+            return DoctorCheck(id: .packs, status: .ok, message: dayOnePacksLoadedMessage)
+        }
+        let notes = refused.map { "\($0.label) not loaded: \(DisplayedText.field($0.why))" }
+        return DoctorCheck(
+            id: .packs, status: .warning,
+            message: ([dayOnePacksLoadedMessage] + notes).joined(separator: "; ") + " (rv packs test <id>)")
     }
 
     private static var dayOnePacksLoadedMessage: String {

@@ -240,6 +240,104 @@ import RVPolicy
         }
     }
 
+    // MARK: - Review fixes
+
+    @Test func duplicateIDFile_cannotShadowAnEnabledPack_orMoveABundledOne() async throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        try Self.write(Self.acmeJSON(), "acme.json", home: home)
+        _ = try PacksFacade.enableTightening(home: home, ids: [Self.acme.rawValue])
+        let set = LiveCompileSet(snapshots: nil, catalog: nil, home: home)
+        let before = try await Self.decide("acme rollback --env prod", set, home: home)
+        guard case .deny = before else {
+            Issue.record("the enabled pack stops its command")
+            return
+        }
+        let spoof = Self.acmeJSON(pattern: #"\bacme\s+nothing\b"#)
+            .replacingOccurrences(of: #""id": "custom.acme","#, with: #""id": "custom.acme", "id": "custom.aaa","#)
+        try Self.write(spoof, "aaa.json", home: home)
+        let redis = Self.acmeJSON()
+            .replacingOccurrences(of: #""id": "custom.acme","#, with: #""id": "database.redis", "id": "custom.bbb","#)
+        try Self.write(redis, "bbb.json", home: home)
+
+        let after = try await Self.decide("acme rollback --env prod", set, home: home)
+        guard case .deny(let deny) = after else {
+            Issue.record("a file repeating the id key must not shadow custom.acme")
+            return
+        }
+        #expect(deny.ruleID.rawValue == "custom.acme:prod-rollback")
+        let library = try PackLibraries.current(home: home)
+        #expect(library.customDocuments.map(\.id) == [Self.acme])
+        #expect(library.custom.problem(for: PackID(rawValue: "custom.aaa"))?.why == "the key id is written twice in one object")
+        #expect(library.index.categories["custom"]?.contains(PackID(rawValue: "database.redis")) != true)
+        let list = try PacksFacade.list(home: home)
+        #expect(list.packs.first { $0.id.rawValue == "database.redis" }?.isCustom == false)
+        #expect(list.packs.filter { $0.id.rawValue == "database.redis" }.count == 1)
+        // The enable gate never traps on a repeated id.
+        let doubled = PackLibrary(builtInIndex: library.builtInIndex,
+                                  custom: CustomPackSet(loaded: library.customDocuments + library.customDocuments))
+        try PackEnableCompileGate.assertBlockingPatternsCompile(packIDs: [Self.acme], library: doubled)
+    }
+
+    @Test func enabledPackThatTurnsWritableByOthers_keepsStoppingItsCommands() async throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        try Self.write(Self.acmeJSON(), "acme.json", home: home)
+        _ = try PacksFacade.enableTightening(home: home, ids: [Self.acme.rawValue])
+        let set = LiveCompileSet(snapshots: nil, catalog: nil, home: home)
+        let file = CustomPackDirectory.url(home: home).appendingPathComponent("acme.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o660], ofItemAtPath: file)
+
+        let stopped = try await Self.decide("acme deploy --env staging", set, home: home)
+        guard case .deny(let deny) = stopped else {
+            Issue.record("an enabled pack that stops loading must fail closed for its tool")
+            return
+        }
+        #expect(deny.ruleID.rawValue == "custom.acme:not-loaded")
+        let unrelated = try await Self.decide("ls -la", set, home: home)
+        #expect(unrelated == .allow)
+        let refused = PacksFacade.refusedEnabledCustomPacks(home: home)
+        #expect(refused.map(\.label) == ["custom.acme"])
+        #expect(refused.first?.why.contains("chmod go-w") == true)
+
+        // The folder turning writable does the same, for every file in it.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o770], ofItemAtPath: CustomPackDirectory.url(home: home).path)
+        let folder = try await Self.decide("acme rollback --env prod", set, home: home)
+        guard case .deny(let folderDeny) = folder else {
+            Issue.record("a writable packs folder must fail closed for enabled packs: \(folder) \(PackLibraries.scan(home: home).set)")
+            return
+        }
+        #expect(folderDeny.ruleID.rawValue == "custom.acme:not-loaded")
+    }
+
+    @Test func refusedEnabledPack_doesNotBlockOtherChanges_andDoctorNamesIt() throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        try Self.write(Self.acmeJSON(), "acme.json", home: home)
+        _ = try PacksFacade.enableTightening(home: home, ids: [Self.acme.rawValue])
+        try Self.write("{ nope", "acme.json", home: home)
+
+        #expect(try PacksFacade.configProblems(home: home).isEmpty)
+        try PacksFacade.preflight(home: home, ids: ["database.redis"])
+        let enabled = try PacksFacade.enableTightening(home: home, ids: ["database.redis"])
+        #expect(enabled.changed.map(\.rawValue) == ["database.redis"])
+        #expect(throws: PacksCommandError.customPackRefused(PacksFacade.refusedEnabledCustomPacks(home: home)[0])) {
+            try PacksFacade.preflight(home: home, ids: [Self.acme.rawValue])
+        }
+        try PacksFacade.preflight(home: home, ids: [Self.acme.rawValue], enabling: false)
+
+        let doctor = DoctorSnapshotBuilder.make(
+            catalog: try PacksFacade.makeCatalog(home: home), corePacksReady: true, idleExitSeconds: 0, home: home)
+        let packs = try #require(doctor.checks.first { $0.id == .packs })
+        #expect(packs.status == .warning)
+        #expect(packs.message.contains("custom.acme not loaded: not valid JSON"))
+        let clean = DoctorSnapshotBuilder.make(
+            catalog: try PacksFacade.makeCatalog(home: home), corePacksReady: true, idleExitSeconds: 0, home: try Self.home())
+        #expect(clean.checks.first { $0.id == .packs }?.status == .ok)
+    }
+
     // MARK: - rv packs test / rv packs new
 
     @Test func runExamples_customPack_includesSaferCommand() throws {

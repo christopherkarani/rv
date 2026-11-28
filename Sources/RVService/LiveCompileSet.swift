@@ -88,7 +88,7 @@ package final class LiveCompileSet: Sendable {
         let readsCustomPacks = providedSnapshots == nil
         let custom = readsCustomPacks ? PackLibraries.scan(home: home) : .empty
         let session = EvaluateSession(
-            snapshots: snapshots + custom.set.loaded.map(\.snapshot),
+            snapshots: snapshots + PackLibraries.customSnapshots(of: custom),
             compiledPacks: EvaluationWorld.coverage(catalog: catalog, home: home).compiled
         )
         self.snapshots = snapshots
@@ -248,7 +248,7 @@ package final class LiveCompileSet: Sendable {
     private func rebuild(state: inout State, custom: CustomPackScan) {
         state.custom = custom
         let session = EvaluateSession(
-            snapshots: snapshots + custom.set.loaded.map(\.snapshot),
+            snapshots: snapshots + PackLibraries.customSnapshots(of: custom),
             compiledPacks: EvaluationWorld.coverage(catalog: state.catalog, home: home).compiled
         )
         state.compiledPackIDs = session.compiledPackIDs

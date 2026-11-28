@@ -60,7 +60,7 @@ public enum CustomPack {
         let stem = fileName.hasSuffix(".json") ? String(fileName.dropLast(5)) : fileName
         let derived = packID(stem: stem)
         func refuse(_ why: String) -> Result<PackDocument, CustomPackProblem> {
-            .failure(CustomPackProblem(fileName: fileName, packID: derived, why: why))
+            .failure(CustomPackProblem(fileName: fileName, packID: derived, why: why, keywords: recoverKeywords(data)))
         }
         guard let id = derived else {
             return refuse("the file name must be lowercase letters, digits and _ (such as acme_deploy.json)")
@@ -69,6 +69,10 @@ public enum CustomPack {
         guard data.count <= CustomPackLimits.maxFileBytes else {
             return refuse("the file is over \(CustomPackLimits.maxFileBytes / 1024) KB")
         }
+        // Two parsers read this file (JSONSerialization keeps a repeated
+        // key's last value, JSONDecoder its first), so a repeated key could
+        // make the id rv checks differ from the id it loads. Refuse it.
+        if let why = JSONKeyScan.duplicateKeyProblem(data) { return refuse(why) }
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return refuse("not valid JSON (a pack is one JSON object)")
         }
@@ -79,11 +83,30 @@ public enum CustomPack {
         } catch {
             return refuse(describe(error))
         }
+        // The id the engine will run must be the id checked above.
+        guard document.id == id else {
+            return refuse("id must be \(id.rawValue), from the file name")
+        }
         if let why = documentProblem(document, patternProblem: patternProblem) { return refuse(why) }
         var custom = document
         custom.category = namespace
         custom.enabledByDefault = false
         return .success(custom)
+    }
+
+    /// The `keywords` of a file rv refused, when it still reads as a JSON
+    /// object with a plain, bounded keyword list; else none. Only ever used
+    /// to stop commands (`PackLibrary.failClosedDocuments`).
+    public static func recoverKeywords(_ data: Data) -> [String] {
+        guard data.count <= CustomPackLimits.maxFileBytes,
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let keywords = object["keywords"] as? [String]
+        else { return [] }
+        return Array(keywords.filter { keyword in
+            keyword.trimmingCharacters(in: .whitespaces).isEmpty == false
+                && keyword.count <= CustomPackLimits.maxKeywordLength
+                && keyword.unicodeScalars.contains(where: DisplayedText.needsEscape) == false
+        }.prefix(CustomPackLimits.maxKeywords))
     }
 
     /// Why no custom pack can load next to this bundled index, or nil.
@@ -283,6 +306,12 @@ public struct CustomPackSet: Equatable, Sendable {
         var refused: [CustomPackProblem] = []
         for entry in results.sorted(by: { $0.fileName < $1.fileName }) {
             switch entry.result {
+            case .success(let document)
+                where document.id != CustomPack.packID(stem: String(entry.fileName.dropLast(5)))
+                    || loaded.contains(where: { $0.id == document.id }):
+                refused.append(CustomPackProblem(
+                    fileName: entry.fileName, packID: CustomPack.packID(stem: String(entry.fileName.dropLast(5))),
+                    why: "id must be custom.<file name>"))
             case .success(let document) where loaded.count < CustomPackLimits.maxPacks:
                 loaded.append(document)
             case .success(let document):
@@ -299,5 +328,57 @@ public struct CustomPackSet: Equatable, Sendable {
     /// The refusal for a pack id, if that pack did not load.
     public func problem(for id: PackID) -> CustomPackProblem? {
         refused.first { $0.packID == id }
+    }
+}
+
+/// Finds a key written twice in one JSON object, at any depth, and any key
+/// written with a backslash escape (`"\u0069d"` is `"id"`), which would let
+/// two spellings name one key. Scans bytes only; the parsers decide the rest.
+enum JSONKeyScan {
+    static func duplicateKeyProblem(_ data: Data) -> String? {
+        let bytes = [UInt8](data)
+        // One entry per open container: nil for an array, the keys so far for an object.
+        var stack: [Set<[UInt8]>?] = []
+        var expectingKey = false
+        var index = 0
+        while index < bytes.count {
+            let byte = bytes[index]
+            switch byte {
+            case UInt8(ascii: "{"):
+                stack.append([])
+                expectingKey = true
+            case UInt8(ascii: "["):
+                stack.append(nil)
+                expectingKey = false
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                if stack.isEmpty == false { stack.removeLast() }
+                expectingKey = false
+            case UInt8(ascii: ","):
+                expectingKey = stack.last.map { $0 != nil } ?? false
+            case UInt8(ascii: "\""):
+                var end = index + 1
+                var escaped = false
+                while end < bytes.count {
+                    if bytes[end] == UInt8(ascii: "\\") { escaped = true; end += 2; continue }
+                    if bytes[end] == UInt8(ascii: "\"") { break }
+                    end += 1
+                }
+                if expectingKey, let top = stack.indices.last, var keys = stack[top] {
+                    let key = Array(bytes[(index + 1)..<min(end, bytes.count)])
+                    let shown = String(decoding: key, as: UTF8.self)
+                    if escaped { return "the key \(DisplayedText.field(shown)) uses an escape; write it plainly" }
+                    if keys.insert(key).inserted == false {
+                        return "the key \(DisplayedText.field(shown)) is written twice in one object"
+                    }
+                    stack[top] = keys
+                    expectingKey = false
+                }
+                index = end
+            default:
+                break
+            }
+            index += 1
+        }
+        return nil
     }
 }

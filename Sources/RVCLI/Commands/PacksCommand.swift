@@ -63,6 +63,9 @@ struct Packs: AsyncParsableCommand {
                     + problems.flatMap { $0.lines(file: file) }
                 ctx.writeStderr(lines.joined(separator: "\n") + "\n")
             }
+            for problem in PacksFacade.refusedEnabledCustomPacks(home: home) {
+                ctx.writeStderr(CustomPackText.enabledButRefused(problem))
+            }
             let filtered = PacksListFilter.apply(
                 full,
                 category: category,
@@ -404,7 +407,7 @@ enum PacksListFilter {
 private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async throws {
     // Check every name and the config before asking the owner anything:
     // a typo fails in a second, not after Touch ID.
-    try preflightPackMutation(ids: ids)
+    try preflightPackMutation(ids: ids, enabling: enabling)
     // G6: adding protection asks nobody (an agent may add it); only turning
     // packs off needs the owner. The enable path refuses any change that
     // would leave a pack off (`PacksFacade.enableTightening`).
@@ -460,13 +463,13 @@ func packsOffAuthorization(
 /// Fails, with the fix, on what `applyPackMutation` would refuse anyway:
 /// a name that is no pack, category or preset, or a `[packs]` section rv
 /// does not read as written. Asks nobody and writes nothing.
-func preflightPackMutation(ids: [String]) throws {
+func preflightPackMutation(ids: [String], enabling: Bool = true) throws {
     guard !ids.isEmpty else {
         throw ValidationError("missing pack id")
     }
     let home = try CommandContext.requireHome(command: "packs")
     do {
-        try PacksFacade.preflight(home: home, ids: ids)
+        try PacksFacade.preflight(home: home, ids: ids, enabling: enabling)
     } catch let error as PacksCommandError {
         try failPackMutation(error, home: home)
     }

@@ -6,7 +6,7 @@ import RVPacks
 enum PackEnableCompileGate {
     static func assertBlockingPatternsCompile(packIDs: Set<PackID>, library: PackLibrary? = nil) throws {
         let engine = ICUPatternEngine()
-        let custom = Dictionary(uniqueKeysWithValues: (library?.customDocuments ?? []).map { ($0.id, $0) })
+        let custom = Dictionary((library?.customDocuments ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for id in packIDs.sorted(by: { $0.rawValue < $1.rawValue }) {
             let snapshot = try custom[id]?.snapshot ?? PackRegistry.loadDocument(id).snapshot
             if let ruleID = firstUncompilableBlockingRule(in: [snapshot], using: engine) {

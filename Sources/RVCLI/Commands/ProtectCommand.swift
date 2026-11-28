@@ -44,9 +44,11 @@ struct Protect: AsyncParsableCommand {
             }
         }
         // One of the owner's packs that did not load: say why, change nothing.
-        if case .found = tools.resolve(request.tool) {} else if let refused = CustomPacksFacade.refusal(
-            for: request.tool, home: CLIProcess.home())
-        {
+        // Turning it off is still allowed (a stand-in may be stopping its commands).
+        // A bundled tool's name always means the bundled pack.
+        let named: PackID? = if case .found(let found) = tools.resolve(request.tool) { found.packID } else { nil }
+        if request.off == false, let refused = CustomPacksFacade.refusal(for: request.tool, home: CLIProcess.home()),
+           named == nil || named == refused.packID {
             try CommandContext.fail(CustomPackText.refusedChange(refused))
         }
         let target = try resolve(request.tool, tools: tools, off: request.off)
@@ -179,7 +181,7 @@ enum ProtectFlow {
     /// Loosening: the owner check first, every time.
     static func turnOff(_ target: ProtectTarget, propose: Bool = false) async throws {
         let home = try CommandContext.requireHome(command: "protect")
-        try preflightPackMutation(ids: [target.packID.rawValue])
+        try preflightPackMutation(ids: [target.packID.rawValue], enabling: false)
         if ManagedGate.requiredPacks(home: home).contains(target.packID) {
             try CommandContext.fail(ProtectText.required(target))
         }

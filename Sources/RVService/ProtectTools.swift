@@ -70,8 +70,9 @@ public struct ProtectTools: Sendable {
 
     /// The bundled packs and `home`'s custom packs.
     public static func current(home: HomeDirectory?) throws -> ProtectTools {
-        try ProtectTools(
-            documents: PackRegistry.loadAllDocuments(), custom: PackLibraries.current(home: home).customDocuments)
+        let library = try PackLibraries.current(home: home)
+        return try ProtectTools(
+            documents: PackRegistry.loadAllDocuments(), custom: library.customDocuments + library.failClosedDocuments)
     }
 
     public func resolve(_ typed: String) -> ProtectResolution {

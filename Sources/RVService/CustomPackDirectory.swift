@@ -42,15 +42,17 @@ package enum CustomPackDirectory {
         guard (info.st_mode & S_IFMT) == S_IFDIR else {
             return .folderRefused("\(folder.path) is not a folder")
         }
-        if let why = ownershipProblem(info, what: "the packs folder") { return .folderRefused(why) }
+        // A folder others can change refuses every file in it, but each file
+        // is still named (with its keywords, so an enabled one fails closed).
+        let folderProblem = ownershipProblem(info, what: "the packs folder")
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
             .filter { $0.hasSuffix(".json") && $0.hasPrefix(".") == false }
             .sorted()
-        var stamps: [CustomPackScan.Stamp] = []
+        var stamps: [CustomPackScan.Stamp] = [CustomPackScan.Stamp(name: "", info)]
         var results: [(fileName: String, result: Result<PackDocument, CustomPackProblem>)] = []
         for name in names.prefix(CustomPackLimits.maxPacks * 4) {
             let path = folder.appendingPathComponent(name).path
-            let (stamp, result) = loadFile(name: name, path: path, index: index)
+            let (stamp, result) = loadFile(name: name, path: path, index: index, folderProblem: folderProblem)
             stamps.append(stamp)
             results.append((name, result))
         }
@@ -61,23 +63,30 @@ package enum CustomPackDirectory {
     private static let cache = UnfairLock<[String: (CustomPackScan.Stamp, Result<PackDocument, CustomPackProblem>)]>([:])
 
     private static func loadFile(
-        name: String, path: String, index: PackIndex
+        name: String, path: String, index: PackIndex, folderProblem: String?
     ) -> (CustomPackScan.Stamp, Result<PackDocument, CustomPackProblem>) {
         var info = stat()
         let stem = String(name.dropLast(5))
-        func refused(_ why: String) -> Result<PackDocument, CustomPackProblem> {
-            .failure(CustomPackProblem(fileName: name, packID: CustomPack.packID(stem: stem), why: why))
+        // A refused regular file's keywords, read without following links:
+        // only ever used to keep an enabled pack stopping its commands.
+        func keywords() -> [String] {
+            guard (info.st_mode & S_IFMT) == S_IFREG else { return [] }
+            return readBounded(path, followLinks: false).map(CustomPack.recoverKeywords) ?? []
+        }
+        func refused(_ why: String, keywords: [String] = []) -> Result<PackDocument, CustomPackProblem> {
+            .failure(CustomPackProblem(fileName: name, packID: CustomPack.packID(stem: stem), why: why, keywords: keywords))
         }
         guard lstat(path, &info) == 0 else {
             return (CustomPackScan.Stamp(name: name), refused("rv cannot read it"))
         }
         let stamp = CustomPackScan.Stamp(name: name, info)
+        if let folderProblem { return (stamp, refused(folderProblem, keywords: keywords())) }
         if let cached = cache.withLock({ $0[path] }), cached.0 == stamp { return (stamp, cached.1) }
         let result: Result<PackDocument, CustomPackProblem>
         if (info.st_mode & S_IFMT) != S_IFREG {
             result = refused("not a regular file (rv does not follow links here)")
         } else if let why = ownershipProblem(info, what: "it") {
-            result = refused(why)
+            result = refused(why, keywords: keywords())
         } else if Int(info.st_size) > CustomPackLimits.maxFileBytes {
             result = refused("the file is over \(CustomPackLimits.maxFileBytes / 1024) KB")
         } else if let data = readBounded(path, followLinks: false) {
@@ -205,6 +214,13 @@ package enum PackLibraries {
     package static func scan(home: HomeDirectory?) -> CustomPackScan {
         guard let home, let index = try? builtInIndex() else { return .empty }
         return CustomPackDirectory.scan(home: home, builtIn: index)
+    }
+
+    /// What a scan compiles: its loaded packs and the stand-ins for the
+    /// refused ones (`PackLibrary.failClosedDocuments`).
+    package static func customSnapshots(of scan: CustomPackScan) -> [PackSnapshot] {
+        guard let index = try? builtInIndex() else { return [] }
+        return PackLibrary(builtInIndex: index, custom: scan.set).customSnapshots
     }
 
     /// Custom snapshots for an evaluate session; empty when the bundled

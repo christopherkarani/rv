@@ -135,14 +135,74 @@ import RVDomain
     }
 
     @Test func setKeepsAtMostMaxPacksAndSortsByFile() throws {
-        let document = try Self.load(Self.pack()).get()
-        let results = (0..<(CustomPackLimits.maxPacks + 2)).map { index in
-            (fileName: String(format: "p%03d.json", index), result: Result<PackDocument, CustomPackProblem>.success(document))
+        let results = try (0..<(CustomPackLimits.maxPacks + 2)).map { index in
+            let stem = String(format: "p%03d", index)
+            let document = try Self.load(Self.pack(id: "custom.\(stem)"), fileName: stem + ".json").get()
+            return (fileName: stem + ".json", result: Result<PackDocument, CustomPackProblem>.success(document))
         }
         let set = CustomPackSet(results: results)
         #expect(set.loaded.count == CustomPackLimits.maxPacks)
         #expect(set.refused.count == 2)
         #expect(set.refused.allSatisfy { $0.why.contains("at most") })
+    }
+
+    // MARK: - Review: one id, read one way
+
+    static func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
+
+    @Test func duplicateID_cannotShadowAnotherPack() {
+        // JSONSerialization keeps the last "id", JSONDecoder the first.
+        let spoof = Self.text(Self.pack(id: "custom.aaa"))
+            .replacingOccurrences(of: #""id":"custom.aaa""#, with: #""id":"custom.acme","id":"custom.aaa""#)
+        #expect(spoof.contains(#""id":"custom.acme","id":"custom.aaa""#))
+        let result = Self.load(Data(spoof.utf8), fileName: "aaa.json")
+        #expect(Self.why(result) == "the key id is written twice in one object")
+        let bundled = Self.text(Self.pack(id: "custom.bbb"))
+            .replacingOccurrences(of: #""id":"custom.bbb""#, with: #""id":"database.redis","id":"custom.bbb""#)
+        #expect(Self.why(Self.load(Data(bundled.utf8), fileName: "bbb.json")) == "the key id is written twice in one object")
+    }
+
+    @Test func duplicateOrEscapedKeys_atAnyDepth_areRefused() {
+        let nested = Self.text(Self.pack()).replacingOccurrences(of: #""severity":"critical""#,
+                                                                with: #""severity":"critical","severity":"low""#)
+        #expect(Self.why(Self.load(Data(nested.utf8)))?.contains("severity is written twice") == true)
+        let escaped = Self.text(Self.pack()).replacingOccurrences(of: #""id":"custom.acme""#,
+                                                                 with: #""\u0069d":"custom.acme""#)
+        #expect(Self.why(Self.load(Data(escaped.utf8)))?.contains("uses an escape") == true)
+        // Escapes inside values (every pattern has them) are fine.
+        #expect((try? Self.load(Self.pack()).get()) != nil)
+        // The same key in two different objects is fine.
+        let two = Self.pack(rules: [Self.rule(), Self.rule(["name": "other"])])
+        #expect((try? Self.load(two).get()) != nil)
+    }
+
+    @Test func set_refusesALoadedDocumentWhoseIDIsNotItsFile() throws {
+        let acme = try Self.load(Self.pack()).get()
+        let set = CustomPackSet(results: [(fileName: "aaa.json", result: .success(acme)), (fileName: "acme.json", result: .success(acme))])
+        #expect(set.loaded.map(\.id.rawValue) == ["custom.acme"])
+        #expect(set.refused.map(\.fileName) == ["aaa.json"])
+    }
+
+    @Test func refusal_keepsKeywords_andLibraryFailsClosedForThem() throws {
+        let low = Self.pack(rules: [Self.rule(["severity": "low"])])
+        guard case .failure(let problem) = Self.load(low) else {
+            Issue.record("a low rule must be refused")
+            return
+        }
+        #expect(problem.keywords == ["acme"])
+        let library = PackLibrary(builtInIndex: Self.index, custom: CustomPackSet(refused: [problem]))
+        #expect(library.customDocuments.isEmpty)
+        let standIn = try #require(library.failClosedDocuments.first)
+        #expect(standIn.id.rawValue == "custom.acme")
+        #expect(standIn.destructive.map(\.severity) == [.high])
+        #expect(standIn.destructive.first?.reason.contains("did not load") == true)
+        #expect(library.index.categories["custom"] == [standIn.id])
+        #expect(library.customSelections == ["custom.acme"])
+        // Not valid JSON: no keywords, no stand-in, still a known selection.
+        guard case .failure(let garbled) = Self.load(Data("{ nope".utf8), fileName: "bad.json") else { return }
+        let none = PackLibrary(builtInIndex: Self.index, custom: CustomPackSet(refused: [garbled]))
+        #expect(none.failClosedDocuments.isEmpty && none.index == Self.index)
+        #expect(none.customSelections == ["custom.bad"])
     }
 
     @Test func library_withNoCustomPacks_isTheBundledIndexExactly() {

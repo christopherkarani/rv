@@ -67,6 +67,14 @@ enum CustomPackText {
             + "  → Fix it in \(folderShown)/\(problem.packID.flatMap(stem).map { $0 + ".json" } ?? DisplayedText.field(problem.fileName)), then test it again.\n"
     }
 
+    /// `rv packs`'s warning for a pack `[packs]` turns on that did not load.
+    static func enabledButRefused(_ problem: CustomPackProblem) -> String {
+        let effect = problem.keywords.isEmpty
+            ? "its rules are not checked until you fix it"
+            : "rv stops commands with \(problem.keywords.map(DisplayedText.field).joined(separator: ", ")) until you fix it"
+        return "warning: \(problem.label) is on but did not load: \(DisplayedText.field(problem.why)); \(effect)\n"
+    }
+
     /// `rv protect` / `rv packs enable` for a pack that did not load.
     static func refusedChange(_ problem: CustomPackProblem) -> String {
         "rv: \(problem.label) did not load, so nothing changed: \(DisplayedText.field(problem.why))\n"

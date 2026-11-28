@@ -104,7 +104,7 @@ public enum PacksFacade {
         }
         return PacksListSnapshot(
             packs: rows,
-            enabledCount: on.count,
+            enabledCount: on.intersection(Set(documents.map(\.id))).count,
             totalCount: documents.count,
             refusedCustomPacks: library.custom.refused
         )
@@ -124,25 +124,47 @@ public enum PacksFacade {
         Array(Set(index.packIDs.map(\.rawValue)).union(index.categories.keys).union(index.presets.keys)).sorted()
     }
 
+    /// `knownSelections` plus every custom pack in the packs folder, loaded
+    /// or refused: a refused pack is reported as refused (its own reason),
+    /// never as a `[packs]` mistake that blocks every other change.
+    static func knownSelections(library: PackLibrary) -> [String] {
+        Array(Set(knownSelections(index: library.index)).union(library.customSelections)).sorted()
+    }
+
+    /// The owner's custom packs that `[packs]` turns on but that did not
+    /// load, each with its reason. Empty when `[packs]` cannot be read.
+    public static func refusedEnabledCustomPacks(home: HomeDirectory) -> [CustomPackProblem] {
+        guard let library = try? PackLibraries.current(home: home), library.custom.refused.isEmpty == false,
+              let config = try? PacksConfigStore.load(home: home)
+        else { return [] }
+        let on = Set(config.enabled), off = Set(config.disabled)
+        return library.custom.refused.filter { problem in
+            guard let id = problem.packID?.rawValue else { return false }
+            return (on.contains(id) || on.contains(CustomPack.namespace)) && off.contains(id) == false
+        }
+    }
+
     /// `[packs]` lines rv does not read as written; empty when the file is
     /// absent or clean. Throws `configUnreadable` when it cannot be read.
     public static func configProblems(home: HomeDirectory) throws -> [PolicyDocumentProblem] {
         guard let text = try PacksConfigStore.loadText(home: home) else { return [] }
         return PacksConfigStore.problems(
-            in: text, known: knownSelections(index: try PackLibraries.current(home: home).index))
+            in: text, known: knownSelections(library: try PackLibraries.current(home: home)))
     }
 
     /// Everything a pack change checks before it asks the owner anything:
     /// every name is a real pack, category or preset (else the nearest
     /// spelling), and `[packs]` reads exactly as written. Writes nothing.
-    public static func preflight(home: HomeDirectory, ids: [String]) throws {
+    /// Turning on a custom pack that did not load throws its reason;
+    /// turning one off (`enabling` false) is allowed.
+    public static func preflight(home: HomeDirectory, ids: [String], enabling: Bool = true) throws {
         let library = try PackLibraries.current(home: home)
-        let known = knownSelections(index: library.index)
+        let known = knownSelections(library: library)
         let knownSet = Set(known)
+        if enabling, let refused = ids.lazy.compactMap({ PackID(validating: $0).flatMap(library.custom.problem(for:)) }).first {
+            throw PacksCommandError.customPackRefused(refused)
+        }
         for id in ids where knownSet.contains(id) == false {
-            if let refused = PackID(validating: id).flatMap(library.custom.problem(for:)) {
-                throw PacksCommandError.customPackRefused(refused)
-            }
             throw PacksCommandError.unknownSelection(id, suggestion: PacksConfigStore.nearestSelection(to: id, in: known))
         }
         let problems: [PolicyDocumentProblem]
@@ -261,7 +283,7 @@ public enum PacksFacade {
         do {
             config = try PacksConfigStore.load(home: home)
             problems = try PacksConfigStore.loadText(home: home)
-                .map { PacksConfigStore.problems(in: $0, known: knownSelections(index: index)) } ?? []
+                .map { PacksConfigStore.problems(in: $0, known: knownSelections(library: library)) } ?? []
         } catch {
             throw PacksCommandError.configUnreadable
         }

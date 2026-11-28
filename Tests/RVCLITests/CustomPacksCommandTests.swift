@@ -134,4 +134,32 @@ struct CustomPacksCommandTests {
         }
         #expect(capture.stdout == "  ✓ prod-rollback   stops 1 · allows 2\n\n  ✓ Ready. cp \(file.path) ~/.config/rv/packs/acme.json\n")
     }
+
+    @Test func packsTest_file_withARepeatedID_isRefused() async throws {
+        let home = try isolatedHome()
+        let file = URL(fileURLWithPath: home.rawValue).appendingPathComponent("aaa.json")
+        let spoof = Self.acme.replacingOccurrences(
+            of: #""id": "custom.acme","#, with: #""id": "custom.acme", "id": "custom.aaa","#)
+        try Data(spoof.utf8).write(to: file)
+        let capture = try await Self.run(home) {
+            let command = try Packs.TestPack.parse([file.path, "--plain", "--no-color"])
+            await #expect(throws: ExitCode(1)) { try await command.run() }
+        }
+        #expect(capture.stdout.hasPrefix("  ✕ custom.aaa did not load: the key id is written twice in one object\n"))
+    }
+
+    @Test func packsList_warnsWhenAnEnabledPackStopsLoading() async throws {
+        let home = try isolatedHome()
+        try Self.install(Self.acme, "acme.json", home: home)
+        try await withCLIProcess(home: home) { try await Protect.parse(["acme"]).run() }
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o666],
+            ofItemAtPath: CustomPackDirectory.url(home: home).appendingPathComponent("acme.json").path)
+        let capture = try await Self.run(home) { try await Packs.List.parse(["--plain", "--no-color"]).run() }
+        #expect(capture.stderr == "warning: custom.acme is on but did not load: other accounts can change it (chmod go-w); rv stops commands with acme until you fix it\n")
+        #expect(capture.stdout.contains("    ✕ custom.acme - not loaded: other accounts can change it (chmod go-w)"))
+        // An unrelated pack still turns on.
+        let protect = try await Self.run(home) { try await Protect.parse(["redis"]).run() }
+        #expect(protect.stdout.hasPrefix("  ✓ Redis is protected."))
+    }
 }
