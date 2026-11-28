@@ -63,7 +63,10 @@ package struct LoosenApplier: Sendable {
                         }
                         try AllowlistStore(baseDirectory: configDirectory).pin(
                             AllowlistEntry(selector: .rule(ruleID), reason: reason, addedAt: Date()))
-                    case .allowCommand(let command, let reason):
+                    case .allowCommand(let command, let reason, let workspace):
+                        if let workspace, AllowlistWorkspace.isCanonicalForm(workspace) == false {
+                            throw LoosenProposalError.invalid("\(workspace) is not a canonical folder")
+                        }
                         let shell = ShellCommand(rawValue: command)
                         try AllowlistStore(baseDirectory: configDirectory).pin(
                             AllowlistEntry(
@@ -71,7 +74,8 @@ package struct LoosenApplier: Sendable {
                                 reason: reason,
                                 addedAt: Date(),
                                 maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
-                                invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))))
+                                invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell)),
+                                workspace: workspace))
                     case .safetyNormal:
                         try SafetyStore(configDirectory: configDirectory).saveMachine(.normal)
                     case .packOff(let pack):

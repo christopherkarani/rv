@@ -1257,7 +1257,7 @@ enum HelpCatalog {
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv allowlist list"),
                 HelpRow(name: "rv allowlist add <rule> --reason <reason> [--propose]"),
-                HelpRow(name: "rv allowlist add-command <command> --reason <reason> [--propose]"),
+                HelpRow(name: "rv allowlist add-command <command> [--here | --workspace <path>] --reason <reason> [--propose]"),
                 HelpRow(name: "rv allowlist remove <rule>"),
                 HelpRow(name: "rv allowlist validate"),
             ]),

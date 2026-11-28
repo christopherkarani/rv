@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVEngine
+import RVPacks
 import RVPolicy
 
 /// One rule `rv rule suggest` offers: what it is, the week's evidence, and
@@ -21,6 +22,13 @@ package enum RuleSuggestion: Sendable, Equatable {
         package var folder: String
         package var ownerAllowed: Int
         package var stopped: Int
+
+        package init(command: String, folder: String, ownerAllowed: Int, stopped: Int) {
+            self.command = command
+            self.folder = folder
+            self.ownerAllowed = ownerAllowed
+            self.stopped = stopped
+        }
     }
 
     package struct Never: Sendable, Equatable {
@@ -56,12 +64,26 @@ package enum RuleSuggestions {
 
     /// `existing` are the live rules already saved: a stricter rule they
     /// already make is not offered again.
+    ///
+    /// `verdict` is rv's own reading of a command now (`CommandReading`): the
+    /// log is a same-user file, so the rule ids in it are only a claim. With
+    /// no verdict (the packs did not load), no allow is suggested. A command
+    /// whose matching view is in `allowlisted` is already let through and is
+    /// not suggested again.
     package static func suggest(
-        from tally: WeekTally, existing: [PolicyPredicate] = [], limit: Int = defaultLimit
+        from tally: WeekTally, existing: [PolicyPredicate] = [], allowlisted: Set<String> = [],
+        verdict: CommandReading?, home: HomeDirectory? = nil, limit: Int = defaultLimit
     ) -> [RuleSuggestion] {
         let loosens = tally.commands
             .filter { $0.value.ownerAllowed >= ownerAllowedThreshold && $0.value.readsAsLogged }
-            .filter { LoosenFloor.permits(command: $0.key.command, rules: $0.value.rules) }
+            // The allow is limited to the evidence's folder, so it must be
+            // one a person can read and paste: plain path characters only.
+            .filter { LoosenFloor.isPlainFolder($0.key.folder) }
+            .filter { allowlisted.contains(EvaluationWorld.matchingView(of: ShellCommand(rawValue: $0.key.command)).rawValue) == false }
+            .filter { entry in
+                guard let verdict else { return false }
+                return LoosenFloor.permits(command: entry.key.command, rules: entry.value.rules, verdict: verdict, home: home)
+            }
             .sorted { ($0.value.ownerAllowed, $1.key) > ($1.value.ownerAllowed, $0.key) }
             .map { entry in
                 RuleSuggestion.allowExactly(.init(
@@ -101,10 +123,23 @@ package enum RuleSuggestions {
 /// Fails closed: an unreadable rule id, or a command rv would have to
 /// guess about, holds.
 package enum LoosenFloor {
-    package static func permits(command: String, rules: Set<String>) -> Bool {
+    /// The logged rules, the text, and rv's own reading now must all
+    /// agree. rv's reading decides: it must be a deny, by a rule that is
+    /// not held, not pinned, not catastrophic, and one of the rules the log
+    /// names (so a forged row cannot borrow an ordinary rule's id for a
+    /// command rv stops under another).
+    package static func permits(
+        command: String, rules: Set<String>, verdict: CommandReading, home: HomeDirectory?
+    ) -> Bool {
         guard rules.isEmpty == false else { return false }
         guard rules.allSatisfy(permits(rule:)) else { return false }
-        return permits(command: command)
+        guard permits(command: command) else { return false }
+        let result = verdict.evaluate(command)
+        guard case .deny(let deny) = result.decision else { return false }
+        guard permits(rule: deny.ruleID.rawValue), rules.contains(deny.ruleID.rawValue) else { return false }
+        if ObserveCatastrophe.isCatastrophic(result, command: command, home: home) { return false }
+        if HookAuthorization.isPinned(result) { return false }
+        return true
     }
 
     /// Rule ids never loosened from a suggestion.
@@ -117,8 +152,8 @@ package enum LoosenFloor {
             || rule == ObserveCatastrophe.forkBomb {
             return false
         }
-        // A root or home delete under any other name stays held too.
-        if rule.pack == .coreFilesystem, rule.pattern.contains("root") || rule.pattern.contains("home") {
+        // A root or home rule under any pack's name stays held too.
+        if rule.pattern.contains("root") || rule.pattern.contains("home") {
             return false
         }
         return true
@@ -149,14 +184,41 @@ package enum LoosenFloor {
         guard command.unicodeScalars.allSatisfy(isPlain) else { return false }
         guard command.contains(where: { shellMeta.contains($0) }) == false else { return false }
         let words = command.split(separator: " ").map(String.init)
-        guard let head = words.first, opaqueHeads.contains(head) == false else { return false }
+        // A leading dash would read as an option of `rv allowlist add-command`.
+        guard let head = words.first, head.hasPrefix("-") == false, opaqueHeads.contains(head) == false else {
+            return false
+        }
+        // A system root, the home directory or a device as a target holds,
+        // whatever rule stopped it (`chmod -R 777 ~`, `chown -R x /`).
+        if words.contains(where: namesRootOrHome) { return false }
         if words.contains(where: { opaqueHeads.contains($0) && $0 != head }) { return false }
+        if HistoryGit.destroys(command, words: words) { return false }
         let shell = ShellCommand(rawValue: command)
         if SelfProtectionGuard.weakensPolicy(shell) { return false }
         if RVDStopGuard.stopsRVD(command) { return false }
         if RVInstallPathGuard.touchesInstall(shell, home: nil, cwd: nil) { return false }
         if words.contains(where: touchesHeldPath) { return false }
         return true
+    }
+
+    private static func namesRootOrHome(_ word: String) -> Bool {
+        if word.hasPrefix("/dev/") { return true }
+        if ["~", "~/", "/", "$HOME", "~root"].contains(word) { return true }
+        var trimmed = word
+        while trimmed.count > 1, trimmed.hasSuffix("/") { trimmed.removeLast() }
+        if ObserveCatastrophe.systemRoots.contains(trimmed) { return true }
+        // A top-level folder of home (`~/Library`, `~/.config`) is as wide.
+        if trimmed.hasPrefix("~/"), trimmed.dropFirst(2).contains("/") == false { return true }
+        return false
+    }
+
+    /// `~/…` or `/…`, in letters, digits, `/ . _ - ~` and space, never `/` or `~` alone.
+    package static func isPlainFolder(_ folder: String) -> Bool {
+        guard folder.hasPrefix("/") || folder.hasPrefix("~/"), folder != "/", folder.count > 2 else { return false }
+        guard folder.split(separator: "/").allSatisfy({ $0 != "." && $0 != ".." }) else { return false }
+        return folder.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "/._-~ ".unicodeScalars.contains(scalar))
+        }
     }
 
     /// Printable ASCII only: a command a person reads is the command run.
@@ -189,6 +251,83 @@ package enum LoosenFloor {
         "token", "credential", "password", "id_rsa", "id_ed25519", ".pem", ".key", "keychain", "launchagents",
         ".claude", ".codex", "settings.json", "hooks",
     ]
+}
+
+/// The git commands that destroy history or unsaved work, held from an
+/// allow suggestion whatever rule stopped them (Chris, 2026-11-28):
+/// `git reset --hard`; a force push of any kind (`--force`, `-f`,
+/// `--force-with-lease`, a `+refspec`) to main or master, or to a branch
+/// the line does not name; a forced `git clean`; `git branch -D` of main or
+/// master; and discarding work tree changes (`git checkout -- .`,
+/// `git restore`). Read through rv's own analyzer, as `RuleProof` does,
+/// with the words as a second look.
+package enum HistoryGit {
+    static let protectedBranches: Set<String> = ["main", "master"]
+
+    package static func destroys(_ command: String, words: [String]) -> Bool {
+        guard words.contains("git") else { return false }
+        if words.contains(where: { $0.hasPrefix("+") || $0.contains(":+") }) { return true }
+        if branchDeletesProtected(words) { return true }
+        let session = EvaluateSession(snapshots: [], enabledPacks: [])
+        let analysis = session.evaluateWithSemantics(
+            EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: [])
+        ).analysis.innermost
+        guard case .git(let git) = analysis else {
+            // A git line the analyzer cannot read is held rather than guessed.
+            return true
+        }
+        let held: [PolicyPredicate] = [
+            .gitReset(mode: .hard), .gitDiscardWorktree(pathspec: nil), .gitClean(force: true, directories: nil),
+        ]
+        if held.contains(where: { PolicyMatch.matches($0, action: git) }) { return true }
+        let forced = PolicyMatch.matches(.gitPush(force: .exactly(.force), branch: nil), action: git)
+            || PolicyMatch.matches(.gitPush(force: .exactly(.forceWithLease), branch: nil), action: git)
+            || words.contains(where: { $0 == "-f" || $0.hasPrefix("--force") })
+        if forced, words.contains("push") {
+            let after = words.drop(while: { $0 != "push" }).dropFirst().filter { $0.hasPrefix("-") == false }
+            // `git push -f` alone pushes the current branch, which may be main.
+            if after.count < 2 { return true }
+            if after.contains(where: namesProtected) { return true }
+        }
+        return false
+    }
+
+    private static func namesProtected(_ word: String) -> Bool {
+        word.split(separator: ":").contains { part in
+            let name = part.hasPrefix("refs/heads/") ? String(part.dropFirst(11)) : String(part)
+            return protectedBranches.contains(name)
+        }
+    }
+
+    private static func branchDeletesProtected(_ words: [String]) -> Bool {
+        guard let branch = words.firstIndex(of: "branch") else { return false }
+        let rest = words[(branch + 1)...]
+        let forcedDelete = rest.contains("-D") || rest.contains("-Df") || rest.contains("-fD")
+            || (rest.contains(where: { $0 == "-d" || $0 == "--delete" }) && rest.contains(where: { $0 == "-f" || $0 == "--force" }))
+        return forcedDelete && rest.contains(where: namesProtected)
+    }
+}
+
+/// rv's own reading of a command now, with every pack enabled: what a
+/// loosen suggestion is checked against instead of the rule ids the log
+/// claims. A value around a function so tests can read with a fixed pack
+/// set.
+package struct CommandReading: Sendable {
+    package let evaluate: @Sendable (String) -> EvaluationResult
+
+    package init(evaluate: @escaping @Sendable (String) -> EvaluationResult) {
+        self.evaluate = evaluate
+    }
+
+    /// Every pack rv ships, enabled. Nil when they cannot be loaded.
+    package static func allPacks() -> CommandReading? {
+        guard let snapshots = try? PackRegistry.loadAll(), snapshots.isEmpty == false else { return nil }
+        let ids = snapshots.map(\.id)
+        let session = EvaluateSession(snapshots: snapshots, enabledPacks: ids)
+        return CommandReading { command in
+            session.evaluateWithSemantics(EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: ids))
+        }
+    }
 }
 
 /// The `rv rule` sentences a stricter suggestion may use: each is

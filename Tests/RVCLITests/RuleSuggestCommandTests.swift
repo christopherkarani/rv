@@ -27,8 +27,15 @@ struct RuleSuggestCommandTests {
             command: command, cwd: app, rule: verdict == .allowed ? nil : rule, wouldBe: wouldBe, override: override)
     }
 
-    static func unlocked(_ command: String, rule: String = "core.git:reset-hard") -> DecisionRecord {
-        row(command, override: DecisionOverride(kind: .allowOnce, rule: rule))
+    /// The rule rv really stops `command` under, every pack on.
+    static func liveRule(_ command: String) -> String {
+        guard let live = CommandReading.allPacks(), case .deny(let deny) = live.evaluate(command).decision else { return "" }
+        return deny.ruleID.rawValue
+    }
+
+    static func unlocked(_ command: String) -> DecisionRecord {
+        let rule = liveRule(command)
+        return row(command, rule: rule, override: DecisionOverride(kind: .allowOnce, rule: rule))
     }
 
     static func run(
@@ -51,8 +58,8 @@ struct RuleSuggestCommandTests {
     }
 
     static var week: [DecisionRecord] {
-        Array(repeating: row("git reset --hard origin/main", verdict: .denied), count: 5)
-            + Array(repeating: unlocked("git reset --hard origin/main"), count: 4)
+        Array(repeating: row("git push --force origin fix/login", verdict: .denied, rule: liveRule("git push --force origin fix/login")), count: 5)
+            + Array(repeating: unlocked("git push --force origin fix/login"), count: 4)
             + Array(repeating: row(
                 "git push --force origin main",
                 wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.git:push-force-long")), count: 3)
@@ -71,10 +78,10 @@ struct RuleSuggestCommandTests {
 
               ◆ Suggested from your last 7 days
 
-              ✓ allow exactly git reset --hard origin/main
-                You unlocked it 4× this week in ~/code/app. It was stopped 5×.
-                Only this exact command; an exception applies in every folder.
-                → rv allowlist add-command "git reset --hard origin/main" --reason "unlocked 4 times this week in ~/code/app"
+              ✓ allow exactly git push --force origin fix/login
+                rv's log shows 4 unlocks this week in ~/code/app. It was stopped 5×.
+                Only this exact command, only in this folder.
+                → rv allowlist add-command "git push --force origin fix/login" --workspace "~/code/app" --reason "unlocked 4 times this week in ~/code/app"
 
               ✕ never git push --force → main
                 Watch mode let git push --force origin main run; guarding would have stopped it 3× this week in ~/code/app (claude).
@@ -104,7 +111,7 @@ struct RuleSuggestCommandTests {
             RuleSuggestRun.suggestions(home: home, workspace: URL(fileURLWithPath: home.rawValue), now: Date()),
             palette: Palette(for: ColorCapability(colorsEnabled: true)))
         let ink = Palette(for: ColorCapability(colorsEnabled: true))
-        #expect(painted.contains("  \(ink.allow)✓\(ink.reset) allow exactly git reset --hard origin/main\n"))
+        #expect(painted.contains("  \(ink.allow)✓\(ink.reset) allow exactly git push --force origin fix/login\n"))
         #expect(painted.contains("  \(ink.deny)✕\(ink.reset) never "))
         // Escapes appear only around the three glyphs.
         #expect(painted.components(separatedBy: "\u{1B}[").count - 1 == 6)
@@ -161,6 +168,68 @@ struct RuleSuggestCommandTests {
         #expect(rows.first?["owner_unlocked"] as? Int == 4)
         #expect((rows.first?["apply"] as? String)?.hasPrefix("rv allowlist add-command ") == true)
         #expect(rows.last?["apply"] as? String == #"rv rule "never force-push to main""#)
+    }
+
+    /// Only plain path characters reach `--reason`; anything else and the
+    /// folder is left out.
+    @Test func theReasonKeepsOnlyAPlainFolder() {
+        let plain = RuleSuggestion.Allow(command: "git clean -fd", folder: "~/code/my app_2.x", ownerAllowed: 3, stopped: 0)
+        #expect(RuleSuggestText.applyCommand(plain).hasSuffix(
+            #"--workspace "~/code/my app_2.x" --reason "unlocked 3 times this week in ~/code/my app_2.x""#))
+        for folder in ["~/code/$(id)", "~/a\"b", "~/a`b`", "~/a!b", "~/café", "~/a;b"] {
+            let odd = RuleSuggestion.Allow(command: "git clean -fd", folder: folder, ownerAllowed: 3, stopped: 0)
+            #expect(RuleSuggestText.applyCommand(odd).hasSuffix(#" --here --reason "unlocked 3 times this week""#), "\(folder)")
+        }
+    }
+
+    /// The owner's prompt for an exact-command exception names the command,
+    /// escaped like allow-once's, with credentials redacted, and is refused
+    /// when it cannot be shown whole.
+    @Test func theOwnersPromptNamesTheExactCommand() throws {
+        let summary = try #require(AllowlistCommandPromptText.summary(command: "git reset --hard origin/main"))
+        #expect(summary == #"add an allowlist exception for exactly "git reset --hard origin/main" in every folder"#)
+        let scoped = try #require(AllowlistCommandPromptText.summary(command: "git clean -fd", workspace: "/Users/ann/code/app"))
+        #expect(scoped == #"add an allowlist exception for exactly "git clean -fd" only in /Users/ann/code/app"#)
+        let tricky = try #require(AllowlistCommandPromptText.summary(command: "git push \"x\" ma\u{202E}in"))
+        #expect(tricky.contains(#"\"x\""#) && tricky.contains("\\u202e"))
+        let secret = try #require(AllowlistCommandPromptText.summary(command: "git push https://bob:hunter2hunter2@example.com main"))
+        #expect(secret.contains("hunter2") == false)
+        #expect(AllowlistCommandPromptText.summary(command: "git status " + String(repeating: "a", count: 400)) == nil)
+    }
+
+    /// `--workspace` resolves symlinks and writes the repo root; `/` and a
+    /// folder that does not resolve are refused.
+    @Test func addCommandWorkspaceIsResolvedAndWritten() async throws {
+        let home = try isolatedHome()
+        let repo = URL(fileURLWithPath: home.rawValue).appendingPathComponent("code/app")
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let link = URL(fileURLWithPath: home.rawValue).appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: repo)
+        func add(_ args: [String]) async throws -> Int32 {
+            var exit: Int32 = 0
+            try await withCLIProcess(
+                home: home, stdinIsTTY: true, stdoutIsTTY: true, workspacePath: home.rawValue,
+                ownerAuthOutcome: .authenticated, output: CLIOutputCapture()
+            ) {
+                do {
+                    var command = try AllowlistAddCommand.parse(args)
+                    try await command.run()
+                } catch let code as ExitCode { exit = code.rawValue }
+            }
+            return exit
+        }
+        #expect(try await add(["git clean -fd", "--workspace", link.path, "--reason", "r"]) == 0)
+        #expect(try await add(["git clean -fd", "--workspace", "/", "--reason", "r"]) != 0)
+        #expect(try await add(["git clean -fd", "--workspace", home.rawValue + "/missing", "--reason", "r"]) != 0)
+        let loaded = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
+            .loadForValidate(workspacePath: home.rawValue)
+        guard case .ok(let rows) = loaded else {
+            Issue.record("allowlist did not load: \(loaded)")
+            return
+        }
+        #expect(rows.count == 1)
+        #expect(rows.first?.workspace == AllowlistWorkspace.canonical(repo.path))
+        #expect(rows.first?.workspace?.hasSuffix("/code/app") == true)
     }
 
     /// The loosen it prints goes through F2/F4's owner path: from an agent

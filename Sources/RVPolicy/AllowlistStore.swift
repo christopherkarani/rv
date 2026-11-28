@@ -76,7 +76,8 @@ public struct AllowlistStore: Sendable {
     /// Dashboard Always-allow. No TTY. The preview confirm is the human.
     package func pin(_ entry: AllowlistEntry) throws {
         try mutate { entries in
-            if entries.contains(where: { $0.selector == entry.selector }) {
+            // An entry as wide (same scope, or none) already covers it.
+            if entries.contains(where: { $0.selector == entry.selector && ($0.workspace == nil || $0.workspace == entry.workspace) }) {
                 return
             }
             entries.append(entry)
@@ -98,13 +99,13 @@ public struct AllowlistStore: Sendable {
         try mutate { entries in
             var next = entries
             let current = next.contains {
-                $0.selector == entry.selector && $0.expiresAt == nil
+                $0.selector == entry.selector && $0.expiresAt == nil && $0.workspace == entry.workspace
                     && $0.maskedPayloadDigest == entry.maskedPayloadDigest
                     && $0.invocationDigest == entry.invocationDigest
             }
             if current == false {
                 next.removeAll {
-                    $0.selector == entry.selector
+                    $0.selector == entry.selector && $0.workspace == entry.workspace
                         && ($0.expiresAt != nil || ($0.maskedPayloadDigest == nil && $0.invocationDigest == nil))
                 }
                 next.append(entry)

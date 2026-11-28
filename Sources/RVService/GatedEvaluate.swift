@@ -1015,6 +1015,10 @@ public struct GatedEvaluate: Sendable {
         maskedSegments: [String]?,
         invocationPrefix: [String]
     ) async -> PolicyDecision {
+        // A repo-scoped exact-command entry matches only a cwd that
+        // resolves inside its root; resolved only when such an entry exists.
+        let scoped = snapshot.entries.contains { $0.workspace != nil }
+        let canonicalCwd = scoped ? cwd.flatMap { AllowlistWorkspace.canonical($0.rawValue) } : nil
         switch verb {
         case .peek:
             return await PolicyGate.preview(
@@ -1026,7 +1030,8 @@ public struct GatedEvaluate: Sendable {
                 rebaseInProgress: rebaseInProgress,
                 safety: safety,
                 maskedSegments: maskedSegments,
-                invocationPrefix: invocationPrefix
+                invocationPrefix: invocationPrefix,
+                canonicalCwd: canonicalCwd
             )
         case .apply:
             // The claim runs inside the grant table, atomically with the
@@ -1044,6 +1049,7 @@ public struct GatedEvaluate: Sendable {
                 safety: safety,
                 maskedSegments: maskedSegments,
                 invocationPrefix: invocationPrefix,
+                canonicalCwd: canonicalCwd,
                 claim: { deadline?.claimGrantSpend() ?? true }
             )
         }

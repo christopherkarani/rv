@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import RVDomain
 
 public enum AllowlistSelector: Equatable, Sendable {
@@ -18,6 +23,10 @@ public struct AllowlistEntry: Equatable, Sendable {
     /// assignments, argv0 path) for `.exactCommand` entries. Nil for rule
     /// entries and legacy rows; see `matches`.
     public var invocationDigest: ContentPayloadDigest?
+    /// `.exactCommand` only: the canonical repo root (`AllowlistWorkspace`)
+    /// the entry is limited to. It matches only a call whose canonical cwd
+    /// is that root or inside it. Nil: every folder, as before.
+    public var workspace: String?
 
     public init(
         selector: AllowlistSelector,
@@ -25,7 +34,8 @@ public struct AllowlistEntry: Equatable, Sendable {
         addedAt: Date,
         expiresAt: Date? = nil,
         maskedPayloadDigest: ContentPayloadDigest? = nil,
-        invocationDigest: ContentPayloadDigest? = nil
+        invocationDigest: ContentPayloadDigest? = nil,
+        workspace: String? = nil
     ) {
         self.selector = selector
         self.reason = reason
@@ -33,6 +43,7 @@ public struct AllowlistEntry: Equatable, Sendable {
         self.expiresAt = expiresAt
         self.maskedPayloadDigest = maskedPayloadDigest
         self.invocationDigest = invocationDigest
+        self.workspace = workspace
     }
 
     public func isActive(at now: Date) -> Bool {
@@ -58,7 +69,8 @@ public struct AllowlistSnapshot: Equatable, Sendable {
         matchingView: MatchingView,
         now: Date,
         maskedSegments: [String]? = nil,
-        invocationPrefix: [String]? = nil
+        invocationPrefix: [String]? = nil,
+        canonicalCwd: String? = nil
     ) -> Bool {
         if blocked.matches(matchingView) {
             return false
@@ -70,6 +82,7 @@ public struct AllowlistSnapshot: Equatable, Sendable {
                 return ruleID == allowed
             case .exactCommand(let allowed):
                 guard matchingView == allowed else { return false }
+                guard AllowlistWorkspace.contains(entry.workspace, canonicalCwd: canonicalCwd) else { return false }
                 guard payloadMatches(entry: entry, spend: maskedSegments) else { return false }
                 return invocationMatches(entry: entry, spend: invocationPrefix)
             }
@@ -112,6 +125,35 @@ public enum AllowlistParseError: Error, Sendable, Equatable {
     case bothSelectors
     case invalidRule(String)
     case invalidDate(String)
+    case invalidWorkspace(String)
+}
+
+/// The repo scope of an exact-command allowlist entry. Both the entry's
+/// root and the call's cwd are canonical (`realpath`), so a symlink can
+/// neither widen the scope nor slip a cwd outside it in.
+public enum AllowlistWorkspace {
+    /// Pure. An unscoped entry matches anywhere; a scoped one only a
+    /// resolved cwd equal to its root or under it (`/a/app` holds
+    /// `/a/app/src`, never `/a/app2`). No resolved cwd: no match.
+    public static func contains(_ workspace: String?, canonicalCwd: String?) -> Bool {
+        guard let workspace else { return true }
+        guard let canonicalCwd, isCanonicalForm(workspace) else { return false }
+        return canonicalCwd == workspace || canonicalCwd.hasPrefix(workspace + "/")
+    }
+
+    /// Absolute, not `/`, and no empty, `.` or `..` part, no trailing slash.
+    public static func isCanonicalForm(_ path: String) -> Bool {
+        PolicyLoosen.workspaceProblem(path) == nil
+    }
+
+    /// `realpath(3)` of `path`; nil when it does not resolve.
+    public static func canonical(_ path: String) -> String? {
+        guard path.hasPrefix("/"), path.utf8.count < 4096 else { return nil }
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        let text = String(cString: resolved)
+        return text.hasPrefix("/") ? text : nil
+    }
 }
 
 /// Accepts T1 colon form or display slash form; stores canonical `RuleID`.
@@ -155,6 +197,9 @@ public enum AllowlistTOML {
             }
             if let digest = entry.invocationDigest {
                 lines.append("invocation_digest = \"\(escapeTOMLString(digest.rawValue))\"")
+            }
+            if let workspace = entry.workspace {
+                lines.append("workspace = \"\(escapeTOMLString(workspace))\"")
             }
             lines.append("reason = \"\(escapeTOMLString(entry.reason))\"")
             lines.append("added_at = \"\(formatter.string(from: entry.addedAt))\"")
@@ -200,6 +245,7 @@ public enum AllowlistTOML {
         var expiresAtRaw: String?
         var payloadDigest: String?
         var invocationDigest: String?
+        var workspace: String?
         for rawLine in block.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") || line == "[[allow]]" { continue }
@@ -214,6 +260,7 @@ public enum AllowlistTOML {
             case "expires_at": expiresAtRaw = value
             case "payload_digest": payloadDigest = value
             case "invocation_digest": invocationDigest = value
+            case "workspace": workspace = value
             default:
                 throw AllowlistParseError.invalidTOML
             }
@@ -224,12 +271,17 @@ public enum AllowlistTOML {
         let selector: AllowlistSelector
         switch (rule, exact) {
         case (let rule?, nil):
+            // A rule exception has no repo scope: refuse rather than widen.
+            if let workspace { throw AllowlistParseError.invalidWorkspace(workspace) }
             guard let ruleID = parseAllowlistRuleID(rule) else {
                 throw AllowlistParseError.invalidRule(rule)
             }
             selector = .rule(ruleID)
         case (nil, let exact?):
             selector = .exactCommand(MatchingView(exact))
+            if let workspace, AllowlistWorkspace.isCanonicalForm(workspace) == false {
+                throw AllowlistParseError.invalidWorkspace(workspace)
+            }
         case (nil, nil):
             throw AllowlistParseError.missingSelector
         case (.some, .some):
@@ -259,7 +311,8 @@ public enum AllowlistTOML {
             addedAt: addedAt,
             expiresAt: expiresAt,
             maskedPayloadDigest: payloadDigest.map(ContentPayloadDigest.init(rawValue:)),
-            invocationDigest: invocationDigest.map(ContentPayloadDigest.init(rawValue:))
+            invocationDigest: invocationDigest.map(ContentPayloadDigest.init(rawValue:)),
+            workspace: workspace
         )
     }
 }

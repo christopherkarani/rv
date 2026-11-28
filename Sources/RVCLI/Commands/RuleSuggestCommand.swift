@@ -44,7 +44,20 @@ enum RuleSuggestRun {
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
         guard let activity = activity(configDirectory: configDirectory, now: now) else { return nil }
         let tally = WeekTally(records: activity.records, home: home)
-        return RuleSuggestions.suggest(from: tally, existing: existingStops(home: home, workspace: workspace, now: now))
+        return RuleSuggestions.suggest(
+            from: tally, existing: existingStops(home: home, workspace: workspace, now: now),
+            allowlisted: allowlisted(home: home, workspace: workspace, now: now),
+            verdict: CommandReading.allPacks(), home: home)
+    }
+
+    /// Exact commands a live allowlist entry already lets through.
+    static func allowlisted(home: HomeDirectory, workspace: URL, now: Date) -> Set<String> {
+        let store = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
+        guard case .ok(let entries) = store.loadForValidate(workspacePath: workspace.path) else { return [] }
+        return Set(entries.compactMap { entry -> String? in
+            guard entry.isActive(at: now), case .exactCommand(let view) = entry.selector else { return nil }
+            return view.rawValue
+        })
     }
 
     /// The window `rv log` reads, with the owner's allow-onces too.
@@ -95,8 +108,8 @@ enum RuleSuggestText {
             let glyph = paint(CommandVocabulary.Glyph.done.rawValue, palette.allow, palette)
             let stopped = allow.stopped > 0 ? " It was stopped \(times(allow.stopped))." : ""
             return "  \(glyph) allow exactly \(DisplayedText.field(allow.command))\n"
-                + "    You unlocked it \(times(allow.ownerAllowed)) this week in \(DisplayedText.field(allow.folder)).\(stopped)\n"
-                + "    Only this exact command; an exception applies in every folder.\n"
+                + "    rv's log shows \(allow.ownerAllowed) unlock\(allow.ownerAllowed == 1 ? "" : "s") this week in \(DisplayedText.field(allow.folder)).\(stopped)\n"
+                + "    Only this exact command, only in this folder.\n"
                 + "    \(next) \(applyCommand(allow))\n"
         case .never(let never):
             let glyph = paint(CommandVocabulary.Glyph.stopped.rawValue, palette.deny, palette)
@@ -112,10 +125,13 @@ enum RuleSuggestText {
     /// `LoosenFloor` lets through only commands with nothing a shell
     /// expands inside double quotes; the approval escape keeps it so.
     static func applyCommand(_ allow: RuleSuggestion.Allow) -> String {
-        let folder = shellSafe(allow.folder) ? " in \(allow.folder)" : ""
-        let reason = "unlocked \(allow.ownerAllowed) times this week\(folder)"
+        let plain = plainPath(allow.folder)
+        let reason = "unlocked \(allow.ownerAllowed) times this week" + (plain ? " in \(allow.folder)" : "")
+        // The core only suggests a plain folder. Were one not, the scope
+        // is still never dropped: `--here` limits it to where it is run.
+        let scope = plain ? " --workspace \"\(allow.folder)\"" : " --here"
         return "\(CommandVocabulary.Command.allowlist.invocation) add-command "
-            + "\"\(DisplayedText.approvalField(allow.command))\" --reason \"\(DisplayedText.approvalField(reason))\""
+            + "\"\(DisplayedText.approvalField(allow.command))\"\(scope) --reason \"\(DisplayedText.approvalField(reason))\""
     }
 
     static func applyCommand(_ never: RuleSuggestion.Never) -> String {
@@ -126,10 +142,12 @@ enum RuleSuggestText {
         "\(count)×"
     }
 
-    /// Text that reads the same inside double quotes in a shell.
-    static func shellSafe(_ text: String) -> Bool {
-        text.unicodeScalars.allSatisfy { (0x20...0x7E).contains($0.value) }
-            && text.contains(where: { "\"$`\\!".contains($0) }) == false
+    /// Only plain path characters (letters, digits, `/ . _ - ~` and space):
+    /// anything else and the folder is left out of the reason.
+    static func plainPath(_ text: String) -> Bool {
+        text.isEmpty == false && text.unicodeScalars.allSatisfy { scalar in
+            scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "/._-~ ".unicodeScalars.contains(scalar))
+        }
     }
 
     static func paint(_ text: String, _ ink: String, _ palette: Palette) -> String {

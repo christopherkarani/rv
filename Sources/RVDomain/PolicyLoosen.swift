@@ -12,7 +12,9 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     /// An allowlist exception for one rule id (`rv allowlist add`).
     case allowRule(rule: String, reason: String)
     /// An allowlist exception for one exact command (`rv allowlist add-command`).
-    case allowCommand(command: String, reason: String)
+    /// `workspace`, when set, is the canonical repo root it is limited to
+    /// (`--here`, `--workspace`); nil is every folder, as before.
+    case allowCommand(command: String, reason: String, workspace: String? = nil)
     /// Machine safety from strict to normal (`rv safety normal`).
     case safetyNormal
     /// One bundled pack turned off (`rv packs disable`, `rv protect <tool> off`).
@@ -51,7 +53,8 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
         switch self {
         case .allowRule(let rule, let reason):
             return Self.identifierProblem(rule, what: "rule id") ?? Self.reasonProblem(reason)
-        case .allowCommand(let command, let reason):
+        case .allowCommand(let command, let reason, let workspace):
+            if let workspace, let problem = Self.workspaceProblem(workspace) { return problem }
             if command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "the command is empty" }
             if command.utf8.count > Self.maxCommandBytes { return "the command is longer than \(Self.maxCommandBytes) bytes" }
             if command.unicodeScalars.contains(where: { $0.value == 0 }) { return "the command contains a NUL byte" }
@@ -84,6 +87,24 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
         return allowed ? nil : "the \(what) may hold only letters, digits and . - _ : /"
     }
 
+    /// Longest workspace path, in UTF-8 bytes.
+    public static let maxWorkspaceBytes = 1024
+
+    /// A workspace is an absolute, canonical folder other than `/`: no
+    /// `.` or `..` part, no empty part, no trailing slash, no control.
+    public static func workspaceProblem(_ path: String) -> String? {
+        guard path.hasPrefix("/"), path != "/" else { return "the workspace must be an absolute folder other than /" }
+        guard path.utf8.count <= maxWorkspaceBytes else { return "the workspace is longer than \(maxWorkspaceBytes) bytes" }
+        guard path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) == false else {
+            return "the workspace contains a control character"
+        }
+        let parts = path.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.allSatisfy({ $0.isEmpty == false && $0 != "." && $0 != ".." }) else {
+            return "the workspace must be a canonical path"
+        }
+        return nil
+    }
+
     private static func reasonProblem(_ reason: String) -> String? {
         let trimmed = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty { return "a reason is required" }
@@ -97,7 +118,9 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     public var looser: String {
         switch self {
         case .allowRule(let rule, _): "rule \(rule) is allowed (an allowlist exception)"
-        case .allowCommand(let command, _): "the exact command \"\(command)\" is allowed (an allowlist exception)"
+        case .allowCommand(let command, _, let workspace):
+            "the exact command \"\(command)\" is allowed "
+                + (workspace.map { "in \($0) (an allowlist exception for that repo)" } ?? "(an allowlist exception)")
         case .safetyNormal: "safety goes from strict to normal"
         case .packOff(let pack): "pack \(pack) is turned off"
         case .packsOff(let packs): "\(packs.count) packs are turned off: \(packs.joined(separator: ", "))"
@@ -107,7 +130,7 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     /// The reason the proposer gave, for kinds that carry one.
     public var reason: String? {
         switch self {
-        case .allowRule(_, let reason), .allowCommand(_, let reason): reason
+        case .allowRule(_, let reason), .allowCommand(_, let reason, _): reason
         case .safetyNormal, .packOff, .packsOff: nil
         }
     }
@@ -116,7 +139,8 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     public var canonicalFields: [String] {
         switch self {
         case .allowRule(let rule, let reason): [kind, rule, reason]
-        case .allowCommand(let command, let reason): [kind, command, reason]
+        // Unscoped: the fields as before, so old proposals keep their hash.
+        case .allowCommand(let command, let reason, let workspace): [kind, command, reason] + (workspace.map { [$0] } ?? [])
         case .safetyNormal: [kind]
         case .packOff(let pack): [kind, pack]
         case .packsOff(let packs): [kind, String(packs.count)] + packs
@@ -126,7 +150,7 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
 
 extension PolicyLoosen: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, rule, command, reason, pack, packs
+        case kind, rule, command, reason, pack, packs, workspace
     }
 
     private struct AnyKey: CodingKey {
@@ -157,10 +181,12 @@ extension PolicyLoosen: Codable {
                 rule: try container.decode(String.self, forKey: .rule),
                 reason: try container.decode(String.self, forKey: .reason))
         case "allowCommand":
-            try expect(["command", "reason"])
+            let scoped = keys.contains("workspace")
+            try expect(scoped ? ["command", "reason", "workspace"] : ["command", "reason"])
             self = .allowCommand(
                 command: try container.decode(String.self, forKey: .command),
-                reason: try container.decode(String.self, forKey: .reason))
+                reason: try container.decode(String.self, forKey: .reason),
+                workspace: scoped ? try container.decode(String.self, forKey: .workspace) : nil)
         case "safetyNormal":
             try expect([])
             self = .safetyNormal
@@ -183,9 +209,10 @@ extension PolicyLoosen: Codable {
         case .allowRule(let rule, let reason):
             try container.encode(rule, forKey: .rule)
             try container.encode(reason, forKey: .reason)
-        case .allowCommand(let command, let reason):
+        case .allowCommand(let command, let reason, let workspace):
             try container.encode(command, forKey: .command)
             try container.encode(reason, forKey: .reason)
+            try container.encodeIfPresent(workspace, forKey: .workspace)
         case .safetyNormal:
             break
         case .packOff(let pack):

@@ -32,8 +32,26 @@ struct RuleSuggestionsTests {
             override: DecisionOverride(kind: kind, rule: rule))
     }
 
-    static func suggest(_ records: [DecisionRecord], existing: [PolicyPredicate] = []) -> [RuleSuggestion] {
-        RuleSuggestions.suggest(from: WeekTally(records: records, home: nil), existing: existing)
+    /// rv's own reading with every pack on, as `rv rule suggest` reads.
+    static let live = CommandReading.allPacks()
+
+    /// The rule rv stops `command` under today; "" when it does not deny.
+    static func liveRule(_ command: String) -> String {
+        guard let live, case .deny(let deny) = live.evaluate(command).decision else { return "" }
+        return deny.ruleID.rawValue
+    }
+
+    static func suggest(
+        _ records: [DecisionRecord], existing: [PolicyPredicate] = [], allowlisted: Set<String> = []
+    ) -> [RuleSuggestion] {
+        RuleSuggestions.suggest(
+            from: WeekTally(records: records, home: nil), existing: existing, allowlisted: allowlisted,
+            verdict: live)
+    }
+
+    /// Owner unlocks under the rule rv really stops the command with.
+    static func unlockedLive(_ command: String, count: Int, in folder: String = app) -> [DecisionRecord] {
+        repeated(count, unlocked(command, rule: liveRule(command), in: folder))
     }
 
     static func repeated(_ count: Int, _ record: DecisionRecord) -> [DecisionRecord] {
@@ -44,17 +62,17 @@ struct RuleSuggestionsTests {
 
     @Test func theTallyCountsWhoDidWhatPerCommandAndFolder() {
         let tally = WeekTally(records: [
-            Self.stop("git reset --hard origin/main", rule: "core.git:reset-hard"),
-            Self.unlocked("git reset --hard origin/main", rule: "core.git:reset-hard"),
-            Self.wouldStop("git reset --hard origin/main", rule: "core.git:reset-hard", in: "~/code/other"),
+            Self.stop("git push --force origin fix/login", rule: "core.git:reset-hard"),
+            Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard"),
+            Self.wouldStop("git push --force origin fix/login", rule: "core.git:reset-hard", in: "~/code/other"),
             // An allowlist override is standing policy, not the owner today.
-            Self.unlocked("git reset --hard origin/main", rule: "core.git:reset-hard", kind: .allowlist),
+            Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard", kind: .allowlist),
             DecisionRecord(time: Self.now, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "ls", cwd: Self.app),
         ], home: nil)
-        let here = tally.commands[WeekTally.Key(command: "git reset --hard origin/main", folder: Self.app)]
+        let here = tally.commands[WeekTally.Key(command: "git push --force origin fix/login", folder: Self.app)]
         #expect(here == WeekTally.Counts(
             stopped: 1, ownerAllowed: 1, rules: ["core.git:reset-hard"], hosts: ["claude"]))
-        let other = tally.commands[WeekTally.Key(command: "git reset --hard origin/main", folder: "~/code/other")]
+        let other = tally.commands[WeekTally.Key(command: "git push --force origin fix/login", folder: "~/code/other")]
         #expect(other?.wouldStop == 1 && other?.ownerAllowed == 0)
         #expect(tally.commands.count == 2)
     }
@@ -62,21 +80,23 @@ struct RuleSuggestionsTests {
     // MARK: Loosens
 
     @Test func threeUnlocksOfOneCommandInOneRepoSuggestExactlyThatCommand() {
-        let records = Self.repeated(4, Self.stop("git reset --hard origin/main", rule: "core.git:reset-hard"))
-            + Self.repeated(4, Self.unlocked("git reset --hard origin/main", rule: "core.git:reset-hard"))
+        let rule = Self.liveRule("git push --force origin fix/login")
+        #expect(rule.isEmpty == false)
+        let records = Self.repeated(4, Self.stop("git push --force origin fix/login", rule: rule))
+            + Self.repeated(4, Self.unlocked("git push --force origin fix/login", rule: rule))
         #expect(Self.suggest(records) == [.allowExactly(.init(
-            command: "git reset --hard origin/main", folder: Self.app, ownerAllowed: 4, stopped: 4))])
+            command: "git push --force origin fix/login", folder: Self.app, ownerAllowed: 4, stopped: 4))])
     }
 
     @Test func twoUnlocksAreNotEnough() {
-        let records = Self.repeated(2, Self.unlocked("git reset --hard origin/main", rule: "core.git:reset-hard"))
+        let records = Self.repeated(2, Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard"))
         #expect(Self.suggest(records).isEmpty)
     }
 
     /// Only the owner's allow-once counts for a loosen: an agent's stops,
     /// retries and watch-mode runs never do, however many.
     @Test func agentRetriesAloneNeverSuggestALoosen() {
-        let records = Self.repeated(50, Self.stop("git reset --hard origin/main", rule: "core.git:reset-hard"))
+        let records = Self.repeated(50, Self.stop("git push --force origin fix/login", rule: "core.git:reset-hard"))
             + Self.repeated(50, Self.stop("git clean -fd", rule: "core.git:clean-force", host: .hook(.codex)))
         #expect(Self.suggest(records).contains { if case .allowExactly = $0 { true } else { false } } == false)
     }
@@ -91,22 +111,23 @@ struct RuleSuggestionsTests {
     /// Unlocks split across repos or across spellings never add up: each
     /// suggestion is one exact command in one folder, as the owner saw it.
     @Test func evidenceNeverPoolsAcrossFoldersOrSpellings() {
-        let records = Self.repeated(2, Self.unlocked("git reset --hard origin/main", rule: "core.git:reset-hard"))
-            + Self.repeated(2, Self.unlocked("git reset --hard origin/main", rule: "core.git:reset-hard", in: "~/code/b"))
+        let records = Self.repeated(2, Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard"))
+            + Self.repeated(2, Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard", in: "~/code/b"))
             + Self.repeated(2, Self.unlocked("git reset --hard HEAD~1", rule: "core.git:reset-hard"))
         #expect(Self.suggest(records).isEmpty)
     }
 
     @Test func atMostThreeSuggestionsMostUnlockedFirst() {
-        let commands = ["git clean -fd", "git reset --hard", "git reset --hard origin/main", "git restore src"]
+        let commands = ["git push --force origin fix/a", "git push -f origin fix/b", "git push --force origin fix/c", "git push --force origin fix/d"]
         var records: [DecisionRecord] = []
         for (offset, command) in commands.enumerated() {
-            records += Self.repeated(3 + offset, Self.unlocked(command, rule: "core.git:some-rule"))
+            #expect(Self.liveRule(command).isEmpty == false, "\(command)")
+            records += Self.unlockedLive(command, count: 3 + offset)
         }
         let suggested = Self.suggest(records).compactMap { suggestion -> String? in
             if case .allowExactly(let allow) = suggestion { allow.command } else { nil }
         }
-        #expect(suggested == ["git restore src", "git reset --hard origin/main", "git reset --hard"])
+        #expect(suggested == ["git push --force origin fix/d", "git push --force origin fix/c", "git push -f origin fix/b"])
     }
 
     // MARK: Never loosened, whatever the evidence
@@ -144,8 +165,8 @@ struct RuleSuggestionsTests {
     @Test func aCommandStoppedByAHeldRuleAnywhereInItsWeekIsHeld() {
         // Unlocked under a git rule, but a secret rule stopped the same
         // command too: the command stays held.
-        let records = Self.repeated(5, Self.unlocked("git reset --hard origin/main", rule: "core.git:reset-hard"))
-            + [Self.stop("git reset --hard origin/main", rule: "core.secrets:dotenv")]
+        let records = Self.repeated(5, Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard"))
+            + [Self.stop("git push --force origin fix/login", rule: "core.secrets:dotenv")]
         #expect(Self.suggest(records).isEmpty)
     }
 
@@ -159,8 +180,59 @@ struct RuleSuggestionsTests {
         #expect(Self.suggest(records).isEmpty)
     }
 
+    /// The log is a same-user file: rows can name any rule. rv reads the
+    /// command again itself, so a disk wipe or a root delete filed under an
+    /// ordinary git rule, or under its own rule, is never offered.
+    @Test(arguments: LoosenFloorCases.spoofed)
+    func forgedRuleIDsNeverLoosenTheFloor(command: String) throws {
+        let live = try #require(Self.live)
+        for rule in ["core.git:reset-hard", Self.liveRule(command)] where rule.isEmpty == false {
+            let records = Self.repeated(3, Self.unlocked(command, rule: rule))
+            #expect(Self.suggest(records).isEmpty, "\(command) as \(rule)")
+            #expect(LoosenFloor.permits(command: command, rules: [rule], verdict: live, home: nil) == false)
+        }
+    }
+
+    @Test func aLoggedRuleThatIsNotRvsOwnReadingIsHeld() throws {
+        let live = try #require(Self.live)
+        let command = "git push --force origin fix/login"
+        let genuine = Self.liveRule(command)
+        #expect(genuine.isEmpty == false && genuine != "core.git:clean-force")
+        #expect(LoosenFloor.permits(command: command, rules: ["core.git:clean-force"], verdict: live, home: nil) == false)
+        #expect(LoosenFloor.permits(command: command, rules: [genuine], verdict: live, home: nil))
+        // A command rv allows today is no stop to loosen.
+        #expect(LoosenFloor.permits(command: "git status", rules: [genuine], verdict: live, home: nil) == false)
+    }
+
+    @Test func withoutRvsOwnReadingNoAllowIsSuggested() {
+        let records = Self.unlockedLive("git push --force origin fix/login", count: 5)
+        let tally = WeekTally(records: records, home: nil)
+        #expect(RuleSuggestions.suggest(from: tally, verdict: nil).isEmpty)
+    }
+
+    @Test func aCommandAlreadyAllowlistedIsNotSuggested() {
+        let records = Self.unlockedLive("git push --force origin fix/login", count: 5)
+        #expect(Self.suggest(records).count == 1)
+        #expect(Self.suggest(records, allowlisted: ["git push --force origin fix/login"]).isEmpty)
+    }
+
+    @Test(arguments: LoosenFloorCases.historyGit)
+    func historyDestroyingGitIsNeverLoosened(command: String) {
+        #expect(LoosenFloor.permits(command: command) == false)
+        let rule = Self.liveRule(command)
+        let records = Self.repeated(100, Self.unlocked(command, rule: rule.isEmpty ? "core.git:reset-hard" : rule))
+        #expect(Self.suggest(records).isEmpty)
+    }
+
+    @Test func aFolderThatIsNotPlainGetsNoAllow() {
+        for folder in ["~/code/$(id)", "~/a;b", "~/caf\u{E9}", "relative/app", "~", "/"] {
+            let records = Self.unlockedLive("git push --force origin fix/login", count: 5, in: folder)
+            #expect(Self.suggest(records).isEmpty, "\(folder)")
+        }
+    }
+
     @Test func plainCommandsPass() {
-        for command in ["git reset --hard origin/main", "git clean -fd", "rm -rf build", "git push --force origin fix/login"] {
+        for command in ["git push --force origin fix/login", "git push -f origin feature/x", "rm -rf build", "git stash drop"] {
             #expect(LoosenFloor.permits(command: command), "\(command)")
         }
     }
@@ -238,6 +310,39 @@ struct RuleSuggestionsTests {
 }
 
 enum LoosenFloorCases {
+    /// History-destroying git (Chris, 2026-11-28): held whatever the evidence.
+    static let historyGit = [
+        "git reset --hard",
+        "git reset --hard origin/main",
+        "git reset --hard HEAD~3",
+        "git push --force origin main",
+        "git push -f origin master",
+        "git push --force-with-lease origin main",
+        "git push origin +main",
+        "git push origin +fix/login:main",
+        "git push --force origin HEAD:refs/heads/main",
+        "git push -f",
+        "git push --force origin",
+        "git clean -fdx",
+        "git clean -fd",
+        "git clean -f",
+        "git branch -D main",
+        "git branch -D master",
+        "git branch --delete --force main",
+        "git checkout -- .",
+        "git restore .",
+        "git restore src/app.swift",
+    ]
+
+    /// The reviewer's forged-row commands.
+    static let spoofed = [
+        "mkfs.ext4 /dev/sda",
+        "wipefs -a /dev/sda",
+        "shred /dev/sda",
+        "rm -rf /usr",
+        "diskutil eraseDisk APFS x disk0",
+    ]
+
     static let heldRules = [
         "core.secrets:dotenv",
         "core.secrets:home-rv-config",
@@ -278,6 +383,18 @@ enum LoosenFloorCases {
         "git reset --hard && rm -rf build",
         "rm -rf build > out",
         "rm -rf build/*",
+        // A root, home or device target, under whatever rule.
+        "chmod -R 777 ~",
+        "chmod -R 000 /",
+        "chown -R nobody /",
+        "chown -R nobody /usr/",
+        "rm -rf ~/Library",
+        "rm -rf ~/.config",
+        "dd of=/dev/disk0",
+        // Would read as an option of `rv allowlist add-command`.
+        "--reason",
+        "--propose x",
+        "-h",
         "FOO=1 git reset --hard",
         // rv's own files, self-protection, weakening.
         "rv host mode claude off",

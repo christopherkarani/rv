@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVEngine
 import RVHistory
+import RVIPC
 import RVPolicy
 import RVService
 
@@ -130,11 +131,21 @@ struct AllowlistAddCommand: AsyncParsableCommand {
     @Flag(name: .customLong("propose"), help: "Send it to the owner as a proposal; change nothing now.")
     var propose = false
 
+    @Flag(name: .customLong("here"), help: "Only in this repo (the git root above the current folder).")
+    var here = false
+
+    @Option(name: .customLong("workspace"), help: "Only in this repo folder (resolved, symlinks followed).")
+    var workspacePath: String?
+
     @OptionGroup
     var layer: AllowlistLayerFlags
 
     @OptionGroup
     var format: FormatFlags
+
+    func validate() throws {
+        if here, workspacePath != nil { throw ValidationError("give --here or --workspace, not both") }
+    }
 
     func run() async throws {
         try layer.refuseUnsupported()
@@ -143,9 +154,26 @@ struct AllowlistAddCommand: AsyncParsableCommand {
         guard trimmed.isEmpty == false else {
             try ctx.fail("rv allowlist add-command: reason required\n", exitCode: ExitStatus.usage.rawValue)
         }
+        var workspace: String?
+        if here || workspacePath != nil {
+            let asked = workspacePath.map { AllowlistScope.expandingHome($0) } ?? CLIProcess.workspacePath()
+            guard let resolved = AllowlistScope.repo(for: asked, gitRoot: here) else {
+                try ctx.fail(
+                    "rv allowlist add-command: \(DisplayedText.field(asked)) is not a folder rv can resolve, "
+                        + "or it is /. Nothing changed.\n", exitCode: ExitStatus.usage.rawValue)
+            }
+            workspace = resolved
+        }
+        // The owner approves the command they can read: the whole of it,
+        // escaped as allow-once's prompt escapes it, and never cut.
+        guard let summary = AllowlistCommandPromptText.summary(command: command, workspace: workspace) else {
+            try ctx.fail(
+                "rv allowlist add-command: the command is too long to show in full in the owner's prompt. "
+                    + "Nothing changed.\n", exitCode: ExitStatus.usage.rawValue)
+        }
         let route = try await LoosenRoute.ownerOrProposal(
-            .allowCommand(command: command, reason: trimmed),
-            summary: "add allowlist exception for an exact command", command: "allowlist add-command",
+            .allowCommand(command: command, reason: trimmed, workspace: workspace),
+            summary: summary, command: "allowlist add-command",
             propose: propose)
         guard case .owner(let authorization) = route else { return }
         let shell = ShellCommand(rawValue: command)
@@ -155,13 +183,14 @@ struct AllowlistAddCommand: AsyncParsableCommand {
             reason: trimmed,
             addedAt: Date(),
             maskedPayloadDigest: maskedPayloadContentDigest(Normalize.maskedSegments(of: shell)),
-            invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))
+            invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell)),
+            workspace: workspace
         )
         do {
             try await ConfigChangeAudit.$authorization.withValue(authorization) {
                 try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty)
             }
-            ctx.writeStdout("added exact command\n")
+            ctx.writeStdout(workspace.map { "added exact command in \(DisplayedText.field($0))\n" } ?? "added exact command\n")
         } catch OwnerConfigWriteError.unreadable {
             try ctx.fail("rv allowlist add-command: invalid allowlist.toml\n", exitCode: 2)
         } catch OwnerConfigWriteError.unwritable {
@@ -251,7 +280,8 @@ struct AllowlistList: AsyncParsableCommand {
                     case .rule(let ruleID):
                         ctx.writeStdout("rule \(DisplayedText.field(ruleID.rawValue)) — \(DisplayedText.field(entry.reason))\(mark)\n")
                     case .exactCommand(let command):
-                        ctx.writeStdout("exact \(DisplayedText.field(command.rawValue)) — \(DisplayedText.field(entry.reason))\(mark)\n")
+                        let scope = entry.workspace.map { " in \(DisplayedText.field($0))" } ?? ""
+                        ctx.writeStdout("exact \(DisplayedText.field(command.rawValue))\(scope) — \(DisplayedText.field(entry.reason))\(mark)\n")
                     }
                 }
             }
@@ -284,5 +314,56 @@ struct AllowlistValidate: AsyncParsableCommand {
         case .ok:
             CommandContext.writeStdout("allowlist: ok\n")
         }
+    }
+}
+
+/// What the owner's prompt names for `rv allowlist add-command`: the exact
+/// command, through `DisplayedText.approvalField` as
+/// `AllowOncePromptText` shows one, so the sheet shows what is allowed.
+/// Nil when it does not fit in full; the caller refuses then.
+/// The prompt is also the `owner.action` audit subject, so a credential
+/// on the line is redacted first (`CommandLineRedaction`); the entry
+/// itself is still bound to the exact command.
+enum AllowlistCommandPromptText {
+    static func summary(command: String, workspace: String? = nil) -> String? {
+        let shown = DisplayedText.approvalField(CommandLineRedaction.redact(command))
+        guard shown.unicodeScalars.count <= AllowOncePromptText.maxCommandScalars else { return nil }
+        let scope: String
+        if let workspace {
+            let folder = DisplayedText.approvalField(workspace)
+            guard folder.unicodeScalars.count <= AllowOncePromptText.maxCwdScalars else { return nil }
+            scope = "only in \(folder)"
+        } else {
+            scope = "in every folder"
+        }
+        let summary = "add an allowlist exception for exactly \"\(shown)\" \(scope)"
+        guard summary.utf8.count <= ConfirmOwnerActionParams.maxSummaryBytes else { return nil }
+        return summary
+    }
+}
+
+/// Where `--here` and `--workspace` limit an exact-command exception: the
+/// path resolved by `realpath` (symlinks followed, so a link cannot widen
+/// it), then, for `--here`, the nearest folder above it holding `.git`.
+enum AllowlistScope {
+    static func repo(for path: String, gitRoot: Bool) -> String? {
+        guard let resolved = AllowlistWorkspace.canonical(path) else { return nil }
+        var root = resolved
+        if gitRoot {
+            var candidate = resolved
+            while candidate != "/" {
+                if FileManager.default.fileExists(atPath: candidate + "/.git") { root = candidate; break }
+                candidate = (candidate as NSString).deletingLastPathComponent
+            }
+        }
+        return AllowlistWorkspace.isCanonicalForm(root) ? root : nil
+    }
+
+    /// `~` and `~/…` against `HOME`, as a shell would before rv sees it.
+    static func expandingHome(_ path: String) -> String {
+        guard path == "~" || path.hasPrefix("~/"), let home = CLIProcess.environment()["HOME"], home.hasPrefix("/") else {
+            return path
+        }
+        return home + path.dropFirst()
     }
 }

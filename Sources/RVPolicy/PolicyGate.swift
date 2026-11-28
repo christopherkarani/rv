@@ -37,7 +37,8 @@ public enum PolicyGate {
         rebaseInProgress: Bool = false,
         safety: SafetyLevel = .strict,
         maskedSegments: [String]? = nil,
-        invocationPrefix: [String]? = nil
+        invocationPrefix: [String]? = nil,
+        canonicalCwd: String? = nil
     ) -> PolicyDecision {
         switch result.decision {
         case .allow:
@@ -57,7 +58,8 @@ public enum PolicyGate {
                 matchingView: result.matchingView,
                 now: now,
                 maskedSegments: maskedSegments,
-                invocationPrefix: invocationPrefix
+                invocationPrefix: invocationPrefix,
+                canonicalCwd: canonicalCwd
             ) {
                 return allowDecision(result, override: .allowlist)
             }
@@ -69,7 +71,8 @@ public enum PolicyGate {
                     matchingView: result.matchingView,
                     now: now,
                     maskedSegments: maskedSegments,
-                    invocationPrefix: invocationPrefix
+                    invocationPrefix: invocationPrefix,
+                    canonicalCwd: canonicalCwd
                 )
                 ? withRecoveryText(result) : result
             guard cwd != nil, result.matchingView.isEmpty == false else {
@@ -103,6 +106,7 @@ public enum PolicyGate {
         safety: SafetyLevel = .strict,
         maskedSegments: [String]? = nil,
         invocationPrefix: [String] = [],
+        canonicalCwd: String? = nil,
         claim: @Sendable () -> Bool = { true }
     ) async -> PolicyDecision {
         let withoutGrant = decision(
@@ -114,7 +118,8 @@ public enum PolicyGate {
             rebaseInProgress: rebaseInProgress,
             safety: safety,
             maskedSegments: maskedSegments,
-            invocationPrefix: invocationPrefix
+            invocationPrefix: invocationPrefix,
+            canonicalCwd: canonicalCwd
         )
         if RulePinning.blocksAllowOverride(result) {
             return withoutGrant
@@ -141,7 +146,8 @@ public enum PolicyGate {
             rebaseInProgress: rebaseInProgress,
             safety: safety,
             maskedSegments: maskedSegments,
-            invocationPrefix: invocationPrefix
+            invocationPrefix: invocationPrefix,
+            canonicalCwd: canonicalCwd
         )
     }
 
@@ -156,7 +162,8 @@ public enum PolicyGate {
         rebaseInProgress: Bool = false,
         safety: SafetyLevel = .strict,
         maskedSegments: [String]? = nil,
-        invocationPrefix: [String] = []
+        invocationPrefix: [String] = [],
+        canonicalCwd: String? = nil
     ) async -> PolicyDecision {
         let withoutGrant = decision(
             for: result,
@@ -167,7 +174,8 @@ public enum PolicyGate {
             rebaseInProgress: rebaseInProgress,
             safety: safety,
             maskedSegments: maskedSegments,
-            invocationPrefix: invocationPrefix
+            invocationPrefix: invocationPrefix,
+            canonicalCwd: canonicalCwd
         )
         guard let cwd = honorCwd(result, cwd: cwd, withoutGrant: withoutGrant) else {
             return withoutGrant
@@ -188,7 +196,8 @@ public enum PolicyGate {
             rebaseInProgress: rebaseInProgress,
             safety: safety,
             maskedSegments: maskedSegments,
-            invocationPrefix: invocationPrefix
+            invocationPrefix: invocationPrefix,
+            canonicalCwd: canonicalCwd
         )
     }
 
