@@ -97,7 +97,21 @@ enum MCPAdoptRun {
         {
             return .failure(failure)
         }
+        recordAdopted(survey, configDirectory: environment.configDirectory)
         return route(survey, preview: preview, request: request, environment: environment)
+    }
+
+    /// Notes the servers this add imported, and the hosts it took them
+    /// from, for `rv mcp remove --forget`.
+    static func recordAdopted(_ survey: MCPAdoptionSurvey, configDirectory: URL) {
+        guard survey.imports.servers.isEmpty == false else { return }
+        var adopted = MCPAdoptedServers.load(configDirectory: configDirectory)
+        for server in survey.imports.servers {
+            for row in survey.rows where row.name == server.name && row.isAdopted {
+                adopted[server.name, default: []].insert(row.host)
+            }
+        }
+        MCPAdoptedServers.save(adopted, configDirectory: configDirectory)
     }
 
     static func changedSinceConfirmed(_ path: String, again: String, home: URL) -> String {
@@ -278,6 +292,7 @@ struct MCPRemove: AsyncParsableCommand {
         abstract: "Put back the host entries `rv mcp add` pointed at rv, when they are unchanged; --forget also takes their servers and keys out of rv.")
 
     @Argument(help: "Only this host. Default: every host.") var host: String?
+    @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @Flag(help: "Also forget the servers no host still runs through rv, and the keys only they read.") var forget = false
     @Flag(help: "Show what would change; change nothing.") var preview = false
 
@@ -287,7 +302,8 @@ struct MCPRemove: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp remove", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch await MCPAdoptRun.remove(
-            hosts: try MCPAdoptRun.host(host), typed: host, forget: forget, preview: preview, environment: environment,
+            hosts: try MCPAdoptRun.host(host), typed: host, project: MCPRun.projectURL(project), forget: forget,
+            preview: preview, environment: environment,
             show: { ctx.writeStdout(MCPAdoptRun.paint($0)) })
         {
         case .failure(let failure): try ctx.fail(MCPAdoptRun.paint(failure.message + "\n", fd: STDERR_FILENO), exitCode: failure.exitCode)

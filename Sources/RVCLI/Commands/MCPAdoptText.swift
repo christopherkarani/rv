@@ -193,12 +193,12 @@ enum MCPAdoptText {
 
     /// What `--forget` did. A stop part way names what landed and what did not.
     static func forgot(_ outcome: MCPAdoptRun.ForgetOutcome, plan: MCPForgetPlan) -> [String] {
-        guard plan.isEmpty == false else { return ["  nothing to forget", "\(Glyph.next.rawValue) rv mcp list"] }
+        let kept = plan.kept.map { "  \(Glyph.watched.rawValue) \(MCPDisplayedText.field($0.name)) stays: \(MCPDisplayedText.field($0.reason))" }
+        guard plan.isEmpty == false else { return ["  nothing to forget"] + kept + ["\(Glyph.next.rawValue) rv mcp list"] }
         var lines: [String] = []
         if outcome.serversForgotten {
             lines.append("\(Glyph.done.rawValue) rv forgot \(serverCount(plan.servers.count)): \(names(plan.servers))")
         }
-        let kept = plan.kept.map { "  \(Glyph.watched.rawValue) \(MCPDisplayedText.field($0.name)) stays: \(MCPDisplayedText.field($0.reason))" }
         if outcome.deleted.isEmpty == false {
             lines.append("  \(keyCount(outcome.deleted.count)) deleted: \(names(outcome.deleted))")
         }

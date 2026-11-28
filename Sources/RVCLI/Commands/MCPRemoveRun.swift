@@ -11,7 +11,8 @@ extension MCPAdoptRun {
     /// runs through rv, and delete the keys only they read. Owner-only,
     /// like add, and one confirmation covers all of it.
     static func remove(
-        hosts: Set<MCPHost>?, typed: String?, forget: Bool = false, preview: Bool, environment: MCPEnvironment,
+        hosts: Set<MCPHost>?, typed: String?, project: URL? = nil, forget: Bool = false, preview: Bool,
+        environment: MCPEnvironment,
         show: @escaping @Sendable (String) -> Void
     ) async -> Result<String, CommandFailure> {
         let words = MCPAdoptText.words("remove", typed: typed) + (forget ? " --forget" : "")
@@ -24,7 +25,7 @@ extension MCPAdoptRun {
         let scopes: [MCPHost?] = selected.map { $0.map(Optional.some) } ?? [nil]
         let changes = scopes.flatMap { MCPAdoption.undoPreview(records: records, host: $0) }
         let relaid = Set(changes.map(\.path)).filter { MCPAdoption.isRelaid(URL(fileURLWithPath: $0)) }
-        let state = forgetState(changes: changes, hosts: hosts, environment: environment)
+        let state = forgetState(changes: changes, hosts: hosts, project: project, environment: environment)
         if forget, case .failure(let failure) = state { return .failure(failure) }
         let plan = (try? state.get())?.plan ?? MCPForgetPlan()
         var lines = changes.isEmpty && forget
@@ -67,8 +68,32 @@ extension MCPAdoptRun {
             return .success(done.joined(separator: "\n") + "\n")
         }
         done = done.filter { $0.hasPrefix("  rv's mcp.json") == false }
-        let outcome = commitForget(loaded, environment: environment)
-        let report = done + MCPAdoptText.forgot(outcome, plan: plan)
+        // Re-plan from what is on disk now: undo may have left an entry
+        // that changed during the prompt, and mcp.json or secrets.json may
+        // have changed. Forget no more than the owner confirmed.
+        let now: ForgetState
+        switch forgetState(changes: [], hosts: hosts, project: project, environment: environment) {
+        case .failure(let failure):
+            return .failure(CommandFailure((done + [failure.message.components(separatedBy: "\n")[0]
+                + "; nothing was forgotten"]).joined(separator: "\n")))
+        case .success(let fresh): now = fresh
+        }
+        if now.base.bytes != loaded.base.bytes || now.secrets != loaded.secrets {
+            let file = now.base.bytes != loaded.base.bytes ? MCPConfiguration.fileName : SecretsConfiguration.fileName
+            return .failure(CommandFailure((done + [
+                "\(CommandVocabulary.Glyph.stopped.rawValue) \(file) changed since you confirmed; nothing forgotten",
+                "\(CommandVocabulary.Glyph.next.rawValue) \(again)",
+            ]).joined(separator: "\n")))
+        }
+        var final = now
+        final.plan = now.plan.narrowed(to: plan)
+        let outcome = commitForget(final, environment: environment)
+        if outcome.serversForgotten {
+            var adopted = MCPAdoptedServers.load(configDirectory: environment.configDirectory)
+            for name in final.plan.servers { adopted[name] = nil }
+            MCPAdoptedServers.save(adopted, configDirectory: environment.configDirectory)
+        }
+        let report = done + MCPAdoptText.forgot(outcome, plan: final.plan)
         return outcome.failed ? .failure(CommandFailure(report.joined(separator: "\n"))) : .success(report.joined(separator: "\n") + "\n")
     }
 
@@ -81,7 +106,7 @@ extension MCPAdoptRun {
     }
 
     static func forgetState(
-        changes: [MCPRouteChange], hosts: Set<MCPHost>?, environment: MCPEnvironment
+        changes: [MCPRouteChange], hosts: Set<MCPHost>?, project: URL?, environment: MCPEnvironment
     ) -> Result<ForgetState, CommandFailure> {
         let base: MCPRun.MCPStoredConfiguration
         switch MCPRun.readSnapshot(environment) {
@@ -93,11 +118,16 @@ extension MCPAdoptRun {
         case .failure(let error): return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \(error.message); nothing changed"))
         case .success(let loaded): secrets = loaded
         }
-        // The project is not read: a project entry routing a server keeps
-        // it only when its file is in the setup manifest, which undo reads.
-        let inventory = MCPInventory.discover(home: environment.home, project: nil, environment: environment.processEnvironment)
+        // Every place a server may still be routed: the host entries (the
+        // project's too, as add reads them) and every manifest entry still
+        // as rv wrote it, wherever its file is.
+        let inventory = MCPInventory.discover(home: environment.home, project: project, environment: environment.processEnvironment)
+        let stillRouted = MCPAdoption.undoPreview(
+            records: MCPAdoption.setupRecords(configDirectory: environment.configDirectory), host: nil)
         let plan = MCPAdoption.forgetPlan(
-            removing: changes, hosts: hosts, entries: inventory.entries, configuration: base.configuration, secrets: secrets)
+            adopted: MCPAdoptedServers.load(configDirectory: environment.configDirectory), hosts: hosts,
+            removing: changes, stillRouted: stillRouted, entries: inventory.entries,
+            configuration: base.configuration, secrets: secrets)
         if plan.isEmpty == false {
             let integrity = MCPIntegrity.status(
                 of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)

@@ -188,8 +188,9 @@ rv mcp add
   servers and their keys stay in `mcp.json` and the Keychain, and rv
   names them with the command that forgets them.
 - `rv mcp remove [<host>] --forget` also takes out of `mcp.json` (signed
-  again) the servers no host still runs through rv, and deletes the
-  keys only they read, by name. A server another host still routes
+  again) the servers `rv mcp add` brought in that no host still runs
+  through rv, and deletes the keys rv's import made only for them, by
+  name. A key you made yourself stays. A server another host still routes
   through rv stays, and so does a key another server reads; rv says
   which and why. It is off unless you ask, owner-only, and the one
   confirmation covers the put-back and the forgetting. If a key cannot

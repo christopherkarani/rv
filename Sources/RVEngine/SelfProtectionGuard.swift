@@ -535,7 +535,7 @@ private func isWeakeningSub(
         // process with no terminal before reading anything.
         // `remove --forget` also deletes servers and keys: never an agent's, preview or not.
         case "add", "remove":
-            if sub == "remove", tail.contains("--forget") {
+            if sub == "remove", tail.contains(where: { $0.lowercased().hasPrefix("--forget") }) {
                 return true
             }
             return literalRV && onlyReads(tail, flag: "--preview") == false
