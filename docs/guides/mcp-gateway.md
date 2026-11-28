@@ -97,7 +97,7 @@ can write, at most 1 MiB, at most 128 servers. Unknown keys are errors.
 | --- | --- | --- | --- |
 | `name` | yes | yes | 1 to 64 of `A-Z a-z 0-9 . _ -`; unique |
 | `description` | yes | yes | Shown in reviews |
-| `command`, `args` | yes | no | What to run; found on `PATH` through `/usr/bin/env`. `args` may hold `${secret:NAME}` |
+| `command`, `args` | yes | no | What to run; found on `PATH` through `/usr/bin/env`. A `${secret:NAME}` in `args` turns the server off: `ps` shows arguments to every user. Use `secrets` |
 | `env` | yes | no | Literal, non-secret environment values |
 | `secrets` | yes | no | `{"VAR": "SECRET_NAME"}`: the server gets the real value in `VAR`, and rv scrubs it from what the server returns |
 | `placeholders` | yes | no | Secret names handed as placeholders (macOS only) |
@@ -162,30 +162,69 @@ Remote servers are never caged.
 
 ## Getting servers into mcp.json
 
-You can write `mcp.json` by hand and then trust it. Or let rv copy what
-your agent already has:
+You can write `mcp.json` by hand and then trust it. Or let rv find what
+your agents already have, in every host it knows:
 
 ```bash
-rv mcp list
+rv mcp add --preview
 ```
 
 ```bash
-rv mcp onboard --host cursor --dry-run
+rv mcp add
 ```
 
-```bash
-rv mcp onboard --host cursor
-```
-
+- `rv mcp add [<host>]` reads each host's MCP config (it never starts a
+  server), says how many servers it found and how many do not run
+  through rv, gives one line for each server it has to leave out and
+  why, and shows every host config entry it would rewrite, before and
+  after, with environment and header values masked. With one
+  confirmation (you present, at your own terminal) it imports the
+  servers, moves literal credentials into rv keys by name, and points
+  the hosts at `rv mcp serve`, keeping a copy of each file first in
+  `~/.config/rv/backups`. `--preview` changes nothing. `claude` is
+  short for `claude-code`.
+- `rv mcp remove [<host>]` puts back every entry `rv mcp add` (or
+  `rv mcp setup`) rewrote that is still as rv wrote it. The reviewed
+  servers and their keys stay in `mcp.json` and the Keychain.
+- rv writes exactly the rewrites you confirmed: if a host file changes
+  after rv showed it, nothing is rewritten and rv says which file. A
+  host file rv will not rewrite (comments it would lose, a symbolic
+  link, bytes it cannot read) leaves only its own servers, each with
+  the reason. A server whose name `mcp.json` already uses for a
+  different server is left too: rename one. Codex servers are marked
+  `◐ needs you` with the one `codex mcp` command to run; rv does not
+  rewrite TOML, so they have no undo.
+- The backups and rv's undo record (`~/.config/rv/mcp-setup.json`) keep
+  the original entries, credentials included, readable only by you.
+- Agents can run `--preview`, never `add` or `remove` themselves.
+  `rv mcp setup` is owner-only too, and so is `rv mcp onboard` except
+  with `--dry-run`: `--rv-path` picks the program every routed server
+  launches.
 - `rv mcp import --host <host>` copies a host's servers into `mcp.json`
   (literal credentials move into the Keychain or keyring); it needs you
   present.
 - `rv mcp setup --host <host>` rewrites the host's own config so each
   server runs as `rv mcp serve --server <name>`; `--undo` restores the
   entries it changed. Restart the host afterwards.
-- `rv mcp onboard --host <host>` does both.
+- `rv mcp onboard --host <host>` does both for one host.
 - Imported servers start with every tool on **ask**. Add `allow` rules
-  and a `sandbox` as you review them.
+  as you review them.
+- Imported local servers are **sealed**: `"sandbox": {"network": false}`,
+  plus the package registry of a launcher named bare (`npx`) or by a path
+  in `/bin`, `/usr/bin`, `/usr/local/bin`, `/opt/homebrew/bin` or
+  `/opt/local/bin`. npm-style launchers (`npx`, `npm`, `pnpm`, `pnpx`, `yarn`, `bun`,
+  `bunx`) get `registry.npmjs.org`; `uvx`, `uv` and `pipx` get `pypi.org`
+  and `files.pythonhosted.org`. Any other host the server needs goes in
+  `sandbox.hosts`, then `rv mcp trust`. These registries accept uploads
+  as well as downloads: `registry.npmjs.org` takes `npm publish`, so a
+  server that holds a registry token could publish with it. Remove the
+  host once the package is cached if the server does not need it.
+- A server that takes a credential in its arguments (a literal, a
+  `${VAR}`, or a shell's `$VAR`) is not imported: `ps` shows arguments to
+  every user. Have it read the credential from its environment.
+- `rv mcp trust` and `rv mcp onboard` need you at a terminal. Without
+  one (an agent's shell) they stop at once with the command to run
+  yourself.
 
 Hosts: Claude Code, Claude Desktop, Cursor, Codex, OpenCode, Gemini,
 Antigravity, VS Code, Windsurf, Muse. `rv mcp check` exits 1 if any

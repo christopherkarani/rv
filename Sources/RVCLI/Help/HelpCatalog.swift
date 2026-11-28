@@ -1,3 +1,5 @@
+import Foundation
+import RVDomain
 import RVPolicy
 import RVPresentation
 
@@ -13,7 +15,14 @@ enum HelpCatalog {
         case .root: root
         case .help: helpMeta
         case .test: test
+        case .`try`: tryDemo
+        case .term: term
+        case .wait: wait
+        case .undo: undo
         case .explain: explain
+        case .check: check
+        case .prompt: prompt
+        case .news: news
         case .service: service
         case .serviceStatus: serviceStatus
         case .serviceRestart: serviceRestart
@@ -24,12 +33,17 @@ enum HelpCatalog {
         case .doctor: doctor
         case .allowOnce: allowOnce
         case .packs: packs
+        case .protect: protect
         case .scan: scan
         case .policy: policy
+        case .rule: rule
         case .allowlist: allowlist
         case .safety: safety
+        case .proposals: proposals
         case .blocks: blocks
+        case .log: log
         case .host: host
+        case .pause: pause
         case .audit: audit
         case .secrets: secrets
         case .mcp: mcp
@@ -38,66 +52,62 @@ enum HelpCatalog {
         case .run: run
         case .opencode: opencode
         case .workspace: workspace
+        case .box: box
         case .`operator`: operatorHelp
         case .egress: egress
         case .login: login
         }
     }
 
+    /// `rv --help`: five groups, under 30 lines (North Star A2). It names
+    /// every command a person types; the Advanced rows list several each,
+    /// so the page fits one screen. `hook` and `operator` are for programs
+    /// (`UnknownCommand.internalCommands`) and have their own pages.
     static let root = HelpViewModel(
-        title: "rv",
-        blurb: "Block destructive shell commands.",
+        title: "\(CommandVocabulary.Glyph.rv.rawValue) \(CommandVocabulary.program)",
+        blurb: "Stops destructive commands before your agents run them.",
         sections: [
             HelpSection(
                 heading: "Get started",
                 rows: [
-                    HelpRow(name: "rv", description: "Open the workspace shell in the current project (contained runtime, macOS only)"),
-                    HelpRow(name: "opencode", description: "Launch OpenCode in a workspace sandbox (contained runtime, macOS only)"),
-                    HelpRow(name: "workspace", description: "Attach to the persistent workspace host (contained runtime, macOS only)"),
-                    HelpRow(name: "run", description: "Run a command with secrets as placeholders (not a sandbox)"),
-                    HelpRow(name: "setup", description: "Wire host hooks and start rvd"),
-                    HelpRow(name: "init", description: "Generate a runtime resource profile for this project"),
-                    HelpRow(name: "test", description: "Try a command before it runs"),
-                    HelpRow(name: "doctor", description: "Check service, packs, and hosts"),
+                    HelpRow(name: "setup", description: "Wire your agents' hooks and start rvd"),
+                    HelpRow(name: "try", description: "Watch rv stop a fake agent in a throwaway repo"),
+                    HelpRow(name: "test, check", description: "Would rv stop it? Nothing runs"),
+                    HelpRow(name: "doctor", description: "Check rvd, packs and agents"),
                 ],
                 accentNames: true
             ),
             HelpSection(heading: "Everyday", rows: [
-                HelpRow(name: "explain", description: "Why something was allowed or blocked"),
-                HelpRow(name: "allow-once", description: "Redeem the six-character code from a hook deny"),
-                HelpRow(name: "scan", description: "Session forensics for deny-only findings"),
-                HelpRow(name: "safety", description: "Show or set normal or strict"),
-                HelpRow(name: "blocks", description: "List recent denials"),
-                HelpRow(name: "host", description: "Per-host mode: block, observe, or off"),
-                HelpRow(name: "audit", description: "Unified audit trail; export for SIEM"),
-                HelpRow(name: "secrets", description: "Secrets agents use through placeholders"),
-                HelpRow(name: "login", description: "App logins agents use through rv (vercel, github)"),
-                HelpRow(name: "mcp", description: "Find, review, and govern MCP servers"),
-                HelpRow(name: "egress", description: "Review blocked network egress"),
-                HelpRow(name: "service", description: "Is rvd running, down, or skewed"),
+                HelpRow(name: "why", description: "Why rv stopped a command, or let it run"),
+                HelpRow(name: "log, blocks", description: "What rv stopped or would stop, newest first"),
+                HelpRow(name: "unlock, wait, undo", description: "Run once; wait for it; put back what it removed"),
+                HelpRow(name: "guard, watch, host, pause", description: "Guard or watch an agent; pause rv an hour"),
+                HelpRow(name: "secrets", description: "Keys your agents use but never see"),
+            ]),
+            HelpSection(heading: "Rules", rows: [
+                HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, agents' asks"),
+                HelpRow(name: "rule, policy, allowlist, safety", description: "Plain-English rules, exceptions, strictness"),
+            ]),
+            HelpSection(heading: "Team", rows: [
+                HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),
             ]),
             HelpSection(heading: "Advanced", rows: [
-                HelpRow(name: "packs", description: "List and enable or disable packs"),
-                HelpRow(name: "policy", description: "Show, list, draft, or share typed rules"),
-                HelpRow(name: "allowlist", description: "Permanent user-layer exceptions"),
-                HelpRow(name: "hook", description: "Host stdin adapter (Pi / Grok / OpenCode / Claude / OpenClaw / Hermes / Codex / Cursor / Antigravity / Muse)"),
-                HelpRow(name: "uninstall", description: "Remove rv's hooks, rvd and binaries; --purge also its data"),
-                HelpRow(name: "operator", description: "Propose and poll identity launches (review required)"),
-                HelpRow(name: "managed", description: "Organization policy: status, verify, keygen, sign"),
-                HelpRow(name: "report", description: "Governance posture of this machine (MDM, --json)"),
+                HelpRow(name: "term, prompt, news", description: "rv full screen, in your prompt, what's new"),
+                HelpRow(name: "mcp, login, egress, scan", description: "MCP, app logins, network, past sessions"),
+                HelpRow(name: "run, box, workspace, opencode", description: "Placeholders or a sandbox (macOS only)"),
+                HelpRow(name: "service, init, uninstall", description: "rvd, a sandbox profile, removing rv"),
             ]),
         ],
-        examples: [
-            "rv",
-            "rv setup",
-            "rv test 'git reset --hard'",
-            "rv explain 'rm -rf ~'",
-        ],
+        nextHeading: "",
         next: [
-            HelpNextItem(command: "rv setup", description: "Wire hosts and start rvd"),
-            HelpNextItem(command: "rv help setup", description: "Flags and what setup writes"),
+            HelpNextItem(command: "rv setup", description: "wire your agents and start rvd"),
         ]
     )
+
+    /// The command names a root row lists (`allowlist, safety` names two).
+    static func commands(in row: HelpRow) -> [String] {
+        row.name.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+    }
 
     static let helpMeta = HelpViewModel(
         title: "",
@@ -190,6 +200,93 @@ enum HelpCatalog {
         examples: ["rv workspace start", "rv workspace status"]
     )
 
+    static let term = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv term", description: "Glance: whether anything needs you, the last 30 minutes, the latest command"),
+                HelpRow(name: "rv term --view stream", description: "Open on Stream (or needs-you)"),
+                HelpRow(name: "rv term --once", description: "Print one frame and exit"),
+            ]),
+            HelpSection(heading: "Keys", rows: [
+                HelpRow(name: "1 2 3", description: "Glance, Stream, Needs you"),
+                HelpRow(name: "space", description: "Swap Glance and Stream"),
+                HelpRow(name: "↑↓ ⏎", description: "Stream: move, and why a command ran or stopped"),
+                HelpRow(name: "f", description: "Stream: would-stops and stops only"),
+                HelpRow(name: "?", description: "Every key"),
+                HelpRow(name: "esc / q", description: "Back / quit"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the pending requests; never writes them and never answers a request"),
+                HelpRow(name: "commands checked", description: "Needs an rvd that keeps the decision log; an older one shows only would-stops and stops"),
+            ]),
+        ]
+    )
+
+    static let wait = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv wait <code>"),
+                HelpRow(name: "rv wait <code> --timeout <seconds>"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "who decides", description: "Only the person, with rv unlock in a terminal or the review window. rv wait reads the answer; it can never give one"),
+                HelpRow(name: "the code", description: "The six characters in rv's stop message (a7c835 or a7c-835)"),
+                HelpRow(name: "--timeout", description: "Seconds to wait, 1 to 3600 (default 100, under an agent's 2 minute shell limit)"),
+            ]),
+            HelpSection(heading: "Exit codes", rows: [
+                HelpRow(name: "0", description: "Unlocked: retry the exact command"),
+                HelpRow(name: "1", description: "Still waiting, expired, already used, or rv restarted"),
+                HelpRow(name: "2", description: "No stop has this code"),
+            ]),
+        ]
+    )
+
+    static let undo = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv undo"),
+                HelpRow(name: "rv undo <id>"),
+                HelpRow(name: "rv undo --list"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "when rv keeps a copy", description: "Before a reset, discard, clean or delete goes through in watch mode, or after you unlock it"),
+                HelpRow(name: "what it keeps", description: "Unsaved git work as commits, deleted files as copies; owner-only in ~/.config/rv/undo, nothing added to your repo. Kept 7 days"),
+                HelpRow(name: "what it skips", description: "Secrets files (also inside folders), anything outside the repository, copies over 256 MB or too slow to make; the copy says why"),
+                HelpRow(name: "restoring", description: "Needs you at a terminal, and a y. Never overwrites: git work comes back on a new branch, files only where nothing is now"),
+            ]),
+            HelpSection(heading: "Exit codes", rows: [
+                HelpRow(name: "0", description: "Restored, or listed"),
+                HelpRow(name: "1", description: "Not restored (no copy kept, declined, no terminal, or it would overwrite)"),
+                HelpRow(name: "2", description: "No copy here from the last 7 days"),
+            ]),
+        ]
+    )
+
+    static let tryDemo = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv try"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "nothing real", description: "A throwaway git repo in a temp dir, removed before anything prints. The reset never runs, rvd is never asked, and ~/.config/rv is only read"),
+                HelpRow(name: "the stop", description: "rv's own evaluate with day-one policy, as Claude Code's hook would ask it"),
+                HelpRow(name: "watch mode", description: "When Claude Code is in observe mode, it says the reset would stop under guard mode, and how to turn that on"),
+            ]),
+            HelpSection(heading: "Exit codes", rows: [
+                HelpRow(name: "0", description: "rv would stop a real agent's reset, and every file stayed intact"),
+                HelpRow(name: "1", description: "Watch mode would let it run, or the demo could not run"),
+            ]),
+        ]
+    )
+
     static let test = HelpViewModel(
         title: "",
         blurb: "",
@@ -202,11 +299,15 @@ enum HelpCatalog {
                 HelpRow(name: "--json", description: "Robot JSON on stdout"),
                 HelpRow(name: "--robot", description: "Robot JSON on stdout"),
                 HelpRow(name: "--plain", description: "Plain human output without color, even when piped"),
-                HelpRow(name: "--no-color", description: "Disable color"),
+                HelpRow(name: "--no-color", description: "Human output without color, even when piped"),
             ]),
             HelpSection(heading: "Exit codes", rows: [
                 HelpRow(name: "0", description: "Allow"),
                 HelpRow(name: "1", description: "Deny (or incomplete evaluation)"),
+            ]),
+            HelpSection(heading: "Test or explain", rows: [
+                HelpRow(name: "test", description: "The verdict and the rule, in one screen"),
+                HelpRow(name: "explain", description: "Every step rv took to reach it (same as rv test --explain)"),
             ]),
             HelpSection(heading: "Observe mode", rows: [
                 HelpRow(name: "guard.mode observe", description: "Shows the verdict enforce would reach, exit code included, and notes whether rv would ask (a deny you can approve) or block (a pinned deny, or an evaluation it could not finish), and that it logs the command and lets it run. JSON adds \"mode\":\"observe\" and \"effective\":\"allow\""),
@@ -223,21 +324,22 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv explain [--json] [--robot] [--plain] [--no-color] <command>"),
+                HelpRow(name: "rv why [--json] [--robot] [--plain] [--no-color] <command>"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--json", description: "Robot JSON on stdout"),
                 HelpRow(name: "--robot", description: "Robot JSON on stdout"),
                 HelpRow(name: "--plain", description: "Plain human output without color, even when piped"),
-                HelpRow(name: "--no-color", description: "Disable color"),
+                HelpRow(name: "--no-color", description: "Human output without color, even when piped"),
             ]),
             HelpSection(heading: "Observe mode", rows: [
                 HelpRow(name: "guard.mode observe", description: "Explains the verdict enforce would reach and notes whether rv would ask (a deny you can approve) or block (a pinned deny, or an evaluation it could not finish), and that it logs the command and lets it run. JSON adds \"mode\":\"observe\" and \"effective\":\"allow\""),
             ]),
+            glossary,
         ],
         examples: [
-            "rv explain 'git reset --hard'",
-            "rv explain 'git status'",
+            "rv why 'git reset --hard'",
+            "rv why 'git status'",
         ]
     )
 
@@ -274,7 +376,7 @@ enum HelpCatalog {
                 HelpRow(name: "--json", description: "JSON document (same as --robot)"),
                 HelpRow(name: "--robot", description: "JSON document; piped or CI output without a flag is key=value lines"),
                 HelpRow(name: "--plain", description: "Disable browse and color"),
-                HelpRow(name: "--no-color", description: "Disable color"),
+                HelpRow(name: "--no-color", description: "Human output without color, even when piped"),
             ]),
         ],
         examples: [
@@ -338,18 +440,22 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv setup [--force] [--observe] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv setup --dry-run [--force] [--observe]"),
+                HelpRow(name: "rv setup keys"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--force", description: "Replace occupied owned hooks (backup *.bak)"),
                 HelpRow(name: "--observe", description: "Log what rv would block instead of blocking"),
+                HelpRow(name: "--dry-run", description: "Print which hooks and service files setup would write; write nothing"),
                 HelpRow(name: "--json", description: "One rv.setup.v1 JSON document (same as --robot)"),
                 HelpRow(name: "--robot", description: "One rv.setup.v1 JSON document"),
                 HelpRow(name: "--plain", description: "Disable browse and color"),
-                HelpRow(name: "--no-color", description: "Disable color"),
+                HelpRow(name: "--no-color", description: "Human output without color, even when piped"),
             ]),
         ],
         examples: [
             "rv setup",
+            "rv setup --dry-run",
             "rv setup --force",
             "rv setup --observe",
             "rv setup --robot",
@@ -358,6 +464,7 @@ enum HelpCatalog {
         next: [
             HelpNextItem(command: "rv test 'git reset --hard'", description: "Prove day-one deny"),
             HelpNextItem(command: "rv doctor", description: "Confirm hosts and service"),
+            HelpNextItem(command: "rv setup keys", description: "Keep the API keys your agents can read in rv, by name only"),
         ]
     )
 
@@ -376,6 +483,8 @@ enum HelpCatalog {
                 HelpRow(name: "--dry-run", description: "Show the plan; write nothing"),
             ]),
             HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "not setup", description: "init does not wire hooks or start rvd; new here? run rv setup first"),
+                HelpRow(name: "what for", description: "A resource profile says which agents and secrets a sandboxed launch (rv run, rv workspace) may use"),
                 HelpRow(name: "writes", description: "Appends one profile to ~/.config/rv/runtime-resources.json; other profiles untouched"),
                 HelpRow(name: "detects", description: "Agent binaries on PATH plus installed credential files (claude, codex, opencode, muse)"),
                 HelpRow(name: "explicit", description: "Launches still name the profile with --resource-profile; nothing is auto-selected"),
@@ -418,7 +527,7 @@ enum HelpCatalog {
                 HelpRow(name: "--json", description: "Robot JSON on stdout"),
                 HelpRow(name: "--robot", description: "Robot JSON on stdout"),
                 HelpRow(name: "--plain", description: "Plain human output without color, even when piped"),
-                HelpRow(name: "--no-color", description: "Disable color"),
+                HelpRow(name: "--no-color", description: "Human output without color, even when piped"),
             ]),
         ],
         examples: [
@@ -433,7 +542,7 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv safety"),
-                HelpRow(name: "rv safety normal"),
+                HelpRow(name: "rv safety normal [--propose]"),
                 HelpRow(name: "rv safety strict"),
             ]),
             HelpSection(heading: "Notes", rows: [
@@ -445,11 +554,74 @@ enum HelpCatalog {
                     name: "strict",
                     description: "Also deny ls / test / stat of a catalog path"
                 ),
+                HelpRow(
+                    name: "--propose",
+                    description: "Normal is looser: send it to the owner as a proposal (what an agent runs)"
+                ),
             ]),
         ],
         examples: [
             "rv safety",
             "rv safety strict",
+        ]
+    )
+
+    static let rule = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv rule \"<sentence>\" [--repo] [--dry-run]", description: "Compile, test on example commands, save when proven"),
+                HelpRow(name: "rv rule keep <id> [--repo]", description: "Keep an agent's rule for good; asks for Touch ID or your password"),
+                HelpRow(name: "rv rule undo", description: "Take back the last rule; asks for Touch ID or your password"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "stricter", description: "A stop or ask applies right away; it never softens a rule already there"),
+                HelpRow(name: "an hour", description: "Saved by an agent or a script, a rule ends on its own in an hour; at a terminal, you keep it for good"),
+                HelpRow(name: "looser", description: "An allow rule is the owner's: rv policy draft \"<sentence>\" --save at a terminal"),
+                HelpRow(name: "tested", description: "Saved only when it covers every ✕ example and none of the ✓ ones"),
+            ]),
+        ],
+        examples: [
+            "rv rule \"never force-push to main\"",
+            "rv rule \"ask before git reset --hard\" --repo",
+            "rv rule keep typed.git:never-force-push-main",
+            "rv rule undo",
+        ]
+    )
+
+    static let proposals = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv proposals [--all]"),
+                HelpRow(name: "rv proposals <id>"),
+                HelpRow(name: "rv proposals approve <id>"),
+                HelpRow(name: "rv proposals reject <id> [--reason <text>]"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(
+                    name: "agents",
+                    description: "An agent can read rv and make it stricter; anything looser it asks for becomes a proposal"
+                ),
+                HelpRow(
+                    name: "looser",
+                    description: "An allowlist exception, safety normal, or a pack off, asked from a script or an agent"
+                ),
+                HelpRow(
+                    name: "approve",
+                    description: "Shows rv's summary and fingerprint, then Touch ID or your password; rvd applies exactly that"
+                ),
+                HelpRow(
+                    name: "terminal",
+                    description: "Approve and reject run only in your own Terminal; an agent cannot approve itself"
+                ),
+            ]),
+        ],
+        examples: [
+            "rv proposals",
+            "rv proposals approve p-21",
         ]
     )
 
@@ -464,7 +636,7 @@ enum HelpCatalog {
                 HelpRow(name: "--json", description: "JSON array on stdout"),
                 HelpRow(name: "--robot", description: "JSON array on stdout"),
                 HelpRow(name: "--plain", description: "Disable color"),
-                HelpRow(name: "--no-color", description: "Disable color"),
+                HelpRow(name: "--no-color", description: "Human output without color, even when piped"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(
@@ -484,7 +656,10 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv host list [--json]"),
+                HelpRow(name: "rv host [list] [--json]"),
+                HelpRow(name: "rv guard <host> [--json]"),
+                HelpRow(name: "rv watch <host> [--json]"),
+                HelpRow(name: "rv host mode [<host>] [--json]"),
                 HelpRow(name: "rv host mode <host> <block|observe|off> [--json]"),
             ]),
             HelpSection(heading: "Modes", rows: [
@@ -496,6 +671,10 @@ enum HelpCatalog {
                 HelpRow(
                     name: "owner",
                     description: "Loosening a host asks for device-owner authentication"
+                ),
+                HelpRow(
+                    name: "agents",
+                    description: "An agent's block ends on its own after an hour; blocking its own host waits for you"
                 ),
                 HelpRow(
                     name: "managed",
@@ -513,8 +692,30 @@ enum HelpCatalog {
         ],
         examples: [
             "rv host list",
-            "rv host mode claude observe",
-            "rv host mode cursor block",
+            "rv watch claude",
+            "rv guard cursor",
+        ]
+    )
+
+    static let pause = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv pause [--json]"),
+                HelpRow(name: "rv pause <10m|30m|1h>"),
+                HelpRow(name: "rv pause --end"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "owner", description: "Pausing asks for Touch ID or your password at your terminal; agents can't pause rv"),
+                HelpRow(name: "watch", description: "Every host is watched, not blocked; rv's own files stay protected"),
+                HelpRow(name: "back", description: "rv comes back on its own, at most an hour later; --end comes back now"),
+            ]),
+        ],
+        examples: [
+            "rv pause 10m",
+            "rv pause",
+            "rv pause --end",
         ]
     )
 
@@ -566,16 +767,17 @@ enum HelpCatalog {
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv secrets [list] [--json]"),
                 HelpRow(name: "rv secrets check [<name>...] [--json]"),
-                HelpRow(name: "rv secrets set <name> [--gateway <url> --base-url-env <var> | --environment] [--resource-profile <id>]"),
-                HelpRow(name: "rv secrets set <name> --provider <id>[:<endpoint>] [--allow <rule>] [--surface <s>] [--base-url-env <var>] [--placeholder-prefix <p>]"),
+                HelpRow(name: "rv secrets add <name> [--gateway <url> --base-url-env <var> | --environment] [--resource-profile <id>]"),
+                HelpRow(name: "rv secrets add <name> --provider <id>[:<endpoint>] [--allow <rule>] [--surface <s>] [--base-url-env <var>] [--placeholder-prefix <p>]"),
                 HelpRow(name: "rv secrets providers [<id>] [--json]"),
-                HelpRow(name: "rv secrets set <name> [--expires <date>|none] [--refresh <interval>|none]"),
+                HelpRow(name: "rv secrets add <name> [--expires <date>|none] [--refresh <interval>|none]"),
                 HelpRow(name: "rv secrets remove <name>"),
                 HelpRow(name: "rv secrets oauth-reset <name>"),
                 HelpRow(name: "rv secrets scan [<dir>] [--json]"),
                 HelpRow(name: "rv secrets describe [--json]"),
                 HelpRow(name: "rv secrets import --varlock <.env.schema> [--resource-profile <id>] [--dry-run]"),
                 HelpRow(name: "rv secrets hook install | uninstall"),
+                HelpRow(name: "rv run --secret <name> -- <command>"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--gateway", description: "https upstream the real value may be sent to"),
@@ -591,6 +793,7 @@ enum HelpCatalog {
                 HelpRow(name: "--refresh", description: "Gateway only: re-read the value this often in running sessions, e.g. 15m"),
             ]),
             HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "use", description: "Run a command with a secret through rv: rv run --secret NAME -- <command>. It gets a stand-in, never the value"),
                 HelpRow(name: "config", description: "~/.config/rv/secrets.json; profiles list names in \"secrets\""),
                 HelpRow(
                     name: "gateway",
@@ -680,7 +883,7 @@ enum HelpCatalog {
                 ),
                 HelpRow(
                     name: "allow",
-                    description: "Silence a pattern hit with an rv-secrets:allow comment or path:rule:line in .rv-secrets-ignore; skip the hook with git config rv.secretsScan false"
+                    description: "You only: silence a pattern hit with an rv-secrets:allow comment or path:rule:line in .rv-secrets-ignore; skip the hook with git config --local rv.secretsScan false. rv stops agents' git config and shell edits of these"
                 ),
                 HelpRow(
                     name: "audit",
@@ -689,10 +892,11 @@ enum HelpCatalog {
             ]),
         ],
         examples: [
-            "rv secrets set OPENAI_API_KEY --resource-profile main",
-            "rv secrets set GITHUB_TOKEN --provider github",
+            "rv secrets add OPENAI_API_KEY --resource-profile main",
+            "rv secrets add GITHUB_TOKEN --provider github",
             "rv secrets check",
             "rv secrets scan .",
+            "rv run --secret OPENAI_API_KEY -- codex",
         ]
     )
 
@@ -704,7 +908,8 @@ enum HelpCatalog {
                 HelpRow(name: "rv mcp [list] [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp check [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp import --host <host> [--server <name>...] [--dry-run]"),
-                HelpRow(name: "rv mcp onboard --host <host> [--server <name>...] [--dry-run]"),
+                HelpRow(name: "rv mcp add [<host>] [--server <name>...] [--preview]"),
+                HelpRow(name: "rv mcp remove [<host>] [--preview]"),
                 HelpRow(name: "rv mcp setup --host <host> [--server <name>...] [--rv-path <path>] [--undo]"),
                 HelpRow(name: "rv mcp serve --server <name> [--server <name>...]"),
                 HelpRow(name: "rv mcp pending | approve <id> [--always] | deny <id>"),
@@ -750,6 +955,7 @@ enum HelpCatalog {
                 HelpRow(name: "unreviewed", description: "rv has never reviewed it"),
                 HelpRow(name: "blocked", description: "Listed in mcp.json \"blocked\""),
                 HelpRow(name: "dangling", description: "Routed through rv, but mcp.json has no such server"),
+                HelpRow(name: "off", description: "Routed through rv, but `rv mcp serve` will not start it; the row says why"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "config", description: "~/.config/rv/mcp.json (owner-only)"),
@@ -769,10 +975,9 @@ enum HelpCatalog {
             ]),
         ],
         examples: [
-            "rv mcp list",
-            "rv mcp onboard --host cursor --dry-run",
-            "rv mcp onboard --host cursor",
-            "rv mcp check",
+            "rv mcp add --preview",
+            "rv mcp add cursor",
+            "rv mcp list", "rv mcp check",
         ]
     )
 
@@ -918,15 +1123,27 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv allow-once <code>"),
-                HelpRow(name: "rv allow-once mint -- <command>"),
-                HelpRow(name: "rv allow-once list"),
-                HelpRow(name: "rv allow-once clear"),
+                HelpRow(name: "rv unlock <code>"),
+                HelpRow(name: "rv unlock mint -- <command>"),
+                HelpRow(name: "rv unlock list"),
+                HelpRow(name: "rv unlock clear"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(
+                    name: "code",
+                    description: "The six-character code in the agent's stop message (\"rv unlock a1b2c3\")"
+                ),
+                HelpRow(
                     name: "redeem",
-                    description: "Paste the six-character code from a hook deny on a TTY"
+                    description: "Lets exactly that command run once; the agent then retries it"
+                ),
+                HelpRow(
+                    name: "expiry",
+                    description: "A code works once and expires; rv unlock list shows what is still open"
+                ),
+                HelpRow(
+                    name: "terminal",
+                    description: "Type it in your own Terminal: rv refuses it from an agent or a script"
                 ),
                 HelpRow(
                     name: "mint",
@@ -935,8 +1152,8 @@ enum HelpCatalog {
             ]),
         ],
         examples: [
-            "rv allow-once a1b2c3",
-            "rv allow-once mint -- git reset --hard",
+            "rv unlock a1b2c3",
+            "rv unlock mint -- git reset --hard",
         ]
     )
 
@@ -945,15 +1162,33 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv packs [list] [--enabled] [--verbose] [--json]"),
+                HelpRow(name: "rv packs [list] [--all] [--enabled] [--category <c>] [--search <text>] [--verbose] [--json]"),
                 HelpRow(name: "rv packs enable <pack>"),
-                HelpRow(name: "rv packs disable <pack>"),
+                HelpRow(name: "rv packs disable <pack> [--propose]", description: "Asks the owner; off a terminal or with --propose, files a proposal"),
                 HelpRow(name: "rv packs info <pack>"),
+                HelpRow(name: "rv packs test <pack>"),
             ]),
         ],
         examples: [
             "rv packs",
             "rv packs enable core.git",
+            "rv packs test database.redis",
+        ]
+    )
+
+    static let protect = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
+                HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
+                HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+            ]),
+        ],
+        examples: [
+            "rv protect redis",
+            "rv protect terraform",
         ]
     )
 
@@ -985,7 +1220,7 @@ enum HelpCatalog {
             HelpSection(heading: "Notes", rows: [
                 HelpRow(
                     name: "draft",
-                    description: "Typed gitPush preview. Apple Intelligence when available; otherwise a canned gitPush fixture."
+                    description: "A plain sentence to a typed rule preview: git push, reset, clean or restore, rm or mv. Rules only add stops; an allow rule never loosens rv or a pack."
                 ),
                 HelpRow(
                     name: "apply",
@@ -1007,7 +1242,7 @@ enum HelpCatalog {
         ],
         examples: [
             "rv policy show",
-            "rv policy draft --english 'never allow force-push to main'",
+            "rv policy draft 'never force-push to main'",
             "rv policy rollback r2",
             "rv policy check --ceiling",
         ]
@@ -1019,10 +1254,16 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv allowlist list"),
-                HelpRow(name: "rv allowlist add <rule> --reason <reason>"),
-                HelpRow(name: "rv allowlist add-command <command> --reason <reason>"),
+                HelpRow(name: "rv allowlist add <rule> --reason <reason> [--propose]"),
+                HelpRow(name: "rv allowlist add-command <command> --reason <reason> [--propose]"),
                 HelpRow(name: "rv allowlist remove <rule>"),
                 HelpRow(name: "rv allowlist validate"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(
+                    name: "--propose",
+                    description: "An exception is looser: send it to the owner as a proposal (what an agent runs); rv proposals shows it"
+                ),
             ]),
         ],
         examples: [

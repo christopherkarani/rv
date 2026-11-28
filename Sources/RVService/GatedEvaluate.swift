@@ -49,10 +49,36 @@ package struct GatedVerdict: Sendable, Equatable {
     /// Nil when the enforce branch decided: enforce mode, or a result the
     /// observe floor took.
     package let wouldBe: WouldBe?
+    /// The guard mode the evaluation read (enforce when none was read).
+    package let guardMode: GuardMode
 
-    package init(result: EvaluationResult, wouldBe: WouldBe? = nil) {
+    /// The observe floor stopped what enforce lets run: stopping rvd or
+    /// writing rv's install (`ObserveFloor` rule 2) and other raised
+    /// allows. Enforce needs no such floor, since without rvd its hooks
+    /// fail closed (ask or deny, never allow).
+    package let observeOnlyStop: Bool
+
+    package init(
+        result: EvaluationResult, wouldBe: WouldBe? = nil, guardMode: GuardMode = .enforce,
+        observeOnlyStop: Bool = false
+    ) {
         self.result = result
         self.wouldBe = wouldBe
+        self.guardMode = guardMode
+        self.observeOnlyStop = observeOnlyStop
+    }
+
+    /// Observe was read, yet the enforce branch decided and did not allow:
+    /// the observe floor (`ObserveFloor.rule`) stopped it, so it must never
+    /// read like a would-be verdict. `stoppedInEveryMode` narrows it to a
+    /// stop enforce makes too.
+    package var stoppedInObserve: Bool {
+        guardMode == .observe && wouldBe == nil && result.decision != .allow
+    }
+
+    /// Stopped under observe, and enforce stops it too.
+    package var stoppedInEveryMode: Bool {
+        stoppedInObserve && observeOnlyStop == false
     }
 
     /// The verdict to show: the would-be one under observe, else the result.
@@ -89,6 +115,19 @@ public struct GatedEvaluate: Sendable {
     init(_ session: EvaluateSession, judge: any JudgePort) {
         self.source = .prepared(session)
         self.judge = judge
+    }
+
+    private init(source: Source, judge: any JudgePort) {
+        self.source = source
+        self.judge = judge
+    }
+
+    /// This door's session and rules with no judge (`SaferVetNoJudge`): a
+    /// call that would reach the judge reads it as unavailable, so it never
+    /// waits on a slot or a model load, never takes an admission slot from
+    /// a real call, and never logs a late answer.
+    func withoutJudge() -> GatedEvaluate {
+        GatedEvaluate(source: source, judge: SaferVetNoJudge())
     }
 
     /// Creates a door that defers session construction until first use, then reuses it.
@@ -180,6 +219,14 @@ public struct GatedEvaluate: Sendable {
            WiringPathGuard.protects(action.path.rawValue, home: home, cwd: cwd) {
             result = WiringPathGuard.deny(path: action.path.rawValue)
         }
+        // Edit/Write to what switches off or silences the commit check:
+        // the ignore file, a repository's git config or hooks, the global
+        // git config. Reads stay allowed.
+        if case .allow = result.decision, action.kind != .read,
+           Self.touchesScanControls(action.path.rawValue, home: home, cwd: cwd)
+            || Self.writesRVHook(action.path.rawValue, home: home, cwd: cwd) {
+            result = SecretsScanGuard.deny(searchText: action.path.rawValue)
+        }
         // Edit/Write to a host MCP config while rv's MCP gateway is in use.
         if case .allow = result.decision, action.kind != .read,
            let guarded = MCPHostConfigDoor.hostConfigGuard(home: home, managed: ManagedGate.state(home: home, now: now)),
@@ -197,7 +244,7 @@ public struct GatedEvaluate: Sendable {
                 effects.append(row)
             }
             return (observed, effects)
-        case .enforced(let enforced):
+        case .enforced(let enforced, _):
             // Checked on every enforced result, exactly as before effects
             // became values: past the deadline the check trips it, so
             // `HookDoor` swaps in the timeout deny even for an allow.
@@ -415,7 +462,7 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// The shell read: process env once, then config and stores once.
-    private static func liveInputs(
+    static func liveInputs(
         home: HomeDirectory?, cwd: WorkingDirectory?, host: LedgerHost = .tty
     ) -> EvaluationInputs {
         EvaluationInputs.gather(
@@ -473,7 +520,10 @@ public struct GatedEvaluate: Sendable {
             await JudgeOffload.run { Self.perform(effects, home: home) }
         }
         let result = overridesRecorded ? decided.result : Self.unrecordedOverride(decided.result, effects: effects)
-        return GatedVerdict(result: result, wouldBe: decided.wouldBe)
+        return GatedVerdict(
+            result: result, wouldBe: decided.wouldBe, guardMode: decided.guardMode,
+            observeOnlyStop: decided.observeOnlyStop
+        )
     }
 
     /// Why an override whose `command.override` row was not written stays a deny.
@@ -534,7 +584,9 @@ public struct GatedEvaluate: Sendable {
     ) async -> (
         result: EvaluationResult,
         effects: [GatedEffect],
-        wouldBe: GatedVerdict.WouldBe?
+        wouldBe: GatedVerdict.WouldBe?,
+        guardMode: GuardMode,
+        observeOnlyStop: Bool
     ) {
         let verb: PolicyVerb
         switch intent {
@@ -560,7 +612,7 @@ public struct GatedEvaluate: Sendable {
         // The effects the offloaded steps ask for (exemption audit, judge
         // log) come back out of the closure, in order, with the result;
         // the denial row is appended after the Policy gate, here.
-        let (screened, safety, offloaded) = await JudgeOffload.run { [self] in
+        let (screened, safety, guardMode, offloaded) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var effects: [GatedEffect] = []
             let result = HookTiming.measure(.policy) {
@@ -579,10 +631,11 @@ public struct GatedEvaluate: Sendable {
                     effects: &effects
                 )
             }
-            return (screened, gathered.store.safety, effects)
+            return (screened, gathered.store.safety, gathered.guardMode, effects)
         }
         var effects = offloaded
         let candidate: EvaluationResult
+        var observeOnlyStop = false
         switch screened {
         case .observed(let observed, let unfloored, let floorsWouldBe):
             // The would-be verdict through a Policy-gate preview (an
@@ -594,6 +647,12 @@ public struct GatedEvaluate: Sendable {
             // timeout deny.
             var recordsDenial = false
             if verb.recordsDenial, case .deny = unfloored.decision { recordsDenial = true }
+            // Watch mode lets a would-be stop run: keep a copy first.
+            if recordsDenial, let keep = UndoHookPoint.request(
+                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched
+            ) {
+                effects.append(.keepCopy(keep))
+            }
             if verb.recordsDenial, case .indeterminate = unfloored.decision, let row = Self.denialRow(
                 for: unfloored, path: nil, host: host, tool: tool, now: now, observed: true,
                 wouldBe: Self.ledgerWouldBe(HookAuthorization.project(result: unfloored, cwd: cwd))
@@ -602,7 +661,7 @@ public struct GatedEvaluate: Sendable {
                 // reaches the Policy gate as a ledger row, not even a preview.
                 effects.append(row)
             }
-            guard recordsDenial || previewsWouldBe else { return (observed, effects, nil) }
+            guard recordsDenial || previewsWouldBe else { return (observed, effects, nil, guardMode, false) }
             // The packs-only floor only turns an allow indeterminate, so it
             // never changes whether a denial row is recorded: it runs here,
             // where the would-be is consumed, not on every observed allow.
@@ -620,9 +679,13 @@ public struct GatedEvaluate: Sendable {
             ) {
                 effects.append(row)
             }
-            return (observed, effects, GatedVerdict.WouldBe(result: previewed.result, authorization: authorization))
-        case .enforced(let enforced):
+            return (
+                observed, effects, GatedVerdict.WouldBe(result: previewed.result, authorization: authorization), guardMode,
+                false
+            )
+        case .enforced(let enforced, let floorRaised):
             candidate = enforced
+            observeOnlyStop = floorRaised
         }
         let decision = await HookTiming.measure(.gate) {
             await Self.policyFinish(
@@ -632,6 +695,12 @@ public struct GatedEvaluate: Sendable {
         }
         let finished = decision.result
         let override = decision.override
+        // An unlock lets a stop through: keep a copy first.
+        if verb == .apply, override == .allowOnce, let keep = UndoHookPoint.request(
+            for: candidate, command: request.command, cwd: cwd, host: host, reason: .unlocked
+        ) {
+            effects.append(.keepCopy(keep))
+        }
         // On the task, after the offload (`HookDeadline.current` is
         // task-local). Checked on every apply, allow included: past the
         // deadline the check trips it and `HookDoor` swaps in the timeout
@@ -650,7 +719,7 @@ public struct GatedEvaluate: Sendable {
                                         withDenial: denialInTime || override == .allowOnce) {
             effects.append(row)
         }
-        return (finished, effects, nil)
+        return (finished, effects, nil, guardMode, observeOnlyStop && finished.decision != .allow)
     }
 
     /// The Policy gate over a candidate verdict. Fast path: allow and
@@ -715,7 +784,10 @@ public struct GatedEvaluate: Sendable {
     /// acts on (Policy gate, denial row).
     private enum Posture {
         case observed(EvaluationResult, wouldBe: EvaluationResult, floorsWouldBe: Bool)
-        case enforced(EvaluationResult)
+        /// `floorRaised`: the observe floor stopped what enforce would let
+        /// run (stopping rvd, writing rv's install: enforce fails closed
+        /// without rvd instead), so the stop is observe's alone.
+        case enforced(EvaluationResult, floorRaised: Bool = false)
     }
 
     /// The one observe/enforce branch, shared by every door.
@@ -736,6 +808,23 @@ public struct GatedEvaluate: Sendable {
     /// running a program rv cannot see is sent to Terminal
     /// (`observe.floor:unanalyzable`) whatever its verdict, since observe
     /// would have let it run.
+    /// The observe floor's reader for one segment of a shell command: the
+    /// same pack and semantic evaluation as the whole command, with its
+    /// audit rows dropped (the whole command's verdict records them).
+    private func segmentVerdict(
+        _ door: Door, cwd: WorkingDirectory?, home: HomeDirectory?, now: Date
+    ) -> ((ShellCommand) -> EvaluationResult)? {
+        guard case .shell(let request, let inputs, _) = door else { return nil }
+        return { segment in
+            var inner = request
+            inner.command = segment
+            var dropped: [GatedEffect] = []
+            return self.evaluateWithSemantics(
+                inner, cwd: cwd, home: home, store: inputs.store, now: now, effects: &dropped
+            )
+        }
+    }
+
     private func posture(
         _ evaluated: EvaluationResult,
         door: Door,
@@ -747,23 +836,41 @@ public struct GatedEvaluate: Sendable {
     ) -> Posture {
         var result = evaluated
         var mode = guardMode
+        var floorRaised = false
         if guardMode == .observe,
            case .enforce(let floored) = ObserveFloor.rule(
-               evaluated, door: door.observeFloor, context: ObserveFloor.Context(home: home, cwd: cwd)
+               evaluated, door: door.observeFloor,
+               context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now))
            )
         {
             result = floored
             mode = .enforce
+            floorRaised = evaluated.decision == .allow && floored.decision != .allow
         }
         switch (mode, door) {
         case (.observe, .file):
             return .observed(result.observedAllow, wouldBe: result, floorsWouldBe: false)
         case (.enforce, .file):
-            return .enforced(result)
+            return .enforced(result, floorRaised: floorRaised)
         case (.observe, .shell(let request, let inputs, let isPeek)):
             let screened = scriptScreen(
                 result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects
             )
+            if inputs.judge.shadow {
+                // Shadow judge: the would-be is the packs-only answer
+                // enforce gives (`floorsWouldBe`, as `JudgeRuntime.apply`
+                // returns under shadow), so `rv blocks` never shows a
+                // judge stop enforce would not make; the judge's opinion
+                // only reaches the judge log.
+                let log = JudgeRuntime.shadow(
+                    screened.result, command: request.command,
+                    inputs: inputs, judge: judge, provenance: request.provenance, now: now,
+                    cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
+                    lateLog: Self.lateJudgeLog(home: home)
+                )
+                effects.append(.judgeLog(log))
+                return .observed(screened.result.observedAllow, wouldBe: screened.result, floorsWouldBe: true)
+            }
             let observed = JudgeRuntime.observe(
                 wouldBe: screened.result, command: request.command,
                 inputs: inputs, judge: judge, provenance: request.provenance, now: now,
@@ -777,7 +884,7 @@ public struct GatedEvaluate: Sendable {
                 result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects
             )
             if screened.scriptDenied {
-                return .enforced(screened.result)
+                return .enforced(screened.result, floorRaised: floorRaised)
             }
             let judged = JudgeRuntime.apply(
                 to: screened.result, command: request.command,
@@ -788,7 +895,7 @@ public struct GatedEvaluate: Sendable {
             if let log = judged.log {
                 effects.append(.judgeLog(log))
             }
-            return .enforced(judged.result)
+            return .enforced(judged.result, floorRaised: floorRaised)
         }
     }
 
@@ -990,7 +1097,7 @@ public struct GatedEvaluate: Sendable {
             now: now,
             effects: &effects
         ) {
-        case .observed(let final, _, _), .enforced(let final):
+        case .observed(let final, _, _), .enforced(let final, _):
             return (final, effects)
         }
     }
@@ -1062,9 +1169,12 @@ public struct GatedEvaluate: Sendable {
         // whose candidates really land on secret paths (F-2: symlinks
         // disarming path rules must not buy an allow).
         let stance = run(secretPaths)
-        guard secretPaths.escalatesToAliasPass(stance) else { return stance }
-        return run(secretPaths.withResolution(
-            SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+        let resolved = secretPaths.escalatesToAliasPass(stance)
+            ? run(secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+            : stance
+        // `git commit --no-verify` or moving core.hooksPath skips rv's
+        // commit check, but only in a repository that has it.
+        return SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
     }
 
     /// After apply stayed deny. Not peek. Not Ask. Nil when the deny is not unlockable.
@@ -1078,7 +1188,7 @@ public struct GatedEvaluate: Sendable {
         maskedSegments: [String]? = nil,
         invocationPrefix: [String] = [],
         invocationDisplay: String? = nil,
-        rawCommand: String? = nil
+        rawCommand: String? = nil, stop: AllowOnceStopContext? = nil
     ) async -> AllowOnceUnlockMint? {
         guard home != nil else { return nil }
         guard let cwd, HookAuthorization.shouldMintUnlock(result: result, cwd: cwd) else {
@@ -1093,12 +1203,36 @@ public struct GatedEvaluate: Sendable {
             maskedSegments: maskedSegments,
             invocationPrefix: invocationPrefix,
             invocationDisplay: invocationDisplay,
-            rawCommand: rawCommand
+            rawCommand: rawCommand, stop: stop
         )
     }
 
     private static func workspaceURL(cwd: WorkingDirectory?) -> URL? {
         cwd.map { URL(fileURLWithPath: $0.rawValue, isDirectory: true) }
+    }
+
+    /// The `pre-commit` file that holds rv's hook block, wherever
+    /// `core.hooksPath` puts it (`.husky/pre-commit`): an edit could cut
+    /// the block out. Only a path named `pre-commit` is probed.
+    static func writesRVHook(_ typed: String, home: HomeDirectory?, cwd: WorkingDirectory?) -> Bool {
+        guard (typed as NSString).lastPathComponent.lowercased() == "pre-commit",
+              let hook = SecretsScanHookProbe.installedHook(cwd: cwd, home: home)
+        else { return false }
+        let homePath = home?.rawValue ?? FileManager.default.homeDirectoryForCurrentUser.path
+        guard let lexical = WiringPathGuard.absolute(typed, home: homePath, cwd: cwd) else { return false }
+        let target = WiringPathGuard.absolute(hook, home: homePath, cwd: cwd) ?? hook
+        let resolvedTarget = SecretPathCandidateResolver.resolvedPath(target)
+        let resolvedPath = SecretPathCandidateResolver.resolvedPath(lexical)
+        return lexical == target || (resolvedPath != nil && resolvedPath == resolvedTarget)
+    }
+
+    /// `SecretsScanGuard.protectsFile` for a file-door path as typed, made
+    /// absolute against the cwd and home, and as its symlink target.
+    static func touchesScanControls(_ typed: String, home: HomeDirectory?, cwd: WorkingDirectory?) -> Bool {
+        let homePath = home?.rawValue ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let lexical = WiringPathGuard.absolute(typed, home: homePath, cwd: cwd) ?? typed
+        let resolved = lexical.hasPrefix("/") ? SecretPathCandidateResolver.resolvedPath(lexical) : nil
+        return [lexical, resolved].compactMap { $0 }.contains { SecretsScanGuard.protectsFile($0, home: homePath) }
     }
 
     /// The audit row for a deny the Policy gate overrode; nil otherwise.
@@ -1126,7 +1260,7 @@ public struct GatedEvaluate: Sendable {
         } else {
             denial = GatedEffect.DenialRow(
                 at: now, host: host, tool: tool, ruleID: deny.ruleID, category: .pack(deny.ruleID.pack), path: "",
-                session: attributedSession())
+                session: attributedSession(), id: DecisionCall.current?.id)
         }
         let name: String
         switch override {
@@ -1153,11 +1287,14 @@ public struct GatedEvaluate: Sendable {
         observed: Bool = false,
         wouldBe: LedgerWouldBe = .deny
     ) -> GatedEffect? {
+        let call = DecisionCall.current
         if case .indeterminate(let reason) = result.outcome {
             let ruleID = indeterminateRuleID(reason)
+            if observed { call?.note(DecisionWouldBe(verdict: .refused, rule: ruleID.rawValue)) }
             return .denialRow(GatedEffect.DenialRow(
                 at: now, host: host, tool: tool, ruleID: ruleID, category: .pack(ruleID.pack), path: path ?? "",
-                observed: observed, wouldBe: wouldBe, indeterminate: reason, session: attributedSession()
+                observed: observed, wouldBe: wouldBe, indeterminate: reason, session: attributedSession(),
+                id: call?.id
             ))
         }
         guard case .deny(let deny, let matched) = result.outcome else { return nil }
@@ -1179,9 +1316,14 @@ public struct GatedEvaluate: Sendable {
         } else {
             category = .pack(deny.ruleID.pack)
         }
+        // Watch mode let it run: the decision-log row for this call says
+        // what guarding would have done (`DecisionLogRecorder`).
+        if observed {
+            call?.note(DecisionWouldBe(verdict: .denied, rule: deny.ruleID.rawValue, ask: wouldBe == .ask))
+        }
         return .denialRow(GatedEffect.DenialRow(
             at: now, host: host, tool: tool, ruleID: deny.ruleID, category: category, path: rawPath,
-            observed: observed, wouldBe: wouldBe, session: attributedSession()
+            observed: observed, wouldBe: wouldBe, session: attributedSession(), id: call?.id
         ))
     }
 
@@ -1240,8 +1382,11 @@ public struct GatedEvaluate: Sendable {
                 // writes then sees the chained row and drops the blocks copy.
                 auditDenial(row, home: home)
                 // The ledger is rule-oriented (`rv blocks`; the review queue
-                // offers allow-once): an indeterminate refusal is neither.
-                if row.indeterminate == nil { recordDenial(row, home: home) }
+                // offers allow-once): an indeterminate refusal is neither,
+                // except the observe floor's own stop (`ledgerRow`).
+                if let ledgerRow = row.ledgerRow { recordDenial(ledgerRow, home: home) }
+            case .keepCopy(let request):
+                UndoHookPoint.keep(request, home: home)
             case .overrideAudit(let row):
                 let wait = lockWait()
                 guard auditOverride(row, home: home, wait: wait) == false else { continue }
@@ -1261,6 +1406,80 @@ public struct GatedEvaluate: Sendable {
         return overridesRecorded
     }
 
+    /// What `performBounded` could not write.
+    struct BoundedRecord: Sendable, Equatable {
+        /// Rows dropped (ledger, judge log, exemption audit; `.audit` only
+        /// for an override row, which never reaches the evaluator).
+        var drops: [HookLocalDrop] = []
+        /// Audit rows that did not land, for rvd to append from the spool.
+        var audits: [HookLocalSpool.Audit] = []
+        /// An audit row did not land and `escalateUnrecordedDeny` was set:
+        /// nothing else was written, and the caller must escalate.
+        var unrecordedDeny = false
+    }
+
+    /// The hook-local evaluator's form of `perform`
+    /// (docs/architecture/hook-local-decide.md, "Effects"): the same rows,
+    /// all ending by one `deadline`, so logs another process holds (or a
+    /// FIFO planted in their place) cost the verdict at most that long.
+    ///
+    /// The `audit.jsonl` rows go first, each with up to `auditFloor` of
+    /// what is left. When one cannot land: with `escalateUnrecordedDeny`
+    /// (enforce) the evaluator must not answer a deny whose chained record
+    /// is missing, so this returns `unrecordedDeny` having written nothing
+    /// else, and rvd re-evaluates and writes every row itself; without it
+    /// (observe, where the C hook's step-aside could turn a floor deny into
+    /// an allow, so escalating is never safer) the row's non-secret fields
+    /// go to the spool for rvd to append. The other rows share what is
+    /// left, in `perform`'s order; one past the deadline is dropped
+    /// unwritten and named for the evaluator to count. An override row
+    /// never reaches here (the evaluator escalates any pass that emits
+    /// one); one that did would be dropped, since only rvd spends what an
+    /// override needs.
+    static func performBounded(
+        _ effects: [GatedEffect],
+        home: HomeDirectory,
+        deadline: ContinuousClock.Instant,
+        auditFloor: Duration,
+        escalateUnrecordedDeny: Bool,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) -> BoundedRecord {
+        var record = BoundedRecord()
+        for case .denialRow(let row) in effects {
+            let wait = AuditLog.LockWait(deadline: min(now() + auditFloor, deadline), now: now)
+            guard auditDenial(row, home: home, wait: wait) == false else { continue }
+            if escalateUnrecordedDeny { return BoundedRecord(unrecordedDeny: true) }
+            record.audits.append(HookLocalSpool.Audit(row, home: home))
+        }
+        let wait = AuditLog.LockWait(deadline: deadline, now: now)
+        for effect in effects {
+            switch effect {
+            case .exemptionAudit(let audit):
+                if auditDroppedRepoLiterals(
+                    audit.dropped, home: home, workspace: audit.workspace, now: audit.at, wait: wait) == false {
+                    record.drops.append(.exemption)
+                }
+            case .judgeLog(let row):
+                let remaining = wait.remaining ?? .zero
+                if remaining <= .zero
+                    || JudgeRuntime.appendLog(
+                        row, home: home, lockTimeout: min(JudgeRuntime.logLockTimeout, remaining)) == false
+                {
+                    record.drops.append(.judgeLog)
+                }
+            case .denialRow(let row):
+                if recordDenial(row, home: home, wait: wait) == false { record.drops.append(.denialLedger) }
+            case .overrideAudit:
+                record.drops.append(.audit)
+            case .keepCopy:
+                // rvd is down: the local hook keeps its budget for the
+                // reply and keeps no copy.
+                break
+            }
+        }
+        return record
+    }
+
     /// Appends a `command.denied` event to the hash-chained `audit.jsonl`
     /// for every enforced deny (`command.observed`, decision `info`, for an
     /// observe-mode would-be deny), whatever `blocks.enabled` says: the
@@ -1269,10 +1488,11 @@ public struct GatedEvaluate: Sendable {
     /// (when an opaque token), never the command text. An indeterminate
     /// refusal is the same row marked `verdict: indeterminate`, its reason
     /// class in `reason`.
+    @discardableResult
     private static func auditDenial(
         _ row: GatedEffect.DenialRow, home: HomeDirectory,
         wait: AuditLog.LockWait = AuditLog.LockWait(timeout: AuditLog.defaultLockTimeout)
-    ) {
+    ) -> Bool {
         var detail = ["host": row.host.rawValue, "tool": row.tool.rawValue, "category": row.category.rawValue]
         let path = DenialPathRedaction.redact(row.path, home: home)
         if path.isEmpty == false { detail["path"] = path }
@@ -1301,6 +1521,7 @@ public struct GatedEvaluate: Sendable {
                     ? "the deny by \(row.ruleID.rawValue) stands unrecorded"
                     : "the indeterminate refusal \(row.ruleID.rawValue) stands unrecorded")
         }
+        return recorded
     }
 
     private static func auditFile(_ home: HomeDirectory) -> URL {
@@ -1328,24 +1549,36 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// Appends a denial row when the ledger is enabled (`blocks.enabled`,
-    /// read here, deny-only). The path is redacted against home.
-    private static func recordDenial(_ row: GatedEffect.DenialRow, home: HomeDirectory) {
+    /// read here, deny-only). The path is redacted against home. With a
+    /// `wait`, a held ledger lock is retried only until it passes; returns
+    /// false when the row was dropped for that or the wait had already
+    /// passed (true when it landed, the ledger is off, or no `wait` bounds
+    /// it).
+    @discardableResult
+    private static func recordDenial(
+        _ row: GatedEffect.DenialRow, home: HomeDirectory, wait: AuditLog.LockWait? = nil
+    ) -> Bool {
         let configDir = RVPolicyPaths.configDirectory(home: home)
-        guard DenialLedgerPreferences.isEnabled(inConfigDirectory: configDir) else { return }
-        DenialLedger(configDirectory: configDir).append(
-            DenialLedgerRecord(
-                timestamp: row.at,
-                host: row.host,
-                tool: row.tool,
-                ruleID: row.ruleID,
-                category: row.category,
-                path: DenialPathRedaction.redact(row.path, home: home),
-                observed: row.observed,
-                wouldBe: row.wouldBe,
-                session: row.session
-            ),
-            now: row.at
+        guard DenialLedgerPreferences.isEnabled(inConfigDirectory: configDir) else { return true }
+        let record = DenialLedgerRecord(
+            timestamp: row.at,
+            host: row.host,
+            tool: row.tool,
+            ruleID: row.ruleID,
+            category: row.category,
+            path: DenialPathRedaction.redact(row.path, home: home),
+            observed: row.observed,
+            wouldBe: row.wouldBe,
+            session: row.session,
+            id: row.id
         )
+        let ledger = DenialLedger(configDirectory: configDir)
+        if let wait, wait.expired { return false }
+        guard let wait else {
+            ledger.append(record, now: row.at)
+            return true
+        }
+        return ledger.append(record, now: row.at, wait: wait)
     }
 }
 
@@ -1384,33 +1617,73 @@ extension GatedEvaluate {
     /// and workspace to the newest row is suppressed, so repeated hook
     /// checks against one unblessed repo cannot churn the cap and evict
     /// other workspaces' history.
+    ///
+    /// With a `wait`, a held lock is retried (non-blocking) only until it
+    /// passes, and nothing is tried once it has. Returns false when the row
+    /// was dropped for a lock or I/O failure or a passed wait, true when it
+    /// landed or there was nothing to write.
+    @discardableResult
     static func auditDroppedRepoLiterals(
         _ dropped: [String],
         home: HomeDirectory?,
         workspace: URL?,
-        now: Date
-    ) {
-        guard dropped.isEmpty == false, let home else { return }
+        now: Date,
+        wait: AuditLog.LockWait? = nil
+    ) -> Bool {
+        guard dropped.isEmpty == false, let home else { return true }
+        if let wait, wait.expired { return false }
         let store = FileLockedJSONLStore<ExemptionDropRecord>(
             baseDirectory: RVPolicyPaths.configDirectory(home: home),
             fileName: exemptionDropsFileName
         )
-        _ = try? store.withLock {
-            var rows = store.load()
-            if let last = rows.last,
-                last.dropped == dropped,
-                last.workspace == workspace?.path
-            {
-                return
-            }
-            rows.append(
-                ExemptionDropRecord(
-                    dropped: dropped,
-                    workspace: workspace?.path,
-                    recordedAt: now.timeIntervalSince1970
+        let write = { (nonBlocking: Bool) throws in
+            try store.withLock(nonBlocking: nonBlocking) {
+                var rows = store.load()
+                if let last = rows.last,
+                    last.dropped == dropped,
+                    last.workspace == workspace?.path
+                {
+                    return
+                }
+                rows.append(
+                    ExemptionDropRecord(
+                        dropped: dropped,
+                        workspace: workspace?.path,
+                        recordedAt: now.timeIntervalSince1970
+                    )
                 )
-            )
-            try store.save(Array(rows.suffix(RVHistory.maxRows)))
+                try store.save(Array(rows.suffix(RVHistory.maxRows)))
+            }
         }
+        guard let wait else { return (try? write(false)) != nil }
+        let landed = wait.retrying { () -> Bool? in
+            do {
+                try write(true)
+                return true
+            } catch FileLockedJSONLStoreError.lockFailed {
+                return nil
+            } catch {
+                return false
+            }
+        }
+        return landed ?? false
+    }
+}
+
+extension HookLocalSpool.Audit {
+    /// The fields `GatedEvaluate.auditDenial` writes for `row`, never the
+    /// command text: the path is redacted against home, as in the chain,
+    /// and left out when empty or past `HookLocalSpool.maxPathBytes`.
+    init(_ row: GatedEffect.DenialRow, home: HomeDirectory) {
+        let path = DenialPathRedaction.redact(row.path, home: home)
+        self.init(
+            kind: (row.observed ? AuditEventKind.commandObserved : .commandDenied).rawValue,
+            rule: row.ruleID.rawValue,
+            host: row.host.rawValue,
+            tool: row.tool.rawValue,
+            category: row.category.rawValue,
+            path: path.isEmpty || path.utf8.count > HookLocalSpool.maxPathBytes ? nil : path,
+            wouldBe: row.observed ? row.wouldBe.rawValue : nil,
+            at: row.at.timeIntervalSince1970)
     }
 }

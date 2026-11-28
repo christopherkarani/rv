@@ -70,6 +70,22 @@ public struct PolicyWorkspace: Sendable {
         )
     }
 
+    /// Each layer file that does not load (machine first), with the line,
+    /// key and fix for a parse error. Read-only; for error messages after a
+    /// load already failed.
+    public func documentFailures() -> [PolicyFileFailure] {
+        var failures: [PolicyFileFailure] = []
+        if let directory = machineDirectory,
+            let failure = TypedRuleStore(baseDirectory: directory).machineDocumentFailure()
+        {
+            failures.append(failure)
+        }
+        if let workspace, let failure = repoStore(workspace: workspace).repoDocumentFailure(workspace: workspace) {
+            failures.append(failure)
+        }
+        return failures
+    }
+
     /// Merged typed rules. The owner's policy ceiling goes last as a
     /// restrict-only overlay, so its deny and ask rules hold whatever the
     /// layers say, at O(rules) per action. An unreadable or invalid ceiling
@@ -421,6 +437,120 @@ public struct PolicyWorkspace: Sendable {
             throw PolicyWorkspaceError.missingLayer(.machine)
         }
         return TypedRuleStore(baseDirectory: directory)
+    }
+
+    /// `rv rule` saves `rule` in one critical section: the plan
+    /// (`RuleSaving.plan`) is made on the live layer under the save lock,
+    /// so the rule it displaced is the one the write replaced. A plan that
+    /// saves nothing writes nothing. Returns what happened, with the
+    /// revision the save created when the log names it (nil when another
+    /// save got in first, so no undo can be tied to it).
+    public func saveRule(
+        _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, confirmed: Bool, now: Date = Date()
+    ) throws -> RuleSaveResult {
+        var planned: RuleSavePlan = .alreadyOn
+        // The other layer, for the cooldown only: an agent's rule that
+        // ended there counts as well. Missing or unreadable reads as empty.
+        let elsewhere = confirmed
+            ? []
+            : (try? loadWritableDocument(layer == .machine ? .repo : .machine).rules) ?? []
+        let saved: PolicyDocument
+        do {
+            saved = try updateDocument(layer: layer) { existing in
+                planned = RuleSaving.plan(
+                    rule, into: existing.rules, elsewhere: elsewhere, confirmed: confirmed, now: now)
+                guard case .save(let rules, _, _) = planned else { throw RuleSaveStop() }
+                var next = existing
+                next.rules = rules
+                try loadCeiling()?.requireContained(next)
+                return next
+            }
+        } catch is RuleSaveStop {
+            switch planned {
+            case .alreadyOn: return .alreadyOn
+            case .ownerDecides(let wait): return .ownerDecides(wait)
+            case .save: throw PolicyWorkspaceError.missingLayer(layer)
+            }
+        }
+        guard case .save(_, let savedRule, let displaced) = planned else { return .alreadyOn }
+        let hash = PolicyRevisionIdentity.hash(saved)
+        let head = try? revisions(layer).last
+        let revision = head.flatMap { $0.hash == hash ? $0.revision : nil }
+        return .saved(RuleSaveResult.Saved(
+            rule: savedRule, displaced: displaced, document: saved, revision: revision, hash: hash))
+    }
+
+    /// `rv rule keep <id>`: the owner makes an agent's rule that would end
+    /// on its own permanent. Nil when no live rule `id` is waiting to end
+    /// (nothing is written then).
+    public func keepRule(_ id: RuleID, layer: PolicyDocumentLayer, now: Date = Date()) throws -> PolicyDocumentRule? {
+        var kept: PolicyDocumentRule?
+        do {
+            _ = try updateDocument(layer: layer) { existing in
+                guard let index = existing.rules.firstIndex(where: {
+                    $0.id == id && $0.expiresAt != nil && $0.isLive(at: now)
+                }) else { throw RuleSaveStop() }
+                var next = existing
+                next.rules[index].expiresAt = nil
+                kept = next.rules[index]
+                return next
+            }
+        } catch is RuleSaveStop {
+            return nil
+        }
+        return kept
+    }
+
+    /// What `rv rule undo` would do, read from the layer's revision log,
+    /// never from the caller: `revision` must still be the head, its hash
+    /// `hash`, and that revision must be the save that added `rule` to the
+    /// one before it and changed nothing else. The rule it displaced comes
+    /// from the earlier revision; an allow is never put back.
+    public func planRuleUndo(
+        _ rule: PolicyDocumentRule, revision: Int, hash: String, layer: PolicyDocumentLayer, now: Date = Date()
+    ) throws -> RuleUndoPlan {
+        let history = try revisions(layer)
+        guard let head = history.last, head.revision == revision, head.hash == hash else {
+            throw RuleUndoRefusal.notTheLastSave
+        }
+        let before = history.dropLast().last?.document ?? PolicyDocument()
+        let previous = before.rules.first { $0.predicate == rule.predicate }
+        var expected = before
+        expected.rules = before.rules.filter { $0.predicate != rule.predicate } + [rule]
+        guard head.document.rules.contains(rule), before.rules.contains(rule) == false,
+              PolicyRevisionIdentity.hash(expected) == head.hash
+        else { throw RuleUndoRefusal.notTheLastSave }
+        let restore = previous.flatMap { $0.verdict != .allow && $0.isLive(at: now) ? $0 : nil }
+        return RuleUndoPlan(rule: rule, restore: restore, droppedAllow: previous?.verdict == .allow, hash: hash)
+    }
+
+    /// Applies `plan` under the save lock, only while the layer still
+    /// hashes to the revision the plan read.
+    @discardableResult
+    public func applyRuleUndo(_ plan: RuleUndoPlan, layer: PolicyDocumentLayer) throws -> PolicyDocument {
+        try updateDocument(layer: layer) { existing in
+            guard PolicyRevisionIdentity.hash(existing) == plan.hash,
+                  let index = existing.rules.firstIndex(of: plan.rule)
+            else { throw RuleUndoRefusal.notTheLastSave }
+            var next = existing
+            if let restore = plan.restore {
+                next.rules[index] = restore
+            } else {
+                next.rules.remove(at: index)
+            }
+            return next
+        }
+    }
+
+    private func revisions(_ layer: PolicyDocumentLayer) throws -> [PolicyRevision] {
+        switch layer {
+        case .machine:
+            guard let directory = machineDirectory else { throw PolicyWorkspaceError.missingLayer(.machine) }
+            return try TypedRuleStore(baseDirectory: directory).listMachineRevisions()
+        case .repo:
+            guard let workspace else { throw PolicyWorkspaceError.missingLayer(.repo) }
+            return try revisionRepoStore(workspace: workspace).listRepoRevisions(workspace: workspace)
+        }
     }
 
     private func loadWritableDocument(_ layer: PolicyDocumentLayer) throws -> PolicyDocument {

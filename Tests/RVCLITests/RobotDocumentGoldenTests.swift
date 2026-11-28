@@ -44,11 +44,11 @@ private func decoded(_ json: String) throws -> NSDictionary {
         from: denyResult(),
         command: ShellCommand(rawValue: "git reset --hard")
     )
-    let golden = #"{"schema":"rv.explain.v1","decision":"deny","pack_id":"core.git","rule_id":"core.git:reset-hard","reason":"git reset --hard destroys uncommitted changes","next_action":"run it in Terminal, or rv allow-once"}"#
+    let golden = #"{"schema":"rv.explain.v1","decision":"deny","pack_id":"core.git","rule_id":"core.git:reset-hard","reason":"git reset --hard destroys uncommitted changes","next_action":"run it in Terminal, or rv unlock"}"#
     let rendered = try RobotDocument.explain(explainRobotPayload(from: model)).render()
     #expect(
         rendered
-            == #"{"decision":"deny","next_action":"run it in Terminal, or rv allow-once","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.explain.v1"}"#
+            == #"{"decision":"deny","next_action":"run it in Terminal, or rv unlock","pack_id":"core.git","reason":"git reset --hard destroys uncommitted changes","rule_id":"core.git:reset-hard","schema":"rv.explain.v1"}"#
     )
     let decodedGolden = try decoded(golden)
     #expect(try decoded(rendered) == decodedGolden)
@@ -71,7 +71,7 @@ private func decoded(_ json: String) throws -> NSDictionary {
     )
     #expect(
         try RobotDocument.doctor(doctorRobotPayload(from: doctor)).render()
-            == #"{"config":"unreadable","grade":"hook","hosts":{"pi":"wired"},"ok":false,"packs":{"day_one_ready":false,"enabled":["core.git"],"extras_enabled":[],"registry":"broken"},"schema":"rv.doctor.v1","service":{"launch_agent":"missing","local_packs_ready":false,"protocol":"rv.ipc.v1","state":"down","warning":"service reported an error"}}"#
+            == #"{"config":"unreadable","grade":"hook","hosts":{"pi":"wired"},"ok":false,"packs":{"day_one_ready":false,"enabled":["core.git"],"extras_enabled":[],"registry":"broken"},"problems":[{"fix":"rv service restart","id":"service-down","severity":"fail","summary":"service reported an error"}],"schema":"rv.doctor.v1","service":{"launch_agent":"missing","local_packs_ready":false,"protocol":"rv.ipc.v1","state":"down","warning":"service reported an error"}}"#
     )
 }
 

@@ -72,10 +72,30 @@ public enum ServiceMethodAuthorization {
         /// still re-validates every field and enforces per-epoch code
         /// single-use, so a buggy caller cannot plant garbage or doubles.
         case ttyAttestation
-        /// Owner-action confirmation. Any authenticated local peer may ask;
-        /// authority comes only from the presence proof rvd verifies in the
-        /// handler (`OwnerPresence`), never from the caller's identity alone.
+        /// Owner-action confirmation. A kernel-attested peer running as
+        /// rvd's own user (the owner) may ask; authority comes only from the
+        /// presence proof rvd verifies in the handler (`OwnerPresence`),
+        /// never from the caller's identity alone. Another user's process
+        /// never raises the owner's prompt.
         case ownerConfirm
+        /// Live events (`events`): read-only and redacted, but every
+        /// agent's decisions pass through it, so only a kernel-attested
+        /// peer running as rvd's own user (the owner) may read it: an XPC
+        /// peer here, a socket peer through
+        /// `ServiceRuntime.socketSessionReadsEvents`. No
+        /// component role is needed for decisions (rv term reads them);
+        /// asks, resolutions and session ids follow `pendingList`'s gate
+        /// per caller (`LiveEventView`).
+        case ownerEvents
+        /// Loosen proposals (F2): file, list and decide. A kernel-attested
+        /// peer running as rvd's own user (the owner): rows carry full
+        /// commands and paths. Filing and listing loosen nothing. Deciding
+        /// is narrowed further in the handler (`ServiceRuntime`): where rvd
+        /// shows its own prompt, only the pinned CLI may ask, so no other
+        /// process picks the moment the owner's prompt appears; where rvd
+        /// checks a password, the owner's password is the authority for
+        /// approve and decline alike.
+        case proposals
     }
 
     public static func requirement(for method: IPCMethod) -> Requirement {
@@ -94,8 +114,12 @@ public enum ServiceMethodAuthorization {
             return .launchProposal
         case .attestTTYRedemption, .mintAllowOnce:
             return .ttyAttestation
+        case .events:
+            return .ownerEvents
         case .confirmOwnerAction:
             return .ownerConfirm
+        case .proposeLoosen, .listProposals, .decideProposal:
+            return .proposals
         }
     }
 
@@ -157,7 +181,19 @@ public enum ServiceMethodAuthorization {
                 return true
             }
         case .ownerConfirm:
-            return context.peer != nil
+            guard let peer = context.peer else { return false }
+            return peer.evidence.effectiveUserID == ownerUserID
+        case .proposals:
+            guard let peer = context.peer else { return false }
+            return peer.evidence.effectiveUserID == ownerUserID
+        case .ownerEvents:
+            // The same peer credential the transports capture (XPC audit
+            // token euid, SO_PEERCRED uid), compared with rvd's own.
+            guard let peer = context.peer else { return false }
+            return peer.evidence.effectiveUserID == ownerUserID
         }
     }
+
+    /// rvd's effective uid: the owner whose agents it guards.
+    static var ownerUserID: UInt32 { UInt32(geteuid()) }
 }

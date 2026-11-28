@@ -47,6 +47,13 @@ enum CLIProcess: Sendable {
         /// `--wait`). Nil in an installed context reads as rvd unavailable,
         /// so tests never reach the live daemon.
         var policyStatusSource: PolicyStatusSource?
+        /// Stand-in for rvd's loosen-proposal methods (F2). Nil in an
+        /// installed context answers "no transport", so tests never reach
+        /// the live daemon.
+        var proposalService: (any ProposalServicing)?
+        /// Stand-in for the wall clock in what rv prints ("just now").
+        /// Nil reads the real time.
+        var now: (@Sendable () -> Date)?
 
         init(
             home: HomeDirectory? = nil,
@@ -105,6 +112,12 @@ enum CLIProcess: Sendable {
 
     static func stdoutIsTTY() -> Bool {
         context?.stdoutIsTTY ?? (isatty(STDOUT_FILENO) != 0)
+    }
+
+    /// Whether stderr is a terminal. An installed context captures stderr,
+    /// so it never is one there.
+    static func stderrIsTTY() -> Bool {
+        context == nil && isatty(STDERR_FILENO) != 0
     }
 
     /// The terminal the background probe asks. Installed contexts get none,
