@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - Bare `rv mcp` on a terminal is one glance at every MCP server (E5): `◆ 3 of 4 servers through rv`, then one row per server with a health dot and the fix on the row: `● github  12 tools  sandboxed`, `◐ wax  paused  edited outside rv → rv mcp trust`, `○ sequential-thinking  not routed → rv mcp add cursor`. Health comes only from what rv already has: the host entries `rv mcp list` judges, why `rv mcp serve` would refuse a server, the tool pins you trusted (the count is shown only when the pins verify), and calls waiting for an approval (`◐ … 2 calls wait for you → rv mcp pending`). Nothing is started and no server is asked for its tools. Pipes, scripts, CI and `--json`/`--robot` keep exactly what bare `rv mcp` printed before (`rv mcp list`); `rv mcp list` and every subcommand are unchanged.
@@ -491,7 +493,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
