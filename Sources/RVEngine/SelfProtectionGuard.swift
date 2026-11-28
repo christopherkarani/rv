@@ -9,7 +9,7 @@ import RVDomain
 /// applying, saving, or rolling back policy, saving its ceiling, approving egress/MCP calls, trusting an
 /// edited mcp.json, bringing MCP servers under rv or taking them back out
 /// (`rv mcp add|remove` without `--preview`, `rv mcp setup --undo`),
-/// writing secrets (`rv secrets set|remove|import|oauth-reset`),
+/// writing secrets (`rv secrets set|edit|remove|import|oauth-reset`),
 /// removing the secrets pre-commit hook, signing
 /// managed policy, setting a host to anything but `block`
 /// (`rv host mode <host> observe|off`), moving files across a workspace's
@@ -224,6 +224,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
+    "edit", "forget",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -456,6 +457,12 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
         let reads = rest.contains { tuneReadingFlags.contains($0) }
         return (reads && rest.allSatisfy { tuneReadOnlyWords.contains($0) }) == false
     }
+    // `keys forget NAME` removes a key from rv: owner only, like `secrets
+    // remove`. `forget` may sit after an option; a variable may carry it.
+    // `rv keys` and `rv keys --json` only read.
+    if verb == "keys" {
+        return args[(verbIndex + 1)...].contains { $0 == "forget" || isUnmodelledWord($0) }
+    }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
     let flags = Set(rest.filter { $0.hasPrefix("-") })
@@ -560,6 +567,8 @@ private func isWeakeningSub(
         switch sub {
         // `add` is `set`'s new name; matched here too for `rv secrets --x add`.
         case "set", CommandVocabulary.Alias.secretsAdd.words[1], "remove", "oauth-reset": return true
+        // `edit` widens or narrows a key's allow rules.
+        case "edit": return true
         case "import": return flags.contains("--dry-run") == false
         case "hook": return third.map { $0 == "uninstall" || isUnmodelledWord($0) } == true
         default: return false

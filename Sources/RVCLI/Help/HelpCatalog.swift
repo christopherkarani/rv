@@ -48,6 +48,7 @@ enum HelpCatalog {
         case .pause: pause
         case .audit: audit
         case .secrets: secrets
+        case .keys: keys
         case .mcp: mcp
         case .managed: managed
         case .report: report
@@ -84,7 +85,7 @@ enum HelpCatalog {
                 HelpRow(name: "log, blocks", description: "What rv stopped or would stop, newest first"),
                 HelpRow(name: "unlock, wait, undo", description: "Run once; wait for it; put back what it removed"),
                 HelpRow(name: "guard, watch, host, pause", description: "Guard or watch an agent; pause rv an hour"),
-                HelpRow(name: "secrets", description: "Keys your agents use but never see"),
+                HelpRow(name: "keys, secrets", description: "Keys your agents use but never see"),
             ]),
             HelpSection(heading: "Rules", rows: [
                 HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, agents' asks"),
@@ -773,9 +774,10 @@ enum HelpCatalog {
                 HelpRow(name: "rv secrets add <name> --provider <id>[:<endpoint>] [--allow <rule>] [--surface <s>] [--base-url-env <var>] [--placeholder-prefix <p>]"),
                 HelpRow(name: "rv secrets providers [<id>] [--json]"),
                 HelpRow(name: "rv secrets add <name> [--expires <date>|none] [--refresh <interval>|none]"),
+                HelpRow(name: "rv secrets edit <name> --allow <rule> [--remove-allow <rule>]"),
                 HelpRow(name: "rv secrets remove <name>"),
                 HelpRow(name: "rv secrets oauth-reset <name>"),
-                HelpRow(name: "rv secrets scan [<dir>] [--json]"),
+                HelpRow(name: "rv secrets scan [<path>...] [--json]"),
                 HelpRow(name: "rv secrets describe [--json]"),
                 HelpRow(name: "rv secrets import --varlock <.env.schema> [--resource-profile <id>] [--dry-run]"),
                 HelpRow(name: "rv secrets hook install | uninstall"),

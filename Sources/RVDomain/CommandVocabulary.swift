@@ -59,6 +59,8 @@ public enum CommandVocabulary {
         case pause
         case audit
         case secrets
+        /// `rv keys`: every key at a glance.
+        case keys
         case login
         case mcp
         case managed
@@ -264,7 +266,6 @@ public enum CommandVocabulary {
     public static let plannedNames: [PlannedName] = [
         // `rv protect <tool>` (Chris, 2026-11-22) shipped in G6: it is
         // `Command.protect` now, not a planned name.
-        PlannedName(spelling: "rv keys forget <name>", today: "rv secrets remove <name>", status: .recommended),
         PlannedName(spelling: "rv rules forget <n>", today: nil, status: .recommended),
         PlannedName(spelling: "rv mcp forget <server>", today: nil, status: .recommended),
     ]

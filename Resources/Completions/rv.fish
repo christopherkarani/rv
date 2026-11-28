@@ -40,6 +40,7 @@ complete -c rv -n "__fish_use_subcommand" -a "watch" -d "Watch an agent (host mo
 complete -c rv -n "__fish_use_subcommand" -a "host" -d "Per-host mode: block, observe, or off"
 complete -c rv -n "__fish_use_subcommand" -a "audit" -d "Unified audit trail"
 complete -c rv -n "__fish_use_subcommand" -a "secrets" -d "Secrets agents use through placeholders"
+complete -c rv -n "__fish_use_subcommand" -a "keys" -d "Every key at a glance"
 complete -c rv -n "__fish_use_subcommand" -a "login" -d "App logins agents use through rv"
 complete -c rv -n "__fish_use_subcommand" -a "mcp" -d "Find, review, and govern MCP servers"
 complete -c rv -n "__fish_use_subcommand" -a "managed" -d "Organization policy: status, verify, keygen, sign"

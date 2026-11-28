@@ -42,6 +42,7 @@ _rv() {
     'host:Per-host mode: block, observe, or off'
     'audit:Unified audit trail'
     'secrets:Secrets agents use through placeholders'
+    'keys:Every key at a glance'
     'login:App logins agents use through rv'
     'mcp:Find, review, and govern MCP servers'
     'managed:Organization policy: status, verify, keygen, sign'

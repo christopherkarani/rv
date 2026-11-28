@@ -129,6 +129,14 @@ public enum GatewayAllowance: Sendable, Hashable {
         }
     }
 
+    /// Whether `allow` lets `method` reach `path` (no query string), as the
+    /// gateway matches a request's normalized path. No rules allow
+    /// everything. `rv keys` asks it whether a refused call is still refused.
+    public static func admits(_ allow: [GatewayAllowance], method: String, path: String) -> Bool {
+        guard allow.isEmpty == false else { return true }
+        return allow.flatMap(\.rules).contains { $0.permits(method: method, path: path, query: "") }
+    }
+
     /// CLI form: a preset name, or `METHODS PATH` such as `GET,HEAD /repos/**`
     /// or `* /v1/**`.
     public init?(_ text: String) {
