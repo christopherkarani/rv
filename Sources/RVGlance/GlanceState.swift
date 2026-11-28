@@ -112,6 +112,9 @@ public struct GlanceState: Sendable, Equatable {
     public var unlocks: [String: GlanceUnlockAsk] = [:]
     /// Loosen proposals waiting for the owner (`rv proposals`, F2).
     public var proposals: Set<ProposalID> = []
+    /// The proposals the menu bar's review can answer, by id. The
+    /// proposal review fills it; the feed never does.
+    public var proposalAsks: [ProposalID: GlanceProposalAsk] = [:]
     public var agents: [HookHost: GlanceAgent] = [:]
     public var today: GlanceToday
     public var lastStop: GlanceStop?
@@ -144,7 +147,7 @@ public struct GlanceState: Sendable, Equatable {
         case .down: return .notRunning
         case .live, .liveWithoutEvents: break
         }
-        if !pending.isEmpty || !unlocks.isEmpty || !proposals.isEmpty { return .needsYou }
+        if !pending.isEmpty || !unlocks.isEmpty || !proposals.isEmpty || !proposalAsks.isEmpty { return .needsYou }
         if let lastStop, now >= lastStop.at, now.timeIntervalSince(lastStop.at) < Self.stopFlash {
             return .justStopped
         }
@@ -165,12 +168,14 @@ public struct GlanceState: Sendable, Equatable {
         agents.values.filter { !$0.isIdle(at: now) }.count
     }
 
-    /// Asks and unlockable stops waiting for the person.
-    public var waitingCount: Int { pending.count + unlocks.count }
+    /// Asks, unlockable stops and answerable proposals waiting for the
+    /// person.
+    public var waitingCount: Int { pending.count + unlocks.count + proposalAsks.count }
 
     /// The agents with an ask waiting, in a stable order.
     public var waitingHosts: [HookHost] {
-        Set(pending.values).union(unlocks.values.map(\.host)).sorted { $0.rawValue < $1.rawValue }
+        Set(pending.values).union(unlocks.values.map(\.host)).union(proposalAsks.values.compactMap(\.host))
+            .sorted { $0.rawValue < $1.rawValue }
     }
 
     /// rvd stopped answering. The time is kept only when it was answering
@@ -183,6 +188,7 @@ public struct GlanceState: Sendable, Equatable {
         pending = [:]
         unlocks = [:]
         proposals = []
+        proposalAsks = [:]
     }
 
     /// Starts today's counts over once local midnight has passed.
