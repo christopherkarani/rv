@@ -22,7 +22,7 @@ _rv() {
       COMPREPLY=( $(compgen -W "enable disable info" -- "$cur") )
       ;;
     rule)
-      COMPREPLY=( $(compgen -W "undo" -- "$cur") )
+      COMPREPLY=( $(compgen -W "keep undo" -- "$cur") )
       ;;
     policy)
       if [[ $COMP_CWORD -eq 3 && "${COMP_WORDS[2]}" == ceiling ]]; then

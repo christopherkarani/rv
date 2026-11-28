@@ -28,13 +28,13 @@ struct RuleCommandTests {
 
     static func add(
         _ home: HomeDirectory, _ args: [String], compiler: any EnglishCompiler = FakeEnglishCompiler(),
-        terminal: Bool = false
+        terminal: Bool = false, owner: UIAuthenticationOutcome? = nil
     ) async throws -> (stdout: String, stderr: String, exit: Int32) {
         let out = CLIOutputCapture()
         var exit: Int32 = 0
         try await withCLIProcess(
             home: home, stdinIsTTY: terminal, stdoutIsTTY: terminal, workspacePath: home.rawValue,
-            englishCompiler: compiler, output: out
+            ownerAuthOutcome: owner, englishCompiler: compiler, output: out
         ) {
             do {
                 var command = try RuleAdd.parse(args)
@@ -46,8 +46,11 @@ struct RuleCommandTests {
         return (out.stdout, out.stderr, exit)
     }
 
-    @Test func aStricterRuleIsTestedAndSavedWithNoOwnerCheck() async throws {
+    /// Q4: an agent's rule (no owner check at a terminal) applies at once
+    /// and ends on its own in an hour; the owner's command to keep it is last.
+    @Test func anAgentsRuleIsSavedForAnHour() async throws {
         let home = try isolatedHome()
+        let before = Date()
         let result = try await Self.add(home, ["never force-push main"])
         #expect(result.exit == 0)
         #expect(result.stderr.isEmpty)
@@ -61,16 +64,106 @@ struct RuleCommandTests {
                 ✓ git push --force origin feature/login
                 ✓ git push origin main
 
-              ✓ Saved. Stricter rules apply right away.  undo: rv rule undo
+              ✓ Saved. Stricter rules apply right away.
+              It ends on its own in an hour. To keep it, you type:
+              → rv rule keep typed.git:force-push-main
 
             """)
-        #expect(try Self.machineRules(home).map(\.predicate) == [.gitPush(force: .exactly(.force), branch: "main")])
+        let rule = try #require(try Self.machineRules(home).first)
+        #expect(rule.predicate == .gitPush(force: .exactly(.force), branch: "main"))
+        let end = try #require(rule.expiresAt)
+        #expect(abs(end.timeIntervalSince(before) - 3600) < 5)
+        // The evaluator reads it now, and not after it ends.
+        let document = try PolicyWorkspace(home: home).loadMachineDocument()
+        #expect(document.typedRules(origin: .machine).count == 1)
+        #expect(document.typedRules(origin: .machine, at: end).isEmpty)
+    }
+
+    /// The owner at a terminal, with the owner check: the rule is for good.
+    @Test func theOwnersRuleIsForGood() async throws {
+        let home = try isolatedHome()
+        let result = try await Self.add(home, ["never force-push main"], terminal: true, owner: .authenticated)
+        #expect(result.exit == 0)
+        #expect(result.stdout.hasSuffix("""
+              ✓ git push origin main
+
+              ✓ Saved. Stricter rules apply right away.  undo: rv rule undo
+
+            """))
+        #expect(try Self.machineRules(home).map(\.expiresAt) == [nil])
+    }
+
+    @Test func aDeclinedOwnerCheckAtATerminalSavesNothing() async throws {
+        let home = try isolatedHome()
+        let result = try await Self.add(home, ["never force-push main"], terminal: true, owner: .cancelled)
+        #expect(result.exit == OwnerConfirmation.refusalExitCode)
+        #expect(try Self.machineRules(home).isEmpty)
+    }
+
+    /// An agent's rule never replaces a softer rule the owner saved: when
+    /// it ended, nothing would be left.
+    @Test func anAgentsRuleOverTheOwnersSofterRuleWaitsForTheOwner() async throws {
+        let home = try isolatedHome()
+        let push: PolicyPredicate = .gitPush(force: .exactly(.force), branch: "main")
+        _ = try await Self.add(home, ["x"], compiler: Self.preview(.ask, push), terminal: true, owner: .authenticated)
+        let result = try await Self.add(home, ["never force-push main"])
+        #expect(result.exit == OwnerConfirmation.refusalExitCode)
+        #expect(result.stdout.hasSuffix("""
+
+              ⏺ asks  this rule: you decide
+              A softer rule you saved covers these commands; an agent's rule would replace it, so nothing changed.
+              To save it, you type:
+              → rv rule "never force-push main"
+
+            """))
+        #expect(try Self.machineRules(home).map(\.verdict) == [.ask])
+    }
+
+    // MARK: keep
+
+    static func keep(_ home: HomeDirectory, _ id: String, terminal: Bool, owner: UIAuthenticationOutcome? = nil)
+        async throws -> (stdout: String, stderr: String, exit: Int32)
+    {
+        let out = CLIOutputCapture()
+        var exit: Int32 = 0
+        try await withCLIProcess(
+            home: home, stdinIsTTY: terminal, stdoutIsTTY: terminal, workspacePath: home.rawValue,
+            ownerAuthOutcome: owner, output: out
+        ) {
+            do {
+                var command = try RuleKeep.parse([id])
+                try await command.run()
+            } catch let code as ExitCode {
+                exit = code.rawValue
+            }
+        }
+        return (out.stdout, out.stderr, exit)
+    }
+
+    @Test func onlyTheOwnerKeepsAnAgentsRule() async throws {
+        let home = try isolatedHome()
+        _ = try await Self.add(home, ["never force-push main"])
+        let agent = try await Self.keep(home, "typed.git:force-push-main", terminal: false, owner: .authenticated)
+        #expect(agent.exit == OwnerConfirmation.refusalExitCode)
+        #expect(agent.stderr.hasPrefix("rv rule keep: keeping a rule for good can stop every agent"))
+        #expect(try Self.machineRules(home).first?.expiresAt != nil)
+        let declined = try await Self.keep(home, "typed.git:force-push-main", terminal: true, owner: .cancelled)
+        #expect(declined.exit == OwnerConfirmation.refusalExitCode)
+        #expect(try Self.machineRules(home).first?.expiresAt != nil)
+        let kept = try await Self.keep(home, "typed.git:force-push-main", terminal: true, owner: .authenticated)
+        #expect(kept.exit == 0)
+        #expect(kept.stdout == "  ✓ Kept: stop git push --force → main. It no longer ends on its own.\n")
+        #expect(try Self.machineRules(home).map(\.expiresAt) == [nil])
+        let again = try await Self.keep(home, "typed.git:force-push-main", terminal: true, owner: .authenticated)
+        #expect(again.exit == 1)
+        #expect(again.stderr == "rv rule keep: no rule typed.git:force-push-main is waiting to end. Nothing changed.\n")
     }
 
     @Test func theDefaultSubcommandTakesTheSentence() throws {
         let parsed = try RuleCommand.parseAsRoot(["never force-push main"])
         #expect((parsed as? RuleAdd)?.sentence == "never force-push main")
         #expect(try RuleCommand.parseAsRoot(["undo"]) is RuleUndo)
+        #expect(try RuleCommand.parseAsRoot(["keep", "typed.git:x"]) is RuleKeep)
     }
 
     @Test func anAskRuleShowsTheAskGlyph() async throws {
@@ -165,7 +258,8 @@ struct RuleCommandTests {
         _ = try await Self.add(home, ["x"], compiler: Self.preview(.ask, push))
         _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, push))
         #expect(try Self.machineRules(home).map(\.verdict) == [.deny])
-        _ = try await Self.undo(home, terminal: true, owner: .authenticated)
+        let result = try await Self.undo(home, terminal: true, owner: .authenticated)
+        #expect(result.stdout == "  ✓ Took back: stop git push --force → main.\n  Put back: ask git push --force → main.\n")
         #expect(try Self.machineRules(home).map(\.verdict) == [.ask])
     }
 
@@ -177,23 +271,57 @@ struct RuleCommandTests {
         #expect(try Self.machineRules(home).count == 1)
     }
 
-    /// last-rule.json can be written by any same-user process: an undo
-    /// that would put back a rule for other commands is refused, and the
-    /// owner's prompt names the rule put back.
-    @Test func aTamperedUndoIsRefusedAndThePromptNamesWhatComesBack() async throws {
+    /// last-rule.json is only a pointer any same-user process can write:
+    /// undo follows the revision log, so a forged file cannot take back a
+    /// rule its save did not add, nor put back a rule it names.
+    @Test func aForgedUndoRecordIsRefused() async throws {
         let home = try isolatedHome()
         let push: PolicyPredicate = .gitPush(force: .exactly(.force), branch: "main")
-        _ = try await Self.add(home, ["x"], compiler: Self.preview(.ask, push))
-        _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, push))
+        _ = try await Self.add(home, ["x"], compiler: Self.preview(.ask, push), terminal: true, owner: .authenticated)
+        let owners = try #require(try Self.machineRules(home).first)
+        _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, .gitReset(mode: .hard)))
         var last = try #require(LastRule.load(home: home))
-        #expect(RuleText.undoSummary(last).contains(" and put back "))
-        last.replaced = PolicyDocumentRule(
-            id: RuleID(pack: .typedGit, pattern: "t-allow"), verdict: .allow, predicate: .gitReset(mode: .hard))
-        last.save(home: home)
+        // Point it at the owner's own rule.
+        last.rule = owners
+        #expect(last.save(home: home))
         let result = try await Self.undo(home, terminal: true, owner: .authenticated)
         #expect(result.exit == 1)
-        #expect(result.stderr == "rv rule undo: the saved undo does not match its rule. Nothing changed.\n")
+        #expect(result.stderr.hasPrefix("rv rule undo: the policy changed since rv rule saved"))
+        #expect(try Self.machineRules(home).count == 2)
+        // An older revision is not the head either.
+        last = try #require(LastRule.load(home: home))
+        last.rule = try #require(try Self.machineRules(home).last)
+        last.revision -= 1
+        #expect(last.save(home: home))
+        #expect(try await Self.undo(home, terminal: true, owner: .authenticated).exit == 1)
+        #expect(try Self.machineRules(home).count == 2)
+    }
+
+    /// A save after rv rule's moves the head: nothing to take back.
+    @Test func undoOnlyWhileItsSaveIsTheHead() async throws {
+        let home = try isolatedHome()
+        _ = try await Self.add(home, ["never force-push main"])
+        let record = try #require(LastRule.load(home: home))
+        _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, .gitReset(mode: .hard)))
+        #expect(record.save(home: home))
+        let result = try await Self.undo(home, terminal: true, owner: .authenticated)
+        #expect(result.exit == 1)
+        #expect(try Self.machineRules(home).count == 2)
+    }
+
+    /// The owner's stricter rule over an allow: undo never puts the allow back.
+    @Test func undoNeverPutsBackAnAllow() async throws {
+        let home = try isolatedHome()
+        let reset: PolicyPredicate = .gitReset(mode: .hard)
+        try PolicyWorkspace(home: home).upsert(
+            PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-allow"), verdict: .allow, predicate: reset),
+            layer: .machine)
+        _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, reset), terminal: true, owner: .authenticated)
         #expect(try Self.machineRules(home).map(\.verdict) == [.deny])
+        let result = try await Self.undo(home, terminal: true, owner: .authenticated)
+        #expect(result.exit == 0)
+        #expect(result.stdout == "  ✓ Took back: stop git reset --hard.\n  The allow rule it replaced is not put back.\n")
+        #expect(try Self.machineRules(home).isEmpty)
     }
 
     @Test func aRuleTheCompilerWillNotSaveIsNotCalledAnAllow() async throws {

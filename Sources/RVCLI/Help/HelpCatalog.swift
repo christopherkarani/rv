@@ -572,10 +572,12 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv rule \"<sentence>\" [--repo] [--dry-run]", description: "Compile, test on example commands, save when proven"),
+                HelpRow(name: "rv rule keep <id> [--repo]", description: "Keep an agent's rule for good; asks for Touch ID or your password"),
                 HelpRow(name: "rv rule undo", description: "Take back the last rule; asks for Touch ID or your password"),
             ]),
             HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "stricter", description: "A stop or ask saves right away with no Touch ID; it never softens a rule already there"),
+                HelpRow(name: "stricter", description: "A stop or ask applies right away; it never softens a rule already there"),
+                HelpRow(name: "an hour", description: "Saved by an agent or a script, a rule ends on its own in an hour; at a terminal, you keep it for good"),
                 HelpRow(name: "looser", description: "An allow rule is the owner's: rv policy draft \"<sentence>\" --save at a terminal"),
                 HelpRow(name: "tested", description: "Saved only when it covers every ✕ example and none of the ✓ ones"),
             ]),
@@ -583,6 +585,7 @@ enum HelpCatalog {
         examples: [
             "rv rule \"never force-push to main\"",
             "rv rule \"ask before git reset --hard\" --repo",
+            "rv rule keep typed.git:never-force-push-main",
             "rv rule undo",
         ]
     )

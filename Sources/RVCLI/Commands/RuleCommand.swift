@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVFileStore
 import RVHistory
 import RVPolicy
 import RVService
@@ -18,7 +19,7 @@ struct RuleCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: name,
         abstract: "Turn a plain sentence into a tested rule; stricter rules save right away.",
-        subcommands: [RuleAdd.self, RuleUndo.self],
+        subcommands: [RuleAdd.self, RuleKeep.self, RuleUndo.self],
         defaultSubcommand: RuleAdd.self
     )
 }
@@ -82,11 +83,18 @@ struct RuleAdd: AsyncParsableCommand {
         }
         let layer: PolicyDocumentLayer = repo ? .repo : .machine
         let session = PolicyWorkspace(home: home, workspace: workspace)
-        let before: PolicyDocument
-        let saved: PolicyDocument
+        // Q4: only the owner, confirmed at a terminal, saves a rule for
+        // good. Anything else gets a rule that ends on its own in an hour.
+        let confirmed = LoosenRoute.isOwnerTerminal()
+        var authorization: String?
+        if confirmed {
+            authorization = try await OwnerConfirmation.require("save the policy rule \(formatDocumentRule(rule))")
+        }
+        let result: RuleSaveResult
         do {
-            before = repo ? try session.loadRepoDocument() : try session.loadMachineDocument()
-            saved = try session.upsert(rule, layer: layer)
+            result = try ConfigChangeAudit.$authorization.withValue(authorization) {
+                try session.saveRule(rule, layer: layer, confirmed: confirmed)
+            }
         } catch let error as PolicyCeilingError {
             try CommandContext.fail("rv \(command): refused: \(error.refusal). Nothing changed.\n")
         } catch TypedRuleStoreError.documentTooLarge {
@@ -96,16 +104,71 @@ struct RuleAdd: AsyncParsableCommand {
         } catch {
             try CommandContext.fail("rv \(command): the policy file cannot be written. Nothing changed.\n")
         }
-        guard saved != before, saved.rules.contains(rule) else {
+        switch result {
+        case .alreadyOn:
             out += "\n  \(CommandVocabulary.Glyph.done.rawValue) Already on: a rule at least this strict is saved. Nothing to save.\n"
             CommandContext.writeStdout(out)
-            return
+        case .ownerDecides(let wait):
+            CommandContext.writeStdout(out + RuleText.ownerDecides(wait, sentence: sentence, repo: repo))
+            throw ExitCode(OwnerConfirmation.refusalExitCode)
+        case .saved(let saved):
+            let recorded = saved.revision.map { revision in
+                LastRule(
+                    rule: saved.rule, repo: repo, workspace: repo ? workspace.path : nil,
+                    revision: revision, hash: saved.hash
+                ).save(home: home)
+            } ?? false
+            out += RuleText.saved(saved.rule, undoRecorded: recorded)
+            CommandContext.writeStdout(out)
         }
-        let replaced = before.rules.first { $0.predicate == rule.predicate }
-        LastRule(rule: rule, replaced: replaced, repo: repo, workspace: repo ? workspace.path : nil)
-            .save(home: home)
-        out += "\n  \(CommandVocabulary.Glyph.done.rawValue) Saved. Stricter rules apply right away.  undo: rv \(command) undo\n"
-        CommandContext.writeStdout(out)
+    }
+}
+
+struct RuleKeep: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "keep",
+        abstract: "Keep an agent's rule that would end on its own (asks the owner)."
+    )
+
+    @Argument(help: "The rule's id, as rv rule printed it.")
+    var id: String
+
+    @Flag(name: .customLong("repo"), help: "The rule is in this repo's .rv/policy.toml.")
+    var repo = false
+
+    func run() async throws {
+        let command = "\(RuleCommand.name) keep"
+        let home = try CommandContext.requireHome(command: command)
+        guard let ruleID = RuleID(rawValue: id) else {
+            try CommandContext.fail("rv \(command): \(DisplayedText.field(id)) is not a rule id (pack:name). Nothing changed.\n")
+        }
+        // A rule kept for good can stop every agent for good: the owner's,
+        // at a terminal, with rv's owner check (Q4).
+        guard LoosenRoute.isOwnerTerminal() else {
+            try CommandContext.fail(
+                "rv \(command): keeping a rule for good can stop every agent, so it needs "
+                    + "\(ProposalText.ownerName) at a terminal. Nothing changed.\n",
+                exitCode: OwnerConfirmation.refusalExitCode)
+        }
+        let authorization = try await OwnerConfirmation.require("keep the policy rule \(ruleID.rawValue) for good")
+        let workspace = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
+        let session = PolicyWorkspace(home: home, workspace: workspace)
+        let kept: PolicyDocumentRule?
+        do {
+            kept = try ConfigChangeAudit.$authorization.withValue(authorization) {
+                try session.keepRule(ruleID, layer: repo ? .repo : .machine)
+            }
+        } catch let unrecorded as ConfigChangeUnrecorded {
+            try ConfigChangeRefusal.fail(command: command, unrecorded)
+        } catch {
+            try CommandContext.fail("rv \(command): the policy file cannot be written. Nothing changed.\n")
+        }
+        guard let kept else {
+            try CommandContext.fail("rv \(command): no rule \(ruleID.rawValue) is waiting to end. Nothing changed.\n")
+        }
+        CommandContext.writeStdout(
+            "  \(CommandVocabulary.Glyph.done.rawValue) Kept: \(DisplayedText.field(RuleText.covers(kept))). "
+                + "It no longer ends on its own.\n")
     }
 }
 
@@ -129,32 +192,39 @@ struct RuleUndo: AsyncParsableCommand {
                     + "\(ProposalText.ownerName) at a terminal. Nothing changed.\n",
                 exitCode: OwnerConfirmation.refusalExitCode)
         }
-        // last-rule.json is the owner's file, but any same-user process can
-        // write it: put back only a rule for the same commands, and show the
-        // owner everything the undo does, layer and rule put back included.
-        if let replaced = last.replaced, replaced.predicate != last.rule.predicate {
-            try CommandContext.fail("rv \(command): the saved undo does not match its rule. Nothing changed.\n")
-        }
-        let authorization = try await OwnerConfirmation.require(RuleText.undoSummary(last))
+        // last-rule.json is only a pointer; any same-user process can write
+        // it. What undo does comes from the layer's revision log: the save
+        // it names must still be the head and must have added just this
+        // rule. The rule put back is the earlier revision's, never an allow.
+        let layer: PolicyDocumentLayer = last.repo ? .repo : .machine
         let workspace = last.workspace.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let session = PolicyWorkspace(home: home, workspace: workspace)
-        let result: PolicyDocument?
+        let plan: RuleUndoPlan
         do {
-            result = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.undo(last.rule, restore: last.replaced, layer: last.repo ? .repo : .machine)
+            plan = try session.planRuleUndo(last.rule, revision: last.revision, hash: last.hash, layer: layer)
+        } catch {
+            try CommandContext.fail(
+                "rv \(command): the policy changed since rv rule saved, so there is nothing to take back. "
+                    + "Nothing changed.\n  \(CommandVocabulary.Glyph.next.rawValue) See the history: rv policy list\n")
+        }
+        let authorization = try await OwnerConfirmation.require(RuleText.undoSummary(plan, last: last))
+        do {
+            try ConfigChangeAudit.$authorization.withValue(authorization) {
+                try session.applyRuleUndo(plan, layer: layer)
             }
+        } catch RuleUndoRefusal.notTheLastSave {
+            try CommandContext.fail(
+                "rv \(command): the policy changed while you were asked. Nothing changed.\n")
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
             try CommandContext.fail("rv \(command): the policy file cannot be written. Nothing changed.\n")
         }
         LastRule.clear(home: home)
-        guard result != nil else {
-            CommandContext.writeStdout("  That rule is no longer saved. Nothing changed.\n")
-            return
-        }
-        CommandContext.writeStdout(
-            "  \(CommandVocabulary.Glyph.done.rawValue) Took back: \(RuleText.covers(last.rule)).\n")
+        var text = "  \(CommandVocabulary.Glyph.done.rawValue) Took back: \(RuleText.covers(last.rule)).\n"
+        if let restore = plan.restore { text += "  Put back: \(RuleText.covers(restore)).\n" }
+        if plan.droppedAllow { text += "  The allow rule it replaced is not put back.\n" }
+        CommandContext.writeStdout(text)
     }
 }
 
@@ -187,12 +257,44 @@ enum RuleText {
     }
 
     /// What the owner approves for `rv rule undo`: the rule taken back,
-    /// the rule put back if any, and the layer.
-    static func undoSummary(_ last: LastRule) -> String {
-        var text = "take back the policy rule \(formatDocumentRule(last.rule))"
-        if let replaced = last.replaced { text += " and put back \(formatDocumentRule(replaced))" }
+    /// the rule put back if any (read from the revision log), and the layer.
+    static func undoSummary(_ plan: RuleUndoPlan, last: LastRule) -> String {
+        var text = "take back the policy rule \(formatDocumentRule(plan.rule))"
+        if let restore = plan.restore { text += " and put back \(formatDocumentRule(restore))" }
         if last.repo { text += " in \(last.workspace ?? "this repo")/.rv/policy.toml" }
         return text
+    }
+
+    /// The saved line: a rule the owner confirmed is for good; anything
+    /// else ends on its own in an hour, and the owner's command to keep it
+    /// comes last (as F3's host block).
+    static func saved(_ rule: PolicyDocumentRule, undoRecorded: Bool) -> String {
+        let done = CommandVocabulary.Glyph.done.rawValue
+        let next = CommandVocabulary.Glyph.next.rawValue
+        guard rule.expiresAt != nil else {
+            let undo = undoRecorded
+                ? "  undo: rv \(RuleCommand.name) undo"
+                : "\n  rv could not record the undo; take it back with rv policy rollback"
+            return "\n  \(done) Saved. Stricter rules apply right away.\(undo)\n"
+        }
+        return "\n  \(done) Saved. Stricter rules apply right away.\n"
+            + "  It ends on its own in an hour. To keep it, you type:\n"
+            + "  \(next) rv \(RuleCommand.name) keep \(DisplayedText.field(rule.id.rawValue))\n"
+    }
+
+    /// Nothing changed: why it waits, and the command the owner types, last.
+    static func ownerDecides(_ wait: RuleSaveWait, sentence: String, repo: Bool) -> String {
+        let why = switch wait {
+        case .ownersSofterRule:
+            "A softer rule you saved covers these commands; an agent's rule would replace it, so nothing changed."
+        case .cooldown:
+            "An agent's rule for these commands ended less than 6 hours ago; another waits for you, so nothing changed."
+        }
+        let flag = repo ? " --repo" : ""
+        return "\n  \(CommandVocabulary.Glyph.ask.rawValue) asks  this rule: you decide\n"
+            + "  \(why)\n"
+            + "  To save it, you type:\n"
+            + "  \(CommandVocabulary.Glyph.next.rawValue) rv \(RuleCommand.name) \"\(DisplayedText.field(sentence))\"\(flag)\n"
     }
 
     static func unproven(_ proof: RuleProof) -> String {
@@ -209,29 +311,33 @@ enum RuleText {
     }
 }
 
-/// The last rule `rv rule` saved, so `rv rule undo` takes back exactly it.
+/// A pointer to the last rule `rv rule` saved: the rule and the revision
+/// its save created. Only a pointer: `rv rule undo` reads what to do from
+/// the layer's revision log, so a forged file can name nothing but the
+/// head save itself.
 struct LastRule: Codable, Equatable {
     var rule: PolicyDocumentRule
-    /// The rule it replaced (same predicate, softer verdict), restored on undo.
-    var replaced: PolicyDocumentRule?
     var repo: Bool
     var workspace: String?
+    /// The revision the save created, and the layer's hash then.
+    var revision: Int
+    var hash: String
 
     static func url(home: HomeDirectory) -> URL {
         RVPolicyPaths.lastRuleFile(inConfigDir: RVPolicyPaths.configDirectory(home: home))
     }
 
-    func save(home: HomeDirectory) {
+    /// Owner-only, written through a 0600 temp file and a rename. False
+    /// when it was not written, and the caller says so.
+    func save(home: HomeDirectory) -> Bool {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        guard let data = try? encoder.encode(self) else { return }
-        let url = Self.url(home: home)
-        try? data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        guard let data = try? encoder.encode(self) else { return false }
+        return OwnerOnlyFile.write(data, to: Self.url(home: home))
     }
 
     static func load(home: HomeDirectory) -> LastRule? {
-        guard let data = try? Data(contentsOf: url(home: home)) else { return nil }
+        guard case .success(let data?) = OwnerOnlyFile.read(url(home: home), maximumBytes: 64 * 1024) else { return nil }
         return try? JSONDecoder().decode(LastRule.self, from: data)
     }
 

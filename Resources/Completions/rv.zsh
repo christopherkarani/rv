@@ -80,7 +80,7 @@ _rv() {
           ;;
         rule)
           local -a ru
-          ru=('undo:Take back the last rule')
+          ru=('keep:Keep an agent rule for good' 'undo:Take back the last rule')
           _describe -t commands 'rule' ru
           ;;
         policy)

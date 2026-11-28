@@ -52,6 +52,8 @@ struct SelfProtectionProposeTests {
         "rv rule undo",
         "rv rule --repo undo",
         "rv rule $VERB",
+        "rv rule keep typed.git:t-deny",
+        "rv rule --repo keep typed.git:t-deny",
     ])
     func everyOtherLoosenStaysTheOwners(_ command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)))

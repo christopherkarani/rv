@@ -481,8 +481,10 @@ private func isWeakeningSub(
         return sub == "approve" || sub == "reject" || sub == "decline" || isUnmodelledWord(sub)
     case "rule":
         // `rv rule "<sentence>"` only tightens (stop or ask; an allow is
-        // refused). `undo` takes a rule away; a bare variable may carry it.
-        return sub == "undo" || (isUnmodelledWord(sub) && sub.contains(" ") == false)
+        // refused), and without the owner it ends on its own in an hour.
+        // `undo` takes a rule away; `keep` makes one stop agents for good
+        // (Q4). A bare variable may carry either.
+        return sub == "undo" || sub == "keep" || (isUnmodelledWord(sub) && sub.contains(" ") == false)
     case "allow-once":
         return sub == "redeem" || sub == "mint" || isUnlockCode(sub)
     case "policy":
