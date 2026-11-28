@@ -20,6 +20,13 @@ struct CheckWordsTests {
         #expect(CheckWords.words(for: try #require(AllowOnceUnlockCode(validating: "ff01fe"))) == ["lime", "agate", "wave"])
     }
 
+    /// A loosen proposal reads as the first three bytes of its fingerprint.
+    @Test func aProposalFingerprintReadsAsItsFirstThreeBytes() {
+        #expect(CheckWords.line(forFingerprint: "a7c8351f02b9") == "orchid · rocket · crane")
+        #expect(CheckWords.line(forFingerprint: "zz0000000000") == nil)
+        #expect(CheckWords.line(forFingerprint: "a7c") == nil)
+    }
+
     @Test func differentCodesReadDifferently() throws {
         var seen = Set<[String]>()
         for value in stride(from: 0, to: 0xFFFFFF, by: 4_099) {

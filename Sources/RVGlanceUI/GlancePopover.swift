@@ -6,8 +6,9 @@ import SwiftUI
 
 /// The Glance popover (Menu bar v5 "Glance", v5b glass): is rv on, what
 /// are my agents doing, did anything get stopped. Read-only, with one
-/// exception (K2): a stop that can be unlocked opens its approval sheet,
-/// and only the sheet's Touch ID answers it. Nothing here loosens a rule.
+/// exception (K2): a stop that can be unlocked, or a loosen proposal, opens
+/// its approval sheet, and only the sheet's Touch ID approves it. Nothing
+/// here loosens a rule.
 public struct GlancePopover: View {
     let state: GlanceState
     let now: Date
@@ -17,16 +18,19 @@ public struct GlancePopover: View {
     let onQuit: (() -> Void)?
     /// K2: the unlock review, when this app can answer stops.
     let unlocks: UnlockReviewModel?
+    /// F2 seam: the proposal review, likewise.
+    let proposals: ProposalReviewModel?
 
     public init(
         state: GlanceState, now: Date, calendar: Calendar = .current, plain: String? = nil,
-        unlocks: UnlockReviewModel? = nil, onQuit: (() -> Void)? = nil
+        unlocks: UnlockReviewModel? = nil, proposals: ProposalReviewModel? = nil, onQuit: (() -> Void)? = nil
     ) {
         self.state = state
         self.now = now
         self.calendar = calendar
         self.plain = plain
         self.unlocks = unlocks
+        self.proposals = proposals
         self.onQuit = onQuit
     }
 
@@ -37,11 +41,19 @@ public struct GlancePopover: View {
         return true
     }
 
+    private var proposalSheetOpen: Bool {
+        guard let proposals else { return false }
+        if case .idle = proposals.review.phase { return false }
+        return true
+    }
+
     private var glyph: GlanceGlyph { state.glyph(at: now) }
 
     public var body: some View {
         if let unlocks, sheetOpen {
             UnlockSheetView(model: unlocks)
+        } else if let proposals, proposalSheetOpen {
+            ProposalSheetView(model: proposals)
         } else {
             glance
         }
@@ -50,9 +62,11 @@ public struct GlancePopover: View {
     private var glance: some View {
         VStack(alignment: .leading, spacing: 0) {
             GlanceHeader(glyph: glyph, headline: GlanceHeadline(state, now: now, calendar: calendar))
-            if let unlocks, !unlocks.review.waiting.isEmpty {
+            if (unlocks.map { !$0.review.waiting.isEmpty } ?? false)
+                || (proposals.map { !$0.review.waiting.isEmpty } ?? false) {
                 GlanceSectionTitle("Needs you")
-                UnlockAskRows(model: unlocks)
+                if let unlocks { UnlockAskRows(model: unlocks) }
+                if let proposals { ProposalAskRows(model: proposals) }
                 GlanceSeparator()
             }
             if glyph == .connecting {
