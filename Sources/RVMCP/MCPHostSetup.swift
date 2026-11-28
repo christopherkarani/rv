@@ -56,6 +56,10 @@ public enum MCPImport {
                 plan.skipped.append((entry.name, "already routed through rv"))
                 continue
             }
+            if let reason = entry.unreadable {
+                plan.skipped.append((entry.name, reason))
+                continue
+            }
             guard MCPConfigurationDecoding.isServerName(entry.name) else {
                 plan.skipped.append((entry.name, "name is not a valid rv server name"))
                 continue
@@ -112,6 +116,13 @@ public enum MCPImport {
                     definition.secrets[variable] = name
                 } else {
                     definition.environment[variable] = value
+                    // Kept literal so the trust review shows it for signing,
+                    // but never silently: the person learns where it sits.
+                    if carriesPassword(value) {
+                        plan.notes.append(
+                            "\(entry.name): \(variable) holds a password, which stays in mcp.json in plaintext; "
+                                + "rv secrets add \(variable) moves it into rv's keys")
+                    }
                 }
             }
             definition.args = templatedArgs(args, entry: entry, plan: &plan, secretName: secretName)
@@ -174,6 +185,22 @@ public enum MCPImport {
         return path.lastPathComponent
     }
 
+    /// A connection string that holds a password the name and token
+    /// shape miss: `postgres://user:pass@db`, `mongodb+srv://u:p@host`,
+    /// `Server=db;User Id=sa;Password=…;`. The import says it stays in
+    /// mcp.json in plaintext, instead of keeping quiet about it.
+    static func carriesPassword(_ value: String) -> Bool {
+        if MCPRedaction.isReference(value) { return false }
+        if let scheme = value.range(of: "://") {
+            // `scheme://user:pass@host`: a colon before the authority's `@`.
+            let authority = value[scheme.upperBound...].prefix { $0 != "/" && $0 != "?" && $0 != "#" }
+            if let at = authority.lastIndex(of: "@"), authority[..<at].contains(":") { return true }
+        }
+        return value.split(separator: ";").contains { piece in
+            MCPRedaction.namedValueCarriesSecret(piece.trimmingCharacters(in: .whitespaces))
+        }
+    }
+
     /// The import line's sealed note: what the sandbox lets the server reach.
     public static func sealedNote(_ sandbox: MCPSandboxPolicy) -> String {
         sandbox.hosts.isEmpty ? "sealed, no network" : "sealed, reaches only " + sandbox.hosts.joined(separator: ", ")
@@ -185,15 +212,15 @@ public enum MCPImport {
         if let variable = referenced {
             let name = MCPDisplayedText.field(variable)
             return "rv does not expand ${\(name)} in args, and a value there is shown by ps to every user; "
-                + "remove it from the args in \(host.rawValue)'s config so the server reads $\(name) itself, then rv mcp import"
+                + "remove it from the args in \(host.rawValue)'s config so the server reads $\(name) itself, then rv mcp add"
         }
         if case .expanded(let variable, _) = found {
             let name = MCPDisplayedText.field(variable)
             return "its args expand $\(name), a credential, into a command line where ps shows it to every user; "
-                + "have the server read $\(name) itself instead of passing it in args, then rv mcp import"
+                + "have the server read $\(name) itself instead of passing it in args, then rv mcp add"
         }
         return "a credential is in its args, where ps shows it to every user; pass it as an environment variable instead "
-            + "(\"env\": {\"API_KEY\": \"...\"} in \(host.rawValue)'s config), then rv mcp import"
+            + "(\"env\": {\"API_KEY\": \"...\"} in \(host.rawValue)'s config), then rv mcp add"
     }
 
     /// The variable a credential arg referenced in the host
@@ -361,6 +388,8 @@ public indirect enum MCPSetupError: Error, Sendable, Equatable {
     case writeFailed(String)
     case manifest(String)
     case symbolicLink(String)
+    /// The file is not the bytes the owner confirmed a rewrite of.
+    case changed(String)
     /// Something was already written when `cause` stopped the run; `applied` is what landed.
     case partial(applied: MCPSetupResult, cause: MCPSetupError)
 
@@ -372,6 +401,7 @@ public indirect enum MCPSetupError: Error, Sendable, Equatable {
         case .manifest(let reason): "setup manifest: \(reason)"
         case .symbolicLink(let path):
             "\(MCPDisplayedText.field(path)) is a symbolic link; rv will not replace a symlinked config, so edit its target by hand"
+        case .changed(let path): "\(MCPDisplayedText.field(path)) changed since you confirmed"
         case .partial(_, let cause): cause.message
         }
     }
@@ -449,6 +479,14 @@ public enum MCPHostSetup {
             else { return nil }
             return backups
         }
+    }
+
+    /// The Codex command that points its `name` entry at rv's gateway: rv
+    /// does not rewrite TOML, so the person runs this instead.
+    static func codexStep(name: String, rvPath: String) -> String {
+        let name = shellQuote(name)
+        let rv = shellQuote(MCPDisplayedText.field(rvPath))
+        return "codex mcp remove \(name) && codex mcp add \(name) -- \(rv) mcp serve --server \(name)"
     }
 
     /// Single quotes, with an embedded `'` written as `'\''`.

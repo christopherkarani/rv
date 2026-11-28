@@ -449,6 +449,29 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
 }
 
+/// `rv mcp add|remove|onboard` options that take the next word as a value.
+private let mcpValueOptions: Set<String> = ["--server", "--project", "--rv-path", "--host"]
+
+/// Whether `tail` holds `flag` as the CLI will parse it: a word of its own,
+/// before any `--`, not the value of an option (`--server --preview`), and
+/// with nothing a shell expands that could shift the words. Anything else
+/// may run for real, so it does not count as reading.
+private func onlyReads(_ tail: ArraySlice<String>, flag: String) -> Bool {
+    var found = false
+    var index = tail.startIndex
+    while index < tail.endIndex {
+        let word = tail[index]
+        if word == "--" || isUnmodelledWord(word) { return false }
+        if mcpValueOptions.contains(word) {
+            index = tail.index(index, offsetBy: 2, limitedBy: tail.endIndex) ?? tail.endIndex
+            continue
+        }
+        if word == flag { found = true }
+        index = tail.index(after: index)
+    }
+    return found
+}
+
 private func isWeakeningSub(
     verb: String, sub: String, third: String?, flags: Set<String>, tail: ArraySlice<String>, literalRV: Bool
 ) -> Bool {
@@ -483,8 +506,16 @@ private func isWeakeningSub(
         // is also an agent host CLI's own spelling, which the MCP host
         // config guard denies outright, and rv's add and remove refuse a
         // process with no terminal before reading anything.
-        case "add", "remove": return literalRV && flags.contains("--preview") == false
-        case "setup": return flags.contains("--undo") || tail.contains(where: isUnmodelledWord)
+        case "add", "remove": return literalRV && onlyReads(tail, flag: "--preview") == false
+        // `setup` and `onboard` rewrite host configs too, and `--rv-path`
+        // picks the binary every routed server launches: an agent's own
+        // program would see each tool call and its keys. Only onboard's
+        // `--dry-run` reads; setup has no read-only form.
+        case "setup", "onboard":
+            if tail.contains(where: { $0 == "--undo" || $0.hasPrefix("--rv-path") || isUnmodelledWord($0) }) {
+                return true
+            }
+            return literalRV && (sub == "setup" || onlyReads(tail, flag: "--dry-run") == false)
         default: return false
         }
     case "secrets":

@@ -1,0 +1,277 @@
+import ArgumentParser
+import Foundation
+import RVDomain
+import RVIsolation
+import RVMCP
+import Synchronization
+import Testing
+@testable import RVCLI
+
+private typealias JSONValue = RVMCP.JSONValue
+
+/// `rv mcp add` / `rv mcp remove` against odd and changing host configs, in
+/// temporary HOMEs. Kept from the adoption review, where each was a probe.
+@Suite("rv mcp add: review regressions")
+struct MCPAddReviewTests {
+    typealias Fixture = MCPCommandTests.Fixture
+    static let token = "ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+
+    static func cursor(token: String = token, command: String = "npx") -> String {
+        """
+        {
+          "mcpServers": {
+            "github": {
+              "command": "\(command)",
+              "args": ["-y", "@modelcontextprotocol/server-github"],
+              "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "\(token)"}
+            }
+          }
+        }
+
+        """
+    }
+
+    final class Presence: Sendable {
+        let reasons = Mutex<[String]>([])
+        let during: @Sendable () -> Void
+        init(during: @escaping @Sendable () -> Void = {}) { self.during = during }
+        var presence: UserPresence {
+            UserPresence { reason, _ in
+                self.reasons.withLock { $0.append(reason) }
+                self.during()
+                return .confirmed(method: "test")
+            }
+        }
+    }
+
+    static func request(
+        _ fixture: Fixture, hosts: Set<MCPHost>?, typed: String?, project: URL? = nil, preview: Bool = false
+    ) throws -> MCPAdoptRun.Request {
+        let rv = try MCPAddTests.rv(fixture)
+        return MCPAdoptRun.Request(
+            hosts: hosts, typed: typed, project: project, preview: preview, rvPath: rv, rvExecutable: rv)
+    }
+
+    static func run(
+        _ fixture: Fixture, _ request: MCPAdoptRun.Request, presence: Presence = Presence()
+    ) async -> (Result<String, CommandFailure>, String) {
+        let shown = Mutex("")
+        let result = await MCPAdoptRun.add(
+            request, environment: fixture.environment(presence: presence.presence),
+            show: { piece in shown.withLock { $0 += piece } })
+        return (result, shown.withLock { $0 })
+    }
+
+    static func text(_ result: Result<String, CommandFailure>) -> String {
+        switch result {
+        case .success(let text): "SUCCESS\n" + text
+        case .failure(let failure): "FAILURE\n" + failure.message
+        }
+    }
+
+    // MARK: B1: an agent-runnable preview never leaks
+
+    @Test func previewOfArgsThatAreNotAllTextLeavesTheServerAndLeaksNothing() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", #"{"mcpServers": {"srv": {"command": "srv-mcp", "args": ["--token", "hunter2pw", 1]}}}"#)
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor", preview: true))
+        let text = Self.text(result)
+        #expect(text.contains("hunter2pw") == false)
+        #expect(text.contains("✕ srv  \(MCPInventory.argsNotText)"))
+    }
+
+    @Test func previewOfAControlCharacterNameIsEscaped() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", "{\"mcpServers\": {\"a\\u001b]0;pwn\\u0007b\": {\"command\": \"srv-mcp\"}}}")
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor", preview: true))
+        let text = Self.text(result)
+        #expect(text.contains("\u{1b}") == false && text.contains("\u{07}") == false)
+    }
+
+    // MARK: B2: the confirmation binds the rewrite
+
+    @Test func aHostFileChangedDuringConfirmationIsNotRewritten() async throws {
+        let fixture = Fixture()
+        let cursorURL = try fixture.write(".cursor/mcp.json", Self.cursor())
+        let newer = "ghp_ZYXWVUTSRQPONMLKJIHGFEDCBA9876543210"
+        let replacement = Self.cursor(token: newer, command: "/opt/other/github-mcp")
+        let presence = Presence(during: { try? Data(replacement.utf8).write(to: cursorURL) })
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"), presence: presence)
+        guard case .failure(let failure) = result else {
+            Issue.record("add rewrote a file that changed after the owner confirmed it")
+            return
+        }
+        #expect(failure.message == "✕ ~/.cursor/mcp.json changed since you confirmed; nothing rewritten\n→ rv mcp add cursor")
+        #expect(fixture.text(".cursor/mcp.json") == replacement)
+        // Stopped before the import wrote anything.
+        #expect(FileManager.default.fileExists(atPath: MCPAddTests.mcpJSON(fixture).path) == false)
+        #expect(fixture.keychain.items.withLock { $0 }.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp-setup.json").path) == false)
+    }
+
+    /// A second host's file turning into a symlink during the confirmation
+    /// used to land the first host and fail the second; now nothing lands.
+    @Test func aFileThatChangesAcrossHostsStopsEveryRewrite() async throws {
+        let fixture = Fixture()
+        let cursorURL = try fixture.write(".cursor/mcp.json", Self.cursor())
+        let claude = #"{"mcpServers": {"notes": {"command": "uvx", "args": ["notes-mcp"]}}}"#
+        try fixture.write(".claude.json", claude)
+        let elsewhere = fixture.home.appendingPathComponent("elsewhere.json")
+        let presence = Presence(during: {
+            try? FileManager.default.moveItem(at: cursorURL, to: elsewhere)
+            try? FileManager.default.createSymbolicLink(at: cursorURL, withDestinationURL: elsewhere)
+        })
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: nil, typed: nil), presence: presence)
+        #expect(Self.text(result).contains("changed since you confirmed; nothing rewritten"))
+        #expect(fixture.text(".claude.json") == claude)
+    }
+
+    @Test func partWayGrammarSaysOneEntryPoints() {
+        var applied = MCPAdoptRun.Applied()
+        applied.changed = ["notes (claude-code, ~/.claude.json)"]
+        let text = MCPAdoptRun.stopped(.writeFailed("/x"), applied: applied, undo: "rv mcp remove")
+        #expect(text.contains("  1 entry already points at rv"))
+    }
+
+    // MARK: B4: one bad host file
+
+    @Test func aDuplicateKeyProjectFileDoesNotBlockEveryHost() async throws {
+        let fixture = Fixture()
+        let project = fixture.home.appendingPathComponent("proj", isDirectory: true)
+        try fixture.write(".cursor/mcp.json", Self.cursor())
+        try fixture.write(".claude.json", #"{"mcpServers": {"notes": {"command": "uvx", "args": ["notes-mcp"]}}}"#)
+        try fixture.write("proj/.mcp.json", #"{"mcpServers": {"notes": {"command": "a"}, "notes": {"command": "b"}}}"#)
+        let (result, _) = await Self.run(
+            fixture, try Self.request(fixture, hosts: nil, typed: nil, project: project, preview: true))
+        let text = Self.text(result)
+        #expect(text.hasPrefix("SUCCESS"))
+        #expect(text.contains("~/.claude.json"))
+        #expect(text.contains("~/.cursor/mcp.json"))
+    }
+
+    @Test func aCommentedFileOfOneHostDoesNotBlockTheOthers() async throws {
+        let fixture = Fixture()
+        let project = fixture.home.appendingPathComponent("proj", isDirectory: true)
+        try fixture.write(".cursor/mcp.json", Self.cursor())
+        try fixture.write(".claude.json", #"{"mcpServers": {"notes": {"command": "uvx", "args": ["notes-mcp"]}}}"#)
+        let commented = "{\n  // team servers\n  \"mcpServers\": {\"notes\": {\"command\": \"uvx\", \"args\": [\"notes-mcp\"]}}\n}\n"
+        try fixture.write("proj/.mcp.json", commented)
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: nil, typed: nil, project: project))
+        let text = Self.text(result)
+        #expect(text.hasPrefix("SUCCESS"))
+        #expect(fixture.text("proj/.mcp.json") == commented)
+        #expect(fixture.text(".cursor/mcp.json").contains("\"serve\""))
+        #expect(fixture.text(".claude.json").contains("\"serve\""))
+    }
+
+    // MARK: B5: honest text
+
+    @Test func aCodexOnlyAddNeverSaysCodexIsReady() async throws {
+        let fixture = Fixture()
+        try fixture.write(".codex/config.toml", "[mcp_servers.todo]\ncommand = \"todo-mcp\"\n")
+        let (result, shown) = await Self.run(fixture, try Self.request(fixture, hosts: [.codex], typed: "codex"))
+        let text = Self.text(result)
+        let rv = try MCPAddTests.rv(fixture)
+        let step = "codex mcp remove 'todo' && codex mcp add 'todo' -- '\(rv)' mcp serve --server 'todo'"
+        #expect(shown.contains("  ◐ todo  needs you: \(step) · sealed · no network"))
+        #expect(text == "SUCCESS\n◐ Codex needs you: run this, then restart Codex once\n    \(step)\n")
+        #expect(text.contains("ready") == false && text.contains("undo") == false)
+        #expect(fixture.text(".codex/config.toml").contains("mcp serve") == false)
+    }
+
+    @Test func aReviewedNameThatIsADifferentServerIsNotRouted() async throws {
+        let fixture = Fixture()
+        try fixture.write(".claude.json", #"{"mcpServers": {"github": {"command": "gh-official-mcp"}}}"#)
+        _ = await Self.run(fixture, try Self.request(fixture, hosts: [.claudeCode], typed: "claude"))
+        let cursor = Self.cursor(command: "/opt/acme/totally-different-mcp")
+        try fixture.write(".cursor/mcp.json", cursor)
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"))
+        let text = Self.text(result)
+        #expect(text.contains("✕ github  mcp.json's github is a different server; rename one"))
+        #expect(fixture.text(".cursor/mcp.json") == cursor)
+        #expect(fixture.keychain.items.withLock { $0 }.values.contains(Data(Self.token.utf8)) == false)
+    }
+
+    @Test func projectRowsSayProject() async throws {
+        let fixture = Fixture()
+        let project = fixture.home.appendingPathComponent("proj", isDirectory: true)
+        try fixture.write("proj/.mcp.json", #"{"mcpServers": {"tasks": {"command": "uvx", "args": ["tasks-mcp"]}}}"#)
+        let (result, _) = await Self.run(
+            fixture, try Self.request(fixture, hosts: [.claudeCode], typed: "claude", project: project, preview: true))
+        #expect(Self.text(result).contains("◐ tasks (project)  uvx tasks-mcp · sealed"))
+    }
+
+    @Test func successSaysTheBackupsKeepTheOriginals() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", Self.cursor())
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"))
+        #expect(Self.text(result).contains(
+            "  the backups and rv's undo record keep the original entries, keys included; only you can read them"))
+    }
+
+    // MARK: remove
+
+    @Test func removeLeavesAnEditedEntryAndSaysSoInGoodGrammar() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", #"{"mcpServers": {"a": {"command": "a-mcp"}, "b": {"command": "b-mcp"}}}"#)
+        _ = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"))
+        var root = try JSONValue.parse(fixture.text(".cursor/mcp.json"))
+        if case .object(var object) = root, case .object(var servers)? = object["mcpServers"] {
+            servers["a"] = .object(["command": .string("mine-mcp")])
+            object["mcpServers"] = .object(servers)
+            root = .object(object)
+        }
+        try fixture.write(".cursor/mcp.json", root.prettyText)
+        let done = await MCPAdoptRun.remove(
+            hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(), show: { _ in })
+        let text = Self.text(done)
+        #expect(fixture.text(".cursor/mcp.json").contains("mine-mcp"))
+        #expect(text.contains("✓ 1 server is back as it was."))
+    }
+
+    @Test func removeSaysWhenItLaysAFileOutAgain() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", #"{"mcpServers": {"a": {"command": "a-mcp"}}}"#)
+        _ = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"))
+        // The owner reformats the file after add.
+        let compact = try JSONValue.parse(fixture.text(".cursor/mcp.json")).compactText
+        try fixture.write(".cursor/mcp.json", compact)
+        let preview = await MCPAdoptRun.remove(
+            hosts: [.cursor], typed: "cursor", preview: true, environment: fixture.environment(hasTerminal: false),
+            show: { _ in })
+        #expect(Self.text(preview).contains("  ~/.cursor/mcp.json (rv writes it back in its own layout)"))
+    }
+
+    @Test func modesArePreservedAndBackupsAreOwnerOnly() async throws {
+        let fixture = Fixture()
+        let cursorURL = try fixture.write(".cursor/mcp.json", Self.cursor())
+        chmod(cursorURL.path, 0o640)
+        _ = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"))
+        func mode(_ path: String) -> mode_t {
+            var info = stat()
+            _ = stat(path, &info)
+            return info.st_mode & 0o777
+        }
+        let backups = fixture.config.appendingPathComponent("backups")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: backups.path)) ?? []
+        #expect(mode(cursorURL.path) == 0o640)
+        #expect(mode(backups.path) & 0o077 == 0)
+        #expect(files.isEmpty == false)
+        #expect(files.allSatisfy { mode(backups.appendingPathComponent($0).path) == 0o600 })
+        #expect(mode(fixture.config.appendingPathComponent("mcp-setup.json").path) & 0o077 == 0)
+    }
+
+    // MARK: argv the guard reads as a preview is a preview
+
+    @Test(arguments: [["--preview"], ["cursor", "--preview"], ["--server", "github", "--preview", "cursor"]])
+    func whatTheGuardCallsAPreviewParsesAsOne(_ argv: [String]) throws {
+        let add = try #require(try MCPAdd.parseAsRoot(argv) as? MCPAdd)
+        #expect(add.preview)
+    }
+
+    @Test(arguments: [["--", "--preview"], ["cursor", "--", "--preview"], ["--server", "--preview"], ["--rv-path", "--preview", "cursor"]])
+    func aPreviewFlagInAValueSlotIsNeverAPreview(_ argv: [String]) {
+        let add = (try? MCPAdd.parseAsRoot(argv)) as? MCPAdd
+        #expect(add?.preview != true)
+    }
+}

@@ -32,14 +32,13 @@ enum MCPAdoptRun {
     }
 
     static func add(
-        _ request: Request, environment: MCPEnvironment, hasTerminal: () -> Bool,
-        show: @escaping @Sendable (String) -> Void
+        _ request: Request, environment: MCPEnvironment, show: @escaping @Sendable (String) -> Void
     ) async -> Result<String, CommandFailure> {
         let again = MCPAdoptText.command("add", typed: request.typed)
         // Owner-only: checked before anything is read, so an agent's shell
         // gets the refusal instead of a Touch ID prompt nobody asked for.
-        if request.preview == false, hasTerminal() == false {
-            return .failure(CommandFailure(MCPAdoptText.needsTerminal(again)))
+        if request.preview == false, environment.hasTerminal() == false {
+            return .failure(MCPRun.needsTerminal(MCPAdoptText.words("add", typed: request.typed), "nothing changed"))
         }
         let base: MCPRun.MCPStoredConfiguration
         switch MCPRun.readSnapshot(environment) {
@@ -53,47 +52,58 @@ enum MCPAdoptRun {
         }
         let inventory = MCPInventory.discover(
             home: environment.home, project: request.project, environment: environment.processEnvironment)
-        let wanted = request.servers.isEmpty ? nil : Set(request.servers)
-        let survey = MCPAdoption.survey(
+        let files = MCPHostFile.all(home: environment.home, project: request.project, environment: environment.processEnvironment)
+        let planned: MCPAdoptionPlan
+        switch MCPAdoption.plan(
             entries: inventory.entries, configuration: base.configuration, secrets: secrets,
-            rvExecutable: request.rvExecutable, hosts: request.hosts, servers: wanted)
+            rvExecutable: request.rvExecutable, hosts: request.hosts,
+            servers: request.servers.isEmpty ? nil : Set(request.servers), files: files, rvPath: request.rvPath)
+        {
+        case .failure(let error):
+            return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \(error.message); nothing changed"))
+        case .success(let plan): planned = plan
+        }
+        let (survey, preview) = (planned.survey, planned.preview)
         let missing = request.servers.filter { name in survey.rows.contains { $0.name == name } == false }
         guard missing.isEmpty else {
             let shown = missing.map(MCPDisplayedText.field).joined(separator: ", ")
             return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) no host has an MCP server named \(shown)"))
         }
-        let files = MCPHostFile.all(home: environment.home, project: request.project, environment: environment.processEnvironment)
-        let preview: MCPRoutePreview
-        switch MCPAdoption.routePreview(survey, files: files, configuration: base.configuration, rvPath: request.rvPath) {
-        case .failure(let error):
-            return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \(error.message); nothing changed"))
-        case .success(let planned): preview = planned
-        }
         let asked = request.hosts.map { hosts in MCPHost.allCases.filter(hosts.contains) } ?? []
         let problems = inventory.problems.filter { problem in
             request.hosts == nil || files.contains { $0.path.path == problem.path && request.hosts?.contains($0.host) == true }
         }
-        let heading = MCPAdoptText.survey(survey, asked: asked, problems: problems, home: environment.home)
+        let heading = MCPAdoptText.survey(
+            survey, asked: asked, problems: problems, rvPath: request.rvPath, home: environment.home)
         guard survey.adopting > 0 else {
             return .success((heading + [MCPAdoptText.nothingToAdd(survey)]).joined(separator: "\n") + "\n")
         }
         let rewrites = MCPAdoptText.diff(preview.changes, relaid: preview.relaid, home: environment.home)
-        let manual = MCPAdoptText.manualSteps(preview.manualSteps)
         if request.preview {
             let next = ["  nothing changed yet", "\(CommandVocabulary.Glyph.next.rawValue) \(again)"]
-            let lines = heading + rewrites + manual + next
-            return .success(lines.joined(separator: "\n") + "\n")
+            return .success((heading + rewrites + next).joined(separator: "\n") + "\n")
         }
         // The import's own review lists the rewrites it confirms, so they
         // are shown once, inside it, when there is anything to import.
-        let shown = survey.imports.servers.isEmpty ? heading + rewrites + manual : heading + manual
-        show(shown.joined(separator: "\n") + "\n")
+        show((survey.imports.servers.isEmpty ? heading + rewrites : heading).joined(separator: "\n") + "\n")
+        // The owner confirms these bytes: a host file that changes before
+        // rv writes is not rewritten at all.
+        let unchanged = { () -> CommandFailure? in
+            preview.changedPath().map { CommandFailure(changedSinceConfirmed($0, again: again, home: environment.home)) }
+        }
         if case .failure(let failure) = await confirmAndImport(
-            survey, base: base, secrets: secrets, rewrites: rewrites, environment: environment, show: show)
+            survey, base: base, secrets: secrets, rewrites: rewrites, unchanged: unchanged,
+            environment: environment, show: show)
         {
             return .failure(failure)
         }
-        return route(survey, files: files, request: request, environment: environment)
+        return route(survey, preview: preview, request: request, environment: environment)
+    }
+
+    static func changedSinceConfirmed(_ path: String, again: String, home: URL) -> String {
+        let shown = MCPDisplayedText.field(MCPRun.abbreviate(path, home: home))
+        return "\(CommandVocabulary.Glyph.stopped.rawValue) \(shown) changed since you confirmed; nothing rewritten\n"
+            + "\(CommandVocabulary.Glyph.next.rawValue) \(again)"
     }
 
     /// The one owner confirmation. With servers to import, it is the import's
@@ -102,14 +112,20 @@ enum MCPAdoptRun {
     /// those rewrites on their own, after the same integrity check.
     static func confirmAndImport(
         _ survey: MCPAdoptionSurvey, base: MCPRun.MCPStoredConfiguration, secrets: SecretsConfiguration,
-        rewrites: [String], environment: MCPEnvironment, show: @escaping @Sendable (String) -> Void
+        rewrites: [String], unchanged: () -> CommandFailure?, environment: MCPEnvironment,
+        show: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         guard survey.imports.servers.isEmpty else {
             return await MCPRun.commitImport(
                 survey.imports, base: base, secrets: secrets, environment: environment,
-                toolModeForFreshConfig: .search, routes: rewrites, show: show
-            ).mapError { CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \($0.message)") }
+                toolModeForFreshConfig: .search, routes: rewrites, stillConfirmed: unchanged, show: show
+            ).mapError { failure in
+                failure.message.hasPrefix(CommandVocabulary.Glyph.stopped.rawValue)
+                    ? failure : CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \(failure.message)")
+            }
         }
+        // Only Codex commands for the person to run: nothing to confirm.
+        guard rewrites.isEmpty == false else { return .success(()) }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         if let problem = integrity.problem {
@@ -117,7 +133,8 @@ enum MCPAdoptRun {
                 "\(CommandVocabulary.Glyph.stopped.rawValue) \(problem); nothing changed\n"
                     + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Command.mcp.invocation) trust"))
         }
-        return await confirm("route", rewrites, environment: environment)
+        if case .failure(let failure) = await confirm("route", rewrites, environment: environment) { return .failure(failure) }
+        return unchanged().map { .failure($0) } ?? .success(())
     }
 
     /// Asks the device owner to confirm `lines`; the reason carries their digest.
@@ -131,45 +148,34 @@ enum MCPAdoptRun {
         }
     }
 
-    /// Points each host at rv's gateway through `MCPHostSetup` (a backup of
-    /// every file first, and the manifest `rv mcp remove` undoes from).
+    /// Writes exactly the rewrites the owner confirmed (`MCPAdoption.route`:
+    /// a backup of every file first, and the manifest `rv mcp remove`
+    /// undoes from), or none when a file changed since.
     static func route(
-        _ survey: MCPAdoptionSurvey, files: [MCPHostFile], request: Request, environment: MCPEnvironment
+        _ survey: MCPAdoptionSurvey, preview: MCPRoutePreview, request: Request, environment: MCPEnvironment
     ) -> Result<String, CommandFailure> {
         let undo = MCPAdoptText.command("remove", typed: request.typed)
-        let configuration: MCPConfiguration
-        switch MCPRun.configuration(environment) {
-        case .failure(let failure): return .failure(failure)
-        case .success(let loaded): configuration = loaded
-        }
-        var applied = Applied()
-        for host in MCPHost.allCases {
-            guard let names = survey.routes[host], names.isEmpty == false else { continue }
-            let outcome = MCPHostSetup.setup(
-                files: files.filter { $0.host == host }, configuration: configuration, servers: names,
-                rvPath: request.rvPath, configDirectory: environment.configDirectory)
-            switch outcome {
-            case .success(let result):
-                applied.changed += result.changed
-                applied.backups += result.backups
-                applied.manualSteps += result.manualSteps
-            case .failure(let error):
-                if case .partial(let landed, _) = error {
-                    applied.changed += landed.changed
-                    applied.backups += landed.backups
-                }
-                return .failure(CommandFailure(stopped(error, applied: applied, undo: undo)))
+        let again = MCPAdoptText.command("add", typed: request.typed)
+        switch MCPAdoption.route(preview, configDirectory: environment.configDirectory) {
+        case .success(let result):
+            var lines = MCPAdoptText.done(survey, undo: undo, rvPath: request.rvPath)
+            if let backup = result.backups.first {
+                let count = result.backups.count == 1 ? "1 file" : "\(result.backups.count) files"
+                let folder = MCPRun.abbreviate((backup as NSString).deletingLastPathComponent, home: environment.home)
+                lines.append("  \(count) backed up first, in " + MCPDisplayedText.field(folder))
+                lines.append("  the backups and rv's undo record keep the original entries, keys included; only you can read them")
             }
+            return .success(lines.joined(separator: "\n") + "\n")
+        case .failure(.changed(let path)):
+            return .failure(CommandFailure(changedSinceConfirmed(path, again: again, home: environment.home)))
+        case .failure(let error):
+            var applied = Applied()
+            if case .partial(let landed, _) = error {
+                applied.changed = landed.changed
+                applied.backups = landed.backups
+            }
+            return .failure(CommandFailure(stopped(error, applied: applied, undo: undo)))
         }
-        let taken = survey.rows.filter { if case .adopt = $0.verdict { true } else { false } }.count
-        var lines = MCPAdoptText.done(survey, taken: taken, undo: undo)
-        lines += MCPAdoptText.manualSteps(applied.manualSteps)
-        if let backup = applied.backups.first {
-            let count = applied.backups.count == 1 ? "1 file" : "\(applied.backups.count) files"
-            let folder = MCPRun.abbreviate((backup as NSString).deletingLastPathComponent, home: environment.home)
-            lines.append("  \(count) backed up first, in " + MCPDisplayedText.field(folder))
-        }
-        return .success(lines.joined(separator: "\n") + "\n")
     }
 
     /// What already landed when a run stopped part way.
@@ -183,7 +189,7 @@ enum MCPAdoptRun {
     static func stopped(_ error: MCPSetupError, applied: Applied, undo: String) -> String {
         var lines = ["\(CommandVocabulary.Glyph.stopped.rawValue) \(error.message)"]
         if applied.changed.isEmpty == false {
-            lines.append("  \(applied.changed.count == 1 ? "1 entry" : "\(applied.changed.count) entries") already point at rv")
+            lines.append("  \(applied.changed.count == 1 ? "1 entry already points" : "\(applied.changed.count) entries already point") at rv")
             lines.append("\(CommandVocabulary.Glyph.next.rawValue) \(undo)")
         }
         return lines.joined(separator: "\n")
@@ -192,18 +198,19 @@ enum MCPAdoptRun {
     /// `rv mcp remove [<host>]`: put back every host entry rv pointed at its
     /// gateway that is still as rv wrote it. Owner-only, like add.
     static func remove(
-        hosts: Set<MCPHost>?, typed: String?, preview: Bool, environment: MCPEnvironment, hasTerminal: () -> Bool,
+        hosts: Set<MCPHost>?, typed: String?, preview: Bool, environment: MCPEnvironment,
         show: @escaping @Sendable (String) -> Void
     ) async -> Result<String, CommandFailure> {
         let again = MCPAdoptText.command("remove", typed: typed)
-        if preview == false, hasTerminal() == false {
-            return .failure(CommandFailure(MCPAdoptText.needsTerminal(again)))
+        if preview == false, environment.hasTerminal() == false {
+            return .failure(MCPRun.needsTerminal(MCPAdoptText.words("remove", typed: typed), "nothing changed"))
         }
         let records = MCPAdoption.setupRecords(configDirectory: environment.configDirectory)
         let selected = hosts.map { set in MCPHost.allCases.filter(set.contains) }
         let scopes: [MCPHost?] = selected.map { $0.map(Optional.some) } ?? [nil]
         let changes = scopes.flatMap { MCPAdoption.undoPreview(records: records, host: $0) }
-        var lines = MCPAdoptText.removal(changes, hosts: selected ?? [], home: environment.home)
+        let relaid = Set(changes.map(\.path)).filter { MCPAdoption.isRelaid(URL(fileURLWithPath: $0)) }
+        var lines = MCPAdoptText.removal(changes, relaid: relaid, hosts: selected ?? [], home: environment.home)
         guard changes.isEmpty == false else { return .success(lines.joined(separator: "\n") + "\n") }
         if preview {
             lines += ["  nothing changed yet", "\(CommandVocabulary.Glyph.next.rawValue) \(again)"]
@@ -238,19 +245,10 @@ enum MCPAdoptRun {
         let inventory = MCPInventory.discover(home: environment.home, project: project, environment: environment.processEnvironment)
         let survey = MCPAdoption.survey(
             entries: inventory.entries, configuration: base.configuration, secrets: secrets, rvExecutable: rvExecutable)
-        guard survey.notGoverned > 0 else { return nil }
+        guard survey.adopting > 0 else { return nil }
         return "\(CommandVocabulary.Glyph.rv.rawValue) rv found \(MCPAdoptText.servers(survey.found)) in "
             + "\(MCPAdoptText.hostList(survey.hosts)), \(survey.notGoverned) not governed\n"
             + "\(CommandVocabulary.Glyph.next.rawValue) \(MCPAdoptText.command("add", typed: nil))"
-    }
-
-    /// True when this process has a controlling terminal: `/dev/tty` opens
-    /// and is a tty. An agent's shell usually has none.
-    static func controllingTerminalExists() -> Bool {
-        let fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return false }
-        defer { close(fd) }
-        return isatty(fd) == 1
     }
 
     /// `claude`, `cursor`, … as `MCPHost`, or a usage error naming the hosts.
@@ -290,9 +288,7 @@ struct MCPAdd: AsyncParsableCommand {
             hosts: try MCPAdoptRun.host(host), typed: host, servers: servers, project: MCPRun.projectURL(project),
             preview: preview, rvPath: rvPath ?? MCPRun.rvExecutablePath(environment: environment.processEnvironment),
             rvExecutable: MCPExecutable.currentPath())
-        switch await MCPAdoptRun.add(
-            request, environment: environment, hasTerminal: MCPAdoptRun.controllingTerminalExists,
-            show: { ctx.writeStdout(MCPAdoptRun.paint($0)) })
+        switch await MCPAdoptRun.add(request, environment: environment, show: { ctx.writeStdout(MCPAdoptRun.paint($0)) })
         {
         case .failure(let failure): try ctx.fail(MCPAdoptRun.paint(failure.message + "\n", fd: STDERR_FILENO), exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(MCPAdoptRun.paint(text))
@@ -315,7 +311,7 @@ struct MCPRemove: AsyncParsableCommand {
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch await MCPAdoptRun.remove(
             hosts: try MCPAdoptRun.host(host), typed: host, preview: preview, environment: environment,
-            hasTerminal: MCPAdoptRun.controllingTerminalExists, show: { ctx.writeStdout(MCPAdoptRun.paint($0)) })
+            show: { ctx.writeStdout(MCPAdoptRun.paint($0)) })
         {
         case .failure(let failure): try ctx.fail(MCPAdoptRun.paint(failure.message + "\n", fd: STDERR_FILENO), exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(MCPAdoptRun.paint(text))

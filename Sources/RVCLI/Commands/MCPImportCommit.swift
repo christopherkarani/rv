@@ -11,10 +11,13 @@ extension MCPRun {
     /// review, ask the device owner once, then store each credential in
     /// the Keychain (by name in secrets.json) and sign mcp.json with the
     /// new servers. Any failure after a write rolls back what it stored.
-    /// `routes` are host config rewrites the same confirmation covers.
+    /// `routes` are host config rewrites the same confirmation covers;
+    /// `stillConfirmed` runs once the owner said yes, before any write, and
+    /// stops the import when what they confirmed no longer holds.
     static func commitImport(
         _ plan: MCPImportPlan, base: MCPStoredConfiguration, secrets: SecretsConfiguration,
         environment: MCPEnvironment, toolModeForFreshConfig: MCPToolMode?, routes: [String] = [],
+        stillConfirmed: () -> CommandFailure? = { nil },
         show: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         let configuration = base.configuration
@@ -43,6 +46,7 @@ extension MCPRun {
             let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }
             return .failure(CommandFailure("not imported: \(refusal); nothing imported"))
         }
+        if let failure = stillConfirmed() { return .failure(failure) }
         var stored: [String] = []
         func rollback() -> Bool {
             stored.allSatisfy { environment.keychain.delete(SecretKeychain.service, $0) }

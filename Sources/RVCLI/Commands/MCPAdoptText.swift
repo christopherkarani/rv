@@ -13,7 +13,12 @@ enum MCPAdoptText {
 
     /// `rv mcp add cursor`, as the person typed the host.
     static func command(_ verb: String, typed: String?) -> String {
-        ["\(CommandVocabulary.Command.mcp.invocation) \(verb)", typed].compactMap { $0 }.joined(separator: " ")
+        "\(CommandVocabulary.Command.mcp.invocation) " + words(verb, typed: typed)
+    }
+
+    /// `add cursor`: the words after `rv mcp`.
+    static func words(_ verb: String, typed: String?) -> String {
+        [verb, typed].compactMap { $0 }.joined(separator: " ")
     }
 
     /// `Cursor`, `Cursor and Claude Code`, `3 hosts`.
@@ -30,7 +35,7 @@ enum MCPAdoptText {
     /// The heading, every server with what rv will do with it, the keys
     /// that move, and any host file rv could not read.
     static func survey(
-        _ survey: MCPAdoptionSurvey, asked: [MCPHost], problems: [MCPInventoryProblem], home: URL
+        _ survey: MCPAdoptionSurvey, asked: [MCPHost], problems: [MCPInventoryProblem], rvPath: String, home: URL
     ) -> [String] {
         let hosts = survey.hosts.isEmpty ? asked : survey.hosts
         guard survey.found > 0 else {
@@ -40,12 +45,12 @@ enum MCPAdoptText {
         var lines = [
             "\(Glyph.rv.rawValue) rv found \(servers(survey.found)) in \(hostList(hosts)), \(survey.notGoverned) not governed",
         ]
-        let width = survey.rows.map { MCPDisplayedText.field($0.name).count }.max() ?? 0
+        let width = survey.rows.map { label($0).count }.max() ?? 0
         for host in survey.hosts {
             let indent = survey.hosts.count > 1 ? "    " : "  "
             if survey.hosts.count > 1 { lines.append("  \(host.displayName)") }
             for row in survey.rows where row.host == host {
-                lines.append(indent + rowLine(row, width: width))
+                lines.append(indent + rowLine(row, width: width, rvPath: rvPath))
             }
         }
         let keys = survey.keys
@@ -58,17 +63,27 @@ enum MCPAdoptText {
         return lines
     }
 
-    static func rowLine(_ row: MCPAdoptionRow, width: Int) -> String {
+    /// The server's name, and `(project)` for a repository's own config.
+    static func label(_ row: MCPAdoptionRow) -> String {
         let name = MCPDisplayedText.field(row.name)
+        if case .project = row.scope { return name + " (project)" }
+        return name
+    }
+
+    static func rowLine(_ row: MCPAdoptionRow, width: Int, rvPath: String) -> String {
+        let name = label(row)
         let padded = name + String(repeating: " ", count: max(0, width - name.count))
         switch row.verdict {
         case .governed:
             return "\(Glyph.done.rawValue) \(padded)  through rv"
         case .leave(let reason):
             return "\(Glyph.stopped.rawValue) \(padded)  \(MCPDisplayedText.field(reason))"
+        case .adopt(let taking) where row.host == .codex:
+            // rv does not rewrite Codex's TOML: the person runs this.
+            let step = MCPDisplayedText.field(MCPAdoption.codexStep(name: row.name, rvPath: rvPath))
+            return "\(Glyph.watched.rawValue) \(padded)  needs you: \(step) · " + takingNote(taking)
         case .adopt(let taking):
-            var detail = [MCPDisplayedText.field(row.shown), takingNote(taking)]
-            if row.host == .codex { detail.append("one Codex command, below") }
+            let detail = [MCPDisplayedText.field(row.shown), takingNote(taking)]
             return "\(Glyph.watched.rawValue) \(padded)  " + detail.joined(separator: " · ")
         }
     }
@@ -107,12 +122,6 @@ enum MCPAdoptText {
         return lines
     }
 
-    static func manualSteps(_ steps: [String]) -> [String] {
-        guard steps.isEmpty == false else { return [] }
-        return ["  Codex keeps servers in TOML, which rv does not rewrite; after this, run:"]
-            + steps.map { "    " + $0 }
-    }
-
     /// The last line when there is nothing for rv to take.
     static func nothingToAdd(_ survey: MCPAdoptionSurvey) -> String {
         if survey.found > 0, survey.notGoverned == 0 {
@@ -122,37 +131,44 @@ enum MCPAdoptText {
     }
 
     /// `✓ Cursor is ready. Restart it once.` (the gateway page's line) when
-    /// rv took every server of one host, else the count.
-    static func done(_ survey: MCPAdoptionSurvey, taken: Int, undo: String) -> [String] {
-        let hosts = MCPHost.allCases.filter { survey.routes[$0]?.isEmpty == false }
-        let everything = taken == survey.notGoverned
-        let headline = hosts.count == 1 && everything
-            ? "\(Glyph.done.rawValue) \(hosts[0].displayName) is ready. Restart it once."
-            : "\(Glyph.done.rawValue) \(taken == 1 ? "1 server" : "\(taken) servers") through rv. Restart \(hostList(hosts)) once."
-        return [headline, "  undo: \(undo)"]
-    }
-
-    /// The one-line refusal, and its fix, when this process has no terminal.
-    static func needsTerminal(_ command: String) -> String {
-        "\(Glyph.stopped.rawValue) needs you at your own terminal, and this process has no terminal; nothing changed\n"
-            + "\(Glyph.next.rawValue) \(command)"
+    /// rv took every server of one host, else the count. Codex is not
+    /// ready until the person runs its commands, so it is never counted
+    /// here, and has no undo: rv did not rewrite its config.
+    static func done(_ survey: MCPAdoptionSurvey, undo: String, rvPath: String) -> [String] {
+        var lines: [String] = []
+        let taken = survey.routing
+        if taken > 0 {
+            let hosts = MCPHost.allCases.filter { $0 != .codex && survey.routes[$0]?.isEmpty == false }
+            let open = survey.rows.filter { $0.host != .codex && $0.verdict != .governed }.count
+            lines.append(hosts.count == 1 && taken == open
+                ? "\(Glyph.done.rawValue) \(hosts[0].displayName) is ready. Restart it once."
+                : "\(Glyph.done.rawValue) \(taken == 1 ? "1 server" : "\(taken) servers") through rv. Restart \(hostList(hosts)) once.")
+            lines.append("  undo: \(undo)")
+        }
+        let codex = survey.rows.filter { $0.host == .codex && $0.isAdopted }.map(\.name)
+        if codex.isEmpty == false {
+            lines.append("\(Glyph.watched.rawValue) Codex needs you: run \(codex.count == 1 ? "this" : "these"), then restart Codex once")
+            lines += Array(Set(codex)).sorted().map { "    " + MCPDisplayedText.field(MCPAdoption.codexStep(name: $0, rvPath: rvPath)) }
+        }
+        return lines
     }
 
     /// `rv mcp remove`: what goes back, as a diff.
-    static func removal(_ changes: [MCPRouteChange], hosts: [MCPHost], home: URL) -> [String] {
+    static func removal(_ changes: [MCPRouteChange], relaid: Set<String>, hosts: [MCPHost], home: URL) -> [String] {
         guard changes.isEmpty == false else {
             return ["\(Glyph.rv.rawValue) rv has nothing to put back in \(hostList(hosts))"]
         }
         let changed = MCPHost.allCases.filter { host in changes.contains { $0.host == host } }
         let count = changes.count == 1 ? "1 server" : "\(changes.count) servers"
-        return ["\(Glyph.rv.rawValue) rv puts back \(count) in \(hostList(changed))"] + diff(changes, home: home)
+        return ["\(Glyph.rv.rawValue) rv puts back \(count) in \(hostList(changed))"]
+            + diff(changes, relaid: Array(relaid), home: home)
     }
 
     /// `✓ Cursor is back as it was.` and anything undo had to leave.
     static func removed(changed: [String], skipped: [String], hosts: [MCPHost]) -> [String] {
         let headline = skipped.isEmpty && hosts.count == 1
             ? "\(Glyph.done.rawValue) \(hosts[0].displayName) is back as it was."
-            : "\(Glyph.done.rawValue) \(changed.count == 1 ? "1 server" : "\(changed.count) servers") back as they were."
+            : "\(Glyph.done.rawValue) \(changed.count == 1 ? "1 server is back as it was." : "\(changed.count) servers are back as they were.")"
         return [headline]
             + skipped.map { "\(Glyph.stopped.rawValue) \($0)" }
             + ["  rv's mcp.json and keys stay; these hosts no longer use them"]

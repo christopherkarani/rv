@@ -363,10 +363,8 @@ enum MCPRun {
         let host = reviewField(row.host)
         let name = shellQuotedReviewFields([row.name])
         switch status {
-        case .bypass:
-            return "  Fix: `rv mcp setup --host \(host) --server \(name)`"
-        case .unreviewed:
-            return "  Fix: `rv mcp onboard --host \(host) --server \(name)`"
+        case .bypass, .unreviewed:
+            return "  Fix: `rv mcp add \(host) --server \(name)`"
         case .dangling:
             return "  Fix: `rv mcp setup --host \(host) --server \(name) --undo`, or define \(name) in mcp.json"
         case .blocked:

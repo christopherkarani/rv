@@ -27,12 +27,12 @@ struct MCPCommandTests {
 
         func environment(
             keychain writer: SecretKeychainWriter? = nil, presence: UserPresence = MCPCommandTests.present,
-            approvalSigning: MCPApprovalSigning? = nil
+            approvalSigning: MCPApprovalSigning? = nil, hasTerminal: Bool = true
         ) -> MCPEnvironment {
             MCPEnvironment(
                 configDirectory: config, home: home, processEnvironment: [:], keychain: writer ?? keychain.writer,
                 approvalSigning: approvalSigning ?? .file(configDirectory: config), presence: presence,
-                oauthTokens: .file(configDirectory: config), hasTerminal: { true })
+                oauthTokens: .file(configDirectory: config), hasTerminal: { hasTerminal })
         }
 
         func approvalEvents() -> [AuditEvent] {

@@ -186,7 +186,20 @@ rv mcp add
 - `rv mcp remove [<host>]` puts back every entry `rv mcp add` (or
   `rv mcp setup`) rewrote that is still as rv wrote it. The reviewed
   servers and their keys stay in `mcp.json` and the Keychain.
+- rv writes exactly the rewrites you confirmed: if a host file changes
+  after rv showed it, nothing is rewritten and rv says which file. A
+  host file rv will not rewrite (comments it would lose, a symbolic
+  link, bytes it cannot read) leaves only its own servers, each with
+  the reason. A server whose name `mcp.json` already uses for a
+  different server is left too: rename one. Codex servers are marked
+  `◐ needs you` with the one `codex mcp` command to run; rv does not
+  rewrite TOML, so they have no undo.
+- The backups and rv's undo record (`~/.config/rv/mcp-setup.json`) keep
+  the original entries, credentials included, readable only by you.
 - Agents can run `--preview`, never `add` or `remove` themselves.
+  `rv mcp setup` is owner-only too, and so is `rv mcp onboard` except
+  with `--dry-run`: `--rv-path` picks the program every routed server
+  launches.
 - `rv mcp import --host <host>` copies a host's servers into `mcp.json`
   (literal credentials move into the Keychain or keyring); it needs you
   present.

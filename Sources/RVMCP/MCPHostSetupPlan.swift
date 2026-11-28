@@ -83,10 +83,7 @@ extension MCPHostSetup {
                 for entry in entries where wanted(entry.name, filter) && entry.governedServer == nil
                     && configuration.server(named: entry.name) != nil
                 {
-                    let name = shellQuote(entry.name)
-                    let rv = shellQuote(MCPDisplayedText.field(rvPath))
-                    report.manualSteps.append(
-                        "codex mcp remove \(name) && codex mcp add \(name) -- \(rv) mcp serve --server \(name)")
+                    report.manualSteps.append(codexStep(name: entry.name, rvPath: rvPath))
                 }
             case .json(let keyPath, _, let opencode):
                 let path = file.path.path

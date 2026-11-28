@@ -87,14 +87,12 @@ struct MCPAddTests {
         try fixture.write(".cursor/mcp.json", Self.cursor)
         let presence = Presence()
         let text = try await MCPAdoptRun.add(
-            Self.request(fixture, preview: true), environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { false }, show: { _ in }
+            Self.request(fixture, preview: true), environment: fixture.environment(presence: presence.presence, hasTerminal: false), show: { _ in }
         ).get()
         print("=== rv mcp add cursor --preview\n" + text)
         let lines = text.split(separator: "\n").map(String.init)
         #expect(lines.first == "◆ rv found 3 MCP servers in Cursor, 3 not governed")
-        #expect(lines.contains("  ◐ github  npx -y @modelcontextprotocol/server-github · local · no sandbox yet")
-            || lines.contains { $0.hasPrefix("  ◐ github  npx -y @modelcontextprotocol/server-github · sealed") })
+        #expect(lines.contains("  ◐ github  npx -y @modelcontextprotocol/server-github · sealed · registry.npmjs.org only"))
         #expect(lines.contains("  ◐ wax     https://wax.example.com/… · remote"))
         #expect(lines.contains {
             $0.hasPrefix("  ✕ linear  url must be given without credentials")
@@ -114,8 +112,7 @@ struct MCPAddTests {
         try fixture.write(".cursor/mcp.json", Self.cursor)
         let presence = Presence()
         let result = await MCPAdoptRun.add(
-            try Self.request(fixture), environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { false }, show: { _ in })
+            try Self.request(fixture), environment: fixture.environment(presence: presence.presence, hasTerminal: false), show: { _ in })
         guard case .failure(let failure) = result else {
             Issue.record("add ran without a terminal")
             return
@@ -136,8 +133,7 @@ struct MCPAddTests {
         let presence = Presence()
         let shown = Shown()
         let text = try await MCPAdoptRun.add(
-            Self.request(fixture), environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { true }, show: shown.show
+            Self.request(fixture), environment: fixture.environment(presence: presence.presence), show: shown.show
         ).get()
         print("=== rv mcp add cursor\n" + shown.value + text)
         #expect(presence.count == 1)
@@ -166,8 +162,7 @@ struct MCPAddTests {
         try fixture.write(".cursor/mcp.json", Self.cursor)
         let presence = Presence(.refused("Touch ID was cancelled"))
         let result = await MCPAdoptRun.add(
-            try Self.request(fixture), environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { true }, show: { _ in })
+            try Self.request(fixture), environment: fixture.environment(presence: presence.presence), show: { _ in })
         guard case .failure(let failure) = result else {
             Issue.record("add went ahead without a confirmation")
             return
@@ -184,23 +179,19 @@ struct MCPAddTests {
         try fixture.write(".cursor/mcp.json", Self.cursor)
         let presence = Presence()
         _ = try await MCPAdoptRun.add(
-            Self.request(fixture), environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { true }, show: { _ in }
+            Self.request(fixture), environment: fixture.environment(presence: presence.presence), show: { _ in }
         ).get()
         let preview = try await MCPAdoptRun.remove(
-            hosts: [.cursor], typed: "cursor", preview: true, environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { false }, show: { _ in }
+            hosts: [.cursor], typed: "cursor", preview: true, environment: fixture.environment(presence: presence.presence, hasTerminal: false), show: { _ in }
         ).get()
         print("=== rv mcp remove cursor --preview\n" + preview)
         #expect(preview.hasPrefix("◆ rv puts back 2 servers in Cursor\n  ~/.cursor/mcp.json\n"))
         #expect(preview.contains(Self.token) == false)
         let refused = await MCPAdoptRun.remove(
-            hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { false }, show: { _ in })
+            hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(presence: presence.presence, hasTerminal: false), show: { _ in })
         #expect((try? refused.get()) == nil)
         let text = try await MCPAdoptRun.remove(
-            hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { true }, show: { _ in }
+            hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(presence: presence.presence), show: { _ in }
         ).get()
         print("=== rv mcp remove cursor\n" + text)
         #expect(text.hasPrefix("✓ Cursor is back as it was.\n"))
@@ -209,8 +200,7 @@ struct MCPAddTests {
         let restored = try JSONValue.parse(fixture.text(".cursor/mcp.json"))
         #expect(restored == original)
         let again = try await MCPAdoptRun.remove(
-            hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(presence: presence.presence),
-            hasTerminal: { true }, show: { _ in }
+            hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(presence: presence.presence), show: { _ in }
         ).get()
         #expect(again == "◆ rv has nothing to put back in Cursor\n")
     }
@@ -221,20 +211,19 @@ struct MCPAddTests {
         try fixture.write(".claude.json", #"{"mcpServers": {"notes": {"command": "uvx", "args": ["notes-mcp"]}}}"#)
         try fixture.write(".codex/config.toml", "[mcp_servers.todo]\ncommand = \"todo-mcp\"\n")
         let text = try await MCPAdoptRun.add(
-            Self.request(fixture, hosts: nil, typed: nil, preview: true), environment: fixture.environment(),
-            hasTerminal: { false }, show: { _ in }
+            Self.request(fixture, hosts: nil, typed: nil, preview: true), environment: fixture.environment(hasTerminal: false), show: { _ in }
         ).get()
         print("=== rv mcp add --preview\n" + text)
         #expect(text.hasPrefix("◆ rv found 5 MCP servers in 3 hosts, 5 not governed\n  Claude Code\n"))
-        #expect(text.contains("  Codex keeps servers in TOML, which rv does not rewrite; after this, run:"))
+        let rv = try Self.rv(fixture)
+        #expect(text.contains("    ◐ todo    needs you: codex mcp remove 'todo' && codex mcp add 'todo' -- '\(rv)' mcp serve --server 'todo' · sealed · no network"))
         #expect(text.hasSuffix("  nothing changed yet\n→ rv mcp add\n"))
     }
 
     @Test func nothingToAddSaysSo() async throws {
         let fixture = MCPCommandTests.Fixture()
         let text = try await MCPAdoptRun.add(
-            Self.request(fixture, preview: true), environment: fixture.environment(),
-            hasTerminal: { true }, show: { _ in }
+            Self.request(fixture, preview: true), environment: fixture.environment(), show: { _ in }
         ).get()
         #expect(text == "◆ rv found no MCP servers in Cursor\n  nothing to add\n")
     }

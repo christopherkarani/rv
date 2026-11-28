@@ -12,67 +12,7 @@ public struct MCPRouteChange: Sendable, Equatable {
     public var after: String
 }
 
-/// Every rewrite a plan makes, before anything is written.
-public struct MCPRoutePreview: Sendable, Equatable {
-    public var changes: [MCPRouteChange] = []
-    /// Codex keeps servers in TOML, which rv does not rewrite: the command
-    /// the person runs instead, one per server.
-    public var manualSteps: [String] = []
-    /// Files rv writes back in its own two-space layout (their bytes were
-    /// laid out another way), so a `diff` of the backup shows more lines.
-    public var relaid: [String] = []
-
-    public var paths: [String] {
-        var seen = Set<String>()
-        return changes.map(\.path).filter { seen.insert($0).inserted }
-    }
-}
-
 extension MCPAdoption {
-    /// The host rewrites `survey` makes once its imports are in mcp.json.
-    /// The same planner `rv mcp setup` writes with, run on the bytes `read`
-    /// returns; nothing is written.
-    public static func routePreview(
-        _ survey: MCPAdoptionSurvey,
-        files: [MCPHostFile],
-        configuration: MCPConfiguration,
-        rvPath: String,
-        read: (URL) -> MCPInventory.HostFile = MCPInventory.readFile
-    ) -> Result<MCPRoutePreview, MCPSetupError> {
-        var after = configuration
-        after.servers += survey.imports.servers
-        var preview = MCPRoutePreview()
-        for host in MCPHost.allCases {
-            guard let names = survey.routes[host], names.isEmpty == false else { continue }
-            let snapshots = files.filter { $0.host == host }.map { file in
-                MCPHostSnapshot(
-                    file: file,
-                    state: MCPFileState(contents: read(file.path), isSymbolicLink: MCPHostSetup.isSymbolicLink(file.path)))
-            }
-            let plan: MCPSetupPlan
-            switch MCPHostSetup.plan(
-                snapshots: snapshots, manifest: [], configuration: after, servers: names, rvPath: rvPath)
-            {
-            case .failure(let error): return .failure(error)
-            case .success(let planned): plan = planned
-            }
-            preview.manualSteps += plan.report.manualSteps
-            for write in plan.writes {
-                for record in write.records {
-                    preview.changes.append(MCPRouteChange(
-                        host: host, path: write.path.path, name: record.name,
-                        before: shownEntry(record.name, record.original), after: rvEntry(record.name, record.written)))
-                }
-                if case .data(let bytes) = read(write.path), let parsed = try? JSONValue.parse(bytes, maximumDepth: 128),
-                    Data(parsed.prettyText.utf8) != bytes
-                {
-                    preview.relaid.append(write.path.path)
-                }
-            }
-        }
-        return .success(preview)
-    }
-
     /// What `rv mcp remove` puts back: each entry rv wrote that is still as
     /// rv wrote it, from the setup manifest `records`. Entries changed
     /// since are left alone by undo, and are not listed here.
@@ -127,9 +67,11 @@ extension MCPAdoption {
 
     /// `entry` with every value that could be a credential replaced:
     /// environment and header values always, arguments and URLs through
-    /// `MCPRedaction`, and any other string that looks like a token.
+    /// `MCPRedaction`, and any other string that looks like a token or
+    /// names a secret inline (`token=…`). Args or a command that are not
+    /// all text are masked whole: the flag rule needs the words in order.
     static func masked(_ entry: JSONValue) -> JSONValue {
-        guard case .object(let object) = entry else { return maskedLeaves(entry) }
+        guard case .object(let object) = entry else { return maskedValues(entry) }
         var shown = JSONObject()
         for (key, value) in object.entries {
             switch key {
@@ -137,15 +79,15 @@ extension MCPAdoption {
                 shown[key] = maskedValues(value)
             case "args":
                 shown[key] = value.stringArray.map { .array(MCPRedaction.args($0).shown.map(JSONValue.string)) }
-                    ?? maskedLeaves(value)
+                    ?? maskedValues(value)
             case "command":
-                if let words = value.stringArray, let first = words.first {
-                    let rest = MCPRedaction.args(Array(words.dropFirst())).shown
-                    shown[key] = .array(([maskedWord(first)] + rest).map(JSONValue.string))
-                } else if let word = value.stringValue {
-                    shown[key] = .string(maskedWord(word))
+                if let words = value.stringArray, words.isEmpty == false {
+                    shown[key] = .array(maskedCommand(words).map(JSONValue.string))
+                } else if let line = value.stringValue {
+                    let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
+                    shown[key] = .string(maskedCommand(words).joined(separator: " "))
                 } else {
-                    shown[key] = maskedLeaves(value)
+                    shown[key] = maskedValues(value)
                 }
             case "url", "httpUrl", "serverUrl":
                 shown[key] = value.stringValue.map { .string(MCPRedaction.url($0).display) } ?? maskedLeaves(value)
@@ -156,8 +98,26 @@ extension MCPAdoption {
         return .object(shown)
     }
 
+    /// A command line's words: the program masked if it looks secret, the
+    /// rest through the flag rule (`--token X`, `--api-key=X`).
+    static func maskedCommand(_ words: [String]) -> [String] {
+        guard let first = words.first else { return [] }
+        return [maskedWord(first)] + MCPRedaction.args(Array(words.dropFirst())).shown
+    }
+
     static func maskedWord(_ word: String) -> String {
-        MCPRedaction.looksLikeToken(word) || MCPRedaction.valueCarriesSecret(word) ? MCPRedaction.mask : word
+        textCarriesSecret(word) ? MCPRedaction.mask : word
+    }
+
+    /// A token, a secret-carrying path or URL, or a secret named inline,
+    /// in the text or in any piece of it (`/srv/token=x`, `a password=x`).
+    static func textCarriesSecret(_ text: String) -> Bool {
+        func carries(_ piece: String) -> Bool {
+            MCPRedaction.looksLikeToken(piece) || MCPRedaction.valueCarriesSecret(piece)
+                || MCPRedaction.namedValueCarriesSecret(piece)
+        }
+        if carries(text) { return true }
+        return text.split(whereSeparator: { $0.isWhitespace || "/?&;,#".contains($0) }).contains { carries(String($0)) }
     }
 
     /// Every string inside `value` masked: names stay, values never show.

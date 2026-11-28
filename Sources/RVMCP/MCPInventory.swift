@@ -55,6 +55,9 @@ public struct MCPHostEntry: Sendable, Equatable {
     public var isDisabled: Bool
     /// What the host said about a remote entry's transport; nil when it did not say.
     public var remoteTransport: MCPRemoteTransport?
+    /// Why rv cannot take this entry as the host wrote it (args that are
+    /// not all text, which rv's import would drop); nil when it can.
+    public var unreadable: String?
 
     public init(
         host: MCPHost,
@@ -414,10 +417,15 @@ public struct MCPInventory: Sendable, Equatable {
         return found
     }
 
+    /// `MCPHostEntry.unreadable` for args holding a number, null, or a list.
+    public static let argsNotText = "its args hold a value that is not text, which rv would drop; make each one a string"
+
     static func standardEntry(name: String, object: JSONObject, file: MCPHostFile) -> MCPHostEntry? {
         let transport: MCPTransport
+        var unreadable: String?
         if let command = object["command"]?.stringValue {
             transport = .stdio(command: command, args: object["args"]?.stringArray ?? [])
+            unreadable = object["args"].map { $0.stringArray == nil ? argsNotText : nil } ?? nil
         } else if let url = object["url"]?.stringValue ?? object["httpUrl"]?.stringValue
             ?? object["serverUrl"]?.stringValue
         {
@@ -430,6 +438,7 @@ public struct MCPInventory: Sendable, Equatable {
             host: file.host, scope: file.scope, configPath: file.path.path, name: name, transport: transport,
             environment: stringMap(object["env"]), headers: stringMap(object["headers"]), isDisabled: disabled)
         if case .remote = transport { entry.remoteTransport = remoteTransport(object, host: file.host) }
+        entry.unreadable = unreadable
         return entry
     }
 
@@ -460,8 +469,10 @@ public struct MCPInventory: Sendable, Equatable {
 
     static func codexEntry(name: String, table: [String: TOMLValue], file: MCPHostFile) -> MCPHostEntry? {
         let transport: MCPTransport
+        var unreadable: String?
         if let command = table["command"]?.stringValue {
             transport = .stdio(command: command, args: table["args"]?.stringArray ?? [])
+            unreadable = table["args"].map { $0.stringArray == nil ? argsNotText : nil } ?? nil
         } else if let url = table["url"]?.stringValue {
             transport = .remote(url: url)
         } else {
@@ -470,10 +481,12 @@ public struct MCPInventory: Sendable, Equatable {
         func strings(_ value: TOMLValue?) -> [String: String] {
             (value?.tableValue ?? [:]).compactMapValues(\.stringValue)
         }
-        return MCPHostEntry(
+        var entry = MCPHostEntry(
             host: file.host, scope: file.scope, configPath: file.path.path, name: name, transport: transport,
             environment: strings(table["env"]), headers: strings(table["http_headers"]),
             isDisabled: table["enabled"]?.boolValue == false)
+        entry.unreadable = unreadable
+        return entry
     }
 
     static func stringMap(_ value: JSONValue?) -> [String: String] {

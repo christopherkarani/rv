@@ -2,9 +2,10 @@ import RVDomain
 import Testing
 @testable import RVEngine
 
-/// `rv mcp add` rewrites agent host configs and moves keys; `rv mcp remove`
-/// and `rv mcp setup --undo` take servers back out from under rv. The owner
-/// runs them, never an agent. `--preview` only reads.
+/// `rv mcp add`, `setup` and `onboard` rewrite agent host configs (and
+/// add moves keys); `rv mcp remove` and `rv mcp setup --undo` take servers
+/// back out from under rv. The owner runs them, never an agent. Only add's
+/// and remove's `--preview` and onboard's `--dry-run` read.
 @Suite("rv self-protection guard: MCP adoption")
 struct SelfProtectionMCPAdoptTests {
     @Test(arguments: [
@@ -22,6 +23,8 @@ struct SelfProtectionMCPAdoptTests {
         "rv mcp setup --host cursor --undo",
         "rv mcp setup --host $H",
         "rv mcp $SUB cursor",
+        "rv mcp setup --host cursor",
+        "rv mcp onboard --host cursor",
     ])
     func ownerOnly(_ command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)), "\(command)")
@@ -35,8 +38,8 @@ struct SelfProtectionMCPAdoptTests {
         "rv mcp remove --help",
         "rv mcp list",
         "rv mcp check",
-        "rv mcp setup --host cursor",
         "rv mcp import --host cursor --dry-run",
+        "rv mcp onboard --host cursor --dry-run",
     ])
     func agentsMayRead(_ command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false, "\(command)")
