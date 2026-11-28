@@ -12,6 +12,7 @@ final class DecisionCall: Sendable {
 
     let stamp: DecisionStamp
     private let noted = Mutex<DecisionWouldBe?>(nil)
+    private let overridden = Mutex<DecisionOverride?>(nil)
 
     init(stamp: DecisionStamp = DecisionStamp()) {
         self.stamp = stamp
@@ -27,5 +28,17 @@ final class DecisionCall: Sendable {
     /// Notes what guarding would have done (an observed would-be row).
     func note(_ wouldBe: DecisionWouldBe) {
         noted.withLock { $0 = wouldBe }
+    }
+
+    /// The override the Policy gate applied during this call, if any.
+    var override: DecisionOverride? {
+        overridden.withLock { $0 }
+    }
+
+    /// Notes that the Policy gate turned a deny into an allow (an
+    /// allow-once spent, an allowlist entry). The decision row keeps it
+    /// only when the reply is still an allow.
+    func note(_ override: DecisionOverride) {
+        overridden.withLock { $0 = override }
     }
 }

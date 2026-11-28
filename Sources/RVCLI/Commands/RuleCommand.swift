@@ -19,7 +19,7 @@ struct RuleCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: name,
         abstract: "Turn a plain sentence into a tested rule; stricter rules save right away.",
-        subcommands: [RuleAdd.self, RuleKeep.self, RuleUndo.self],
+        subcommands: [RuleAdd.self, RuleKeep.self, RuleUndo.self, RuleSuggest.self],
         defaultSubcommand: RuleAdd.self
     )
 }

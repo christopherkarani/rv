@@ -126,7 +126,8 @@ package struct DecisionLogRecorder: Sendable {
         return DecisionRecord(
             time: time, verdict: verdict, host: host, tool: tool, command: command, path: path,
             cwd: shownCwd?.isEmpty == false ? shownCwd : nil, rule: rule, session: session,
-            id: call?.id, wouldBe: verdict == .allowed ? call?.wouldBe : nil
+            id: call?.id, wouldBe: verdict == .allowed ? call?.wouldBe : nil,
+            override: verdict == .allowed ? call?.override : nil
         )
     }
 

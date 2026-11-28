@@ -29,6 +29,20 @@ extension DecisionLog {
     /// quote inside a JSON string is escaped, so `"verdict":"allowed"` and
     /// `"would_be"` can only be keys and values.
     public func stops(since: Date, now: Date) -> DecisionLogStops {
+        scan(since: since, now: now, listed: DecisionLogScan.listed)
+    }
+
+    /// `stops`, plus the allowed rows whose deny the Policy gate overrode
+    /// (an allow-once spent, an allowlist entry): what `rv rule suggest`
+    /// reads. The same bounded pass; an allowed row with neither a
+    /// would-be nor an override is still skipped on its bytes.
+    public func activity(since: Date, now: Date) -> DecisionLogStops {
+        scan(since: since, now: now, listed: DecisionLogScan.listedWithOverrides)
+    }
+
+    private func scan(
+        since: Date, now: Date, listed: (UnsafeRawBufferPointer) -> Bool
+    ) -> DecisionLogStops {
         let present = dayFiles()
         let first = Self.day(of: since)
         let last = Self.day(of: now)
@@ -45,7 +59,7 @@ extension DecisionLog {
             if day == present.first {
                 startedAt = DecisionLogScan.firstTime(in: data, decoder: decoder)
             }
-            DecisionLogScan.eachListedLine(in: data) { line in
+            DecisionLogScan.eachLine(in: data, where: listed) { line in
                 if let record = try? decoder.decode(DecisionRecord.self, from: line), record.time >= since {
                     records.append(record)
                 }
@@ -60,11 +74,17 @@ extension DecisionLog {
 enum DecisionLogScan {
     static let allowed = Array(#""verdict":"allowed""#.utf8)
     static let wouldBe = Array(#""would_be""#.utf8)
+    static let override = Array(#""override""#.utf8)
 
     /// Calls `body` with each whole line of `data` that is not an allowed
     /// row without a would-be. A trailing line with no newline is still
     /// being written and is left for the next read.
     static func eachListedLine(in data: Data, _ body: (Data) -> Void) {
+        eachLine(in: data, where: listed, body)
+    }
+
+    /// Calls `body` with each whole line of `data` that `listed` keeps.
+    static func eachLine(in data: Data, where listed: (UnsafeRawBufferPointer) -> Bool, _ body: (Data) -> Void) {
         data.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in
             guard let base = buffer.baseAddress else { return }
             var start = 0
@@ -92,6 +112,11 @@ enum DecisionLogScan {
     /// False only for an allowed row with no would-be.
     static func listed(_ line: UnsafeRawBufferPointer) -> Bool {
         contains(line, allowed) == false || contains(line, wouldBe)
+    }
+
+    /// `listed`, and an allowed row that names an override.
+    static func listedWithOverrides(_ line: UnsafeRawBufferPointer) -> Bool {
+        listed(line) || contains(line, override)
     }
 
     static func contains(_ line: UnsafeRawBufferPointer, _ needle: [UInt8]) -> Bool {

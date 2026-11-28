@@ -39,9 +39,13 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
     /// An allowed row that watch mode let run: what guarding would have
     /// done. Nil for every other row, and on rows written before it existed.
     public var wouldBe: DecisionWouldBe?
+    /// An allowed row whose deny the Policy gate overrode: which override
+    /// and the rule it let through. Nil for every other row, and on rows
+    /// written before it existed.
+    public var override: DecisionOverride?
 
     enum CodingKeys: String, CodingKey {
-        case time, verdict, host, tool, command, path, cwd, rule, session, id
+        case time, verdict, host, tool, command, path, cwd, rule, session, id, override
         case wouldBe = "would_be"
     }
 
@@ -59,6 +63,9 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
         // Only an id as rv mints it: anything else would reach a terminal.
         id = try container.decodeIfPresent(String.self, forKey: .id).flatMap(DecisionStamp.validID)
         wouldBe = try container.decodeIfPresent(DecisionWouldBe.self, forKey: .wouldBe)
+        // An override kind this reader does not know is no override, never
+        // a row lost.
+        override = (try? container.decodeIfPresent(DecisionOverride.self, forKey: .override)) ?? nil
     }
 
     public init(
@@ -72,7 +79,8 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
         rule: String? = nil,
         session: String? = nil,
         id: String? = nil,
-        wouldBe: DecisionWouldBe? = nil
+        wouldBe: DecisionWouldBe? = nil,
+        override: DecisionOverride? = nil
     ) {
         self.time = time
         self.verdict = verdict
@@ -85,6 +93,7 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
         self.session = session
         self.id = id
         self.wouldBe = wouldBe
+        self.override = override
     }
 }
 

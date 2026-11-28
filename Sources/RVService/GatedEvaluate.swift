@@ -695,6 +695,13 @@ public struct GatedEvaluate: Sendable {
         }
         let finished = decision.result
         let override = decision.override
+        // The decision row says which override let this deny through, so
+        // `rv rule suggest` can tell the owner's allow-onces from the rest.
+        // Only an apply spends one; a peek changes nothing.
+        if verb == .apply, case .deny(let deny) = candidate.decision, case .allow = finished.decision,
+           let kind = Self.decisionOverrideKind(override) {
+            DecisionCall.current?.note(DecisionOverride(kind: kind, rule: deny.ruleID.rawValue))
+        }
         // An unlock lets a stop through: keep a copy first.
         if verb == .apply, override == .allowOnce, let keep = UndoHookPoint.request(
             for: candidate, command: request.command, cwd: cwd, host: host, reason: .unlocked
@@ -1233,6 +1240,17 @@ public struct GatedEvaluate: Sendable {
         let lexical = WiringPathGuard.absolute(typed, home: homePath, cwd: cwd) ?? typed
         let resolved = lexical.hasPrefix("/") ? SecretPathCandidateResolver.resolvedPath(lexical) : nil
         return [lexical, resolved].compactMap { $0 }.contains { SecretsScanGuard.protectsFile($0, home: homePath) }
+    }
+
+    /// The decision log's name for an override; nil for none.
+    static func decisionOverrideKind(_ override: PolicyOverride) -> DecisionOverride.Kind? {
+        switch override {
+        case .none: nil
+        case .allowlist: .allowlist
+        case .allowOnce: .allowOnce
+        case .rebaseRecovery: .rebaseRecovery
+        case .containedReversible: .containedReversible
+        }
     }
 
     /// The audit row for a deny the Policy gate overrode; nil otherwise.

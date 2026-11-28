@@ -17,6 +17,29 @@ public struct DecisionWouldBe: Sendable, Equatable, Codable {
     }
 }
 
+/// A deny the Policy gate turned into an allow, as the decision log keeps
+/// it: the override and the rule it let through. `allowOnce` is the only
+/// one a person granted (rvd plants a grant only after its owner check);
+/// the rest are standing policy.
+public struct DecisionOverride: Sendable, Equatable, Codable {
+    public enum Kind: String, Sendable, Equatable, Codable {
+        /// An allow-once grant, `rv unlock` or `rv allow-once`, spent.
+        case allowOnce
+        case allowlist
+        case rebaseRecovery
+        case containedReversible
+    }
+
+    public var kind: Kind
+    /// The rule that denied before the override.
+    public var rule: String
+
+    public init(kind: Kind, rule: String) {
+        self.kind = kind
+        self.rule = rule
+    }
+}
+
 /// One hook call's id: minted once before evaluation, carried by the
 /// call's denial-ledger row and its decision-log row, so the two name the
 /// same call. A value; the per-call state that notes a watch-mode would-be

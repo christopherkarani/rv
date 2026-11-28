@@ -574,6 +574,7 @@ enum HelpCatalog {
                 HelpRow(name: "rv rule \"<sentence>\" [--repo] [--dry-run]", description: "Compile, test on example commands, save when proven"),
                 HelpRow(name: "rv rule keep <id> [--repo]", description: "Keep an agent's rule for good; asks for Touch ID or your password"),
                 HelpRow(name: "rv rule undo", description: "Take back the last rule; asks for Touch ID or your password"),
+                HelpRow(name: "rv rule suggest [--json]", description: "Up to 3 rules your last 7 days suggest, each with its evidence; applies nothing"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "stricter", description: "A stop or ask applies right away; it never softens a rule already there"),
@@ -587,6 +588,7 @@ enum HelpCatalog {
             "rv rule \"ask before git reset --hard\" --repo",
             "rv rule keep typed.git:never-force-push-main",
             "rv rule undo",
+            "rv rule suggest",
         ]
     )
 
