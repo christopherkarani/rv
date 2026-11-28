@@ -171,6 +171,17 @@ package struct LoosenProposalService: Sendable {
         return ListProposalsReply(proposals: rows.map(Self.item))
     }
 
+    /// Every stored row, swept for expiry (and the expiries announced), or
+    /// nil when the store cannot be read. The menu bar's review reads
+    /// from here so it shows only what rvd itself stored.
+    package func records(now: Date) async -> [LoosenProposal]? {
+        guard let store else { return nil }
+        let listed = await Self.offActor { () throws(LoosenProposalError) in try store.list(now: now) }
+        guard case .success(let result) = listed else { return nil }
+        for expired in result.expiredNow { announce(expired, at: now) }
+        return result.all
+    }
+
     /// Approve or decline. `confirm` is rvd's owner check
     /// (`OwnerPresence.confirm` plus its audit record): true only when the
     /// owner approved `prompt` and the approval was recorded.
@@ -284,7 +295,9 @@ package struct LoosenProposalService: Sendable {
         "decline rv proposal \(record.id): \(fitted(record)) [\(record.fingerprint)]"
     }
 
-    private static func fitted(_ record: LoosenProposal) -> String {
+    /// The looser line as every owner prompt shows it: escaped, and cut
+    /// with a marker only when too long to show whole.
+    package static func fitted(_ record: LoosenProposal) -> String {
         let looser = DisplayedText.approvalField(record.change.looser)
         let frame = "decline rv proposal \(record.id):  [\(record.fingerprint)]".unicodeScalars.count
         let budget = ConfirmOwnerActionParams.maxSummaryBytes - frame
@@ -315,7 +328,11 @@ package struct LoosenProposalService: Sendable {
     }
 
     package static func authorization(presence: ConfirmOwnerActionReply.Presence?, id: ProposalID) -> String {
-        let how = presence == .password ? "login password, checked by rvd" : "Touch ID or password at rvd's prompt"
+        let how = switch presence {
+        case .password: "login password, checked by rvd"
+        case .menuBar: "Touch ID or password in the rv menu bar"
+        case .daemonPrompt, nil: "Touch ID or password at rvd's prompt"
+        }
         return "owner (\(how)), proposal \(id)"
     }
 

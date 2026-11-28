@@ -67,6 +67,9 @@ struct ProposalsCommandTests {
 
     struct Fixture {
         let home: HomeDirectory
+        /// rvd and the CLI share one stopped clock, so "just now" never
+        /// depends on how fast a loaded test pool runs.
+        let now: Date
         let rvd: Rvd
         let prompt: Prompt
         var config: URL { RVPolicyPaths.configDirectory(home: home) }
@@ -76,12 +79,13 @@ struct ProposalsCommandTests {
         let home = try isolatedHome()
         let prompt = Prompt(approve: approve)
         let allowOnce = FileManager.default.temporaryDirectory.appendingPathComponent("rv-ao-\(UUID().uuidString)")
+        let now = Date()
         let runtime = ServiceRuntime(
             snapshots: nil, catalog: nil, home: home, allowOnce: nil, allowOnceDirectory: allowOnce,
-            idleExitSeconds: IdleWatchdog.defaultSeconds, log: nil, analytics: nil, clock: { Date() },
+            idleExitSeconds: IdleWatchdog.defaultSeconds, log: nil, analytics: nil, clock: { now },
             pendingApprovals: .automatic, ceremonies: WorkspaceOperatorCeremonyService(),
             ownerPresence: OwnerPresence(checker: NoPassword(), authenticator: prompt))
-        return Fixture(home: home, rvd: Rvd(runtime: runtime), prompt: prompt)
+        return Fixture(home: home, now: now, rvd: Rvd(runtime: runtime), prompt: prompt)
     }
 
     /// `body` as `rv` under an agent (no terminal) or the owner (a terminal).
@@ -95,6 +99,8 @@ struct ProposalsCommandTests {
             home: fixture.home, environment: environment, stdinIsTTY: terminal, stdoutIsTTY: terminal,
             workspacePath: fixture.home.rawValue + "/code/app", output: out.sink)
         context.proposalService = fixture.rvd
+        let now = fixture.now
+        context.now = { now }
         var exit: Int32 = 0
         do {
             try await CLIProcess.$context.withValue(context) { try await body() }
@@ -113,7 +119,7 @@ struct ProposalsCommandTests {
     @Test func anAgentsExceptionIsSentAsAProposalAndChangesNothing() async throws {
         let fixture = try Self.fixture()
         let result = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing the release branch"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing the release branch"])
             try await command.run()
         }
         let owner = ProposalText.ownerName
@@ -134,7 +140,7 @@ struct ProposalsCommandTests {
     @Test func proposeIsAProposalEvenOnATerminal() async throws {
         let fixture = try Self.fixture()
         let result = try await Self.run(fixture, terminal: true) {
-            var command = try AllowlistAddCommand.parse(["git reset --hard", "--reason", "rebasing", "--propose"])
+            let command = try AllowlistAddCommand.parse(["git reset --hard", "--reason", "rebasing", "--propose"])
             try await command.run()
         }
         #expect(result.exit == 0)
@@ -147,12 +153,12 @@ struct ProposalsCommandTests {
         let fixture = try Self.fixture()
         for _ in 0..<2 {
             _ = try await Self.run(fixture, terminal: false) {
-                var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
+                let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
                 try await command.run()
             }
         }
         let again = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
             try await command.run()
         }
         #expect(again.stdout.hasPrefix("◆ Already sent to \(ProposalText.ownerName) as proposal p-1."))
@@ -172,17 +178,17 @@ struct ProposalsCommandTests {
     @Test func anAgentCannotApproveOrDecline() async throws {
         let fixture = try Self.fixture()
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
             try await command.run()
         }
         let approve = try await Self.run(fixture, terminal: false) {
-            var command = try ProposalsApprove.parse(["p-1"])
+            let command = try ProposalsApprove.parse(["p-1"])
             try await command.run()
         }
         #expect(approve.exit == 2)
         #expect(approve.stderr == "rv proposals approve: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
         let reject = try await Self.run(fixture, terminal: false) {
-            var command = try ProposalsReject.parse(["p-1"])
+            let command = try ProposalsReject.parse(["p-1"])
             try await command.run()
         }
         #expect(reject.exit == 2)
@@ -193,11 +199,11 @@ struct ProposalsCommandTests {
     @Test func anAgentCanReadProposals() async throws {
         let fixture = try Self.fixture()
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing the release branch"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing the release branch"])
             try await command.run()
         }
         let listed = try await Self.run(fixture, terminal: false) {
-            var command = try ProposalsList.parse([])
+            let command = try ProposalsList.parse([])
             try await command.run()
         }
         #expect(listed.exit == 0)
@@ -224,7 +230,7 @@ struct ProposalsCommandTests {
         _ = try await Self.run(fixture, terminal: false) { try await Protect.parse(["redis"]).run() }
         #expect(try Self.redisIsOn(fixture))
         let filed = try await Self.run(fixture, terminal: false) {
-            var command = try Packs.Disable.parse(["database.redis"])
+            let command = try Packs.Disable.parse(["database.redis"])
             try await command.run()
         }
         #expect(filed.exit == 0)
@@ -233,7 +239,7 @@ struct ProposalsCommandTests {
         #expect(try Self.redisIsOn(fixture), "nothing changes until the owner approves")
 
         let approved = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsApprove.parse(["p-1"])
+            let command = try ProposalsApprove.parse(["p-1"])
             try await command.run()
         }
         #expect(approved.exit == 0)
@@ -259,11 +265,11 @@ struct ProposalsCommandTests {
     @Test func packsOffIsOneProposalForEveryPackNamed() async throws {
         let fixture = try Self.fixture(approve: true)
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try Packs.Enable.parse(["database.redis", "containers.docker"])
+            let command = try Packs.Enable.parse(["database.redis", "containers.docker"])
             try await command.run()
         }
         let filed = try await Self.run(fixture, terminal: false) {
-            var command = try Packs.Disable.parse(["database.redis", "containers.docker"])
+            let command = try Packs.Disable.parse(["database.redis", "containers.docker"])
             try await command.run()
         }
         #expect(filed.exit == 0)
@@ -272,7 +278,7 @@ struct ProposalsCommandTests {
         let on = Set(try PacksFacade.effectiveIDs(home: fixture.home).map(\.rawValue))
         #expect(on.isSuperset(of: ["database.redis", "containers.docker"]))
         let approved = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsApprove.parse(["p-1"])
+            let command = try ProposalsApprove.parse(["p-1"])
             try await command.run()
         }
         #expect(approved.exit == 0)
@@ -289,16 +295,16 @@ struct ProposalsCommandTests {
     @Test func aCategoryOffIsOneProposalNamingEachPackByExactID() async throws {
         let fixture = try Self.fixture()
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try Packs.Enable.parse(["backup"])
+            let command = try Packs.Enable.parse(["backup"])
             try await command.run()
         }
         let filed = try await Self.run(fixture, terminal: false) {
-            var command = try Packs.Disable.parse(["backup", "--propose"])
+            let command = try Packs.Disable.parse(["backup", "--propose"])
             try await command.run()
         }
         #expect(filed.exit == 0)
         let listed = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsList.parse([])
+            let command = try ProposalsList.parse([])
             try await command.run()
         }
         #expect(listed.stdout.contains("Looser: 4 packs are turned off: "))
@@ -314,17 +320,19 @@ struct ProposalsCommandTests {
     @Test func theOwnerApprovesWithRvdsPromptAndRvdApplies() async throws {
         let fixture = try Self.fixture(approve: true)
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
             try await command.run()
         }
         let approved = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsApprove.parse(["p-1"])
+            let command = try ProposalsApprove.parse(["p-1"])
             try await command.run()
         }
         #expect(approved.exit == 0)
         #expect(approved.stdout.hasSuffix(
             "✓ Approved p-1: rule core.git:reset-hard is allowed (an allowlist exception)\n"))
         #expect(approved.stdout.contains("fingerprint "))
+        // The words the menu bar's sheet shows for the same proposal.
+        #expect(approved.stdout.contains("check words "))
         #expect(fixture.prompt.shown.count == 1)
         #expect(fixture.prompt.shown.first?.hasPrefix("approve rv proposal p-1: rule core.git:reset-hard is allowed") == true)
         guard case .ok(let entries) = Self.allowlist(fixture) else {
@@ -337,11 +345,11 @@ struct ProposalsCommandTests {
     @Test func aDeclinedPromptChangesNothing() async throws {
         let fixture = try Self.fixture(approve: false)
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
             try await command.run()
         }
         let refused = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsApprove.parse(["p-1"])
+            let command = try ProposalsApprove.parse(["p-1"])
             try await command.run()
         }
         #expect(refused.exit == OwnerConfirmation.refusalExitCode)
@@ -353,17 +361,17 @@ struct ProposalsCommandTests {
     @Test func theOwnerDeclinesWithAReason() async throws {
         let fixture = try Self.fixture()
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
             try await command.run()
         }
         let declined = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsReject.parse(["p-1", "--reason", "rebase locally, push a new branch"])
+            let command = try ProposalsReject.parse(["p-1", "--reason", "rebase locally, push a new branch"])
             try await command.run()
         }
         #expect(declined.exit == 0)
         #expect(declined.stdout == "✓ Declined p-1. Nothing changed.\n")
         let shown = try await Self.run(fixture, terminal: false) {
-            var command = try ProposalsList.parse(["p-1"])
+            let command = try ProposalsList.parse(["p-1"])
             try await command.run()
         }
         #expect(shown.stdout.contains("        declined: rebase locally, push a new branch\n"))
@@ -373,15 +381,15 @@ struct ProposalsCommandTests {
     @Test func approvingSomethingAlreadyDecidedIsRefused() async throws {
         let fixture = try Self.fixture()
         _ = try await Self.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing"])
             try await command.run()
         }
         _ = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsReject.parse(["p-1"])
+            let command = try ProposalsReject.parse(["p-1"])
             try await command.run()
         }
         let late = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsApprove.parse(["p-1"])
+            let command = try ProposalsApprove.parse(["p-1"])
             try await command.run()
         }
         #expect(late.exit == 1)
@@ -392,7 +400,7 @@ struct ProposalsCommandTests {
     @Test func aBadIDIsAUsageError() async throws {
         let fixture = try Self.fixture()
         let result = try await Self.run(fixture, terminal: true) {
-            var command = try ProposalsApprove.parse(["21"])
+            let command = try ProposalsApprove.parse(["21"])
             try await command.run()
         }
         #expect(result.exit == 2)
@@ -402,7 +410,7 @@ struct ProposalsCommandTests {
     @Test func noProposalsSaysSo() async throws {
         let fixture = try Self.fixture()
         let result = try await Self.run(fixture, terminal: false) {
-            var command = try ProposalsList.parse([])
+            let command = try ProposalsList.parse([])
             try await command.run()
         }
         #expect(result.stdout == "◆ rv  no proposals wait for you\n")
