@@ -93,6 +93,11 @@ enum VaultReference {
         guard id.isEmpty == false, id.hasPrefix("-") == false else {
             return .failure(Failure("aws-sm:// needs a secret name or ARN: aws-sm://prod/stripe#key"))
         }
+        // A secret name's own characters (letters, digits, / _ + = . @ -), or
+        // an ARN. Never `file://…`: the AWS CLI would read that file as the id.
+        guard isAWSSecretID(id) else {
+            return .failure(Failure("aws-sm:// id must be a secret name (letters, digits, / _ + = . @ -) or an arn:aws… ARN"))
+        }
         if let field, field.isEmpty || field.utf8.count > 128 {
             return .failure(Failure("aws-sm:// #key must be 1 to 128 bytes"))
         }
@@ -186,6 +191,19 @@ enum VaultReference {
             && text.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { part in
                 part.isEmpty == false && part != "." && part != ".." && isToken(String(part))
             }
+    }
+
+    static func isAWSSecretID(_ text: String) -> Bool {
+        guard text.utf8.count <= 2048, text.contains("://") == false else { return false }
+        let nameByte: (UInt8) -> Bool = { byte in
+            KeyFingerprint.alnumDashUnderscore(byte) || "/+=.@".utf8.contains(byte)
+        }
+        if text.hasPrefix("arn:") {
+            let parts = text.split(separator: ":", maxSplits: 6, omittingEmptySubsequences: false)
+            return parts.count == 7 && parts[1].hasPrefix("aws") && parts[2] == "secretsmanager" && parts[5] == "secret"
+                && parts.allSatisfy { $0.utf8.allSatisfy(nameByte) }
+        }
+        return text.utf8.allSatisfy(nameByte)
     }
 
     static func isRegion(_ text: String) -> Bool {
