@@ -449,10 +449,16 @@ public struct PolicyWorkspace: Sendable {
         _ rule: PolicyDocumentRule, layer: PolicyDocumentLayer, confirmed: Bool, now: Date = Date()
     ) throws -> RuleSaveResult {
         var planned: RuleSavePlan = .alreadyOn
+        // The other layer, for the cooldown only: an agent's rule that
+        // ended there counts as well. Missing or unreadable reads as empty.
+        let elsewhere = confirmed
+            ? []
+            : (try? loadWritableDocument(layer == .machine ? .repo : .machine).rules) ?? []
         let saved: PolicyDocument
         do {
             saved = try updateDocument(layer: layer) { existing in
-                planned = RuleSaving.plan(rule, into: existing.rules, confirmed: confirmed, now: now)
+                planned = RuleSaving.plan(
+                    rule, into: existing.rules, elsewhere: elsewhere, confirmed: confirmed, now: now)
                 guard case .save(let rules, _, _) = planned else { throw RuleSaveStop() }
                 var next = existing
                 next.rules = rules

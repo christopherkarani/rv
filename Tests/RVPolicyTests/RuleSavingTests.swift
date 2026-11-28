@@ -87,4 +87,58 @@ struct RuleSavingTests {
             try PolicyDocumentTOML.parse(text.replacingOccurrences(of: "1764253600", with: "soon"))
         }
     }
+
+    // MARK: F4b
+
+    /// A share with `deny P` ending at once never wipes the owner's `ask P`.
+    @Test func aRuleThatEndsNeverReplacesALivePermanentRule() {
+        let owners = Self.rule(.ask)
+        let soon = Self.rule(.deny, expires: Self.now.addingTimeInterval(60))
+        let gone = Self.rule(.deny, expires: Date(timeIntervalSince1970: 1))
+        #expect(PolicyDocumentTOML.mergeLayer(existing: [owners], incoming: [soon], now: Self.now) == [owners])
+        #expect(PolicyDocumentTOML.mergeLayer(existing: [owners], incoming: [gone], now: Self.now) == [owners])
+        // Nor one that ends later: stricter, but ending sooner.
+        let later = Self.rule(.ask, expires: Self.now.addingTimeInterval(3600))
+        #expect(PolicyDocumentTOML.mergeLayer(existing: [later], incoming: [soon], now: Self.now) == [later])
+        // Stricter and lasting as long still replaces.
+        let asLong = Self.rule(.deny, expires: Self.now.addingTimeInterval(3600))
+        #expect(PolicyDocumentTOML.mergeLayer(existing: [later], incoming: [asLong], now: Self.now) == [asLong])
+        #expect(PolicyDocumentTOML.mergeLayer(existing: [later], incoming: [Self.rule(.deny)], now: Self.now)
+            == [Self.rule(.deny)])
+    }
+
+    @Test func aSharedFileCannotGiveARuleAnEnd() throws {
+        let text = PolicyDocumentTOML.render(PolicyDocument(rules: [Self.rule(.deny, expires: Self.now)]))
+        #expect(try PolicyDocumentTOML.parse(text).rules.count == 1)
+        do {
+            _ = try PolicyDocumentTOML.parseShare(text)
+            Issue.record("expected a refusal")
+        } catch let error as PolicyDocumentError {
+            #expect(error.problem?.key == "expires_at")
+            #expect(error.problem?.line == text.split(separator: "\n", omittingEmptySubsequences: false)
+                .firstIndex { $0.hasPrefix("expires_at") }.map { $0 + 1 })
+        }
+        let permanent = PolicyDocumentTOML.render(PolicyDocument(rules: [Self.rule(.deny)]))
+        #expect(try PolicyDocumentTOML.parseShare(permanent).rules == [Self.rule(.deny)])
+    }
+
+    /// The cooldown covers the kind of command, in both layers: a near copy
+    /// of the ended rule, or the same rule in the other layer, waits too.
+    @Test func theCooldownCoversEveryRuleOfTheKindInEitherLayer() {
+        let ended = Self.rule(.deny, expires: Self.now.addingTimeInterval(-60))
+        let main = Self.rule(.deny, .gitPush(force: .any, branch: "main"))
+        #expect(RuleSaving.plan(main, into: [ended], confirmed: false, now: Self.now) == .ownerDecides(.cooldown))
+        #expect(RuleSaving.plan(Self.rule(.deny), into: [], elsewhere: [ended], confirmed: false, now: Self.now)
+            == .ownerDecides(.cooldown))
+        #expect(RuleSaving.plan(main, into: [], elsewhere: [ended], confirmed: false, now: Self.now)
+            == .ownerDecides(.cooldown))
+        // Another kind of command is not held, nor is the owner, nor six hours on.
+        let reset = Self.rule(.deny, .gitReset(mode: .hard))
+        #expect(Self.saved(RuleSaving.plan(reset, into: [ended], elsewhere: [ended], confirmed: false, now: Self.now)) != nil)
+        #expect(Self.saved(RuleSaving.plan(main, into: [ended], elsewhere: [ended], confirmed: true, now: Self.now)) != nil)
+        let later = Self.now.addingTimeInterval(6 * 3600)
+        #expect(Self.saved(RuleSaving.plan(main, into: [ended], elsewhere: [ended], confirmed: false, now: later)) != nil)
+        // A permanent rule of the kind is no cooldown record.
+        #expect(Self.saved(RuleSaving.plan(main, into: [Self.rule(.ask)], confirmed: false, now: Self.now)) != nil)
+    }
 }
