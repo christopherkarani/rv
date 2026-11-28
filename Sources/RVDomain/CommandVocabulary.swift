@@ -52,6 +52,8 @@ public enum CommandVocabulary {
         /// `rv pause 10m` (H4).
         case pause
         case audit
+        /// `rv keep`: keep the key on the clipboard (v6c).
+        case keep
         case secrets
         case login
         case mcp

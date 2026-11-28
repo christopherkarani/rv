@@ -44,6 +44,7 @@ enum HelpCatalog {
         case .host: host
         case .pause: pause
         case .audit: audit
+        case .keep: keep
         case .secrets: secrets
         case .mcp: mcp
         case .managed: managed
@@ -81,7 +82,7 @@ enum HelpCatalog {
                 HelpRow(name: "log, blocks", description: "What rv stopped or would stop, newest first"),
                 HelpRow(name: "unlock, wait, undo", description: "Run once; wait for it; put back what it removed"),
                 HelpRow(name: "guard, watch, host, pause", description: "Guard or watch an agent; pause rv an hour"),
-                HelpRow(name: "secrets", description: "Keys your agents use but never see"),
+                HelpRow(name: "keep, secrets", description: "Keep a copied key; keys agents use, never see"),
             ]),
             HelpSection(heading: "Rules", rows: [
                 HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, answer agent asks"),
@@ -732,6 +733,29 @@ enum HelpCatalog {
             "rv audit forward --to https://siem.example.com/rv --header 'Authorization=Bearer ${secret:SIEM_TOKEN}'",
             "rv audit forward --install",
             "rv audit verify",
+        ]
+    )
+
+    static let keep = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv keep"),
+                HelpRow(name: "rv keep <name>"),
+                HelpRow(name: "rv keep < key.txt"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "provider", description: "Known from the key itself: OpenAI, Anthropic, Stripe, GitHub"),
+                HelpRow(name: "check", description: "One read-only call says whether the key works; a rejected key is not kept"),
+                HelpRow(name: "clipboard", description: "Wiped after, only if it still holds that key"),
+                HelpRow(name: "<name>", description: "Replaces the key rv keeps under that name"),
+                HelpRow(name: "owner", description: "Your own terminal only; agents can't keep keys"),
+            ]),
+        ],
+        examples: [
+            "rv keep",
+            "rv keep ANTHROPIC_API_KEY",
         ]
     )
 

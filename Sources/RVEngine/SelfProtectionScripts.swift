@@ -122,6 +122,8 @@ private func programKind(_ program: String) -> ProgramKind {
 private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "draft", "rollback", "disable", "add-command",
     "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling",
+    // `rv keep` is a top-level verb: with rv named, the word alone is enough.
+    "keep",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,

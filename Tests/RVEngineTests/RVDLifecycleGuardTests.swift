@@ -319,4 +319,21 @@ struct RVDLifecycleGuardTests {
     func setupKeys(command: String, flagged: Bool) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
     }
+
+    /// `rv keep` stores a key in rv: owner only, like `rv secrets set`;
+    /// its help page stays readable.
+    @Test("rv keep is owner-only", arguments: [
+        ("rv keep", true),
+        ("rv keep STRIPE_KEY", true),
+        ("rv-cli keep", true),
+        ("pbpaste | rv keep", true),
+        ("sh -c 'rv keep'", true),
+        ("echo rv keep | sh", true),
+        ("rv k*", true),
+        ("rv keep --help", false),
+        ("rv help keep", false),
+    ])
+    func keep(command: String, flagged: Bool) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
+    }
 }
