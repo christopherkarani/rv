@@ -26,11 +26,11 @@ struct Keep: AsyncParsableCommand {
         let environment = CLIProcess.environment()
         let palette = BoxInk.palette(isTerminal: CLIProcess.stdoutIsTTY(), environment: environment)
         let stdinIsTTY = CLIProcess.context?.stdinIsTTY ?? (isatty(STDIN_FILENO) == 1)
-        let outcome = KeepRun.run(
+        let outcome = await KeepRun.run(
             name: name, secrets: .live(home: home), environment: environment,
             interactive: CLIProcess.context.map { $0.stdoutIsTTY == true } ?? KeysTerminal.current().isInteractive(),
             input: stdinIsTTY ? .clipboard(.current(environment: environment)) : .stdin(KeepRun.readStdin),
-            checker: .live)
+            checker: .live, owner: .live)
         let text = BoxInk.paint(outcome.text, palette: palette)
         if outcome.code == 0 { CommandContext.writeStdout(text) } else { CommandContext.writeStderr(text) }
         if outcome.code != 0 { throw ExitCode(outcome.code) }
@@ -51,8 +51,7 @@ enum KeepCore {
     static func keep(
         _ plan: KeepPlan, value: FoundKeyValue, secrets: SecretsEnvironment, checker: KeyChecker, description: String
     ) -> Outcome {
-        let probe = plan.recognised?.provider.probe ?? KeyFingerprint.provider(forSecretName: plan.name)?.probe
-        let check = probe.map { checker.check($0, value) }
+        let check = probe(for: plan, secrets: secrets).map { checker.check($0, value) }
         if case .rejected? = check, let check { return .rejected(check) }
         switch SecretsRun.set(
             name: plan.name, value: value.bytes, definition: plan.definition, agents: [],
@@ -61,6 +60,51 @@ enum KeepCore {
         case .success: return .kept(check)
         case .failure(let failure): return .failed(failure.message)
         }
+    }
+
+    /// The provider's read-only call, only when it goes to the host the key
+    /// will be sent to: `OPENAI_API_KEY` kept for an Azure or OpenRouter
+    /// gateway is never sent to api.openai.com.
+    static func probe(for plan: KeepPlan, secrets: SecretsEnvironment) -> KeyProbe? {
+        guard let probe = plan.recognised?.provider.probe ?? KeyFingerprint.provider(forSecretName: plan.name)?.probe
+        else { return nil }
+        let host: String?
+        if let definition = plan.definition {
+            host = upstreamHost(definition)
+        } else if case .success(let kept) = SecretsRun.configuration(secrets), let secret = kept.secret(named: plan.name) {
+            host = KeepPlan.sendsTo(secret.delivery)
+        } else {
+            host = nil
+        }
+        guard let host, host.lowercased() == probe.url.host?.lowercased() else { return nil }
+        return probe
+    }
+
+    static func upstreamHost(_ definition: SecretsRun.Definition) -> String? {
+        guard case .gateway(let upstream, _, _, _, _, _) = definition else { return nil }
+        return URL(string: upstream)?.host
+    }
+}
+
+/// The owner check before rv keeps a key: Touch ID or the login password,
+/// the one `rv setup keys` asks for. The terminal and agent-marker gate
+/// (`KeysGate`) alone is not proof: markers can be unset and a pty faked.
+struct KeepOwnerCheck: Sendable {
+    /// nil when the owner approved `summary`; else the refusal line.
+    var confirm: @Sendable (String) async -> String?
+
+    static let live = KeepOwnerCheck { summary in
+        do {
+            _ = try await OwnerConfirmation.check(summary)
+            return nil
+        } catch {
+            return "\(error)"
+        }
+    }
+
+    /// `keep STRIPE_SECRET_KEY in rv (from your clipboard)`.
+    static func summary(_ names: [String], origin: String) -> String {
+        UserPresence.ownerSummary("keep \(names.joined(separator: ", ")) in rv (\(origin))")
     }
 }
 
@@ -79,8 +123,8 @@ enum KeepRun {
 
     static func run(
         name: String?, secrets: SecretsEnvironment, environment: [String: String], interactive: Bool,
-        input: Input, checker: KeyChecker
-    ) -> Outcome {
+        input: Input, checker: KeyChecker, owner: KeepOwnerCheck
+    ) async -> Outcome {
         let gate = KeysGate.decide(interactive: interactive, agents: AgentHostMarkers.callingHosts(in: environment))
         if let refusal = KeepScreen.gate(gate) { return Outcome(text: refusal, code: OwnerConfirmation.refusalExitCode) }
 
@@ -113,6 +157,9 @@ enum KeepRun {
         case .success(let made): plan = made
         }
         var text = KeepScreen.heading(plan, source: source)
+        if let refused = await owner.confirm(KeepOwnerCheck.summary([plan.name], origin: source.phrase)) {
+            return Outcome(text: text + KeepScreen.ownerRefused(refused), code: OwnerConfirmation.refusalExitCode)
+        }
         switch KeepCore.keep(
             plan, value: value, secrets: secrets, checker: checker, description: "kept by rv keep \(source.phrase)")
         {
