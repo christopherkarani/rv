@@ -158,7 +158,7 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVIPC", dependencies: ["RVDomain"]),
     // libxpc wire primitives + the operator-UI client. Peer authentication
     // needs RVIsolation; everything else stays out of the UI's graph.
-    .target(name: "RVXPC", dependencies: ["RVIPC", "RVIsolation"]),
+    .target(name: "RVXPC", dependencies: ["RVDomain", "RVIPC", "RVIsolation"]),
     // The menu bar's read-only core (K1): glyph state, Glance popover model,
     // the events long poll. No SwiftUI, so it builds and tests on Linux.
     .target(name: "RVGlance", dependencies: ["RVDomain", "RVIPC"]),

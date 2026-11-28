@@ -178,7 +178,7 @@ public struct LiveEventFeed<Source: LiveEventsPolling>: AsyncSequence, Sendable 
                         return nil
                     }
                     let started = feed.clock.now()
-                    guard let result = await LiveFeedPoll.run(params, on: feed.source) else {
+                    guard let result = await LiveFeedPoll.run(params, on: feed.source), !Task.isCancelled else {
                         reader.finish()
                         return nil
                     }
@@ -367,13 +367,16 @@ private final class LiveFeedOnce: Sendable {
         if cancelNow { task.cancel() }
     }
 
+    /// Resumes with nil before cancelling the poll: a poll that answers
+    /// the moment it is cancelled (`.refused`) must not win the race and
+    /// hand a cancelled reader an update.
     func cancel() {
         let task = poll.withLock { poll -> Task<Void, Never>? in
             poll.cancelled = true
             return poll.task
         }
-        task?.cancel()
         resume(with: nil)
+        task?.cancel()
     }
 
     func resume(with result: LiveEventsPollResult?) {

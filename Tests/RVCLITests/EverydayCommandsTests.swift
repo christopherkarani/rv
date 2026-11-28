@@ -213,9 +213,10 @@ struct PromptCommandTests {
 
     @Test("hello only: up, down and slow, and send is never called")
     func helloOnly() async {
-        // A budget no instant fake can miss, even on a starved test pool:
-        // this test is about how answers read, the budget test about time.
-        let budget = 20_000
+        // A budget no instant fake can miss, even on a starved test pool
+        // (CI has held the cooperative pool for over 20 s): this test is
+        // about how answers read, the budget test about time.
+        let budget = 600_000
         let up = HelloOnlyTransport(reply: .answer(ProtocolVersion.name))
         #expect(await PromptRun.hello(over: up, budgetMs: budget) == .up)
         let wrong = HelloOnlyTransport(reply: .answer("other.v1"))
