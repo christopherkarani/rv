@@ -173,6 +173,16 @@ enum BoxDoneRender {
         return text + "  \(Glyph.next.rawValue) bring it home once \(count == 1 ? "it's" : "they're") done: rv box done\n"
     }
 
+    /// You edited the project outside the box while rv applied your choice:
+    /// closing now would write the box over that edit.
+    static func editedWhileApplying(_ paths: [String], trash: BoxTrashEntry?) -> String {
+        let first = DisplayedText.field(paths.first ?? "")
+        let more = paths.count > 1 ? " (and \(paths.count - 1) more)" : ""
+        var text = "  \(Glyph.watched.rawValue) \(first)\(more) changed outside the box while rv brought it home, so it all stays in the box. Your choice is made in the box.\n"
+        if let trash { text += "  Dropped work is in \(DisplayedText.field(trash.path)).\n" }
+        return text + "  \(Glyph.next.rawValue) look again: rv box done\n"
+    }
+
     static func applyFailed(_ path: String, trash: BoxTrashEntry?) -> String {
         var text = "  \(Glyph.stopped.rawValue) rv couldn't undo \(DisplayedText.field(path)) in the box, so nothing came home. The box is still open.\n"
         if let trash { text += "  Dropped work so far is in \(DisplayedText.field(trash.path)).\n" }
@@ -188,6 +198,8 @@ enum BoxDoneRender {
             return text + dropped + "  \(Glyph.next.rawValue) see where the box stands: rv workspace status\n"
         }
         text += "  The box is closed, and your project is as it was outside it. The box's work is in a disk image: \(image)\n"
+            + "  It sits in the temporary folder, which macOS may clean, so copy out what you need soon.\n"
+            + "  Once you have it: hdiutil detach the device attach printed, then rm \(image)\n"
         return text + dropped
             + "  \(Glyph.next.rawValue) copy out what you need: hdiutil attach -readonly -nobrowse \(image)\n"
     }

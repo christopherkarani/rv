@@ -169,6 +169,13 @@ public enum BoxHomecomingScan {
         return .success(entries)
     }
 
+    /// Every name under `root` with its kind, size, mode and change time
+    /// (the later of mtime and ctime). Two equal states mean nothing under
+    /// `root` was written, renamed or chmodded in between.
+    public static func state(_ root: String) -> Result<BoxTreeState, Failure> {
+        walk(root, budget: maxEntries, skipAtRoot: { _ in false }).map(BoxTreeState.init)
+    }
+
     /// The device, inode and link count of every name under `root`.
     static func stamps(_ root: String) -> Result<[String: BoxInodeStamp], Failure> {
         var stamps: [String: BoxInodeStamp] = [:]
@@ -383,5 +390,17 @@ public struct BoxSnapshot: Equatable, Sendable {
         }
 
         var entries: [Entry]
+    }
+}
+
+/// A tree as `BoxHomecomingScan.state` read it, to compare with a later read.
+public struct BoxTreeState: Equatable, Sendable {
+    var entries: [String: BoxTreeEntry]
+
+    /// The names whose entry differs between the two reads, sorted.
+    public func changed(since earlier: BoxTreeState) -> [String] {
+        Set(entries.keys).union(earlier.entries.keys)
+            .filter { entries[$0] != earlier.entries[$0] }
+            .sorted()
     }
 }

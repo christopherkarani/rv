@@ -84,15 +84,20 @@ struct BoxDoneFlowTests {
 
         func machine(
             answers: [String], terminal: Bool = true, running: [Int] = [0], refuseClose: BoxCloseRefusal? = nil,
-            agent: String? = "claude", source: BoxHomecomingSource? = nil, whileAsking: ((Int) -> Void)? = nil
+            agent: String? = "claude", source: BoxHomecomingSource? = nil, whileAsking: ((Int) -> Void)? = nil,
+            whileCounting: ((Int) -> Void)? = nil
         ) -> BoxDoneMachine {
             let queue = Answers(answers)
             let counts = Answers(running.map(String.init))
             let asked = Answers([])
+            let counted = Answers([])
             return BoxDoneMachine(
                 source: source ?? recorded(),
                 boxRoot: box,
-                running: { counts.nextOrLast().flatMap { Int($0) } ?? 0 },
+                running: {
+                    whileCounting?(counted.count())
+                    return counts.nextOrLast().flatMap { Int($0) } ?? 0
+                },
                 agent: agent,
                 home: root.path,
                 trash: BoxTrash(root: root.appendingPathComponent("box-trash")),
@@ -265,6 +270,8 @@ struct BoxDoneFlowTests {
         #expect(run.output.hasSuffix("""
               ✕ Nothing came home: notes.md changed outside the box
               The box is closed, and your project is as it was outside it. The box's work is in a disk image: \(image)
+              It sits in the temporary folder, which macOS may clean, so copy out what you need soon.
+              Once you have it: hdiutil detach the device attach printed, then rm \(image)
               → copy out what you need: hdiutil attach -readonly -nobrowse \(image)
 
             """))
@@ -346,6 +353,27 @@ struct BoxDoneFlowTests {
         #expect(run.output.contains("  ◐ An agent started in this box while you chose, so it stays open. Your choice is made in the box.\n"))
         #expect(run.output.hasSuffix("  → bring it home once it's done: rv box done\n"))
         #expect(run.closed == 0)
+    }
+
+    /// Publish writes the box over the saved tree, so an edit you make
+    /// there in place (same inode, no snapshot change) after the review
+    /// was read must stop the close, never be written over.
+    @Test func anEditOutsideTheBoxWhileApplyingKeepsItInTheBox() throws {
+        let run = try Self.agentWork()
+        let outcome = BoxDoneFlow.run(run.machine(answers: ["y"], whileCounting: { call in
+            // The second count runs after rv read your side for the last time.
+            guard call == 1 else { return }
+            try? Run.put("mine, typed while rv brought it home\n", at: run.saved + "/notes.md")
+        }))
+        #expect(outcome == .keptInBox)
+        #expect(run.output.hasSuffix("""
+              ◐ notes.md changed outside the box while rv brought it home, so it all stays in the box. Your choice is made in the box.
+              → look again: rv box done
+
+            """))
+        #expect(run.closed == 0)
+        #expect(FileManager.default.contents(atPath: run.saved + "/notes.md")
+            == Data("mine, typed while rv brought it home\n".utf8))
     }
 
     @Test func aBoxThatIsNotTheRecordedOneIsNotTouched() throws {

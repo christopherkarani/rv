@@ -107,11 +107,11 @@ public struct GlanceState: Sendable, Equatable {
     public var posture: GlancePosture = .guarding
     /// Each ask waiting for a human, and the agent that asked.
     public var pending: [ApprovalID: HookHost] = [:]
-    /// Loosen proposals waiting for the owner (`rv proposals`, F2).
-    public var proposals: Set<ProposalID> = []
     /// Each stop waiting for the person's unlock (K2), by code hash. The
     /// menu bar's unlock review fills it; the feed never does.
     public var unlocks: [String: GlanceUnlockAsk] = [:]
+    /// Loosen proposals waiting for the owner (`rv proposals`, F2).
+    public var proposals: Set<ProposalID> = []
     public var agents: [HookHost: GlanceAgent] = [:]
     public var today: GlanceToday
     public var lastStop: GlanceStop?
@@ -144,7 +144,7 @@ public struct GlanceState: Sendable, Equatable {
         case .down: return .notRunning
         case .live, .liveWithoutEvents: break
         }
-        if !pending.isEmpty || !proposals.isEmpty || !unlocks.isEmpty { return .needsYou }
+        if !pending.isEmpty || !unlocks.isEmpty || !proposals.isEmpty { return .needsYou }
         if let lastStop, now >= lastStop.at, now.timeIntervalSince(lastStop.at) < Self.stopFlash {
             return .justStopped
         }
@@ -181,8 +181,8 @@ public struct GlanceState: Sendable, Equatable {
         link = .down(reason)
         downSince = since
         pending = [:]
-        proposals = []
         unlocks = [:]
+        proposals = []
     }
 
     /// Starts today's counts over once local midnight has passed.
