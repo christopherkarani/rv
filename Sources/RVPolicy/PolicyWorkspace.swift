@@ -439,6 +439,29 @@ public struct PolicyWorkspace: Sendable {
         return TypedRuleStore(baseDirectory: directory)
     }
 
+    /// Removes the rule equal to `rule` from the layer and, when `restore`
+    /// is set, puts that rule back (the one `rv rule` replaced). Returns
+    /// the saved document, or nil when `rule` is no longer in the layer
+    /// (nothing is written then).
+    @discardableResult
+    public func undo(
+        _ rule: PolicyDocumentRule, restore: PolicyDocumentRule?, layer: PolicyDocumentLayer
+    ) throws -> PolicyDocument? {
+        var found = false
+        let saved = try updateDocument(layer: layer) { existing in
+            guard let index = existing.rules.firstIndex(of: rule) else { return existing }
+            found = true
+            var next = existing
+            if let restore {
+                next.rules[index] = restore
+            } else {
+                next.rules.remove(at: index)
+            }
+            return next
+        }
+        return found ? saved : nil
+    }
+
     private func loadWritableDocument(_ layer: PolicyDocumentLayer) throws -> PolicyDocument {
         switch layer {
         case .machine:

@@ -33,6 +33,7 @@ enum HelpCatalog {
         case .protect: protect
         case .scan: scan
         case .policy: policy
+        case .rule: rule
         case .allowlist: allowlist
         case .safety: safety
         case .proposals: proposals
@@ -101,6 +102,7 @@ enum HelpCatalog {
                 HelpRow(name: "protect", description: "Protect a tool: rv protect redis; off asks the owner"),
                 HelpRow(name: "packs", description: "Every pack: list, test, turn on or off"),
                 HelpRow(name: "policy", description: "Show, list, draft, or share typed rules"),
+                HelpRow(name: "rule", description: "Plain English in, a tested rule out; stricter rules save right away"),
                 HelpRow(name: "allowlist", description: "Permanent user-layer exceptions"),
                 HelpRow(name: "hook", description: "Host stdin adapter (Pi / Grok / OpenCode / Claude / OpenClaw / Hermes / Codex / Cursor / Antigravity / Muse)"),
                 HelpRow(name: "uninstall", description: "Remove rv's hooks, rvd and binaries; --purge also its data"),
@@ -549,6 +551,27 @@ enum HelpCatalog {
         examples: [
             "rv safety",
             "rv safety strict",
+        ]
+    )
+
+    static let rule = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv rule \"<sentence>\" [--repo] [--dry-run]", description: "Compile, test on example commands, save when proven"),
+                HelpRow(name: "rv rule undo", description: "Take back the last rule; asks for Touch ID or your password"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "stricter", description: "A stop or ask saves right away with no Touch ID; it never softens a rule already there"),
+                HelpRow(name: "looser", description: "An allow rule is the owner's: rv policy draft \"<sentence>\" --save at a terminal"),
+                HelpRow(name: "tested", description: "Saved only when it covers every ✕ example and none of the ✓ ones"),
+            ]),
+        ],
+        examples: [
+            "rv rule \"never force-push to main\"",
+            "rv rule \"ask before git reset --hard\" --repo",
+            "rv rule undo",
         ]
     )
 

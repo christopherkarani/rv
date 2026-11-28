@@ -19,6 +19,7 @@ _rv() {
     'packs:List and enable packs'
     'protect:Protect a tool'
     'policy:Typed rules'
+    'rule:Plain English in, a tested rule out'
     'scan:Session forensics'
     'allow-once:Mint and redeem single-use unlock codes'
     'allowlist:Manage permanent user-layer exceptions'
@@ -71,6 +72,11 @@ _rv() {
           local -a pk
           pk=('enable:Enable a pack' 'disable:Disable a pack' 'info:Pack details')
           _describe -t commands 'packs' pk
+          ;;
+        rule)
+          local -a ru
+          ru=('undo:Take back the last rule')
+          _describe -t commands 'rule' ru
           ;;
         policy)
           if [[ $words[2] == ceiling && CURRENT -eq 3 ]]; then

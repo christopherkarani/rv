@@ -372,7 +372,7 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace", "proposals", "protect", "pause",
+    "workspace", "proposals", "protect", "pause", "rule",
 ]
 
 /// `--propose` makes the CLI send a loosen to rvd as a proposal and never
@@ -466,6 +466,10 @@ private func isWeakeningSub(
     case "proposals":
         // The owner approves; an agent may file, list, read and decline.
         return sub == "approve"
+    case "rule":
+        // `rv rule "<sentence>"` only tightens (stop or ask; an allow is
+        // refused). `undo` takes a rule away.
+        return sub == "undo"
     case "allow-once":
         return sub == "redeem" || sub == "mint" || isUnlockCode(sub)
     case "policy":

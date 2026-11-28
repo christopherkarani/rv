@@ -22,6 +22,7 @@ public struct RV: AsyncParsableCommand {
             Packs.self,
             Protect.self,
             Policy.self,
+            RuleCommand.self,
             Scan.self,
             Service.self,
             Hook.self,
