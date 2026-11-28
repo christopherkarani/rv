@@ -204,7 +204,13 @@ enum ProposalText {
             if let reason = item.declineReason { decided += ": \(DisplayedText.field(reason))" }
             lines.append(decided)
         }
-        if fingerprint { lines.append("        fingerprint \(item.contentHash.prefix(12))") }
+        if fingerprint {
+            lines.append("        fingerprint \(item.contentHash.prefix(12))")
+            // The same words the menu bar's sheet shows for this proposal.
+            if let words = CheckWords.line(forFingerprint: String(item.contentHash.prefix(12))) {
+                lines.append("        check words \(words)")
+            }
+        }
         return lines
     }
 
