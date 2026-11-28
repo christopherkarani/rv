@@ -117,6 +117,9 @@ enum TuneSelection {
     /// How far a judge-log row (second precision) may sit from its
     /// decision row when they pair on time.
     static let pairing: TimeInterval = 2
+    /// `detail.override` of a `command.override` row an unlock wrote
+    /// (`GatedEvaluate` names `.allowOnce` so).
+    static let unlockOverride = "allowOnce"
 
     static func calls(_ evidence: TuneEvidence, home: HomePath?, limit: Int = limit) -> [TuneCall] {
         let ranked = candidates(evidence, home: home).sorted { lhs, rhs in
@@ -148,7 +151,9 @@ enum TuneSelection {
         }
         // The retry an unlock let through is a judge call too: its
         // override names the judge rule, its decision row the command.
-        for override in evidence.overrides {
+        // Only an unlock (allow-once) is the person saying it was fine; an
+        // allowlist entry, rebase recovery or contained delete is not.
+        for override in evidence.overrides where override.detail["override"] == unlockOverride {
             guard let worry = TuneWorry(rule: override.subject),
                   let index = unique(in: shell, near: override.time, host: override.detail["host"])
             else { continue }
@@ -189,14 +194,21 @@ enum TuneSelection {
     }
 
     /// Judge-log rows paired with the shell decision row of the same call:
-    /// by the call's id when the row carries one, else on time, and then
-    /// only when the row has one decision near it and that decision no
+    /// by the call's id when the row carries one. A row without one pairs
+    /// on time only when it is from before rvd tagged judge-log rows
+    /// (older than the first tagged row), and only with a decision row
+    /// that has no id either (an rvd that old minted none): rows from the
+    /// agent door (`evaluateAgent`) carry no call and have no decision
+    /// row, so they must never land on a nearby hook command. Even then a
+    /// row pairs only when one decision is near it and that decision no
     /// other row (a busy second pairs nothing rather than guess).
     static func pairs(_ notes: [JudgeNote], with shell: [DecisionRecord]) -> [(JudgeNote, Int)] {
         var byID: [String: Int] = [:]
         for (index, row) in shell.enumerated() {
             if let id = row.id { byID[id] = index }
         }
+        let firstTagged = notes.filter { $0.call != nil }.map(\.time).min()
+        let untagged = shell.indices.filter { shell[$0].id == nil }
         var paired: [(JudgeNote, Int)] = []
         var claimedByID = Set<Int>()
         var onTime: [(JudgeNote, [Int])] = []
@@ -208,7 +220,8 @@ enum TuneSelection {
                 }
                 continue
             }
-            onTime.append((note, near(note.time, in: shell)))
+            if let firstTagged, note.time >= firstTagged { continue }
+            onTime.append((note, untagged.filter { abs(shell[$0].time.timeIntervalSince(note.time)) <= pairing }))
         }
         var claims: [Int: Int] = [:]
         for (_, candidates) in onTime {

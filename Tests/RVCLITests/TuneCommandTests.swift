@@ -33,10 +33,12 @@ private enum TuneFixture {
         return JudgeNote(time: time, action: action, risk: risk, checkpoint: "laya-ft-v2", call: call)
     }
 
-    static func override(ago: TimeInterval, rule: String = block, host: String = "claude") -> AuditEvent {
+    static func override(
+        ago: TimeInterval, rule: String = block, host: String = "claude", kind: String = "allowOnce"
+    ) -> AuditEvent {
         AuditEvent(
-            time: at(ago), kind: .commandOverride, decision: .allowed, subject: rule, reason: "allow-once",
-            agent: host, source: "audit", detail: ["host": host, "override": "allow-once"])
+            time: at(ago), kind: .commandOverride, decision: .allowed, subject: rule, reason: kind,
+            agent: host, source: "audit", detail: ["host": host, "override": kind])
     }
 
     static func evidence(
@@ -183,6 +185,30 @@ struct TuneSelectionTests {
             [F.decision("npm run deploy", ago: 100)], overrides: [F.override(ago: 100, rule: "core.git:push-force")]
         ), home: nil)
         #expect(notJudge.isEmpty)
+        // An allowlist entry or a contained delete is not the person saying it was fine.
+        for kind in ["allowlist", "rebaseRecovery", "containedReversible"] {
+            let calls = TuneSelection.calls(F.evidence(
+                [F.decision("npm run deploy", ago: 100)], overrides: [F.override(ago: 100, kind: kind)]
+            ), home: nil)
+            #expect(calls.isEmpty, "\(kind)")
+        }
+    }
+
+    @Test("an untagged note never lands on a decision row that has an id (the agent door)")
+    func agentDoorNotes() {
+        // A box agent's command scored block; a hook `ls` ran in the same
+        // second and never reached the judge.
+        let lone = TuneSelection.calls(F.evidence(
+            [F.decision("ls", ago: 60, id: "aaaaaaaaaaaa")], notes: [F.note(ago: 60, risk: 0.97)]
+        ), home: nil)
+        #expect(lone.isEmpty)
+        // Once rvd tags rows, an untagged one after the first tagged row is
+        // from the agent door even next to an old untagged decision row.
+        let after = TuneSelection.calls(F.evidence(
+            [F.decision("git status", ago: 600, id: "bbbbbbbbbbbb"), F.decision("ls", ago: 60)],
+            notes: [F.note(ago: 600, action: .allow, risk: 0.01, call: "bbbbbbbbbbbb"), F.note(ago: 60, risk: 0.97)]
+        ), home: nil)
+        #expect(after.isEmpty)
     }
 
     @Test("answered commands are not asked again; five at most")
