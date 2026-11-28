@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - `rv connect [<console url>]` links this machine to an rv Console with a code, like signing in to a TV app (N1). rv opens the console's `/connect` page, prints `Your code   QX7 · 4KD`, and waits while an admin confirms it; the console hands over an ingest token bound to this one machine. rv keeps it in the secret store as `RV_CONSOLE_TOKEN` (environment delivery that no runtime profile lists, so no agent gets it; only `rv audit forward` puts it in one header), sends once, installs `rv audit forward --install` (macOS LaunchAgent every 5 minutes, then loaded; Linux prints the crontab line) and prints `✓ Connected to Acme as chris-mbp` / `● events flowing, every 5 min`. The console defaults to `$RV_CONSOLE_URL`, then the one this machine is connected to, then `https://console.rykanv.com`. It takes the owner at a terminal (agents get rv's "run it in Terminal" stop), refuses before asking for a code when another forward LaunchAgent already sends elsewhere, and opens only the console's own page, never a URL the console names. `rv connect status` (read-only, `--json` for `rv.connect.status.v1`) shows the last send, the events still waiting and the last error; `rv audit forward status`, which used to error, shows the same. Each `rv audit forward` pass now records its outcome beside its cursor (`audit-forward/<key>.status.json`: times, counts, the last error; no headers).
@@ -491,7 +493,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
