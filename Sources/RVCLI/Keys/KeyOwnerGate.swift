@@ -12,12 +12,14 @@ struct KeyOwnerSteps {
     var terminal: KeysTerminal
     var style: KeysPromptStyle
     var environment: [String: String]
-    var confirmOwner: (String) async throws -> Void
+    /// The owner check; returns how the owner was checked, for the
+    /// change's audit event (`authorized_by`).
+    var confirmOwner: (String) async throws -> String
 
     static func live(environment: [String: String]) -> KeyOwnerSteps {
         KeyOwnerSteps(
             terminal: .current(), style: .platform, environment: environment,
-            confirmOwner: { _ = try await OwnerConfirmation.check($0) })
+            confirmOwner: { try await OwnerConfirmation.check($0) })
     }
 
     var gate: KeysGate {
@@ -25,7 +27,8 @@ struct KeyOwnerSteps {
     }
 
     enum Answer: Equatable {
-        case approved
+        /// How the owner was checked: bind it as `ConfigChangeAudit.authorization` around the write.
+        case approved(authorization: String)
         /// A no at the question, no answer, a cancelled sheet or a refused password.
         case declined
     }
@@ -39,14 +42,15 @@ struct KeyOwnerSteps {
             let answer = terminal.readAnswer()?.trimmingCharacters(in: .whitespaces).lowercased()
             guard let answer, answer.isEmpty || answer == "y" || answer == "yes" else { return .declined }
         }
+        let authorization: String
         do {
-            try await confirmOwner(UserPresence.ownerSummary(summary))
+            authorization = try await confirmOwner(UserPresence.ownerSummary(summary))
         } catch {
             CommandContext.writeStderr("\(error)\n")
             return .declined
         }
         if let approved = style.approvedLine { CommandContext.writeStdout(approved) }
-        return .approved
+        return .approved(authorization: authorization)
     }
 }
 
