@@ -13,14 +13,18 @@ import RVDomain
 ///   commands: the owner decides, because the one-hour rule would replace
 ///   it and, ending, leave nothing;
 /// - unconfirmed, less than `unconfirmedCooldown` after an agent's rule for
-///   the same commands ended: the owner decides, so an agent saving again
-///   each hour cannot keep a rule for good.
+///   the same kind of command ended, in either layer (any `git push` rule
+///   for a push, say): the owner decides, so an agent saving again each
+///   hour, or saving a near copy, or moving to the other layer, cannot keep
+///   a rule for good.
 ///
 /// Pure: `PolicyWorkspace.saveRule` runs it on the live layer under the
 /// save lock.
 public enum RuleSaving {
+    /// `elsewhere` is the other layer's rules, read only for the cooldown.
     public static func plan(
-        _ rule: PolicyDocumentRule, into existing: [PolicyDocumentRule], confirmed: Bool, now: Date
+        _ rule: PolicyDocumentRule, into existing: [PolicyDocumentRule],
+        elsewhere: [PolicyDocumentRule] = [], confirmed: Bool, now: Date
     ) -> RuleSavePlan {
         var rule = rule
         rule.expiresAt = confirmed ? nil : now.addingTimeInterval(PolicyDocumentRule.unconfirmedLifetime)
@@ -28,7 +32,15 @@ public enum RuleSaving {
         rule = PolicyDocumentRule(
             id: rule.id, verdict: rule.verdict, predicate: rule.predicate, english: rule.english,
             expiresAt: rule.expiresAt)
+        // A new hour starts only where no agent's rule of this kind ended
+        // in the last six hours.
+        let coolingDown = confirmed == false && (existing + elsewhere).contains {
+            guard let end = $0.expiresAt, $0.isLive(at: now) == false else { return false }
+            return sameKind($0.predicate, rule.predicate)
+                && now < end.addingTimeInterval(PolicyDocumentRule.unconfirmedCooldown)
+        }
         guard let index = existing.firstIndex(where: { $0.predicate == rule.predicate }) else {
+            if coolingDown { return .ownerDecides(.cooldown) }
             return .save(existing + [rule], rule: rule, displaced: nil)
         }
         let current = existing[index]
@@ -38,10 +50,7 @@ public enum RuleSaving {
             return .save(rules, rule: next, displaced: displaced)
         }
         guard current.isLive(at: now) else {
-            if confirmed == false, let end = current.expiresAt,
-               now < end.addingTimeInterval(PolicyDocumentRule.unconfirmedCooldown) {
-                return .ownerDecides(.cooldown)
-            }
+            if coolingDown { return .ownerDecides(.cooldown) }
             return replaced(with: rule, displaced: nil)
         }
         let stricter = PolicyDiffRisk.restrictionRank(rule.verdict) - PolicyDiffRisk.restrictionRank(current.verdict)
@@ -56,6 +65,18 @@ public enum RuleSaving {
         guard let end = current.expiresAt else { return .ownerDecides(.ownersSofterRule) }
         rule.expiresAt = end
         return replaced(with: rule, displaced: current)
+    }
+
+    /// The same kind of command: every `git push` rule, whatever its
+    /// branch or force; every reset; and so on.
+    static func sameKind(_ lhs: PolicyPredicate, _ rhs: PolicyPredicate) -> Bool {
+        switch (lhs, rhs) {
+        case (.gitPush, .gitPush), (.gitDiscardWorktree, .gitDiscardWorktree), (.gitReset, .gitReset),
+             (.gitClean, .gitClean), (.filesystemDelete, .filesystemDelete), (.filesystemMove, .filesystemMove):
+            true
+        default:
+            false
+        }
     }
 }
 
