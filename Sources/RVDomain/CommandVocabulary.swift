@@ -52,6 +52,8 @@ public enum CommandVocabulary {
         /// `rv pause 10m` (H4).
         case pause
         case audit
+        /// `rv connect`: link this machine to an rv Console with a code (N1).
+        case connect
         case secrets
         case login
         case mcp
@@ -138,6 +140,9 @@ public enum CommandVocabulary {
         case `guard`
         case watch
         case secretsAdd = "secrets add"
+        /// `rv audit forward status` errored before N1; it now shows
+        /// `rv connect status`.
+        case auditForwardStatus = "audit forward status"
 
         /// The words a person types after `rv`: `["secrets", "add"]`.
         public var words: [String] {
@@ -154,6 +159,7 @@ public enum CommandVocabulary {
             case .guard: [Command.host.rawValue, "mode", Self.hostSlot, Self.blockMode]
             case .watch: [Command.host.rawValue, "mode", Self.hostSlot, Self.observeMode]
             case .secretsAdd: [Command.secrets.rawValue, "set"]
+            case .auditForwardStatus: [Command.connect.rawValue, "status"]
             }
         }
 

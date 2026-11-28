@@ -15,7 +15,8 @@ import RVDomain
 /// (`rv box done`, `rv workspace close`), turning boxed by default on or
 /// off (`rv box default on|off`), switching rv to observe
 /// (`rv setup --observe`), or moving found keys into rv's store
-/// (`rv setup keys`). `evaluate` floors such a command at indeterminate
+/// (`rv setup keys`), or linking this machine to a console (`rv connect`,
+/// but not `rv connect status`). `evaluate` floors such a command at indeterminate
 /// ("run it in Terminal"): the owner runs rv administration, never the
 /// agent. Reads of rv's config dir are a separate secret-path rule. A bare
 /// help request (`rv uninstall --help`, `isHelpPageRequest`) runs nothing
@@ -220,7 +221,7 @@ private let xargsExecNames: Set<String> = plainLaunchers.union(shellNames).union
 private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
-    "hook", "sign", "mode", "ceiling", "upload", "download", "keys",
+    "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "connect",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -442,6 +443,12 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int) -> Bool {
     // `secrets set`, so the agent never picks which value rv keeps.
     if verb == "setup" {
         return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
+    }
+    // `connect` stores a console token and decides where this machine's
+    // audit trail goes: owner only. `connect status` only reads.
+    if verb == "connect" {
+        let rest = args[(verbIndex + 1)...]
+        return rest.first { $0.hasPrefix("-") == false } != "status" || rest.contains(where: isUnmodelledWord)
     }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])

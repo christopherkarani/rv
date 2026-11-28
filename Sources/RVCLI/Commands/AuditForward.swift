@@ -127,6 +127,38 @@ enum AuditForwardRun {
     static func forward(
         options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport
     ) -> Result<String, CommandFailure> {
+        forwardCounting(options: options, configDirectory: configDirectory, hostName: hostName, transport: transport).result
+    }
+
+    /// `forward`, then what it did written beside the cursor
+    /// (`AuditForwardStatus`), so `rv connect status` can show the last
+    /// send, the lag and the last error. A status that cannot be written
+    /// does not fail the pass: the cursor is what at-least-once rests on.
+    static func forwardRecording(
+        options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport,
+        now: Date = Date()
+    ) -> Result<String, CommandFailure> {
+        let pass = forwardCounting(options: options, configDirectory: configDirectory, hostName: hostName, transport: transport)
+        let file = AuditForwardStatus.url(configDirectory, destination: options.url)
+        let previous = AuditForwardStatus.load(file)
+        _ = AuditForwardStatus.recording(previous, destination: options.url, sent: pass.sent, result: pass.result, at: now)
+            .save(to: file)
+        return pass.result
+    }
+
+    /// `forward`, plus how many events went out before it stopped.
+    static func forwardCounting(
+        options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport
+    ) -> (result: Result<String, CommandFailure>, sent: Int) {
+        var sent = 0
+        let result = forwardPass(
+            options: options, configDirectory: configDirectory, hostName: hostName, transport: transport, sent: &sent)
+        return (result, sent)
+    }
+
+    private static func forwardPass(
+        options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport, sent: inout Int
+    ) -> Result<String, CommandFailure> {
         let cursorFile = cursorURL(configDirectory, destination: options.url)
         guard let lock = FileLock(stateDirectory(configDirectory).appendingPathComponent(cursorFile.lastPathComponent + ".lock")) else {
             return .failure("another `rv audit forward` to this URL is running")
@@ -155,7 +187,6 @@ enum AuditForwardRun {
             break
         }
         let ledger = AuditLedger(configDirectory: configDirectory)
-        var sent = 0
         var batches = 0
         while true {
             let (events, next) = ledger.events(after: cursor, limit: options.batchSize)
@@ -373,10 +404,12 @@ struct AuditForward: AsyncParsableCommand {
             to: to, flags: headers, managed: managed,
             secrets: { SecretsConfiguration.load(configDirectory: configDirectory) }, resolver: .live(home: home.rawValue))
         {
-        case .failure(let failure): try ctx.fail("rv audit forward: \(failure.message)\n")
+        case .failure(let failure):
+            AuditForwardRun.recordFailure(failure.message, destination: url, configDirectory: configDirectory)
+            try ctx.fail("rv audit forward: \(failure.message)\n")
         case .success(let resolved): options.headers = resolved
         }
-        switch AuditForwardRun.forward(
+        switch AuditForwardRun.forwardRecording(
             options: options, configDirectory: configDirectory, hostName: ProcessInfo.processInfo.hostName,
             transport: .live)
         {

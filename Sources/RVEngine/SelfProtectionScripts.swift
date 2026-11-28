@@ -122,6 +122,9 @@ private func programKind(_ program: String) -> ProgramKind {
 private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "draft", "rollback", "disable", "add-command",
     "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling",
+    // `rv connect` is a verb, not a subcommand: listed so a script or a
+    // program read from stdin (`echo rv connect | sh`) is caught too.
+    "connect",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,

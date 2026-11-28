@@ -319,4 +319,25 @@ struct RVDLifecycleGuardTests {
     func setupKeys(command: String, flagged: Bool) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
     }
+
+    /// `rv connect` stores a console token and chooses where this machine's
+    /// audit trail goes: owner only. `rv connect status` only reads.
+    @Test("rv connect is owner-only; rv connect status is not", arguments: [
+        ("rv connect", true),
+        ("rv connect https://console.example.com", true),
+        ("rv-cli connect", true),
+        ("sh -c 'rv connect'", true),
+        ("echo rv connect | sh", true),
+        ("rv connect $URL", true),
+        ("rv connect status $X", true),
+        ("rv c*", true),
+        ("rv connect status", false),
+        ("rv connect status --json", false),
+        ("rv audit forward status", false),
+        ("rv connect --help", false),
+        ("rv help connect", false),
+    ])
+    func connect(command: String, flagged: Bool) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
+    }
 }

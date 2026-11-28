@@ -44,6 +44,7 @@ enum HelpCatalog {
         case .host: host
         case .pause: pause
         case .audit: audit
+        case .connect: connect
         case .secrets: secrets
         case .mcp: mcp
         case .managed: managed
@@ -88,7 +89,7 @@ enum HelpCatalog {
                 HelpRow(name: "policy, allowlist, safety", description: "Your own rules, lasting exceptions, strictness"),
             ]),
             HelpSection(heading: "Team", rows: [
-                HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),
+                HelpRow(name: "connect, managed, report, audit", description: "Console link, org policy, posture, audit"),
             ]),
             HelpSection(heading: "Advanced", rows: [
                 HelpRow(name: "term, prompt, news", description: "rv full screen, in your prompt, what's new"),
