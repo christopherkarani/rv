@@ -1,0 +1,35 @@
+# Timing-sensitive tests: CI runs them, but they never fail a check.
+#
+# Each line is a `Suite.testFunction` name (a `swift test --filter` /
+# `--skip` regex; the `.` also matches the `/` in a Swift Testing ID; a
+# free @Test function is `TestModule.function`). The
+# blocking `swift test` runs skip these; a separate "timing tests
+# (non-blocking)" step runs only these and turns a failure into a warning.
+#
+# A test belongs here when it asserts a wall-clock or CPU budget, or a
+# race window, that a loaded shared runner misses while the code is fine.
+# Take it off the list once it is deterministic (a stopped clock, an
+# injected budget, a count instead of a time). Do not add a test to make a
+# real failure go away: a test that also fails on an idle machine is a bug.
+# `Scripts/ci-timing-tests.sh check` (preflight) fails on a name that no
+# longer exists in Tests/.
+
+# CPU bound of 1 s on a long recursive line; sits at ~1.04 s on CI.
+GateMaskingBypassTests.longRecursiveRunFinishesQuickly
+# 60 s time limit; times out on macOS runners under load.
+PolicyStatusRouteTests.blockedLoads_neverBlockTheActor_andPastTheCapAnswerBusy
+# Each oversized repro must finish in a fixed wall-clock bound (23-27 s seen).
+ObserveFloorBoundsTests.oversizedReprosAreBounded
+# Stuck subscribers must not slow hooks, measured in wall-clock latency.
+LiveEventsSocketTests.subscribersThatNeverReadDoNotSlowHooks
+# The stub secret command can hit its timeout on a loaded Linux runner.
+SecretCommandProviderTests.failuresAreTypedAndNeverIncludeTheOutput
+# ETXTBSY race in the test harness ("Text file busy" exec of a fresh shim).
+RVCLITests.installSh_certificateLabelAcceptedDoesNotReplaceTheVerdict
+# Six waiters must all join one load inside a 10 s window.
+SingleFlightLoaderTests.concurrentRequestsShareOneLoad
+# Waits up to 60 s for rvd's analytics task and the hook spool drain on a
+# starved pool; de-flaked twice (44eedbe2, 6b58ea9c), timed out on #683.
+ServiceRuntimeAnalyticsTests.hookEvaluateRecordsDecisionAnalyticsWithoutCommandText
+# Hook latency with stuck subscribers must stay under 3x an idle baseline + 1 s.
+LiveEventsDispatchTests.stuckSubscribersLeaveHookLatencyUnchanged

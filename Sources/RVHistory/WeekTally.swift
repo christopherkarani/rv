@@ -34,9 +34,9 @@ public struct WeekTally: Sendable, Equatable {
     public var stopped: Int
     /// Watch mode let it run, and guarding would have stopped or asked.
     public var wouldStop: Int
-    /// Things the logs show as lost. rv writes no row for a loss, so this
-    /// is 0 whenever rv saw the week (`commandsChecked` known) and nil
-    /// otherwise: never a guess either way.
+    /// Things the logs show as lost. rv keeps no record of a loss (and a
+    /// would-stop really ran), so this is always nil today: the line is
+    /// left out rather than claim 0. A future loss record fills it.
     public var thingsLost: Int?
     /// The agent that asked rv the most; nil with no agent commands.
     public var busiestAgent: AgentShare?
@@ -53,6 +53,10 @@ public struct WeekTally: Sendable, Equatable {
     public var coversWeek = false
     /// Would-stops by rule pack (`core.git` → 6), judge notes aside.
     public var wouldStopByPack: [String: Int] = [:]
+    /// Decision-log day files (`yyyy-MM-dd`) that could not be read
+    /// (oversized or unreadable), so every count may be short. Any skipped
+    /// day leaves the quietest day out.
+    public var skippedDays: [String] = []
 
     /// Times rv stepped in: stopped plus would stop.
     public var steppedIn: Int { stopped + wouldStop }
@@ -117,10 +121,16 @@ public struct WeekTally: Sendable, Equatable {
     /// rows (any order, any span: rows outside the window are skipped, and
     /// a row before it shows the log covers the whole week), or nil when
     /// this Mac keeps no decision log. `audit` is used only when
-    /// `decisions` is nil.
-    public init(decisions: [DecisionRecord]?, audit: [AuditEvent], now: Date, calendar: Calendar = .current) {
+    /// `decisions` is nil. `skippedDays` are day files the reader could not
+    /// read. Commands are redacted again against `home` on the way in, so a
+    /// row an older redactor wrote is held to today's (as `rv log` does).
+    public init(
+        decisions: [DecisionRecord]?, audit: [AuditEvent], skippedDays: [String] = [], home: HomePath? = nil,
+        now: Date, calendar: Calendar = .current
+    ) {
         let window = Self.window(now: now, calendar: calendar)
         self.init(window: window)
+        self.skippedDays = skippedDays
         guard let decisions else {
             foldAudit(audit)
             return
@@ -136,24 +146,28 @@ public struct WeekTally: Sendable, Equatable {
                 continue
             case .stopped(let rule):
                 stopped += 1
+                // The habit and the closest call are the agents': a person's
+                // own terminal stop is neither.
+                guard record.host != .tty else { continue }
                 habits.add(rule, stopped: true, at: record.time)
                 // Oldest first, so the newest real stop is the one kept.
-                if let call = Self.call(record, rule: rule) { closest = call }
+                if let call = Self.call(record, rule: rule, home: home) { closest = call }
             case .wouldStop(let rule):
                 wouldStop += 1
-                habits.add(rule, stopped: false, at: record.time)
                 countPack(rule)
+                guard record.host != .tty else { continue }
+                habits.add(rule, stopped: false, at: record.time)
             }
         }
         commandsChecked = inWindow.count
-        thingsLost = 0
         riskiestHabit = habits.top
         closestCall = closest
         busiestAgent = hosts.max { ($0.value, $1.key) < ($1.value, $0.key) }.map {
             AgentShare(host: $0.key, commands: $0.value, percent: $0.value * 100 / inWindow.count)
         }
         coversWeek = decisions.contains { $0.time < window.start }
-        quietestDay = coversWeek ? Self.quietestDay(inWindow, now: now, calendar: calendar) : nil
+        quietestDay = coversWeek && skippedDays.isEmpty
+            ? Self.quietestDay(inWindow, now: now, calendar: calendar) : nil
     }
 
     /// An empty week: nothing counted yet.
@@ -170,10 +184,10 @@ public struct WeekTally: Sendable, Equatable {
         for event in audit where window.start <= event.time && event.time <= window.end {
             if event.kind == .commandDenied {
                 stopped += 1
-                habits.add(event.subject, stopped: true, at: event.time)
+                if event.agent != nil { habits.add(event.subject, stopped: true, at: event.time) }
             } else if event.kind == .commandObserved, Self.isJudge(event.subject) == false {
                 wouldStop += 1
-                habits.add(event.subject, stopped: false, at: event.time)
+                if event.agent != nil { habits.add(event.subject, stopped: false, at: event.time) }
                 countPack(event.subject)
             }
         }
@@ -202,7 +216,10 @@ public struct WeekTally: Sendable, Equatable {
         case .denied, .refused:
             return .stopped(rule: record.rule)
         case .allowed:
-            guard let wouldBe = record.wouldBe, isJudge(wouldBe.rule) == false else { return nil }
+            // `rv log`'s predicate (`LogSources.entry`): a would-be that is
+            // itself an allow is no would-stop.
+            guard let wouldBe = record.wouldBe, wouldBe.verdict != .allowed, isJudge(wouldBe.rule) == false
+            else { return nil }
             return .wouldStop(rule: wouldBe.rule)
         }
     }
@@ -222,11 +239,12 @@ public struct WeekTally: Sendable, Equatable {
 
     /// A real stop by a pack rule, judge and self-protection aside, with
     /// the command or path the row kept.
-    private static func call(_ record: DecisionRecord, rule: String?) -> Call? {
+    private static func call(_ record: DecisionRecord, rule: String?, home: HomePath?) -> Call? {
         guard record.verdict == .denied, let rule, let id = RuleID(rawValue: rule),
               id.pack != .coreJudge, id.pack.rawValue.hasPrefix("rv.") == false
         else { return nil }
-        let what = record.command ?? record.path.map { "\(record.tool.rawValue) \($0)" }
+        let what = record.command.map { DecisionRedaction.command($0, home: home) }
+            ?? record.path.map { "\(record.tool.rawValue) \(DecisionRedaction.path($0, home: home))" }
         guard let what, what.isEmpty == false else { return nil }
         return Call(time: record.time, host: record.host.rawValue, rule: rule, what: what)
     }
@@ -280,5 +298,50 @@ public enum WeekRecapSetting {
               let root = try? JSONDecoder().decode(JSONValue.self, from: data)
         else { return false }
         return root["week"]?["recap"]?.bool == true
+    }
+}
+
+/// The decision log's rows for `rv week`, read in one bounded pass, and the
+/// day files it could not read.
+public struct DecisionLogRows: Sendable, Equatable {
+    /// Oldest first, from `since` on.
+    public var records: [DecisionRecord]
+    /// Day files in the span that were oversized or unreadable.
+    public var skippedDays: [String]
+
+    public init(records: [DecisionRecord], skippedDays: [String] = []) {
+        self.records = records
+        self.skippedDays = skippedDays
+    }
+}
+
+extension DecisionLog {
+    /// Every row from the UTC day of `since` to `now`, with the day files
+    /// that could not be read named rather than dropped silently (`read`
+    /// skips them). Unreadable lines inside a file are skipped, as `rv log`
+    /// skips them.
+    public func rows(since: Date, now: Date) -> DecisionLogRows {
+        let first = Self.day(of: since)
+        let last = Self.day(of: now)
+        let decoder = Self.decoder
+        var records: [DecisionRecord] = []
+        var skipped: [String] = []
+        for day in dayFiles() where day >= first && day <= last {
+            switch OwnerOnlyFile.read(fileURL(day: day), maximumBytes: Self.maxFileBytes, confidential: true) {
+            case .success(nil):
+                continue
+            case .failure:
+                skipped.append(day)
+            case .success(let data?):
+                guard let lastNewline = data.lastIndex(of: UInt8(ascii: "\n")) else { continue }
+                for line in data[...lastNewline].split(separator: UInt8(ascii: "\n")) {
+                    if let record = try? decoder.decode(DecisionRecord.self, from: Data(line)) {
+                        records.append(record)
+                    }
+                }
+            }
+        }
+        records.sort { $0.time < $1.time }
+        return DecisionLogRows(records: records, skippedDays: skipped)
     }
 }

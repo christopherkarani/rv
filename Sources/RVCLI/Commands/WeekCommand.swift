@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import ArgumentParser
 import Foundation
 import RVDomain
@@ -6,12 +11,12 @@ import RVPolicy
 
 /// `rv week`: the Monday recap you opt into (v2 Reimagined, scene 12; v5c,
 /// "Your week is a printout"). What your agents ran, where rv stepped in,
-/// things lost, and the one habit worth a rule.
+/// and the one habit worth a rule.
 ///
 /// Read-only and local: it reads the decision log (or, without one, the
 /// audit log) and never writes them, never talks to rvd, never reaches the
-/// network. `--card` writes one SVG file of the same printout to the
-/// current folder, and never overwrites a file.
+/// network. `--card` writes one owner-only SVG file of the same printout
+/// to the current folder: never over a file, never inside rv's config.
 struct WeekCommand: AsyncParsableCommand {
     static let name = CommandVocabulary.Command.week.rawValue
 
@@ -26,22 +31,29 @@ struct WeekCommand: AsyncParsableCommand {
     @OptionGroup
     var format: FormatFlags
 
+    func validate() throws {
+        if card, format.json || format.robot {
+            throw ValidationError("--card saves the printout; it does not go with --json.")
+        }
+    }
+
     func run() throws {
         let ctx = CommandContext.current(command: Self.name, format: format)
         let home = try ctx.requireHome()
         let now = Date()
-        let report = WeekReport(tally: WeekRun.tally(configDirectory: RVPolicyPaths.configDirectory(home: home), now: now))
+        let configDirectory = RVPolicyPaths.configDirectory(home: home)
+        let report = WeekReport(tally: WeekRun.tally(configDirectory: configDirectory, home: home, now: now))
         if ctx.explicitRobot {
             ctx.writeStdout(try RobotJSON.encode(report.robot, options: .compactISO8601) + "\n")
             return
         }
         var saved: String?
         if card {
-            let file = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
-                .appendingPathComponent(report.cardFileName, isDirectory: false)
-            do {
-                try Data(report.card.utf8).write(to: file, options: .withoutOverwriting)
-            } catch {
+            let folder = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
+            if WeekCard.isInside(folder, configDirectory) {
+                try ctx.fail("rv \(Self.name): not inside rv's own folder; run it from another folder. Nothing written.\n")
+            }
+            guard WeekCard.write(report.card, to: folder.appendingPathComponent(report.cardFileName, isDirectory: false)) else {
                 try ctx.fail("rv \(Self.name): could not save \(report.cardFileName) here (is one there already?). Nothing written.\n")
             }
             saved = report.cardFileName
@@ -51,21 +63,52 @@ struct WeekCommand: AsyncParsableCommand {
     }
 }
 
+/// The card file: owner-only, never over a file, never through a link,
+/// never inside rv's config folder.
+enum WeekCard {
+    /// Whether `folder` is `configDirectory` or under it, links resolved.
+    static func isInside(_ folder: URL, _ configDirectory: URL) -> Bool {
+        let inner = folder.resolvingSymlinksInPath().standardizedFileURL.path
+        let outer = configDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+        return inner == outer || inner.hasPrefix(outer.hasSuffix("/") ? outer : outer + "/")
+    }
+
+    /// Creates `file` 0600 with `O_EXCL | O_NOFOLLOW` and writes `text`;
+    /// false when it exists or anything fails (a partial file is removed).
+    static func write(_ text: String, to file: URL) -> Bool {
+        let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        var bytes = Array(text.utf8)[...]
+        var ok = true
+        while bytes.isEmpty == false {
+            let written = bytes.withUnsafeBytes { Foundation.write(fd, $0.baseAddress, $0.count) }
+            if written < 0, errno == EINTR { continue }
+            guard written > 0 else { ok = false; break }
+            bytes = bytes.dropFirst(written)
+        }
+        if close(fd) != 0 { ok = false }
+        if ok == false { unlink(file.path) }
+        return ok
+    }
+}
+
 /// Reads the week from what rvd already wrote.
 enum WeekRun {
-    static func tally(configDirectory: URL, now: Date, calendar: Calendar = .current) -> WeekTally {
-        let decisions = decisionRows(configDirectory: configDirectory, now: now)
-        let audit = decisions == nil
+    static func tally(configDirectory: URL, home: HomePath?, now: Date, calendar: Calendar = .current) -> WeekTally {
+        let rows = decisionRows(configDirectory: configDirectory, now: now)
+        let audit = rows == nil
             ? AuditLedger(configDirectory: configDirectory).events(AuditFilter(
                 since: WeekTally.window(now: now, calendar: calendar).start,
                 kinds: [AuditEventKind.commandDenied.rawValue, AuditEventKind.commandObserved.rawValue]))
             : []
-        return WeekTally(decisions: decisions, audit: audit, now: now, calendar: calendar)
+        return WeekTally(
+            decisions: rows?.records, audit: audit, skippedDays: rows?.skippedDays ?? [], home: home,
+            now: now, calendar: calendar)
     }
 
     /// The decision log's kept rows, or nil when this Mac keeps none:
     /// `decisions.enabled` is false, or this rvd never wrote one.
-    static func decisionRows(configDirectory: URL, now: Date) -> [DecisionRecord]? {
+    static func decisionRows(configDirectory: URL, now: Date) -> DecisionLogRows? {
         guard DecisionLog.isEnabled(inConfigDirectory: configDirectory) else { return nil }
         let log = DecisionLog(configDirectory: configDirectory)
         var isDirectory: ObjCBool = false
@@ -73,8 +116,9 @@ enum WeekRun {
               isDirectory.boolValue
         else { return nil }
         // Every kept row, the oldest day file whole: a row from before the
-        // window is what shows the log saw the whole week.
-        return log.read(after: nil, now: now).records
+        // window is what shows the log saw the whole week. Days that could
+        // not be read are named, never dropped silently.
+        return log.rows(since: now.addingTimeInterval(-DecisionLog.maxAge), now: now)
     }
 }
 
@@ -84,7 +128,6 @@ enum WeekRun {
 ///
 ///          3,912   commands checked
 ///             11   times rv stepped in
-///              0   things lost
 ///
 ///       busiest agent    Claude Code 71%
 ///       riskiest habit   core.git:push-force ×4  → rv rule
@@ -119,6 +162,9 @@ struct WeekReport: Equatable, Sendable {
             lines.append("")
             lines += details
         }
+        if let skipped = skippedNote {
+            lines += ["", skipped]
+        }
         lines.append("")
         if let saved {
             lines.append("  \(glyph.done.rawValue) Saved \(DisplayedText.field(saved))")
@@ -126,6 +172,14 @@ struct WeekReport: Equatable, Sendable {
             lines.append("  \(glyph.next.rawValue) \(CommandVocabulary.Command.week.invocation) --card   save it as an image")
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// `  Skipped 1 decision-log day rv could not read (2026-11-24): counts may be short.`
+    var skippedNote: String? {
+        let days = tally.skippedDays
+        guard days.isEmpty == false else { return nil }
+        return "  Skipped \(days.count) decision-log \(days.count == 1 ? "day" : "days") rv could not read "
+            + "(\(days.map(DisplayedText.field).joined(separator: ", "))): counts may be short."
     }
 
     /// The lines under the counts that have honest data, in the frame's
@@ -165,7 +219,8 @@ struct WeekReport: Equatable, Sendable {
                 Robot.Habit(rule: $0.rule, count: $0.count, stopped: $0.stopped, wouldStop: $0.wouldStop, last: $0.last)
             },
             closestCall: tally.closestCall.map { Robot.Call(time: $0.time, host: $0.host, rule: $0.rule, what: $0.what) },
-            quietestDay: tally.quietestDay.map { Self.isoDay($0, calendar: calendar) }
+            quietestDay: tally.quietestDay.map { Self.isoDay($0, calendar: calendar) },
+            skippedDays: tally.skippedDays
         )
     }
 
@@ -184,6 +239,8 @@ struct WeekReport: Equatable, Sendable {
         var closestCall: Call?
         /// Local `yyyy-MM-dd`.
         var quietestDay: String?
+        /// Decision-log days that could not be read: the counts may be short.
+        var skippedDays: [String]
 
         struct Agent: Encodable, Equatable {
             var host: String
@@ -223,6 +280,7 @@ struct WeekReport: Equatable, Sendable {
             case riskiestHabit = "riskiest_habit"
             case closestCall = "closest_call"
             case quietestDay = "quietest_day"
+            case skippedDays = "skipped_days"
         }
 
         /// Every key always present, `null` when not counted.
@@ -240,6 +298,7 @@ struct WeekReport: Equatable, Sendable {
             try container.encode(riskiestHabit, forKey: .riskiestHabit)
             try container.encode(closestCall, forKey: .closestCall)
             try container.encode(quietestDay, forKey: .quietestDay)
+            try container.encode(skippedDays, forKey: .skippedDays)
         }
     }
 

@@ -25,6 +25,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: Scripts/preflight.sh --quiet
+      # Every name on the non-blocking timing list must still exist, or a
+      # renamed test would silently drop back into the blocking run.
+      - run: Scripts/ci-timing-tests.sh check
 
   # Gate: official Swift 6.4 Linux tarball, then unfiltered `swift test`.
   # Not apt swift. Not Scripts/gate.sh --filter. Not swift test --filter
@@ -180,10 +183,15 @@ jobs:
 
       # The run prints tens of thousands of lines; a failure is said again
       # at the end, where the log API and a truncated viewer still show it.
+      # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped
+      # here and run in the non-blocking step at the end of this job. The
+      # watchdog names and kills a hang (pgrep tree) at 30 min instead of
+      # the job timeout cancelling it with no hint at 40.
       - name: Swift tests
         run: |
           set -o pipefail
-          if ! swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"; then
+          if ! Scripts/ci-watchdog.sh 1800 swift test --skip "$(Scripts/ci-timing-tests.sh pattern)" 2>&1 \
+            | tee "$RUNNER_TEMP/swift-test.log"; then
             Scripts/ci-test-failures.sh 'swift test' "$RUNNER_TEMP/swift-test.log"
             exit 1
           fi
@@ -233,6 +241,14 @@ jobs:
         run: |
           python -m pip install -e "./sdk/python[test]"
           python -m pytest sdk/python/tests -m integration -q
+
+      # Never fails the job: a failure here is a ::warning annotation and
+      # the failing tests are printed at the end of the step.
+      - name: Timing tests (non-blocking)
+        if: ${{ !cancelled() }}
+        run: |
+          Scripts/ci-timing-tests.sh run 'swift test' \
+            Scripts/ci-watchdog.sh 600 swift test --skip-build --filter "$(Scripts/ci-timing-tests.sh pattern)"
 
       # Main only, whatever the tests said: the build is still good to
       # restore. .build/top is the throwaway test-owner-presence rvd.
@@ -436,10 +452,12 @@ jobs:
       # killed instead of eating the job timeout. Both products run even
       # if the first fails. CHookPipeTests.cHookProof needs staged release
       # binaries, which only macos-full builds.
+      # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped
+      # here and run in the non-blocking step below.
       - name: Darwin Swift (XPC / CLI)
         run: |
           set -o pipefail
-          skip='injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof'
+          skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''
           for product in RVServiceTests RVCLITests; do
             printf '== %s\n' "$product"
@@ -453,6 +471,16 @@ jobs:
             Scripts/ci-test-failures.sh "$product" "$RUNNER_TEMP/darwin-swift-$product.log"
           done
           [ -z "$failed" ]
+
+      - name: Timing tests (non-blocking)
+        if: ${{ !cancelled() }}
+        run: |
+          pattern="$(Scripts/ci-timing-tests.sh pattern)"
+          for product in RVServiceTests RVCLITests; do
+            Scripts/ci-timing-tests.sh run "$product" \
+              Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
+              --test-product "$product" --filter "$pattern"
+          done
 
       # A test process killed by a signal (e.g. SIGBUS) leaves only
       # "unexpected signal code N" in the log. Keep the Darwin crash
