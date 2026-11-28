@@ -93,6 +93,11 @@ struct OwnerPresenceTests {
             connectionID: id)
     }
 
+    /// rvd's gate for its own prompt on a one-click install: the peer is
+    /// rvd's sibling rv-cli (what `unroledXPCContext` models).
+    static let siblingCLI = OwnerPromptCallers(
+        trust: { .siblingPin }, isSiblingCLI: { $0.executablePath == "/Users/me/.local/bin/rv-cli" })
+
     static func socketContext() -> AuthenticatedRequestContext {
         let id = UUID()
         return .captured(peer: .socketPeer(processID: 4242, effectiveUserID: UInt32(geteuid()), connectionID: id), connectionID: id)
@@ -342,7 +347,8 @@ struct OwnerPresenceTests {
             allowOnceDirectory: try isolatedAllowOnceDirectory(), idleExitSeconds: IdleWatchdog.defaultSeconds,
             log: nil, analytics: nil, clock: { Date() }, pendingApprovals: .automatic,
             ceremonies: WorkspaceOperatorCeremonyService(),
-            ownerPresence: OwnerPresence(checker: checker, authenticator: authenticator))
+            ownerPresence: OwnerPresence(checker: checker, authenticator: authenticator),
+            ownerPromptCallers: Self.siblingCLI)
         return (runtime, home, homeURL)
     }
 
@@ -359,7 +365,7 @@ struct OwnerPresenceTests {
         #expect(reply.result == .confirmOwnerAction(ConfirmOwnerActionReply(outcome: .approved, presence: .daemonPrompt)))
         // The prompt shows rvd's escaped copy of the summary: an invisible
         // character is shown, never dropped.
-        #expect(prompt.reasons.withLock { $0 } == ["set safety to\\u0007 strict"])
+        #expect(prompt.reasons.withLock { $0 } == ["an rv command asks: set safety to\\u0007 strict"])
         let lines = try auditLines(home)
         #expect(lines.count == 1)
         #expect(lines.first?.contains("\"owner.action\"") == true)
@@ -380,7 +386,7 @@ struct OwnerPresenceTests {
                 clientSemver: "1.0.0"))),
             context: Self.unroledXPCContext())
         #expect(spoofed.result == .confirmOwnerAction(ConfirmOwnerActionReply(outcome: .approved, presence: .daemonPrompt)))
-        #expect(prompt.reasons.withLock { $0 } == ["export policy to /tmp/\\u202etxt.exe\\u2028discarding nothing"])
+        #expect(prompt.reasons.withLock { $0 } == ["an rv command asks: export policy to /tmp/\\u202etxt.exe\\u2028discarding nothing"])
 
         let tail = ", discarding its unpublished changes"
         let long = "abandon workspace /" + String(repeating: "a", count: ConfirmOwnerActionParams.maxSummaryBytes) + tail

@@ -77,7 +77,8 @@ struct LoosenProposalServiceTests {
             log: nil, analytics: nil, clock: { Date() }, pendingApprovals: .automatic,
             ceremonies: WorkspaceOperatorCeremonyService(),
             ownerPresence: OwnerPresence(checker: password, authenticator: prompt),
-            loosenApplier: applier)
+            loosenApplier: applier,
+            ownerPromptCallers: OwnerPresenceTests.siblingCLI)
         return Fixture(runtime: runtime, home: home)
     }
 
@@ -186,6 +187,95 @@ struct LoosenProposalServiceTests {
         #expect(prompt.shown.isEmpty)
         #expect(applied.count == 0)
         #expect(try fixture.store.list(now: Date()).all.first?.status == .pending)
+    }
+
+    /// Review blocker: on a one-click install there is no manifest, so no
+    /// peer has the `.cli` role. rvd's own sibling rv-cli still decides;
+    /// anything else is refused before any prompt.
+    @Test func whereRvdPromptsOnlyTheGenuineCLIRaisesItsPrompt() {
+        let sibling = OwnerPresenceTests.unroledXPCContext()
+        let foreign = Self.xpcPeer(path: "/tmp/evil/rv-cli", role: nil)
+        let pinned = Self.cli()
+        let callers = OwnerPresenceTests.siblingCLI
+        func raises(_ context: AuthenticatedRequestContext, _ callers: OwnerPromptCallers, prompts: Bool = true) -> Bool {
+            ServiceRuntime.raisesOwnerPrompt(context: context, rvdPromptsItself: prompts, callers: callers)
+        }
+        // No manifest: the sibling CLI yes, a foreign binary or a socket peer no.
+        #expect(raises(sibling, callers))
+        #expect(raises(foreign, callers) == false)
+        #expect(raises(Self.agent(), callers) == false)
+        #expect(raises(pinned, callers))
+        // A manifest: only its `.cli` role; a role of nil is refused, even the sibling bytes.
+        let manifest = OwnerPromptCallers(trust: { .manifest }, isSiblingCLI: { _ in true })
+        #expect(raises(pinned, manifest))
+        #expect(raises(sibling, manifest) == false)
+        // A manifest that fails validation, or no facts: no sibling.
+        let invalid = OwnerPromptCallers(trust: { .invalid }, isSiblingCLI: { _ in true })
+        #expect(raises(sibling, invalid) == false)
+        #expect(raises(sibling, .nobody) == false)
+        // No peer at all: never.
+        #expect(raises(.unauthenticated, callers) == false)
+        #expect(raises(.unauthenticated, callers, prompts: false) == false)
+        // Where rvd checks a password (Linux) the password is the gate.
+        #expect(raises(Self.agent(), .nobody, prompts: false))
+    }
+
+    /// The sibling rule: the exact sibling bytes, rvd's team, no injection
+    /// entitlement, hardened when rvd is.
+    @Test func theSiblingCLIMustMatchRvdsSignature() {
+        func code(team: String? = "TEAM", adHoc: Bool = false, hardened: Bool = true, injection: Set<String> = [])
+            -> PeerCodeIdentity {
+            PeerCodeIdentity(identifier: "rv-cli", teamIdentifier: team, cdHash: Data([3]),
+                executablePath: "/opt/rv/rv-cli", isAdHoc: adHoc, hardenedRuntime: hardened,
+                injectionExceptions: injection)
+        }
+        let rvd = code()
+        let siblings = ["/opt/rv/rv-cli", "/opt/rv/rv"]
+        func sibling(_ peer: PeerCodeIdentity, rvd: PeerCodeIdentity = rvd, onDisk: Bool = true) -> Bool {
+            OwnerPromptCallers.isSibling(peer, rvd: rvd, siblings: siblings) { peer, path in
+                onDisk && peer.executablePath == path
+            }
+        }
+        #expect(sibling(code()))
+        #expect(sibling(code(), onDisk: false) == false)
+        #expect(sibling(code(team: "OTHER")) == false)
+        #expect(sibling(code(team: nil)) == false)
+        #expect(sibling(code(adHoc: true)) == false)
+        #expect(sibling(code(hardened: false)) == false)
+        #expect(sibling(code(injection: ["com.apple.security.get-task-allow"])) == false)
+        // An ad hoc one-click install: rvd unsigned by a team, the sibling too.
+        let adHocRvd = code(team: nil, adHoc: true, hardened: false)
+        #expect(sibling(code(team: nil, adHoc: true, hardened: false), rvd: adHocRvd))
+    }
+
+    /// The sibling CLI approves end to end where rvd prompts; a foreign
+    /// binary's `confirmOwnerAction` never reaches the prompt.
+    @Test func theSiblingCLIApprovesAndAForeignBinaryNeverPrompts() async throws {
+        let applied = Applied()
+        let prompt = Prompt(approve: true)
+        let fixture = try Self.fixture(prompt: prompt, applier: applied.applier)
+        let item = try await Self.propose(fixture.runtime)
+        let foreign = Self.xpcPeer(path: "/tmp/evil/rv-cli", role: nil)
+        let confirm = await Self.call(fixture.runtime, .confirmOwnerAction(ConfirmOwnerActionParams(
+            summary: "set safety to normal", proof: nil, clientSemver: ProtocolVersion.serviceSemver)), context: foreign)
+        #expect(confirm == .error(.authorizationDenied))
+        #expect(prompt.shown.isEmpty)
+        let approved = try #require(await Self.decide(
+            fixture.runtime, item, .approve, context: OwnerPresenceTests.unroledXPCContext()))
+        #expect(approved.outcome == .approved)
+        #expect(applied.count == 1)
+    }
+
+    static func xpcPeer(path: String, role: TrustedRVComponentRole?) -> AuthenticatedRequestContext {
+        let code = PeerCodeIdentity(identifier: "rv-cli", teamIdentifier: nil, cdHash: Data([5]),
+            executablePath: path, isAdHoc: true, hardenedRuntime: false, injectionExceptions: [])
+        let id = UUID()
+        return .captured(
+            peer: AuthenticatedPeer(
+                evidence: PlatformPeerEvidence(processID: 77, effectiveUserID: UInt32(geteuid()), auditToken: Data([7]),
+                    codeIdentity: code, componentRole: role),
+                connectionID: id),
+            connectionID: id)
     }
 
     /// Where rvd checks a password, a decline needs it too.

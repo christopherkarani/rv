@@ -352,8 +352,9 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
 /// changed now (F2's proposal route). A refusal exits 77.
 ///
 /// Only the owner at a real terminal is asked directly. Anything else
-/// (an agent, a script, `--propose`) files one proposal per name with
-/// rvd, which applies it only after its own owner check; nothing changes
+/// (an agent, a script, `--propose`) files one proposal with rvd that
+/// names every pack by exact id. rvd applies it only after its own owner
+/// check; nothing changes
 /// here and no prompt is raised.
 func packsOffAuthorization(
     _ summary: String, packs: [String], command: String, propose: Bool = false
@@ -361,8 +362,9 @@ func packsOffAuthorization(
     if propose == false, LoosenRoute.isOwnerTerminal() {
         return try await OwnerConfirmation.require(summary)
     }
-    // A category or preset is filed as one proposal per pack in it now, so
-    // the owner approves exactly the packs that go off.
+    // A category or preset is expanded now and filed as one proposal that
+    // names every pack in it by exact id: the owner approves exactly those
+    // packs, all of them or none.
     let ids: [PackID]
     do {
         ids = try PacksFacade.packIDs(named: packs)
@@ -371,9 +373,11 @@ func packsOffAuthorization(
     } catch {
         try CommandContext.fail("rv \(command): the bundled packs cannot be read. Run rv doctor.\n")
     }
-    for id in ids {
-        _ = try await LoosenRoute.propose(.packOff(pack: id.rawValue), command: command)
-    }
+    guard ids.isEmpty == false else { return nil }
+    let change: PolicyLoosen = ids.count == 1
+        ? .packOff(pack: ids[0].rawValue)
+        : .packsOff(packs: ids.map(\.rawValue))
+    _ = try await LoosenRoute.propose(change, command: command)
     return nil
 }
 

@@ -17,6 +17,10 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     case safetyNormal
     /// One bundled pack turned off (`rv packs disable`, `rv protect <tool> off`).
     case packOff(pack: String)
+    /// Several bundled packs turned off together, by exact id: a category
+    /// or preset (`rv packs disable backup`). One proposal, so the owner
+    /// approves the whole set or none of it, and the prompt lists every id.
+    case packsOff(packs: [String])
 
     /// Longest rule id or pack id, in UTF-8 bytes.
     public static let maxIdentifierBytes = 128
@@ -24,6 +28,11 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     public static let maxCommandBytes = 4096
     /// Longest reason, in UTF-8 bytes.
     public static let maxReasonBytes = 280
+    /// Most packs one `packsOff` names.
+    public static let maxPacks = 32
+    /// Longest `looser` text for `packsOff`, in Unicode scalars, so rvd's
+    /// prompt always lists every pack id whole.
+    public static let maxPacksLooserScalars = 400
 
     /// The wire and store name of this kind.
     public var kind: String {
@@ -32,6 +41,7 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
         case .allowCommand: "allowCommand"
         case .safetyNormal: "safetyNormal"
         case .packOff: "packOff"
+        case .packsOff: "packsOff"
         }
     }
 
@@ -50,6 +60,17 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
             return nil
         case .packOff(let pack):
             return Self.identifierProblem(pack, what: "pack id")
+        case .packsOff(let packs):
+            if packs.count < 2 { return "name at least two packs (one pack is packOff)" }
+            if packs.count > Self.maxPacks { return "name at most \(Self.maxPacks) packs" }
+            if Set(packs).count != packs.count { return "a pack is named twice" }
+            if let problem = packs.lazy.compactMap({ Self.identifierProblem($0, what: "pack id") }).first {
+                return problem
+            }
+            if looser.unicodeScalars.count > Self.maxPacksLooserScalars {
+                return "too many packs to list in the owner's prompt; turn off fewer at once"
+            }
+            return nil
         }
     }
 
@@ -79,6 +100,7 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
         case .allowCommand(let command, _): "the exact command \"\(command)\" is allowed (an allowlist exception)"
         case .safetyNormal: "safety goes from strict to normal"
         case .packOff(let pack): "pack \(pack) is turned off"
+        case .packsOff(let packs): "\(packs.count) packs are turned off: \(packs.joined(separator: ", "))"
         }
     }
 
@@ -86,7 +108,7 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     public var reason: String? {
         switch self {
         case .allowRule(_, let reason), .allowCommand(_, let reason): reason
-        case .safetyNormal, .packOff: nil
+        case .safetyNormal, .packOff, .packsOff: nil
         }
     }
 
@@ -97,13 +119,14 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
         case .allowCommand(let command, let reason): [kind, command, reason]
         case .safetyNormal: [kind]
         case .packOff(let pack): [kind, pack]
+        case .packsOff(let packs): [kind, String(packs.count)] + packs
         }
     }
 }
 
 extension PolicyLoosen: Codable {
     private enum CodingKeys: String, CodingKey {
-        case kind, rule, command, reason, pack
+        case kind, rule, command, reason, pack, packs
     }
 
     private struct AnyKey: CodingKey {
@@ -144,6 +167,9 @@ extension PolicyLoosen: Codable {
         case "packOff":
             try expect(["pack"])
             self = .packOff(pack: try container.decode(String.self, forKey: .pack))
+        case "packsOff":
+            try expect(["packs"])
+            self = .packsOff(packs: try container.decode([String].self, forKey: .packs))
         default:
             throw DecodingError.dataCorruptedError(
                 forKey: .kind, in: container, debugDescription: "unknown loosen kind \(kind)")
@@ -164,6 +190,8 @@ extension PolicyLoosen: Codable {
             break
         case .packOff(let pack):
             try container.encode(pack, forKey: .pack)
+        case .packsOff(let packs):
+            try container.encode(packs, forKey: .packs)
         }
     }
 }

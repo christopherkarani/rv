@@ -254,8 +254,10 @@ struct ProposalsCommandTests {
         #expect(try Self.redisIsOn(fixture))
     }
 
-    @Test func packsOffNamesEachPackAsItsOwnProposal() async throws {
-        let fixture = try Self.fixture()
+    /// Security review: several packs are one proposal, all or none, so a
+    /// full list never leaves half of them filed.
+    @Test func packsOffIsOneProposalForEveryPackNamed() async throws {
+        let fixture = try Self.fixture(approve: true)
         _ = try await Self.run(fixture, terminal: false) {
             var command = try Packs.Enable.parse(["database.redis", "containers.docker"])
             try await command.run()
@@ -265,16 +267,26 @@ struct ProposalsCommandTests {
             try await command.run()
         }
         #expect(filed.exit == 0)
-        #expect(filed.stdout.contains("proposal p-1."))
-        #expect(filed.stdout.contains("proposal p-2."))
+        #expect(filed.stdout.contains("proposal p-1. Turning packs off is looser."))
+        #expect(filed.stdout.contains("proposal p-2.") == false)
         let on = Set(try PacksFacade.effectiveIDs(home: fixture.home).map(\.rawValue))
         #expect(on.isSuperset(of: ["database.redis", "containers.docker"]))
+        let approved = try await Self.run(fixture, terminal: true) {
+            var command = try ProposalsApprove.parse(["p-1"])
+            try await command.run()
+        }
+        #expect(approved.exit == 0)
+        let shown = try #require(fixture.prompt.shown.first)
+        #expect(shown.hasPrefix("approve rv proposal p-1: 2 packs are turned off: "))
+        #expect(shown.contains("database.redis") && shown.contains("containers.docker"))
+        let after = Set(try PacksFacade.effectiveIDs(home: fixture.home).map(\.rawValue))
+        #expect(after.isDisjoint(with: ["database.redis", "containers.docker"]))
     }
 
     /// Security review M1: a category is never one proposal for "pack
-    /// backup". Each pack in it is its own proposal, by exact id, so the
-    /// owner approves exactly what goes off.
-    @Test func aCategoryOffIsOneProposalPerPackByExactID() async throws {
+    /// backup". It is expanded when filed, into one proposal that names
+    /// each pack by exact id, so the owner approves exactly what goes off.
+    @Test func aCategoryOffIsOneProposalNamingEachPackByExactID() async throws {
         let fixture = try Self.fixture()
         _ = try await Self.run(fixture, terminal: false) {
             var command = try Packs.Enable.parse(["backup"])
@@ -289,9 +301,11 @@ struct ProposalsCommandTests {
             var command = try ProposalsList.parse([])
             try await command.run()
         }
+        #expect(listed.stdout.contains("Looser: 4 packs are turned off: "))
         for pack in ["backup.borg", "backup.rclone", "backup.restic", "backup.velero"] {
-            #expect(listed.stdout.contains("Looser: pack \(pack) is turned off"))
+            #expect(listed.stdout.contains(pack))
         }
+        #expect(listed.stdout.contains("p-2") == false)
         #expect(listed.stdout.contains("pack backup is turned off") == false)
     }
 

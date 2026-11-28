@@ -71,6 +71,8 @@ public actor ServiceRuntime {
     nonisolated let pendingEventsForwarded: Task<Void, Never>?
     /// Loosen proposals (F2): stored here, applied only after the owner check.
     let proposals: LoosenProposalService
+    /// Who may raise rvd's own owner prompt where rvd shows one.
+    let ownerPromptCallers: OwnerPromptCallers
 
     package var compiledPackIDs: [PackID] { compileSet.compiledPackIDs }
 
@@ -123,9 +125,11 @@ public actor ServiceRuntime {
         policyStatusService: PolicyStatusService = PolicyStatusService(),
         judge: any JudgePort = LiveJudgePort(),
         loosenApplier: LoosenApplier? = nil,
-        recordsDecisions: Bool = false
+        recordsDecisions: Bool = false,
+        ownerPromptCallers: OwnerPromptCallers = .live()
     ) {
         self.ownerPresence = ownerPresence
+        self.ownerPromptCallers = ownerPromptCallers
         self.hookBudget = hookBudget
         self.policyStatusService = policyStatusService
         let resolvedHome = home ?? HomeDirectory.process()
@@ -454,17 +458,23 @@ public actor ServiceRuntime {
         case .attestTTYRedemption(let params):
             result = await attestTTYRedemption(params, context: context)
         case .confirmOwnerAction(let params):
-            result = await confirmOwnerAction(params, context: context)
+            if Self.raisesOwnerPrompt(
+                context: context, rvdPromptsItself: ownerPresence.promptsItself, callers: ownerPromptCallers) {
+                result = await confirmOwnerAction(params, context: context)
+            } else {
+                result = .error(.authorizationDenied)
+            }
         case .mintAllowOnce(let params):
             result = await mintAllowOnce(params, context: context)
         case .events(let params):
             result = .events(await liveEvents(params, context: context, sameUIDSocket: sameUIDSocket))
         case .proposeLoosen(let params):
-            result = .proposeLoosen(await proposals.propose(params, now: clock()))
+            result = .proposeLoosen(await proposals.propose(params, context: context, now: clock()))
         case .listProposals(let params):
             result = .listProposals(await proposals.list(params, now: clock()))
         case .decideProposal(let params):
-            if Self.decidesProposals(context: context, rvdPromptsItself: ownerPresence.promptsItself) {
+            if Self.raisesOwnerPrompt(
+                context: context, rvdPromptsItself: ownerPresence.promptsItself, callers: ownerPromptCallers) {
                 result = .decideProposal(await decideProposal(params, context: context))
             } else {
                 result = .error(.authorizationDenied)
@@ -526,16 +536,23 @@ public actor ServiceRuntime {
         )
     }
 
-    /// Who may approve or decline a proposal (security review M2). Where
-    /// rvd shows its own prompt (macOS), only the pinned CLI: any other
-    /// process, an agent's included, could otherwise choose the moment the
-    /// owner's Touch ID panel appears, or take the one prompt slot first.
-    /// Where rvd checks a password (Linux, where socket peers carry no
-    /// role), the owner's password in the request is the authority, for a
-    /// decline too (`LoosenProposalService.decide`).
-    package static func decidesProposals(context: AuthenticatedRequestContext, rvdPromptsItself: Bool) -> Bool {
+    /// Who may approve or decline a proposal, or ask `confirmOwnerAction`
+    /// (security review M2). Where rvd shows its own prompt (macOS), only
+    /// the genuine rv CLI (`OwnerPromptCallers`: the manifest's `.cli`, or
+    /// with no manifest rvd's own sibling rv-cli): any other process, an
+    /// agent's included, could otherwise choose the moment the owner's
+    /// Touch ID panel appears, or take the one prompt slot first. Where rvd
+    /// checks a password (Linux, where socket peers carry no role), the
+    /// owner's password in the request is the authority, for a decline too
+    /// (`LoosenProposalService.decide`).
+    /// What rvd's prompt puts before a `confirmOwnerAction` summary.
+    package static let ownerActionPromptPrefix = "an rv command asks: "
+
+    package static func raisesOwnerPrompt(
+        context: AuthenticatedRequestContext, rvdPromptsItself: Bool, callers: OwnerPromptCallers
+    ) -> Bool {
         guard context.peer != nil else { return false }
-        return rvdPromptsItself == false || context.componentRole == .cli
+        return rvdPromptsItself == false || callers.allows(context)
     }
 
     /// Approve or decline one loosen proposal. Approving runs the same
@@ -582,7 +599,10 @@ public actor ServiceRuntime {
         guard summary.isEmpty == false,
               summary.unicodeScalars.count <= ConfirmOwnerActionParams.maxSummaryBytes
         else { return .error(.authorizationDenied) }
-        let verdict = await ownerPresence.confirm(summary, proof: params.proof, context: context)
+        // The caller wrote these words, so rvd's prompt says so: the owner
+        // reads them as a request, never as rvd's own statement.
+        let verdict = await ownerPresence.confirm(
+            Self.ownerActionPromptPrefix + summary, proof: params.proof, context: context)
         let reply: ConfirmOwnerActionReply
         switch verdict {
         case .approved:
