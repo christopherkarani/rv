@@ -15,6 +15,9 @@ public final class UnlockBannerRouter: NSObject, UNUserNotificationCenterDelegat
     @MainActor private var unlocks: UnlockReviewModel?
     @MainActor private var pending: UnlockNoticeAction.Route?
     @MainActor private var panel: NSPanel?
+    @MainActor private var proposals: ProposalReviewModel?
+    @MainActor private var pendingProposal: ProposalNoticeAction.Route?
+    @MainActor private var proposalPanel: NSPanel?
 
     @MainActor public func attach(_ unlocks: UnlockReviewModel) {
         self.unlocks = unlocks
@@ -24,10 +27,26 @@ public final class UnlockBannerRouter: NSObject, UNUserNotificationCenterDelegat
         }
     }
 
+    /// F2 seam: a proposal banner's tap opens that proposal's sheet, the
+    /// same way. Touch ID starts only from Allow on the sheet.
+    @MainActor public func attach(_ proposals: ProposalReviewModel) {
+        self.proposals = proposals
+        if let pendingProposal {
+            self.pendingProposal = nil
+            show(pendingProposal)
+        }
+    }
+
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
     ) async {
-        let codeHash = response.notification.request.content.userInfo[UnlockNoticeAction.codeHashKey] as? String
+        let userInfo = response.notification.request.content.userInfo
+        if let proposal = ProposalNoticeAction.route(
+            actionID: response.actionIdentifier, id: userInfo[ProposalNoticeAction.idKey] as? String) {
+            await MainActor.run { self.show(proposal) }
+            return
+        }
+        let codeHash = userInfo[UnlockNoticeAction.codeHashKey] as? String
         guard let route = UnlockNoticeAction.route(actionID: response.actionIdentifier, codeHash: codeHash)
         else { return }
         await MainActor.run { self.show(route) }
@@ -52,14 +71,31 @@ public final class UnlockBannerRouter: NSObject, UNUserNotificationCenterDelegat
         unlocks.open(codeHash: route.codeHash)
     }
 
+    @MainActor private func show(_ route: ProposalNoticeAction.Route) {
+        guard let proposals else {
+            pendingProposal = route
+            return
+        }
+        let panel = proposalPanel ?? Self.makePanel(NSHostingController(rootView: ProposalSheetView(model: proposals)))
+        proposalPanel = panel
+        NSApplication.shared.activate()
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        proposals.open(id: route.id)
+    }
+
     @MainActor private static func makePanel(_ unlocks: UnlockReviewModel) -> NSPanel {
+        makePanel(NSHostingController(rootView: UnlockSheetView(model: unlocks)))
+    }
+
+    @MainActor private static func makePanel(_ content: NSViewController) -> NSPanel {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 380, height: 420),
             styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
         panel.title = "rv"
         panel.level = .floating
         panel.isReleasedWhenClosed = false
-        panel.contentViewController = NSHostingController(rootView: UnlockSheetView(model: unlocks))
+        panel.contentViewController = content
         return panel
     }
 }

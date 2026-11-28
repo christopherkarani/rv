@@ -64,6 +64,9 @@ public enum IPCResult: Sendable, Equatable {
     case uiUnlockList(UIUnlockListDTO)
     case uiUnlockChallengeBundle(UIUnlockChallengeBundleDTO)
     case uiUnlockStatus(UIUnlockStatusDTO)
+    case uiProposalList(UIProposalListDTO)
+    case uiProposalChallengeBundle(UIProposalChallengeBundleDTO)
+    case uiProposalStatus(UIProposalStatusDTO)
     case hostActionApprovalCreated(HostActionApprovalCreatedDTO)
     case hostActionApprovalStatus(HostActionApprovalStatusReplyDTO)
     case hostActionApprovalDecision(HostActionApprovalDecisionDTO)
@@ -247,6 +250,9 @@ extension IPCResult: Codable {
         case uiUnlockList
         case uiUnlockChallengeBundle
         case uiUnlockStatus
+        case uiProposalList
+        case uiProposalChallengeBundle
+        case uiProposalStatus
         case hostActionApprovalCreated
         case hostActionApprovalStatus
         case hostActionApprovalDecision
@@ -326,6 +332,12 @@ extension IPCResult: Codable {
             try container.encode(reply, forKey: .uiUnlockChallengeBundle)
         case .uiUnlockStatus(let reply):
             try container.encode(reply, forKey: .uiUnlockStatus)
+        case .uiProposalList(let reply):
+            try container.encode(reply, forKey: .uiProposalList)
+        case .uiProposalChallengeBundle(let reply):
+            try container.encode(reply, forKey: .uiProposalChallengeBundle)
+        case .uiProposalStatus(let reply):
+            try container.encode(reply, forKey: .uiProposalStatus)
         case .hostActionApprovalCreated(let reply):
             try container.encode(reply, forKey: .hostActionApprovalCreated)
         case .hostActionApprovalStatus(let reply):
@@ -425,6 +437,13 @@ extension IPCResult: Codable {
             self = .uiUnlockChallengeBundle(reply)
         } else if let reply = try container.decodeIfPresent(UIUnlockStatusDTO.self, forKey: .uiUnlockStatus) {
             self = .uiUnlockStatus(reply)
+        } else if let reply = try container.decodeIfPresent(UIProposalListDTO.self, forKey: .uiProposalList) {
+            self = .uiProposalList(reply)
+        } else if let reply = try container.decodeIfPresent(
+            UIProposalChallengeBundleDTO.self, forKey: .uiProposalChallengeBundle) {
+            self = .uiProposalChallengeBundle(reply)
+        } else if let reply = try container.decodeIfPresent(UIProposalStatusDTO.self, forKey: .uiProposalStatus) {
+            self = .uiProposalStatus(reply)
         } else if let reply = try container.decodeIfPresent(
             HostActionApprovalCreatedDTO.self, forKey: .hostActionApprovalCreated) {
             self = .hostActionApprovalCreated(reply)
