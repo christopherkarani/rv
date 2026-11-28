@@ -19,11 +19,11 @@ import RVIPC
 // - Deny sends no answer: it closes the review and the command stays
 //   stopped, its code still good in a terminal.
 //
-// TODO(F2): loosen proposals ("loosen is a proposal") plug in beside this
-// as their own review (`ProposalReview`) on their own wire key, sharing
-// `UnlockSheet`'s layout and this reducer's authenticate-then-complete
-// shape. They must not become a `UIUnlockDecision` case: an unlock answers
-// one exact command, a proposal changes policy.
+// Loosen proposals ("loosen is a proposal", F2) are their own review
+// beside this one (`ProposalReview`, `rv.ui-proposal-request`), with this
+// reducer's authenticate-then-complete shape. They never become a
+// `UIUnlockDecision` case: an unlock answers one exact command, a proposal
+// changes policy.
 
 /// What a call to rvd failed with, in words for the sheet.
 public struct UnlockFailure: Error, Sendable, Equatable {

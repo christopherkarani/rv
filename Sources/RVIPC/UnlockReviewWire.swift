@@ -17,9 +17,9 @@ import RVDomain
 // allow this exact command once, or always allow this exact command (one
 // exact-command allowlist entry, as `rv allowlist add-command` writes it).
 // Nothing here loosens a rule or a pack: that is a proposal, and proposals
-// get their own request key and vocabulary (TODO(F2): `rv.ui-proposal-request`
-// once the F2 "loosen is a proposal" approve path lands; do not add a
-// loosen case to `UIUnlockDecision`).
+// get their own request key and vocabulary (`rv.ui-proposal-request`,
+// `ProposalReviewWire.swift`); never add a loosen case to
+// `UIUnlockDecision`.
 
 /// Narrow UI service API for unlock reviews. No generic mutation endpoint,
 /// and no deny: declining leaves the command stopped, so the UI only

@@ -38,7 +38,7 @@ public struct UserNotificationSink: GlanceNoticeSink {
     /// Asks once per launch; the system remembers the answer.
     private static func authorize(_ center: UNUserNotificationCenter) async -> Bool {
         if let known = authorized.withLock({ $0 }) { return known }
-        center.setNotificationCategories([unlockCategory])
+        center.setNotificationCategories([unlockCategory, proposalCategory])
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
         authorized.withLock { $0 = granted }
         return granted
@@ -55,6 +55,17 @@ public struct UserNotificationSink: GlanceNoticeSink {
             intentIdentifiers: [], options: [])
     }
 
+    /// "Review…" only opens the proposal's sheet: it brings the app
+    /// forward, on an unlocked Mac, and never approves.
+    static var proposalCategory: UNNotificationCategory {
+        UNNotificationCategory(
+            identifier: ProposalNoticeAction.category,
+            actions: [UNNotificationAction(
+                identifier: ProposalNoticeAction.review, title: ProposalNoticeAction.reviewTitle,
+                options: [.foreground, .authenticationRequired])],
+            intentIdentifiers: [], options: [])
+    }
+
     static func content(for notice: GlanceNotice) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         content.title = notice.title
@@ -63,6 +74,9 @@ public struct UserNotificationSink: GlanceNoticeSink {
         if let codeHash = notice.unlockCodeHash {
             content.categoryIdentifier = UnlockNoticeAction.category
             content.userInfo = [UnlockNoticeAction.codeHashKey: codeHash]
+        } else if let id = notice.proposalID {
+            content.categoryIdentifier = ProposalNoticeAction.category
+            content.userInfo = [ProposalNoticeAction.idKey: id.rawValue]
         }
         switch notice.level {
         case .passive:

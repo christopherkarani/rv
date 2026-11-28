@@ -18,7 +18,8 @@ enum XPCOperatorUIBridge {
             && (xpc_dictionary_get_value(message, UIBridgeWire.requestKey) != nil
                 || xpc_dictionary_get_value(message, UIBridgeWire.actionRequestKey) != nil
                 || xpc_dictionary_get_value(message, UIBridgeWire.hookRequestKey) != nil
-                || xpc_dictionary_get_value(message, UIBridgeWire.unlockRequestKey) != nil)
+                || xpc_dictionary_get_value(message, UIBridgeWire.unlockRequestKey) != nil
+                || xpc_dictionary_get_value(message, UIBridgeWire.proposalRequestKey) != nil)
     }
 
     static func handle(
@@ -30,7 +31,8 @@ enum XPCOperatorUIBridge {
         ceremonies: WorkspaceOperatorCeremonyService,
         actionCeremonies: ActionApprovalCeremonyService,
         hookCeremonies: HookReviewCeremonyService,
-        unlockCeremonies: UnlockReviewCeremonyService? = nil
+        unlockCeremonies: UnlockReviewCeremonyService? = nil,
+        proposalCeremonies: ProposalReviewCeremonyService? = nil
     ) async {
         guard let response = await reply(
             message: message.object,
@@ -41,7 +43,8 @@ enum XPCOperatorUIBridge {
             ceremonies: ceremonies,
             actionCeremonies: actionCeremonies,
             hookCeremonies: hookCeremonies,
-            unlockCeremonies: unlockCeremonies
+            unlockCeremonies: unlockCeremonies,
+            proposalCeremonies: proposalCeremonies
         ),
             let peer = xpc_dictionary_get_remote_connection(message.object)
         else {
@@ -59,7 +62,8 @@ enum XPCOperatorUIBridge {
         ceremonies: WorkspaceOperatorCeremonyService,
         actionCeremonies: ActionApprovalCeremonyService? = nil,
         hookCeremonies: HookReviewCeremonyService? = nil,
-        unlockCeremonies: UnlockReviewCeremonyService? = nil
+        unlockCeremonies: UnlockReviewCeremonyService? = nil,
+        proposalCeremonies: ProposalReviewCeremonyService? = nil
     ) async -> xpc_object_t? {
         // Reply-always: the only nil is a missing remote (nothing to send
         // to). Every gate failure answers opaque denial so the requestor's
@@ -101,6 +105,17 @@ enum XPCOperatorUIBridge {
             return answer(response, result: await UnlockReviewBridge.reply(
                 request, context: context, handshakeOK: handshakeOK, discoveryOnly: discoveryOnly,
                 sessions: sessions, ceremony: unlockCeremonies))
+        }
+        // Proposal review (F2 seam of K2): its own key and vocabulary, the
+        // same gate (`ProposalReviewBridge`).
+        if xpc_dictionary_get_value(message, UIBridgeWire.proposalRequestKey) != nil {
+            guard let proposalCeremonies,
+                let data = body(message, key: UIBridgeWire.proposalRequestKey),
+                let request = try? IPCJSON.decode(UIProposalBridgeRequest.self, from: data)
+            else { return deny(response) }
+            return answer(response, result: await ProposalReviewBridge.reply(
+                request, context: context, handshakeOK: handshakeOK, discoveryOnly: discoveryOnly,
+                sessions: sessions, ceremony: proposalCeremonies))
         }
         guard handshakeOK, !discoveryOnly,
             let peer = context.peer, peer.componentRole == .operatorUI,

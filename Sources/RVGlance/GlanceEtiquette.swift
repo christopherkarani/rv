@@ -22,10 +22,13 @@ public struct GlanceNotice: Sendable, Equatable {
     /// (K2): its actions open the approval sheet and Touch ID for that
     /// code. Nil banners carry no actions.
     public var unlockCodeHash: String?
+    /// Set when the banner is about exactly one loosen proposal: its
+    /// action only opens that proposal's sheet.
+    public var proposalID: ProposalID?
 
     public init(
         id: String, thread: String, title: String, body: String, level: GlanceNoticeLevel,
-        unlockCodeHash: String? = nil
+        unlockCodeHash: String? = nil, proposalID: ProposalID? = nil
     ) {
         self.id = id
         self.thread = thread
@@ -33,6 +36,7 @@ public struct GlanceNotice: Sendable, Equatable {
         self.body = body
         self.level = level
         self.unlockCodeHash = unlockCodeHash
+        self.proposalID = proposalID
     }
 }
 
@@ -69,6 +73,8 @@ public struct GlanceEtiquette: Sendable {
         var count: Int
         /// The one unlock the banner's actions answer, if any.
         var unlock: String?
+        /// The one proposal the banner opens, if any.
+        var proposal: ProposalID?
     }
     private var lastAskAlert: [HookHost: Date] = [:]
     private var lastDownAlert: Date?
@@ -90,10 +96,12 @@ public struct GlanceEtiquette: Sendable {
         return actions
     }
 
-    /// One waiting thing: a pending ask, or a stop the person can unlock.
+    /// One waiting thing: a pending ask, a stop the person can unlock, or
+    /// a loosen proposal.
     private struct Waiting {
         var host: HookHost
         var unlock: GlanceUnlockAsk?
+        var proposal: GlanceProposalAsk?
     }
 
     /// Everything waiting, keyed so the two sources never collide.
@@ -101,6 +109,10 @@ public struct GlanceEtiquette: Sendable {
         var waiting: [String: Waiting] = [:]
         for (id, host) in state.pending { waiting["ask:\(id.rawValue)"] = Waiting(host: host) }
         for (hash, ask) in state.unlocks { waiting["unlock:\(hash)"] = Waiting(host: ask.host, unlock: ask) }
+        for (id, ask) in state.proposalAsks {
+            guard let host = ask.host else { continue }
+            waiting["proposal:\(id.rawValue)"] = Waiting(host: host, proposal: ask)
+        }
         return waiting
     }
 
@@ -116,16 +128,19 @@ public struct GlanceEtiquette: Sendable {
             }
             // Only a banner about exactly one stop answers it.
             let only = mine.count == 1 ? mine.first?.value.unlock : nil
-            let current = Shown(count: mine.count, unlock: only?.codeHash)
+            let proposal = mine.count == 1 ? mine.first?.value.proposal : nil
+            let current = Shown(count: mine.count, unlock: only?.codeHash, proposal: proposal?.id)
             let fresh = mine.keys.filter { !announced.contains($0) }
             announced.formUnion(fresh)
             if !fresh.isEmpty {
                 let loud = lastAskAlert[host].map { now.timeIntervalSince($0) >= Self.groupWindow } ?? true
                 if loud { lastAskAlert[host] = now }
                 actions.append(.post(Self.askNotice(
-                    host, count: mine.count, level: loud ? .timeSensitive : .passive, unlock: only)))
+                    host, count: mine.count, level: loud ? .timeSensitive : .passive, unlock: only,
+                    proposal: proposal)))
             } else if shown[host] != current {
-                actions.append(.post(Self.askNotice(host, count: mine.count, level: .passive, unlock: only)))
+                actions.append(.post(Self.askNotice(
+                    host, count: mine.count, level: .passive, unlock: only, proposal: proposal)))
             }
             shown[host] = current
         }
@@ -149,12 +164,16 @@ public struct GlanceEtiquette: Sendable {
     }
 
     static func askNotice(
-        _ host: HookHost, count: Int, level: GlanceNoticeLevel, unlock: GlanceUnlockAsk? = nil
+        _ host: HookHost, count: Int, level: GlanceNoticeLevel, unlock: GlanceUnlockAsk? = nil,
+        proposal: GlanceProposalAsk? = nil
     ) -> GlanceNotice {
         // A banner can reach the lock screen: it never carries the command.
         let body: String
         if let unlock {
             body = "A stopped command can run once with Touch ID · check the words: \(unlock.checkWords)"
+        } else if proposal != nil {
+            // Never the change itself: the sheet shows it.
+            body = "wants to loosen rv · review it in the menu bar"
         } else if count == 1 {
             body = "1 request is waiting in the menu bar"
         } else {
@@ -162,7 +181,7 @@ public struct GlanceEtiquette: Sendable {
         }
         return GlanceNotice(
             id: askID(host), thread: askID(host), title: "\(host.rawValue) needs you", body: body, level: level,
-            unlockCodeHash: unlock?.codeHash)
+            unlockCodeHash: unlock?.codeHash, proposalID: proposal?.id)
     }
 }
 
