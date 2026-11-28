@@ -793,7 +793,7 @@ enum HelpCatalog {
                 HelpRow(name: "rv secrets check [<name>...] [--json]"),
                 HelpRow(name: "rv secrets add <name> [--gateway <url> --base-url-env <var> | --environment] [--resource-profile <id>]"),
                 HelpRow(name: "rv secrets add <name> --provider <id>[:<endpoint>] [--allow <rule>] [--surface <s>] [--base-url-env <var>] [--placeholder-prefix <p>]"),
-                HelpRow(name: "rv secrets add <name> --from <op://…|vault://…|aws-sm://…|gcp-sm://…|azure-kv://…|infisical://…|bw://…>"),
+                HelpRow(name: "rv secrets add <name> --from <ref>"),
                 HelpRow(name: "rv secrets providers [<id>] [--json]"),
                 HelpRow(name: "rv secrets add <name> [--expires <date>|none] [--refresh <interval>|none]"),
                 HelpRow(name: "rv secrets remove <name>"),
@@ -807,7 +807,7 @@ enum HelpCatalog {
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--gateway", description: "https upstream the real value may be sent to"),
                 HelpRow(name: "--provider", description: "Expand a provider profile into upstream, surfaces and allow rules; --allow and --surface only narrow it"),
-                HelpRow(name: "--from", description: "The value stays in a vault: 1Password, Vault, AWS, GCP, Azure, Infisical, Bitwarden; checked before it is saved"),
+                HelpRow(name: "--from", description: "The value stays in a vault: op://, vault://, aws-sm://, gcp-sm://, azure-kv://, infisical://, bw://; checked before it is saved"),
                 HelpRow(name: "--base-url-env", description: "Variable that receives the gateway base URL"),
                 HelpRow(name: "--placeholder-prefix", description: "Prefix kept on the placeholder, e.g. sk-"),
                 HelpRow(name: "--surface", description: "Where the placeholder is swapped: header (default), query, path; repeatable"),

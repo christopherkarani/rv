@@ -25,7 +25,7 @@ struct VaultReferenceTests {
          .infisical(name: "STRIPE_KEY", project: "p-123", environment: "prod", path: "/api/billing")),
         ("bw://0F8E5A3C-1B2D-4E5F-8A9B-0C1D2E3F4A5B", .bitwarden(id: "0f8e5a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b")),
     ])
-    func parsesEachScheme(reference: String, source: SecretSource) {
+    func parsesEachScheme(reference: String, source: SecretSource) throws {
         #expect(try VaultReference.parse(reference).get() == source)
     }
 
@@ -145,8 +145,9 @@ struct SecretsFromTests {
             name: "OPENAI_API_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
             environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)))
         #expect(mismatch.text == "✕ 1Password holds a Stripe test key, but OPENAI_API_KEY sends to api.openai.com · nothing saved\n")
-        #expect(FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false
-            || (try SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty))
+        let nothingSaved = try FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false
+            || SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty
+        #expect(nothingSaved)
     }
 
     @Test func flagsStillDecideWhereItGoes() throws {
