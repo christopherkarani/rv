@@ -120,12 +120,23 @@ public final class GlanceModel {
 
     @ObservationIgnored private var unlocks: [String: GlanceUnlockAsk] = [:]
 
+    /// F2 seam: the proposals the proposal review can answer. Like the
+    /// unlocks, they ride along until rvd goes down.
+    public func setProposalAsks(_ asks: [ProposalID: GlanceProposalAsk]) {
+        proposalAsks = asks
+        publish(state)
+    }
+
+    @ObservationIgnored private var proposalAsks: [ProposalID: GlanceProposalAsk] = [:]
+
     private func publish(_ fed: GlanceState) {
         var state = fed
         if case .down = state.link {
             state.unlocks = [:]
+            state.proposalAsks = [:]
         } else {
             state.unlocks = unlocks
+            state.proposalAsks = proposalAsks
         }
         let old = self.state
         self.state = state

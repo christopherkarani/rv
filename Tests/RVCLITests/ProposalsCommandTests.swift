@@ -325,6 +325,8 @@ struct ProposalsCommandTests {
         #expect(approved.stdout.hasSuffix(
             "✓ Approved p-1: rule core.git:reset-hard is allowed (an allowlist exception)\n"))
         #expect(approved.stdout.contains("fingerprint "))
+        // The words the menu bar's sheet shows for the same proposal.
+        #expect(approved.stdout.contains("check words "))
         #expect(fixture.prompt.shown.count == 1)
         #expect(fixture.prompt.shown.first?.hasPrefix("approve rv proposal p-1: rule core.git:reset-hard is allowed") == true)
         guard case .ok(let entries) = Self.allowlist(fixture) else {
