@@ -239,7 +239,17 @@ struct Policy: AsyncParsableCommand {
             } catch {
                 try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures(), command: "policy export"))
             }
-            let text = PolicyDocumentTOML.render(document)
+            // A rule `rv rule` saved for an hour stays on this machine: a
+            // share is permanent, and `policy apply` refuses `expires_at`.
+            var shared = document
+            shared.rules.removeAll { $0.expiresAt != nil }
+            let left = document.rules.count - shared.rules.count
+            if left > 0 {
+                CommandContext.writeStderr(
+                    "rv policy export: left out \(left) rule\(left == 1 ? "" : "s") that end\(left == 1 ? "s" : "") on \(left == 1 ? "its" : "their") own\n"
+                        + "  \(CommandVocabulary.Glyph.next.rawValue) To share one, keep it first: rv rule keep <id>\n")
+            }
+            let text = PolicyDocumentTOML.render(shared)
             if let output {
                 try await OwnerConfirmation.require("write the \(repo ? "repo" : "machine") policy to \(output)")
                 let url = URL(fileURLWithPath: output)
@@ -588,7 +598,7 @@ enum PolicyDocumentRun {
         } catch {
             throw PolicyDocumentError.invalidFile
         }
-        return try PolicyDocumentTOML.parse(text)
+        return try PolicyDocumentTOML.parseShare(text)
     }
 
     /// Stderr text for a share file `load` refused: no file, the line and

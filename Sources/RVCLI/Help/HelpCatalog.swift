@@ -36,6 +36,7 @@ enum HelpCatalog {
         case .protect: protect
         case .scan: scan
         case .policy: policy
+        case .rule: rule
         case .allowlist: allowlist
         case .safety: safety
         case .proposals: proposals
@@ -84,8 +85,8 @@ enum HelpCatalog {
                 HelpRow(name: "secrets", description: "Keys your agents use but never see"),
             ]),
             HelpSection(heading: "Rules", rows: [
-                HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, answer agent asks"),
-                HelpRow(name: "policy, allowlist, safety", description: "Your own rules, lasting exceptions, strictness"),
+                HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, agents' asks"),
+                HelpRow(name: "rule, policy, allowlist, safety", description: "Plain-English rules, exceptions, strictness"),
             ]),
             HelpSection(heading: "Team", rows: [
                 HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),
@@ -567,6 +568,30 @@ enum HelpCatalog {
         ]
     )
 
+    static let rule = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv rule \"<sentence>\" [--repo] [--dry-run]", description: "Compile, test on example commands, save when proven"),
+                HelpRow(name: "rv rule keep <id> [--repo]", description: "Keep an agent's rule for good; asks for Touch ID or your password"),
+                HelpRow(name: "rv rule undo", description: "Take back the last rule; asks for Touch ID or your password"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "stricter", description: "A stop or ask applies right away; it never softens a rule already there"),
+                HelpRow(name: "an hour", description: "Saved by an agent or a script, a rule ends on its own in an hour; at a terminal, you keep it for good"),
+                HelpRow(name: "looser", description: "An allow rule is the owner's: rv policy draft \"<sentence>\" --save at a terminal"),
+                HelpRow(name: "tested", description: "Saved only when it covers every ✕ example and none of the ✓ ones"),
+            ]),
+        ],
+        examples: [
+            "rv rule \"never force-push to main\"",
+            "rv rule \"ask before git reset --hard\" --repo",
+            "rv rule keep typed.git:never-force-push-main",
+            "rv rule undo",
+        ]
+    )
+
     static let proposals = HelpViewModel(
         title: "",
         blurb: "",
@@ -885,7 +910,8 @@ enum HelpCatalog {
                 HelpRow(name: "rv mcp [list] [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp check [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp import --host <host> [--server <name>...] [--dry-run]"),
-                HelpRow(name: "rv mcp onboard --host <host> [--server <name>...] [--dry-run]"),
+                HelpRow(name: "rv mcp add [<host>] [--server <name>...] [--preview]"),
+                HelpRow(name: "rv mcp remove [<host>] [--preview]"),
                 HelpRow(name: "rv mcp setup --host <host> [--server <name>...] [--rv-path <path>] [--undo]"),
                 HelpRow(name: "rv mcp serve --server <name> [--server <name>...]"),
                 HelpRow(name: "rv mcp pending | approve <id> [--always] | deny <id>"),
@@ -951,10 +977,9 @@ enum HelpCatalog {
             ]),
         ],
         examples: [
-            "rv mcp list",
-            "rv mcp onboard --host cursor --dry-run",
-            "rv mcp onboard --host cursor",
-            "rv mcp check",
+            "rv mcp add --preview",
+            "rv mcp add cursor",
+            "rv mcp list", "rv mcp check",
         ]
     )
 

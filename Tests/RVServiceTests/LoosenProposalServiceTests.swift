@@ -68,13 +68,14 @@ struct LoosenProposalServiceTests {
     }
 
     static func fixture(
-        prompt: Prompt? = nil, password: Password = Password(accepted: "secret"), applier: LoosenApplier? = nil
+        prompt: Prompt? = nil, password: Password = Password(accepted: "secret"), applier: LoosenApplier? = nil,
+        clock: @escaping @Sendable () -> Date = { Date() }
     ) throws -> Fixture {
         let home = try #require(HomeDirectory(validating: try isolatedHomeDirectory().path))
         let runtime = ServiceRuntime(
             snapshots: nil, catalog: nil, home: home, allowOnce: nil,
             allowOnceDirectory: try isolatedAllowOnceDirectory(), idleExitSeconds: IdleWatchdog.defaultSeconds,
-            log: nil, analytics: nil, clock: { Date() }, pendingApprovals: .automatic,
+            log: nil, analytics: nil, clock: clock, pendingApprovals: .automatic,
             ceremonies: WorkspaceOperatorCeremonyService(),
             ownerPresence: OwnerPresence(checker: password, authenticator: prompt),
             loosenApplier: applier,
@@ -294,7 +295,10 @@ struct LoosenProposalServiceTests {
     /// One prompt per proposal, and not again right away.
     @Test func theOwnersPromptForOneProposalIsRateLimited() async throws {
         let prompt = Prompt(approve: false)
-        let fixture = try Self.fixture(prompt: prompt, applier: Applied().applier)
+        // A stopped clock: "right away" must not depend on how fast a
+        // loaded test pool runs the two calls.
+        let now = Date()
+        let fixture = try Self.fixture(prompt: prompt, applier: Applied().applier, clock: { now })
         let item = try await Self.propose(fixture.runtime)
         #expect(await Self.decide(fixture.runtime, item, .approve)?.owner?.outcome == .declined)
         let again = try #require(await Self.decide(fixture.runtime, item, .approve))
