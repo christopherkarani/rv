@@ -31,12 +31,15 @@ public enum SelfProtectionGuard {
     public static func weakensPolicy(_ command: ShellCommand) -> Bool {
         let launched = followingFindExec(launchedCommandHeads(command.rawValue))
         if launched.contains(where: { launchWeakens($0, xargsDepth: 0) }) { return true }
+        // Bare `rv` opens rv term; under a pseudo-terminal or a scrubbed
+        // environment an agent would get it (`runsBareRVOutOfReach`).
+        if launched.contains(where: runsBareRVOutOfReach) { return true }
         // A program read from stdin, or a script that runs its input or
         // names rv, takes words from elsewhere on the line (a producer,
         // here-string, heredoc, assignment): the whole line is scanned.
         let readsElsewhere = startsShellOnStdin(command.rawValue)
             || launched.contains(where: { readsProgramFromStdin($0) || scriptReachesPastItself($0) })
-        return readsElsewhere && carriesWeakeningRV(command.rawValue)
+        return readsElsewhere && (carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue))
     }
 }
 

@@ -58,6 +58,11 @@ struct LaunchedCommand {
     /// Leading `NAME=value` words, before and among launchers (`X=1 env Y=2
     /// less f`), which `argv` drops.
     var assignments: [String] = []
+    /// The launchers and wrappers dropped before the head, outermost
+    /// first, with `env`'s option words (`["env", "-i", "unbuffer"]`), and
+    /// those of a shell that ran this as its `-c` payload. Self-protection
+    /// reads them to see a scrubbed environment or a pseudo-terminal.
+    var launchers: [String] = []
     var headIsDynamic = false
     var speculative = false
     var truncated = false
@@ -90,10 +95,11 @@ struct LaunchedCommand {
     }
 
     /// This command run in an environment that also carries `outer`.
-    func inheriting(_ outer: [String]) -> LaunchedCommand {
-        guard outer.isEmpty == false else { return self }
+    func inheriting(_ outer: [String], launchers outerLaunchers: [String] = []) -> LaunchedCommand {
+        guard outer.isEmpty == false || outerLaunchers.isEmpty == false else { return self }
         var copy = self
         copy.assignments = outer + assignments
+        copy.launchers = outerLaunchers + launchers
         return copy
     }
 
@@ -279,6 +285,7 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
     var optionsEnded = false
     var splits = 0
     var assignments: [String] = []
+    var launchers: [String] = []
     while index < words.count {
         let word = words[index]
         if isRedirectWord(word) {
@@ -299,6 +306,7 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
                 continue
             }
             let next = index + 1 < words.count ? words[index + 1] : nil
+            if current == "env" { launchers.append(folded) }
             switch launcherOption(current, folded, next: next) {
             case .consume(let count):
                 index += count
@@ -327,6 +335,7 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
         if let grammar = execWrappers[name] {
             switch skipWrapper(grammar, words, from: index + 1) {
             case .command(let at) where at < words.count:
+                launchers.append(name)
                 index = at
                 launcher = nil
                 continue
@@ -351,6 +360,7 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
         }
         if name == "sudo" || name == "env" || name == "timeout" || name == "busybox" || plainLaunchers.contains(name) {
             launcher = name
+            launchers.append(name)
             optionsEnded = false
             index += 1
             continue
@@ -373,7 +383,9 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
         if payloads.count > maxShellOperands { out.append(.truncatedMarker) }
         for payload in payloads.prefix(maxShellOperands) {
             for variant in payloadVariants(payload) {
-                out.append(contentsOf: launchedCommandHeads(variant, depth: depth + 1).map { $0.inheriting(assignments) })
+                out.append(contentsOf: launchedCommandHeads(variant, depth: depth + 1).map {
+                    $0.inheriting(assignments, launchers: launchers)
+                })
             }
         }
         return out
@@ -388,6 +400,7 @@ private func resolve(_ input: [String], depth: Int, expand: Bool) -> [LaunchedCo
     }
     var command = LaunchedCommand.make(head: head, program: program, args: args, headIsDynamic: isDynamicHead(head))
     command.assignments = assignments
+    command.launchers = launchers
     out.append(command)
     return out
 }
