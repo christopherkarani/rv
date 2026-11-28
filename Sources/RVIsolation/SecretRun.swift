@@ -94,8 +94,12 @@ package enum SecretRun {
             configDirectory: context.configDirectory, resolver: context.resolver, transport: context.transport,
             peers: context.peers, workspace: nil)
         defer { broker.stop() }
+        let runtime = "rv-run-" + UUID().uuidString
         let lease: SecretLease
-        switch broker.lease(names: selection.names, agent: nil, placeholdersOnly: true) {
+        switch broker.lease(
+            names: selection.names, agent: nil, placeholdersOnly: true, runtime: runtime,
+            command: SecretRunCommand.label(request.command))
+        {
         case .failure(let error): return .failure(.lease(error.message))
         case .success(let leased): lease = leased
         }
@@ -119,7 +123,6 @@ package enum SecretRun {
         context.notice(
             "rv run: \(selection.names.joined(separator: ", ")) staged as placeholders for this command only. "
                 + "Not a sandbox: see `rv help run`.")
-        let runtime = "rv-run-" + UUID().uuidString
         let launched = SecretRunProcess.launch(
             executable: executable, arguments: request.command, environment: SecretRunEnvironment.entries(environment),
             manageTerminal: context.manageTerminal, signals: context.signals(), notice: context.notice

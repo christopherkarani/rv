@@ -42,6 +42,7 @@ public struct RV: AsyncParsableCommand {
             PauseCommand.self,
             Audit.self,
             Secrets.self,
+            Keys.self,
             Login.self,
             MCP.self,
             Managed.self,

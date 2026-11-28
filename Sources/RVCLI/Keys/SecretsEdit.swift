@@ -107,7 +107,7 @@ enum SecretsEditRun {
     }
 
     /// The command that lists the keys rv keeps.
-    static var listCommand: String { "\(CommandVocabulary.Command.secrets.invocation) list" }
+    static var listCommand: String { CommandVocabulary.Command.keys.invocation }
     static var describeCommand: String { "\(CommandVocabulary.Command.secrets.invocation) describe" }
 
     /// v6's diff: the host, the rules that stay, `+` and `-` for the change.

@@ -55,6 +55,8 @@ public enum CommandVocabulary {
         case pause
         case audit
         case secrets
+        /// `rv keys`: every key at a glance.
+        case keys
         case login
         case mcp
         case managed

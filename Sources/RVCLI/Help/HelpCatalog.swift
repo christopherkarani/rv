@@ -46,6 +46,7 @@ enum HelpCatalog {
         case .pause: pause
         case .audit: audit
         case .secrets: secrets
+        case .keys: keys
         case .mcp: mcp
         case .managed: managed
         case .report: report
@@ -82,7 +83,7 @@ enum HelpCatalog {
                 HelpRow(name: "log, blocks", description: "What rv stopped or would stop, newest first"),
                 HelpRow(name: "unlock, wait, undo", description: "Run once; wait for it; put back what it removed"),
                 HelpRow(name: "guard, watch, host, pause", description: "Guard or watch an agent; pause rv an hour"),
-                HelpRow(name: "secrets", description: "Keys your agents use but never see"),
+                HelpRow(name: "keys, secrets", description: "Keys your agents use but never see"),
             ]),
             HelpSection(heading: "Rules", rows: [
                 HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, agents' asks"),
