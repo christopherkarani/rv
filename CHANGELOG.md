@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - **Organization shell rules in the signed policy (F5).** `policy.json` takes a `shell.rules` section with the same shape as a local `policy.toml` `[[rule]]` (`id`, `verdict`, `predicate` and its keys, `english`). It is signed with the org key like the rest of the bundle. The rules only tighten: `deny` or `ask`, never `allow`, and they cannot expire. They merge beside the owner's ceiling, so no machine or repo rule can loosen one. A bundle that carries shell rules pins the gate to enforce, as `requirePacks` does. `rv managed status` lists them. The console no longer takes the org private key in the browser: you download policy.json, run `rv managed sign` where the key lives, and upload the `.sig`.
@@ -492,7 +494,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0

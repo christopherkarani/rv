@@ -139,7 +139,9 @@ regime_container() {
   fi
   local toolchain image
   toolchain="$(cd "$(dirname "$(command -v swift)")/../.." && pwd)"
-  image="${RV_PEER_E2E_IMAGE:-ubuntu:24.04}"
+  # Docker Hub's official image through Google's pull-through mirror:
+  # shared runners hit Docker Hub's anonymous pull limit (429) often.
+  image="${RV_PEER_E2E_IMAGE:-mirror.gcr.io/library/ubuntu:24.04}"
   log "regime container: default Docker ($image), toolchain $toolchain"
   # Default seccomp and AppArmor profiles, default capabilities (no
   # CAP_SYS_PTRACE), the container's own pid namespace and /proc. The
