@@ -89,6 +89,12 @@ extension MCPAdoption {
                 } else {
                     shown[key] = maskedValues(value)
                 }
+            case "description":
+                // Free text: a secret's name followed by more words may be
+                // followed by its value (`my token is X`), so it is hidden.
+                shown[key] = value.stringValue.map { text in
+                    .string(namesASecretBeforeMoreWords(text) ? MCPRedaction.mask : maskedWord(text))
+                } ?? maskedValues(value)
             case "url", "httpUrl", "serverUrl":
                 shown[key] = value.stringValue.map { .string(MCPRedaction.url($0).display) } ?? maskedLeaves(value)
             default:
@@ -107,6 +113,12 @@ extension MCPAdoption {
 
     static func maskedWord(_ word: String) -> String {
         textCarriesSecret(word) ? MCPRedaction.mask : word
+    }
+
+    static func namesASecretBeforeMoreWords(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: \.isWhitespace)
+            .map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: ":=,.;\"'")) }
+        return words.dropLast().contains { $0.isEmpty == false && MCPRedaction.isSecretName($0) }
     }
 
     /// A token, a secret-carrying path or URL, or a secret named inline,

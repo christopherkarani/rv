@@ -85,6 +85,13 @@ public enum MCPImport {
                 plan.skipped.append((entry.name, "the command carries a secret in its URL or path"))
                 continue
             }
+            // A one-string command line carries its flags in `command`:
+            // a credential there is an argument too, shown by ps.
+            let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
+            if words.count > 1, MCPRedaction.args(Array(words.dropFirst())).credentials.isEmpty == false {
+                plan.skipped.append((entry.name, Self.literalArgumentSkip(host: entry.host)))
+                continue
+            }
             if args.contains(where: MCPRedaction.argumentCarriesRefusedSecret) {
                 plan.skipped.append((entry.name, "an argument carries a secret in its URL or path"))
                 continue
@@ -219,7 +226,12 @@ public enum MCPImport {
             return "its args expand $\(name), a credential, into a command line where ps shows it to every user; "
                 + "have the server read $\(name) itself instead of passing it in args, then rv mcp add"
         }
-        return "a credential is in its args, where ps shows it to every user; pass it as an environment variable instead "
+        return literalArgumentSkip(host: host)
+    }
+
+    /// Why a server that passes a literal credential on its command line is skipped, and the fix.
+    static func literalArgumentSkip(host: MCPHost) -> String {
+        "a credential is in its args, where ps shows it to every user; pass it as an environment variable instead "
             + "(\"env\": {\"API_KEY\": \"...\"} in \(host.rawValue)'s config), then rv mcp add"
     }
 

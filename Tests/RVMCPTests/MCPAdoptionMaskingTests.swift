@@ -36,6 +36,7 @@ struct MCPAdoptionMaskingTests {
         #"{"command":"srv","args":["--token","hunter2pw"]}"#,
         #"{"command":"srv","env":{"X":"hunter2pw"}}"#,
         #"{"command":"srv","extra":{"note":"hunter2pw"}}"#,
+        #"{"command":"srv","description":"my token is hunter2pw"}"#,
     ])
     func previewNeverShowsTheSecret(_ json: String) throws {
         let text = MCPAdoption.shownEntry("srv", try JSONValue.parse(json))
@@ -116,6 +117,31 @@ struct MCPAdoptionMaskingTests {
             rvExecutable: "/nonexistent/rv")
         #expect(survey.rows.map(\.verdict) == [.leave("mcp.json's github is a different server; rename one"), .adopt(.reviewed)])
         #expect(survey.routes == [.claudeCode: ["github"]])
+    }
+
+    /// Two remote servers on one host are different servers when their
+    /// paths differ (`/tenantA`, `/tenantB`).
+    @Test func aRemoteOnAnotherPathIsADifferentServer() throws {
+        var configuration = MCPConfiguration()
+        let url = try #require(URL(string: "https://mcp.example.com/tenantA"))
+        configuration.servers = [MCPServerDefinition(name: "wax", remote: MCPRemoteServer(url: url))]
+        func entry(_ url: String) -> MCPHostEntry {
+            MCPHostEntry(host: .cursor, scope: .user, configPath: "/x", name: "wax", transport: .remote(url: url))
+        }
+        let server = try #require(configuration.server(named: "wax"))
+        #expect(MCPAdoption.isSameServer(entry("https://mcp.example.com/tenantA"), server))
+        #expect(MCPAdoption.isSameServer(entry("https://mcp.example.com/tenantA/"), server))
+        #expect(MCPAdoption.isSameServer(entry("https://mcp.example.com/tenantB"), server) == false)
+    }
+
+    /// A one-string command line's flags are masked in the row too.
+    @Test func aOneStringCommandRowMasksItsFlags() {
+        let entry = MCPHostEntry(
+            host: .cursor, scope: .user, configPath: "/x", name: "srv",
+            transport: .stdio(command: "srv-mcp --api-key hunter2pw", args: []))
+        let row = MCPInventoryRow.row(entry, configuration: MCPConfiguration(), rvExecutable: "/nonexistent/rv")
+        #expect(row.display == "srv-mcp --api-key <redacted>")
+        #expect(row.plaintextCredentials == ["--api-key"])
     }
 
     /// A VS Code file with comments (which VS Code allows) cannot be

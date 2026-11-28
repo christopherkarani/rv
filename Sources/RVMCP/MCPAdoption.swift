@@ -125,8 +125,10 @@ public enum MCPAdoption {
             }
         case .remote(let raw):
             guard let remote = server.remote, let url = URLComponents(string: raw) else { return false }
+            func trimmed(_ path: String) -> String { path.hasSuffix("/") ? String(path.dropLast()) : path }
             return url.scheme?.lowercased() == remote.url.scheme?.lowercased()
                 && url.host?.lowercased() == remote.url.host?.lowercased() && url.port == remote.url.port
+                && trimmed(url.percentEncodedPath) == trimmed(URLComponents(url: remote.url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? "")
         }
     }
 

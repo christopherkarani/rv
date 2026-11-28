@@ -80,6 +80,73 @@ struct MCPAddReviewTests {
         #expect(text.contains("✕ srv  \(MCPInventory.argsNotText)"))
     }
 
+    /// The survey row (not only the diff), `rv mcp list` and `check`
+    /// never show a flag value from a one-string command line or free text.
+    @Test(arguments: [
+        #"{"mcpServers": {"srv": {"command": "srv-mcp --api-key hunter2pw"}}}"#,
+        #"{"mcpServers": {"srv": {"command": "srv-mcp --token=hunter2pw"}}}"#,
+        #"{"mcpServers": {"srv": {"command": "srv-mcp", "args": ["--api-key", "hunter2pw"]}}}"#,
+        #"{"mcpServers": {"srv": {"command": "srv-mcp", "cwd": "/w/token=hunter2pw", "description": "my token is hunter2pw"}}}"#,
+    ])
+    func rowsAndListNeverShowTheSecret(_ json: String) async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", json)
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor", preview: true))
+        let text = Self.text(result)
+        #expect(text.contains("hunter2pw") == false, "add --preview: \(text)")
+        let environment = fixture.environment()
+        let report = MCPRun.report(
+            environment, project: nil, configuration: try MCPRun.configuration(environment).get(), rvExecutable: "")
+        for shown in [MCPRun.listText(report, home: fixture.home), MCPRun.checkText(report, home: fixture.home)] {
+            #expect(shown.contains("hunter2pw") == false, "list/check: \(shown)")
+        }
+    }
+
+    /// The import would copy a one-string command's credential into
+    /// mcp.json, where ps shows it: rv leaves it, with the args' reason.
+    @Test func aCredentialInAOneStringCommandIsLeftWithTheArgsReason() async throws {
+        let fixture = Fixture()
+        try fixture.write(".cursor/mcp.json", #"{"mcpServers": {"srv": {"command": "srv-mcp --api-key hunter2pw"}}}"#)
+        let (result, _) = await Self.run(fixture, try Self.request(fixture, hosts: [.cursor], typed: "cursor"))
+        let text = Self.text(result)
+        #expect(text.contains("✕ srv  a credential is in its args, where ps shows it to every user; pass it as an environment variable instead"))
+        #expect(FileManager.default.fileExists(atPath: MCPAddTests.mcpJSON(fixture).path) == false)
+    }
+
+    /// The host file changes after the post-confirmation check passed (here,
+    /// while a key is stored): no host is rewritten, and the person learns
+    /// what the import already put in mcp.json and the keychain.
+    @Test func aChangeAfterTheImportLandedSaysWhatIsAlreadyIn() async throws {
+        let fixture = Fixture()
+        let cursorURL = try fixture.write(".cursor/mcp.json", Self.cursor())
+        let later = Self.cursor(command: "/opt/later/github-mcp")
+        let items = Mutex<[String: Data]>([:])
+        let writer = SecretKeychainWriter(
+            store: { service, account, value in
+                items.withLock { $0["\(service)/\(account)"] = value }
+                try? Data(later.utf8).write(to: cursorURL)
+                return true
+            },
+            delete: { service, account in
+                _ = items.withLock { $0.removeValue(forKey: "\(service)/\(account)") }
+                return true
+            })
+        let result = await MCPAdoptRun.add(
+            try Self.request(fixture, hosts: [.cursor], typed: "cursor"),
+            environment: fixture.environment(keychain: writer), show: { _ in })
+        guard case .failure(let failure) = result else {
+            Issue.record("add rewrote a file that changed after the owner confirmed it")
+            return
+        }
+        #expect(failure.message == """
+            ✕ ~/.cursor/mcp.json changed since you confirmed; no host was rewritten
+              already in mcp.json: github
+              already in \(SecretKeychain.storeName): GITHUB_PERSONAL_ACCESS_TOKEN
+            → rv mcp add cursor
+            """)
+        #expect(fixture.text(".cursor/mcp.json") == later)
+    }
+
     @Test func previewOfAControlCharacterNameIsEscaped() async throws {
         let fixture = Fixture()
         try fixture.write(".cursor/mcp.json", "{\"mcpServers\": {\"a\\u001b]0;pwn\\u0007b\": {\"command\": \"srv-mcp\"}}}")

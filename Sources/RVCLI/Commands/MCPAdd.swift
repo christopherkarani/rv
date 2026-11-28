@@ -106,6 +106,22 @@ enum MCPAdoptRun {
             + "\(CommandVocabulary.Glyph.next.rawValue) \(again)"
     }
 
+    /// A host file changed after the import landed: no host was
+    /// rewritten, and the person learns what is now in mcp.json.
+    static func changedAfterImport(_ path: String, _ imports: MCPImportPlan, again: String, home: URL) -> String {
+        guard imports.servers.isEmpty == false else { return changedSinceConfirmed(path, again: again, home: home) }
+        let shown = MCPDisplayedText.field(MCPRun.abbreviate(path, home: home))
+        var lines = ["\(CommandVocabulary.Glyph.stopped.rawValue) \(shown) changed since you confirmed; no host was rewritten"]
+        let names = imports.servers.map { MCPDisplayedText.field($0.name) }.joined(separator: ", ")
+        lines.append("  already in mcp.json: \(names)")
+        let keys = imports.secrets.map { MCPDisplayedText.field($0.definition.name) }
+        if keys.isEmpty == false {
+            lines.append("  already in \(SecretKeychain.storeName): " + keys.joined(separator: ", "))
+        }
+        lines.append("\(CommandVocabulary.Glyph.next.rawValue) \(again)")
+        return lines.joined(separator: "\n")
+    }
+
     /// The one owner confirmation. With servers to import, it is the import's
     /// own review and confirmation, which also covers `rewrites`; with only
     /// host entries to point at servers mcp.json already has, it confirms
@@ -167,7 +183,7 @@ enum MCPAdoptRun {
             }
             return .success(lines.joined(separator: "\n") + "\n")
         case .failure(.changed(let path)):
-            return .failure(CommandFailure(changedSinceConfirmed(path, again: again, home: environment.home)))
+            return .failure(CommandFailure(changedAfterImport(path, survey.imports, again: again, home: environment.home)))
         case .failure(let error):
             var applied = Applied()
             if case .partial(let landed, _) = error {
