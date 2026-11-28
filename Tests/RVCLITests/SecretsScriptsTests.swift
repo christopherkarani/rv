@@ -170,11 +170,13 @@ struct SecretsScriptsTests {
         let root = try tree()
         defer { try? FileManager.default.removeItem(at: root) }
         try bigFile(root.appendingPathComponent("src/big.bin"))
-        for paths in [["src/big.bin"], ["src"], ["src/config.ts", "src/big.bin"]] {
+        // One folder names its files relative to it, as its findings are.
+        for (paths, shown) in [(["src/big.bin"], "src/big.bin"), (["src"], "big.bin"), (["src/config.ts", "src/big.bin"], "src/big.bin"),
+                               (["src", ".env.local"], "src/big.bin")] {
             let targets = try SecretsScanTargets.resolve(paths, directory: root.path).get()
             let result = SecretsScanTargets.scan(targets, values: [], skipped: [], directory: root.path)
             #expect(result == .failure(.init(
-                code: .notScannable, path: "src/big.bin", message: "src/big.bin is over 8 MiB, so rv did not scan it")),
+                code: .notScannable, path: shown, message: "\(shown) is over 8 MiB, so rv did not scan it")),
                 "\(paths)")
         }
     }
@@ -207,11 +209,11 @@ struct SecretsScriptsTests {
             try? FileManager.default.removeItem(at: root)
         }
         chmod(root.appendingPathComponent("src/config.ts").path, 0)
-        for paths in [["src/config.ts"], ["src"]] {
+        for (paths, shown) in [(["src/config.ts"], "src/config.ts"), (["src"], "config.ts")] {
             let targets = try SecretsScanTargets.resolve(paths, directory: root.path).get()
             let result = SecretsScanTargets.scan(targets, values: [], skipped: [], directory: root.path)
             #expect(result == .failure(.init(
-                code: .notScannable, path: "src/config.ts", message: "rv could not read src/config.ts")), "\(paths)")
+                code: .notScannable, path: shown, message: "rv could not read \(shown)")), "\(paths)")
         }
     }
 
