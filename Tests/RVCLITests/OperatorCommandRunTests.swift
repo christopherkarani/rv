@@ -59,7 +59,7 @@ struct OperatorCommandRunTests {
         #expect(missingHomeOutput.stderr == "rv safety: HOME is not set\n")
         #expect(missingHomeOutput.stdout.isEmpty)
         let home = try isolatedHome()
-        try await withCLIProcess(home: home, ownerAuthOutcome: .authenticated) {
+        try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
             try await Safety.parse([]).run()
             await #expect(throws: ExitCode(1)) {
                 try await Safety.parse(["loud"]).run()
@@ -149,7 +149,10 @@ struct OperatorCommandRunTests {
         try await withCLIProcess(home: home, workspacePath: workspace.path, ownerAuthOutcome: .authenticated) {
             try Policy.Validate.parse([]).run()
             let missingFile = workspace.appendingPathComponent("absent.toml")
-            try Policy.Validate.parse([missingFile.path]).run()
+            // A missing file is an error, never a pass (CI must not pass a typo).
+            await #expect(throws: ExitCode(2)) {
+                try Policy.Validate.parse([missingFile.path]).run()
+            }
             try await Policy.Export.parse([]).run()
             try await Policy.Export.parse(["--output", out.path]).run()
             #expect(FileManager.default.fileExists(atPath: out.path))
@@ -421,8 +424,9 @@ struct OperatorCommandRunTests {
             do {
                 try await Doctor.parse(["--json"]).run()
             } catch is ExitCode {}
-            try await Status.parse([]).run()
-            try await Status.parse(["--robot"]).run()
+            // rvd is not running in an isolated home: status exits 1.
+            await #expect(throws: ExitCode(1)) { try await Status.parse([]).run() }
+            await #expect(throws: ExitCode(1)) { try await Status.parse(["--robot"]).run() }
         }
         try await withCLIProcess(
             home: home,
@@ -624,8 +628,8 @@ struct OperatorCommandRunTests {
             }
         }
         try await withCLIProcess(home: home) {
-            try await Status.parse(["--json"]).run()
-            try await Status.parse(["--robot"]).run()
+            await #expect(throws: ExitCode(1)) { try await Status.parse(["--json"]).run() }
+            await #expect(throws: ExitCode(1)) { try await Status.parse(["--robot"]).run() }
         }
     }
 }

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVDomain
 import RVIPC
+import RVJudgePool
 import RVPolicy
 @testable import RVService
 
@@ -48,6 +49,28 @@ struct LocalHookDeciderTests {
         // The safe-lane judge-log row rvd would have written.
         let log = try fixture.configFileText("judge-log.jsonl")
         #expect(log.contains("\"note\":\"safe-lane"))
+    }
+
+    /// The write deadline follows the injected local deadline; production
+    /// keeps the C hook's 1 s.
+    @Test func theWriteDeadlineFollowsTheInjectedLocalDeadline() async throws {
+        let started = ContinuousClock.now
+        #expect(LocalHookDecider.writeDeadline(started: started)
+            == started + .seconds(1) - LocalHookDecider.replyMargin)
+        #expect(LocalHookDecider.writeDeadline(started: started, localDeadline: .seconds(5))
+            == started + .seconds(5) - LocalHookDecider.replyMargin)
+
+        // Started 2 s ago: past the real deadline, inside the injected one,
+        // so the safe-lane judge-log row still lands.
+        let fixture = try LocalHookFixture(judgeBundle: true, localDeadline: .seconds(120))
+        let local = await fixture.decider.decide(
+            host: .claude, stdin: claudeBash("git status", cwd: fixture.workspace),
+            started: .now - .seconds(2))
+        guard case .final = local else {
+            Issue.record("safe-lane call must be decided locally, got \(local)")
+            return
+        }
+        #expect(try fixture.configFileText("judge-log.jsonl").contains("\"note\":\"safe-lane"))
     }
 
     @Test func fileToolSecretDenyIsFinalAuditedAndMatchesRvd() async throws {
@@ -116,17 +139,20 @@ struct LocalHookDeciderTests {
     enum ModeFlip: String, CaseIterable, Sendable {
         case fileGlobal, shellGlobal, shellHost
 
-        var stdin: String {
+        /// A secret read is enforced in every mode, so the file door's
+        /// observable deny is a host MCP config write while rv's gateway is
+        /// in use (`MCPHostConfigDoor`).
+        func stdin(home: HomeDirectory) -> String {
             switch self {
-            case .fileGlobal: claudeFile("Read", path: "/Users/x/.ssh/id_rsa", cwd: "/tmp")
+            case .fileGlobal: claudeFile("Write", path: home.rawValue + "/.cursor/mcp.json", cwd: "/tmp")
             case .shellGlobal, .shellHost: claudeBash("touch /etc/x", cwd: "/tmp")
             }
         }
 
         var observe: Data {
             switch self {
-            case .fileGlobal, .shellGlobal: Data(#"{"guard":{"mode":"observe"}}"#.utf8)
-            case .shellHost: Data(#"{"guard":{"mode":"enforce","hosts":{"claude":"observe"}}}"#.utf8)
+            case .fileGlobal, .shellGlobal: Data(#"{"judge":{"mode":"live"},"guard":{"mode":"observe"}}"#.utf8)
+            case .shellHost: Data(#"{"judge":{"mode":"live"},"guard":{"mode":"enforce","hosts":{"claude":"observe"}}}"#.utf8)
             }
         }
     }
@@ -140,17 +166,18 @@ struct LocalHookDeciderTests {
     /// the flip never landing.
     @Test(arguments: ModeFlip.allCases)
     func guardModeFlipsNeverFinalizeAnObservedDeny(_ flip: ModeFlip) async throws {
-        let stdin = flip.stdin
-        let enforced = await (try LocalHookFixture(guardMode: "enforce")).decider
-            .decide(host: .claude, stdin: stdin)
+        let fixture = try LocalHookFixture(guardMode: "enforce")
+        let configDirectory = RVPolicyPaths.configDirectory(home: fixture.home)
+        try Data("{}".utf8).write(to: configDirectory.appendingPathComponent(MCPHostConfigPaths.gatewayConfigFileName))
+        let stdin = flip.stdin(home: fixture.home)
+        let enforced = await fixture.decider.decide(host: .claude, stdin: stdin)
         guard case .final(let deny) = enforced, deny.stdout.isEmpty == false else {
             Issue.record("expected a final enforce deny, got \(enforced)")
             return
         }
 
-        let fixture = try LocalHookFixture(guardMode: "enforce")
-        let config = RVPolicyPaths.configDirectory(home: fixture.home).appendingPathComponent("config.json")
-        let enforce = Data(#"{"guard":{"mode":"enforce"}}"#.utf8)
+        let config = configDirectory.appendingPathComponent("config.json")
+        let enforce = Data(#"{"judge":{"mode":"live"},"guard":{"mode":"enforce"}}"#.utf8)
         let observe = flip.observe
         let stop = UnfairLock(false)
         let flipper = Thread {
@@ -243,8 +270,18 @@ struct LocalHookFixture {
     let home: HomeDirectory
     let workspace: String
     let decider: LocalHookDecider
+    /// The judge pool both the evaluator and rvd ask; nil: no pool.
+    let judge: (any JudgeClient)?
 
-    init(judgeBundle: Bool = false, guardMode: String? = nil, repo: Bool = true) throws {
+    /// `localDeadline` defaults to `testLocalDeadline`; tests of the real
+    /// deadline pass `LocalHookDecider.localDeadline`. `judgeMode` defaults
+    /// to `live` (these tests characterize the judge deciding); nil writes
+    /// none (over the live judge `isolatedHomeDirectory` seeds), so the
+    /// judge runs in its default shadow.
+    init(
+        judgeBundle: Bool = false, guardMode: String? = nil, repo: Bool = true, judge: (any JudgeClient)? = nil,
+        judgeMode: String? = "live", localDeadline: Duration = testLocalDeadline
+    ) throws {
         let root = try isolatedHomeDirectory()
         let home = try #require(HomeDirectory(validating: root.path))
         let workspace = root.appendingPathComponent("work", isDirectory: true)
@@ -258,10 +295,13 @@ struct LocalHookFixture {
         }
         let config = RVPolicyPaths.configDirectory(home: home)
         try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
-        if let guardMode {
-            try Data(#"{"guard":{"mode":"\#(guardMode)"}}"#.utf8)
-                .write(to: config.appendingPathComponent("config.json"))
-        }
+        let sections = [
+            judgeMode.map { #""judge":{"mode":"\#($0)"}"# },
+            guardMode.map { #""guard":{"mode":"\#($0)"}"# },
+        ].compactMap(\.self)
+        // Always written: `isolatedHomeDirectory` seeds a live judge.
+        try Data("{\(sections.joined(separator: ","))}".utf8)
+            .write(to: config.appendingPathComponent("config.json"))
         if judgeBundle {
             let bundle = config.appendingPathComponent("models/\(JudgeRuntime.ftBundleName)", isDirectory: true)
             try FileManager.default.createDirectory(
@@ -271,13 +311,15 @@ struct LocalHookFixture {
         }
         self.home = home
         self.workspace = workspace.path
-        self.decider = LocalHookDecider(home: home)
+        self.decider = LocalHookDecider(home: home, judge: judge, localDeadline: localDeadline)
+        self.judge = judge
     }
 
     /// rvd's reply for the same call, from a fresh runtime over this home.
     func rvdReply(host: HookHost, stdin: String) async throws -> HookEvaluateReply {
         let runtime = hookTestRuntime(
-            home: home, allowOnceDirectory: try isolatedAllowOnceDirectory())
+            home: home, allowOnceDirectory: try isolatedAllowOnceDirectory(),
+            judge: judge.map { PoolJudgePort(client: $0) } ?? LiveJudgePort())
         let response = await runtime.dispatch(
             IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: host, stdin: stdin))),
             context: peerHookContext()

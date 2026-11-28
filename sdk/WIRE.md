@@ -175,7 +175,8 @@ core-packs readiness. First failure wins.
 
 ## 4. Methods
 
-`Sources/RVIPC/IPCMethods.swift`. All 13 operations are unary request/response.
+`Sources/RVIPC/IPCMethods.swift`. All 17 operations are unary request/response
+(`events` is a bounded long poll, still one request and one reply).
 `cwd`/`host`/`session` inputs are untrusted metadata: they route and label, they
 never confer authority (§7 of `sdk/README.md`, identity model).
 
@@ -194,6 +195,10 @@ never confer authority (§7 of `sdk/README.md`, identity model).
 | 11 | `rulePreview` | `RulePreviewParams` | `RulePreviewReply` | Never writes. |
 | 12 | `ruleSave` | `RuleSaveParams` | `RuleSaveReply` | **Operator-only.** Draft must echo the preview. Refused over the same-UID SDK socket with `authorizationDenied`. |
 | 13 | `policyStatus` | `PolicyStatusParams` | `PolicyStatusReply` | Read-only diagnostic (additive, `sdk/VERSIONING.md` §3). Python SDK: raw-only. See §4.6. |
+| 14 | `events` | `EventsParams` | `EventsReply` | Live decisions, asks and resolutions; long poll up to 5 s. **Owner only**: a peer whose uid is not rvd's gets `authorizationDenied`; asks, resolutions and session ids only for callers `pendingList` admits. Additive; not in the Python SDK yet (Swift clients: `EventsCall`). See §4.7. |
+| 15 | `proposeLoosen` | `ProposeLoosenParams` | `ProposeLoosenReply` | Files one loosen as a proposal; never applies. A kernel-attested peer running as rvd's user. Implicit-hello eligible. See §4.8. |
+| 16 | `listProposals` | `ListProposalsParams` | `ListProposalsReply` | Read-only. A kernel-attested peer running as rvd's user. See §4.8. |
+| 17 | `decideProposal` | `DecideProposalParams` | `DecideProposalReply` | A peer running as rvd's user; where rvd shows its own prompt (macOS) only the genuine rv CLI (the manifest's `.cli`, or with no manifest rvd's own sibling `rv-cli`), else the owner's password for `approve` and `reject` alike. `approve` is applied only after rvd's own owner check on rvd's text for the stored row, bound by `contentHash`. Implicit-hello eligible. See §4.8. |
 
 ### 4.1 Evaluate family
 
@@ -290,6 +295,110 @@ policy on every evaluation and keeps no last-good copy).
   `policyStatusVariants_bytesMatchGoldenAndRoundTrip` (request with `cwd`, a
   failed load with its `problem`, and `busy`).
 
+### 4.7 Live events
+
+`Sources/RVIPC/IPCEvents.swift`, `Sources/RVService/LiveEventBus.swift`. rvd
+publishes each hook decision it replied with, each new pending ask and each
+resolution once, into one ring of the last 256 events, numbered from 1 per rvd
+lifetime (`stream`, a UUID).
+
+- `EventsParams{stream?, after?: uint64, waitMs?: int}`. First call: `{}`
+  (start at the live head, no backlog) or `{"after":0}` (from the oldest event
+  rvd still holds). Later calls echo the reply's `stream` and `cursor`. With
+  nothing ready, rvd waits up to `waitMs` (capped at 5000) for the next event;
+  the client's request timeout must cover `waitMs` plus its normal budget. At
+  most 8 polls wait at once; more answer at once (empty). A client whose empty
+  reply came back well before its `waitMs` should pause (about a second) before
+  polling again rather than spin.
+- `EventsReply{stream, cursor: uint64, missed: uint64, resync: bool, events}`.
+  `missed > 0`: that many events were dropped before the first one here because
+  the caller read too slowly ("missed N"). `resync`: the cursor's stream is gone
+  (rvd restarted) or impossible; reading restarted at the oldest retained event
+  and an unknown number were lost, so reload derived state (`pendingList`).
+- `LiveEvent{seq, atMs: int64 (ms since 1970), kind, <kind>: body}`. Kinds:
+  `decision` (`LiveDecision{verdict: allowed|denied|refused, host, tool:
+  Bash|Read|Edit|Write, command?, path?, cwd?, rule?, session?, timedOut}`),
+  `ask` (`{item: PendingListItem}`, the `pendingList` projection, no command),
+  `resolution` (`{id, host, outcome: allowOnce|createRule|deny|expired|
+  canceled|timedOut|consumed}`). **Open set**: a decoder maps an unknown
+  `kind`, or a known kind whose body it cannot decode, to an opaque unknown
+  event and keeps its `seq`. New kinds are additive.
+- Who sees what: any kernel-attested peer running as rvd's user may call
+  `events` (XPC: audit-token euid; socket: `SO_PEERCRED` on Linux, `getpeereid`
+  at accept on macOS). Each reply holds no more than `pendingList` would show
+  that caller: a caller `pendingList` admits (a same-user socket session, or an
+  XPC peer with the `service`/`workspaceHost` role) gets every event; any other
+  owner peer gets `decision` events only, without `session`. Hidden events
+  still move `cursor`, and a poll whose batch is all hidden keeps waiting.
+- Redaction (`CommandLineRedaction`): `command`, `path` and `cwd` hide
+  credentials: `KEY=value` with a secret-shaped key, known token prefixes,
+  `Bearer x`, URL userinfo passwords (`https://bob:[redacted]@host`), `-u` /
+  `--user name:password` and `-uname:password`, the value of a flag whose
+  whole name is a secret's (`--password x`, `--api-key x`; never a following
+  flag; `--max-tokens` and `--secret-id` are not secrets), per-program
+  password flags wherever the program sits in the command (MySQL `-pVALUE`,
+  `sshpass -p`, `docker login -p`, `redis-cli -a`), and secret-named headers
+  (`-H 'X-Api-Key: v'`). `$HOME` is shown as `~`, control characters are flattened, and text
+  stops at 512 bytes then `…`. `session` only when it is an opaque id. A
+  timed-out reply is `refused` with `rule: "rv.timeout"`.
+- Skew: an rvd from before `events` cannot decode the method key and answers
+  `decodeFailed` on a live handshake; clients read that (or `unknownMethod`) as
+  "unsupported" (`EventsCall.isUnsupported`) and keep polling `pendingWatch`.
+  `events` has no implicit hello: hello first.
+- Publishing never waits on a reader; a reader that stops reading only falls
+  behind the ring. A socket peer that pipelines requests and never reads its
+  replies is disconnected once a reply waits 10 s to be sent.
+- A subscriber keeps rvd busy: while polls keep arriving, rvd's idle exit
+  (`--idle-exit-seconds`) does not fire. Stop polling to let it exit.
+
+### 4.8 Loosen proposals
+
+`Sources/RVIPC/IPCProposals.swift`, `Sources/RVService/LoosenProposals.swift`.
+An agent's loosen is stored by rvd and applied only after the device owner
+approves that exact proposal.
+
+- `PolicyLoosen{kind, ...}`, a closed set decoded strictly (an unknown kind or
+  any extra key fails): `allowRule{rule, reason}`, `allowCommand{command,
+  reason}`, `safetyNormal{}`, `packOff{pack}` (one exact pack id), `packsOff{packs}`
+  (2 to 32 distinct exact pack ids, short enough that rvd's prompt lists every
+  one: the CLI expands a category or preset when it files, into one proposal,
+  all or none). Bounds: ids 128 bytes, command
+  4096, reason 280; `from`/`cwd` labels 1024 (stored cut to 256).
+- `ProposalItem{id: "p-N", change, from?, cwd?, createdAtMs, contentHash,
+  status: pending|approved|rejected|expired, decidedAtMs?, declineReason?}`.
+  `contentHash` is SHA-256 hex over a length-prefixed encoding of
+  `rv.loosen.v1`, id, the change's fields, `from` and `cwd`.
+- `proposeLoosen` -> `{outcome: filed|invalid|full|unavailable, proposal?,
+  created, problem?}`. The same pending change returns the existing proposal
+  (`created: false`), whoever filed it. At most 32 pending, and 8 per proposer: the
+  connection rvd saw (macOS audit session, Linux process session, else pid),
+  never the `from` label;
+  a pending one expires after 7 days.
+- `decideProposal{id, contentHash, decision: approve|reject, reason?, proof?,
+  clientSemver}` -> `{outcome: approved|rejected|changed|notFound|notPending|
+  ownerRefused|invalid|applyFailed|unavailable, proposal?, owner?, problem?}`.
+  A hash that is not the stored row's, or a row whose content no longer hashes
+  to the hash rvd recorded, is `changed`, before any prompt. `approve` runs
+  rvd's owner check (macOS: rvd's prompt; Linux: `proof.password`) with rvd's
+  own text (`approve rv proposal p-N: <change> [<fingerprint>]`), then
+  re-checks the hash under the store lock, applies and marks it approved;
+  a failed apply leaves it pending (`applyFailed`). A change too long for the
+  prompt is shown from its start, marked cut, with the fingerprint. Where rvd
+  shows its own prompt, only the genuine rv CLI may decide (else
+  `authorizationDenied`, before any prompt): the manifest's `.cli` role, or,
+  with no manifest, the peer whose audit-token-bound code is the exact on-disk
+  `rv-cli` (or `rv`) beside rvd, signed by rvd's team with no injection
+  entitlement; one prompt per proposal at a time and not again
+  within 10 s (`ownerRefused` with `owner.outcome: busy`); where rvd checks a
+  password, `reject` needs `proof.password` too. The hash has no key: what
+  binds an approval is that the row still hashes to the hash the owner was
+  shown.
+- Live event kind `proposal`: `{id, status, kind, from?}`, published on filing,
+  approving, declining and every expiry rvd's sweeps find; visible only to callers `pendingList`
+  admits.
+- Skew: an rvd from before these methods answers `decodeFailed`; the CLI then
+  refuses the loosen (nothing changes).
+
 ## 5. Domain value shapes
 
 Sources in `Sources/RVDomain/`. SDK decoders must implement the strictness below;
@@ -382,7 +491,8 @@ impossible combinations (the Swift side throws `EvaluationResultDecodingError`):
 - `exitCode` is int32; `generation`/`afterGeneration` are uint64;
   `idleExitSeconds`/counts are ints; `elapsedMs` is a JSON number.
 - **No `Date` values cross `rv.ipc.v1`.** (The pending ledger has dates; the IPC
-  projection does not.) SDKs need no date codec for this contract.
+  projection does not.) SDKs need no date codec for this contract. Live events
+  carry their time as `atMs`, an integer (ms since 1970).
 
 ## 6. Timeouts and budgets
 

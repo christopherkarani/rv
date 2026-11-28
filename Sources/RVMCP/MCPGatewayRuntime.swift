@@ -135,6 +135,12 @@ public enum MCPLaunchPlanner {
                 planned.append((MCPGatewayCore.Upstream(definition: definition, secretValues: scrubbed), .remote(launch)))
                 continue
             }
+            // Before anything is resolved: a secret named in `args` would
+            // land in the process's arguments, where `ps` shows it.
+            if let secret = argumentSecret(definition) {
+                planned.append(refused(definition, .secretInArguments(secret)))
+                continue
+            }
             if definition.placeholders.isEmpty == false {
                 switch placeholderServer(
                     definition, configuration: configuration, secrets: secrets, resolver: resolver,
@@ -148,39 +154,32 @@ public enum MCPLaunchPlanner {
                 }
                 continue
             }
-            if requireSandbox {
+            switch sealRefusal(definition, configuration: configuration, requireSandbox: requireSandbox) {
+            case .refusedAlone(let reason)?:
                 // Refused alone, before its secrets are resolved or a cage
                 // is made: the other servers still serve.
-                guard let policy = definition.sandbox else {
-                    planned.append(refused(
-                        definition, .sandbox("\(name) needs a sandbox; add \"sandbox\" to its mcp.json entry")))
-                    continue
-                }
-                if policy.network {
-                    planned.append(refused(
-                        definition, .sandbox("\(name) stays off the network; list the hosts it needs in sandbox.hosts")))
-                    continue
-                }
-            } else if configuration.managed?.mcp.requireSandbox == true {
-                // No cage here (`requireSandbox` is the platform's cage):
-                // the organization's rule is kept only by not starting it.
-                return .failure(.sandbox(MCPPlatformSupport.organizationSandboxUnenforced(server: name)))
+                planned.append(refused(definition, .sandbox(reason)))
+                continue
+            case .failsPlan(let reason)?:
+                return .failure(.sandbox(reason))
+            case nil: break
             }
             var environment = sandboxEnvironment(baseEnvironment)
             for (key, value) in definition.environment { environment[key] = value }
-            let referenced = Set(definition.secrets.values).union(definition.args.flatMap { MCPSecretReference.names(in: $0) ?? [] })
             let resolved: [String: String]
             switch resolve(
-                referenced.sorted(), server: name, configuration: configuration, secrets: secrets, resolver: resolver,
+                referencedSecrets(definition), server: name, configuration: configuration, secrets: secrets, resolver: resolver,
                 into: .stdioProcess, now: now)
             {
             case .failure(let error): return .failure(error)
             case .success(let values): resolved = values
             }
+            // Secrets reach the server only through its environment;
+            // `argumentSecret` refused any `${secret:}` in its args above.
             for (variable, secretName) in definition.secrets { environment[variable] = resolved[secretName] }
-            let args = definition.args.map { MCPSecretReference.substitute($0, values: resolved) }
             let launch = MCPUpstreamLaunch(
-                server: name, executable: envPath, arguments: [definition.command] + args, environment: environment)
+                server: name, executable: envPath, arguments: [definition.command] + definition.args,
+                environment: environment)
             switch sandbox(definition, launch, .standard) {
             case .failure(let error): return .failure(error)
             case .success(let caged):
@@ -194,8 +193,8 @@ public enum MCPLaunchPlanner {
         return .success(planned)
     }
 
-    /// A local server with `placeholders`: real values for its `secrets` and
-    /// `args` as for any server, placeholders leased for the rest, and a cage
+    /// A local server with `placeholders`: real values for its `secrets` as
+    /// for any server, placeholders leased for the rest, and a cage
     /// that may reach the secrets gateway. A placeholder refusal refuses this
     /// server only (`.refused`); a failure any server would hit fails the plan.
     /// Every refusal that needs no value comes before its own secrets are
@@ -235,10 +234,9 @@ public enum MCPLaunchPlanner {
             lease.revoke()
             return refuse(.variableCollision(clash.name))
         }
-        let referenced = Set(definition.secrets.values).union(definition.args.flatMap { MCPSecretReference.names(in: $0) ?? [] })
         let resolved: [String: String]
         switch resolve(
-            referenced.sorted(), server: name, configuration: configuration, secrets: secrets, resolver: resolver,
+            referencedSecrets(definition), server: name, configuration: configuration, secrets: secrets, resolver: resolver,
             into: .stdioProcess, now: now)
         {
         case .failure(let error):
@@ -247,9 +245,9 @@ public enum MCPLaunchPlanner {
         case .success(let values): resolved = values
         }
         for (variable, secretName) in definition.secrets { environment[variable] = resolved[secretName] }
-        let args = definition.args.map { MCPSecretReference.substitute($0, values: resolved) }
         let launch = MCPUpstreamLaunch(
-            server: name, executable: envPath, arguments: [definition.command] + args, environment: environment)
+            server: name, executable: envPath, arguments: [definition.command] + definition.args,
+            environment: environment)
         // By value, under any name: an alias secret, an `env` literal, an argument.
         if lease.holdsRealValue(environment: launch.environment, arguments: launch.arguments) {
             lease.revoke()
@@ -273,6 +271,77 @@ public enum MCPLaunchPlanner {
                 MCPGatewayCore.Upstream(definition: definition, secretValues: scrubbed),
                 .placeholderBound(caged, MCPPlaceholderBinding(lease: lease))))
         }
+    }
+
+    /// How a local server without placeholders is refused for its
+    /// sandbox, judged from mcp.json alone before anything is resolved.
+    package enum SealRefusal: Sendable, Equatable {
+        /// Not started; the other servers still serve.
+        case refusedAlone(String)
+        /// The whole plan fails.
+        case failsPlan(String)
+    }
+
+    /// Where the cage is enforced (`requireSandbox`), a server needs a
+    /// sandbox with the network closed (hosts listed in sandbox.hosts).
+    /// Where it is not, the organization's `requireSandbox` is kept only by
+    /// starting nothing. `rv mcp list` asks the same question.
+    package static func sealRefusal(
+        _ definition: MCPServerDefinition, configuration: MCPConfiguration, requireSandbox: Bool
+    ) -> SealRefusal? {
+        let name = definition.name
+        if requireSandbox {
+            guard let policy = definition.sandbox else {
+                return .refusedAlone("\(name) needs a sandbox; add \"sandbox\" to its mcp.json entry")
+            }
+            if policy.network {
+                return .refusedAlone("\(name) stays off the network; list the hosts it needs in sandbox.hosts")
+            }
+            return nil
+        }
+        if configuration.managed?.mcp.requireSandbox == true {
+            return .failsPlan(MCPPlatformSupport.organizationSandboxUnenforced(server: name))
+        }
+        return nil
+    }
+
+    /// The secrets a local server's launch resolves: its `secrets` values,
+    /// delivered as environment variables. A `${secret:}` in `args` is
+    /// never resolved (`argumentSecret` refuses the server first).
+    package static func referencedSecrets(_ definition: MCPServerDefinition) -> [String] {
+        Set(definition.secrets.values).sorted()
+    }
+
+    /// How a local server's `args` would put a secret in its command line,
+    /// or nil. Such a server is not started: arguments are readable by
+    /// every user on the machine (`ps`, `/proc/<pid>/cmdline`), so a secret
+    /// goes by environment variable or not at all.
+    ///
+    /// Two ways, checked whatever the command is:
+    /// - `${secret:NAME}` in an arg. An arg that is not a valid template
+    ///   counts too: rv does not guess what it would expand to.
+    /// - `$VAR` or `${VAR}` for a variable in its `secrets`. A shell
+    ///   (`sh -c "srv --token $VAR"`) or any launcher that expands it puts
+    ///   the value in its child's arguments.
+    package static func argumentSecret(_ definition: MCPServerDefinition) -> MCPArgumentSecret? {
+        guard definition.remote == nil else { return nil }
+        for arg in definition.args where arg.contains("${secret:") {
+            return .reference(MCPSecretReference.names(in: arg)?.first ?? "?")
+        }
+        let variables = Set(definition.secrets.keys)
+        guard variables.isEmpty == false else { return nil }
+        for arg in definition.args {
+            if let variable = MCPArgumentSecret.expandedVariables(in: arg).first(where: variables.contains) {
+                return .expanded(variable: variable, secret: definition.secrets[variable] ?? variable)
+            }
+        }
+        return nil
+    }
+
+    /// Why a server with a secret in its arguments is off, and the fix, on
+    /// one line.
+    package static func argumentSecretMessage(_ found: MCPArgumentSecret) -> String {
+        found.reason + " to every user; " + found.fix
     }
 
     /// A server planned not to start: no secret values, no launch.
@@ -344,7 +413,7 @@ public enum MCPLaunchPlanner {
         // `delivery` says, so environment-only policy forbids it outright.
         case .organizationPolicy(.environmentDelivery):
             "organization policy sets secrets.allowEnvironmentDelivery to false, "
-                + "and a stdio server receives secrets in its environment or arguments"
+                + "and a stdio server receives secrets in its environment"
         case .expired(let date): "expired at \(SecretExpiry.text(date))"
         case .resolution(let error): error.message
         case .unusableToken, .unusableCredentials, .unusableEnvironmentValue, .notText, .lineBreak: "not usable as text"
@@ -408,6 +477,8 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
     private let event: @Sendable (AuditEvent) -> Void
     private let log: @Sendable (String) -> Void
     private let logRelay: MCPLogRelay
+    /// Where a `.notice` goes besides stderr: the person's terminal.
+    private let notice: (@Sendable (String) -> Void)?
     private let writeBufferBytes: Int
     private let clientStallSeconds: TimeInterval
     /// `MCPGatewayRuntime.stopGrace`, unless a test widens it.
@@ -483,8 +554,10 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         audit: @escaping @Sendable (MCPCallRecord) -> Void,
         event: @escaping @Sendable (AuditEvent) -> Void = { _ in },
         log: @escaping @Sendable (String) -> Void,
+        notice: (@Sendable (String) -> Void)? = nil,
         placeholdersBound: @escaping @Sendable (String, [SecretDefinition]) -> Void = { _, _ in }
     ) {
+        self.notice = notice
         self.core = core
         self.connections = connections
         self.relaunch = relaunch
@@ -971,6 +1044,9 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
                 event(item)
             case .log(let text):
                 log(text)
+            case .notice(let text):
+                log(text)
+                notice?(text)
             case .stopUpstream(let server):
                 stopUpstream(server)
             case .restartUpstream(let server, let launch):

@@ -42,6 +42,20 @@ public enum RVPolicyPaths: Sendable {
         configDir.appendingPathComponent(".pending-approvals.lock", isDirectory: false)
     }
 
+    /// Loosen proposals rvd stores for the owner (F2).
+    public static func loosenProposalsFile(inConfigDir configDir: URL) -> URL {
+        configDir.appendingPathComponent("loosen-proposals.jsonl", isDirectory: false)
+    }
+
+    /// The last rule `rv rule` saved, for `rv rule undo` (F4).
+    public static func lastRuleFile(inConfigDir configDir: URL) -> URL {
+        configDir.appendingPathComponent("last-rule.json", isDirectory: false)
+    }
+
+    public static func loosenProposalsLockFile(inConfigDir configDir: URL) -> URL {
+        configDir.appendingPathComponent(".loosen-proposals.lock", isDirectory: false)
+    }
+
     public static func typedRulesFile(inConfigDir configDir: URL) -> URL {
         configDir.appendingPathComponent("typed-rules.json", isDirectory: false)
     }
@@ -183,6 +197,9 @@ public enum RVPolicyPaths: Sendable {
             denylistLockFile(inConfigDir: configDir),
             pendingApprovalsFile(inConfigDir: configDir),
             pendingApprovalsLockFile(inConfigDir: configDir),
+            loosenProposalsFile(inConfigDir: configDir),
+            loosenProposalsLockFile(inConfigDir: configDir),
+            lastRuleFile(inConfigDir: configDir),
             egressLoadedSnapshotFile(inConfigDir: configDir),
             egressDenialsFile(inConfigDir: configDir),
             egressDenialsLockFile(inConfigDir: configDir),

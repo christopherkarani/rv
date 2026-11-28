@@ -705,10 +705,11 @@ grep -Eq '^claude +block +wired' "$WORK/hosts.txt"
 check install "rv host list: claude block wired" $? "$(head -3 "$WORK/hosts.txt" | tr '\n' ' ')"
 
 as_owner rv service restart > "$WORK/svc.log" 2>&1
-r1=$?; as_owner rv service status | grep -q 'state=running'
+r1=$?; out=$(as_owner rv service status); [[ $out == *state=running* ]]
 check install "rv service restart restarts rvd" $(( r1 | $? ))
 pkill -TERM -u "$OWNER" -x rvd; for _ in $(seq 30); do pgrep -u "$OWNER" -x rvd >/dev/null || break; sleep 0.2; done
-as_owner rv service status | grep -q 'state=down'
+# rv service status exits 1 while rvd is down; read its text, not its status.
+out=$(as_owner rv service status || true); [[ $out == *state=down* ]]
 check install "stopping rvd (no 'rv service stop' exists: kill it) shows state=down" $?
 STOPPED_FOR_GATE=1
 
@@ -723,11 +724,11 @@ decision() { python3 -c 'import json,sys
 t=sys.stdin.read().strip()
 if not t: print("allow"); sys.exit()
 d=json.loads(t)["hookSpecificOutput"]; r=d.get("permissionDecisionReason","")
-print(d["permissionDecision"] + ("+code" if "allow-once" in r else ""))'; }
+print(d["permissionDecision"] + ("+code" if "rv unlock" in r else ""))'; }
 
 # rvd down first (it was stopped above)
-out="$(hook 'git status')"; [[ "$(printf '%s' "$out" | decision)" == "ask" && "$out" == *"RV daemon is not reachable"* ]]
-check gate "rvd down: Claude gets its native ask with 'RV daemon is not reachable' (RV_HOOK_WHEN_DOWN default)" $? "$out"
+out="$(hook 'git status')"; [[ "$(printf '%s' "$out" | decision)" == "ask" && "$out" == *"(rv.hook/unreachable)"* ]]
+check gate "rvd down: Claude gets its native ask with the rv.hook/unreachable stop (RV_HOOK_WHEN_DOWN default)" $? "$out"
 out="$(hookjson Bash command 'git status' | as_owner env RV_HOOK_WHEN_DOWN=deny rv hook --host claude)"; [[ "$(printf '%s' "$out" | decision)" == "deny" ]]
 check gate "rvd down, RV_HOOK_WHEN_DOWN=deny: deny" $? "$out"
 out="$(hookjson Bash command 'git status' | as_owner env RV_HOOK_WHEN_DOWN=allow rv hook --host claude)"; [[ "$(printf '%s' "$out" | decision)" == "ask" ]]
@@ -736,7 +737,7 @@ out="$(printf '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{
 [[ "$st" == "2" && "$out" == *'"decision":"block"'* ]]
 check gate "rvd down, Codex host: block and exit 2" $? "exit $st $out"
 as_owner rv service start > "$WORK/svc-start.log" 2>&1
-as_owner rv service status | grep -q 'state=running'
+out=$(as_owner rv service status); [[ $out == *state=running* ]]
 check gate "rv service start brings rvd back" $?
 
 audit_lines_before=0; [[ -f "$OWNER_HOME/.config/rv/audit.jsonl" ]] && audit_lines_before=$(wc -l < "$OWNER_HOME/.config/rv/audit.jsonl")
@@ -754,12 +755,12 @@ lines_b=$(cat "$OWNER_HOME/.config/rv/audit.jsonl" 2>/dev/null | wc -l)
 [[ "$got" == "deny" ]]; check gate "rv's self-protection: 'rv host mode claude off' from the agent is refused" $? "$got"
 
 # allow-once: the 'ask' approved by the owner
-out="$(hook 'git clean -fd')"; code="$(printf '%s' "$out" | grep -o 'allow-once [0-9a-f]\{6\}' | head -1 | cut -d' ' -f2)"
+out="$(hook 'git clean -fd')"; code="$(printf '%s' "$out" | grep -oE '(unlock|allow-once) [0-9a-f]{6}' | head -1 | cut -d' ' -f2)"
 as_agent rv allow-once "$code" > "$WORK/ao-agent.log" 2>&1; [[ $? != 0 ]]
 check gate "allow-once from the agent (no TTY) is refused" $? "$(cat "$WORK/ao-agent.log")"
 as_owner "$TOOLS/pty_run.py" 60 assword wrong-password -- rv allow-once "$code" > "$WORK/ao-wrong.log" 2>&1; [[ $? != 0 ]]
 check gate "allow-once with a wrong password is refused" $?
-out="$(hook 'git clean -fd')"; code="$(printf '%s' "$out" | grep -o 'allow-once [0-9a-f]\{6\}' | head -1 | cut -d' ' -f2)"
+out="$(hook 'git clean -fd')"; code="$(printf '%s' "$out" | grep -oE '(unlock|allow-once) [0-9a-f]{6}' | head -1 | cut -d' ' -f2)"
 as_owner "$TOOLS/pty_run.py" 60 assword "$PASSWORD" -- rv allow-once "$code" > "$WORK/ao.log" 2>&1
 check gate "the owner redeems the allow-once code with the login password" $? "$(tail -2 "$WORK/ao.log")"
 g1="$(hook 'git clean -fd' | decision)"; g2="$(hook 'git clean -fd' | decision)"
@@ -803,8 +804,8 @@ check gate "observe: rv host list shows claude observe" $?
 g1="$(hook 'git reset --hard' | decision)"; g2="$(hook 'cat .env' | decision)"; g3="$(hook 'pkill rvd' | decision)"
 [[ "$g1" == "allow" && "$g2" == "allow" ]]; check gate "observe: would-be denies run" $? "reset=$g1 env=$g2"
 [[ "$g3" == "deny" ]]; check gate "observe: rv's self-protection (pkill rvd) still blocks" $? "$g3"
-as_owner rv blocks | grep -q 'observed ask'
-check gate "observe: rv blocks marks what enforce would have done (observed ask/deny)" $?
+as_owner rv blocks | grep -q '◐ Would stop'
+check gate "observe: rv blocks marks what guard mode would have done (◐ Would stop)" $?
 pkill -TERM -u "$OWNER" -x rvd; for _ in $(seq 30); do pgrep -u "$OWNER" -x rvd >/dev/null || break; sleep 0.2; done
 out="$(hook 'git reset --hard' 2>&1)"
 [[ "$out" == *"allowed without being checked"* ]]
@@ -927,7 +928,7 @@ EOF
   as_owner rv mcp check > "$WORK/mcp-check.log" 2>&1; st=$?
   [[ "$st" != 0 ]] && grep -q "edited outside rv" "$WORK/mcp-check.log"
   check mcp "a hand-written mcp.json is untrusted (rv mcp check fails)" $? "$(head -2 "$WORK/mcp-check.log")"
-  as_agent rv mcp serve > "$WORK/mcp-untrusted.log" 2>&1
+  as_agent rv mcp serve < /dev/null > "$WORK/mcp-untrusted.log" 2>&1
   grep -q "not launching MCP servers" "$WORK/mcp-untrusted.log"
   check mcp "untrusted mcp.json: rv mcp serve launches nothing" $?
   as_owner "$TOOLS/pty_run.py" 90 assword wrong-password -- rv mcp trust > "$WORK/trust-wrong.log" 2>&1; [[ $? != 0 ]]

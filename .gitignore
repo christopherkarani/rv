@@ -2,6 +2,12 @@
 .swiftpm/
 xcuserdata/
 .DS_Store
+# Editors and local env
+.vscode/
+.idea/
+*.swp
+.env
+.env.*
 .worktrees/
 # Agent / editor leftovers — not product
 .agents/
@@ -26,3 +32,5 @@ sdk/python/build/
 sdk/python/dist/
 **/__pycache__/
 **/*.pyc
+# Laya judge harness output (Scripts/laya/eval/README.md)
+Scripts/laya/eval/out/

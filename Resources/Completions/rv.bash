@@ -2,14 +2,17 @@ _rv() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   local cmd="${COMP_WORDS[1]}"
   if [[ $COMP_CWORD -eq 1 ]]; then
-    COMPREPLY=( $(compgen -W "run opencode workspace test explain packs policy scan allow-once allowlist service hook setup init uninstall doctor safety blocks host audit secrets login mcp managed report operator egress" -- "$cur") )
+    COMPREPLY=( $(compgen -W "run opencode box workspace test try term wait undo why explain check prompt news packs protect policy rule scan unlock allow-once allowlist service hook setup init uninstall doctor safety proposals blocks log guard watch host pause audit secrets login mcp managed report operator egress" -- "$cur") )
     return
   fi
   case "$cmd" in
+    box)
+      COMPREPLY=( $(compgen -W "list setup tidy --linux --mac --profile" -- "$cur") )
+      ;;
     workspace)
       COMPREPLY=( $(compgen -W "start attach status close" -- "$cur") )
       ;;
-    allow-once)
+    unlock|allow-once)
       COMPREPLY=( $(compgen -W "mint list clear" -- "$cur") )
       ;;
     allowlist)
@@ -17,6 +20,9 @@ _rv() {
       ;;
     packs)
       COMPREPLY=( $(compgen -W "enable disable info" -- "$cur") )
+      ;;
+    rule)
+      COMPREPLY=( $(compgen -W "keep undo" -- "$cur") )
       ;;
     policy)
       if [[ $COMP_CWORD -eq 3 && "${COMP_WORDS[2]}" == ceiling ]]; then
@@ -30,6 +36,9 @@ _rv() {
       ;;
     safety)
       COMPREPLY=( $(compgen -W "normal strict" -- "$cur") )
+      ;;
+    proposals)
+      COMPREPLY=( $(compgen -W "list approve reject" -- "$cur") )
       ;;
     host)
       COMPREPLY=( $(compgen -W "list mode" -- "$cur") )

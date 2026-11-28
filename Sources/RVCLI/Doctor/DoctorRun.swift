@@ -74,6 +74,24 @@ struct DoctorOutcome: Equatable, Sendable {
 }
 
 enum DoctorRun {
+    /// One `rv doctor`: rvd's snapshot is asked for while the local probes
+    /// (host files, launchd, trust, leftovers) run, so the slower of the two
+    /// sets the time, not their sum. A healthy rvd's snapshot also spares
+    /// the in-process pack compile (`ServiceClient.diagnostics`). Nil when
+    /// there is no HOME to inspect.
+    static func collect(
+        environment: () -> DoctorEnvironment?,
+        client: ServiceClient,
+        appearance: CLIAppearance
+    ) async -> DoctorOutcome? {
+        async let diagnostics = client.diagnostics()
+        guard let environment = environment() else {
+            _ = await diagnostics
+            return nil
+        }
+        return run(environment: environment, diagnostics: await diagnostics, appearance: appearance)
+    }
+
     static func run(
         environment: DoctorEnvironment,
         diagnostics: ServiceDiagnosticResult,
@@ -140,7 +158,7 @@ enum DoctorRun {
         var service = snapshot.health.service
         service.fix = serviceFix(snapshot.health, paths: paths)
         service.trust = environment.install?.daemonTrust
-        return DoctorViewModel(
+        var model = DoctorViewModel(
             service: service,
             packs: packsView(
                 snapshot.packs,
@@ -165,6 +183,9 @@ enum DoctorRun {
             blocksEnabled: DenialLedgerPreferences.isEnabled(
                 inConfigDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true)
             ),
+            judgeLive: GuardConfig.read(
+                configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true)
+            ).judgeDecides,
             leftovers: environment.leftovers,
             problems: (environment.install.map {
                 DoctorInstallChecks.problems(paths: paths, fileManager: environment.fileManager, probes: $0)
@@ -173,7 +194,21 @@ enum DoctorRun {
                     + [DoctorInstallChecks.systemdUserManager(
                         $0.systemdUserManagerReachable, health: snapshot.health, paths: paths)].compactMap { $0 }
             } ?? []) + judgeProblems(environment: environment, diagnostics: diagnostics, paths: paths)
+                + packsConfigProblems(home: environment.home)
         )
+        model.modeWord = modeWord(GuardModeResolution.resolve(
+            GuardConfig.read(home: environment.home), host: nil,
+            environment: ProcessInfo.processInfo.environment
+        ))
+        return model
+    }
+
+    /// Q1's mode words: `guarding` blocks, `watching` logs what rv would stop.
+    static func modeWord(_ mode: GuardMode) -> String {
+        switch mode {
+        case .enforce: CommandVocabulary.PlannedWord.guarding
+        case .observe: CommandVocabulary.PlannedWord.watching
+        }
     }
 
     /// The judge rows: why the pool agent is not running, a manifest that
@@ -188,7 +223,8 @@ enum DoctorRun {
             [
                 DoctorJudgeChecks.agent(
                     paths: paths, fileManager: environment.fileManager,
-                    loaded: probes.judgeLoaded, bundleInstalled: probes.judgeBundleInstalled),
+                    loaded: probes.judgeLoaded, bundleInstalled: probes.judgeBundleInstalled,
+                    loadedInBothDomains: probes.judgeLoadedInBothDomains),
                 DoctorJudgeChecks.manifestRole(
                     lacksJudge: DoctorJudgeChecks.lacksJudge(paths: paths, manifestRoles: probes.manifestRoles)),
             ].compactMap { $0 }
@@ -235,6 +271,21 @@ enum DoctorRun {
             )
         case .unreadable:
             DoctorPacksView(enabled: [], registry: .broken)
+        }
+    }
+
+    /// Each `[packs]` line rv does not read, by file and line: a misspelt
+    /// key or entry, or a pack id a bundle update dropped (G6b). The doors
+    /// skip such a line, so the pack it names is not enforced; the owner
+    /// is told where. An unreadable file is the broken pack registry row.
+    static func packsConfigProblems(home: HomeDirectory) -> [DoctorProblem] {
+        guard let problems = try? PacksFacade.configProblems(home: home) else { return [] }
+        let file = DisplayedText.field(PacksConfigStore.configURL(home: home).path)
+        return problems.map { problem in
+            let location = problem.line.map { "\(file):\($0)" } ?? file
+            return DoctorProblem(
+                id: "packs-config", severity: .warn,
+                summary: "\(location)  [packs] \(problem.problem); rv skips this line", fix: problem.fix)
         }
     }
 

@@ -169,6 +169,15 @@ struct RVDLifecycleGuardTests {
         #expect(RVDStopGuard.stopsRVD(command), "\(command)")
     }
 
+    @Test("rvd --version only prints; other rvd launches stay flagged")
+    func rvdVersionIsNotALaunch() {
+        #expect(RVDStopGuard.stopsRVD("rvd --version") == false)
+        #expect(RVDStopGuard.stopsRVD("~/.local/bin/rvd --version") == false)
+        for command in ["rvd --help", "rvd -h", "rvd --version --socket /tmp/x", "rvd --version; rvd", "rvd --version & rvd"] {
+            #expect(RVDStopGuard.stopsRVD(command), "\(command)")
+        }
+    }
+
     @Test("everyday process and service commands are not", arguments: benign + benignR2)
     func benignPass(command: String) {
         #expect(RVDStopGuard.stopsRVD(command) == false, "\(command)")
@@ -290,6 +299,24 @@ struct RVDLifecycleGuardTests {
         ("rv setup --json", false),
     ])
     func setupObserve(command: String, flagged: Bool) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
+    }
+
+    /// `rv setup keys` moves the owner's keys into rv's store: owner only,
+    /// in every spelling an agent might try; its help page stays readable.
+    @Test("rv setup keys is owner-only", arguments: [
+        ("rv setup keys", true),
+        ("rv setup --force keys", true),
+        ("rv-cli setup keys", true),
+        ("/home/me/.local/bin/rv setup keys", true),
+        ("script -q /dev/null rv setup keys", true),
+        ("sh -c 'rv setup keys'", true),
+        ("echo rv setup keys | sh", true),
+        ("rv setup k*", true),
+        ("rv setup keys --help", false),
+        ("rv help setup", false),
+    ])
+    func setupKeys(command: String, flagged: Bool) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
     }
 }

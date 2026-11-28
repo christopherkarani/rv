@@ -16,6 +16,8 @@ package struct LiveEvaluateWorld: Sendable {
     package let home: HomeDirectory?
 
     private let gated: GatedEvaluate
+    /// The door a stop's safer command is vetted through (B1).
+    var vettingDoor: GatedEvaluate { gated }
     private let clock: @Sendable () -> Date
     private let allowlist: @Sendable (WorkingDirectory?, Date) -> AllowlistSnapshot
 
@@ -168,7 +170,8 @@ package struct LiveEvaluateWorld: Sendable {
         maskedSegments: [String]? = nil,
         invocationPrefix: [String] = [],
         invocationDisplay: String? = nil,
-        rawCommand: String? = nil
+        rawCommand: String? = nil,
+        stop: AllowOnceStopContext? = nil
     ) async -> AllowOnceUnlockMint? {
         await GatedEvaluate.mintUnlockCode(
             for: result,
@@ -179,7 +182,8 @@ package struct LiveEvaluateWorld: Sendable {
             maskedSegments: maskedSegments,
             invocationPrefix: invocationPrefix,
             invocationDisplay: invocationDisplay,
-            rawCommand: rawCommand
+            rawCommand: rawCommand,
+            stop: stop
         )
     }
 

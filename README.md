@@ -50,11 +50,14 @@ never leave it.
 
 ```sh
 curl -fsSL https://rykanv.com/install | sh
-rv setup     # finds the agents on this machine and wires their hooks
-rv doctor    # checks that the service, packs and hooks are live
+rv setup --dry-run   # optional: see which hooks setup would write
+rv setup             # finds the agents on this machine and wires their hooks
+rv doctor            # checks that the service, packs and hooks are live
 ```
 
-Then try it. `rv test` checks a command without running it:
+Then watch it work. `rv try` makes a throwaway repo, has a fake agent
+run `git reset --hard` on it, and shows rv stopping it. `rv test` checks
+any command without running it:
 
 ```sh
 rv test 'git reset --hard'   # BLOCKED  core.git:reset-hard
@@ -86,8 +89,8 @@ pinning a version and uninstalling.
 **Pi** · **Hermes** · **OpenClaw** · **Antigravity** · **Muse**
 
 `rv setup` only wires the agents already on your machine. One policy
-covers all of them, and `rv host mode <agent> block|observe|off` sets each
-one on its own.
+covers all of them. `rv guard <agent>` stops commands for one agent,
+`rv watch <agent>` only logs them, and `rv host list` shows each one's mode.
 
 ## What rv does
 
@@ -106,13 +109,14 @@ Secret files such as `.env`, SSH keys and cloud credentials are guarded
 too, in shell commands and, for Claude Code, Cursor and Grok, in the
 agent's own file tools.
 
-Browse the rest with `rv packs` and turn one on with
-`rv packs enable <id>`. Packs read what a command *does*, not just its
+See what's on with `rv packs` (`rv packs --all` browses all 95) and
+protect another tool with `rv protect <tool>`. Packs read what a command *does*, not just its
 first word, so `npm test` can't hide a payload: rv checks the scripts in
 `package.json` that it would actually run.
 
-When something is stopped, `rv explain '<command>'` shows the rule, what
-it would have destroyed, and a safer way to do it.
+When something is stopped, `rv why '<command>'` shows the rule, what
+it would have destroyed, and a safer way to do it. `rv log` lists every
+decision, newest first.
 
 ### Your agents use your keys. They can never leak them.
 
@@ -138,9 +142,10 @@ and `rv mcp check` fails if anything goes around rv.
 
 ### Give it a box (macOS)
 
-`rv workspace` runs an agent on a private copy of your project. It can
-write only inside that copy, reach only the hosts you allow, and never
-sees your Keychain. Its changes come back when the workspace closes.
+`rv box` runs an agent on a private copy of your project. It can write
+only inside that copy, reach only the hosts you allow, and never sees
+your Keychain. `rv box done` shows what changed, in numbers, and lets you
+keep, pick or drop it (dropped work waits 7 days in a trash).
 → [What the box does and doesn't cover](docs/security/runtime-acceptance.md)
 
 ### Keeps the receipts
@@ -155,7 +160,7 @@ audit log. `rv audit verify` proves nothing was edited out, and
 Every stop shows a six-character code. Run it from your own terminal:
 
 ```sh
-rv allow-once a1b2c3   # lets that one command run once, in that directory
+rv unlock a1b2c3   # lets that one command run once, in that directory
 ```
 
 It asks for Touch ID or your password, so an agent can't use it. The
@@ -172,7 +177,7 @@ message rv can show.
 ```text
 agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ your policy ──▶ runs / stopped
                    local     95 packs,      allowlist,
-                   daemon    safe first     allow-once
+                   daemon    safe first     unlock codes
 ```
 
 Every shell and file-tool call from every agent goes to one local daemon,
@@ -207,23 +212,27 @@ and [`docs/architecture`](docs/architecture).
 | Tamper-evident log of every stop | ✅ | ❌ | ❌ |
 
 rv works alongside a sandbox, not instead of one. Use both if you like:
-`rv workspace` is rv's own.
+`rv box` is rv's own.
 
 ## Everyday commands
 
 ```sh
+rv try                # watch rv stop a fake agent in a throwaway repo
 rv test '<cmd>'       # would rv stop this? (doesn't run it)
-rv explain '<cmd>'    # which rule, why, and a safer way
-rv blocks             # what was stopped lately
-rv packs              # browse the 95 packs
-rv host list          # each agent's mode: block, observe or off
+rv why '<cmd>'        # which rule, why, and a safer way
+rv log                # every decision, newest first
+rv unlock <code>      # run a stopped command once (Touch ID or password)
+rv packs              # what's on; rv packs --all browses the 95 packs
+rv guard <agent>      # stop commands for that agent (rv watch only logs)
+rv host list          # each agent's mode
 rv scan               # replay past agent sessions: what would rv have stopped?
 rv doctor             # is everything wired and healthy?
 rv uninstall          # remove rv's hooks, service and binaries
 ```
 
 `rv --help` lists everything. Every command speaks `--json` for scripts
-and agents.
+and agents. The old names (`rv explain`, `rv allow-once`, `rv host mode`)
+still work.
 
 <details>
 <summary><b>Platform support</b></summary>
@@ -234,7 +243,7 @@ and agents.
 | `rv run --secret` (stand-ins for one command) | ✅ | ✅ (Linux 5.9+) |
 | MCP gateway | ✅ | ✅ |
 | MCP server sandbox | ✅ Seatbelt | ✅ Landlock + seccomp (Linux 6.7+) |
-| `rv workspace` boxes | ✅ | — |
+| `rv box` | ✅ | — |
 | On-device model | ✅ | — (packs only) |
 
 Details and edge cases: [install guide](docs/guides/install.md) ·
@@ -256,13 +265,29 @@ wired. Turn them off with `"analytics": {"enabled": false}` in
 
 What's coming next, in the open:
 
-- **0.3: every stop has a next step.** Stops that say what they'd cost
-  ("14 files, 2,314 lines") and offer a safer command. `rv protect <tool>`,
-  `rv why` and `rv log` as the everyday words. `rv try` as a 4-second demo.
-- **0.4: agents ask, you decide.** A menu bar app, `rv term` (a live
-  terminal dashboard), `rv box` as the front door to boxes, and `rv undo`.
+- **Agents ask, you decide.** A menu bar app and a fuller `rv term` (the
+  live terminal dashboard) where you answer an agent's ask from the keyboard.
 - **Later:** a week of watching turns into one confident "start guarding",
   and recap views of what rv stopped for you.
+
+## Words rv uses
+
+| Word | What it means |
+| --- | --- |
+| ✕ stopped | rv stopped the command. It did not run. |
+| ◐ would stop | Watching: rv logged it and let it run. |
+| ✓ ran | It ran. rv had no objection. |
+| ⏺ asks | It waits for a person to say yes. |
+| → next | The one command to type next. |
+| ◆ rv | rv speaking. |
+| guarding | An agent's mode that stops commands (`rv guard`). |
+| watching | An agent's mode that only logs them (`rv watch`). |
+| rule | One pattern rv checks a command against. |
+| pack | A named set of rules, such as `core.git`. |
+| code | Six characters on a stop; a person runs it once with `rv unlock`. |
+| incomplete | rv could not finish checking, so it stops the command. |
+
+`rv why --help` prints the same list.
 
 ## For teams
 
