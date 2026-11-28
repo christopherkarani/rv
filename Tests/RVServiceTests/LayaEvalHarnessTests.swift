@@ -103,9 +103,10 @@ struct LayaEvalHarnessTests {
         let session = EvaluateSession()
         let doorOn = GatedEvaluate(session, judge: recorder)
         let doorOff = GatedEvaluate(session, judge: EffectFixedJudge(run: .unavailable("eval-judge-off")))
-        // Live judge. Once `judge.mode` lands this must select shadow off
-        // explicitly (see the type comment).
-        let selection = JudgeSelection(engine: resolved.engine, bundle: bundleLink)
+        // Live judge: the eval measures what the judge would decide, so
+        // it selects shadow off explicitly (see the type comment). This is
+        // a test harness only; rvd's default stays judge.mode = shadow.
+        let selection = JudgeSelection(engine: resolved.engine, bundle: bundleLink, shadow: false)
 
         // Load + confirm the real model (no stub): first call blocks on load.
         let loadStart = ContinuousClock.now
