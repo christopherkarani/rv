@@ -163,7 +163,7 @@ struct LiveEventFeedTests {
     @Test func cancellingMidPollEndsTheFeedAtOnce() async {
         let source = ScriptedPolls([], hangWhenEmpty: true)
         let reader = Task { await take(1, from: feed(source)) }
-        while source.params.isEmpty { await Task.yield() }
+        while source.params.isEmpty { await pause() }
         let started = ContinuousClock.now
         reader.cancel()
         let updates = await reader.value
@@ -176,7 +176,7 @@ struct LiveEventFeedTests {
         let clock = TestClock(sleepsForReal: true)
         let source = ScriptedPolls([.failed("connect")])
         let reader = Task { await take(3, from: feed(source, clock: clock)) }
-        while clock.sleeps.isEmpty { await Task.yield() }
+        while clock.sleeps.isEmpty { await pause() }
         reader.cancel()
         #expect(await reader.value == [.link(.down("connect"))])
         #expect(source.params.count == 1)
@@ -202,12 +202,12 @@ struct LiveEventFeedTests {
                 return await iterator.next()
             }
             let started = source.started
-            while source.started == started { await Task.yield() }
+            while source.started == started { await pause() }
             reader.cancel()
             #expect(await reader.value == nil)
         }
         let deadline = ContinuousClock.now + .seconds(5)
-        while source.inFlight > 0, ContinuousClock.now < deadline { await Task.yield() }
+        while source.inFlight > 0, ContinuousClock.now < deadline { await pause() }
         #expect(source.started == 20)
         #expect(source.inFlight == 0)
     }
@@ -273,7 +273,8 @@ private final class TestClock: Sendable {
                     $0.now += delay
                 }
                 if self.sleepsForReal {
-                    try await Task.sleep(for: .seconds(60))
+                    await parkUntilCancelled()
+                    try Task.checkCancellation()
                 } else {
                     try Task.checkCancellation()
                 }
@@ -335,7 +336,27 @@ private final class CancellablePolls: LiveEventsPolling, Sendable {
             $0.inFlight += 1
         }
         defer { counts.withLock { $0.inFlight -= 1 } }
-        try? await Task.sleep(for: .seconds(60))
+        await parkUntilCancelled()
         return .refused
+    }
+}
+
+/// Waits a moment off the pool. Not `Task.yield()`: several tests spinning
+/// on yield at once can keep a small pool's threads to themselves, and the
+/// feeds they wait on never run (the Linux CI runner hung this way).
+private func pause() async {
+    try? await Task.sleep(for: .milliseconds(1))
+}
+
+/// Suspends until the task is cancelled, with no timer. On a 2-CPU Linux
+/// runner this suite sometimes stopped with every thread idle and several
+/// feed tests suspended, while long `Task.sleep`s were being cancelled in a
+/// loop; parking on a stream keeps timers out of the fakes.
+private func parkUntilCancelled() async {
+    let (stream, continuation) = AsyncStream<Void>.makeStream()
+    await withTaskCancellationHandler {
+        for await _ in stream {}
+    } onCancel: {
+        continuation.finish()
     }
 }

@@ -17,6 +17,8 @@ public final class XPCEvaluateListener: Sendable {
     private let uiSessions: LiveOperatorUISessionRegistry
     /// K2 unlock reviews: one per rvd, shared by every UI connection.
     private let unlockCeremonies: UnlockReviewCeremonyService
+    /// F2 proposal reviews, likewise.
+    private let proposalCeremonies: ProposalReviewCeremonyService
 
     public convenience init(
         runtime: ServiceRuntime,
@@ -46,6 +48,9 @@ public final class XPCEvaluateListener: Sendable {
         self.unlockCeremonies = UnlockReviewCeremonyService(
             allowOnce: runtime.allowOnce, grants: runtime.grants,
             recorder: .live(home: runtime.configHome), presence: .live(runtime.ownerPresence))
+        self.proposalCeremonies = ProposalReviewCeremonyService(
+            proposals: runtime.proposals, recorder: .live(home: runtime.configHome),
+            presence: .live(runtime.ownerPresence))
     }
 
     public func start() {
@@ -103,7 +108,7 @@ public final class XPCEvaluateListener: Sendable {
         } : nil
         let session = XPCPeerSession(runtime: runtime, watchdog: watchdog,
             discoveryOnly: discoveryOnly, actionEndpoint: endpoint, hostRegistry: hostRegistry,
-            uiSessions: uiSessions, unlockCeremonies: unlockCeremonies)
+            uiSessions: uiSessions, unlockCeremonies: unlockCeremonies, proposalCeremonies: proposalCeremonies)
         xpc_connection_set_event_handler(peer) { event in
             session.handle(event)
         }
@@ -124,6 +129,7 @@ final class XPCPeerSession: Sendable {
     private let actionCeremonies: ActionApprovalCeremonyService
     private let hookCeremonies: HookReviewCeremonyService
     private let unlockCeremonies: UnlockReviewCeremonyService?
+    private let proposalCeremonies: ProposalReviewCeremonyService?
     private let hostLiveness = HostBridgeLiveness()
     private let beginTransaction: @Sendable () -> Void
     private let endTransaction: @Sendable () -> Void
@@ -139,6 +145,7 @@ final class XPCPeerSession: Sendable {
         actionCeremonies: ActionApprovalCeremonyService? = nil,
         hookCeremonies: HookReviewCeremonyService? = nil,
         unlockCeremonies: UnlockReviewCeremonyService? = nil,
+        proposalCeremonies: ProposalReviewCeremonyService? = nil,
         beginTransaction: @escaping @Sendable () -> Void = { xpc_transaction_begin() },
         endTransaction: @escaping @Sendable () -> Void = { xpc_transaction_end() }
     ) {
@@ -152,6 +159,7 @@ final class XPCPeerSession: Sendable {
         self.actionCeremonies = actionCeremonies ?? runtime.actionCeremonies
         self.hookCeremonies = hookCeremonies ?? runtime.hookCeremonies
         self.unlockCeremonies = unlockCeremonies
+        self.proposalCeremonies = proposalCeremonies
         self.beginTransaction = beginTransaction
         self.endTransaction = endTransaction
     }
@@ -167,6 +175,7 @@ final class XPCPeerSession: Sendable {
             let actionCeremonies = actionCeremonies
             let hookCeremonies = hookCeremonies
             let unlockCeremonies = unlockCeremonies
+            let proposalCeremonies = proposalCeremonies
             let id = connectionID
             return Task {
                 await registry.disconnect(connectionID: id)
@@ -177,6 +186,7 @@ final class XPCPeerSession: Sendable {
                     await actionCeremonies.uiConnectionLost(uiConnection)
                     await hookCeremonies.uiConnectionLost(uiConnection)
                     await unlockCeremonies?.uiConnectionLost(uiConnection)
+                    await proposalCeremonies?.uiConnectionLost(uiConnection)
                 }
             }
         }
@@ -230,7 +240,8 @@ final class XPCPeerSession: Sendable {
                     sessions: self.uiSessions, ceremonies: self.ceremonies,
                     actionCeremonies: self.actionCeremonies,
                     hookCeremonies: self.hookCeremonies,
-                    unlockCeremonies: self.unlockCeremonies)
+                    unlockCeremonies: self.unlockCeremonies,
+                    proposalCeremonies: self.proposalCeremonies)
                 return
             }
             let incomingReply: IncomingReply
