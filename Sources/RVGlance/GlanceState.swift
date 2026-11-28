@@ -110,6 +110,8 @@ public struct GlanceState: Sendable, Equatable {
     /// Each stop waiting for the person's unlock (K2), by code hash. The
     /// menu bar's unlock review fills it; the feed never does.
     public var unlocks: [String: GlanceUnlockAsk] = [:]
+    /// Loosen proposals waiting for the owner (`rv proposals`, F2).
+    public var proposals: Set<ProposalID> = []
     public var agents: [HookHost: GlanceAgent] = [:]
     public var today: GlanceToday
     public var lastStop: GlanceStop?
@@ -142,7 +144,7 @@ public struct GlanceState: Sendable, Equatable {
         case .down: return .notRunning
         case .live, .liveWithoutEvents: break
         }
-        if !pending.isEmpty || !unlocks.isEmpty { return .needsYou }
+        if !pending.isEmpty || !unlocks.isEmpty || !proposals.isEmpty { return .needsYou }
         if let lastStop, now >= lastStop.at, now.timeIntervalSince(lastStop.at) < Self.stopFlash {
             return .justStopped
         }
@@ -180,6 +182,7 @@ public struct GlanceState: Sendable, Equatable {
         downSince = since
         pending = [:]
         unlocks = [:]
+        proposals = []
     }
 
     /// Starts today's counts over once local midnight has passed.
@@ -205,6 +208,12 @@ public struct GlanceState: Sendable, Equatable {
         pending = asks
     }
 
+    /// Replaces the waiting proposals with what `listProposals` holds: on
+    /// connect and after missed events, so none is lost between polls.
+    public mutating func replaceProposals(_ ids: Set<ProposalID>) {
+        proposals = ids
+    }
+
     private mutating func apply(_ event: LiveEvent) {
         let at = Date(timeIntervalSince1970: Double(event.atMs) / 1000)
         let counts = at >= today.day
@@ -216,6 +225,12 @@ public struct GlanceState: Sendable, Equatable {
             if counts { today.asked += 1 }
         case .resolution(let resolution):
             pending[resolution.id] = nil
+        case .proposal(let proposal):
+            if proposal.status == .pending {
+                proposals.insert(proposal.id)
+            } else {
+                proposals.remove(proposal.id)
+            }
         case .unknown:
             break
         }

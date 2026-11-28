@@ -34,6 +34,7 @@ public struct RV: AsyncParsableCommand {
             AllowlistCommand.self,
             Egress.self,
             Safety.self,
+            ProposalsCommand.self,
             Blocks.self,
             Log.self,
             HostCommand.self,

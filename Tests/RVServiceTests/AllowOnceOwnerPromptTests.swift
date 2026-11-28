@@ -47,7 +47,8 @@ struct AllowOnceOwnerPromptTests {
             pendingApprovals: .automatic, ceremonies: WorkspaceOperatorCeremonyService(),
             ownerPresence: OwnerPresence(
                 checker: FakeChecker(accepted: "secret"), authenticator: prompt, promptTimeout: promptTimeout),
-            hookBudget: testHookBudget)
+            hookBudget: testHookBudget,
+            ownerPromptCallers: OwnerPresenceTests.siblingCLI)
         return Rig(runtime: runtime, store: store, home: home, homeURL: homeURL)
     }
 

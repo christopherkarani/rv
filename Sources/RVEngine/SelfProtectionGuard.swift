@@ -374,8 +374,19 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace", "protect", "pause", "box",
+    "workspace", "proposals", "protect", "pause", "box",
 ]
+
+/// `--propose` makes the CLI send a loosen to rvd as a proposal and never
+/// take the owner path, on a terminal or not (F2): it cannot loosen
+/// anything, so an agent may run it. Only when the flag follows the
+/// subcommand, no `--` could turn it into a positional, and every word is
+/// plain text (a variable or glob could drop or move it).
+let proposeFlag = "--propose"
+
+private func onlyProposes(_ tail: ArraySlice<String>) -> Bool {
+    tail.contains(proposeFlag) && tail.contains("--") == false && tail.contains(where: isUnmodelledWord) == false
+}
 
 /// A word whose runtime value is not its text (`$X`, `$'..'`, backticks) or
 /// that expands to other words (`*`, `?`, `[`, `{`). Where it decides the
@@ -451,15 +462,20 @@ private func isWeakeningSub(
     if isUnmodelledWord(sub) { return true }
     switch verb {
     case "packs":
-        return sub == "disable" || sub == "off"
+        return (sub == "disable" || sub == "off") && onlyProposes(tail) == false
     case "protect":
         // `rv protect <tool> off` loosens; `off` may sit anywhere, and a
         // variable or glob may carry it. Adding protection only tightens.
-        return sub == "off" || tail.contains { $0 == "off" || isUnmodelledWord($0) }
+        // The literal `--propose` form only files a proposal (F2).
+        return (sub == "off" || tail.contains { $0 == "off" || isUnmodelledWord($0) }) && onlyProposes(tail) == false
     case "safety":
-        return sub != SafetyLevel.strict.rawValue
+        return sub != SafetyLevel.strict.rawValue && onlyProposes(tail) == false
     case "allowlist":
-        return sub == "add" || sub == "add-command"
+        return (sub == "add" || sub == "add-command") && onlyProposes(tail) == false
+    case "proposals":
+        // The owner decides; an agent may list and read. Declining is the
+        // owner's too: an agent must not clear the owner's list.
+        return sub == "approve" || sub == "reject" || sub == "decline" || isUnmodelledWord(sub)
     case "allow-once":
         return sub == "redeem" || sub == "mint" || isUnlockCode(sub)
     case "policy":

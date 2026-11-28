@@ -43,6 +43,8 @@ public enum CommandVocabulary {
         case allowlist
         case egress
         case safety
+        /// Loosen proposals agents filed (F2).
+        case proposals
         case blocks
         /// `rv log`: the same ledger as `blocks`, in fixed columns.
         case log
