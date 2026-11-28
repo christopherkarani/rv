@@ -109,6 +109,9 @@ public struct GlanceState: Sendable, Equatable {
     public var pending: [ApprovalID: HookHost] = [:]
     /// Loosen proposals waiting for the owner (`rv proposals`, F2).
     public var proposals: Set<ProposalID> = []
+    /// Each stop waiting for the person's unlock (K2), by code hash. The
+    /// menu bar's unlock review fills it; the feed never does.
+    public var unlocks: [String: GlanceUnlockAsk] = [:]
     public var agents: [HookHost: GlanceAgent] = [:]
     public var today: GlanceToday
     public var lastStop: GlanceStop?
@@ -141,7 +144,7 @@ public struct GlanceState: Sendable, Equatable {
         case .down: return .notRunning
         case .live, .liveWithoutEvents: break
         }
-        if !pending.isEmpty || !proposals.isEmpty { return .needsYou }
+        if !pending.isEmpty || !proposals.isEmpty || !unlocks.isEmpty { return .needsYou }
         if let lastStop, now >= lastStop.at, now.timeIntervalSince(lastStop.at) < Self.stopFlash {
             return .justStopped
         }
@@ -162,9 +165,12 @@ public struct GlanceState: Sendable, Equatable {
         agents.values.filter { !$0.isIdle(at: now) }.count
     }
 
+    /// Asks and unlockable stops waiting for the person.
+    public var waitingCount: Int { pending.count + unlocks.count }
+
     /// The agents with an ask waiting, in a stable order.
     public var waitingHosts: [HookHost] {
-        Set(pending.values).sorted { $0.rawValue < $1.rawValue }
+        Set(pending.values).union(unlocks.values.map(\.host)).sorted { $0.rawValue < $1.rawValue }
     }
 
     /// rvd stopped answering. The time is kept only when it was answering
@@ -176,6 +182,7 @@ public struct GlanceState: Sendable, Equatable {
         downSince = since
         pending = [:]
         proposals = []
+        unlocks = [:]
     }
 
     /// Starts today's counts over once local midnight has passed.
