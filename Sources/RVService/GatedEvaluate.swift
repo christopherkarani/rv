@@ -1018,7 +1018,9 @@ public struct GatedEvaluate: Sendable {
         // A repo-scoped exact-command entry matches only a cwd that
         // resolves inside its root; resolved only when such an entry exists.
         let scoped = snapshot.entries.contains { $0.workspace != nil }
-        let canonicalCwd = scoped ? cwd.flatMap { AllowlistWorkspace.canonical($0.rawValue) } : nil
+        // Off the cooperative pool and bounded: a cwd on a stuck mount
+        // resolves to nothing in time, and the scoped entry does not match.
+        let canonicalCwd: String? = if scoped, let cwd { await BoundedRealpath.resolve(cwd.rawValue) } else { nil }
         switch verb {
         case .peek:
             return await PolicyGate.preview(

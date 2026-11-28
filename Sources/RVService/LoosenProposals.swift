@@ -67,6 +67,13 @@ package struct LoosenApplier: Sendable {
                         if let workspace, AllowlistWorkspace.isCanonicalForm(workspace) == false {
                             throw LoosenProposalError.invalid("\(workspace) is not a canonical folder")
                         }
+                        // A scope that holds home would cover every repo.
+                        if let workspace {
+                            let homePath = AllowlistWorkspace.canonical(home.rawValue) ?? home.rawValue
+                            if homePath == workspace || homePath.hasPrefix(workspace + "/") {
+                                throw LoosenProposalError.invalid("\(workspace) holds the home folder")
+                            }
+                        }
                         let shell = ShellCommand(rawValue: command)
                         try AllowlistStore(baseDirectory: configDirectory).pin(
                             AllowlistEntry(

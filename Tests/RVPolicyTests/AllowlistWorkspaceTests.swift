@@ -91,12 +91,27 @@ struct AllowlistWorkspaceTests {
     }
 
     @Test func aScopeThatIsNotCanonicalOrOnARuleIsRefused() {
-        for bad in ["/", "relative", "/a/../b", "/a/./b", "/a/", "/a//b"] {
+        for bad in ["/", "relative", "/a/../b", "/a/./b", "/a/", "/a//b", "/Users", "/home", "/tmp", "/var", "/opt", "/usr"] {
             let text = "[[allow]]\nexact_command = \"git clean -fd\"\nworkspace = \"\(bad)\"\nreason = \"r\"\n"
             #expect(throws: AllowlistParseError.self) { try AllowlistTOML.parse(text) }
         }
         let rule = "[[allow]]\nrule = \"core.git:clean-force\"\nworkspace = \"/a/app\"\nreason = \"r\"\n"
         #expect(throws: AllowlistParseError.self) { try AllowlistTOML.parse(rule) }
+    }
+
+    /// An rv from before `workspace` meets the key as unknown: the whole
+    /// file is invalid, and evaluate reads an invalid allowlist as no
+    /// exceptions at all. Shown here with a key today's rv does not know.
+    @Test func aFileWithAKeyThisRvDoesNotKnowGivesNoExceptions() throws {
+        let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("rv-al-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let store = AllowlistStore(baseDirectory: base)
+        let text = "[[allow]]\nexact_command = \"git clean -fd\"\nreason = \"r\"\n\n"
+            + "[[allow]]\nexact_command = \"git status\"\nfrom_the_future = \"/a/app\"\nreason = \"r\"\n"
+        try FileManager.default.createDirectory(at: store.fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(text.utf8).write(to: store.fileURL)
+        #expect(store.loadUserSnapshot(workspacePath: nil, now: Self.now).entries.isEmpty)
     }
 
     /// The proposal carries the scope on the wire and in its hash; an
@@ -117,6 +132,7 @@ struct AllowlistWorkspaceTests {
         let old = Data(#"{"kind":"allowCommand","command":"git clean -fd","reason":"r"}"#.utf8)
         #expect(try JSONDecoder().decode(PolicyLoosen.self, from: old) == unscoped)
         #expect(PolicyLoosen.allowCommand(command: "x", reason: "r", workspace: "/").problem != nil)
+        #expect(PolicyLoosen.allowCommand(command: "x", reason: "r", workspace: "/Users").problem != nil)
         #expect(PolicyLoosen.allowCommand(command: "x", reason: "r", workspace: "/a/../b").problem != nil)
         let extra = Data(#"{"kind":"allowCommand","command":"x","reason":"r","workspace":"/a","bogus":1}"#.utf8)
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(PolicyLoosen.self, from: extra) }

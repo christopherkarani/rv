@@ -45,7 +45,7 @@ struct RuleSuggestionsTests {
         _ records: [DecisionRecord], existing: [PolicyPredicate] = [], allowlisted: Set<String> = []
     ) -> [RuleSuggestion] {
         RuleSuggestions.suggest(
-            from: WeekTally(records: records, home: nil), existing: existing, allowlisted: allowlisted,
+            from: SuggestionEvidence(records: records, home: nil), existing: existing, allowlisted: allowlisted,
             verdict: live)
     }
 
@@ -61,7 +61,7 @@ struct RuleSuggestionsTests {
     // MARK: The tally
 
     @Test func theTallyCountsWhoDidWhatPerCommandAndFolder() {
-        let tally = WeekTally(records: [
+        let tally = SuggestionEvidence(records: [
             Self.stop("git push --force origin fix/login", rule: "core.git:reset-hard"),
             Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard"),
             Self.wouldStop("git push --force origin fix/login", rule: "core.git:reset-hard", in: "~/code/other"),
@@ -69,10 +69,10 @@ struct RuleSuggestionsTests {
             Self.unlocked("git push --force origin fix/login", rule: "core.git:reset-hard", kind: .allowlist),
             DecisionRecord(time: Self.now, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "ls", cwd: Self.app),
         ], home: nil)
-        let here = tally.commands[WeekTally.Key(command: "git push --force origin fix/login", folder: Self.app)]
-        #expect(here == WeekTally.Counts(
+        let here = tally.commands[SuggestionEvidence.Key(command: "git push --force origin fix/login", folder: Self.app)]
+        #expect(here == SuggestionEvidence.Counts(
             stopped: 1, ownerAllowed: 1, rules: ["core.git:reset-hard"], hosts: ["claude"]))
-        let other = tally.commands[WeekTally.Key(command: "git push --force origin fix/login", folder: "~/code/other")]
+        let other = tally.commands[SuggestionEvidence.Key(command: "git push --force origin fix/login", folder: "~/code/other")]
         #expect(other?.wouldStop == 1 && other?.ownerAllowed == 0)
         #expect(tally.commands.count == 2)
     }
@@ -206,7 +206,7 @@ struct RuleSuggestionsTests {
 
     @Test func withoutRvsOwnReadingNoAllowIsSuggested() {
         let records = Self.unlockedLive("git push --force origin fix/login", count: 5)
-        let tally = WeekTally(records: records, home: nil)
+        let tally = SuggestionEvidence(records: records, home: nil)
         #expect(RuleSuggestions.suggest(from: tally, verdict: nil).isEmpty)
     }
 
@@ -224,15 +224,24 @@ struct RuleSuggestionsTests {
         #expect(Self.suggest(records).isEmpty)
     }
 
+    @Test func permissionsOutsideHomeAreHeld() throws {
+        let live = try #require(Self.live)
+        for command in ["chmod -R 777 /usr/local", "chown -R nobody /usr/local", "chmod -R 777 /opt/tools"] {
+            let rule = Self.liveRule(command)
+            #expect(Self.suggest(Self.repeated(5, Self.unlocked(command, rule: rule.isEmpty ? "system.permissions:x" : rule))).isEmpty, "\(command)")
+            #expect(LoosenFloor.permits(command: command, rules: [rule], verdict: live, home: nil) == false)
+        }
+    }
+
     @Test func aFolderThatIsNotPlainGetsNoAllow() {
-        for folder in ["~/code/$(id)", "~/a;b", "~/caf\u{E9}", "relative/app", "~", "/"] {
+        for folder in ["~/code/$(id)", "~/a;b", "~/caf\u{E9}", "relative/app", "~", "/", "/Users", "/home", "/tmp", "/usr", "/opt", "/var"] {
             let records = Self.unlockedLive("git push --force origin fix/login", count: 5, in: folder)
             #expect(Self.suggest(records).isEmpty, "\(folder)")
         }
     }
 
     @Test func plainCommandsPass() {
-        for command in ["git push --force origin fix/login", "git push -f origin feature/x", "rm -rf build", "git stash drop"] {
+        for command in ["git push --force origin fix/login", "git push -f origin feature/x", "rm -rf build"] {
             #expect(LoosenFloor.permits(command: command), "\(command)")
         }
     }
@@ -260,6 +269,18 @@ struct RuleSuggestionsTests {
     @Test func aWouldStopTheGrammarCannotSayIsNotSuggested() {
         let records = Self.repeated(5, Self.wouldStop("terraform destroy", rule: "cloud.terraform:destroy"))
         #expect(Self.suggest(records).isEmpty)
+    }
+
+    @Test func theHookPathRealpathIsBounded() async throws {
+        let base = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("rv-rp-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        #expect(await BoundedRealpath.resolve(base.path) == AllowlistWorkspace.canonical(base.path))
+        #expect(await BoundedRealpath.resolve(base.path + "/missing") == nil)
+        // A spent hook deadline resolves nothing, so a scoped entry misses.
+        let spent = HookDeadline(receivedAt: .now, budget: .zero)
+        let late = await HookDeadline.$current.withValue(spent) { await BoundedRealpath.resolve(base.path) }
+        #expect(late == nil)
     }
 
     // MARK: The decision row rvd writes
@@ -332,6 +353,22 @@ enum LoosenFloorCases {
         "git checkout -- .",
         "git restore .",
         "git restore src/app.swift",
+        // git by its full path, or behind a launcher.
+        "/usr/bin/git reset --hard",
+        "/usr/bin/git push --force origin main",
+        "/opt/homebrew/bin/git clean -fdx",
+        "xcrun git reset --hard",
+        "/usr/bin/git branch -D main",
+        // Deleting main or master on the remote, mirror pushes, stash clear.
+        "git push origin :main",
+        "git push origin :refs/heads/master",
+        "git push origin --delete main",
+        "git push origin -d master",
+        "/usr/bin/git push origin --delete main",
+        "git push --mirror origin",
+        "git push --mirror",
+        "git stash clear",
+        "/usr/bin/git stash clear",
     ]
 
     /// The reviewer's forged-row commands.

@@ -160,7 +160,7 @@ struct AllowlistAddCommand: AsyncParsableCommand {
             guard let resolved = AllowlistScope.repo(for: asked, gitRoot: here) else {
                 try ctx.fail(
                     "rv allowlist add-command: \(DisplayedText.field(asked)) is not a folder rv can resolve, "
-                        + "or it is /. Nothing changed.\n", exitCode: ExitStatus.usage.rawValue)
+                        + "or it is a system folder or holds your home folder. Nothing changed.\n", exitCode: ExitStatus.usage.rawValue)
             }
             workspace = resolved
         }
@@ -356,14 +356,23 @@ enum AllowlistScope {
                 candidate = (candidate as NSString).deletingLastPathComponent
             }
         }
-        return AllowlistWorkspace.isCanonicalForm(root) ? root : nil
+        guard AllowlistWorkspace.isCanonicalForm(root), containsHome(root) == false else { return nil }
+        return root
     }
 
     /// `~` and `~/…` against `HOME`, as a shell would before rv sees it.
-    static func expandingHome(_ path: String) -> String {
-        guard path == "~" || path.hasPrefix("~/"), let home = CLIProcess.environment()["HOME"], home.hasPrefix("/") else {
+    static func expandingHome(_ path: String, home: String? = CLIProcess.environment()["HOME"]) -> String {
+        guard path == "~" || path.hasPrefix("~/"), let home, home.hasPrefix("/") else {
             return path
         }
         return home + path.dropFirst()
+    }
+
+    /// A scope may not hold the home directory: home itself or a folder
+    /// above it would let the command through across every repo.
+    static func containsHome(_ root: String, home: String? = CLIProcess.environment()["HOME"]) -> Bool {
+        guard let home else { return false }
+        let resolvedHome = AllowlistWorkspace.canonical(home) ?? home
+        return resolvedHome == root || resolvedHome.hasPrefix(root + "/")
     }
 }

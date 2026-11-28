@@ -43,21 +43,34 @@ enum RuleSuggestRun {
     static func suggestions(home: HomeDirectory, workspace: URL, now: Date) -> [RuleSuggestion]? {
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
         guard let activity = activity(configDirectory: configDirectory, now: now) else { return nil }
-        let tally = WeekTally(records: activity.records, home: home)
+        let tally = SuggestionEvidence(records: activity.records, home: home)
+        let entries = allowlistEntries(home: home, workspace: workspace, now: now)
+        // An unscoped entry covers the command everywhere; a scoped one only
+        // when the evidence's folder resolves inside its repo.
+        let everywhere = Set(entries.filter { $0.workspace == nil }.map(\.view))
+        let scoped = entries.filter { $0.workspace != nil }
         return RuleSuggestions.suggest(
             from: tally, existing: existingStops(home: home, workspace: workspace, now: now),
-            allowlisted: allowlisted(home: home, workspace: workspace, now: now),
+            allowlisted: everywhere,
+            covered: { key in
+                let view = EvaluationWorld.matchingView(of: ShellCommand(rawValue: key.command)).rawValue
+                let candidates = scoped.filter { $0.view == view }
+                guard candidates.isEmpty == false,
+                      let folder = AllowlistWorkspace.canonical(AllowlistScope.expandingHome(key.folder, home: home.rawValue))
+                else { return false }
+                return candidates.contains { AllowlistWorkspace.contains($0.workspace, canonicalCwd: folder) }
+            },
             verdict: CommandReading.allPacks(), home: home)
     }
 
-    /// Exact commands a live allowlist entry already lets through.
-    static func allowlisted(home: HomeDirectory, workspace: URL, now: Date) -> Set<String> {
+    /// Live exact-command allowlist entries: the matching view and scope.
+    static func allowlistEntries(home: HomeDirectory, workspace: URL, now: Date) -> [(view: String, workspace: String?)] {
         let store = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
         guard case .ok(let entries) = store.loadForValidate(workspacePath: workspace.path) else { return [] }
-        return Set(entries.compactMap { entry -> String? in
+        return entries.compactMap { entry in
             guard entry.isActive(at: now), case .exactCommand(let view) = entry.selector else { return nil }
-            return view.rawValue
-        })
+            return (view.rawValue, entry.workspace)
+        }
     }
 
     /// The window `rv log` reads, with the owner's allow-onces too.

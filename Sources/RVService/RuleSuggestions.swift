@@ -71,7 +71,8 @@ package enum RuleSuggestions {
     /// whose matching view is in `allowlisted` is already let through and is
     /// not suggested again.
     package static func suggest(
-        from tally: WeekTally, existing: [PolicyPredicate] = [], allowlisted: Set<String> = [],
+        from tally: SuggestionEvidence, existing: [PolicyPredicate] = [], allowlisted: Set<String> = [],
+        covered: (SuggestionEvidence.Key) -> Bool = { _ in false },
         verdict: CommandReading?, home: HomeDirectory? = nil, limit: Int = defaultLimit
     ) -> [RuleSuggestion] {
         let loosens = tally.commands
@@ -80,6 +81,7 @@ package enum RuleSuggestions {
             // one a person can read and paste: plain path characters only.
             .filter { LoosenFloor.isPlainFolder($0.key.folder) }
             .filter { allowlisted.contains(EvaluationWorld.matchingView(of: ShellCommand(rawValue: $0.key.command)).rawValue) == false }
+            .filter { covered($0.key) == false }
             .filter { entry in
                 guard let verdict else { return false }
                 return LoosenFloor.permits(command: entry.key.command, rules: entry.value.rules, verdict: verdict, home: home)
@@ -138,6 +140,12 @@ package enum LoosenFloor {
         guard case .deny(let deny) = result.decision else { return false }
         guard permits(rule: deny.ruleID.rawValue), rules.contains(deny.ruleID.rawValue) else { return false }
         if ObserveCatastrophe.isCatastrophic(result, command: command, home: home) { return false }
+        // Permissions on anything outside home (`chmod -R 777 /usr/local`):
+        // the log shows home as `~`, so an absolute word is outside it.
+        if deny.ruleID.pack.rawValue == "system.permissions",
+           command.split(separator: " ").contains(where: { $0.hasPrefix("/") }) {
+            return false
+        }
         if HookAuthorization.isPinned(result) { return false }
         return true
     }
@@ -216,6 +224,7 @@ package enum LoosenFloor {
     package static func isPlainFolder(_ folder: String) -> Bool {
         guard folder.hasPrefix("/") || folder.hasPrefix("~/"), folder != "/", folder.count > 2 else { return false }
         guard folder.split(separator: "/").allSatisfy({ $0 != "." && $0 != ".." }) else { return false }
+        guard PolicyLoosen.heldWorkspaces.contains(folder) == false else { return false }
         return folder.unicodeScalars.allSatisfy { scalar in
             scalar.isASCII && (CharacterSet.alphanumerics.contains(scalar) || "/._-~ ".unicodeScalars.contains(scalar))
         }
@@ -258,38 +267,60 @@ package enum LoosenFloor {
 /// `git reset --hard`; a force push of any kind (`--force`, `-f`,
 /// `--force-with-lease`, a `+refspec`) to main or master, or to a branch
 /// the line does not name; a forced `git clean`; `git branch -D` of main or
-/// master; and discarding work tree changes (`git checkout -- .`,
-/// `git restore`). Read through rv's own analyzer, as `RuleProof` does,
+/// master; a push that deletes main or master; any `--mirror` push;
+/// `git stash clear`; and discarding work tree changes (`git checkout --
+/// .`, `git restore`). `git` by any path counts. Read through rv's own analyzer, as `RuleProof` does,
 /// with the words as a second look.
 package enum HistoryGit {
     static let protectedBranches: Set<String> = ["main", "master"]
 
     package static func destroys(_ command: String, words: [String]) -> Bool {
-        guard words.contains("git") else { return false }
-        if words.contains(where: { $0.hasPrefix("+") || $0.contains(":+") }) { return true }
-        if branchDeletesProtected(words) { return true }
+        // `git` by any path (`/usr/bin/git`, `/opt/homebrew/bin/git`) or
+        // behind a launcher (`xcrun git`): the word's last path component.
+        let namesGit = words.contains(where: isGit)
         let session = EvaluateSession(snapshots: [], enabledPacks: [])
         let analysis = session.evaluateWithSemantics(
             EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: [])
         ).analysis.innermost
         guard case .git(let git) = analysis else {
             // A git line the analyzer cannot read is held rather than guessed.
-            return true
+            return namesGit
         }
+        if words.contains(where: { $0.hasPrefix("+") || $0.contains(":+") }) { return true }
+        if branchDeletesProtected(words) { return true }
+        if subcommand("stash", in: words).map({ $0.first == "clear" }) == true { return true }
         let held: [PolicyPredicate] = [
             .gitReset(mode: .hard), .gitDiscardWorktree(pathspec: nil), .gitClean(force: true, directories: nil),
         ]
         if held.contains(where: { PolicyMatch.matches($0, action: git) }) { return true }
+        guard let push = subcommand("push", in: words) else { return false }
+        // A mirror push rewrites and deletes every ref on the remote.
+        if push.contains("--mirror") { return true }
+        let positional = push.filter { $0.hasPrefix("-") == false }
+        // A push that deletes main or master: `origin :main`, `--delete main`, `-d main`.
+        if positional.contains(where: { $0.hasPrefix(":") && namesProtected(String($0.dropFirst())) }) { return true }
+        if push.contains(where: { $0 == "--delete" || $0 == "-d" }), positional.contains(where: namesProtected) { return true }
         let forced = PolicyMatch.matches(.gitPush(force: .exactly(.force), branch: nil), action: git)
             || PolicyMatch.matches(.gitPush(force: .exactly(.forceWithLease), branch: nil), action: git)
-            || words.contains(where: { $0 == "-f" || $0.hasPrefix("--force") })
-        if forced, words.contains("push") {
-            let after = words.drop(while: { $0 != "push" }).dropFirst().filter { $0.hasPrefix("-") == false }
+            || push.contains(where: { $0 == "-f" || $0.hasPrefix("--force") })
+        if forced {
             // `git push -f` alone pushes the current branch, which may be main.
-            if after.count < 2 { return true }
-            if after.contains(where: namesProtected) { return true }
+            if positional.count < 2 { return true }
+            if positional.contains(where: namesProtected) { return true }
         }
         return false
+    }
+
+    static func isGit(_ word: String) -> Bool {
+        (word as NSString).lastPathComponent == "git"
+    }
+
+    /// The words after `name` when it follows a `git` word, else nil.
+    private static func subcommand(_ name: String, in words: [String]) -> ArraySlice<String>? {
+        guard let git = words.firstIndex(where: isGit),
+              let index = words[(git + 1)...].firstIndex(of: name)
+        else { return nil }
+        return words[(index + 1)...]
     }
 
     private static func namesProtected(_ word: String) -> Bool {
@@ -300,8 +331,7 @@ package enum HistoryGit {
     }
 
     private static func branchDeletesProtected(_ words: [String]) -> Bool {
-        guard let branch = words.firstIndex(of: "branch") else { return false }
-        let rest = words[(branch + 1)...]
+        guard let rest = subcommand("branch", in: words) else { return false }
         let forcedDelete = rest.contains("-D") || rest.contains("-Df") || rest.contains("-fD")
             || (rest.contains(where: { $0 == "-d" || $0 == "--delete" }) && rest.contains(where: { $0 == "-f" || $0 == "--force" }))
         return forcedDelete && rest.contains(where: namesProtected)

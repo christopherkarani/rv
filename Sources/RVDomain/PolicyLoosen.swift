@@ -90,10 +90,22 @@ public enum PolicyLoosen: Sendable, Equatable, Hashable {
     /// Longest workspace path, in UTF-8 bytes.
     public static let maxWorkspaceBytes = 1024
 
+    /// Folders a scope may never be: system roots, and the folders that
+    /// hold people's home folders, or temporary files for every repo.
+    public static let heldWorkspaces: Set<String> = [
+        "/Users", "/home", "/tmp", "/var", "/opt", "/usr", "/private", "/private/tmp", "/private/var",
+        "/private/etc", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/dev", "/proc", "/sys", "/root", "/srv",
+        "/mnt", "/media", "/run", "/snap", "/Volumes", "/System", "/Library", "/Applications", "/Network", "/cores",
+        "/usr/local", "/opt/homebrew", "/var/folders", "/var/tmp", "/private/var/folders", "/private/var/tmp",
+    ]
+
     /// A workspace is an absolute, canonical folder other than `/`: no
     /// `.` or `..` part, no empty part, no trailing slash, no control.
     public static func workspaceProblem(_ path: String) -> String? {
         guard path.hasPrefix("/"), path != "/" else { return "the workspace must be an absolute folder other than /" }
+        guard heldWorkspaces.contains(path) == false else {
+            return "the workspace \(path) is a system folder or holds home folders; name one repo"
+        }
         guard path.utf8.count <= maxWorkspaceBytes else { return "the workspace is longer than \(maxWorkspaceBytes) bytes" }
         guard path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) == false else {
             return "the workspace contains a control character"

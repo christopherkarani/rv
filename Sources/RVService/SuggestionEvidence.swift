@@ -3,15 +3,15 @@ import RVDomain
 import RVHistory
 
 /// The week's decision log counted per exact command and folder: the
-/// tally `rv rule suggest` reads. A small value with no I/O, so it can
-/// later be the one `rv week` builds.
+/// evidence `rv rule suggest` reads. A small value with no I/O. Kept apart
+/// from RVHistory's `WeekTally` (what `rv week` shows) until it can adopt it.
 ///
 /// Who did what matters here. A stop and a would-stop are things an
 /// agent did; an allow-once spent (`DecisionOverride.Kind.allowOnce`,
 /// what `rv unlock` and `rv allow-once` plant after rvd's owner check) is
 /// the only thing the owner did. They are counted apart, so a reader can
 /// never take an agent's retries for the owner's say-so.
-package struct WeekTally: Sendable, Equatable {
+package struct SuggestionEvidence: Sendable, Equatable {
     /// One exact command in one folder, as the log shows them (redacted,
     /// home as `~`).
     package struct Key: Sendable, Hashable, Comparable {

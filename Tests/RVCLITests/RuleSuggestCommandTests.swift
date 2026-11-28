@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import Testing
 import RVDomain
+import RVEngine
 import RVHistory
 import RVPolicy
 import RVService
@@ -220,6 +221,8 @@ struct RuleSuggestCommandTests {
         }
         #expect(try await add(["git clean -fd", "--workspace", link.path, "--reason", "r"]) == 0)
         #expect(try await add(["git clean -fd", "--workspace", "/", "--reason", "r"]) != 0)
+        #expect(try await add(["git clean -fd", "--workspace", home.rawValue, "--reason", "r"]) != 0)
+        #expect(try await add(["git clean -fd", "--workspace", "/tmp", "--reason", "r"]) != 0)
         #expect(try await add(["git clean -fd", "--workspace", home.rawValue + "/missing", "--reason", "r"]) != 0)
         let loaded = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
             .loadForValidate(workspacePath: home.rawValue)
@@ -230,6 +233,27 @@ struct RuleSuggestCommandTests {
         #expect(rows.count == 1)
         #expect(rows.first?.workspace == AllowlistWorkspace.canonical(repo.path))
         #expect(rows.first?.workspace?.hasSuffix("/code/app") == true)
+    }
+
+    /// A scoped entry covers a suggestion only for a folder inside its repo.
+    @Test func aScopedEntryCoversOnlyItsOwnRepo() async throws {
+        let home = try isolatedHome()
+        let app = URL(fileURLWithPath: home.rawValue).appendingPathComponent("code/app")
+        let other = URL(fileURLWithPath: home.rawValue).appendingPathComponent("code/other")
+        for folder in [app, other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        Self.seed(home, Self.week)
+        let command = "git push --force origin fix/login"
+        let shell = ShellCommand(rawValue: command)
+        func entry(_ root: URL) -> AllowlistEntry {
+            AllowlistEntry(
+                selector: .exactCommand(EvaluationWorld.matchingView(of: shell)), reason: "r", addedAt: Date(),
+                workspace: AllowlistWorkspace.canonical(root.path))
+        }
+        let store = AllowlistStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
+        try store.pin(entry(other))
+        #expect(try await Self.run(home).stdout.contains("allow exactly \(command)"))
+        try store.pin(entry(app))
+        #expect(try await Self.run(home).stdout.contains("allow exactly") == false)
     }
 
     /// The loosen it prints goes through F2/F4's owner path: from an agent
