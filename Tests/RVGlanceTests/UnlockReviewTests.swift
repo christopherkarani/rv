@@ -96,7 +96,12 @@ struct UnlockReviewTests {
         #expect(once.contains("rm -rf ~/work"))
         #expect(once.contains("run the tests") == false)
         let always = try #require(UnlockSheet.touchIDReason(item, decision: .alwaysAllow))
-        #expect(always.hasPrefix("always allow from now on, and allow once \"rm -rf ~/work\""))
+        // Follow-up 3: the words come before the command, so a dialog that
+        // cuts a long command off still shows them.
+        #expect(always == "always allow from now on (check words \(words)): \(try #require(item.promptText))")
+        let wordsAt = try #require(always.range(of: "orchid")).lowerBound
+        let commandAt = try #require(always.range(of: "rm -rf")).lowerBound
+        #expect(wordsAt < commandAt)
         #expect(UnlockSheet.touchIDReason(Self.item(approvable: false), decision: .allowOnce) == nil)
 
         // The reducer asks with exactly that reason.

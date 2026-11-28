@@ -274,6 +274,37 @@ struct UnlockReviewCeremonyTests {
         #expect(await evaluate("git push --force origin main", rig))
     }
 
+    /// Follow-up 1: the strike counts before the audit row, as on the
+    /// terminal path, so an unwritable log can't keep declines from
+    /// counting.
+    @Test func declinesCountEvenWhenTheAuditCannotBeWritten() async throws {
+        let rig = try await rig(recordAudit: false)
+        defer { try? FileManager.default.removeItem(at: rig.homeURL) }
+        let code = try await stop("git push --force origin main", rig)
+        for _ in 0..<OwnerPresence.maxFailures {
+            await #expect(throws: UnlockReviewError.notRecorded) {
+                try await answer(try await bind(code, rig), rig, outcome: .cancelled)
+            }
+        }
+        #expect(await rig.presence.isLockedOut())
+    }
+
+    /// Follow-up 2: the system taking the prompt away (screen lock, focus
+    /// loss) is no strike, as rvd's own prompt treats `systemCancel`.
+    @Test func aSystemCancelIsNoStrike() async throws {
+        #expect(UnlockReviewRules.isStrike(.invalidated) == false)
+        #expect(UnlockReviewRules.isStrike(.cancelled) && UnlockReviewRules.isStrike(.failed)
+            && UnlockReviewRules.isStrike(.timedOut))
+        let rig = try await rig()
+        defer { try? FileManager.default.removeItem(at: rig.homeURL) }
+        let code = try await stop("git push --force origin main", rig)
+        for _ in 0..<(OwnerPresence.maxFailures + 1) {
+            #expect(try await answer(try await bind(code, rig), rig, outcome: .invalidated) == .declined)
+        }
+        #expect(await rig.presence.isLockedOut() == false)
+        #expect(try auditText(rig).contains("\"outcome\":\"invalidated\""))
+    }
+
     @Test func anotherConnectionCanNeitherTakeOverNorAnswerAReview() async throws {
         let rig = try await rig()
         defer { try? FileManager.default.removeItem(at: rig.homeURL) }
@@ -434,6 +465,23 @@ struct UnlockReviewCeremonyTests {
             #expect(await evaluate(command, rig))
             #expect(await evaluate(command, rig))
         }
+    }
+
+    /// Follow-up 4: when the blocklist still stops the command, Always
+    /// allow writes no dead entry, grants nothing, and says so.
+    @Test func alwaysAllowForABlockedCommandWritesNoEntryAndGrantsNothing() async throws {
+        let rig = try await rig()
+        defer { try? FileManager.default.removeItem(at: rig.homeURL) }
+        let command = "git push --force origin main"
+        let code = try await stop(command, rig)
+        try DenylistStore(baseDirectory: rig.configDirectory).pin(DenylistEntry(
+            matchingView: EvaluationWorld.matchingView(of: ShellCommand(rawValue: command)), reason: "never",
+            addedAt: start))
+        await #expect(throws: UnlockReviewError.notRecorded) {
+            try await answer(try await bind(code, rig), rig, .alwaysAllow)
+        }
+        #expect(allowlist(rig).isEmpty)
+        #expect(await evaluate(command, rig) == false)
     }
 
     /// Review item 6: another process holding the ledger lock delays the
