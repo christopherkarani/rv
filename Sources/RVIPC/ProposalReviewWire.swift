@@ -144,7 +144,8 @@ public struct UIProposalItemDTO: Sendable, Equatable, Codable {
     public let fingerprint: String
     public let from: String?
     public let cwd: String?
-    /// rv's words for what gets looser (`PolicyLoosen.looser`).
+    /// rv's words for what gets looser (`PolicyLoosen.looser`), whole,
+    /// never cut: the sheet scrolls it.
     public let looser: String
     /// Every pack that goes off, by exact id, as filed (a category or
     /// preset was expanded before it was filed). Empty for other kinds.
@@ -152,8 +153,14 @@ public struct UIProposalItemDTO: Sendable, Equatable, Codable {
     /// The proposer's own words, when it gave a reason. Label them as its.
     public let agentSays: String?
     /// rvd's Touch ID reason for approving: what gets looser and the check
-    /// words. Nil when this proposal cannot be approved.
+    /// words. Nil when this proposal cannot be approved here.
     public let promptText: String?
+    /// The change is too long to show whole in a Touch ID prompt, so the
+    /// menu bar never approves it (`rv proposals approve` does).
+    public let tooLongToApprove: Bool
+    /// rvd saw this exact content answered or expired before, and the row
+    /// is waiting again.
+    public let answeredBefore: Bool
     public let status: UIProposalStatus
     public let createdWall: Date
     public let expiresWall: Date
@@ -162,7 +169,8 @@ public struct UIProposalItemDTO: Sendable, Equatable, Codable {
 
     public init(
         id: ProposalID, fingerprint: String, from: String?, cwd: String?, looser: String, packs: [String],
-        agentSays: String?, promptText: String?, status: UIProposalStatus, createdWall: Date, expiresWall: Date
+        agentSays: String?, promptText: String?, status: UIProposalStatus, createdWall: Date, expiresWall: Date,
+        tooLongToApprove: Bool = false, answeredBefore: Bool = false
     ) {
         self.id = id
         self.fingerprint = fingerprint
@@ -172,6 +180,8 @@ public struct UIProposalItemDTO: Sendable, Equatable, Codable {
         self.packs = packs
         self.agentSays = agentSays
         self.promptText = promptText
+        self.tooLongToApprove = tooLongToApprove
+        self.answeredBefore = answeredBefore
         self.status = status
         self.createdWall = createdWall
         self.expiresWall = expiresWall

@@ -88,15 +88,32 @@ enum ProposalReviewRules {
         CheckWords.line(forFingerprint: record.fingerprint)
     }
 
+    /// Whether the row can still be answered at all (approve or deny):
+    /// waiting, and its content still hashes to what rvd recorded.
+    static func answerable(_ record: LoosenProposal) -> Bool {
+        record.status == .pending && record.currentHash == record.contentHash
+    }
+
+    /// rv's words for the whole change, escaped, never cut.
+    static func looser(_ record: LoosenProposal) -> String {
+        DisplayedText.approvalField(record.change.looser)
+    }
+
+    /// Whether the Touch ID reason would have to cut the change. A cut
+    /// reason could hide the end of it, so the menu bar never approves
+    /// such a row (as unlock never approves a command too long to show).
+    static func tooLongToApprove(_ record: LoosenProposal) -> Bool {
+        LoosenProposalService.fitted(record) != looser(record)
+    }
+
     /// rvd's Touch ID reason for approving: the check words, then the
-    /// words of the CLI's own prompt (what gets looser, fitted, and the
-    /// fingerprint). Nil unless the stored row is waiting and intact.
+    /// words of the CLI's own prompt (what gets looser, whole, and the
+    /// fingerprint). Nil unless the row is answerable and its change fits
+    /// the prompt whole.
     static func promptText(_ record: LoosenProposal) -> String? {
-        guard record.status == .pending, record.currentHash == record.contentHash,
-            let words = checkWords(record)
-        else { return nil }
+        guard answerable(record), !tooLongToApprove(record), let words = checkWords(record) else { return nil }
         return "approve rv proposal \(record.id), check words \(words): "
-            + "\(LoosenProposalService.fitted(record)) [\(record.fingerprint)]"
+            + "\(looser(record)) [\(record.fingerprint)]"
     }
 
     static func status(_ record: LoosenProposal, bound: Bool, lockedOut: Bool) -> UIProposalStatus {
@@ -119,17 +136,21 @@ enum ProposalReviewRules {
     }
 
     /// The trusted projection of one stored row for the sheet.
-    static func item(_ record: LoosenProposal, bound: Bool, lockedOut: Bool) -> UIProposalItemDTO {
+    static func item(
+        _ record: LoosenProposal, bound: Bool, lockedOut: Bool, answeredBefore: Bool = false
+    ) -> UIProposalItemDTO {
         UIProposalItemDTO(
             id: record.id, fingerprint: record.fingerprint,
             from: record.from.map(DisplayedText.approvalField),
             cwd: record.cwd.map(DisplayedText.approvalField),
-            looser: LoosenProposalService.fitted(record),
+            looser: looser(record),
             packs: packs(record.change),
             agentSays: record.change.reason.map(DisplayedText.approvalField),
             promptText: lockedOut ? nil : promptText(record),
             status: status(record, bound: bound, lockedOut: lockedOut),
-            createdWall: record.createdAt, expiresWall: expiresAt(record))
+            createdWall: record.createdAt, expiresWall: expiresAt(record),
+            tooLongToApprove: tooLongToApprove(record),
+            answeredBefore: record.status == .pending && answeredBefore)
     }
 
     /// What the sheet shows after rvd's decision.
@@ -169,6 +190,9 @@ actor ProposalReviewCeremonyService {
         /// The CLI's decline summary for the row bound here, for the audit.
         let declineSummary: String
         let approveSummary: String
+        /// False when the change is too long for a whole Touch ID reason:
+        /// the challenge can only deny.
+        let approvable: Bool
         let uiConnection: AuthenticatedOperatorUIConnectionID
         let issuedWall: Date
         let expiresWall: Date
@@ -180,6 +204,10 @@ actor ProposalReviewCeremonyService {
     private let presence: UnlockReviewPresence
     private let clock: @Sendable () -> Date
     private var challenges: [ProposalID: Challenge] = [:]
+    /// Content hashes rvd has seen answered or expired, in memory only, so
+    /// a row flipped back to waiting is marked as answered before.
+    private var answeredHashes: Set<String> = []
+    private static let answeredHashesCap = 4096
 
     init(
         proposals: LoosenProposalService,
@@ -198,7 +226,7 @@ actor ProposalReviewCeremonyService {
     func list() async -> UIProposalListDTO {
         prune()
         let now = clock()
-        let rows = (await proposals.records(now: now) ?? []).filter { ProposalReviewRules.listed($0, now: now) }
+        let rows = observe(await proposals.records(now: now) ?? []).filter { ProposalReviewRules.listed($0, now: now) }
             .sorted { $0.createdAt != $1.createdAt ? $0.createdAt < $1.createdAt : $0.id.number < $1.id.number }
         let shown = rows.prefix(ProposalReviewLimits.listCap)
         return UIProposalListDTO(items: shown.map(ProposalReviewRules.summary), omitted: rows.count - shown.count)
@@ -214,12 +242,12 @@ actor ProposalReviewCeremonyService {
     ) async throws(ProposalReviewError) -> UIProposalChallengeBundleDTO {
         prune()
         let now = clock()
-        guard let record = await proposals.records(now: now)?.last(where: { $0.id == id }) else {
+        guard let record = observe(await proposals.records(now: now) ?? []).last(where: { $0.id == id }) else {
             challenges.removeValue(forKey: id)
             throw .unknownProposal
         }
         let lockedOut = await presence.isLockedOut()
-        guard ProposalReviewRules.promptText(record) != nil else {
+        guard ProposalReviewRules.answerable(record) else {
             challenges.removeValue(forKey: id)
             return UIProposalChallengeBundleDTO(
                 challenge: nil, item: ProposalReviewRules.item(record, bound: false, lockedOut: false))
@@ -232,6 +260,7 @@ actor ProposalReviewCeremonyService {
             id: UUID(), proposal: id, contentHash: record.contentHash,
             declineSummary: LoosenProposalService.declinePrompt(for: record),
             approveSummary: LoosenProposalService.prompt(for: record),
+            approvable: ProposalReviewRules.promptText(record) != nil,
             uiConnection: uiConnection, issuedWall: now,
             expiresWall: min(now.addingTimeInterval(ProposalReviewLimits.challengeLifetime), ProposalReviewRules.expiresAt(record)))
         challenges[id] = challenge
@@ -259,10 +288,14 @@ actor ProposalReviewCeremonyService {
                 params(challenge, .reject), now: clock, declineNeedsOwner: false, limitsPrompts: false
             ) { _ in (false, ConfirmOwnerActionReply(outcome: .declined)) }
             if reply.outcome == .rejected {
+                remember(challenge.contentHash)
                 _ = await audit(challenge.declineSummary, false, "rejected", context)
             }
             return ProposalReviewRules.status(after: reply, id: id) ?? UIProposalStatusDTO(id: id, status: .unknown)
         case .approve:
+            // A change too long to show whole in the prompt is never
+            // approved here, whatever the UI reports.
+            guard challenge.approvable else { throw .notReviewable }
             if await presence.isLockedOut() {
                 _ = await audit(
                     challenge.approveSummary, false, ConfirmOwnerActionReply.Outcome.lockedOut.rawValue, context)
@@ -288,7 +321,10 @@ actor ProposalReviewCeremonyService {
                 }
                 return (true, ConfirmOwnerActionReply(outcome: .approved, presence: .menuBar))
             }
-            if reply.outcome == .approved { await presence.recordApproval() }
+            if reply.outcome == .approved {
+                remember(challenge.contentHash)
+                await presence.recordApproval()
+            }
             guard let status = ProposalReviewRules.status(after: reply, id: id) else { throw .notRecorded }
             return status
         }
@@ -304,7 +340,7 @@ actor ProposalReviewCeremonyService {
         guard challenge.uiConnection == uiConnection else { throw .notReviewable }
         challenges.removeValue(forKey: id)
         let now = clock()
-        let record = await proposals.records(now: now)?.last(where: { $0.id == id })
+        let record = observe(await proposals.records(now: now) ?? []).last(where: { $0.id == id })
         return UIProposalStatusDTO(
             id: id, status: record.map { ProposalReviewRules.status($0, bound: false, lockedOut: false) } ?? .unknown)
     }
@@ -320,6 +356,17 @@ actor ProposalReviewCeremonyService {
             clientSemver: ProtocolVersion.serviceSemver)
     }
 
+    /// Notes the hashes of answered and expired rows; returns `records`.
+    private func observe(_ records: [LoosenProposal]) -> [LoosenProposal] {
+        for record in records where record.status != .pending { remember(record.contentHash) }
+        return records
+    }
+
+    private func remember(_ hash: String) {
+        if answeredHashes.count >= Self.answeredHashesCap { answeredHashes.removeAll() }
+        answeredHashes.insert(hash)
+    }
+
     private func prune() {
         let now = clock()
         challenges = challenges.filter { $0.value.expiresWall > now }
@@ -331,7 +378,9 @@ actor ProposalReviewCeremonyService {
                 challengeID: challenge.id, id: challenge.proposal,
                 uiConnectionID: challenge.uiConnection.rawValue, issuedWall: challenge.issuedWall,
                 advisoryLifetimeSeconds: max(0, challenge.expiresWall.timeIntervalSince(challenge.issuedWall))),
-            item: ProposalReviewRules.item(record, bound: true, lockedOut: lockedOut))
+            item: ProposalReviewRules.item(
+                record, bound: true, lockedOut: lockedOut,
+                answeredBefore: answeredHashes.contains(record.contentHash)))
     }
 }
 

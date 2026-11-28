@@ -1,6 +1,7 @@
 #if canImport(SwiftUI) && canImport(AppKit)
 import Foundation
 import Observation
+import RVDomain
 import RVGlance
 
 /// The menu bar's one live view of rvd. It owns the polling task and the

@@ -58,7 +58,7 @@ struct ProposalSheetBody: View {
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                     ForEach(sheet.packs, id: \.self) { pack in
-                        Text("· \(pack)").font(.system(size: 12, design: .monospaced))
+                        Text(verbatim: "· \(pack)").font(.system(size: 12, design: .monospaced))
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -75,6 +75,10 @@ struct ProposalSheetBody: View {
             }
             Text(sheet.checkWords).font(.system(size: 12, weight: .medium)).foregroundStyle(GlanceTheme.rv)
             Text(sheet.idLine).font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
+            if let answeredBefore = sheet.answeredBefore {
+                Text(answeredBefore).font(.system(size: 12, weight: .medium)).foregroundStyle(GlanceTheme.watch)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if let unavailable = sheet.unavailable {
                 Text(unavailable).font(.system(size: 12)).foregroundStyle(GlanceTheme.watch)
             } else {
@@ -111,9 +115,9 @@ struct ProposalAskRows: View {
                 HStack(spacing: 8) {
                     Text("◐").font(.system(size: 11, weight: .bold)).frame(width: 22, height: 22)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("\(item.from ?? "An agent") wants to loosen rv · \(item.title)")
+                        Text(verbatim: "\(ProposalSpeaker(from: item.from).described) wants to loosen rv · \(item.title)")
                             .font(.system(size: 12.5, weight: .medium))
-                        Text(item.status == .expired ? "expired · \(item.id)" : "proposal \(item.id)")
+                        Text(verbatim: item.status == .expired ? "expired · \(item.id.rawValue)" : "proposal \(item.id.rawValue)")
                             .font(.system(size: 11)).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)

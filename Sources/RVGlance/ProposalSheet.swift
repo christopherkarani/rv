@@ -7,6 +7,38 @@ import RVIPC
 // Display only: every field is rvd's projection of its own stored row, and
 // nothing here can approve anything.
 
+/// Who a proposal says it is from. The `from` label is the proposer's own
+/// word, never verified: the sheet names an agent only when the label is
+/// exactly one of rv's hosts, and never lets a label that reads as rv
+/// speak. Anything else is "an agent", with the label quoted as its own.
+public struct ProposalSpeaker: Sendable, Equatable {
+    /// The host the label names exactly, if any.
+    public var host: HookHost?
+    /// The label as given, when it is not a host name; shown only quoted.
+    public var selfDescribed: String?
+
+    public init(from label: String?) {
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let readsAsRV = trimmed.lowercased().hasPrefix("rv")
+        if !readsAsRV, let host = HookHost(rawValue: trimmed) {
+            self.host = host
+            selfDescribed = nil
+        } else {
+            host = nil
+            selfDescribed = trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    /// "claude", or "an agent".
+    public var name: String { host?.rawValue ?? "an agent" }
+
+    /// "claude", or `an agent (calls itself "…")`.
+    public var described: String {
+        guard let selfDescribed else { return name }
+        return "\(name) (calls itself \"\(selfDescribed)\")"
+    }
+}
+
 /// One proposal waiting for the person, as the Glance state and the
 /// notification etiquette see it: no change text, so nothing an agent
 /// wrote reaches a banner or the lock screen.
@@ -26,7 +58,7 @@ public struct GlanceProposalAsk: Sendable, Equatable {
     public static func asks(from items: [UIProposalSummaryDTO]) -> [ProposalID: GlanceProposalAsk] {
         var asks: [ProposalID: GlanceProposalAsk] = [:]
         for item in items where item.status == .waiting || item.status == .awaitingAuthentication {
-            asks[item.id] = GlanceProposalAsk(id: item.id, host: item.from.flatMap(HookHost.init(rawValue:)))
+            asks[item.id] = GlanceProposalAsk(id: item.id, host: ProposalSpeaker(from: item.from).host)
         }
         return asks
     }
@@ -57,6 +89,8 @@ public struct ProposalSheet: Sendable, Equatable {
     public var scope: String
     /// Set when nothing can be approved here; Allow stays off.
     public var unavailable: String?
+    /// Set when rvd saw this exact content answered before.
+    public var answeredBefore: String?
 
     public static let approveLabel = "Allow with Touch ID"
     public static let rejectLabel = "Deny"
@@ -66,7 +100,8 @@ public struct ProposalSheet: Sendable, Equatable {
     public var canReject: Bool { challengeID != nil }
 
     public init(_ item: UIProposalItemDTO, challengeID: UUID? = nil, now: Date) {
-        let agent = item.from ?? "an agent"
+        let speaker = ProposalSpeaker(from: item.from)
+        let agent = speaker.name
         let words = CheckWords.line(forFingerprint: item.fingerprint) ?? "unavailable"
         id = item.id
         self.challengeID = challengeID
@@ -74,13 +109,15 @@ public struct ProposalSheet: Sendable, Equatable {
         subtitle = "\(agent) is waiting · loosen · \(Self.expiry(item.expiresWall, now: now, status: item.status))"
         looser = "Looser: \(item.looser)"
         packs = item.packs
-        who = (["from \(agent)"] + (item.cwd.map { [$0] } ?? [])).joined(separator: " · ")
+        who = (["from \(speaker.described)"] + (item.cwd.map { [$0] } ?? [])).joined(separator: " · ")
         agentSaysLabel = "\(agent) says"
         agentSays = item.agentSays
         checkWords = "Check the words in your terminal: \(words)"
         idLine = "proposal \(item.id) · fingerprint \(item.fingerprint) · rv proposals \(item.id)"
         scope = "Allow: rv makes this change now. Deny: nothing changes, and \(agent) is told no."
         unavailable = Self.unavailable(item, challengeID: challengeID)
+        answeredBefore = item.answeredBefore
+            ? "You already answered this one. It is waiting again with the same content." : nil
     }
 
     static func unavailable(_ item: UIProposalItemDTO, challengeID: UUID?) -> String? {
@@ -91,6 +128,9 @@ public struct ProposalSheet: Sendable, Equatable {
         case .changed: return "This proposal changed after it was filed. Nothing changed."
         case .lockedOut: return UnlockSheet.lockedOutLine
         case .waiting, .awaitingAuthentication, .applyFailed, .declined, .unknown: break
+        }
+        if item.tooLongToApprove {
+            return "This change is too long to approve here. Use rv proposals approve \(item.id) in a terminal."
         }
         guard challengeID != nil, item.approvable, CheckWords.line(forFingerprint: item.fingerprint) != nil else {
             return "This proposal can't be approved here. Use rv proposals approve \(item.id) in a terminal."

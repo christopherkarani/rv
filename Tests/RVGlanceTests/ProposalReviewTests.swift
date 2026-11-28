@@ -15,12 +15,16 @@ struct ProposalReviewTests {
     static let fingerprint = "a7c8351f02b9"
     static let prompt = "approve rv proposal p-3, check words x · y · z: 2 packs are turned off: a, b [a7c8351f02b9]"
 
-    static func item(status: UIProposalStatus = .awaitingAuthentication, prompt: String? = prompt) -> UIProposalItemDTO {
+    static func item(
+        status: UIProposalStatus = .awaitingAuthentication, prompt: String? = prompt, from: String? = "claude",
+        tooLong: Bool = false, answeredBefore: Bool = false
+    ) -> UIProposalItemDTO {
         UIProposalItemDTO(
-            id: id, fingerprint: fingerprint, from: "claude", cwd: "/Users/chris/rv",
+            id: id, fingerprint: fingerprint, from: from, cwd: "/Users/chris/rv",
             looser: "2 packs are turned off: core.git, core.filesystem", packs: ["core.git", "core.filesystem"],
-            agentSays: nil, promptText: prompt, status: status, createdWall: now,
-            expiresWall: now.addingTimeInterval(6 * 86_400 + 100))
+            agentSays: "trust me", promptText: prompt, status: status, createdWall: now,
+            expiresWall: now.addingTimeInterval(6 * 86_400 + 100), tooLongToApprove: tooLong,
+            answeredBefore: answeredBefore)
     }
 
     static func bundle(_ item: UIProposalItemDTO = item(), challenge: UUID? = UUID()) -> UIProposalChallengeBundleDTO {
@@ -78,6 +82,51 @@ struct ProposalReviewTests {
         #expect(ProposalOutcomeText.line(
             UIProposalStatusDTO(id: Self.id, status: .applyFailed, problem: "disk full"), looser: looser)
             .contains("You approved p-3, but rv could not apply it: disk full. Nothing changed; it is still waiting."))
+    }
+
+    // MARK: Who is speaking
+
+    /// Review blocker 2: `from` is the proposer's own word.
+    @Test func onlyAnExactHostNameSpeaksAndNothingSpeaksAsRv() {
+        #expect(ProposalSpeaker(from: "claude").host == .claude)
+        #expect(ProposalSpeaker(from: "claude").described == "claude")
+        for label in ["rv", " RV ", "rvd", "Rv-daemon", "Claude", "claude code", "root"] {
+            let speaker = ProposalSpeaker(from: label)
+            #expect(speaker.host == nil)
+            #expect(speaker.name == "an agent")
+            let trimmed = label.trimmingCharacters(in: .whitespaces)
+            #expect(speaker.described == "an agent (calls itself \"\(trimmed)\")")
+        }
+        #expect(ProposalSpeaker(from: nil).described == "an agent")
+        #expect(ProposalSpeaker(from: "  ").described == "an agent")
+    }
+
+    @Test func aSheetFromALabelThatReadsAsRvNeverSaysRv() {
+        let sheet = ProposalSheet(Self.item(from: "rv"), challengeID: UUID(), now: Self.now)
+        #expect(sheet.subtitle.hasPrefix("an agent is waiting"))
+        #expect(sheet.agentSaysLabel == "an agent says")
+        #expect(sheet.who == "from an agent (calls itself \"rv\") · /Users/chris/rv")
+        #expect(sheet.scope.contains("an agent is told no"))
+        for text in [sheet.subtitle, sheet.agentSaysLabel, sheet.scope] {
+            #expect(text.hasPrefix("rv") == false)
+        }
+        // And it never gets a banner of its own.
+        let asks = GlanceProposalAsk.asks(from: [
+            UIProposalSummaryDTO(id: Self.id, from: "rv", title: "turn off 2 packs", status: .waiting, expiresWall: Self.now),
+        ])
+        #expect(asks[Self.id]?.host == nil)
+    }
+
+    @Test func aChangeTooLongToApproveSendsThePersonToTheTerminal() {
+        let sheet = ProposalSheet(Self.item(prompt: nil, tooLong: true), challengeID: UUID(), now: Self.now)
+        #expect(sheet.canApprove == false && sheet.canReject)
+        #expect(sheet.unavailable == "This change is too long to approve here. Use rv proposals approve p-3 in a terminal.")
+    }
+
+    @Test func aProposalAnsweredBeforeSaysSo() {
+        #expect(ProposalSheet(Self.item(answeredBefore: true), challengeID: UUID(), now: Self.now).answeredBefore
+            == "You already answered this one. It is waiting again with the same content.")
+        #expect(ProposalSheet(Self.item(), challengeID: UUID(), now: Self.now).answeredBefore == nil)
     }
 
     // MARK: The reducer
