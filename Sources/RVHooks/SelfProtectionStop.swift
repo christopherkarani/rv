@@ -89,7 +89,7 @@ func ownerPasteable(_ words: [String]) -> String? {
 /// that evaluate or run what follows (`explain`, `test`, `try`, `check`,
 /// `prompt`, `hook`, `term`), and the unlock verbs are left out.
 public let rvHelpPageVerbs: [CommandVocabulary.Command] = [
-    .wait, .news, .week, .packs, .protect, .policy, .scan, .service, .setup, .initialize, .uninstall, .doctor,
+    .wait, .news, .week, .tune, .packs, .protect, .policy, .scan, .service, .setup, .initialize, .uninstall, .doctor,
     .egress, .safety, .blocks, .log, .host, .pause, .audit, .secrets, .login, .managed, .report,
 ]
 

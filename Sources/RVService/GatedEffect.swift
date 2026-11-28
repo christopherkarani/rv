@@ -76,6 +76,11 @@ enum GatedEffect: Sendable, Equatable {
         /// prediction its caller gave up on (`"lateOf": true`). Counts of
         /// requests or deny rates skip these rows.
         var isLateResult = false
+        /// The hook call's id (`DecisionCall`), bound while the row is
+        /// built, so `rv tune` can pair the row with its decision-log row
+        /// (which has the redacted command) without command text here.
+        /// Nil outside a hook call.
+        var call: String? = DecisionCall.current?.id
     }
 
     /// Denial-ledger row before home-relative path redaction.

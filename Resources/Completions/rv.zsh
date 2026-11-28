@@ -18,6 +18,7 @@ _rv() {
     'check:Check a plan before an agent runs it'
     'prompt:One glyph for your shell prompt'
     'news:What is new in this rv, measured on your week'
+    'tune:Teach the judge, was rv right to worry'
     'packs:List and enable packs'
     'protect:Protect a tool'
     'policy:Typed rules'

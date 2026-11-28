@@ -319,4 +319,29 @@ struct RVDLifecycleGuardTests {
     func setupKeys(command: String, flagged: Bool) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
     }
+
+    /// `rv tune` answers steer the judge's retrain: owner only. Listing
+    /// the calls and exporting the answers only read.
+    @Test("rv tune answers are owner-only; --json and --export read", arguments: [
+        ("rv tune", true),
+        ("rv tune --plain", true),
+        ("rv tune --no-color", true),
+        ("rv-cli tune", true),
+        ("script -q /dev/null rv tune", true),
+        ("yes n | rv tune", true),
+        ("sh -c 'rv tune'", true),
+        ("echo rv tune | sh", true),
+        ("rv tune --json $X", true),
+        ("rv tune --export --yes", true),
+        ("rv tu*", true),
+        ("rv tune --json", false),
+        ("rv tune --robot --plain", false),
+        ("rv tune --export", false),
+        ("rv tune --export --json", false),
+        ("rv tune --help", false),
+        ("rv help tune", false),
+    ])
+    func tuneAnswers(command: String, flagged: Bool) {
+        #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
+    }
 }

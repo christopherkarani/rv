@@ -121,7 +121,7 @@ private func programKind(_ program: String) -> ProgramKind {
 /// case-sensitively, as the CLI parses them.
 private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "draft", "rollback", "disable", "add-command",
-    "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling",
+    "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling", "tune",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,

@@ -16,8 +16,9 @@ import RVDomain
 /// wall (`rv workspace upload|download`), bringing a box's work home
 /// (`rv box done`, `rv workspace close`), turning boxed by default on or
 /// off (`rv box default on|off`), switching rv to observe
-/// (`rv setup --observe`), or moving found keys into rv's store
-/// (`rv setup keys`). `evaluate` floors such a command at indeterminate
+/// (`rv setup --observe`), moving found keys into rv's store
+/// (`rv setup keys`), or answering the judge's calls (`rv tune`, whose
+/// answers steer its retrain; `--json` and `--export` only read). `evaluate` floors such a command at indeterminate
 /// ("run it in Terminal"): the owner runs rv administration, never the
 /// agent. Reads of rv's config dir are a separate secret-path rule. A bare
 /// help request (`rv uninstall --help`, `isHelpPageRequest`) runs nothing
@@ -222,7 +223,7 @@ private let xargsExecNames: Set<String> = plainLaunchers.union(shellNames).union
 private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
-    "hook", "sign", "mode", "ceiling", "upload", "download", "keys",
+    "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -448,6 +449,13 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     if verb == "setup" {
         return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
     }
+    // `rv tune` answers teach the judge (H5): the owner's, like a loosen.
+    // Only the listing and the export read, and change nothing.
+    if verb == "tune" {
+        let rest = args[(verbIndex + 1)...]
+        let reads = rest.contains { tuneReadingFlags.contains($0) }
+        return (reads && rest.allSatisfy { tuneReadOnlyWords.contains($0) }) == false
+    }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
     let flags = Set(rest.filter { $0.hasPrefix("-") })
@@ -587,6 +595,11 @@ private func isWeakeningSub(
         return false
     }
 }
+
+/// `rv tune` flags that print and never ask (`--json`, `--export`), and
+/// every word a read-only `rv tune` may carry.
+private let tuneReadingFlags: Set<String> = ["--json", "--robot", "--export"]
+private let tuneReadOnlyWords = tuneReadingFlags.union(["--plain", "--no-color"])
 
 /// `HostMode.block` lives in RVPolicy, which RVEngine does not import.
 private enum HostModeWord {

@@ -920,6 +920,7 @@ public enum JudgeRuntime {
         if let note = row.note { object["note"] = note }
         if row.isPeek { object["peek"] = true }
         if row.isLateResult { object["lateOf"] = true }
+        if let call = row.call { object["call"] = call }
         if let score = row.score {
             object["choice"] = score.choice
             object["action"] = score.action

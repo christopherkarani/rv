@@ -31,6 +31,8 @@ public enum CommandVocabulary {
         case news
         /// `rv week`: the Monday recap you opt into.
         case week
+        /// `rv tune`: teach the judge (H5).
+        case tune
         case packs
         case protect
         case policy
