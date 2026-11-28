@@ -1,6 +1,6 @@
 import RVPresentation
 
-/// Help pages for `rv check`, `rv prompt` and `rv news`.
+/// Help pages for `rv check`, `rv prompt`, `rv news` and `rv tune`.
 extension HelpCatalog {
     static let check = HelpViewModel(
         title: "",
@@ -54,5 +54,24 @@ extension HelpCatalog {
                 HelpRow(name: "commands checked", description: "Needs an rvd that keeps the decision log"),
             ]),
         ]
+    )
+
+    static let tune = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv tune", description: "Five of this week's judge calls: answer y if rv was right to worry, n if not"),
+                HelpRow(name: "--json", description: "rv.tune.v1: the calls it would ask about, read-only"),
+                HelpRow(name: "--export", description: "Your answers as Laya eval corpus rows, one JSON object per line"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "changes nothing", description: "Answers are training data for the judge's next retrain; the judge's mode, thresholds, rules and packs stay as they are"),
+                HelpRow(name: "you, at a terminal", description: "Answers steer the judge, so an agent's rv tune is stopped; --json and --export only read"),
+                HelpRow(name: "kept", description: "Owner-only in ~/.config/rv/tune/labels.jsonl, commands redacted as in the decision log; never sent anywhere"),
+                HelpRow(name: "which calls", description: "Ones you unlocked first, then ones the judge keeps flagging, then its least sure scores; each command once"),
+            ]),
+        ],
+        examples: ["rv tune", "rv tune --export > tune-labels.jsonl"]
     )
 }

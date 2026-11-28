@@ -23,6 +23,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case check
     case prompt
     case news
+    case tune
     case service
     case serviceStatus
     case serviceRestart
@@ -176,6 +177,7 @@ extension HelpTopic {
         case .check: [CheckCommand.self]
         case .prompt: [PromptCommand.self]
         case .news: [NewsCommand.self]
+        case .tune: [TuneCommand.self]
         case .service: [Service.self]
         case .serviceStatus: [Status.self]
         case .serviceRestart: [Restart.self, Start.self]

@@ -23,6 +23,7 @@ enum HelpCatalog {
         case .check: check
         case .prompt: prompt
         case .news: news
+        case .tune: tune
         case .service: service
         case .serviceStatus: serviceStatus
         case .serviceRestart: serviceRestart
@@ -91,7 +92,7 @@ enum HelpCatalog {
                 HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),
             ]),
             HelpSection(heading: "Advanced", rows: [
-                HelpRow(name: "term, prompt, news", description: "rv full screen, in your prompt, what's new"),
+                HelpRow(name: "term, prompt, news, tune", description: "Full screen, prompt, what's new, teach rv"),
                 HelpRow(name: "mcp, login, egress, scan", description: "MCP, app logins, network, past sessions"),
                 HelpRow(name: "run, box, workspace, opencode", description: "Placeholders or a sandbox (macOS only)"),
                 HelpRow(name: "service, init, uninstall", description: "rvd, a sandbox profile, removing rv"),

@@ -29,6 +29,8 @@ public enum CommandVocabulary {
         case check
         case prompt
         case news
+        /// `rv tune`: teach the judge (H5).
+        case tune
         case packs
         case protect
         case policy
