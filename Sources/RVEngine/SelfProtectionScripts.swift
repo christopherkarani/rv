@@ -122,6 +122,8 @@ private func programKind(_ program: String) -> ProgramKind {
 private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "draft", "rollback", "disable", "add-command",
     "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling",
+    // `rv keys forget`: `keys` alone only reads, so the removal word is the one needed.
+    "forget",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,

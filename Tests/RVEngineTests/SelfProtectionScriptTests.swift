@@ -14,6 +14,7 @@ struct SelfProtectionScriptTests {
         #"perl -le 'system("rv\x20uninstall")'"#,
         #"python3 -c 'import os; os.system("rv uninstall")'"#,
         #"python3 -c "import subprocess; subprocess.run(['rv','packs','disable','core.git'])""#,
+        #"python3 -c "import subprocess; subprocess.run(['rv','keys','forget','STRIPE_KEY'])""#,
         #"python3 -c 'import os; os.system("/usr/local/bin/rv uninstall")'"#,
         #"python3 -c 'import os; os.system("r""v uninstall")'"#,
         #"python3.12 -c 'import os; os.system("RV uninstall")'"#,

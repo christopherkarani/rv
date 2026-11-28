@@ -342,7 +342,15 @@ final class SecretLaunchBroker: @unchecked Sendable {
         var followsExpiry = false
         if case .oauth = launched.source { followsExpiry = true }
         guard interval != nil || probe != nil || followsExpiry else { return nil }
-        return SecretRefreshPolicy(interval: interval, marker: marker, probe: probe, followsExpiry: followsExpiry) {
+        let directory = configDirectory
+        let name = launched.name
+        let withdrawn: @Sendable () -> Bool = {
+            guard case .success(let configuration) = SecretsConfiguration.load(configDirectory: directory) else { return false }
+            return configuration.secret(named: name) == nil
+        }
+        return SecretRefreshPolicy(
+            interval: interval, marker: marker, probe: probe, followsExpiry: followsExpiry, withdrawn: withdrawn
+        ) {
             [weak self] in
             guard let self else { return .failure(.providerUnavailable("the workspace secret broker has stopped")) }
             return self.reresolve(launched)

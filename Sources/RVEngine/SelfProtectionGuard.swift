@@ -223,7 +223,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys",
-    "edit",
+    "edit", "forget",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -448,6 +448,12 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     // `secrets set`, so the agent never picks which value rv keeps.
     if verb == "setup" {
         return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
+    }
+    // `keys forget NAME` removes a key from rv: owner only, like `secrets
+    // remove`. `forget` may sit after an option; a variable may carry it.
+    // `rv keys` and `rv keys --json` only read.
+    if verb == "keys" {
+        return args[(verbIndex + 1)...].contains { $0 == "forget" || isUnmodelledWord($0) }
     }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])

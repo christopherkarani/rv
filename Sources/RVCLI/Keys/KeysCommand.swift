@@ -9,7 +9,7 @@ struct Keys: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "keys",
         abstract: "Every key your agents use: where it goes, who used it last, what needs you.",
-        subcommands: [KeysList.self],
+        subcommands: [KeysList.self, KeysForget.self],
         defaultSubcommand: KeysList.self
     )
 }

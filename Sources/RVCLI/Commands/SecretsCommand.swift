@@ -1219,6 +1219,9 @@ struct SecretsRemove: AsyncParsableCommand {
 
     func run() throws {
         let ctx = CommandContext.current(command: "secrets remove", json: false, robot: false, plain: true, noColor: true)
+        if let typo = SecretsRemoveCheck.refusal(name: name, environment: .live(home: try ctx.requireHome())) {
+            try ctx.fail(typo, exitCode: KeyNames.notFoundExitCode)
+        }
         switch SecretsRun.remove(name: name, environment: .live(home: try ctx.requireHome())) {
         case .failure(let failure): try ctx.fail("rv secrets remove: \(failure.message)\n", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
