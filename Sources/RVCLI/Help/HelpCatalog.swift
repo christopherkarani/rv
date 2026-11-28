@@ -909,6 +909,7 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv mcp", description: "On a terminal: every server at a glance, the fix on its row"),
                 HelpRow(name: "rv mcp [list] [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp check [--project <dir>] [--json]"),
                 HelpRow(name: "rv mcp import --host <host> [--server <name>...] [--dry-run]"),
@@ -951,6 +952,11 @@ enum HelpCatalog {
                 HelpRow(name: "toolMode", description: "\"search\" lists only rv_search_tools and rv_call_tool; same policy per call"),
                 HelpRow(name: "remote", description: "\"url\": https://… (\"transport\": http|sse, \"headers\" with ${secret:NAME}); no sandbox"),
                 HelpRow(name: "oauth", description: "`rv mcp connect <server>` signs in once; rv stores, sends and refreshes the token"),
+            ]),
+            HelpSection(heading: "At a glance", rows: [
+                HelpRow(name: "●", description: "Ready: runs through rv"),
+                HelpRow(name: "◐", description: "Needs you: routed through rv, but paused, off or waiting; the fix is on the row"),
+                HelpRow(name: "○", description: "Not routed: runs outside rv, turned off, or blocked"),
             ]),
             HelpSection(heading: "Statuses", rows: [
                 HelpRow(name: "governed", description: "Host runs it through `rv mcp serve`"),
