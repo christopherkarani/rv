@@ -1,0 +1,64 @@
+import ArgumentParser
+import Foundation
+import Testing
+import RVDomain
+import RVPresentation
+import RVTheme
+@testable import RVCLI
+
+/// Q3: bare `rv` opens rv term only on a terminal a person is at. Pipes,
+/// scripts, agents and CI keep what they got before, byte for byte.
+@Suite("bare rv")
+struct BareRVTests {
+    static let person = ["TERM": "xterm-256color", "HOME": "/Users/chris"]
+
+    @Test func aPersonAtATerminalGetsRvTerm() {
+        #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: Self.person) == .term)
+    }
+
+    @Test(arguments: [(false, false), (true, false), (false, true)])
+    func aPipeOrAScriptGetsHelp(stdin: Bool, stdout: Bool) {
+        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: Self.person) == .help)
+        var agent = Self.person
+        agent["CLAUDECODE"] = "1"
+        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: agent) == .help)
+    }
+
+    @Test(arguments: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CURSOR_AGENT", "OPENCODE", "GROK_X"])
+    func anAgentOnATerminalKeepsTheFourLines(marker: String) {
+        var environment = Self.person
+        environment[marker] = "1"
+        #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: environment) == .status)
+    }
+
+    @Test func ciAndADumbTerminalKeepTheFourLines() {
+        var ci = Self.person
+        ci["CI"] = "true"
+        #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: ci) == .status)
+        ci["CI"] = "0"
+        #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: ci) == .term)
+        var dumb = Self.person
+        dumb["TERM"] = "dumb"
+        #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: dumb) == .status)
+    }
+
+    /// The piped command list is the same bytes `rv --help` prints.
+    @Test func thePipedPageIsRootHelp() {
+        #expect(HelpDispatch.topic(arguments: []) == .root)
+    }
+
+    @Test func rvStatusIsACommandWithItsOwnPage() throws {
+        let parsed = try RV.parseAsRoot(["status"])
+        #expect(parsed is StatusSummary)
+        #expect(HelpDispatch.topic(arguments: ["status", "--help"]) == .status)
+        #expect(CommandVocabulary.Command(rawValue: "status") == .status)
+    }
+
+    @Test func rootHelpStillFitsOneScreen() {
+        let text = HelpDispatch.text(.root, palette: colorOffPalette)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+        #expect(lines.count < 30)
+        #expect(lines.allSatisfy { $0.count <= 80 })
+        #expect(text.contains("term, status, prompt, news"))
+    }
+}

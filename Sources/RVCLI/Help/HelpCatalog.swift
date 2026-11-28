@@ -17,6 +17,7 @@ enum HelpCatalog {
         case .test: test
         case .`try`: tryDemo
         case .term: term
+        case .status: status
         case .wait: wait
         case .undo: undo
         case .explain: explain
@@ -92,7 +93,7 @@ enum HelpCatalog {
                 HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),
             ]),
             HelpSection(heading: "Advanced", rows: [
-                HelpRow(name: "term, prompt, news", description: "rv full screen, in your prompt, what's new"),
+                HelpRow(name: "term, status, prompt, news", description: "Full screen, four lines, your prompt, news"),
                 HelpRow(name: "mcp, login, egress, scan", description: "MCP, app logins, network, past sessions"),
                 HelpRow(name: "run, box, workspace, opencode", description: "Placeholders or a sandbox (macOS only)"),
                 HelpRow(name: "service, init, uninstall", description: "rvd, a sandbox profile, removing rv"),
@@ -198,6 +199,20 @@ enum HelpCatalog {
             ]),
         ],
         examples: ["rv workspace start", "rv workspace status"]
+    )
+
+    static let status = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv status", description: "Who rv covers, today's would-stops and stops, the last one, secrets and console"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "bare rv", description: "On your terminal opens rv term; under an agent or CI prints these four lines; piped prints the command list"),
+                HelpRow(name: "read-only", description: "Reads rvd's snapshot, the hook files and the denial ledger; counts secrets by name only"),
+            ]),
+        ]
     )
 
     static let term = HelpViewModel(
