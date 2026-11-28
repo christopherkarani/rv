@@ -114,12 +114,12 @@ struct KeepTests {
     func run(
         _ name: String? = nil, clipboard: FakeClipboard? = nil, stdin: String? = nil,
         fixture: SecretsCLIFixture, check: KeyCheck = .works(200), environment: [String: String] = [:],
-        interactive: Bool = true
-    ) -> KeepRun.Outcome {
+        interactive: Bool = true, owner: KeepOwnerCheck = .approves
+    ) async -> KeepRun.Outcome {
         let input: KeepRun.Input = clipboard.map { .clipboard($0.clipboard) } ?? .stdin({ stdin.map { Data($0.utf8) } })
-        return KeepRun.run(
+        return await KeepRun.run(
             name: name, secrets: fixture.environment(), environment: environment, interactive: interactive,
-            input: input, checker: .fixed(check))
+            input: input, checker: .fixed(check), owner: owner)
     }
 
     func stored(_ fixture: SecretsCLIFixture, _ name: String) -> Data? {
@@ -132,11 +132,11 @@ struct KeepTests {
         for key in FakeKeys.all { #expect(file.contains(key) == false) }
     }
 
-    @Test func copyKeepDone() throws {
+    @Test func copyKeepDone() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let clipboard = FakeClipboard(FakeKeys.stripeTest)
-        let outcome = run(clipboard: clipboard, fixture: fixture)
+        let outcome = await run(clipboard: clipboard, fixture: fixture)
         #expect(outcome == KeepRun.Outcome(text: """
             ◆ rv a Stripe test key, from your clipboard
             ✓ Kept as STRIPE_SECRET_KEY · works (200) · clipboard wiped
@@ -156,10 +156,10 @@ struct KeepTests {
         expectNoValue(outcome, fixture)
     }
 
-    @Test func pipedKeysComeFromStdinAndLeaveNoClipboardWords() throws {
+    @Test func pipedKeysComeFromStdinAndLeaveNoClipboardWords() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let outcome = run(stdin: FakeKeys.anthropic + "\n", fixture: fixture, check: .offline)
+        let outcome = await run(stdin: FakeKeys.anthropic + "\n", fixture: fixture, check: .offline)
         #expect(outcome.text == """
             ◆ rv an Anthropic key, from stdin
             ✓ Kept as ANTHROPIC_API_KEY · not checked (offline)
@@ -168,11 +168,11 @@ struct KeepTests {
         #expect(outcome.code == 0)
     }
 
-    @Test func aRejectedKeyIsNotKeptAndTheClipboardStays() throws {
+    @Test func aRejectedKeyIsNotKeptAndTheClipboardStays() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let clipboard = FakeClipboard(FakeKeys.openAIProject)
-        let outcome = run(clipboard: clipboard, fixture: fixture, check: .rejected(401))
+        let outcome = await run(clipboard: clipboard, fixture: fixture, check: .rejected(401))
         #expect(outcome.code == 1)
         #expect(outcome.text == """
             ◆ rv an OpenAI key, from your clipboard
@@ -184,7 +184,7 @@ struct KeepTests {
         #expect(clipboard.contents.withLock { $0 } == FakeKeys.openAIProject)
     }
 
-    @Test func somethingCopiedSinceIsNeverWiped() throws {
+    @Test func somethingCopiedSinceIsNeverWiped() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let clipboard = FakeClipboard(FakeKeys.github)
@@ -194,18 +194,18 @@ struct KeepTests {
                 clipboard.contents.withLock { $0 = "something else" }
                 return clipboard.clipboard.wipe(value)
             })
-        let outcome = KeepRun.run(
+        let outcome = await KeepRun.run(
             name: nil, secrets: fixture.environment(), environment: [:], interactive: true,
-            input: .clipboard(changing), checker: .fixed(.works(200)))
+            input: .clipboard(changing), checker: .fixed(.works(200)), owner: .approves)
         #expect(outcome.text.hasSuffix("✓ Kept as GITHUB_TOKEN · works (200) · clipboard changed since, left alone\n"))
         #expect(clipboard.contents.withLock { $0 } == "something else")
     }
 
-    @Test func bareKeepNeverReplacesAKeptKey_namingItDoes() throws {
+    @Test func bareKeepNeverReplacesAKeptKey_namingItDoes() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        #expect(run(clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture).code == 0)
-        let again = run(clipboard: FakeClipboard(FakeKeys.stripeLive), fixture: fixture)
+        #expect(await run(clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture).code == 0)
+        let again = await run(clipboard: FakeClipboard(FakeKeys.stripeLive), fixture: fixture)
         #expect(again == KeepRun.Outcome(text: """
             ◐ rv already keeps STRIPE_SECRET_KEY · nothing changed
             → rv keep STRIPE_SECRET_KEY
@@ -213,7 +213,7 @@ struct KeepTests {
             """, code: 1))
         #expect(stored(fixture, "STRIPE_SECRET_KEY") == Data(FakeKeys.stripeTest.utf8))
 
-        let named = run("STRIPE_SECRET_KEY", clipboard: FakeClipboard(FakeKeys.stripeLive), fixture: fixture)
+        let named = await run("STRIPE_SECRET_KEY", clipboard: FakeClipboard(FakeKeys.stripeLive), fixture: fixture)
         #expect(named.text == """
             ◆ rv a Stripe live key, from your clipboard
             ✓ Kept as STRIPE_SECRET_KEY, replacing the old one · works (200) · clipboard wiped
@@ -222,10 +222,10 @@ struct KeepTests {
         #expect(stored(fixture, "STRIPE_SECRET_KEY") == Data(FakeKeys.stripeLive.utf8))
     }
 
-    @Test func aNameOfYourOwnGetsTheProvidersDefaults() throws {
+    @Test func aNameOfYourOwnGetsTheProvidersDefaults() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let outcome = run("STRIPE_KEY", clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture)
+        let outcome = await run("STRIPE_KEY", clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture)
         #expect(outcome.text.hasSuffix("✓ Kept as STRIPE_KEY · works (200) · clipboard wiped\n"))
         let secret = try #require(try SecretsRun.configuration(fixture.environment()).get().secret(named: "STRIPE_KEY"))
         guard case .gateway(let binding) = secret.delivery else {
@@ -235,29 +235,29 @@ struct KeepTests {
         #expect(binding.upstream.host == "api.stripe.com")
     }
 
-    @Test func aKeyForAnotherProviderIsRefused() throws {
+    @Test func aKeyForAnotherProviderIsRefused() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let outcome = run("OPENAI_API_KEY", clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture)
+        let outcome = await run("OPENAI_API_KEY", clipboard: FakeClipboard(FakeKeys.stripeTest), fixture: fixture)
         #expect(outcome == KeepRun.Outcome(
             text: "✕ That's a Stripe test key, but OPENAI_API_KEY sends to api.openai.com · nothing kept\n", code: 1))
         #expect(stored(fixture, "OPENAI_API_KEY") == nil)
     }
 
-    @Test func unknownShapesAndNonKeysAreNotGuessed() throws {
+    @Test func unknownShapesAndNonKeysAreNotGuessed() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let unknown = run(clipboard: FakeClipboard("zz-" + String(repeating: "q1w2", count: 8)), fixture: fixture)
+        let unknown = await run(clipboard: FakeClipboard("zz-" + String(repeating: "q1w2", count: 8)), fixture: fixture)
         #expect(unknown == KeepRun.Outcome(text: """
             ✕ rv can't tell whose key this is · nothing kept
             → rv secrets add NAME
 
             """, code: 1))
-        let words = run(clipboard: FakeClipboard("meeting notes for tuesday"), fixture: fixture)
+        let words = await run(clipboard: FakeClipboard("meeting notes for tuesday"), fixture: fixture)
         #expect(words.text.hasPrefix("✕ Your clipboard doesn't hold a key · nothing kept\n"))
-        #expect(run(clipboard: FakeClipboard(nil), fixture: fixture).text == KeepScreen.emptyClipboard)
+        #expect(await run(clipboard: FakeClipboard(nil), fixture: fixture).text == KeepScreen.emptyClipboard)
         // A well-known name needs no fingerprint.
-        let vercel = run("VERCEL_TOKEN", clipboard: FakeClipboard("Vx" + String(repeating: "k9", count: 11)), fixture: fixture)
+        let vercel = await run("VERCEL_TOKEN", clipboard: FakeClipboard("Vx" + String(repeating: "k9", count: 11)), fixture: fixture)
         #expect(vercel.text == """
             ◆ rv a key for VERCEL_TOKEN, from your clipboard
             ✓ Kept as VERCEL_TOKEN · clipboard wiped
@@ -265,16 +265,65 @@ struct KeepTests {
             """)
     }
 
-    @Test func agentsAndNonTerminalsAreRefusedBeforeAnythingIsRead() throws {
+    @Test func agentsAndNonTerminalsAreRefusedBeforeAnythingIsRead() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let clipboard = FakeClipboard(FakeKeys.stripeTest)
-        let agent = run(clipboard: clipboard, fixture: fixture, environment: ["CLAUDECODE": "1"])
+        let agent = await run(clipboard: clipboard, fixture: fixture, environment: ["CLAUDECODE": "1"])
         #expect(agent.code == OwnerConfirmation.refusalExitCode)
         #expect(agent.text.hasPrefix("✕ rv keep runs only in your own terminal, not inside "))
-        let piped = run(clipboard: clipboard, fixture: fixture, interactive: false)
+        let piped = await run(clipboard: clipboard, fixture: fixture, interactive: false)
         #expect(piped.text == "✕ rv keep needs you at a terminal. Nothing was read or kept.\n")
         #expect(stored(fixture, "STRIPE_SECRET_KEY") == nil)
         #expect(clipboard.contents.withLock { $0 } == FakeKeys.stripeTest)
     }
+
+    /// The terminal gate is not proof of the owner (markers unset, a pty
+    /// faked under `script`): Touch ID or the password still decides.
+    @Test func theOwnerCheckDecidesEvenAtATerminal() async throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let clipboard = FakeClipboard(FakeKeys.stripeTest)
+        let asked = Mutex<[String]>([])
+        let refusing = KeepOwnerCheck { summary in
+            asked.withLock { $0.append(summary) }
+            return "rv: owner check refused"
+        }
+        let outcome = await run(clipboard: clipboard, fixture: fixture, owner: refusing)
+        #expect(outcome == KeepRun.Outcome(text: """
+            ◆ rv a Stripe test key, from your clipboard
+            ✕ rv: owner check refused · nothing kept
+
+            """, code: OwnerConfirmation.refusalExitCode))
+        #expect(asked.withLock { $0 } == ["keep STRIPE_SECRET_KEY in rv (from your clipboard)"])
+        #expect(stored(fixture, "STRIPE_SECRET_KEY") == nil)
+        #expect(clipboard.contents.withLock { $0 } == FakeKeys.stripeTest)
+    }
+
+    /// A key kept for another host (an Azure OpenAI gateway), whose shape rv
+    /// does not know, is never sent to api.openai.com to be checked.
+    @Test func theLiveCheckGoesOnlyWhereTheKeyIsSent() async throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        _ = try SecretsRun.set(
+            name: "OPENAI_API_KEY", value: Data("old".utf8),
+            definition: .gateway(upstream: "https://myorg.openai.azure.com", baseURLEnv: "OPENAI_BASE_URL", placeholderPrefix: ""),
+            agents: [], description: nil, environment: fixture.environment()).get()
+        let probed = Mutex<[String]>([])
+        let checker = KeyChecker { probe, _ in
+            probed.withLock { $0.append(probe.url.host ?? "") }
+            return .works(200)
+        }
+        let outcome = await KeepRun.run(
+            name: "OPENAI_API_KEY", secrets: fixture.environment(), environment: [:], interactive: true,
+            input: .clipboard(FakeClipboard("azure" + String(repeating: "k9Q", count: 10)).clipboard), checker: checker,
+            owner: .approves)
+        #expect(outcome.text.hasSuffix("✓ Kept as OPENAI_API_KEY, replacing the old one · clipboard wiped\n"))
+        #expect(probed.withLock { $0.isEmpty })
+    }
+}
+
+extension KeepOwnerCheck {
+    /// Tests: the owner approved.
+    static let approves = KeepOwnerCheck { _ in nil }
 }

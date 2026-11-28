@@ -112,6 +112,10 @@ enum LinuxClipboard {
                 guard var data = readNow() else { return false }
                 while let last = data.last, last == 10 || last == 13 { data.removeLast() }
                 guard data == value.bytes else { return false }
+                // Known race: something copied between this read and the clear
+                // below is cleared too. wl-clipboard and xclip have no
+                // compare-and-clear (macOS uses changeCount), so it stays a
+                // window of one process launch.
                 let (program, arguments) = tool.clearArguments
                 return BoundedProcess.run(program, arguments, environment: child, timeout: 5)?.status == 0
             })

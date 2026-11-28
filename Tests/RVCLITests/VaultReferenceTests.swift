@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import Synchronization
 import Testing
 @testable import RVCLI
 
@@ -37,6 +38,10 @@ struct VaultReferenceTests {
         ("vault://secret/../x#k", "vault:// path must be segments"),
         ("aws-sm://", "aws-sm:// needs a secret name or ARN"),
         ("aws-sm://x?zone=1", "aws-sm:// takes only ?region="),
+        ("aws-sm://file:///etc/passwd", "aws-sm:// id must be a secret name"),
+        ("aws-sm://fileb://x", "aws-sm:// id must be a secret name"),
+        ("aws-sm://prod%2Fstripe", "aws-sm:// id must be a secret name"),
+        ("aws-sm://arn:aws:s3:::bucket", "aws-sm:// id must be a secret name"),
         ("aws-sm://x?region=US_EAST", "aws-sm:// takes only ?region="),
         ("gcp-sm://a/b/c/d", "gcp-sm:// needs [project/]secret[/version]"),
         ("azure-kv://only-vault", "azure-kv:// needs vault/name[/version]"),
@@ -168,5 +173,22 @@ struct SecretsFromTests {
             name: "ACME_KEY", reference: "op://Prod/Acme/key", definition: nil, description: nil,
             environment: environment(fixture, value: "x"), checker: .fixed(.works(200)))
         #expect(again.text.hasPrefix("✕ ACME_KEY is already defined; --from defines a new secret · nothing saved\n"))
+    }
+
+    @Test func theLiveCheckGoesOnlyWhereTheDefinitionSends() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let probed = Mutex<Int>(0)
+        let checker = KeyChecker { _, _ in
+            probed.withLock { $0 += 1 }
+            return .works(200)
+        }
+        let outcome = SecretsFromRun.run(
+            name: "OPENAI_API_KEY", reference: "op://Prod/Azure/key",
+            definition: .gateway(upstream: "https://myorg.openai.azure.com", baseURLEnv: "OPENAI_BASE_URL", placeholderPrefix: ""),
+            description: nil, environment: environment(fixture, value: "azure" + String(repeating: "k9Q", count: 10)),
+            checker: checker)
+        #expect(outcome.text.hasPrefix("✓ OPENAI_API_KEY stays in 1Password · read it\n  sends to myorg.openai.azure.com"))
+        #expect(probed.withLock { $0 } == 0)
     }
 }
