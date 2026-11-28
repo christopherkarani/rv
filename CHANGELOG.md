@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - Start guarding, with receipts (C6, v2 scene 06), behind a hard gate. Bare `rv guard` shows what guarding would have changed over the last 7 days (from `WeekTally`: commands checked, `would stop` with its top packs, `you unlocked`), asks `Guard Claude Code and Codex?  [Y/n]`, checks the owner once (Touch ID or the login password) and sets each watched agent to block through the same path as `rv guard <agent>`; `✓ Guarding 2 agents.   undo any time: rv watch <agent>`. Start guarding stays closed until the judge is ready and the owner confirms; it is also closed off a terminal, with an organization pin, an open `rv pause`, nothing watched, or less than a week of decision log. Closed, bare `rv guard` is unchanged (it needs an agent name, exit 64). `StartGuardingOffer` is the value rv term's Needs you can show.
@@ -492,7 +494,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
