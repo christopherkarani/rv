@@ -145,6 +145,58 @@ struct KeyDiscoveryTests {
         #expect(KeyScan.isRealValue(value) == false)
     }
 
+    /// The Touch ID sheet names each key with its source, names first, paths escaped.
+    @Test func ownerSummary_namesEachKeysSource() throws {
+        let found = KeyScan.find(KeyScanInput(
+            shellFiles: [ShellStartupFile(displayPath: "~/odd\u{1B}dir/.zshrc", contents: "export OPENAI_API_KEY=\(Self.fakeOpenAI)\n")],
+            environment: ["ANTHROPIC_API_KEY": "sk-ant-fake-0000dddd"],
+            ghHosts: "github.com:\n    oauth_token: \(Self.fakeGitHub)\n"), names: Self.names)
+        let offers = KeyPlan.make(found, kept: []).offers
+        #expect(KeysScreen.ownerSummary(offers)
+            == "keep 3 keys in rv (OPENAI_API_KEY from ~/odd\\u001bdir/.zshrc:1, ANTHROPIC_API_KEY from the environment, GITHUB_TOKEN from gh)")
+        #expect(KeysScreen.ownerSummary(Array(offers.dropFirst().prefix(1)))
+            == "keep 1 key in rv (ANTHROPIC_API_KEY from the environment)")
+        let long = KeyScan.find(KeyScanInput(shellFiles: [ShellStartupFile(
+            displayPath: "~/" + String(repeating: "d/", count: 300) + ".zshrc", contents: "export OPENAI_API_KEY=\(Self.fakeOpenAI)\n")]),
+            names: Self.names)
+        #expect(KeysScreen.ownerSummary(KeyPlan.make(long, kept: []).offers) == "keep 1 key in rv (OPENAI_API_KEY)")
+    }
+
+    /// The owner's shell decides which startup files' values count: bash's
+    /// files under zsh (and zsh's under bash) are named but never decide.
+    @Test func shellPrecedence_followsSHELL() throws {
+        let files = [
+            ShellStartupFile(displayPath: "~/.zshrc", contents: "export OPENAI_API_KEY=sk-fake-zsh-0000\n"),
+            ShellStartupFile(displayPath: "~/.bashrc", contents: "export OPENAI_API_KEY=sk-fake-bash-0000\n"),
+        ]
+        func scan(_ environment: [String: String]) throws -> FoundKey {
+            try #require(KeyScan.find(KeyScanInput(shellFiles: files, environment: environment), names: Self.names).first)
+        }
+        let zsh = try scan(["SHELL": "/bin/zsh", "OPENAI_API_KEY": "sk-fake-zsh-0000"])
+        #expect(zsh.value == FoundKeyValue("sk-fake-zsh-0000"))
+        #expect(zsh.valueSighting == .shellFile(path: "~/.zshrc", line: 1))
+        #expect(zsh.environmentDiffers == false)
+        #expect(zsh.sightings.count == 3)
+        let bash = try scan(["SHELL": "/usr/local/bin/bash", "OPENAI_API_KEY": "sk-fake-bash-0000"])
+        #expect(bash.valueSighting == .shellFile(path: "~/.bashrc", line: 1))
+        #expect(bash.environmentDiffers == false)
+        // No known shell: every file counts, the last literal wins.
+        #expect(try scan([:]).valueSighting == .shellFile(path: "~/.bashrc", line: 1))
+        // `.profile` counts for both.
+        let profile = KeyScan.find(KeyScanInput(
+            shellFiles: [ShellStartupFile(displayPath: "~/.profile", contents: "export OPENAI_API_KEY=sk-fake-profile-0000\n")],
+            environment: ["SHELL": "/bin/zsh"]), names: Self.names)
+        #expect(profile.first?.valueSighting == .shellFile(path: "~/.profile", line: 1))
+    }
+
+    @Test("gh tokens lose quotes only as a matched pair", arguments: [
+        ("'\(KeyDiscoveryTests.fakeGitHub)'", KeyDiscoveryTests.fakeGitHub), ("\"\(KeyDiscoveryTests.fakeGitHub)\"", KeyDiscoveryTests.fakeGitHub), (KeyDiscoveryTests.fakeGitHub, KeyDiscoveryTests.fakeGitHub),
+        ("\"\(KeyDiscoveryTests.fakeGitHub)'", nil), ("\"\(KeyDiscoveryTests.fakeGitHub)", nil), ("\(KeyDiscoveryTests.fakeGitHub)\"", nil),
+    ] as [(String, String?)])
+    func ghToken_stripsOnlyMatchedQuotes(written: String, read: String?) {
+        #expect(KeyScan.ghToken("github.com:\n    oauth_token: \(written)\n") == read)
+    }
+
     @Test func ghToken_readsOnlyTheGitHubBlock() {
         let hosts = "ghe.example.com:\n    oauth_token: ghp_fakeEnterprise0000\ngithub.com:\n    oauth_token: \"\(Self.fakeGitHub)\"\n"
         #expect(KeyScan.ghToken(hosts) == Self.fakeGitHub)

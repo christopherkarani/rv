@@ -248,11 +248,11 @@ enum KeyScanSources {
         return config.appendingPathComponent("gh/hosts.yml")
     }
 
-    /// `~/.zshrc` for a file in the home folder; otherwise the path, escaped for display.
+    /// `~/.zshrc` for a file in the home folder; otherwise the path. Escaped where shown (`KeySighting.label`).
     static func displayPath(_ url: URL, home: URL) -> String {
         let root = home.path.hasSuffix("/") ? home.path : home.path + "/"
-        if url.path.hasPrefix(root) { return "~/" + DisplayedText.field(String(url.path.dropFirst(root.count))) }
-        return DisplayedText.field(url.path)
+        if url.path.hasPrefix(root) { return "~/" + String(url.path.dropFirst(root.count)) }
+        return url.path
     }
 
     /// The file's bytes when it is a regular file (a symlink to one counts)

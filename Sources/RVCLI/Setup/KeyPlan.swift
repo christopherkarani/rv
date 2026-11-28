@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIPC
 import RVIsolation
 import RVPresentation
 
@@ -96,8 +97,23 @@ enum KeysScreen {
     }
 
     /// What the owner check is asked to approve, and the prompt shows.
+    /// Names first, so a cut-off dialog still shows them; each with its
+    /// source: `keep 2 keys in rv (OPENAI_API_KEY from ~/.zshrc:3, GITHUB_TOKEN from gh)`.
+    /// rvd refuses a summary past `maxSummaryBytes`: then the names alone.
     static func ownerSummary(_ offers: [KeyOffer]) -> String {
-        "keep \(count(offers.count, "key")) in rv (\(offers.map(\.name).joined(separator: ", ")))"
+        let head = "keep \(count(offers.count, "key")) in rv ("
+        let full = head + offers.map { "\($0.name) \(origin($0.source))" }.joined(separator: ", ") + ")"
+        if full.unicodeScalars.count <= ConfirmOwnerActionParams.maxSummaryBytes { return full }
+        return UserPresence.ownerSummary(head + offers.map(\.name).joined(separator: ", ") + ")")
+    }
+
+    /// `from ~/.zshrc:3`, `from the environment`, `from gh`. Paths are escaped (`KeySighting.label`).
+    static func origin(_ sighting: KeySighting) -> String {
+        switch sighting {
+        case .shellFile: "from \(sighting.label)"
+        case .environment: "from the environment"
+        case .login(let tool): "from \(tool)"
+        }
     }
 
     /// A no at the question, a cancelled Touch ID sheet, a refused password.

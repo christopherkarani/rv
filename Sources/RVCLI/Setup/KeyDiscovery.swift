@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// A key value rv found. It never prints: `description`, `debugDescription`
 /// and `dump` all show a fixed mask, so a value cannot reach output, a log
@@ -31,7 +32,7 @@ enum KeySighting: Sendable, Equatable, Hashable {
 
     var label: String {
         switch self {
-        case .shellFile(let path, let line): "\(path):\(line)"
+        case .shellFile(let path, let line): "\(DisplayedText.field(path)):\(line)"
         case .environment: "environment"
         case .login(let tool): "\(tool) login"
         }
@@ -40,8 +41,35 @@ enum KeySighting: Sendable, Equatable, Hashable {
 
 /// One shell startup file's text, by the path a person reads.
 struct ShellStartupFile: Sendable, Equatable {
+    /// `~/.zshrc`, as read; `KeySighting.label` escapes it for display.
     var displayPath: String
     var contents: String
+
+    /// Which shell reads the file, by its name: zsh's own, bash's own, or
+    /// `.profile`, which both may read.
+    var shell: StartupShell? {
+        switch (displayPath as NSString).lastPathComponent {
+        case ".zshenv", ".zprofile", ".zshrc", ".zlogin": .zsh
+        case ".bashrc", ".bash_profile", ".bash_login": .bash
+        default: nil
+        }
+    }
+}
+
+/// The login shell the owner uses, from `$SHELL`. A file only the other
+/// shell reads is still named (agents in that shell read it), but its
+/// value never decides what rv keeps or whether two values conflict.
+enum StartupShell: Sendable, Equatable {
+    case zsh
+    case bash
+
+    init?(shellPath: String?) {
+        switch shellPath.map({ ($0 as NSString).lastPathComponent }) {
+        case "zsh": self = .zsh
+        case "bash": self = .bash
+        default: return nil
+        }
+    }
 }
 
 /// Everything the scan reads, already loaded: the scan itself touches no
@@ -86,12 +114,14 @@ enum KeyScan {
             sightings[name, default: []].append(sighting)
         }
 
+        let shell = StartupShell(shellPath: input.environment["SHELL"])
         for file in input.shellFiles {
+            let counts = shell == nil || file.shell == nil || file.shell == shell
             for export in exports(in: file.contents) where names.contains(export.name) {
                 let sighting = KeySighting.shellFile(path: file.displayPath, line: export.line)
                 see(export.name, sighting)
                 // A later literal line wins, as it does when the shell runs the file.
-                if let literal = export.literal { fileValue[export.name] = (FoundKeyValue(literal), sighting) }
+                if counts, let literal = export.literal { fileValue[export.name] = (FoundKeyValue(literal), sighting) }
             }
         }
         for name in names.sorted() {
@@ -241,9 +271,12 @@ enum KeyScan {
             guard indent == level else { continue }
             guard trimmed.hasPrefix("oauth_token:") else { continue }
             var value = trimmed.dropFirst("oauth_token:".count).trimmingCharacters(in: .whitespaces)
-            if value.count >= 2, let quote = value.first, quote == "\"" || quote == "'", value.last == quote {
+            // Quotes come off only as a matched pair; one alone is no token.
+            if let quote = value.first, quote == "\"" || quote == "'" {
+                guard value.count >= 2, value.last == quote else { return nil }
                 value = String(value.dropFirst().dropLast())
             }
+            if value.contains("\"") || value.contains("'") { return nil }
             return isRealValue(value) ? value : nil
         }
         return nil
