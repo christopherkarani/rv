@@ -28,6 +28,12 @@ enum RVEntry {
         if HelpDispatch.tryEmit(arguments: args) {
             return
         }
+        // Bare `rv guard` (C6): the start-guarding card, only when its gate
+        // is open (the judge live, the owner at a terminal); closed, it is
+        // the "needs an agent" line below, as before.
+        if StartGuarding.matches(args), let code = await StartGuarding.run() {
+            exit(code)
+        }
         if let unknown = UnknownCommand.message(arguments: args) {
             FileHandle.standardError.write(Data(unknown.utf8))
             exit(ExitStatus.usage.rawValue)
