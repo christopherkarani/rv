@@ -95,6 +95,8 @@ public struct ManagedPolicy: Sendable, Equatable {
     public var secrets = Secrets()
     public var auditForward: AuditForward?
     public var gate = Gate()
+    /// Shell rules every machine adds to its own (`ManagedShellRules`).
+    public var shell = Shell()
 
     public init() {}
 
@@ -184,7 +186,7 @@ extension ManagedPolicy {
     }
 
     static func policy(_ object: [String: JSONValue]) throws -> ManagedPolicy {
-        try keys(object, allowed: ["version", "organization", "serial", "mcp", "secrets", "audit", "gate"], context: "policy")
+        try keys(object, allowed: ["version", "organization", "serial", "mcp", "secrets", "audit", "gate", "shell"], context: "policy")
         guard case .number(let version)? = object["version"], version == 1 else {
             throw ManagedPolicyError("policy \"version\" must be 1")
         }
@@ -250,6 +252,9 @@ extension ManagedPolicy {
                 }
                 policy.gate.requireStrictSafety = true
             }
+        }
+        if let raw = object["shell"] {
+            policy.shell = try ManagedShellRules.decode(raw)
         }
         if let raw = object["audit"] {
             guard case .object(let audit) = raw else { throw ManagedPolicyError("\"audit\" must be an object") }
