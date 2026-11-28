@@ -11,8 +11,10 @@ struct ManagedShellRulesTests {
         ManagedPolicy.decode(Data(json.utf8))
     }
 
+    /// One gitPush rule; `fields` that name a verdict replace the default deny.
     private func rule(_ fields: String) -> String {
-        #"{"version": 1, "shell": {"rules": [{"id": "org.git:x", "verdict": "deny", "predicate": "gitPush"\#(fields)}]}}"#
+        let verdict = fields.contains(#""verdict""#) ? "" : #", "verdict": "deny""#
+        return #"{"version": 1, "shell": {"rules": [{"id": "org.git:x", "predicate": "gitPush"\#(verdict)\#(fields)}]}}"#
     }
 
     @Test func decodesRulesInTheShapeOfPolicyToml() throws {
@@ -50,6 +52,13 @@ struct ManagedShellRulesTests {
     ])
     func refusals(fields: String, message: String) {
         #expect(decode(rule(fields)) == .failure(ManagedPolicyError(message)), "\(fields)")
+    }
+
+    /// A rule naming `verdict` twice could read as deny to one parser and
+    /// allow to another; rv refuses the whole document instead.
+    @Test func refusesADuplicateKey() {
+        let twice = #"{"version": 1, "shell": {"rules": [{"id": "org.git:x", "verdict": "deny", "predicate": "gitPush", "verdict": "allow"}]}}"#
+        #expect(decode(twice) == .failure(ManagedPolicyError("policy.json is not a JSON object")))
     }
 
     @Test func refusesBadIdsPredicatesAndDuplicates() {
