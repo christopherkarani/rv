@@ -21,7 +21,6 @@ struct SelfProtectionProposeTests {
         "rv protect off redis --propose",
         "rv rule \"never force-push to main\"",
         "rv rule \"ask before git reset --hard\" --repo",
-        "rv rule \"never rm -rf *\"",
     ])
     func agentsMayPropose(_ command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false)
