@@ -14,13 +14,16 @@ import UserNotifications
 /// rv in the menu bar (K1, Glyph and Glance): the diamond and the Glance
 /// popover. No Dock icon. It reads rvd's live events and the pending list;
 /// it holds no key and can't loosen a rule. One thing it can answer (K2):
-/// a stop's allow-once code, over the operator-UI channel, after a fresh
-/// Touch ID (or login password) prompt for that one answer.
+/// a stop's allow-once code, and an agent's loosen proposal (F2), over the
+/// operator-UI channel, after a fresh Touch ID (or login password) prompt
+/// for that one answer.
 @main
 struct RVMenuApplication: App {
     @State private var model = GlanceModel()
     @State private var unlocks = UnlockReviewModel(
         bridge: MenuUnlockBridge(), authenticator: MenuUnlockAuthenticator())
+    @State private var proposals = ProposalReviewModel(
+        bridge: MenuProposalBridge(), authenticator: MenuUnlockAuthenticator())
 
     init() {
         NSApplication.shared.setActivationPolicy(.accessory)
@@ -39,7 +42,7 @@ struct RVMenuApplication: App {
         MenuBarExtra {
             GlancePopover(
                 state: model.state, now: model.now, calendar: model.calendar, plain: model.lastStopPlain?.text,
-                unlocks: unlocks
+                unlocks: unlocks, proposals: proposals
             ) {
                 NSApplication.shared.terminate(nil)
             }
@@ -63,6 +66,10 @@ struct RVMenuApplication: App {
         unlocks.onAsksChanged = { asks in model.setUnlocks(asks) }
         unlocks.start()
         UnlockBannerRouter.shared.attach(unlocks)
+        let proposals = proposals
+        proposals.onAsksChanged = { asks in model.setProposalAsks(asks) }
+        proposals.start()
+        UnlockBannerRouter.shared.attach(proposals)
     }
 
     @MainActor private static var started = false
@@ -127,7 +134,9 @@ struct XPCGlanceWireTimeout: Error {}
 /// registered connection that rvd admits only for the pinned operator UI
 /// running as the owner. An unpinned build is refused and shows no asks.
 struct MenuUnlockBridge: UnlockBridge {
-    private let client = XPCOperatorUIClient()
+    /// One operator-UI connection and session for every review.
+    static let client = XPCOperatorUIClient()
+    private var client: XPCOperatorUIClient { Self.client }
 
     func list() async throws -> UIUnlockListDTO { try await client.unlockList() }
     func bind(codeHash: String) async throws -> UIUnlockChallengeBundleDTO {
@@ -139,6 +148,19 @@ struct MenuUnlockBridge: UnlockBridge {
     func release(codeHash: String) async throws -> UIUnlockStatusDTO {
         try await client.unlockRelease(codeHash: codeHash)
     }
+}
+
+/// rvd's proposal review on the same connection and session, on its own
+/// request key.
+struct MenuProposalBridge: ProposalBridge {
+    private var client: XPCOperatorUIClient { MenuUnlockBridge.client }
+
+    func list() async throws -> UIProposalListDTO { try await client.proposalList() }
+    func bind(id: ProposalID) async throws -> UIProposalChallengeBundleDTO { try await client.proposalBind(id: id) }
+    func complete(_ completion: UIProposalCompletion) async throws -> UIProposalStatusDTO {
+        try await client.proposalComplete(completion)
+    }
+    func release(id: ProposalID) async throws -> UIProposalStatusDTO { try await client.proposalRelease(id: id) }
 }
 
 /// A fresh `LAContext` per answer (`OperatorAuthenticator`, reuse 0).
