@@ -67,6 +67,9 @@ struct ProposalsCommandTests {
 
     struct Fixture {
         let home: HomeDirectory
+        /// rvd and the CLI share one stopped clock, so "just now" never
+        /// depends on how fast a loaded test pool runs.
+        let now: Date
         let rvd: Rvd
         let prompt: Prompt
         var config: URL { RVPolicyPaths.configDirectory(home: home) }
@@ -76,12 +79,13 @@ struct ProposalsCommandTests {
         let home = try isolatedHome()
         let prompt = Prompt(approve: approve)
         let allowOnce = FileManager.default.temporaryDirectory.appendingPathComponent("rv-ao-\(UUID().uuidString)")
+        let now = Date()
         let runtime = ServiceRuntime(
             snapshots: nil, catalog: nil, home: home, allowOnce: nil, allowOnceDirectory: allowOnce,
-            idleExitSeconds: IdleWatchdog.defaultSeconds, log: nil, analytics: nil, clock: { Date() },
+            idleExitSeconds: IdleWatchdog.defaultSeconds, log: nil, analytics: nil, clock: { now },
             pendingApprovals: .automatic, ceremonies: WorkspaceOperatorCeremonyService(),
             ownerPresence: OwnerPresence(checker: NoPassword(), authenticator: prompt))
-        return Fixture(home: home, rvd: Rvd(runtime: runtime), prompt: prompt)
+        return Fixture(home: home, now: now, rvd: Rvd(runtime: runtime), prompt: prompt)
     }
 
     /// `body` as `rv` under an agent (no terminal) or the owner (a terminal).
@@ -95,6 +99,8 @@ struct ProposalsCommandTests {
             home: fixture.home, environment: environment, stdinIsTTY: terminal, stdoutIsTTY: terminal,
             workspacePath: fixture.home.rawValue + "/code/app", output: out.sink)
         context.proposalService = fixture.rvd
+        let now = fixture.now
+        context.now = { now }
         var exit: Int32 = 0
         do {
             try await CLIProcess.$context.withValue(context) { try await body() }

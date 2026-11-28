@@ -34,7 +34,7 @@ struct ProposalsList: AsyncParsableCommand {
     func run() async throws {
         let wanted = try id.map { try ProposalsRun.parseID($0, command: "proposals") }
         let items = try await ProposalsRun.load(includeDecided: all || wanted != nil, command: "proposals")
-        CommandContext.writeStdout(ProposalsRun.render(items, id: wanted, now: Date()))
+        CommandContext.writeStdout(ProposalsRun.render(items, id: wanted, now: CLIProcess.context?.now?() ?? Date()))
         if let wanted, items.contains(where: { $0.id == wanted }) == false {
             throw ExitCode(1)
         }
