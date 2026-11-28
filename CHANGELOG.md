@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- Watch mode now records an inline program no judge could score (no bundle, or the judge is unavailable), such as `python3 -c '…'`. Guard mode refuses it as `indeterminate(inlineProgramNeedsJudge)` and chains a `command.denied` row. In watch mode it ran and left no `audit.jsonl` row. It is now chained as `command.observed` (`would_be: deny`), like every other refusal watch mode lets run. `rv blocks` is unchanged, because indeterminates never go there. A new test sends 2,000+ corpus and everyday commands through the shell door in both modes, with the judge allowing, blocking, unavailable or missing, live and in shadow. It requires the watch-mode would-be and its authorization to equal guard mode's verdict (from #660).
+
 ## [0.3.0] - 2026-11-28
 
 ### Added
