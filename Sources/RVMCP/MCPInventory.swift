@@ -557,20 +557,11 @@ public struct MCPInventoryRow: Sendable, Equatable {
         let display: String
         var credentials: [String] = []
         switch entry.transport {
-        case .stdio(let line, let args):
-            // A one-string command line (`srv --api-key X`) is words: its
-            // flags get the same masking as args.
-            let words = line.split(whereSeparator: \.isWhitespace).map(String.init)
-            let command = words.count > 1 ? words[0] : line
-            let masked = MCPRedaction.args(Array(words.dropFirst()) + args)
-            let shownCommand: String
-            if MCPRedaction.looksLikeToken(command) || MCPRedaction.valueCarriesSecret(command) {
-                shownCommand = MCPRedaction.mask
-                credentials.append("command")
-            } else {
-                shownCommand = command
-            }
-            display = ([shownCommand] + masked.shown).joined(separator: " ")
+        case .stdio(let command, let args):
+            // A command line in `command`, or a flag and its value split
+            // across command and args, is masked as one list of words.
+            let masked = MCPCommandLine.masked(command: command, args: args)
+            display = ([masked.command] + masked.args).joined(separator: " ")
             credentials += masked.credentials
         case .remote(let url):
             let shown = MCPRedaction.url(url)

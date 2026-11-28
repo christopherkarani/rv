@@ -87,6 +87,9 @@ struct MCPAddReviewTests {
         #"{"mcpServers": {"srv": {"command": "srv-mcp --token=hunter2pw"}}}"#,
         #"{"mcpServers": {"srv": {"command": "srv-mcp", "args": ["--api-key", "hunter2pw"]}}}"#,
         #"{"mcpServers": {"srv": {"command": "srv-mcp", "cwd": "/w/token=hunter2pw", "description": "my token is hunter2pw"}}}"#,
+        #"{"mcpServers": {"srv": {"command": "srv-mcp --api-key", "args": ["hunter2pw"]}}}"#,
+        #"{"mcpServers": {"srv": {"command": "API_KEY=hunter2pw srv-mcp"}}}"#,
+        #"{"mcpServers": {"srv": {"command": "srv-mcp", "args": ["--api-key hunter2pw"]}}}"#,
     ])
     func rowsAndListNeverShowTheSecret(_ json: String) async throws {
         let fixture = Fixture()

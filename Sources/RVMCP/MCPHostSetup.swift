@@ -85,10 +85,10 @@ public enum MCPImport {
                 plan.skipped.append((entry.name, "the command carries a secret in its URL or path"))
                 continue
             }
-            // A one-string command line carries its flags in `command`:
-            // a credential there is an argument too, shown by ps.
-            let words = command.split(whereSeparator: \.isWhitespace).map(String.init)
-            if words.count > 1, MCPRedaction.args(Array(words.dropFirst())).credentials.isEmpty == false {
+            // A command line in `command`, a flag there with its value in
+            // args, or a flag and value in one arg: a credential in any of
+            // them is an argument too, shown by ps.
+            if MCPCommandLine.splitWordsCarryCredential(command: command, args: args) {
                 plan.skipped.append((entry.name, Self.literalArgumentSkip(host: entry.host)))
                 continue
             }

@@ -73,12 +73,23 @@ extension MCPAdoption {
     static func masked(_ entry: JSONValue) -> JSONValue {
         guard case .object(let object) = entry else { return maskedValues(entry) }
         var shown = JSONObject()
+        // A string command and text args are masked as one list of words,
+        // so a flag in one and its value in the other is still caught.
+        let line: MCPCommandLine.Masked? = object["command"]?.stringValue.flatMap { command in
+            switch object["args"] {
+            case nil: MCPCommandLine.masked(command: command, args: [])
+            case let args?: args.stringArray.map { MCPCommandLine.masked(command: command, args: $0) }
+            }
+        }
         for (key, value) in object.entries {
             switch key {
+            case "command" where line != nil, "args" where line != nil:
+                guard let line else { continue }
+                shown[key] = key == "command" ? .string(line.command) : .array(line.args.map(JSONValue.string))
             case "env", "environment", "headers", "http_headers":
                 shown[key] = maskedValues(value)
             case "args":
-                shown[key] = value.stringArray.map { .array(MCPRedaction.args($0).shown.map(JSONValue.string)) }
+                shown[key] = value.stringArray.map { .array(MCPCommandLine.masked(command: "", args: $0).args.map(JSONValue.string)) }
                     ?? maskedValues(value)
             case "command":
                 if let words = value.stringArray, words.isEmpty == false {
@@ -108,7 +119,7 @@ extension MCPAdoption {
     /// rest through the flag rule (`--token X`, `--api-key=X`).
     static func maskedCommand(_ words: [String]) -> [String] {
         guard let first = words.first else { return [] }
-        return [maskedWord(first)] + MCPRedaction.args(Array(words.dropFirst())).shown
+        return [maskedWord(first)] + MCPCommandLine.masked(command: "", args: Array(words.dropFirst())).args
     }
 
     static func maskedWord(_ word: String) -> String {
