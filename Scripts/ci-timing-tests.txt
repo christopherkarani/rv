@@ -31,3 +31,5 @@ SingleFlightLoaderTests.concurrentRequestsShareOneLoad
 # Waits up to 60 s for rvd's analytics task and the hook spool drain on a
 # starved pool; de-flaked twice (44eedbe2, 6b58ea9c), timed out on #683.
 ServiceRuntimeAnalyticsTests.hookEvaluateRecordsDecisionAnalyticsWithoutCommandText
+# Hook latency with stuck subscribers must stay under 3x an idle baseline + 1 s.
+LiveEventsDispatchTests.stuckSubscribersLeaveHookLatencyUnchanged
