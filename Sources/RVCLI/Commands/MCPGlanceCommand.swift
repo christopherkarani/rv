@@ -7,41 +7,51 @@ import RVPolicy
 import RVTheme
 
 /// Bare `rv mcp`. A person at a terminal gets the glance (`MCPGlance`);
-/// pipes, scripts, CI and `--json`/`--robot` get exactly what bare
-/// `rv mcp` printed before: `rv mcp list`. Hidden, so `rv mcp --help`
-/// and the subcommand list stay as they were.
-struct MCPGlanceCommand: AsyncParsableCommand {
-    static let configuration = CommandConfiguration(
-        commandName: "glance", abstract: "Every MCP server at a glance.", shouldDisplay: false)
-
-    @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
-    @OptionGroup var format: FormatFlags
-
-    func run() throws {
-        let ctx = CommandContext.current(command: "mcp", format: format)
-        guard MCPGlanceRun.showsGlance(tty: ctx.tty, explicitRobot: ctx.explicitRobot) else {
-            try MCPList.list(project: project, format: format)
-            return
-        }
-        let environment = MCPEnvironment.live(home: try ctx.requireHome())
-        switch MCPGlanceRun.gather(
-            environment, project: MCPRun.projectURL(project), rvExecutable: MCPExecutable.currentPath())
-        {
-        case .failure(let failure):
-            try ctx.fail("rv mcp: \(failure.message)\n")
-        case .success(let input):
-            let palette = ctx.appearance == .robot ? colorOffPalette : ctx.appearance.palette
-            ctx.writeStdout(MCPGlance.text(MCPGlance.glance(input, home: environment.home), palette: palette))
-        }
-    }
-}
-
+/// pipes, scripts, CI, `--json`/`--robot` and `rv mcp list` get exactly
+/// the list bare `rv mcp` always printed. `MCPList` stays the default
+/// subcommand, so parsing, usage and every error text are unchanged.
 enum MCPGlanceRun {
     /// The glance is for a person at a terminal: stdin and stdout are a
     /// TTY, not CI, and no `--json`/`--robot`. Everything else keeps the
     /// list, byte for byte.
     static func showsGlance(tty: TTYCapability, explicitRobot: Bool) -> Bool {
         explicitRobot == false && allowsInteractiveAllowOnce(tty)
+    }
+
+    /// True when the words after `mcp` name `list` itself, not only its
+    /// default: `rv mcp list` is always the list. A `--project` value is
+    /// a directory, never the verb.
+    static func namesList(_ arguments: [String]) -> Bool {
+        guard let mcp = arguments.firstIndex(of: CommandVocabulary.Command.mcp.rawValue) else { return false }
+        var words = arguments[(mcp + 1)...].makeIterator()
+        while let word = words.next() {
+            if word == "--project" {
+                _ = words.next()
+            } else if word == "list" {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Prints the glance and returns true for bare `rv mcp` at a person's
+    /// terminal; returns false, having printed nothing, everywhere else.
+    static func runIfBare(
+        project: String?, format: FormatFlags, arguments: [String] = Array(CommandLine.arguments.dropFirst())
+    ) throws -> Bool {
+        let ctx = CommandContext.current(command: "mcp", format: format)
+        guard showsGlance(tty: ctx.tty, explicitRobot: ctx.explicitRobot), namesList(arguments) == false else {
+            return false
+        }
+        let environment = MCPEnvironment.live(home: try ctx.requireHome())
+        switch gather(environment, project: MCPRun.projectURL(project), rvExecutable: MCPExecutable.currentPath()) {
+        case .failure(let failure):
+            try ctx.fail("rv mcp: \(failure.message)\n")
+        case .success(let input):
+            let palette = ctx.appearance == .robot ? colorOffPalette : ctx.appearance.palette
+            ctx.writeStdout(MCPGlance.text(MCPGlance.glance(input, home: environment.home), palette: palette))
+        }
+        return true
     }
 
     /// Reads what the glance shows: the same report `rv mcp list` builds,
@@ -69,7 +79,8 @@ enum MCPGlanceRun {
         let pins = MCPToolPinStore(configDirectory: environment.configDirectory, signing: environment.approvalSigning)
             .pinning().pinning.pins
         var waiting: [String: Int] = [:]
-        for request in environment.approvals.pending() { waiting[request.server, default: 0] += 1 }
+        // A look, never the locked read: a glance writes nothing.
+        for request in environment.approvals.peekPending() { waiting[request.server, default: 0] += 1 }
         return .success(MCPGlance.Input(
             rows: report.rows,
             servers: configuration.servers.map { server(

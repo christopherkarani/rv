@@ -206,12 +206,38 @@ struct MCPGlanceTests {
             tty: TTYCapability(stdinIsTTY: stdin, stdoutIsTTY: stdout, ci: ci), explicitRobot: robot) == glance)
     }
 
-    @Test func bareMCPParsesToTheGlanceAndListStaysList() throws {
-        #expect(try RV.parseAsRoot(["mcp"]) is MCPGlanceCommand)
-        let json = try #require(try RV.parseAsRoot(["mcp", "--json", "--project", "/tmp"]) as? MCPGlanceCommand)
+    /// `MCPList` stays the default, so parsing and every usage error are
+    /// the ones bare `rv mcp` always had.
+    @Test func bareMCPStillParsesAsListWithItsOwnErrors() throws {
+        #expect(MCP.configuration.defaultSubcommand == MCPList.self)
+        #expect(MCP.configuration.subcommands.contains { $0 == MCPList.self })
+        #expect(try RV.parseAsRoot(["mcp"]) is MCPList)
+        let json = try #require(try RV.parseAsRoot(["mcp", "--json", "--project", "/tmp"]) as? MCPList)
         #expect(json.format.json && json.project == "/tmp")
-        #expect(try RV.parseAsRoot(["mcp", "list"]) is MCPList)
-        #expect(MCP.configuration.subcommands.filter { $0.configuration.shouldDisplay }.contains { $0 == MCPGlanceCommand.self } == false)
+        for words in [["mcp", "lsit"], ["mcp", "--bogus"], ["mcp", "--project"]] {
+            var message = ""
+            do {
+                _ = try RV.parseAsRoot(words)
+                Issue.record("\(words) must not parse")
+            } catch {
+                message = RV.fullMessage(for: error)
+            }
+            #expect(message.contains("glance") == false, "\(words): \(message)")
+            #expect(message.contains("rv mcp list"), "\(words): \(message)")
+        }
+    }
+
+    @Test(arguments: [
+        (["mcp"], false),
+        (["mcp", "--json"], false),
+        (["mcp", "--project", "list"], false),
+        (["mcp", "list"], true),
+        (["mcp", "--project", "/tmp", "list"], true),
+        (["mcp", "list", "--project", "/tmp"], true),
+        (["status"], false),
+    ])
+    func onlyTheWordListNamesTheList(arguments: [String], names: Bool) {
+        #expect(MCPGlanceRun.namesList(arguments) == names)
     }
 
     @Test func theHelpPageNamesTheGlance() {
@@ -299,5 +325,52 @@ struct MCPGlanceTests {
               ◐ context7             off        secret CTX_TOKEN is not set up
                                      → rv secrets add CTX_TOKEN
             """))
+    }
+
+    /// Every file and directory under `root`, with its bytes.
+    static func snapshot(_ root: URL) -> [String: Data] {
+        var found: [String: Data] = [:]
+        let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
+        while let url = enumerator?.nextObject() as? URL {
+            found[url.path] = (try? Data(contentsOf: url)) ?? Data()
+        }
+        return found
+    }
+
+    @Test func aGlanceOnAFreshHomeWritesNothing() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-mcp-glance-fresh-\(UUID().uuidString)")
+        let home = root.appendingPathComponent("home")
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = home.appendingPathComponent(".config/rv")
+        let environment = MCPEnvironment(
+            configDirectory: config, home: home, processEnvironment: [:], keychain: FakeKeychain().writer,
+            approvalSigning: .file(configDirectory: config, honorsGrants: true), oauthTokens: .file(configDirectory: config))
+        let input = try MCPGlanceRun.gather(environment, project: home, rvExecutable: "/usr/local/bin/rv").get()
+        #expect(MCPGlance.text(MCPGlance.glance(input, home: home)) == "\n  ◆ no MCP servers yet\n\n  → rv mcp add\n")
+        #expect(Self.snapshot(home).isEmpty)
+    }
+
+    /// Waiting calls are read without the approvals lock and an expired
+    /// one is dropped in memory only: the file stays as it was.
+    @Test func waitingCallsAreCountedWithoutTouchingTheApprovalsFile() throws {
+        let fixture = try Fixture()
+        #expect(MCPIntegrity.signCurrent(configDirectory: fixture.config, signing: fixture.signing))
+        let now = ISO8601DateFormatter().string(from: Date())
+        let old = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-3 * 24 * 60 * 60))
+        try fixture.write(".config/rv/\(MCPApprovalStore.fileName)", """
+            {"version":1,"requests":[
+              {"id":"a1","server":"wax","tool":"stats","argumentsHash":"h","argumentKeys":[],"requestedAt":"\(now)","state":"pending"},
+              {"id":"a2","server":"wax","tool":"stats","argumentsHash":"h","argumentKeys":[],"requestedAt":"\(old)","state":"pending"},
+              {"id":"a3","server":"wax","tool":"stats","argumentsHash":"h","argumentKeys":[],"requestedAt":"\(now)","state":"granted"}
+            ]}
+            """)
+        chmod(fixture.config.appendingPathComponent(MCPApprovalStore.fileName).path, 0o600)
+        let before = Self.snapshot(fixture.home)
+        let input = try MCPGlanceRun.gather(fixture.environment, project: nil, rvExecutable: fixture.rv.path).get()
+        #expect(input.waiting == ["wax": 1])
+        #expect(MCPGlance.text(MCPGlance.glance(input, home: fixture.home))
+            .contains("◐ wax                  waiting    1 call waits for you → rv mcp pending"))
+        #expect(Self.snapshot(fixture.home) == before)
     }
 }
