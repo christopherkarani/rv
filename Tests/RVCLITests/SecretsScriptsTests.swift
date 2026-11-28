@@ -1,4 +1,9 @@
 import ArgumentParser
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import Foundation
 import RVPolicy
 import RVIsolation
@@ -153,6 +158,72 @@ struct SecretsScriptsTests {
         #expect(try compactSorted(badJSON.stdout) == #"""
             {"error":{"code":"pathNotFound","message":"/nonexistent-rv-scan does not exist","path":"/nonexistent-rv-scan"},"findings":[]}
             """#)
+    }
+
+    // MARK: nothing unscanned passes
+
+    func bigFile(_ url: URL) throws {
+        try Data(count: SecretLeakScanner.maximumFileBytes + 1).write(to: url)
+    }
+
+    @Test func aFileOverTheCap_failsTheScan_namedOrInAFolder() throws {
+        let root = try tree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try bigFile(root.appendingPathComponent("src/big.bin"))
+        for paths in [["src/big.bin"], ["src"], ["src/config.ts", "src/big.bin"]] {
+            let targets = try SecretsScanTargets.resolve(paths, directory: root.path).get()
+            let result = SecretsScanTargets.scan(targets, values: [], skipped: [], directory: root.path)
+            #expect(result == .failure(.init(
+                code: .notScannable, path: "src/big.bin", message: "src/big.bin is over 8 MiB, so rv did not scan it")),
+                "\(paths)")
+        }
+    }
+
+    @Test func theFileLimit_failsTheScan() throws {
+        let root = try tree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let targets = try SecretsScanTargets.resolve([], directory: root.path).get()
+        let result = SecretsScanTargets.scan(targets, values: [], skipped: [], directory: root.path, fileLimit: 1)
+        guard case .failure(let detail) = result else {
+            Issue.record("a walk cut off at its file limit must fail")
+            return
+        }
+        #expect(detail.code == .notScannable)
+        #expect(detail.message.hasPrefix("rv stopped after \(SecretLeakScanner.maximumFiles) files in ."))
+    }
+
+    @Test func anUnreadableRoot_isReported_notClean() {
+        let report = SecretLeakScanner.scan(root: URL(fileURLWithPath: "/nonexistent-rv-scan-root"), secrets: [])
+        #expect(report.unreadable == ["."])
+        #expect(report.complete == false)
+    }
+
+    @Test func anUnreadableFile_failsTheScan() throws {
+        // Root reads every file whatever its mode, so this runs only as a normal user.
+        guard getuid() != 0 else { return }
+        let root = try tree()
+        defer {
+            chmod(root.appendingPathComponent("src/config.ts").path, 0o644)
+            try? FileManager.default.removeItem(at: root)
+        }
+        chmod(root.appendingPathComponent("src/config.ts").path, 0)
+        for paths in [["src/config.ts"], ["src"]] {
+            let targets = try SecretsScanTargets.resolve(paths, directory: root.path).get()
+            let result = SecretsScanTargets.scan(targets, values: [], skipped: [], directory: root.path)
+            #expect(result == .failure(.init(
+                code: .notScannable, path: "src/config.ts", message: "rv could not read src/config.ts")), "\(paths)")
+        }
+    }
+
+    @Test func aFileOverTheCap_exitsTwo_onTheCLI() throws {
+        let home = try isolatedHome()
+        let root = try tree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let big = root.appendingPathComponent("big.bin")
+        try bigFile(big)
+        let capture = CLIOutputCapture()
+        #expect(try run(SecretsScan.self, [big.path], home: home, capture: capture) == 2)
+        #expect(capture.stderr == "rv secrets scan: \(big.path) is over 8 MiB, so rv did not scan it\n")
     }
 
     @Test func scanText_escapesWhatItShows() {
