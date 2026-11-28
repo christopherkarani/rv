@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - `rv keys`: every key rv keeps, at a glance (v6b). One line per key with where it goes (`openai` for api.openai.com), who used it last (the agent, or the `rv run` command such as `npm test`), when, and how many calls in the last 7 days; then the one thing that needs you, and the command that fixes it last (`→ rv secrets add ANTHROPIC_API_KEY`). Health comes from the calls rv's gateway already logged (`secret.use` rows, last 30 days), not from a separate check: nothing is resolved, unlocked or sent, and no value is read or shown. `✕` an upstream that rejected the last call (401, 403) or an expired key; `◐` a call its rules refused in the last day that today's rules still refuse (`gh pr create needs POST /graphql`, fixed with `rv secrets edit`), or a key that expires within a week. `--json` gives the same rows with stable `state` codes. `rv run` now records the program and up to two subcommand words it ran (`gh pr create`; never a flag, path, URL or anything with a digit) in its `secret.use` staged rows, and names the run in them from the start.
@@ -492,7 +494,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
