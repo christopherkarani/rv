@@ -334,8 +334,8 @@ struct MCPImportTests {
         #expect(plan.servers.map(\.name) == ["envonly"])
         #expect(plan.secrets.count == 1)
         let reasons = Dictionary(plan.skipped.map { ($0.name, $0.reason) }, uniquingKeysWith: { first, _ in first })
-        #expect(reasons["wrapped"] == "its args expand $TOKEN, a credential, into a command line where ps shows it to every user; have the server read $TOKEN itself instead of passing it in args, then rv mcp import")
-        #expect(reasons["referenced"] == "rv does not expand ${GITHUB_TOKEN} in args, and a value there is shown by ps to every user; remove it from the args in cursor's config so the server reads $GITHUB_TOKEN itself, then rv mcp import")
+        #expect(reasons["wrapped"] == "its args expand $TOKEN, a credential, into a command line where ps shows it to every user; have the server read $TOKEN itself instead of passing it in args, then rv mcp add")
+        #expect(reasons["referenced"] == "rv does not expand ${GITHUB_TOKEN} in args, and a value there is shown by ps to every user; remove it from the args in cursor's config so the server reads $GITHUB_TOKEN itself, then rv mcp add")
     }
 
     /// E3: only a bare launcher name, or one in a system bin directory, opens
