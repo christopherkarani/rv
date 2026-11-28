@@ -145,6 +145,7 @@ enum ProposalText {
         case .allowRule, .allowCommand: "An exception is looser."
         case .safetyNormal: "Normal safety is looser than strict."
         case .packOff: "Turning a pack off is looser."
+        case .packsOff: "Turning packs off is looser."
         }
     }
 

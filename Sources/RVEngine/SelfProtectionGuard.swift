@@ -471,12 +471,13 @@ private func isWeakeningSub(
     case "allowlist":
         return (sub == "add" || sub == "add-command") && onlyProposes(tail) == false
     case "proposals":
-        // The owner approves; an agent may file, list, read and decline.
-        return sub == "approve"
+        // The owner decides; an agent may list and read. Declining is the
+        // owner's too: an agent must not clear the owner's list.
+        return sub == "approve" || sub == "reject" || sub == "decline" || isUnmodelledWord(sub)
     case "rule":
         // `rv rule "<sentence>"` only tightens (stop or ask; an allow is
-        // refused). `undo` takes a rule away.
-        return sub == "undo"
+        // refused). `undo` takes a rule away; a bare variable may carry it.
+        return sub == "undo" || (isUnmodelledWord(sub) && sub.contains(" ") == false)
     case "allow-once":
         return sub == "redeem" || sub == "mint" || isUnlockCode(sub)
     case "policy":

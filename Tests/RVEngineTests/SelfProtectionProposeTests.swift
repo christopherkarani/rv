@@ -15,13 +15,13 @@ struct SelfProtectionProposeTests {
         "rv proposals",
         "rv proposals p-21",
         "rv proposals list --all",
-        "rv proposals reject p-21 --reason no",
         "rv packs disable core.git --propose",
         "rv packs off core.git database --propose",
         "rv protect redis off --propose",
         "rv protect off redis --propose",
         "rv rule \"never force-push to main\"",
         "rv rule \"ask before git reset --hard\" --repo",
+        "rv rule \"never rm -rf *\"",
     ])
     func agentsMayPropose(_ command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false)
@@ -39,6 +39,9 @@ struct SelfProtectionProposeTests {
         "rv safety normal -- --propose",
         "rv proposals approve p-21",
         "rv proposals approve --json p-21",
+        "rv proposals reject p-21 --reason no",
+        "rv proposals decline p-21",
+        "rv proposals $VERB p-21",
         "rv packs disable core.git",
         "rv packs --propose disable core.git",
         "rv packs disable core.git -- --propose",
@@ -49,6 +52,7 @@ struct SelfProtectionProposeTests {
         "rv protect --propose redis off",
         "rv rule undo",
         "rv rule --repo undo",
+        "rv rule $VERB",
     ])
     func everyOtherLoosenStaysTheOwners(_ command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)))

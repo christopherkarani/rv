@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVHistory
 import RVIPC
+import RVIsolation
 import RVPacks
 import RVPolicy
 
@@ -27,6 +28,16 @@ package struct LoosenApplier: Sendable {
         self.apply = apply
     }
 
+    /// Exact pack ids only: what the owner approves is exactly the packs
+    /// that go off. The CLI expands a category or preset before filing, so
+    /// a pack added to a category later is never turned off by an old
+    /// approval. Nil when every id is a bundled pack.
+    static func unknownPack(_ packs: [String]) -> String? {
+        guard let index = try? PackRegistry.loadIndex() else { return "rv cannot read its pack index" }
+        let known = Set(index.packIDs.map(\.rawValue))
+        return packs.first { known.contains($0) == false }.map { "\($0) is not a pack id" }
+    }
+
     /// The real stores under `home`'s rv config directory.
     package static func live(home: HomeDirectory) -> LoosenApplier {
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
@@ -36,11 +47,9 @@ package struct LoosenApplier: Sendable {
                 case .allowRule(let rule, _):
                     return parseAllowlistRuleID(rule) == nil ? "\(rule) is not a rule id (pack:rule)" : nil
                 case .packOff(let pack):
-                    guard let index = try? PackRegistry.loadIndex() else { return "rv cannot read its pack index" }
-                    // One exact pack id: what the owner approves is the one
-                    // pack that goes off. The CLI names each pack of a
-                    // category or preset as its own proposal.
-                    return index.packIDs.contains(where: { $0.rawValue == pack }) ? nil : "\(pack) is not a pack id"
+                    return unknownPack([pack])
+                case .packsOff(let packs):
+                    return unknownPack(packs)
                 case .allowCommand, .safetyNormal:
                     return nil
                 }
@@ -66,10 +75,11 @@ package struct LoosenApplier: Sendable {
                     case .safetyNormal:
                         try SafetyStore(configDirectory: configDirectory).saveMachine(.normal)
                     case .packOff(let pack):
-                        guard let index = try? PackRegistry.loadIndex(),
-                            index.packIDs.contains(where: { $0.rawValue == pack })
-                        else { throw LoosenProposalError.invalid("\(pack) is not a pack id") }
+                        if let problem = unknownPack([pack]) { throw LoosenProposalError.invalid(problem) }
                         _ = try PacksFacade.disable(home: home, ids: [pack])
+                    case .packsOff(let packs):
+                        if let problem = unknownPack(packs) { throw LoosenProposalError.invalid(problem) }
+                        _ = try PacksFacade.disable(home: home, ids: packs)
                     }
                 }
             })
@@ -122,7 +132,9 @@ package struct LoosenProposalService: Sendable {
 
     // MARK: - Methods
 
-    package func propose(_ params: ProposeLoosenParams, now: Date) async -> ProposeLoosenReply {
+    package func propose(
+        _ params: ProposeLoosenParams, context: AuthenticatedRequestContext = .unauthenticated, now: Date
+    ) async -> ProposeLoosenReply {
         guard let store, let applier else { return ProposeLoosenReply(outcome: .unavailable) }
         for label in [params.from, params.cwd] {
             if let label, label.utf8.count > ProposeLoosenParams.maxLabelBytes {
@@ -133,7 +145,8 @@ package struct LoosenProposalService: Sendable {
             return ProposeLoosenReply(outcome: .invalid, problem: problem)
         }
         let filed = await Self.offActor { () throws(LoosenProposalError) in
-            try store.propose(params.change, from: params.from, cwd: params.cwd, now: now)
+            try store.propose(
+                params.change, from: params.from, cwd: params.cwd, proposer: Self.proposer(of: context), now: now)
         }
         switch filed {
         case .success(let result):
@@ -281,6 +294,24 @@ package struct LoosenProposalService: Sendable {
         var scalars = String.UnicodeScalarView()
         scalars.append(contentsOf: looser.unicodeScalars.prefix(keep))
         return String(scalars) + marker
+    }
+
+    /// Who filed, for the per-proposer cap, from what the kernel says about
+    /// the connection, never from the caller's own `from` label: the audit
+    /// session on macOS (audit token), the process session on Linux
+    /// (`getsid` of the attested pid), else the pid. Nil without a peer.
+    package static func proposer(of context: AuthenticatedRequestContext) -> String? {
+        guard let evidence = context.peer?.evidence else { return nil }
+        if let token = evidence.auditToken, token.count == 32 {
+            // audit_token_t: auid, euid, egid, ruid, rgid, pid, asid, pidversion.
+            let asid = token.withUnsafeBytes { $0.load(fromByteOffset: 24, as: UInt32.self) }
+            return "asid:\(asid)"
+        }
+        #if os(Linux)
+        let session = getsid(evidence.processID)
+        if session > 0 { return "sid:\(session)" }
+        #endif
+        return "pid:\(evidence.processID)"
     }
 
     package static func authorization(presence: ConfirmOwnerActionReply.Presence?, id: ProposalID) -> String {

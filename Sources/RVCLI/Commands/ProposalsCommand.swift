@@ -203,10 +203,18 @@ enum ProposalsRun {
     static func reply(
         _ answer: Result<DecideProposalReply, ServiceClient.ServiceCommandError>, command: String
     ) throws -> DecideProposalReply {
-        guard case .success(let reply) = answer else {
+        switch answer {
+        case .success(let reply):
+            return reply
+        case .failure(.service(let error)) where error == String(describing: IPCError.authorizationDenied):
+            // rvd raises its prompt only for the rv it was installed with.
+            try CommandContext.fail(
+                "rv \(command): rvd answers this only from the rv CLI installed beside it, "
+                    + "run at your terminal; nothing changed. Run rv doctor.\n",
+                exitCode: OwnerConfirmation.refusalExitCode)
+        case .failure:
             try CommandContext.fail("rv \(command): rvd is not reachable; nothing changed. Run rv doctor.\n")
         }
-        return reply
     }
 
     static func failDecision(_ reply: DecideProposalReply, id: ProposalID, command: String) throws -> Never {

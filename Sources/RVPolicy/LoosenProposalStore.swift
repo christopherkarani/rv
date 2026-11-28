@@ -50,10 +50,11 @@ public struct LoosenProposalStore: Sendable {
     /// Files `change`. Returns the proposal, whether it is new, and the
     /// rows the expiry sweep ended now.
     public func propose(
-        _ change: PolicyLoosen, from: String?, cwd: String?, now: Date
+        _ change: PolicyLoosen, from: String?, cwd: String?, proposer: String? = nil, now: Date
     ) throws(LoosenProposalError) -> (proposal: LoosenProposal, created: Bool, expired: [LoosenProposal]) {
         try update { records throws(LoosenProposalError) in
-            let result = try LoosenProposalLedger.propose(change, from: from, cwd: cwd, records: records, now: now)
+            let result = try LoosenProposalLedger.propose(
+                change, from: from, cwd: cwd, proposer: proposer, records: records, now: now)
             return ((result.proposal, result.created, result.expired), result.records)
         }
     }

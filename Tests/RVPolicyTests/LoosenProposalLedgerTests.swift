@@ -44,25 +44,49 @@ struct LoosenProposalLedgerTests {
         var records: [LoosenProposal] = []
         for index in 0..<LoosenProposalLedger.maxPending {
             records = try LoosenProposalLedger.propose(
-                .packOff(pack: "core.p\(index)"), from: "agent\(index)", cwd: nil, records: records, now: Self.now).records
+                .packOff(pack: "core.p\(index)"), from: nil, cwd: nil, proposer: "asid:\(index)",
+                records: records, now: Self.now).records
         }
         #expect(throws: LoosenProposalError.full) {
-            try LoosenProposalLedger.propose(.safetyNormal, from: "another", cwd: nil, records: records, now: Self.now)
+            try LoosenProposalLedger.propose(
+                .safetyNormal, from: nil, cwd: nil, proposer: "asid:999", records: records, now: Self.now)
         }
     }
 
-    /// Security review L1: one proposer cannot fill every slot.
+    /// Security review: one caller cannot fill every slot, and the cap
+    /// keys on the connection rvd saw, never the `from` label the caller
+    /// writes (a new label each time buys nothing).
     @Test func oneProposerHoldsAtMostItsShare() throws {
         var records: [LoosenProposal] = []
         for index in 0..<LoosenProposalLedger.maxPendingPerProposer {
             records = try LoosenProposalLedger.propose(
-                .packOff(pack: "core.p\(index)"), from: "claude", cwd: nil, records: records, now: Self.now).records
+                .packOff(pack: "core.p\(index)"), from: "label\(index)", cwd: nil, proposer: "asid:1",
+                records: records, now: Self.now).records
         }
         #expect(throws: LoosenProposalError.full) {
-            try LoosenProposalLedger.propose(.safetyNormal, from: "claude", cwd: nil, records: records, now: Self.now)
+            try LoosenProposalLedger.propose(
+                .safetyNormal, from: "fresh-label", cwd: nil, proposer: "asid:1", records: records, now: Self.now)
         }
-        let other = try LoosenProposalLedger.propose(.safetyNormal, from: "codex", cwd: nil, records: records, now: Self.now)
+        let other = try LoosenProposalLedger.propose(
+            .safetyNormal, from: "fresh-label", cwd: nil, proposer: "asid:2", records: records, now: Self.now)
         #expect(other.created)
+        #expect(other.proposal.proposer == "asid:2")
+    }
+
+    /// A grouped pack-off names every pack, at most what fits the prompt.
+    @Test func aGroupedPackOffIsCheckedWhole() throws {
+        #expect(PolicyLoosen.packsOff(packs: ["backup.borg", "backup.restic"]).problem == nil)
+        #expect(PolicyLoosen.packsOff(packs: ["backup.borg"]).problem != nil)
+        #expect(PolicyLoosen.packsOff(packs: ["backup.borg", "backup.borg"]).problem == "a pack is named twice")
+        #expect(PolicyLoosen.packsOff(packs: ["backup.borg", "bad pack"]).problem != nil)
+        let many = (0..<30).map { "database.some-long-pack-name-\($0)" }
+        #expect(PolicyLoosen.packsOff(packs: many).problem?.contains("too many packs") == true)
+        let change = PolicyLoosen.packsOff(packs: ["backup.borg", "backup.restic"])
+        #expect(change.looser == "2 packs are turned off: backup.borg, backup.restic")
+        let data = try JSONEncoder().encode(change)
+        #expect(try JSONDecoder().decode(PolicyLoosen.self, from: data) == change)
+        #expect(PolicyLoosen.packsOff(packs: ["a.b", "c.d"]).canonicalFields
+            != PolicyLoosen.packsOff(packs: ["a.b,c.d"]).canonicalFields)
     }
 
     /// Security review L1: the same change is one proposal, whoever filed it

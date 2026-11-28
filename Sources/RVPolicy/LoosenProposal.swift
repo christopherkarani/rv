@@ -7,8 +7,11 @@ import Foundation
 import RVDomain
 
 /// One stored loosen proposal (workstream F2). rvd writes these; nothing
-/// else applies them. `contentHash` binds everything the owner is shown,
-/// so an approval names exactly one content.
+/// else applies them. `contentHash` is a plain SHA-256 with no key, over
+/// everything the owner is shown. It is not a signature: anyone who can
+/// write the store can recompute it. It is what the owner's decision is
+/// bound to: rvd applies a row only while it still hashes to the hash the
+/// owner was shown.
 public struct LoosenProposal: Sendable, Equatable, Codable {
     public var id: ProposalID
     public var change: PolicyLoosen
@@ -24,10 +27,15 @@ public struct LoosenProposal: Sendable, Equatable, Codable {
     public var decidedAt: Date?
     /// The owner's words when they declined.
     public var declineReason: String?
+    /// Which caller filed it, as rvd saw the connection (its audit session
+    /// or process session, never the `from` label the caller wrote). Only
+    /// the per-proposer cap reads it; it is not shown and not hashed.
+    public var proposer: String?
 
     public init(
         id: ProposalID, change: PolicyLoosen, from: String?, cwd: String?, createdAt: Date,
-        contentHash: String, status: ProposalStatus = .pending, decidedAt: Date? = nil, declineReason: String? = nil
+        contentHash: String, status: ProposalStatus = .pending, decidedAt: Date? = nil, declineReason: String? = nil,
+        proposer: String? = nil
     ) {
         self.id = id
         self.change = change
@@ -38,10 +46,13 @@ public struct LoosenProposal: Sendable, Equatable, Codable {
         self.status = status
         self.decidedAt = decidedAt
         self.declineReason = declineReason
+        self.proposer = proposer
     }
 
-    /// The hash of what this row holds now. Differs from `contentHash`
-    /// when the row was edited after rvd created it.
+    /// The hash of what this row holds now. It differs from `contentHash`
+    /// when the row was edited without recomputing the hash. An editor who
+    /// recomputes it is caught instead by the compare with the hash the
+    /// owner was shown.
     public var currentHash: String {
         LoosenProposalLedger.contentHash(id: id, change: change, from: from, cwd: cwd)
     }
@@ -73,8 +84,9 @@ public enum LoosenProposalLedger {
     /// Pending proposals one machine holds at most: an agent cannot bury
     /// the owner's list.
     public static let maxPending = 32
-    /// Pending proposals one proposer (`from`) holds at most, so one agent
-    /// cannot fill every slot for a week.
+    /// Pending proposals one proposer holds at most, so one caller cannot
+    /// fill every slot for a week. The proposer is what rvd saw of the
+    /// connection (`LoosenProposal.proposer`), never the `from` label.
     public static let maxPendingPerProposer = 8
     /// Decided rows kept for `rv proposals` history.
     public static let maxDecided = 200
@@ -134,7 +146,8 @@ public enum LoosenProposalLedger {
     /// each change once. Throws `.invalid` and `.full`. `expired` is what
     /// the sweep ended now, for rvd to announce.
     public static func propose(
-        _ change: PolicyLoosen, from: String?, cwd: String?, records: [LoosenProposal], now: Date
+        _ change: PolicyLoosen, from: String?, cwd: String?, proposer: String? = nil,
+        records: [LoosenProposal], now: Date
     ) throws(LoosenProposalError) -> (
         proposal: LoosenProposal, records: [LoosenProposal], created: Bool, expired: [LoosenProposal]
     ) {
@@ -146,13 +159,13 @@ public enum LoosenProposalLedger {
             return (existing, swept, false, expired)
         }
         let pending = swept.filter { $0.status == .pending }
-        guard pending.count < maxPending, pending.filter({ $0.from == from }).count < maxPendingPerProposer else {
+        guard pending.count < maxPending, pending.filter({ $0.proposer == proposer }).count < maxPendingPerProposer else {
             throw .full
         }
         let id = ProposalID(number: (swept.map(\.id.number).max() ?? 0) + 1)
         let proposal = LoosenProposal(
             id: id, change: change, from: from, cwd: cwd, createdAt: now,
-            contentHash: contentHash(id: id, change: change, from: from, cwd: cwd))
+            contentHash: contentHash(id: id, change: change, from: from, cwd: cwd), proposer: proposer)
         return (proposal, prune(swept + [proposal]), true, expired)
     }
 
