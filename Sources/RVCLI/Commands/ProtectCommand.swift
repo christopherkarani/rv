@@ -32,7 +32,7 @@ struct Protect: AsyncParsableCommand {
         }
         let tools: ProtectTools
         do {
-            tools = try ProtectTools.bundled()
+            tools = try ProtectTools.current(home: CLIProcess.home())
         } catch {
             try CommandContext.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
         }
@@ -42,6 +42,12 @@ struct Protect: AsyncParsableCommand {
             guard case .found = tools.resolve(request.tool) else {
                 try CommandContext.fail(ProtectText.oneAtATime(request.names[0], off: request.off))
             }
+        }
+        // One of the owner's packs that did not load: say why, change nothing.
+        if case .found = tools.resolve(request.tool) {} else if let refused = CustomPacksFacade.refusal(
+            for: request.tool, home: CLIProcess.home())
+        {
+            try CommandContext.fail(CustomPackText.refusedChange(refused))
         }
         let target = try resolve(request.tool, tools: tools, off: request.off)
         if request.off {
@@ -231,8 +237,9 @@ func applyTightening(ids: [String], home: HomeDirectory) throws {
 /// The command that turns a pack on, for explain and `rv packs test`:
 /// `rv protect redis` when the pack has a tool name, else its id.
 enum ProtectTurnOn {
-    static func command(_ packID: PackID) -> String {
-        let tool = (try? ProtectTools.bundled())?.target(packID)?.tool ?? packID.rawValue
+    static func command(_ packID: PackID, home: HomeDirectory? = nil) -> String {
+        let tools = home.map { try? ProtectTools.current(home: $0) } ?? (try? ProtectTools.bundled())
+        let tool = tools?.target(packID)?.tool ?? packID.rawValue
         return "\(CommandVocabulary.Command.protect.invocation) \(tool)"
     }
 }

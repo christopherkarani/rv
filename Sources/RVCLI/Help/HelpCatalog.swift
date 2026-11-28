@@ -1141,7 +1141,8 @@ enum HelpCatalog {
                 HelpRow(name: "rv packs enable <pack>"),
                 HelpRow(name: "rv packs disable <pack> [--propose]", description: "Asks the owner; off a terminal or with --propose, files a proposal"),
                 HelpRow(name: "rv packs info <pack>"),
-                HelpRow(name: "rv packs test <pack>"),
+                HelpRow(name: "rv packs test <pack|file.json>"),
+                HelpRow(name: "rv packs new <name>", description: "Start your own pack in ~/.config/rv/packs"),
             ]),
         ],
         examples: [

@@ -58,6 +58,8 @@ public struct GroupedPackRow: Equatable, Sendable {
     public var safePatterns: [NamedPattern]
     /// The destructive rules shown by verbose expansion.
     public var destructivePatterns: [DestructiveRule]
+    /// One of the owner's packs (G5), shown as yours.
+    public var isCustom: Bool = false
 
     /// Creates a grouped pack row.
     public init(
@@ -69,7 +71,8 @@ public struct GroupedPackRow: Equatable, Sendable {
         safePatternCount: Int,
         destructivePatternCount: Int,
         safePatterns: [NamedPattern] = [],
-        destructivePatterns: [DestructiveRule] = []
+        destructivePatterns: [DestructiveRule] = [],
+        isCustom: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -80,6 +83,23 @@ public struct GroupedPackRow: Equatable, Sendable {
         self.destructivePatternCount = destructivePatternCount
         self.safePatterns = safePatterns
         self.destructivePatterns = destructivePatterns
+        self.isCustom = isCustom
+    }
+}
+
+/// One of the owner's packs that rv refused to load, with the reason.
+public struct RefusedPackRow: Equatable, Sendable {
+    /// The pack id (`custom.acme_deploy`), or the file name when it makes none.
+    public var label: String
+    /// The category it would join (`custom`).
+    public var category: String
+    /// One line: `rule drop-tenant: pattern does not compile (...)`.
+    public var why: String
+
+    public init(label: String, category: String, why: String) {
+        self.label = label
+        self.category = category
+        self.why = why
     }
 }
 
@@ -89,12 +109,18 @@ public struct PackCategoryGroup: Equatable, Sendable {
     public var category: String
     /// The packs in this category, sorted by stable identifier.
     public var packs: [GroupedPackRow]
+    /// The owner's packs in this category that did not load.
+    public var refused: [RefusedPackRow]
 
     /// Creates a category group.
-    public init(category: String, packs: [GroupedPackRow]) {
+    public init(category: String, packs: [GroupedPackRow], refused: [RefusedPackRow] = []) {
         self.category = category
         self.packs = packs
+        self.refused = refused
     }
+
+    /// The owner's own packs (G5): shown as `custom (yours)`.
+    public var isYours: Bool { packs.contains(where: \.isCustom) || refused.isEmpty == false }
 
     /// The number of enabled packs in the group.
     public var enabledCount: Int { packs.filter(\.isEnabled).count }
@@ -129,15 +155,23 @@ public struct PacksGroupedViewModel: Equatable, Sendable {
 public func groupedPacksViewModel(
     rows: [GroupedPackRow],
     enabledCount: Int,
-    totalCount: Int
+    totalCount: Int,
+    refused: [RefusedPackRow] = []
 ) -> PacksGroupedViewModel {
     var byCategory: [String: [GroupedPackRow]] = [:]
     for row in rows {
         byCategory[row.category, default: []].append(row)
     }
+    var refusedByCategory: [String: [RefusedPackRow]] = [:]
+    for row in refused {
+        refusedByCategory[row.category, default: []].append(row)
+        if byCategory[row.category] == nil { byCategory[row.category] = [] }
+    }
     let groups = byCategory
         .map { (cat, packs) in
-            PackCategoryGroup(category: cat, packs: packs.sorted { $0.id.rawValue < $1.id.rawValue })
+            PackCategoryGroup(
+                category: cat, packs: packs.sorted { $0.id.rawValue < $1.id.rawValue },
+                refused: (refusedByCategory[cat] ?? []).sorted { $0.label < $1.label })
         }
         .sorted { $0.category < $1.category }
     return PacksGroupedViewModel(groups: groups, enabledCount: enabledCount, totalCount: totalCount)

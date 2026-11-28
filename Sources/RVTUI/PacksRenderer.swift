@@ -70,11 +70,12 @@ public struct PacksRenderer: FrameRenderer {
             for group in model.groups {
                 let enabled = group.packs.filter(\.isEnabled)
                 let disabledCount = group.packs.count - enabled.count
-                if enabled.isEmpty {
-                    lines.append(paint("  \(group.category): \(disabledCount) off", slot: palette.muted, reset: palette.reset))
+                let heading = groupHeading(group)
+                if enabled.isEmpty && group.refused.isEmpty {
+                    lines.append(paint("  \(heading): \(disabledCount) off", slot: palette.muted, reset: palette.reset))
                     continue
                 }
-                lines.append(paint("  \(group.category):", slot: palette.silver, reset: palette.reset))
+                lines.append(paint("  \(heading):", slot: palette.silver, reset: palette.reset))
                 for row in enabled {
                     lines.append(packLine(row, palette: palette, verbose: verbose))
                     if verbose {
@@ -83,6 +84,9 @@ public struct PacksRenderer: FrameRenderer {
                 }
                 if disabledCount > 0 {
                     lines.append(paint("    ○ \(disabledCount) off", slot: palette.muted, reset: palette.reset))
+                }
+                for refused in group.refused {
+                    lines.append("    " + paint("✕", slot: palette.deny, reset: palette.reset) + " " + refusedText(refused))
                 }
             }
             return lines
@@ -125,7 +129,10 @@ public struct PacksRenderer: FrameRenderer {
                     packItems.append(.text(label, emphasis: emphasis))
                 }
             }
-            categoryItems.append(.group(label: group.category, emphasis: .heading, children: packItems))
+            for refused in group.refused {
+                packItems.append(.text("✕ " + refusedText(refused), emphasis: .deny))
+            }
+            categoryItems.append(.group(label: groupHeading(group), emphasis: .heading, children: packItems))
         }
 
         var lines = renderTree(root: "Available Packs", emphasis: .plain, children: categoryItems, palette: palette)
@@ -134,6 +141,16 @@ public struct PacksRenderer: FrameRenderer {
         lines.append("")
         lines.append(paint("Enable a pack: rv packs enable <id> (disable: rv packs disable <id>)", slot: palette.muted, reset: palette.reset))
         return lines
+    }
+
+    /// `custom (yours)` for the owner's packs (G5), else the category.
+    private func groupHeading(_ group: PackCategoryGroup) -> String {
+        group.isYours ? "\(group.category) (yours)" : group.category
+    }
+
+    /// `custom.acme - not loaded: rule 2: pattern does not compile`.
+    private func refusedText(_ row: RefusedPackRow) -> String {
+        "\(row.label) - not loaded: \(row.why)"
     }
 
     private func packLine(_ row: GroupedPackRow, palette: Palette, verbose: Bool) -> String {

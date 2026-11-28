@@ -12,20 +12,21 @@ import RVService
 /// that turns each on. Read-only: it never changes the verdict.
 enum ExplainOffPacks {
     static func hits(result: EvaluationResult, command: ShellCommand, home: HomeDirectory?) -> [ExplainOffPack] {
-        guard result.decision == .allow, let probe = try? PackProbe.bundled() else { return [] }
+        // The owner's custom packs that are off count too (G5).
+        guard result.decision == .allow, let probe = try? PackProbe.current(home: home) else { return [] }
         let enabled = EvaluationWorld.walkedPackIDs(home: home).ids
-        return rows(probe.offPacksThatWouldStop(command, enabled: enabled))
+        return rows(probe.offPacksThatWouldStop(command, enabled: enabled), home: home)
     }
 
     /// Pure core: one row per hit, with the command that turns its pack on.
-    static func rows(_ hits: [OffPackHit]) -> [ExplainOffPack] {
+    static func rows(_ hits: [OffPackHit], home: HomeDirectory? = nil) -> [ExplainOffPack] {
         hits.map { hit in
-            ExplainOffPack(packID: hit.packID, ruleID: hit.ruleID, turnOn: turnOnCommand(hit.packID))
+            ExplainOffPack(packID: hit.packID, ruleID: hit.ruleID, turnOn: turnOnCommand(hit.packID, home: home))
         }
     }
 
     /// `rv protect redis`
-    static func turnOnCommand(_ packID: PackID) -> String {
-        ProtectTurnOn.command(packID)
+    static func turnOnCommand(_ packID: PackID, home: HomeDirectory? = nil) -> String {
+        ProtectTurnOn.command(packID, home: home)
     }
 }

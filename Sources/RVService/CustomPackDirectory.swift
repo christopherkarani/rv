@@ -1,0 +1,215 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+import RVDomain
+import RVEngine
+import RVPacks
+import RVPolicy
+
+/// The owner's custom packs on disk: `~/.config/rv/packs/*.json` (G5).
+///
+/// The folder is rv's own config, so the secret-path rule already stops an
+/// agent's command or file tool from writing (or reading) it. This reader
+/// adds what a path rule cannot: it reads only regular files (a symlink
+/// could point somewhere an agent can write), owned by this account and
+/// not writable by group or others, and of bounded size. Anything else is
+/// refused with a one-line reason, for that file only.
+///
+/// Every door scans the folder on each evaluate. A file whose stat is
+/// unchanged is not read or validated again (`cache`), so the steady cost
+/// is one `readdir` and one `lstat` per file. No folder costs one `lstat`.
+package enum CustomPackDirectory {
+    /// `~/.config/rv/packs`.
+    package static func url(home: HomeDirectory) -> URL {
+        RVPolicyPaths.configDirectory(home: home).appendingPathComponent("packs", isDirectory: true)
+    }
+
+    /// The file `rv packs new <name>` writes.
+    package static func fileURL(home: HomeDirectory, stem: String) -> URL {
+        url(home: home).appendingPathComponent(stem + ".json", isDirectory: false)
+    }
+
+    /// The custom packs under `home`, against the bundled `index`.
+    package static func scan(home: HomeDirectory, builtIn index: PackIndex) -> CustomPackScan {
+        let folder = url(home: home)
+        var info = stat()
+        guard lstat(folder.path, &info) == 0 else {
+            return errno == ENOENT ? .empty : .folderRefused("rv cannot read \(folder.path)")
+        }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else {
+            return .folderRefused("\(folder.path) is not a folder")
+        }
+        if let why = ownershipProblem(info, what: "the packs folder") { return .folderRefused(why) }
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
+            .filter { $0.hasSuffix(".json") && $0.hasPrefix(".") == false }
+            .sorted()
+        var stamps: [CustomPackScan.Stamp] = []
+        var results: [(fileName: String, result: Result<PackDocument, CustomPackProblem>)] = []
+        for name in names.prefix(CustomPackLimits.maxPacks * 4) {
+            let path = folder.appendingPathComponent(name).path
+            let (stamp, result) = loadFile(name: name, path: path, index: index)
+            stamps.append(stamp)
+            results.append((name, result))
+        }
+        return CustomPackScan(stamps: stamps, set: CustomPackSet(results: results))
+    }
+
+    /// Validated results by path, reused while the file's stat is the same.
+    private static let cache = UnfairLock<[String: (CustomPackScan.Stamp, Result<PackDocument, CustomPackProblem>)]>([:])
+
+    private static func loadFile(
+        name: String, path: String, index: PackIndex
+    ) -> (CustomPackScan.Stamp, Result<PackDocument, CustomPackProblem>) {
+        var info = stat()
+        let stem = String(name.dropLast(5))
+        func refused(_ why: String) -> Result<PackDocument, CustomPackProblem> {
+            .failure(CustomPackProblem(fileName: name, packID: CustomPack.packID(stem: stem), why: why))
+        }
+        guard lstat(path, &info) == 0 else {
+            return (CustomPackScan.Stamp(name: name), refused("rv cannot read it"))
+        }
+        let stamp = CustomPackScan.Stamp(name: name, info)
+        if let cached = cache.withLock({ $0[path] }), cached.0 == stamp { return (stamp, cached.1) }
+        let result: Result<PackDocument, CustomPackProblem>
+        if (info.st_mode & S_IFMT) != S_IFREG {
+            result = refused("not a regular file (rv does not follow links here)")
+        } else if let why = ownershipProblem(info, what: "it") {
+            result = refused(why)
+        } else if Int(info.st_size) > CustomPackLimits.maxFileBytes {
+            result = refused("the file is over \(CustomPackLimits.maxFileBytes / 1024) KB")
+        } else if let data = readBounded(path, followLinks: false) {
+            result = CustomPack.load(fileName: name, data: data, builtIn: index, patternProblem: patternProblem)
+        } else {
+            result = refused("rv cannot read it")
+        }
+        cache.withLock { $0[path] = (stamp, result) }
+        return (stamp, result)
+    }
+
+    /// The engine's own compile: a pattern the engine cannot compile would
+    /// be quarantined at evaluate and silently stop nothing.
+    package static func patternProblem(_ pattern: String) -> String? {
+        do {
+            _ = try ICUPatternEngine().compile(pattern)
+            return nil
+        } catch {
+            return "not a valid ICU regular expression"
+        }
+    }
+
+    private static func ownershipProblem(_ info: stat, what: String) -> String? {
+        if info.st_uid != getuid() { return "\(what) is owned by another account" }
+        if (info.st_mode & mode_t(S_IWGRP | S_IWOTH)) != 0 {
+            return "other accounts can change \(what) (chmod go-w)"
+        }
+        return nil
+    }
+
+    /// A regular file of at most `CustomPackLimits.maxFileBytes`, or nil.
+    /// `O_NONBLOCK`, so a FIFO fails at once instead of hanging a door.
+    package static func readBounded(_ path: String, followLinks: Bool) -> Data? {
+        let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | (followLinks ? 0 : O_NOFOLLOW))
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              Int(info.st_size) <= CustomPackLimits.maxFileBytes
+        else { return nil }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if count < 0, errno == EINTR { continue }
+            guard count >= 0 else { return nil }
+            if count == 0 { return data }
+            data.append(contentsOf: buffer[0..<count])
+            guard data.count <= CustomPackLimits.maxFileBytes else { return nil }
+        }
+    }
+}
+
+/// One scan of the packs folder: what loaded, what was refused, and the
+/// stat of each file, so a door can tell when the folder changed.
+package struct CustomPackScan: Equatable, Sendable {
+    package struct Stamp: Equatable, Sendable {
+        var name: String
+        var device: UInt64 = 0
+        var inode: UInt64 = 0
+        var size: Int64 = 0
+        var mode: UInt32 = 0
+        var modifiedSeconds: Int = 0
+        var modifiedNanoseconds: Int = 0
+        var changedSeconds: Int = 0
+        var changedNanoseconds: Int = 0
+
+        init(name: String) {
+            self.name = name
+        }
+
+        init(name: String, _ info: stat) {
+            self.name = name
+            device = UInt64(info.st_dev)
+            inode = UInt64(info.st_ino)
+            size = Int64(info.st_size)
+            mode = UInt32(info.st_mode)
+            #if canImport(Darwin)
+            modifiedSeconds = Int(info.st_mtimespec.tv_sec)
+            modifiedNanoseconds = Int(info.st_mtimespec.tv_nsec)
+            changedSeconds = Int(info.st_ctimespec.tv_sec)
+            changedNanoseconds = Int(info.st_ctimespec.tv_nsec)
+            #else
+            modifiedSeconds = Int(info.st_mtim.tv_sec)
+            modifiedNanoseconds = Int(info.st_mtim.tv_nsec)
+            changedSeconds = Int(info.st_ctim.tv_sec)
+            changedNanoseconds = Int(info.st_ctim.tv_nsec)
+            #endif
+        }
+    }
+
+    package var stamps: [Stamp]
+    package var set: CustomPackSet
+
+    package static let empty = CustomPackScan(stamps: [], set: .empty)
+
+    static func folderRefused(_ why: String) -> CustomPackScan {
+        CustomPackScan(stamps: [Stamp(name: "\u{0}folder:" + why)], set: CustomPackSet(refused: [
+            CustomPackProblem(fileName: "packs", packID: nil, why: why),
+        ]))
+    }
+}
+
+/// The pack library every door and command reads: the bundled index plus
+/// the owner's custom packs for `home` (none for a nil home).
+package enum PackLibraries {
+    package static func current(home: HomeDirectory?) throws -> PackLibrary {
+        let index = try builtInIndex()
+        guard let home else { return PackLibrary(builtInIndex: index, custom: .empty) }
+        return PackLibrary(builtInIndex: index, custom: CustomPackDirectory.scan(home: home, builtIn: index).set)
+    }
+
+    /// The bundled index, decoded once per process (the bundle is
+    /// read-only while the process runs). A failed load is not kept.
+    package static func builtInIndex() throws -> PackIndex {
+        if let cached = indexCache.withLock({ $0 }) { return cached }
+        let index = try PackRegistry.loadIndex()
+        indexCache.withLock { $0 = index }
+        return index
+    }
+
+    private static let indexCache = UnfairLock<PackIndex?>(nil)
+
+    /// The custom packs folder for a door, or nil with no home or no index.
+    package static func scan(home: HomeDirectory?) -> CustomPackScan {
+        guard let home, let index = try? builtInIndex() else { return .empty }
+        return CustomPackDirectory.scan(home: home, builtIn: index)
+    }
+
+    /// Custom snapshots for an evaluate session; empty when the bundled
+    /// index cannot be read (the session then has no core packs anyway).
+    package static func customSnapshots(home: HomeDirectory?) -> [PackSnapshot] {
+        (try? current(home: home))?.customSnapshots ?? []
+    }
+}
