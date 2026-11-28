@@ -20,7 +20,7 @@ public enum BareRV {
 
     public static func route(stdinIsTTY: Bool, stdoutIsTTY: Bool, environment: [String: String]) -> Route {
         guard stdinIsTTY, stdoutIsTTY else { return .help }
-        if AgentHostMarkers.callingHosts(in: environment).isEmpty == false { return .status }
+        if AgentHostMarkers.underAnAgent(in: environment) { return .status }
         if let ci = environment["CI"], ci.isEmpty == false, ci != "0", ci != "false" { return .status }
         if environment["TERM"] == "dumb" { return .status }
         return .term

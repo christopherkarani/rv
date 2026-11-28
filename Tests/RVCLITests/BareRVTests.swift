@@ -24,7 +24,7 @@ struct BareRVTests {
         #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: agent) == .help)
     }
 
-    @Test(arguments: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CURSOR_AGENT", "OPENCODE", "GROK_X"])
+    @Test(arguments: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CURSOR_AGENT", "OPENCODE", "GROK_X", "GEMINI_CLI", "CLINE_TASK_ID", "COPILOT_CLI", "WINDSURF_SESSION", "CODEX_CLI"])
     func anAgentOnATerminalKeepsTheFourLines(marker: String) {
         var environment = Self.person
         environment[marker] = "1"

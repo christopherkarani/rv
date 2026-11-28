@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import RVDomain
 import RVHistory
+import RVIPC
 import RVPolicy
 import RVTerm
 @testable import RVCLI
@@ -164,5 +165,123 @@ struct TermAnswerTests {
         #expect(sources.guardOffer() == .comesNext)
         try Data(#"{"judge":{"mode":"shadow"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
         #expect(sources.guardOffer() == .closed)
+    }
+
+    // MARK: - Review fixes (H1, M1, L1, L2)
+
+    /// `Proposals.run` with a scripted device-owner check, for `d`'s.
+    static func run(
+        _ fixture: Proposals.Fixture, ownerAuth: UIAuthenticationOutcome?, _ body: () async throws -> Void
+    ) async throws -> (stdout: String, stderr: String) {
+        let out = CLIOutputCapture()
+        var context = CLIProcess.Context(
+            home: fixture.home, environment: [:], stdinIsTTY: true, stdoutIsTTY: true,
+            workspacePath: fixture.home.rawValue + "/code/app", ownerAuthOutcome: ownerAuth, output: out.sink)
+        context.proposalService = fixture.rvd
+        let now = fixture.now
+        context.now = { now }
+        try await CLIProcess.$context.withValue(context) { try await body() }
+        return (out.stdout, out.stderr)
+    }
+
+    static let decline = TermRequest(askID: "proposal:p-1", decision: .deny, command: "rv proposals reject p-1")
+
+    @Test func anAgentsTerminalCannotAnswer() {
+        #expect(Term.canAnswer(interactive: true, ownerTerminal: true, environment: ["TERM": "xterm-256color"]))
+        for marker in ["CLAUDECODE", "CODEX_SANDBOX", "CURSOR_AGENT", "GEMINI_CLI", "CLINE_TASK_ID", "WINDSURF_SESSION"] {
+            #expect(Term.canAnswer(interactive: true, ownerTerminal: true, environment: [marker: "1"]) == false, "\(marker)")
+        }
+        #expect(Term.canAnswer(interactive: true, ownerTerminal: false, environment: [:]) == false, "CI or a pipe")
+        #expect(Term.canAnswer(interactive: false, ownerTerminal: true, environment: [:]) == false, "--once")
+    }
+
+    /// Where rvd takes a decline without the owner (macOS), `d` asks for
+    /// the owner check first: a refused check declines nothing.
+    @Test func dWithoutTheOwnersCheckDeclinesNothing() async throws {
+        let fixture = try await Self.filed(approve: true)
+        var outcome: TermAnswerRun.Outcome?
+        _ = try await Self.run(fixture, ownerAuth: .cancelled) {
+            outcome = await TermAnswerRun.perform(Self.decline, declineChecksOwner: true)
+        }
+        #expect(outcome == TermAnswerRun.Outcome(ok: false, line: "p-1 was not declined; nothing changed"))
+        let (state, _) = Self.state(fixture)
+        #expect(state.waiting.map(\.id) == ["proposal:p-1"], "still waiting for the owner")
+        let none = try await Self.run(fixture, ownerAuth: nil) {
+            outcome = await TermAnswerRun.perform(Self.decline, declineChecksOwner: true)
+        }
+        #expect(outcome?.ok == false)
+        #expect(none.stdout.isEmpty)
+        #expect(Self.state(fixture).0.waiting.count == 1)
+    }
+
+    @Test func dWithTheOwnersCheckDeclines() async throws {
+        let fixture = try await Self.filed(approve: true)
+        var outcome: TermAnswerRun.Outcome?
+        _ = try await Self.run(fixture, ownerAuth: .authenticated) {
+            outcome = await TermAnswerRun.perform(Self.decline, declineChecksOwner: true)
+        }
+        #expect(outcome == TermAnswerRun.Outcome(ok: true, line: "Declined p-1. Nothing changed"))
+        #expect(Self.state(fixture).0.waiting.isEmpty)
+        #expect(Proposals.allowlist(fixture) == .missing)
+    }
+
+    /// Off a terminal `d` refuses before any owner prompt.
+    @Test func dOffATerminalNeverPrompts() async throws {
+        let fixture = try await Self.filed(approve: true)
+        var outcome: TermAnswerRun.Outcome?
+        let run = try await Proposals.run(fixture, terminal: false) {
+            outcome = await TermAnswerRun.perform(Self.decline, declineChecksOwner: true)
+        }
+        #expect(outcome?.ok == false)
+        #expect(run.stderr.contains("requires an interactive TTY"))
+        #expect(Self.state(fixture).0.waiting.count == 1)
+    }
+
+    @Test func keysTypedAheadOfAnAnswerAreDropped() {
+        var reader = TermKeyReader()
+        let before = reader.generation
+        reader.pause()
+        #expect(reader.isStill == false)
+        let parked = reader.parkIfPaused()
+        #expect(parked)
+        #expect(reader.isStill)
+        reader.dropTypedAhead()
+        reader.resume()
+        #expect(reader.isTypedAhead(before), "a key read before the answer is never replayed")
+        #expect(reader.isTypedAhead(reader.generation) == false)
+    }
+
+    /// A reader that already hit the end of input never parks: pausing it
+    /// must not wait for that.
+    @Test func pausingAFinishedReaderDoesNotWait() {
+        var reader = TermKeyReader()
+        _ = reader.finish()
+        reader.pause()
+        #expect(reader.isStill)
+    }
+
+    /// Two stops under the same rule near the code could be two agents':
+    /// the card names neither.
+    @Test func anUnlockCardNamesTheAgentOnlyWhenTheStopIsUnique() async throws {
+        let home = try isolatedHome()
+        let config = RVPolicyPaths.configDirectory(home: home)
+        let now = Date()
+        let log = DecisionLog(configDirectory: config)
+        for (offset, host) in [(-5.0, HookHost.claude), (-3.0, HookHost.codex)] {
+            #expect(log.append(DecisionRecord(
+                time: now.addingTimeInterval(offset), verdict: .denied, host: .hook(host), tool: .bash,
+                command: "git push --force origin main", cwd: "~/code/app", rule: "core.git:push-force-long"), now: now))
+        }
+        let minted = await AllowOnceStore(baseDirectory: config).mintFromDeny(
+            matchingView: MatchingView("git push --force origin main"),
+            cwd: try #require(WorkingDirectory(validating: home.rawValue + "/code/app")),
+            ruleID: RuleID(rawValue: "core.git:push-force-long"), now: now.addingTimeInterval(-4))
+        #expect(minted != nil)
+        var sources = TermSources(home: home)
+        var state = TermState(now: now, start: .needsYou)
+        sources.refresh(&state)
+        let ask = try #require(state.waiting.first)
+        #expect(ask.kind == "Allow once")
+        #expect(ask.agent == "an agent")
     }
 }

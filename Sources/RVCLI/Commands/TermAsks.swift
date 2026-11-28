@@ -9,10 +9,13 @@ import RVTerm
 ///
 /// rv term adds no approval path. A request is answered only by the rv
 /// command a person would type for it, run in this process on the owner's
-/// terminal, so that command's own gates decide: the terminal check, then
-/// rvd's owner check (Touch ID, or the login password rvd verifies), which
-/// rvd takes only from the rv CLI installed beside it. Where no such
-/// command can answer from here, the key shows what to type instead.
+/// terminal with no agent marker (`Term.canAnswer`), so that command's own
+/// gates apply: the terminal check, then the owner check (Touch ID, or the
+/// login password rvd verifies). An approval meets rvd's check, which rvd
+/// takes only from the rv CLI installed beside it; a decline meets the
+/// same check, asked here where rvd would take it without one
+/// (`TermAnswerRun.declineChecksOwnerHere`). Where no such command can
+/// answer from here, the key shows what to type instead.
 enum TermAsks {
     /// Every request waiting, oldest first. Reads files only; never writes
     /// and never asks rvd.
@@ -94,14 +97,15 @@ enum TermAsks {
             allow: .tell("Answer \(agent) where it asked"), deny: .tell("Answer \(agent) where it asked"))
     }
 
-    /// The stop a code was issued on: the stopped row under the same rule
-    /// closest in time, if the decision log has one.
+    /// The stop a code was issued on: the one stopped row under the same
+    /// rule within 10 s of it. Two or more such stops could be different
+    /// agents', so then none is named.
     static func stop(for row: AllowOnceListRow, in rows: [TermRow]) -> TermRow? {
         guard let rule = row.ruleID?.rawValue else { return nil }
-        return rows.filter {
+        let near = rows.filter {
             $0.event == .stopped && $0.isLogged && $0.rule == rule && abs($0.time.timeIntervalSince(row.createdAt)) <= 10
         }
-        .min { abs($0.time.timeIntervalSince(row.createdAt)) < abs($1.time.timeIntervalSince(row.createdAt)) }
+        return near.count == 1 ? near.first : nil
     }
 }
 
@@ -113,7 +117,21 @@ enum TermAnswerRun {
         var line: String
     }
 
-    static func perform(_ request: TermRequest) async -> Outcome {
+    /// Whether `d` needs the owner check here before it declines. On
+    /// macOS rvd prompts for approvals itself and takes a decline without
+    /// one, so rv term asks for Touch ID or the password first, as `a`
+    /// meets rvd's. Elsewhere rvd checks the login password for a decline
+    /// too (`ProposalsRun.ownerProof`), so a second check would only ask
+    /// twice.
+    static var declineChecksOwnerHere: Bool {
+        #if canImport(LocalAuthentication)
+        true
+        #else
+        false
+        #endif
+    }
+
+    static func perform(_ request: TermRequest, declineChecksOwner: Bool = declineChecksOwnerHere) async -> Outcome {
         guard request.askID.hasPrefix(TermAsks.proposalPrefix),
             let id = ProposalID(rawValue: String(request.askID.dropFirst(TermAsks.proposalPrefix.count)))
         else {
@@ -127,6 +145,12 @@ enum TermAnswerRun {
                 return Outcome(ok: true, line: "Approved \(id)")
             case .deny:
                 let command = try ProposalsReject.parse([id.rawValue])
+                if declineChecksOwner {
+                    // The command's terminal gate first, so off a terminal
+                    // no prompt is ever shown.
+                    try ProposalsRun.requireOwnerTerminal(command: "\(ProposalsCommand.name) reject", format: command.format)
+                    try await CLIOwnerAuth.requireAuthenticated(reason: "decline rv proposal \(id)")
+                }
                 try await command.run()
                 return Outcome(ok: true, line: "Declined \(id). Nothing changed")
             }
