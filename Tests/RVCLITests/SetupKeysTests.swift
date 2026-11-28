@@ -49,12 +49,14 @@ struct SetupKeysTests {
         /// minus the two files the test wrote the values into).
         func filesHoldingAValue() -> [String] {
             let fixture = secrets
-            let seeded: Set<String> = [zshrc.path, homeURL.appendingPathComponent(".config/gh/hosts.yml").path]
+            // macOS: /var is a link to /private/var, and the enumerator returns resolved paths.
+            let seeded: Set<String> = Set([zshrc, homeURL.appendingPathComponent(".config/gh/hosts.yml")]
+                .map { $0.resolvingSymlinksInPath().path })
             var hits: [String] = []
             for root in [fixture.directory, homeURL] {
                 let walker = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)
                 while let url = walker?.nextObject() as? URL {
-                    guard seeded.contains(url.path) == false, let data = try? Data(contentsOf: url) else { continue }
+                    guard seeded.contains(url.resolvingSymlinksInPath().path) == false, let data = try? Data(contentsOf: url) else { continue }
                     let text = String(decoding: data, as: UTF8.self)
                     if SetupKeysTests.fakeValues.contains(where: text.contains) { hits.append(url.path) }
                 }
