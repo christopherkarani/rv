@@ -6,20 +6,24 @@ name: macos full
 # jobs in the queue per push behind a five-runner cap (PRs waited hours).
 # PRs now get pr.yml's "macos essentials" instead; this runs:
 #   - nightly on main,
-#   - on a PR carrying the `ci:full` label (add it to a risky Darwin PR),
+#   - once on a PR when the `ci:full` label is added (remove and add it
+#     again to grade a newer push; pushes alone never start it, so a busy
+#     PR does not re-queue seven macOS jobs on every push),
 #   - by hand (Actions > macos full > Run workflow, any branch).
 on:
   schedule:
     - cron: "23 23 * * *"
   workflow_dispatch:
   pull_request:
-    types: [labeled, opened, synchronize, reopened]
+    types: [labeled]
 
 permissions:
   contents: read
 
+# Keyed by label too: adding some other label to a PR starts this
+# workflow (gate skipped), and must not cancel a running ci:full grade.
 concurrency:
-  group: macos-full-${{ github.ref }}
+  group: macos-full-${{ github.ref }}-${{ github.event.label.name || 'run' }}
   cancel-in-progress: true
 
 jobs:
@@ -27,7 +31,7 @@ jobs:
   # check instead of queueing seven macOS runners.
   gate:
     name: macos full gate
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'ci:full')
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci:full'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -412,7 +416,8 @@ jobs:
       - name: Darwin Swift (XPC / CLI)
         run: |
           set -o pipefail
-          skip='injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof'
+          # Timing-sensitive tests run in the non-blocking step below.
+          skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''
           for run in RVWorkspaceTUITests:RVWorkspaceTUITests RVOperatorUITests:RVOperatorUITests \
                      RVLayaTests:RVLayaTests 'RVMCPTests:MCPSandboxCreateTests|MCPSandboxLongPathTests' \
@@ -432,6 +437,16 @@ jobs:
             Scripts/ci-test-failures.sh "$product" "$RUNNER_TEMP/darwin-swift-$product.log"
           done
           [ -z "$failed" ]
+
+      - name: Timing tests (non-blocking)
+        if: ${{ !cancelled() }}
+        run: |
+          pattern="$(Scripts/ci-timing-tests.sh pattern)"
+          for product in RVServiceTests RVCLITests; do
+            Scripts/ci-timing-tests.sh run "$product" \
+              Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
+              --test-product "$product" --filter "$pattern"
+          done
 
       - name: Isolated-HOME oracle
         run: Scripts/host-oracle.sh

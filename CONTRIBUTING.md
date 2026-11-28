@@ -51,9 +51,22 @@ Tests must not touch your real `~/.config/rv`. CI checks this.
   ("macos essentials": the service and CLI suites). The whole macOS grade
   (isolation, MCP, release-staged hook grade, macOS 15 smoke, micro-VM)
   is [`.github/workflows/macos-full.yml`](.github/workflows/macos-full.yml):
-  nightly on main, by hand, or on a PR with the `ci:full` label. Add that
-  label to a PR that changes Darwin isolation, MCP sandboxing, the C hook
-  or release staging. All required checks must pass.
+  nightly on main, by hand, or once on a PR when the `ci:full` label is
+  added (pushes alone do not re-run it; remove and add the label again to
+  grade a newer push). Add that label to a PR that changes Darwin
+  isolation, MCP sandboxing, the C hook or release staging.
+- Required checks: `preflight`, `swift test`, `linux root e2e` and
+  `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
+  does not block a merge.
+- Timing-sensitive tests (a wall-clock or CPU budget, or a race window,
+  that a loaded shared runner can miss) are listed in
+  [`Scripts/ci-timing-tests.txt`](Scripts/ci-timing-tests.txt). The
+  blocking runs skip them; a "Timing tests (non-blocking)" step runs them
+  and turns a failure into a warning annotation. Don't chase those
+  warnings in an unrelated PR. Take a test off the list once it is
+  deterministic (a stopped clock, an injected budget, a count instead of a
+  time); never add one to hide a failure that also happens on an idle
+  machine.
 
 ## Security issues
 
