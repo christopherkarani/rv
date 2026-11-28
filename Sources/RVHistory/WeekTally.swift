@@ -156,6 +156,7 @@ public struct WeekTally: Sendable, Equatable {
                 wouldStop += 1
                 countPack(rule)
                 guard record.host != .tty else { continue }
+                habits.add(rule, stopped: false, at: record.time)
             }
         }
         commandsChecked = inWindow.count

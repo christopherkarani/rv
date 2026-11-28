@@ -291,6 +291,14 @@ struct WeekTallyReviewTests {
         #expect(tally.stopped == 3)
         #expect(tally.riskiestHabit == nil)
         #expect(tally.closestCall == nil)
+        let watched = (0..<2).map { hour in
+            DecisionRecord(time: time("2026-11-24T1\(hour):00:00Z"), verdict: .allowed, host: .tty, tool: .bash,
+                           command: "git push --force",
+                           wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.git:push-force"))
+        }
+        let ttyWould = WeekTally(decisions: watched, audit: [], now: now, calendar: utc)
+        #expect(ttyWould.wouldStop == 2)
+        #expect(ttyWould.riskiestHabit == nil)
         let audit = (0..<2).map { hour in
             AuditEvent(time: time("2026-11-24T1\(hour):00:00Z"), kind: .commandDenied, decision: .denied,
                        subject: "core.git:push-force", agent: nil, source: "audit.jsonl")
