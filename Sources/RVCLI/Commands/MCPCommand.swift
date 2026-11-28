@@ -1749,8 +1749,9 @@ struct MCP: AsyncParsableCommand {
             MCPList.self, MCPCheck.self, MCPAdd.self, MCPRemove.self, MCPImportCommand.self, MCPSetupCommand.self,
             MCPOnboard.self, MCPServe.self,
             MCPPending.self, MCPApprove.self, MCPDeny.self, MCPTrust.self, MCPConnect.self, MCPCustodian.self,
+            MCPGlanceCommand.self,
         ],
-        defaultSubcommand: MCPList.self
+        defaultSubcommand: MCPGlanceCommand.self
     )
 }
 
@@ -1761,7 +1762,10 @@ struct MCPList: AsyncParsableCommand {
     @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @OptionGroup var format: FormatFlags
 
-    func run() throws {
+    func run() throws { try Self.list(project: project, format: format) }
+
+    /// `rv mcp list`, and bare `rv mcp` wherever it is not the glance.
+    static func list(project: String?, format: FormatFlags) throws {
         let ctx = CommandContext.current(command: "mcp list", format: format)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch MCPRun.configuration(environment) {
