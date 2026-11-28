@@ -135,6 +135,11 @@ enum KeepScreen {
         "✕ \(DisplayedText.field(name)) not kept: \(reason)\n"
     }
 
+    /// The owner check said no: nothing is kept, the clipboard stays.
+    static func ownerRefused(_ line: String) -> String {
+        "✕ \(line) · nothing kept\n"
+    }
+
     static let emptyClipboard = "✕ Your clipboard is empty · nothing kept\n→ copy the key, then rv keep\n"
 
     static func noClipboard(_ why: String) -> String {
