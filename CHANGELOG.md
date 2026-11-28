@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - `rv secrets set NAME --from <ref>` (and `rv secrets add`): any vault in one flag (v6, "Any vault, one flag"). `op://Prod/Stripe/secret`, `vault://secret/stripe#api_key`, `aws-sm://prod/stripe?region=us-east-1#key`, `gcp-sm://project/secret[/version]`, `azure-kv://vault/name[/version]`, `infisical://env/folder/NAME?project=ID` and `bw://<uuid>` each parse into the source object `secrets.json` already understood, so nobody hand-writes JSON. rv reads the value once from the vault, knows the provider from the key's shape when the name is not well-known (so `STRIPE_KEY` gets Stripe's read-only defaults), makes the provider's one read-only call, and only then saves the definition: `✓ STRIPE_KEY stays in 1Password · checked live (200)` / `  sends to api.stripe.com · read-only` / `→ rv run --secret STRIPE_KEY -- <command>`. A malformed reference is refused with one line on why; an unreadable value or a key the provider rejects saves nothing.
@@ -492,7 +494,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
