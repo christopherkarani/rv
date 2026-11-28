@@ -746,6 +746,7 @@ enum HelpCatalog {
                 HelpRow(name: "rv secrets add <name> --provider <id>[:<endpoint>] [--allow <rule>] [--surface <s>] [--base-url-env <var>] [--placeholder-prefix <p>]"),
                 HelpRow(name: "rv secrets providers [<id>] [--json]"),
                 HelpRow(name: "rv secrets add <name> [--expires <date>|none] [--refresh <interval>|none]"),
+                HelpRow(name: "rv secrets edit <name> --allow <rule> [--remove-allow <rule>]"),
                 HelpRow(name: "rv secrets remove <name>"),
                 HelpRow(name: "rv secrets oauth-reset <name>"),
                 HelpRow(name: "rv secrets scan [<dir>] [--json]"),

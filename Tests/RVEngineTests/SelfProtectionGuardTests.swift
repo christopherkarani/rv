@@ -230,6 +230,8 @@ struct SelfProtectionGuardTests {
         "rv secrets set NPM_TOKEN --provider npm --allow 'PUT /left-pad'",
         "rv secrets remove OPENAI_API_KEY",
         "rv secrets oauth-reset API",
+        "rv secrets edit GITHUB_TOKEN --allow 'POST /graphql'",
+        "rv secrets edit GITHUB_TOKEN --remove-allow read-only",
         "rv secrets import --varlock .env.schema --resource-profile main",
         "rv managed sign policy.json",
         "~/.local/bin/rv packs disable core.git",

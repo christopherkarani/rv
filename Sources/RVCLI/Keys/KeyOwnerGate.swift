@@ -1,0 +1,67 @@
+import Foundation
+import RVDomain
+import RVPolicy
+
+/// The owner steps every key change takes (`rv secrets edit`, `rv keys
+/// forget`, its undo): the same gate as `rv setup keys` (a terminal the
+/// person is at, no agent's markers in the environment), then the owner
+/// check (Touch ID or the password at rvd's prompt on macOS, the login
+/// password checked by rvd on Linux). The hook guard stops an agent first
+/// (`SelfProtectionGuard`); this is the CLI's own check behind it.
+struct KeyOwnerSteps {
+    var terminal: KeysTerminal
+    var style: KeysPromptStyle
+    var environment: [String: String]
+    var confirmOwner: (String) async throws -> Void
+
+    static func live(environment: [String: String]) -> KeyOwnerSteps {
+        KeyOwnerSteps(
+            terminal: .current(), style: .platform, environment: environment,
+            confirmOwner: { _ = try await OwnerConfirmation.check($0) })
+    }
+
+    var gate: KeysGate {
+        KeysGate.decide(interactive: terminal.isInteractive(), agents: AgentHostMarkers.callingHosts(in: environment))
+    }
+
+    enum Answer: Equatable {
+        case approved
+        /// A no at the question, no answer, a cancelled sheet or a refused password.
+        case declined
+    }
+
+    /// Asks the owner to approve `summary`. Linux asks `question` first
+    /// (Enter is yes) and says `password · ✓` after; macOS shows only the
+    /// Touch ID sheet and claims no method. A refusal's reason goes to stderr.
+    func approve(question: String, summary: String) async -> Answer {
+        if style.asksFirst {
+            CommandContext.writeStdout(question)
+            let answer = terminal.readAnswer()?.trimmingCharacters(in: .whitespaces).lowercased()
+            guard let answer, answer.isEmpty || answer == "y" || answer == "yes" else { return .declined }
+        }
+        do {
+            try await confirmOwner(UserPresence.ownerSummary(summary))
+        } catch {
+            CommandContext.writeStderr("\(error)\n")
+            return .declined
+        }
+        if let approved = style.approvedLine { CommandContext.writeStdout(approved) }
+        return .approved
+    }
+}
+
+enum KeyOwnerGate {
+    /// Why `command` will not run here. Nothing was changed.
+    static func refusal(_ gate: KeysGate, command: String) -> String? {
+        switch gate {
+        case .open, .automation: nil
+        case .noTerminal:
+            "\(CommandVocabulary.Glyph.stopped.rawValue) \(command) needs you at a terminal. Nothing changed.\n"
+        case .agent(let host):
+            "\(CommandVocabulary.Glyph.stopped.rawValue) \(command) runs only in your own terminal, "
+                + "not inside \(host.displayName). Nothing changed.\n"
+        }
+    }
+
+    static let nothingChanged = "  Nothing changed.\n"
+}

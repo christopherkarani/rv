@@ -7,7 +7,7 @@ import RVDomain
 /// that lowers protection: uninstalling, disabling packs, lowering safety,
 /// adding allowlist entries, redeeming or minting allow-once permits,
 /// applying, saving, or rolling back policy, saving its ceiling, approving egress/MCP calls, trusting an
-/// edited mcp.json, writing secrets (`rv secrets set|remove|import|oauth-reset`),
+/// edited mcp.json, writing secrets (`rv secrets set|edit|remove|import|oauth-reset`),
 /// removing the secrets pre-commit hook, signing
 /// managed policy, setting a host to anything but `block`
 /// (`rv host mode <host> observe|off`), moving files across a workspace's
@@ -221,6 +221,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys",
+    "edit",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -497,6 +498,8 @@ private func isWeakeningSub(
         switch sub {
         // `add` is `set`'s new name; matched here too for `rv secrets --x add`.
         case "set", CommandVocabulary.Alias.secretsAdd.words[1], "remove", "oauth-reset": return true
+        // `edit` widens or narrows a key's allow rules.
+        case "edit": return true
         case "import": return flags.contains("--dry-run") == false
         case "hook": return third.map { $0 == "uninstall" || isUnmodelledWord($0) } == true
         default: return false

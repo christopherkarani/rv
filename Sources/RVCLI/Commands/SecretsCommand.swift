@@ -167,7 +167,7 @@ enum SecretsRun {
         var note =
             "Using known defaults for \(DisplayedText.field(name)): gateway \(known.upstream) via $\(known.baseURLEnv).\n"
         if allow.isEmpty {
-            note += "Allowed: \(allowText(known.allow.map(\.text))). Pass --allow on first set, or edit secrets.json, to change it.\n"
+            note += "Allowed: \(allowText(known.allow.map(\.text))). Change it with \(CommandVocabulary.Command.secrets.invocation) edit \(DisplayedText.field(name)) --allow RULE.\n"
         }
         return (definition, note)
     }
@@ -995,7 +995,8 @@ struct Secrets: AsyncParsableCommand {
         commandName: "secrets",
         abstract: "Manage secrets agents use through placeholders.",
         subcommands: [
-            SecretsList.self, SecretsCheck.self, SecretsSet.self, SecretsRemove.self, SecretsOAuthReset.self,
+            SecretsList.self, SecretsCheck.self, SecretsSet.self, SecretsEdit.self, SecretsRemove.self,
+            SecretsOAuthReset.self,
             SecretsScan.self,
             SecretsDescribe.self, SecretsImport.self, SecretsHook.self, SecretsProviders.self,
         ],
@@ -1154,6 +1155,12 @@ struct SecretsSet: AsyncParsableCommand {
         let definition = resolved.definition
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
             try ctx.fail("rv secrets set: \(failure.message)\n")
+        }
+        if let redirect = SecretsEditRun.setRedirect(
+            name: name, allow: allow, configuration: configuration, definition: definition, agents: agents,
+            description: description)
+        {
+            try ctx.fail(redirect)
         }
         if surfaces.isEmpty == false || allow.isEmpty == false, definition == nil, isNew == false {
             try ctx.fail(
