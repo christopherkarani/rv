@@ -593,7 +593,7 @@ enum SecretsRun {
     /// Values a leak scan looks for. Organization policy applies first: a
     /// source it forbids is never resolved, and an invalid policy fails. Only
     /// the source rule applies: the scan reads on the host and delivers nothing.
-    private static func scannableValues(
+    static func scannableValues(
         _ configuration: SecretsConfiguration, environment: SecretsEnvironment, skippedPrefix: String
     ) -> Result<(values: [(name: String, value: SecretValue)], skipped: [String]), CommandFailure> {
         if let reason = environment.managed.invalidReason {
@@ -999,6 +999,7 @@ struct Secrets: AsyncParsableCommand {
             SecretsOAuthReset.self,
             SecretsScan.self,
             SecretsDescribe.self, SecretsImport.self, SecretsHook.self, SecretsProviders.self,
+            SecretsGet.self, SecretsShow.self, SecretsExport.self,
         ],
         defaultSubcommand: SecretsList.self
     )
@@ -1036,6 +1037,7 @@ struct SecretsCheck: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets check", format: format)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
+        try SecretsJSONError.checkPreflight(ctx, names: names, environment: environment)
         let rows: [SecretsRun.CheckRow]
         switch SecretsRun.configuration(environment).flatMap({
             SecretsRun.check($0, names: names, environment: environment)
@@ -1248,39 +1250,12 @@ struct SecretsOAuthReset: AsyncParsableCommand {
 struct SecretsScan: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "scan",
-        abstract: "Find secret values rv can resolve and known token patterns in a tree (exits 1 on findings).")
+        abstract: "Find secret values rv can resolve and known token patterns in files or folders (1 on findings, 2 if rv could not scan).")
 
-    @Argument(help: "Directory to scan. Default: current directory.") var path: String?
+    @Argument(help: "Files or folders to scan. Default: current directory.") var paths: [String] = []
     @OptionGroup var format: FormatFlags
 
-    func run() throws {
-        let ctx = CommandContext.current(command: "secrets scan", format: format)
-        let environment = SecretsEnvironment.live(home: try ctx.requireHome())
-        let root = URL(fileURLWithPath: path ?? FileManager.default.currentDirectoryPath, isDirectory: true)
-            .standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            try ctx.fail("rv secrets scan: \(SecretsRun.scanNotADirectory(root.path))\n")
-        }
-        let configuration: SecretsConfiguration
-        switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets scan: \(failure.message)\n")
-        case .success(let loaded): configuration = loaded
-        }
-        let report: SecretsRun.ScanReport
-        switch SecretsRun.scan(root: root, configuration: configuration, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv secrets scan: \(failure.message)\n")
-        case .success(let scanned): report = scanned
-        }
-        let text = ctx.explicitRobot
-            ? try RobotJSON.encode(report, options: .pretty)
-            : SecretsRun.scanText(report)
-        if report.findings.isEmpty {
-            ctx.writeStdout(text)
-        } else {
-            try ctx.emit(stdout: text, exitCode: 1)
-        }
-    }
+    func run() throws { try SecretsScanTargets.run(paths: paths, format: format) }
 }
 
 struct SecretsDescribe: AsyncParsableCommand {

@@ -775,7 +775,7 @@ enum HelpCatalog {
                 HelpRow(name: "rv secrets edit <name> --allow <rule> [--remove-allow <rule>]"),
                 HelpRow(name: "rv secrets remove <name>"),
                 HelpRow(name: "rv secrets oauth-reset <name>"),
-                HelpRow(name: "rv secrets scan [<dir>] [--json]"),
+                HelpRow(name: "rv secrets scan [<path>...] [--json]"),
                 HelpRow(name: "rv secrets describe [--json]"),
                 HelpRow(name: "rv secrets import --varlock <.env.schema> [--resource-profile <id>] [--dry-run]"),
                 HelpRow(name: "rv secrets hook install | uninstall"),
