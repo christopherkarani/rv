@@ -34,6 +34,8 @@ public enum CommandVocabulary {
         case packs
         case protect
         case policy
+        /// Plain English in, a tested rule out (F4).
+        case rule
         case scan
         case service
         case hook

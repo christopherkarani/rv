@@ -7,7 +7,9 @@ import RVDomain
 /// that lowers protection: uninstalling, disabling packs, lowering safety,
 /// adding allowlist entries, redeeming or minting allow-once permits,
 /// applying, saving, or rolling back policy, saving its ceiling, approving egress/MCP calls, trusting an
-/// edited mcp.json, writing secrets (`rv secrets set|remove|import|oauth-reset`),
+/// edited mcp.json, bringing MCP servers under rv or taking them back out
+/// (`rv mcp add|remove` without `--preview`, `rv mcp setup --undo`),
+/// writing secrets (`rv secrets set|remove|import|oauth-reset`),
 /// removing the secrets pre-commit hook, signing
 /// managed policy, setting a host to anything but `block`
 /// (`rv host mode <host> observe|off`), moving files across a workspace's
@@ -376,7 +378,7 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace", "proposals", "protect", "pause", "box",
+    "workspace", "proposals", "protect", "pause", "rule", "box",
 ]
 
 /// `--propose` makes the CLI send a loosen to rvd as a proposal and never
@@ -409,7 +411,8 @@ private func isWeakeningInvocation(_ rawArgv: [String], headMayBeRV: Bool) -> Bo
     let verbIndexes = firstWord == 0 ? [firstWord] : args.indices.filter { args[$0].hasPrefix("-") == false }
     // Each candidate scans the tail: past a bound, fail closed instead of going quadratic.
     if verbIndexes.count > maxVerbCandidates { return true }
-    return verbIndexes.contains { isWeakeningVerb(args, at: $0) }
+    let literal = rvProgramNames.contains(program)
+    return verbIndexes.contains { isWeakeningVerb(args, at: $0, literalRV: literal) }
 }
 
 /// `rv <verb> --help` or `rv <verb> <sub> --help`: rv prints the help page
@@ -428,11 +431,13 @@ private func isHelpPageRequest(_ args: ArraySlice<String>) -> Bool {
     }
 }
 
-private func isWeakeningVerb(_ args: [String], at verbIndex: Int) -> Bool {
+/// `literalRV`: the head is spelled `rv` / `rv-cli`, not a word that may
+/// resolve to rv.
+private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Bool) -> Bool {
     // Q1's new names (`rv unlock`, `rv watch claude`, `rv secrets add`) are
     // judged as the spelling the CLI runs for them (`CommandVocabulary.expand`).
     switch CommandVocabulary.expand(Array(args[verbIndex...])) {
-    case .expanded(let runs): return isWeakeningVerb(Array(args[..<verbIndex]) + runs, at: verbIndex)
+    case .expanded(let runs): return isWeakeningVerb(Array(args[..<verbIndex]) + runs, at: verbIndex, literalRV: literalRV)
     case .missingArgument: return false
     case .unchanged: break
     }
@@ -463,12 +468,36 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int) -> Bool {
     return subIndexes.contains { index in
         let sub = rest[index]
         let third = rest[(index + 1)...].first { $0.hasPrefix("-") == false }
-        return isWeakeningSub(verb: verb, sub: sub, third: third, flags: flags, tail: rest[(index + 1)...])
+        return isWeakeningSub(
+            verb: verb, sub: sub, third: third, flags: flags, tail: rest[(index + 1)...], literalRV: literalRV)
     }
 }
 
+/// `rv mcp add|remove|onboard` options that take the next word as a value.
+private let mcpValueOptions: Set<String> = ["--server", "--project", "--rv-path", "--host"]
+
+/// Whether `tail` holds `flag` as the CLI will parse it: a word of its own,
+/// before any `--`, not the value of an option (`--server --preview`), and
+/// with nothing a shell expands that could shift the words. Anything else
+/// may run for real, so it does not count as reading.
+private func onlyReads(_ tail: ArraySlice<String>, flag: String) -> Bool {
+    var found = false
+    var index = tail.startIndex
+    while index < tail.endIndex {
+        let word = tail[index]
+        if word == "--" || isUnmodelledWord(word) { return false }
+        if mcpValueOptions.contains(word) {
+            index = tail.index(index, offsetBy: 2, limitedBy: tail.endIndex) ?? tail.endIndex
+            continue
+        }
+        if word == flag { found = true }
+        index = tail.index(after: index)
+    }
+    return found
+}
+
 private func isWeakeningSub(
-    verb: String, sub: String, third: String?, flags: Set<String>, tail: ArraySlice<String>
+    verb: String, sub: String, third: String?, flags: Set<String>, tail: ArraySlice<String>, literalRV: Bool
 ) -> Bool {
     if isUnmodelledWord(sub) { return true }
     switch verb {
@@ -487,6 +516,12 @@ private func isWeakeningSub(
         // The owner decides; an agent may list and read. Declining is the
         // owner's too: an agent must not clear the owner's list.
         return sub == "approve" || sub == "reject" || sub == "decline" || isUnmodelledWord(sub)
+    case "rule":
+        // `rv rule "<sentence>"` only tightens (stop or ask; an allow is
+        // refused), and without the owner it ends on its own in an hour.
+        // `undo` takes a rule away; `keep` makes one stop agents for good
+        // (Q4). A bare variable may carry either.
+        return sub == "undo" || sub == "keep" || (isUnmodelledWord(sub) && sub.contains(" ") == false)
     case "allow-once":
         return sub == "redeem" || sub == "mint" || isUnlockCode(sub)
     case "policy":
@@ -497,7 +532,27 @@ private func isWeakeningSub(
         let writesLayer = flags.contains("--save") || tail.contains(where: isUnmodelledWord)
         return sub == "apply" || ((sub == "draft" || sub == "rollback") && writesLayer)
     case "egress", "mcp":
-        return sub == "approve" || (verb == "mcp" && sub == "trust")
+        guard verb == "mcp" else { return sub == "approve" }
+        switch sub {
+        case "approve", "trust": return true
+        // `add` imports servers, moves keys and rewrites agent host
+        // configs; `remove` and `setup --undo` take them back out from under
+        // rv. `--preview` only reads. Only a literal rv head: `$C mcp add`
+        // is also an agent host CLI's own spelling, which the MCP host
+        // config guard denies outright, and rv's add and remove refuse a
+        // process with no terminal before reading anything.
+        case "add", "remove": return literalRV && onlyReads(tail, flag: "--preview") == false
+        // `setup` and `onboard` rewrite host configs too, and `--rv-path`
+        // picks the binary every routed server launches: an agent's own
+        // program would see each tool call and its keys. Only onboard's
+        // `--dry-run` reads; setup has no read-only form.
+        case "setup", "onboard":
+            if tail.contains(where: { $0 == "--undo" || $0.hasPrefix("--rv-path") || isUnmodelledWord($0) }) {
+                return true
+            }
+            return literalRV && (sub == "setup" || onlyReads(tail, flag: "--dry-run") == false)
+        default: return false
+        }
     case "secrets":
         // Every secrets.json or Keychain write: an agent that defines or
         // imports a secret chooses which real value reaches a cage, or which

@@ -123,9 +123,9 @@ struct OnboardingFastPathTests {
                 governedServer: nil)
         }
         #expect(MCPRun.fixLine(status: .bypass, row: row(status: "bypass"))?
-            .contains("rv mcp setup --host cursor") == true)
+            .contains("rv mcp add cursor --server") == true)
         #expect(MCPRun.fixLine(status: .unreviewed, row: row(status: "unreviewed"))?
-            .contains("rv mcp onboard --host cursor") == true)
+            .contains("rv mcp add cursor --server") == true)
         #expect(MCPRun.fixLine(status: .dangling, row: row(status: "dangling"))?.contains("--undo") == true)
         #expect(MCPRun.fixLine(status: .blocked, row: row(status: "blocked"))?.contains("\"blocked\"") == true)
         #expect(MCPRun.fixLine(status: .governed, row: row(status: "governed")) == nil)
@@ -140,7 +140,7 @@ struct OnboardingFastPathTests {
             environmentNames: [], headerNames: [], plaintextCredentials: [], governedServer: nil)
         let fix = try #require(MCPRun.fixLine(status: .unreviewed, row: row))
         #expect(fix.unicodeScalars.contains { $0.value == 0x1B } == false)
-        #expect(fix.contains("rv mcp onboard --host cursor"))
+        #expect(fix.contains("rv mcp add cursor --server"))
     }
 
     @Test func fixLineKeepsShellExpansionsInert() throws {
@@ -165,7 +165,7 @@ struct OnboardingFastPathTests {
             ],
             problems: [])
         let text = MCPRun.checkText(report, home: URL(fileURLWithPath: "/tmp/home"))
-        #expect(text.contains("Fix: `rv mcp onboard --host cursor"))
+        #expect(text.contains("Fix: `rv mcp add cursor --server"))
         #expect(text.contains("Fix: run `rv mcp trust`; it shows every server, host and range before you sign"))
     }
 

@@ -37,6 +37,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case protect
     case scan
     case policy
+    case rule
     case allowlist
     case safety
     case proposals
@@ -191,6 +192,7 @@ extension HelpTopic {
         case .protect: [Protect.self]
         case .scan: [Scan.self]
         case .policy: [Policy.self]
+        case .rule: [RuleCommand.self]
         case .allowlist: [AllowlistCommand.self]
         case .safety: [Safety.self]
         case .proposals: [ProposalsCommand.self]

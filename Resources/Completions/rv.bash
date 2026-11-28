@@ -2,7 +2,7 @@ _rv() {
   local cur="${COMP_WORDS[COMP_CWORD]}"
   local cmd="${COMP_WORDS[1]}"
   if [[ $COMP_CWORD -eq 1 ]]; then
-    COMPREPLY=( $(compgen -W "run opencode box workspace test try term wait undo why explain check prompt news tune packs protect policy scan unlock allow-once allowlist service hook setup init uninstall doctor safety proposals blocks log guard watch host pause audit secrets login mcp managed report operator egress" -- "$cur") )
+    COMPREPLY=( $(compgen -W "run opencode box workspace test try term wait undo why explain check prompt news tune packs protect policy rule scan unlock allow-once allowlist service hook setup init uninstall doctor safety proposals blocks log guard watch host pause audit secrets login mcp managed report operator egress" -- "$cur") )
     return
   fi
   case "$cmd" in
@@ -20,6 +20,9 @@ _rv() {
       ;;
     packs)
       COMPREPLY=( $(compgen -W "enable disable info" -- "$cur") )
+      ;;
+    rule)
+      COMPREPLY=( $(compgen -W "keep undo" -- "$cur") )
       ;;
     policy)
       if [[ $COMP_CWORD -eq 3 && "${COMP_WORDS[2]}" == ceiling ]]; then
