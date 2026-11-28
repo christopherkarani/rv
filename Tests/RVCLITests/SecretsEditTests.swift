@@ -1,4 +1,5 @@
 import Foundation
+import RVHistory
 import RVIsolation
 import RVPolicy
 import Testing
@@ -40,6 +41,7 @@ struct SecretsEditTests {
             style: .questionThenPassword, environment: environment,
             confirmOwner: { summary in
                 guard approves else { throw OwnerConfirmation.Refused("rv: \(summary) was not approved") }
+                return OwnerConfirmation.testAuthorization
             })
     }
 
@@ -77,6 +79,28 @@ struct SecretsEditTests {
             """)
         #expect(capture.stderr.isEmpty)
         #expect(try allow(fixture, "GITHUB_TOKEN") == ["github-read", "POST /graphql"])
+    }
+
+    /// The secrets.json write records how the owner was checked.
+    @Test func theSavedChange_isAuthorizedByTheOwner() async throws {
+        let fixture = try fixture()
+        defer { fixture.tearDown() }
+        let before = AuditLedger(configDirectory: fixture.directory).events(AuditFilter()).count
+        #expect(try await edit(fixture, allow: ["POST /graphql"], capture: CLIOutputCapture()) == 0)
+        let added = AuditLedger(configDirectory: fixture.directory).events(AuditFilter()).dropFirst(before)
+        #expect(added.isEmpty == false)
+        #expect(added.allSatisfy { $0.detail["authorized_by"] == OwnerConfirmation.testAuthorization }, "\(added)")
+    }
+
+    @Test func notes_flagWildcardsAndAnyMethod() {
+        func note(_ text: String) -> String? { SecretsEditRun.note(GatewayAllowance(text)!) }
+        #expect(note("POST /graphql") == "reads and writes look the same here")
+        #expect(note("* /graphql") == "any method · reads and writes look the same here")
+        #expect(note("DELETE /**") == "any path")
+        #expect(note("GET /repos/**") == "any path under /repos")
+        #expect(note("GET /repos/*/issues") == "matches more than one path")
+        #expect(note("* /**") == "any method · any path")
+        #expect(note("GET /user") == nil)
     }
 
     @Test func removesARule() async throws {

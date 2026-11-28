@@ -122,6 +122,19 @@ struct KeysGlanceTests {
         #expect(KeysGlance.report([openAI], events: old, now: Self.now).keys[0].state == .working)
     }
 
+    /// The agent chose the refused request's method and path: a `*` in it
+    /// must never become a wildcard rule on the owner's fix line.
+    @Test func aWildcardInARefusedPath_isNeverOfferedAsTheFix() {
+        let github = Self.fourKeys[2]
+        for (method, path) in [("DELETE", "/**"), ("DELETE", "/repos/*"), ("GET", "/a*b"), ("*", "/user"), ("get", "/user")] {
+            let events = [Self.call("GITHUB_TOKEN", runtime: "r", at: 60, status: nil, refusal: "outsideAllowRules",
+                                    method: method, path: path)]
+            let report = KeysGlance.report([github], events: events, now: Self.now)
+            #expect(report.keys[0].state != .needsRule, "\(method) \(path)")
+            #expect(report.next.contains("--allow") == false, "\(method) \(path)")
+        }
+    }
+
     @Test func unusedExpiredAndSoon() {
         let keys = [
             Self.gateway("A_KEY", "https://api.acme.com"),

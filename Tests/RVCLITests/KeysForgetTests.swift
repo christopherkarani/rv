@@ -1,4 +1,5 @@
 import Foundation
+import RVHistory
 import RVIsolation
 import RVPolicy
 import Testing
@@ -45,6 +46,17 @@ struct KeysForgetTests {
         #expect(capture.stderr.isEmpty)
         #expect(try defined(fixture) == ["OPEN_KEY", "ENV_KEY"])
         #expect(item(fixture, "GITHUB_TOKEN") == nil)
+    }
+
+    /// The secrets.json write records how the owner was checked.
+    @Test func theForget_isAuthorizedByTheOwner() async throws {
+        let fixture = try fixture()
+        defer { fixture.tearDown() }
+        let before = AuditLedger(configDirectory: fixture.directory).events(AuditFilter()).count
+        #expect(try await forget(fixture, "GITHUB_TOKEN", capture: CLIOutputCapture()) == 0)
+        let added = AuditLedger(configDirectory: fixture.directory).events(AuditFilter()).dropFirst(before)
+        #expect(added.isEmpty == false)
+        #expect(added.allSatisfy { $0.detail["authorized_by"] == OwnerConfirmation.testAuthorization }, "\(added)")
     }
 
     @Test func whereTheStoreIsNotWatched_itDoesNotClaimACutOff() async throws {
@@ -132,11 +144,15 @@ struct KeysForgetTests {
         let environment = fixture.environment()
         #expect(SecretsRemoveCheck.refusal(name: "GITHUB_TOKNE", environment: environment)
             == "✕ No key called GITHUB_TOKNE. Did you mean GITHUB_TOKEN?\n")
-        #expect(SecretsRemoveCheck.refusal(name: "TYPO_KEY", environment: environment) == "✕ No key called TYPO_KEY.\n→ rv keys\n")
+        // Nothing close and no metadata: unknown, so removed as before.
+        #expect(SecretsRemoveCheck.refusal(name: "TYPO_KEY", environment: environment) == nil)
         #expect(SecretsRemoveCheck.refusal(name: "GITHUB_TOKEN", environment: environment) == nil)
         // A value left in rv's store with no definition can still be cleaned up.
         _ = fixture.keychain.writer.store(SecretKeychain.service, "ORPHAN", Data("x".utf8))
         #expect(SecretsRemoveCheck.refusal(name: "ORPHAN", environment: environment) == nil)
+        // A stray item close to a kept name is still removable: the store says it is there.
+        _ = fixture.keychain.writer.store(SecretKeychain.service, "GITHUB_TOKNE", Data("x".utf8))
+        #expect(SecretsRemoveCheck.refusal(name: "GITHUB_TOKNE", environment: environment) == nil)
         #expect(try SecretsRun.remove(name: "GITHUB_TOKEN", environment: environment).get()
             == "Deleted GITHUB_TOKEN from \(SecretKeychain.storeName) (rv.secrets).\nRemoved GITHUB_TOKEN from secrets.json.\n")
     }

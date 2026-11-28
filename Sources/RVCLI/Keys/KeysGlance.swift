@@ -158,6 +158,12 @@ enum KeysGlance {
         guard let refused = calls.last(where: {
             $0.detail["refusal"] == "outsideAllowRules" && now.timeIntervalSince($0.time) <= refusalWindow
         }), let method = refused.detail["method"], let recorded = refused.detail["path"] else { return nil }
+        // The agent chose the method and path. A `*` would turn its request into
+        // a wildcard rule on the owner's fix line (`DELETE /s/NAME/**` →
+        // `--allow "DELETE /**"`), so only a plain method and a literal path are offered.
+        guard recorded.contains("*") == false, method.isEmpty == false,
+            method.unicodeScalars.allSatisfy({ ("A"..."Z").contains($0) })
+        else { return nil }
         // The gateway records `/s/NAME/rest`; the rules match the upstream's path plus `rest`.
         let route = "/s/\(secret)"
         let rest = recorded.hasPrefix(route) ? String(recorded.dropFirst(route.count)) : recorded

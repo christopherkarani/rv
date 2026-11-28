@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 
 /// `rv keys forget NAME` (v6b "Forget, with a safety net", with Q1's name):
@@ -106,7 +107,9 @@ enum KeysForgetRun {
             return OwnerConfirmation.refusalExitCode
         }
         let shown = DisplayedText.field(name)
-        guard await owner.approve(question: "  Forget \(shown)? ⏎ ", summary: "forget \(name)") == .approved else {
+        guard case .approved(let authorization) = await owner.approve(
+            question: "  Forget \(shown)? ⏎ ", summary: "forget \(name)")
+        else {
             CommandContext.writeStdout(KeyOwnerGate.nothingChanged)
             return OwnerConfirmation.refusalExitCode
         }
@@ -118,7 +121,11 @@ enum KeysForgetRun {
             return failure.exitCode
         case .success(let current): secret = current
         }
-        if case .failure(let failure) = SecretsRun.remove(name: name, environment: secrets) {
+        // The secrets.json write records how the owner was checked (`authorized_by`).
+        let removed = ConfigChangeAudit.$authorization.withValue(authorization) {
+            SecretsRun.remove(name: name, environment: secrets)
+        }
+        if case .failure(let failure) = removed {
             CommandContext.writeStderr("\(command): \(failure.message)\n")
             return failure.exitCode
         }
@@ -151,16 +158,23 @@ struct KeysForget: AsyncParsableCommand {
     }
 }
 
-/// The typo check `rv secrets remove` gained: a name with no definition
-/// and no value in rv's store is a typo, not a delete (it used to say
-/// "Deleted" and exit 0). A value with no definition (a store that failed
-/// half-way) is still cleaned up, as before.
+/// The typo check `rv secrets remove` gained: a name with no definition,
+/// close to one rv keeps, and no item in rv's store is a typo, not a
+/// delete (it used to say "Deleted" and exit 0).
+///
+/// The store is asked only for the item's metadata (`resolver.version`),
+/// never its value. No answer is "unknown", not "absent": the Linux Secret
+/// Service has no metadata read and a locked Keychain gives none, so a name
+/// with nothing close to it is removed as before, and a stray item with no
+/// definition is still cleaned up.
 enum SecretsRemoveCheck {
     static func refusal(name: String, environment: SecretsEnvironment) -> String? {
         guard case .success(let configuration) = SecretsRun.configuration(environment),
             configuration.secret(named: name) == nil
         else { return nil }
-        if case .success = environment.resolver.resolve(KeysForgetRun.ownSource(name)) { return nil }
-        return KeyNames.unknown(name, among: configuration.secrets.map(\.name), list: KeysForgetRun.listCommand)
+        if environment.resolver.version(KeysForgetRun.ownSource(name)) != nil { return nil }
+        let names = configuration.secrets.map(\.name)
+        guard KeyNames.suggestion(for: name, among: names) != nil else { return nil }
+        return KeyNames.unknown(name, among: names, list: KeysForgetRun.listCommand)
     }
 }
