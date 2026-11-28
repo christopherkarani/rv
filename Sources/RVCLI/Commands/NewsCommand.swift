@@ -221,6 +221,15 @@ enum ReleaseNotes {
     }
 
     static let byVersion: [String: [ReleaseNote]] = [
+        "0.3.0": [
+            ReleaseNote("rv try shows rv stopping a fake agent in a throwaway repo"),
+            ReleaseNote("Plain words: rv why, rv log, rv unlock, rv guard, rv watch"),
+            ReleaseNote("rv protect <tool> turns on the rules for a tool by name"),
+            ReleaseNote("rv undo puts back what a reset or delete removed"),
+            ReleaseNote("Agents can't loosen rv; they send you a proposal (rv proposals)"),
+            ReleaseNote("rv box runs an agent on a copy; rv box done brings its work home"),
+            ReleaseNote("rv term: a full-screen view of what rv is doing"),
+        ],
         "0.2.2": [
             ReleaseNote("Watch mode keeps a record of what guarding would stop (rv blocks)", measure: .watched),
             ReleaseNote("Each agent gets its own guard mode (rv host list)"),

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - A leak becomes a keep (v6c): when the commit check stops a commit on a real key (OpenAI, Anthropic, Stripe, GitHub) and you are at your own terminal, rv asks `◆ rv config.ts:3 holds a real Anthropic key. Keep it instead? ⏎`. Enter keeps the key (one read-only call first; a key the provider turns down is not kept), rewrites the line to read it from the environment (`.env`: `NAME=`; JSON and YAML: `"${NAME}"`; TS/JS: `process.env.NAME`; Python with `import os`: `os.environ["NAME"]`; Swift with Foundation: `ProcessInfo.processInfo.environment["NAME"] ?? ""`), stages the file again, scans again, and lets the commit go on only when that scan is clean: `✓ Kept, line rewritten, committed.` Offered only when every finding is such a key, alone in a plain literal, in a file whose staged copy is the file on disk. Any other file, an agent, a script, CI, no terminal or any other answer gets today's stop, byte for byte; the scan itself is unchanged.
@@ -493,7 +495,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
