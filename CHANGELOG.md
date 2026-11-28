@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - `rv rule "never force-push to main"` (F4): plain English in, a tested rule out. rv compiles the sentence to a typed rule (`Understood: stop git push --force → main`), tests it through its own analyzer on commands it must cover and ones it must leave alone (`✕ git push -f origin HEAD:main`, `✓ git push origin main`), and saves it only when every example proves it. A stop or an ask applies right away. Saved by an agent or a script, it ends on its own in an hour (`It ends on its own in an hour. To keep it, you type: → rv rule keep <id>`), it never replaces a softer rule you saved, and another for the same commands within 6 hours of one ending waits for you. At a terminal, with Touch ID or your password, the rule is for good (`undo: rv rule undo`). `rv rule keep <id>` and `rv rule undo` are yours, at a terminal; undo takes back only the save it names while that save is still the newest in the policy history, and never puts an allow back. An allow is looser and is refused with the owner's command (`rv policy draft "…" --save`).
@@ -491,7 +493,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0

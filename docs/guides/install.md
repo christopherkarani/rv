@@ -12,11 +12,11 @@ the judge weights) were taken from the source and have not been run.
 
 ## Release status: read this first
 
-- The newest published release is **v0.2.2** (18 November 2026). It is
+- The newest published release is **v0.3.0** (28 November 2026). It is
   **not signed**: its macOS binaries carry no Developer ID signature, and
   it has no `SHA256SUMS.sig`.
 - The guides describe the code on the release branch, which may be ahead
-  of v0.2.2. `curl … | sh` installs the newest published release.
+  of v0.3.0. `curl … | sh` installs the newest published release.
 - Signature checking is wired but switched off. `install.sh` checks every
   download against the release's `SHA256SUMS`. It does **not** yet check
   `SHA256SUMS` itself against rv's release key (the key is not pinned in
