@@ -84,8 +84,8 @@ enum HelpCatalog {
                 HelpRow(name: "secrets", description: "Keys your agents use but never see"),
             ]),
             HelpSection(heading: "Rules", rows: [
-                HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, answer agent asks"),
-                HelpRow(name: "rule, policy, allowlist, safety", description: "Rules in plain English, exceptions, strictness"),
+                HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, agents' asks"),
+                HelpRow(name: "rule, policy, allowlist, safety", description: "Plain-English rules, exceptions, strictness"),
             ]),
             HelpSection(heading: "Team", rows: [
                 HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),

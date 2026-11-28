@@ -9,6 +9,11 @@ public enum RuleExamples {
         public var covered: [String]
         /// Commands the rule must leave alone.
         public var untouched: [String]
+
+        public init(covered: [String], untouched: [String]) {
+            self.covered = covered
+            self.untouched = untouched
+        }
     }
 
     public static func examples(for predicate: PolicyPredicate) -> Set {
