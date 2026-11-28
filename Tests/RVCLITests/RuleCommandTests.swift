@@ -176,4 +176,32 @@ struct RuleCommandTests {
         #expect(result.exit == OwnerConfirmation.refusalExitCode)
         #expect(try Self.machineRules(home).count == 1)
     }
+
+    /// last-rule.json can be written by any same-user process: an undo
+    /// that would put back a rule for other commands is refused, and the
+    /// owner's prompt names the rule put back.
+    @Test func aTamperedUndoIsRefusedAndThePromptNamesWhatComesBack() async throws {
+        let home = try isolatedHome()
+        let push: PolicyPredicate = .gitPush(force: .exactly(.force), branch: "main")
+        _ = try await Self.add(home, ["x"], compiler: Self.preview(.ask, push))
+        _ = try await Self.add(home, ["x"], compiler: Self.preview(.deny, push))
+        var last = try #require(LastRule.load(home: home))
+        #expect(RuleText.undoSummary(last).contains(" and put back "))
+        last.replaced = PolicyDocumentRule(
+            id: RuleID(pack: .typedGit, pattern: "t-allow"), verdict: .allow, predicate: .gitReset(mode: .hard))
+        last.save(home: home)
+        let result = try await Self.undo(home, terminal: true, owner: .authenticated)
+        #expect(result.exit == 1)
+        #expect(result.stderr == "rv rule undo: the saved undo does not match its rule. Nothing changed.\n")
+        #expect(try Self.machineRules(home).map(\.verdict) == [.deny])
+    }
+
+    @Test func aRuleTheCompilerWillNotSaveIsNotCalledAnAllow() async throws {
+        let home = try isolatedHome()
+        let result = try await Self.add(
+            home, ["x"], compiler: Self.preview(.deny, .gitReset(mode: .hard), allowedToSave: false))
+        #expect(result.exit == 1)
+        #expect(result.stderr.hasPrefix("rv rule: rv cannot save that rule as it reads. Nothing changed."))
+        #expect(try Self.machineRules(home).isEmpty)
+    }
 }

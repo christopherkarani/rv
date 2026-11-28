@@ -58,7 +58,13 @@ struct RuleAdd: AsyncParsableCommand {
             preview = compiledPreview
         }
         let rule = preview.rule
-        guard rule.verdict != .allow, preview.allowedToSave else {
+        guard preview.allowedToSave else {
+            try CommandContext.fail(
+                "rv \(command): rv cannot save that rule as it reads. Nothing changed.\n"
+                    + "  \(CommandVocabulary.Glyph.next.rawValue) See the draft: "
+                    + "rv policy draft \"\(DisplayedText.field(sentence))\"\n")
+        }
+        guard rule.verdict != .allow else {
             try CommandContext.fail(
                 "rv \(command): an allow rule is looser, so the owner saves it at a terminal: "
                     + "rv policy draft \"\(DisplayedText.field(sentence))\" --save. Nothing changed.\n",
@@ -123,8 +129,13 @@ struct RuleUndo: AsyncParsableCommand {
                     + "\(ProposalText.ownerName) at a terminal. Nothing changed.\n",
                 exitCode: OwnerConfirmation.refusalExitCode)
         }
-        let authorization = try await OwnerConfirmation.require(
-            "take back the policy rule \(formatDocumentRule(last.rule))")
+        // last-rule.json is the owner's file, but any same-user process can
+        // write it: put back only a rule for the same commands, and show the
+        // owner everything the undo does, layer and rule put back included.
+        if let replaced = last.replaced, replaced.predicate != last.rule.predicate {
+            try CommandContext.fail("rv \(command): the saved undo does not match its rule. Nothing changed.\n")
+        }
+        let authorization = try await OwnerConfirmation.require(RuleText.undoSummary(last))
         let workspace = last.workspace.map { URL(fileURLWithPath: $0, isDirectory: true) }
         let session = PolicyWorkspace(home: home, workspace: workspace)
         let result: PolicyDocument?
@@ -175,6 +186,15 @@ enum RuleText {
         return "\n  Tested on \(count) command\(count == 1 ? "" : "s")\n" + lines.joined(separator: "\n") + "\n"
     }
 
+    /// What the owner approves for `rv rule undo`: the rule taken back,
+    /// the rule put back if any, and the layer.
+    static func undoSummary(_ last: LastRule) -> String {
+        var text = "take back the policy rule \(formatDocumentRule(last.rule))"
+        if let replaced = last.replaced { text += " and put back \(formatDocumentRule(replaced))" }
+        if last.repo { text += " in \(last.workspace ?? "this repo")/.rv/policy.toml" }
+        return text
+    }
+
     static func unproven(_ proof: RuleProof) -> String {
         let failed = proof.examples.filter { $0.passed == false }
         let why = failed.map { example in
@@ -205,7 +225,9 @@ struct LastRule: Codable, Equatable {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         guard let data = try? encoder.encode(self) else { return }
-        try? data.write(to: Self.url(home: home), options: .atomic)
+        let url = Self.url(home: home)
+        try? data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     static func load(home: HomeDirectory) -> LastRule? {
