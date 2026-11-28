@@ -20,7 +20,7 @@ public enum PolicyDocumentTOML {
     static let rootKeys = ["schema_version", "safety.level", "secret.allow_paths"]
     static let ruleKeys = [
         "id", "verdict", "predicate", "force", "branch", "pathspec", "mode", "recursive", "directories",
-        "flag_force", "english",
+        "flag_force", "english", "expires_at",
     ]
     static let predicates = [
         "gitPush", "gitDiscardWorktree", "gitReset", "gitClean", "filesystemDelete", "filesystemMove",
@@ -167,19 +167,31 @@ public enum PolicyDocumentTOML {
             if let english = rule.english {
                 lines.append("english = \"\(escapeTOMLDisplayed(english))\"")
             }
+            if let expiresAt = rule.expiresAt {
+                lines.append("expires_at = \"\(Int64(expiresAt.timeIntervalSince1970))\"")
+            }
             parts.append(lines.joined(separator: "\n"))
         }
         return parts.joined(separator: "\n\n") + "\n"
     }
 
+    /// Tighten-only: an incoming rule replaces the layer's rule for the
+    /// same commands only when it is stricter, or as strict and lasting
+    /// longer (an owner's permanent rule over an agent's one-hour rule).
+    /// A rule past its end counts as absent.
     public static func mergeLayer(
         existing: [PolicyDocumentRule],
-        incoming: [PolicyDocumentRule]
+        incoming: [PolicyDocumentRule],
+        now: Date = Date()
     ) -> [PolicyDocumentRule] {
         var merged = existing
         for rule in incoming {
             if let index = merged.firstIndex(where: { $0.predicate == rule.predicate }) {
-                if PolicyDiffRisk.restrictionRank(rule.verdict) > PolicyDiffRisk.restrictionRank(merged[index].verdict) {
+                let current = merged[index]
+                let stricter = PolicyDiffRisk.restrictionRank(rule.verdict)
+                    - PolicyDiffRisk.restrictionRank(current.verdict)
+                if current.isLive(at: now) == false || stricter > 0
+                    || (stricter == 0 && lastsLonger(rule, than: current)) {
                     merged[index] = rule
                 }
             } else {
@@ -187,6 +199,11 @@ public enum PolicyDocumentTOML {
             }
         }
         return merged
+    }
+
+    private static func lastsLonger(_ rule: PolicyDocumentRule, than current: PolicyDocumentRule) -> Bool {
+        guard let end = current.expiresAt else { return false }
+        return rule.expiresAt.map { $0 > end } ?? true
     }
 
     /// `[[rule]]`, alone or followed by a `# comment`.
@@ -373,11 +390,21 @@ public enum PolicyDocumentTOML {
                 predicateEntry.line, "predicate", "predicate \(shown(predicateEntry.value)) is not one rv knows",
                 choices(predicateEntry.value, Self.predicates))
         }
+        var expiresAt: Date?
+        if let entry = values["expires_at"] {
+            guard let seconds = Int64(entry.value), seconds > 0 else {
+                throw problem(
+                    entry.line, "expires_at", "expires_at \(shown(entry.value)) is not a time",
+                    "use whole Unix seconds, like expires_at = \"1764253600\", or remove the line to keep the rule")
+            }
+            expiresAt = Date(timeIntervalSince1970: TimeInterval(seconds))
+        }
         return PolicyDocumentRule(
             id: id,
             verdict: verdict,
             predicate: predicate,
-            english: values["english"]?.value
+            english: values["english"]?.value,
+            expiresAt: expiresAt
         )
     }
 
