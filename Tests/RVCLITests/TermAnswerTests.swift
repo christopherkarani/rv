@@ -20,7 +20,7 @@ struct TermAnswerTests {
     static func filed(approve: Bool) async throws -> Proposals.Fixture {
         let fixture = try Proposals.fixture(approve: approve)
         _ = try await Proposals.run(fixture, terminal: false) {
-            var command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing the release branch"])
+            let command = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "rebasing the release branch"])
             try await command.run()
         }
         return fixture

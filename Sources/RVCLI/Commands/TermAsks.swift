@@ -122,11 +122,11 @@ enum TermAnswerRun {
         do {
             switch request.decision {
             case .allow:
-                var command = try ProposalsApprove.parse([id.rawValue])
+                let command = try ProposalsApprove.parse([id.rawValue])
                 try await command.run()
                 return Outcome(ok: true, line: "Approved \(id)")
             case .deny:
-                var command = try ProposalsReject.parse([id.rawValue])
+                let command = try ProposalsReject.parse([id.rawValue])
                 try await command.run()
                 return Outcome(ok: true, line: "Declined \(id). Nothing changed")
             }
