@@ -185,7 +185,16 @@ rv mcp add
   short for `claude-code`.
 - `rv mcp remove [<host>]` puts back every entry `rv mcp add` (or
   `rv mcp setup`) rewrote that is still as rv wrote it. The reviewed
-  servers and their keys stay in `mcp.json` and the Keychain.
+  servers and their keys stay in `mcp.json` and the Keychain, and rv
+  names them with the command that forgets them.
+- `rv mcp remove [<host>] --forget` also takes out of `mcp.json` (signed
+  again) the servers no host still runs through rv, and deletes the
+  keys only they read, by name. A server another host still routes
+  through rv stays, and so does a key another server reads; rv says
+  which and why. It is off unless you ask, owner-only, and the one
+  confirmation covers the put-back and the forgetting. If a key cannot
+  be deleted, rv says which, and keeps its definition so
+  `rv secrets remove` still finds it.
 - rv writes exactly the rewrites you confirmed: if a host file changes
   after rv showed it, nothing is rewritten and rv says which file. A
   host file rv will not rewrite (comments it would lose, a symbolic

@@ -211,46 +211,6 @@ enum MCPAdoptRun {
         return lines.joined(separator: "\n")
     }
 
-    /// `rv mcp remove [<host>]`: put back every host entry rv pointed at its
-    /// gateway that is still as rv wrote it. Owner-only, like add.
-    static func remove(
-        hosts: Set<MCPHost>?, typed: String?, preview: Bool, environment: MCPEnvironment,
-        show: @escaping @Sendable (String) -> Void
-    ) async -> Result<String, CommandFailure> {
-        let again = MCPAdoptText.command("remove", typed: typed)
-        if preview == false, environment.hasTerminal() == false {
-            return .failure(MCPRun.needsTerminal(MCPAdoptText.words("remove", typed: typed), "nothing changed"))
-        }
-        let records = MCPAdoption.setupRecords(configDirectory: environment.configDirectory)
-        let selected = hosts.map { set in MCPHost.allCases.filter(set.contains) }
-        let scopes: [MCPHost?] = selected.map { $0.map(Optional.some) } ?? [nil]
-        let changes = scopes.flatMap { MCPAdoption.undoPreview(records: records, host: $0) }
-        let relaid = Set(changes.map(\.path)).filter { MCPAdoption.isRelaid(URL(fileURLWithPath: $0)) }
-        var lines = MCPAdoptText.removal(changes, relaid: relaid, hosts: selected ?? [], home: environment.home)
-        guard changes.isEmpty == false else { return .success(lines.joined(separator: "\n") + "\n") }
-        if preview {
-            lines += ["  nothing changed yet", "\(CommandVocabulary.Glyph.next.rawValue) \(again)"]
-            return .success(lines.joined(separator: "\n") + "\n")
-        }
-        show(lines.joined(separator: "\n") + "\n")
-        if case .failure(let failure) = await confirm("remove", Array(lines.dropFirst()), environment: environment) {
-            return .failure(failure)
-        }
-        var result = Applied()
-        for host in scopes {
-            switch MCPHostSetup.undo(host: host, servers: nil, configDirectory: environment.configDirectory) {
-            case .success(let undone):
-                result.changed += undone.changed
-                result.skipped += undone.skipped
-            case .failure(let error):
-                return .failure(CommandFailure(stopped(error, applied: result, undo: again)))
-            }
-        }
-        let changed = MCPHost.allCases.filter { host in changes.contains { $0.host == host } }
-        return .success(MCPAdoptText.removed(changed: result.changed, skipped: result.skipped, hosts: changed)
-            .joined(separator: "\n") + "\n")
-    }
-
     /// After `rv setup`: one heading and the next command when any agent
     /// host has MCP servers that do not run through rv, else nil. Reads
     /// host configs only; nothing is started or written.
@@ -315,9 +275,10 @@ struct MCPAdd: AsyncParsableCommand {
 struct MCPRemove: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "remove",
-        abstract: "Put back the host entries `rv mcp add` pointed at rv, when they are unchanged.")
+        abstract: "Put back the host entries `rv mcp add` pointed at rv, when they are unchanged; --forget also takes their servers and keys out of rv.")
 
     @Argument(help: "Only this host. Default: every host.") var host: String?
+    @Flag(help: "Also forget the servers no host still runs through rv, and the keys only they read.") var forget = false
     @Flag(help: "Show what would change; change nothing.") var preview = false
 
     func validate() throws { _ = try MCPAdoptRun.host(host) }
@@ -326,7 +287,7 @@ struct MCPRemove: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp remove", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch await MCPAdoptRun.remove(
-            hosts: try MCPAdoptRun.host(host), typed: host, preview: preview, environment: environment,
+            hosts: try MCPAdoptRun.host(host), typed: host, forget: forget, preview: preview, environment: environment,
             show: { ctx.writeStdout(MCPAdoptRun.paint($0)) })
         {
         case .failure(let failure): try ctx.fail(MCPAdoptRun.paint(failure.message + "\n", fd: STDERR_FILENO), exitCode: failure.exitCode)

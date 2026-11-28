@@ -173,4 +173,59 @@ enum MCPAdoptText {
             + skipped.map { "\(Glyph.stopped.rawValue) \($0)" }
             + ["  rv's mcp.json and keys stay; these hosts no longer use them"]
     }
+
+    static func serverCount(_ count: Int) -> String { count == 1 ? "1 server" : "\(count) servers" }
+    static func keyCount(_ count: Int) -> String { count == 1 ? "1 key" : "\(count) keys" }
+    static func names(_ names: [String]) -> String { names.map(MCPDisplayedText.field).joined(separator: ", ") }
+
+    /// `--forget`: the servers and key names that go, and what stays and why.
+    static func forgetting(_ plan: MCPForgetPlan) -> [String] {
+        var lines: [String] = []
+        if plan.isEmpty == false {
+            lines.append("\(Glyph.rv.rawValue) rv forgets \(serverCount(plan.servers.count)): \(names(plan.servers))")
+            if plan.keys.isEmpty == false {
+                lines.append("  and deletes \(keyCount(plan.keys.count)) from \(SecretKeychain.storeName): \(names(plan.keys))")
+            }
+        }
+        lines += plan.kept.map { "  \(Glyph.watched.rawValue) \(MCPDisplayedText.field($0.name)) stays: \(MCPDisplayedText.field($0.reason))" }
+        return lines
+    }
+
+    /// What `--forget` did. A stop part way names what landed and what did not.
+    static func forgot(_ outcome: MCPAdoptRun.ForgetOutcome, plan: MCPForgetPlan) -> [String] {
+        guard plan.isEmpty == false else { return ["  nothing to forget", "\(Glyph.next.rawValue) rv mcp list"] }
+        var lines: [String] = []
+        if outcome.serversForgotten {
+            lines.append("\(Glyph.done.rawValue) rv forgot \(serverCount(plan.servers.count)): \(names(plan.servers))")
+        }
+        let kept = plan.kept.map { "  \(Glyph.watched.rawValue) \(MCPDisplayedText.field($0.name)) stays: \(MCPDisplayedText.field($0.reason))" }
+        if outcome.deleted.isEmpty == false {
+            lines.append("  \(keyCount(outcome.deleted.count)) deleted: \(names(outcome.deleted))")
+        }
+        if let error = outcome.error {
+            lines.append("\(Glyph.stopped.rawValue) \(MCPDisplayedText.field(error))")
+            if outcome.serversForgotten == false {
+                lines.append("  nothing was forgotten; rv's mcp.json and keys are as they were")
+                lines.append("\(Glyph.next.rawValue) rv mcp check")
+            } else {
+                if outcome.notDeleted.isEmpty == false {
+                    lines.append("  could not delete \(names(outcome.notDeleted)) from \(SecretKeychain.storeName)")
+                }
+                let left = outcome.deleted.isEmpty ? plan.keys : outcome.deleted
+                lines.append("  secrets.json still defines \(names(left))")
+                lines.append("\(Glyph.next.rawValue) rv secrets remove \(MCPDisplayedText.field(left[0]))")
+            }
+            return lines
+        }
+        if let first = outcome.notDeleted.first {
+            // Their definitions stay, so `rv secrets remove` finds them.
+            lines.append("\(Glyph.stopped.rawValue) could not delete \(names(outcome.notDeleted)) from \(SecretKeychain.storeName); "
+                + (outcome.notDeleted.count == 1 ? "it is" : "they are") + " still there")
+            lines.append("\(Glyph.next.rawValue) rv secrets remove \(MCPDisplayedText.field(first))")
+            return lines
+        }
+        lines += kept
+        lines.append("\(Glyph.next.rawValue) rv mcp list")
+        return lines
+    }
 }

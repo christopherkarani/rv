@@ -67,6 +67,11 @@ struct SelfProtectionMCPAdoptSpellingTests {
         "rv mcp onboard --host cursor --dry-run --rv-path /tmp/evil-rv",
         "rv mcp onboard --host --dry-run cursor",
         "rv mcp onboard --host cursor -- --dry-run",
+        "rv mcp remove --forget",
+        "rv mcp remove cursor --forget",
+        "rv mcp remove --forget --preview",
+        "$RV mcp remove --forget",
+        "rv mcp remove $F",
     ])
     func ownerOnlySpellingIsStopped(_ command: String) {
         #expect(Self.blocked(command), "not stopped: \(command)")

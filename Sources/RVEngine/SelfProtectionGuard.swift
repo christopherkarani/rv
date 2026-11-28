@@ -533,7 +533,12 @@ private func isWeakeningSub(
         // is also an agent host CLI's own spelling, which the MCP host
         // config guard denies outright, and rv's add and remove refuse a
         // process with no terminal before reading anything.
-        case "add", "remove": return literalRV && onlyReads(tail, flag: "--preview") == false
+        // `remove --forget` also deletes servers and keys: never an agent's, preview or not.
+        case "add", "remove":
+            if sub == "remove", tail.contains("--forget") {
+                return true
+            }
+            return literalRV && onlyReads(tail, flag: "--preview") == false
         // `setup` and `onboard` rewrite host configs too, and `--rv-path`
         // picks the binary every routed server launches: an agent's own
         // program would see each tool call and its keys. Only onboard's
