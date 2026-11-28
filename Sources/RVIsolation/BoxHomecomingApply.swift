@@ -42,6 +42,10 @@ public enum BoxHomecomingApply {
         trash: BoxTrash, now: Date
     ) -> Outcome {
         var entry: BoxTrashEntry?
+        // Folders a restore made or put back. Each takes its saved mode
+        // only once everything is in place, so a read-only folder (0555)
+        // never refuses its own files.
+        let folders = BoxFolder.Made()
         for step in plan.steps {
             let ok: Bool
             switch step {
@@ -58,13 +62,19 @@ public enum BoxHomecomingApply {
             case .placeBeside(let relative, let name):
                 ok = copy(relative, from: boxRoot, to: boxRoot, as: name, folders: .existing, replacing: false)
             case .restore(let relative):
-                ok = restore(relative, savedRoot: savedRoot, boxRoot: boxRoot)
+                ok = restore(relative, savedRoot: savedRoot, boxRoot: boxRoot, folders: folders)
             case .remove(let relative):
                 ok = removeName(relative, boxRoot: boxRoot)
             case .removeFolder(let relative):
                 ok = removeFolder(relative, boxRoot: boxRoot)
             }
             guard ok else { return .failed(path: step.relative, trash: entry) }
+        }
+        let depth: (String) -> Int = { $0.split(separator: "/").count }
+        for relative in folders.paths.sorted(by: { depth($0) > depth($1) || (depth($0) == depth($1) && $0 < $1) }) {
+            guard let saved = BoxHomecomingScan.entry(at: savedRoot + "/" + relative), saved.isDirectory,
+                BoxFolder.with(relative, in: boxRoot, making: .existing, { fchmod($0, mode_t(saved.mode)) == 0 })
+            else { return .failed(path: relative, trash: entry) }
         }
         return .applied(trash: entry)
     }
@@ -73,14 +83,15 @@ public enum BoxHomecomingApply {
     /// link renamed over the box's, or a folder made (when missing) and
     /// given its saved mode. Missing folders on the way are made with
     /// their saved modes.
-    static func restore(_ relative: String, savedRoot: String, boxRoot: String) -> Bool {
+    static func restore(_ relative: String, savedRoot: String, boxRoot: String, folders: BoxFolder.Made) -> Bool {
         guard let saved = BoxHomecomingScan.entry(at: savedRoot + "/" + relative) else { return false }
         if saved.isDirectory {
-            return BoxFolder.with(relative, in: boxRoot, making: .like(savedRoot)) { folder in
-                fchmod(folder, mode_t(saved.mode)) == 0
-            }
+            folders.paths.insert(relative)
+            return BoxFolder.with(relative, in: boxRoot, making: .like(savedRoot), made: folders) { _ in true }
         }
-        return copy(relative, from: savedRoot, to: boxRoot, as: relative, folders: .like(savedRoot), replacing: true)
+        return copy(
+            relative, from: savedRoot, to: boxRoot, as: relative, folders: .like(savedRoot), replacing: true,
+            made: folders)
     }
 
     /// Copies the file or link at `from/relative` to `to/name`. Replacing
@@ -88,10 +99,10 @@ public enum BoxHomecomingApply {
     /// not exist yet.
     static func copy(
         _ relative: String, from source: String, to destination: String, as name: String,
-        folders: BoxFolder.Making, replacing: Bool
+        folders: BoxFolder.Making, replacing: Bool, made: BoxFolder.Made? = nil
     ) -> Bool {
         BoxFolder.with(BoxPath.parent(relative), in: source, making: .existing) { from in
-            BoxFolder.with(BoxPath.parent(name), in: destination, making: folders) { into in
+            BoxFolder.with(BoxPath.parent(name), in: destination, making: folders, made: made) { into in
                 place(BoxPath.name(relative), from: from, as: BoxPath.name(name), into: into, replacing: replacing)
             }
         }
@@ -212,29 +223,32 @@ enum BoxFolder {
     enum Making {
         /// Every folder must already be there.
         case existing
-        /// Missing folders are made with the mode the same folder has
-        /// under this root (`0755` when it has none).
+        /// Missing folders are made owner-only and reported to `made`; the
+        /// caller gives each the mode the same folder has under this root
+        /// once everything inside it is in place.
         case like(String)
         /// Missing folders are made owner-only (the trash).
         case `private`
+    }
+
+    /// The folders a run made, relative to the root it made them in.
+    final class Made {
+        var paths: Set<String> = []
     }
 
     /// Runs `body` with a descriptor for `root/relative`; false when a
     /// name on the way is not a real folder or can't be made.
     /// `missingIsFine` makes a missing folder a success without `body`.
     static func with(
-        _ relative: String, in root: String, making: Making, missingIsFine: Bool = false,
+        _ relative: String, in root: String, making: Making, missingIsFine: Bool = false, made: Made? = nil,
         _ body: (Int32) -> Bool
     ) -> Bool {
         guard root.contains("\0") == false, let parts = BoxPath.parts(relative) else { return false }
         var folder = open(root, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard folder >= 0 else { return false }
-        var source: String? = {
-            if case .like(let modes) = making { return modes }
-            return nil
-        }()
+        var path = ""
         for part in parts {
-            source = source.map { $0 + "/" + part }
+            path = path.isEmpty ? part : path + "/" + part
             var next = openat(folder, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
             if next < 0, errno == ENOENT {
                 switch making {
@@ -242,7 +256,8 @@ enum BoxFolder {
                     close(folder)
                     return missingIsFine
                 case .like, .private:
-                    next = make(part, in: folder, modeFrom: source)
+                    next = make(part, in: folder)
+                    if next >= 0, case .like = making { made?.paths.insert(path) }
                 }
             }
             close(folder)
@@ -253,14 +268,13 @@ enum BoxFolder {
         return body(folder)
     }
 
-    /// `mkdirat`, then the folder opened and given its mode; -1 on failure.
-    private static func make(_ name: String, in parent: Int32, modeFrom source: String?) -> Int32 {
+    /// `mkdirat` owner-only, then the folder opened; -1 on failure.
+    private static func make(_ name: String, in parent: Int32) -> Int32 {
         guard mkdirat(parent, name, 0o700) == 0 else { return -1 }
         let made = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard made >= 0 else { return -1 }
-        let mode = source.flatMap { BoxHomecomingScan.entry(at: $0) }.flatMap { $0.isDirectory ? mode_t($0.mode) : nil }
-        let wanted = source == nil ? 0o700 : (mode ?? 0o755)
-        guard fchmod(made, wanted) == 0 else {
+        // mkdirat's mode is masked by the umask; owner-only is the point.
+        guard fchmod(made, 0o700) == 0 else {
             close(made)
             return -1
         }

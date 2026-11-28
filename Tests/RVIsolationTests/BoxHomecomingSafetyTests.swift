@@ -235,6 +235,53 @@ struct BoxHomecomingSafetyTests {
         #expect(fixture.exists(fixture.box + "/old") == false)
     }
 
+    /// Folders a restore makes or puts back take their saved mode last, so
+    /// a read-only folder (0555) is filled before it is closed. (Root
+    /// ignores folder permissions, so on a Linux CI running as root this
+    /// checks the end state; on a Mac it would refuse the files before.)
+    @Test func aReadOnlyFolderIsFilledBeforeItTakesItsMode() throws {
+        var fixture = try Fixture(["ro/sub/f.txt": "f\n", "ro/g.txt": "g\n", "keep": "k\n"])
+        // The folders were read-only when the box started.
+        chmod(fixture.saved + "/ro/sub", 0o555)
+        chmod(fixture.saved + "/ro", 0o555)
+        Thread.sleep(forTimeInterval: 0.05)
+        fixture.start = Date()
+        Thread.sleep(forTimeInterval: 0.05)
+        defer {
+            chmod(fixture.saved + "/ro/sub", 0o755)
+            chmod(fixture.saved + "/ro", 0o755)
+            chmod(fixture.box + "/ro/sub", 0o755)
+            chmod(fixture.box + "/ro", 0o755)
+            fixture.clean()
+        }
+        try FileManager.default.removeItem(atPath: fixture.box + "/ro")
+        let review = try fixture.review()
+        #expect(review.items.map(\.id) == ["ro/"])
+        guard case .applied = fixture.run(BoxHomecoming.plan(review, choice: .dropAll)) else {
+            Issue.record("drop must apply")
+            return
+        }
+        #expect(fixture.text(fixture.box + "/ro/sub/f.txt") == "f\n")
+        #expect(fixture.text(fixture.box + "/ro/g.txt") == "g\n")
+        #expect(fixture.mode(fixture.box + "/ro") == 0o555)
+        #expect(fixture.mode(fixture.box + "/ro/sub") == 0o555)
+    }
+
+    /// A folder made on the way to a restored file takes its saved mode too.
+    @Test func aFolderMadeForAFileTakesItsSavedMode() throws {
+        let fixture = try Fixture(["docs/a.md": "a\n", "keep": "k\n"])
+        defer { fixture.clean() }
+        try FileManager.default.removeItem(atPath: fixture.box + "/docs")
+        chmod(fixture.saved + "/docs", 0o750)
+        try Fixture.put("mine\n", fixture.saved + "/docs/a.md")
+        guard case .applied = fixture.run(BoxHomecoming.plan(try fixture.review(), choice: .keepAll)) else {
+            Issue.record("keep all must apply")
+            return
+        }
+        #expect(fixture.text(fixture.box + "/docs/a.md") == "mine\n")
+        #expect(fixture.mode(fixture.box + "/docs") == 0o750)
+    }
+
     /// A restore never makes a folder through a link the box planted.
     @Test func aRestoreNeverMakesFoldersThroughALink() throws {
         let fixture = try Fixture(["docs/a.md": "a\n"])

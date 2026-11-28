@@ -87,6 +87,9 @@ enum BoxDoneFlow {
             if blocks(review, machine) { return .keptInBox }
             choice = .keepAll
         }
+        // Your side as the review left it. Publish writes the box over the
+        // saved tree, so an edit you make there from now on must stop it.
+        guard let yoursBefore = savedState(machine) else { return .failed }
         if stopsForRunning(machine) { return .keptInBox }
         guard machine.source.rootsMatch(boxRoot: machine.boxRoot) else {
             machine.write(BoxDoneRender.notTheBox(machine.source.project))
@@ -123,6 +126,12 @@ enum BoxDoneFlow {
                 return .failed
             }
         }
+        guard let yoursNow = savedState(machine) else { return .failed }
+        let edited = yoursNow.changed(since: yoursBefore)
+        if edited.isEmpty == false {
+            machine.write(BoxDoneRender.editedWhileApplying(edited, trash: trash))
+            return .keptInBox
+        }
         if let refused = machine.close() {
             machine.write(BoxDoneRender.closeRefused(refused, trash: trash))
             return .failed
@@ -146,6 +155,19 @@ enum BoxDoneFlow {
             return nil
         case .success(let review):
             return review
+        }
+    }
+
+    private static func savedState(_ machine: BoxDoneMachine) -> BoxTreeState? {
+        switch BoxHomecomingScan.state(machine.source.savedRoot) {
+        case .success(let state):
+            return state
+        case .failure(.unreadable(let path)):
+            machine.write(BoxDoneRender.unreadable(path))
+            return nil
+        case .failure(.tooLarge):
+            machine.write(BoxDoneRender.tooLarge)
+            return nil
         }
     }
 
