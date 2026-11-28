@@ -28,3 +28,6 @@ SecretCommandProviderTests.failuresAreTypedAndNeverIncludeTheOutput
 RVCLITests.installSh_certificateLabelAcceptedDoesNotReplaceTheVerdict
 # Six waiters must all join one load inside a 10 s window.
 SingleFlightLoaderTests.concurrentRequestsShareOneLoad
+# Waits up to 60 s for rvd's analytics task and the hook spool drain on a
+# starved pool; de-flaked twice (44eedbe2, 6b58ea9c), timed out on #683.
+ServiceRuntimeAnalyticsTests.hookEvaluateRecordsDecisionAnalyticsWithoutCommandText
