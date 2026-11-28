@@ -122,8 +122,13 @@ extension SecretsScanGuard {
         // The command with `cd` followed, and each command it launches
         // (`sh -c '…'`, `sudo`, `rv run -- …`, xargs) on its own.
         var mutations = mutatedPaths(text, context: context)
+        // A launched command spelled exactly as the text (plain `rm -r x`)
+        // parses to the same paths: parse each spelling once.
+        var parsed: Set<String> = [text, text.trimmingCharacters(in: .whitespaces)]
         for command in heads where command.truncated == false && command.headIsDynamic == false {
-            mutations += mutatedPaths(rebuilt(command), context: context) + chmodTargets(command, context: context)
+            let line = rebuilt(command)
+            if parsed.insert(line).inserted { mutations += mutatedPaths(line, context: context) }
+            mutations += chmodTargets(command, context: context)
         }
         mutations.removeAll { discardingSinks.contains($0.path) || (leavingGitInternals && isGitInternalPath($0.path)) }
         // A search's report of marker lines may go to scratch space

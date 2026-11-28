@@ -1,4 +1,4 @@
-import Dispatch
+import Foundation
 import RVDomain
 import RVIPC
 import RVPolicy
@@ -9,8 +9,10 @@ import Synchronization
 /// The load is synchronous file I/O plus a ceiling containment check that
 /// can take seconds over a large repo layer. Run on the cooperative pool
 /// (one thread per core), a few concurrent requests would park every pool
-/// thread, the same hazard `JudgeOffload` exists for. So the load runs on
-/// its own Dispatch queue, and at most `limit` run at once: the route is
+/// thread, the same hazard `JudgeOffload` exists for. So each load runs on
+/// a thread of its own (not a shared Dispatch pool, whose few workers other
+/// blocking work in rvd can hold, leaving an admitted load unstarted), and
+/// at most `limit` run at once: the route is
 /// `.diagnostic` (any local peer may call it), so past the cap it answers
 /// `busy` at once instead of queueing more blocked threads. A slot frees
 /// when its load returns, not when its caller gives up.
@@ -22,7 +24,6 @@ final class PolicyStatusService: Sendable {
     private let limit: Int
     private let load: Load
     private let running = Mutex(0)
-    private let queue = DispatchQueue(label: "rv.policy-status", qos: .utility, attributes: .concurrent)
 
     init(limit: Int = PolicyStatusService.defaultLimit, load: @escaping Load = PolicyStoreInputs.loadStatus) {
         self.limit = limit
@@ -37,11 +38,14 @@ final class PolicyStatusService: Sendable {
         }
         guard admitted else { return .busy }
         return await withCheckedContinuation { continuation in
-            queue.async {
+            let thread = Thread {
                 let status = self.load(home, cwd)
                 self.running.withLock { $0 -= 1 }
                 continuation.resume(returning: .status(status))
             }
+            thread.name = "rv.policy-status"
+            thread.qualityOfService = .utility
+            thread.start()
         }
     }
 }
