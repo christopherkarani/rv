@@ -1,7 +1,8 @@
 # Contributing to rv
 
 Thanks for helping. This file covers building, testing, and opening a PR.
-For the domain vocabulary, read [`CONTEXT.md`](CONTEXT.md) first.
+For the domain vocabulary, read [`CONTEXT.md`](CONTEXT.md) first. Everyone
+taking part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Toolchain
 
@@ -46,9 +47,27 @@ Tests must not touch your real `~/.config/rv`. CI checks this.
 - Say what changed and why, and how you tested it.
 - Add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) for
   user-visible changes.
-- CI runs the full suite on Linux and sharded isolation, hook, and service
-  suites on macOS ([`.github/workflows/pr.yml`](.github/workflows/pr.yml)).
-  All required checks must pass.
+- PR CI ([`.github/workflows/pr.yml`](.github/workflows/pr.yml)) runs the
+  full suite on Linux, the Linux root end-to-end checks, and one macOS job
+  ("macos essentials": the service and CLI suites). The whole macOS grade
+  (isolation, MCP, release-staged hook grade, macOS 15 smoke, micro-VM)
+  is [`.github/workflows/macos-full.yml`](.github/workflows/macos-full.yml):
+  nightly on main, by hand, or once on a PR when the `ci:full` label is
+  added (pushes alone do not re-run it; remove and add the label again to
+  grade a newer push). Add that label to a PR that changes Darwin
+  isolation, MCP sandboxing, the C hook or release staging.
+- Required checks: `preflight`, `swift test`, `linux root e2e` and
+  `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
+  does not block a merge.
+- Timing-sensitive tests (a wall-clock or CPU budget, or a race window,
+  that a loaded shared runner can miss) are listed in
+  [`Scripts/ci-timing-tests.txt`](Scripts/ci-timing-tests.txt). The
+  blocking runs skip them; a "Timing tests (non-blocking)" step runs them
+  and turns a failure into a warning annotation. Don't chase those
+  warnings in an unrelated PR. Take a test off the list once it is
+  deterministic (a stopped clock, an injected budget, a count instead of a
+  time); never add one to hide a failure that also happens on an idle
+  machine.
 
 ## Security issues
 

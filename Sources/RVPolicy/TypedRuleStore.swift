@@ -155,8 +155,11 @@ public enum PolicyRevisionIdentity {
         return bytes
     }
 
+    /// A rule with an end adds it, so a permanent rule hashes as before.
     public static func canonicalRule(_ rule: PolicyDocumentRule) -> String {
-        "\(rule.id.rawValue)\u{0}\(rule.verdict.rawValue)\u{0}\(canonicalPredicate(rule.predicate))"
+        let base = "\(rule.id.rawValue)\u{0}\(rule.verdict.rawValue)\u{0}\(canonicalPredicate(rule.predicate))"
+        guard let expiresAt = rule.expiresAt else { return base }
+        return base + "\u{0}expires:\(Int64(expiresAt.timeIntervalSince1970))"
     }
 
     public static func canonicalPredicate(_ predicate: PolicyPredicate) -> String {

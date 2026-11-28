@@ -29,14 +29,17 @@ struct GateAuditTests {
         allowlist: AllowlistSnapshot = .empty,
         command: ShellCommand = Self.resetHard,
         guardMode: GuardMode = .enforce
-    ) async -> (result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?) {
+    ) async -> (
+        result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?, guardMode: GuardMode,
+        observeOnlyStop: Bool
+    ) {
         await GatedEvaluate().decide(
             intent, EvaluationRequest(command: command, enabledPacks: dayOnePackIDs),
             cwd: wd("/tmp/ws"), home: home, grants: EphemeralAllowOnceTable(), now: Self.now,
             allowlist: { allowlist }, host: .hook(.claude), tool: .bash,
             inputs: EvaluationInputs(
                 guardMode: guardMode,
-                judge: JudgeSelection(engine: .ft, bundle: nil),
+                judge: JudgeSelection(engine: .ft, bundle: nil, shadow: false),
                 store: .gather(home: nil, cwd: nil)
             )
         )
@@ -123,7 +126,7 @@ struct GateAuditTests {
             allowlist: { allowlist }, host: .hook(.claude), tool: .bash,
             inputs: EvaluationInputs(
                 guardMode: .enforce,
-                judge: JudgeSelection(engine: .ft, bundle: nil),
+                judge: JudgeSelection(engine: .ft, bundle: nil, shadow: false),
                 store: .gather(home: nil, cwd: nil)
             )
         ).result
@@ -267,13 +270,16 @@ struct GateAuditTests {
         defer { try? FileManager.default.removeItem(at: pkg) }
         let cwd = WorkingDirectory(rawValue: pkg.path)
         let request = EvaluationRequest(command: ShellCommand(rawValue: #"cd "$D" && npm test"#), enabledPacks: dayOnePackIDs)
-        func decideScript(_ mode: GuardMode) async -> (result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?) {
+        func decideScript(_ mode: GuardMode) async -> (
+            result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?, guardMode: GuardMode,
+            observeOnlyStop: Bool
+        ) {
             await GatedEvaluate().decide(
                 .apply, request, cwd: cwd, home: home, grants: EphemeralAllowOnceTable(), now: Self.now,
                 allowlist: { .empty }, host: .hook(.claude), tool: .bash,
                 inputs: EvaluationInputs(
                     guardMode: mode,
-                    judge: JudgeSelection(engine: .ft, bundle: nil),
+                    judge: JudgeSelection(engine: .ft, bundle: nil, shadow: false),
                     store: .gather(home: home, cwd: cwd)
                 )
             )
@@ -388,7 +394,7 @@ struct GateAuditTests {
                 allowlist: { .empty }, host: .hook(.claude), tool: .bash,
                 inputs: EvaluationInputs(
                     guardMode: mode,
-                    judge: JudgeSelection(engine: .ft, bundle: nil),
+                    judge: JudgeSelection(engine: .ft, bundle: nil, shadow: false),
                     store: .gather(home: nil, cwd: nil)
                 )
             ).result

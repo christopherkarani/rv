@@ -4,6 +4,8 @@ import RVIPC
 import RVPolicy
 import RVPresentation
 import RVTheme
+import RVService
+import Synchronization
 import Testing
 @testable import RVCLI
 
@@ -70,6 +72,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.stdout.contains("→  rv setup"))
         #expect(outcome.stdout.contains("safety normal"))
         #expect(outcome.stdout.contains("block ledger on"))
+        #expect(outcome.stdout.contains("judge  shadow · logs only"))
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.path) == before)
     }
 }
@@ -400,7 +403,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         )
 
         #expect(outcome.stdout.contains("launch-agent loaded"))
-        #expect(outcome.stdout.contains("1.0.0 · rv.ipc.v1"))
+        #expect(outcome.stdout.contains("rv.ipc.v1 · api 1.0.0"))
         #expect(outcome.stdout.contains("dev.rv.evaluate"))
     }
 }
@@ -1087,4 +1090,71 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 #else
     #expect(DoctorEnvironment.liveLeftovers() == .notApplicable)
 #endif
+}
+
+@Test func doctor_modeWordUsesTheVocabulary() {
+    #expect(DoctorRun.modeWord(.enforce) == CommandVocabulary.PlannedWord.guarding)
+    #expect(DoctorRun.modeWord(.observe) == CommandVocabulary.PlannedWord.watching)
+}
+
+/// C4: with a healthy rvd, `rv doctor` answers in under a second. The fake
+/// rvd answers at once, so the time is all doctor's own work; the in-process
+/// pack compile (the seconds-long part) must not run at all.
+@Test func doctor_healthyServiceFinishesUnderASecondWithoutCompilingPacks() async throws {
+    let home = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rv-doctor-timing-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: home) }
+    let homeDirectory = try #require(HomeDirectory(validating: home.path))
+    let sessions = Mutex(0)
+    let client = ServiceClient(
+        transport: ScriptedTransport(
+            ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: ProtocolVersion.serviceSemver, status: .ok),
+            responseResult: .doctorSnapshot(runningDoctorSnapshot())
+        ),
+        lazySession: {
+            sessions.withLock { $0 += 1 }
+            return EvaluateSession()
+        },
+        allowOnceDirectory: try isolatedAllowOnceDirectory(),
+        home: homeDirectory
+    )
+    let environment = DoctorEnvironment(
+        home: homeDirectory, pathEntries: [], fileManager: .default, launchAgentLoaded: true
+    )
+
+    // Best of three: a parallel test run can park this task behind other
+    // suites' blocking work, which is the harness's time, not doctor's.
+    let clock = ContinuousClock()
+    var outcome: DoctorOutcome?
+    var best = Duration.seconds(3_600)
+    for _ in 0..<3 where best >= .seconds(1) {
+        let elapsed = await clock.measure {
+            outcome = await DoctorRun.collect(
+                environment: { environment }, client: client, appearance: .pretty(colorOffPalette)
+            )
+        }
+        best = min(best, elapsed)
+    }
+
+    let stdout = try #require(outcome).stdout
+    #expect(best < .seconds(1), "rv doctor took \(best) with a healthy rvd")
+    #expect(sessions.withLock { $0 } == 0)
+    #expect(stdout.contains("running"))
+}
+
+/// G6b: a pack id a bundle update dropped (or any line rv skips) is named
+/// by file and line, so the owner knows which pack is no longer enforced.
+@Test func doctorNamesTheSkippedPacksLine() throws {
+    let home = try isolatedHome()
+    let url = PacksConfigStore.configURL(home: home)
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try "[packs]\nenabled = [\n  \"database.redis\",\n  \"database.gone\",\n]\n".write(
+        to: url, atomically: true, encoding: .utf8)
+    let problems = DoctorRun.packsConfigProblems(home: home)
+    #expect(problems.count == 1)
+    #expect(problems.first?.id == "packs-config")
+    #expect(problems.first?.severity == .warn)
+    #expect(problems.first?.summary == "\(url.path):4  [packs] no pack, category or preset is named database.gone; rv skips this line")
+    #expect(DoctorRun.packsConfigProblems(home: try isolatedHome()).isEmpty)
 }

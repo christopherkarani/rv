@@ -15,8 +15,10 @@ import RVPolicy
 /// authorization exactly enforce's projection. The judge is stubbed: it
 /// allows, blocks, is unavailable (the packs-only floor), has no bundle,
 /// fails closed (failed, warming, busy), or answers late (the late-result
-/// row is logged). One run also holds live allow-once grants, so the
-/// Policy-gate preview redeems some denies through them.
+/// row is logged). Each answer runs with a live judge and a shadow one
+/// (`judge.mode` not `live`: packs-only, the judge only logged). One run
+/// also holds live allow-once grants, so the Policy-gate preview redeems
+/// some denies through them.
 @Suite("Observe would-be is the enforce peek")
 struct ObserveWouldBeParityTests {
     enum Answer: String, CaseIterable, Sendable {
@@ -33,7 +35,7 @@ struct ObserveWouldBeParityTests {
         return AllowlistSnapshot(entries: [AllowlistEntry(selector: .rule(rule), reason: "parity", addedAt: now)])
     }()
 
-    private static func door(_ answer: Answer) throws -> (GatedEvaluate, JudgeSelection) {
+    private static func door(_ answer: Answer, shadow: Bool = false) throws -> (GatedEvaluate, JudgeSelection) {
         let run: JudgeRuntime.JudgeRun
         switch answer {
         case .allow: run = .verdict(try effectVerdict(choice: "allow", risk: 0.05))
@@ -44,9 +46,12 @@ struct ObserveWouldBeParityTests {
         case .busy: run = .busy
         case .late:
             let late = LateJudge(answer: .verdict(try effectVerdict(choice: "allow", risk: 0.05)))
-            return (GatedEvaluate(EvaluateSession(), judge: late), JudgeSelection(engine: .ft, bundle: bundle))
+            return (
+                GatedEvaluate(EvaluateSession(), judge: late),
+                JudgeSelection(engine: .ft, bundle: bundle, shadow: shadow)
+            )
         }
-        let selection = JudgeSelection(engine: .ft, bundle: answer == .noBundle ? nil : bundle)
+        let selection = JudgeSelection(engine: .ft, bundle: answer == .noBundle ? nil : bundle, shadow: shadow)
         return (GatedEvaluate(EvaluateSession(), judge: EffectFixedJudge(run: run)), selection)
     }
 
@@ -106,12 +111,12 @@ struct ObserveWouldBeParityTests {
         return (enforced, observed, overridden)
     }
 
-    @Test(arguments: Answer.allCases)
-    func observeWouldBeIsEnforcePeek(_ answer: Answer) async throws {
+    @Test(arguments: Answer.allCases, [false, true])
+    func observeWouldBeIsEnforcePeek(_ answer: Answer, shadow: Bool) async throws {
         let home = try guardHome(mode: nil)
         defer { remove(home) }
         let cwd = wd("/tmp/ws")
-        let (door, selection) = try Self.door(answer)
+        let (door, selection) = try Self.door(answer, shadow: shadow)
         let store = PolicyStoreInputs.gather(home: home, cwd: cwd)
         let checked = await Self.check(answer, door: door, selection: selection, home: home, cwd: cwd, store: store)
         // The corpus is there, most of it observed, and enforce would have

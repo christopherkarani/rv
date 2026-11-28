@@ -17,10 +17,12 @@ struct SingleFlightLoaderTests {
             for _ in 0..<6 {
                 group.addTask {
                     // `value` blocks its caller until the load lands. Call it
-                    // off the cooperative pool, as rvd does: six blocked pool
-                    // threads would starve the release below (and every other
-                    // test in the process) on a small CI runner.
-                    let outcome = await JudgeOffload.run {
+                    // off the cooperative pool: six blocked pool threads would
+                    // starve the release below (and every other test in the
+                    // process) on a small CI runner. A thread each, not a
+                    // shared Dispatch pool, whose few workers other tests can
+                    // hold past the 10 s wait.
+                    let outcome = await onOwnThread {
                         loader.value(key: key, stamp: 1, wait: .seconds(10)) {
                             makes.hit()
                             gate.wait()
@@ -233,4 +235,11 @@ private final class Counter: Sendable {
     private let box = Mutex(0)
     var count: Int { box.withLock { $0 } }
     func hit() { box.withLock { $0 += 1 } }
+}
+
+/// `body` on a thread of its own, awaited without holding a pool thread.
+private func onOwnThread<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        Thread { continuation.resume(returning: body()) }.start()
+    }
 }

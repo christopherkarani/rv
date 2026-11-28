@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVHooks
 import RVPolicy
+import RVUndo
 @testable import RVService
 import Synchronization
 
@@ -23,7 +24,7 @@ struct GatedEffectTests {
     private static func inputs(_ mode: GuardMode, bundle: URL? = nil) -> EvaluationInputs {
         EvaluationInputs(
             guardMode: mode,
-            judge: JudgeSelection(engine: .ft, bundle: bundle),
+            judge: JudgeSelection(engine: .ft, bundle: bundle, shadow: false),
             store: .gather(home: nil, cwd: nil)
         )
     }
@@ -40,7 +41,10 @@ struct GatedEffectTests {
         bundle: URL? = nil,
         cwd: WorkingDirectory? = nil,
         grants: EphemeralAllowOnceTable = EphemeralAllowOnceTable()
-    ) async -> (result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?) {
+    ) async -> (
+        result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?, guardMode: GuardMode,
+        observeOnlyStop: Bool
+    ) {
         await door.decide(
             intent, request(command), cwd: cwd, home: nil, grants: grants, now: now,
             allowlist: { .empty }, host: .hook(.claude), tool: .bash,
@@ -162,13 +166,16 @@ struct GatedEffectTests {
             EvaluateSession(),
             judge: EffectFixedJudge(run: .verdict(try effectVerdict(choice: "review", risk: 0.5)))
         )
-        func decide(_ intent: EvaluationIntent) async -> (result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?) {
+        func decide(_ intent: EvaluationIntent) async -> (
+            result: EvaluationResult, effects: [GatedEffect], wouldBe: GatedVerdict.WouldBe?, guardMode: GuardMode,
+            observeOnlyStop: Bool
+        ) {
             await door.decide(
                 intent, Self.request(Self.judged), cwd: cwd, home: home, grants: EphemeralAllowOnceTable(),
                 now: Self.now, allowlist: { .empty }, host: .hook(.claude), tool: .bash,
                 inputs: EvaluationInputs(
                     guardMode: .enforce,
-                    judge: JudgeSelection(engine: .ft, bundle: Self.fakeBundle),
+                    judge: JudgeSelection(engine: .ft, bundle: Self.fakeBundle, shadow: false),
                     store: .gather(home: home, cwd: cwd)
                 )
             )
@@ -180,6 +187,7 @@ struct GatedEffectTests {
                 case .judgeLog: "judgeLog"
                 case .denialRow: "denialRow"
                 case .overrideAudit: "overrideAudit"
+                case .keepCopy: "keepCopy"
                 }
             }
         }
@@ -216,7 +224,7 @@ struct GatedEffectTests {
         )
         let inputs = EvaluationInputs(
             guardMode: .enforce,
-            judge: JudgeSelection(engine: .ft, bundle: Self.fakeBundle),
+            judge: JudgeSelection(engine: .ft, bundle: Self.fakeBundle, shadow: false),
             store: .gather(home: home, cwd: cwd)
         )
         let stale = HookDeadline(receivedAt: .now - .seconds(30))
@@ -254,7 +262,7 @@ struct GatedEffectTests {
         let door = GatedEvaluate(EvaluateSession(), judge: EffectFixedJudge(run: .unavailable("test")))
         let inputs = EvaluationInputs(
             guardMode: .enforce,
-            judge: JudgeSelection(engine: .ft, bundle: Self.fakeBundle),
+            judge: JudgeSelection(engine: .ft, bundle: Self.fakeBundle, shadow: false),
             store: .gather(home: home, cwd: cwd)
         )
         let stale = HookDeadline(receivedAt: .now - .seconds(30))
@@ -324,7 +332,8 @@ struct GatedEffectTests {
     /// apply result. An unlockable deny asks; a pinned one (secret) denies.
     @Test("observe apply: the observed row's would_be matches the enforced hook projection", arguments: [
         ("git reset --hard", LedgerWouldBe.ask),
-        ("cat ~/.aws/credentials", LedgerWouldBe.deny),
+        // A secret read is not observed: it denies in every mode.
+        ("rm -r .git", LedgerWouldBe.deny),
     ])
     func observeWouldBeMatchesEnforcedProjection(_ command: String, _ expected: LedgerWouldBe) async throws {
         let cwd = try #require(WorkingDirectory(validating: "/nonexistent/rv-effects-ws"))
@@ -417,7 +426,7 @@ struct GatedEffectTests {
         #expect(row.isPeek == false)
     }
 
-    @Test("file door: enforce asks for an unredacted secret denial row; observe asks for an observed one")
+    @Test("file door: enforce and observe both ask for an unredacted secret denial row")
     func fileDoor() throws {
         let path = "/nonexistent/rv-effects/.env"
         let action = FileToolAction(kind: .read, path: FileToolPath(rawValue: path))
@@ -434,16 +443,12 @@ struct GatedEffectTests {
                 category: .secret(.environment), path: path
             )),
         ])
+        // A secret read denies in every mode: observe records it enforced.
         let observe = GatedEvaluate().decideFile(
             action, home: nil, cwd: nil, host: .hook(.claude), now: Self.now, guardMode: .observe
         )
-        #expect(observe.result.decision == .allow)
-        #expect(observe.effects == [
-            .denialRow(GatedEffect.DenialRow(
-                at: Self.now, host: .hook(.claude), tool: .file(.read), ruleID: deny.ruleID,
-                category: .secret(.environment), path: path, observed: true, wouldBe: .deny
-            )),
-        ])
+        #expect(observe.result.decision == enforce.result.decision)
+        #expect(observe.effects == enforce.effects)
     }
 
     /// Parity with the inline writes: an enforced file read checks the hook
@@ -486,8 +491,12 @@ struct GatedEffectTests {
             return
         }
         // The redeemed allow asks for no denial row, only an override audit
-        // carrying the deny's rows for when it cannot be written.
-        #expect(first.effects == [.overrideAudit(GatedEffect.OverrideRow(
+        // carrying the deny's rows for when it cannot be written, after the
+        // undo copy (H3) an unlocked reset keeps first.
+        #expect(first.effects == [.keepCopy(UndoRequest(
+            target: .gitWorkingTree, cwd: cwd.rawValue, command: "git reset --hard",
+            host: "claude", reason: .unlocked, budget: UndoLimits.defaultBudget
+        )), .overrideAudit(GatedEffect.OverrideRow(
             at: Self.now, host: .hook(.claude),
             ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
             override: "allowOnce", workspace: URL(fileURLWithPath: cwd.rawValue, isDirectory: true),

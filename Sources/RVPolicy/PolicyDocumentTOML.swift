@@ -20,7 +20,7 @@ public enum PolicyDocumentTOML {
     static let rootKeys = ["schema_version", "safety.level", "secret.allow_paths"]
     static let ruleKeys = [
         "id", "verdict", "predicate", "force", "branch", "pathspec", "mode", "recursive", "directories",
-        "flag_force", "english",
+        "flag_force", "english", "expires_at",
     ]
     static let predicates = [
         "gitPush", "gitDiscardWorktree", "gitReset", "gitClean", "filesystemDelete", "filesystemMove",
@@ -34,6 +34,18 @@ public enum PolicyDocumentTOML {
     }
 
     public static func parse(_ text: String) throws -> PolicyDocument {
+        try parse(text, shared: false)
+    }
+
+    /// A file someone shared (`rv policy apply`, `validate`, a ceiling):
+    /// as `parse`, but a rule with `expires_at` is refused. Only `rv rule`
+    /// gives a rule an end, on this machine; a share is permanent, so it
+    /// cannot bring a rule that replaces the owner's and then ends.
+    public static func parseShare(_ text: String) throws -> PolicyDocument {
+        try parse(text, shared: true)
+    }
+
+    private static func parse(_ text: String, shared: Bool) throws -> PolicyDocument {
         let all = text.split(separator: "\n", omittingEmptySubsequences: false).enumerated().map {
             Line(number: $0.offset + 1, text: String($0.element))
         }
@@ -88,7 +100,7 @@ public enum PolicyDocumentTOML {
         var predicates: [(PolicyPredicate, Int)] = []
         for block in ruleBlocks(Array(all[firstRule...])) {
             let header = block[0]
-            let rule = try parseRule(block)
+            let rule = try parseRule(block, shared: shared)
             if let first = ids[rule.id.rawValue] {
                 throw problem(
                     header, "id", "rule id \(shown(rule.id.rawValue)) is used twice (first rule on line \(first))",
@@ -167,19 +179,37 @@ public enum PolicyDocumentTOML {
             if let english = rule.english {
                 lines.append("english = \"\(escapeTOMLDisplayed(english))\"")
             }
+            if let expiresAt = rule.expiresAt {
+                lines.append("expires_at = \"\(Int64(expiresAt.timeIntervalSince1970))\"")
+            }
             parts.append(lines.joined(separator: "\n"))
         }
         return parts.joined(separator: "\n\n") + "\n"
     }
 
+    /// Tighten-only: an incoming rule replaces the layer's rule for the
+    /// same commands only when it is stricter, or as strict and lasting
+    /// longer (an owner's permanent rule over an agent's one-hour rule).
+    /// A rule past its end counts as absent. A rule that ends sooner never
+    /// replaces a live one, however strict: once it ended it would leave
+    /// nothing where the softer rule was.
     public static func mergeLayer(
         existing: [PolicyDocumentRule],
-        incoming: [PolicyDocumentRule]
+        incoming: [PolicyDocumentRule],
+        now: Date = Date()
     ) -> [PolicyDocumentRule] {
         var merged = existing
         for rule in incoming {
             if let index = merged.firstIndex(where: { $0.predicate == rule.predicate }) {
-                if PolicyDiffRisk.restrictionRank(rule.verdict) > PolicyDiffRisk.restrictionRank(merged[index].verdict) {
+                let current = merged[index]
+                if current.isLive(at: now) == false {
+                    merged[index] = rule
+                    continue
+                }
+                guard endsSooner(rule, than: current) == false else { continue }
+                let stricter = PolicyDiffRisk.restrictionRank(rule.verdict)
+                    - PolicyDiffRisk.restrictionRank(current.verdict)
+                if stricter > 0 || (stricter == 0 && lastsLonger(rule, than: current)) {
                     merged[index] = rule
                 }
             } else {
@@ -187,6 +217,16 @@ public enum PolicyDocumentTOML {
             }
         }
         return merged
+    }
+
+    private static func lastsLonger(_ rule: PolicyDocumentRule, than current: PolicyDocumentRule) -> Bool {
+        guard let end = current.expiresAt else { return false }
+        return rule.expiresAt.map { $0 > end } ?? true
+    }
+
+    private static func endsSooner(_ rule: PolicyDocumentRule, than current: PolicyDocumentRule) -> Bool {
+        guard let end = rule.expiresAt else { return false }
+        return current.expiresAt.map { end < $0 } ?? true
     }
 
     /// `[[rule]]`, alone or followed by a `# comment`.
@@ -283,7 +323,7 @@ public enum PolicyDocumentTOML {
         return (value, rest.isEmpty || rest.hasPrefix("#") ? nil : rest)
     }
 
-    private static func parseRule(_ block: [Line]) throws -> PolicyDocumentRule {
+    private static func parseRule(_ block: [Line], shared: Bool) throws -> PolicyDocumentRule {
         let header = block[0]
         var values: [String: (value: String, line: Line)] = [:]
         for line in block.dropFirst() {
@@ -373,11 +413,26 @@ public enum PolicyDocumentTOML {
                 predicateEntry.line, "predicate", "predicate \(shown(predicateEntry.value)) is not one rv knows",
                 choices(predicateEntry.value, Self.predicates))
         }
+        var expiresAt: Date?
+        if let entry = values["expires_at"] {
+            guard shared == false else {
+                throw problem(
+                    entry.line, "expires_at", "a shared policy cannot give a rule an end",
+                    "remove the expires_at line; rules from a share are permanent")
+            }
+            guard let seconds = Int64(entry.value), seconds > 0 else {
+                throw problem(
+                    entry.line, "expires_at", "expires_at \(shown(entry.value)) is not a time",
+                    "use whole Unix seconds, like expires_at = \"1764253600\", or remove the line to keep the rule")
+            }
+            expiresAt = Date(timeIntervalSince1970: TimeInterval(seconds))
+        }
         return PolicyDocumentRule(
             id: id,
             verdict: verdict,
             predicate: predicate,
-            english: values["english"]?.value
+            english: values["english"]?.value,
+            expiresAt: expiresAt
         )
     }
 

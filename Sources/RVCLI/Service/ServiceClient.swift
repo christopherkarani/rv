@@ -5,6 +5,9 @@ import RVHooks
 import RVIPC
 import RVPolicy
 import RVService
+#if canImport(XPC)
+import RVXPC
+#endif
 
 public struct RoutedEvaluation: Sendable, Equatable {
     public let result: EvaluationResult
@@ -25,6 +28,10 @@ public struct ServiceClient: Sendable {
     private let store: AllowOnceStore
     private let home: HomeDirectory?
     private let clock: @Sendable () -> Date
+    /// Whose name a daemon-down stop's `who` line asks (B1): this account's
+    /// passwd first name. Tests set `.unknown` so a stop never carries the
+    /// test machine's account name.
+    package var stopOwner: OwnerName = .current
 
 #if canImport(XPC)
     public init(
@@ -426,14 +433,15 @@ public struct ServiceClient: Sendable {
         func unavailable(_ failure: HookDaemonFailure) -> HookWire {
             // Only an absent daemon; an explicit RV_HOOK_WHEN_DOWN=deny wins.
             guard whenDown == .ask, failure == .unreachable, ownerObserves(host) else {
-                return HookDaemonFallback.wire(host: host, failure: failure, mode: whenDown)
+                return HookDaemonFallback.wire(host: host, failure: failure, mode: whenDown, owner: stopOwner)
             }
             // ... and only when rvd never ran here or announced its restart:
             // a stopped or crashed rvd keeps the ask/deny fallback.
             guard rvdStateAllowsObserve() else {
-                return HookDaemonFallback.wire(host: host, failure: .stopped, mode: whenDown)
+                return HookDaemonFallback.wire(host: host, failure: .stopped, mode: whenDown, owner: stopOwner)
             }
-            return HookDaemonFallback.wire(host: host, failure: failure, mode: whenDown, ownerObserves: true)
+            return HookDaemonFallback.wire(
+                host: host, failure: failure, mode: whenDown, ownerObserves: true, owner: stopOwner)
         }
         guard let transport else {
             return unavailable(.connection)
@@ -549,48 +557,35 @@ public struct ServiceClient: Sendable {
     /// Probes rvd over the hook-consult session: the same daemon-identity
     /// rule hooks apply (admin manifest when installed, else the sibling
     /// `rvd` pin), so a healthy manifest-free install reads as running.
-    func diagnostics() async -> ServiceDiagnosticResult {
-        let localCorePacksReady = door.corePacksReady
-        switch await route() {
-        case .xpc(let transport, let serviceSemver):
+    ///
+    /// Compiling the packs in this process takes seconds, so it happens only
+    /// when rvd has no usable answer. A reachable rvd's own pack check speaks
+    /// for the fallback (ready only when it reports ok; a missing check is not ready): the same pack
+    /// files, and a version-skewed rvd never reaches this arm. `checkingLocalPacks: false` skips the compile on
+    /// every arm (bare `rv`, which never shows the fallback) and reports
+    /// the fallback as not ready.
+    func diagnostics(checkingLocalPacks: Bool = true) async -> ServiceDiagnosticResult {
+        let route = await route()
+        var snapshotFailure: (any Error)?
+        if case .xpc(let transport, _) = route {
             do {
                 let snapshot = try await send(DoctorSnapshotCall(), using: transport, hookConsult: true)
                 return .xpc(
                     snapshot: snapshot,
-                    localCorePacksReady: localCorePacksReady
-                )
-            } catch IPCCallError.identityMismatch {
-                return localDiagnostic(
-                    cause: .requestFailed(.invalidResponse),
-                    corePacksReady: localCorePacksReady,
-                    serviceSemver: serviceSemver
-                )
-            } catch IPCCallError.unexpectedResult {
-                return localDiagnostic(
-                    cause: .requestFailed(.unexpectedResponse),
-                    corePacksReady: localCorePacksReady,
-                    serviceSemver: serviceSemver
-                )
-            } catch let IPCCallError.service(error) {
-                if case .protocolSkew = error {
-                    return localDiagnostic(
-                        cause: .skew(.protocolMismatch),
-                        corePacksReady: localCorePacksReady,
-                        serviceSemver: serviceSemver
-                    )
-                }
-                return localDiagnostic(
-                    cause: .requestFailed(.service(error)),
-                    corePacksReady: localCorePacksReady,
-                    serviceSemver: serviceSemver
+                    localCorePacksReady: snapshot.checks.first { $0.id == .packs }?.status == .ok
                 )
             } catch {
-                return localDiagnostic(
-                    cause: .requestFailed(Self.diagnosticFailure(from: error)),
-                    corePacksReady: localCorePacksReady,
-                    serviceSemver: serviceSemver
-                )
+                snapshotFailure = error
             }
+        }
+        let localCorePacksReady = checkingLocalPacks && door.corePacksReady
+        switch route {
+        case .xpc(_, let serviceSemver):
+            return localDiagnostic(
+                cause: Self.snapshotFailureCause(snapshotFailure),
+                corePacksReady: localCorePacksReady,
+                serviceSemver: serviceSemver
+            )
         case .down:
             return localDiagnostic(cause: .down, corePacksReady: localCorePacksReady)
         case .skew(let reason, let serviceSemver):
@@ -604,6 +599,24 @@ public struct ServiceClient: Sendable {
                 cause: .requestFailed(failure),
                 corePacksReady: localCorePacksReady
             )
+        }
+    }
+
+    /// Why a reachable rvd's doctor snapshot failed.
+    private static func snapshotFailureCause(_ error: (any Error)?) -> ServiceFallbackCause {
+        switch error {
+        case IPCCallError.identityMismatch?:
+            .requestFailed(.invalidResponse)
+        case IPCCallError.unexpectedResult?:
+            .requestFailed(.unexpectedResponse)
+        case IPCCallError.service(.protocolSkew(_))?:
+            .skew(.protocolMismatch)
+        case IPCCallError.service(let service)?:
+            .requestFailed(.service(service))
+        case let error?:
+            .requestFailed(diagnosticFailure(from: error))
+        case nil:
+            .requestFailed(.unexpectedResponse)
         }
     }
 

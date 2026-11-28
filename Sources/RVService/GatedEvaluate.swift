@@ -49,10 +49,36 @@ package struct GatedVerdict: Sendable, Equatable {
     /// Nil when the enforce branch decided (enforce mode, or a result the
     /// observe floor took), and on a peek that did not ask for it.
     package let wouldBe: WouldBe?
+    /// The guard mode the evaluation read (enforce when none was read).
+    package let guardMode: GuardMode
 
-    package init(result: EvaluationResult, wouldBe: WouldBe? = nil) {
+    /// The observe floor stopped what enforce lets run: stopping rvd or
+    /// writing rv's install (`ObserveFloor` rule 2) and other raised
+    /// allows. Enforce needs no such floor, since without rvd its hooks
+    /// fail closed (ask or deny, never allow).
+    package let observeOnlyStop: Bool
+
+    package init(
+        result: EvaluationResult, wouldBe: WouldBe? = nil, guardMode: GuardMode = .enforce,
+        observeOnlyStop: Bool = false
+    ) {
         self.result = result
         self.wouldBe = wouldBe
+        self.guardMode = guardMode
+        self.observeOnlyStop = observeOnlyStop
+    }
+
+    /// Observe was read, yet the enforce branch decided and did not allow:
+    /// the observe floor (`ObserveFloor.rule`) stopped it, so it must never
+    /// read like a would-be verdict. `stoppedInEveryMode` narrows it to a
+    /// stop enforce makes too.
+    package var stoppedInObserve: Bool {
+        guardMode == .observe && wouldBe == nil && result.decision != .allow
+    }
+
+    /// Stopped under observe, and enforce stops it too.
+    package var stoppedInEveryMode: Bool {
+        stoppedInObserve && observeOnlyStop == false
     }
 
     /// The verdict to show: the would-be one under observe, else the result.
@@ -89,6 +115,19 @@ public struct GatedEvaluate: Sendable {
     init(_ session: EvaluateSession, judge: any JudgePort) {
         self.source = .prepared(session)
         self.judge = judge
+    }
+
+    private init(source: Source, judge: any JudgePort) {
+        self.source = source
+        self.judge = judge
+    }
+
+    /// This door's session and rules with no judge (`SaferVetNoJudge`): a
+    /// call that would reach the judge reads it as unavailable, so it never
+    /// waits on a slot or a model load, never takes an admission slot from
+    /// a real call, and never logs a late answer.
+    func withoutJudge() -> GatedEvaluate {
+        GatedEvaluate(source: source, judge: SaferVetNoJudge())
     }
 
     /// Creates a door that defers session construction until first use, then reuses it.
@@ -179,6 +218,14 @@ public struct GatedEvaluate: Sendable {
         if case .allow = result.decision, action.kind != .read,
            WiringPathGuard.protects(action.path.rawValue, home: home, cwd: cwd) {
             result = WiringPathGuard.deny(path: action.path.rawValue)
+        }
+        // Edit/Write to what switches off or silences the commit check:
+        // the ignore file, a repository's git config or hooks, the global
+        // git config. Reads stay allowed.
+        if case .allow = result.decision, action.kind != .read,
+           Self.touchesScanControls(action.path.rawValue, home: home, cwd: cwd)
+            || Self.writesRVHook(action.path.rawValue, home: home, cwd: cwd) {
+            result = SecretsScanGuard.deny(searchText: action.path.rawValue)
         }
         // Edit/Write to a host MCP config while rv's MCP gateway is in use.
         if case .allow = result.decision, action.kind != .read,
@@ -416,7 +463,7 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// The shell read: process env once, then config and stores once.
-    private static func liveInputs(
+    static func liveInputs(
         home: HomeDirectory?, cwd: WorkingDirectory?, host: LedgerHost = .tty
     ) -> EvaluationInputs {
         EvaluationInputs.gather(
@@ -455,7 +502,10 @@ public struct GatedEvaluate: Sendable {
             await JudgeOffload.run { Self.perform(effects, home: home) }
         }
         let result = overridesRecorded ? decided.result : Self.unrecordedOverride(decided.result, effects: effects)
-        return GatedVerdict(result: result, wouldBe: decided.wouldBe)
+        return GatedVerdict(
+            result: result, wouldBe: decided.wouldBe, guardMode: decided.guardMode,
+            observeOnlyStop: decided.observeOnlyStop
+        )
     }
 
     /// Why an override whose `command.override` row was not written stays a deny.
@@ -503,7 +553,9 @@ public struct GatedEvaluate: Sendable {
     ) async -> (
         result: EvaluationResult,
         effects: [GatedEffect],
-        wouldBe: GatedVerdict.WouldBe?
+        wouldBe: GatedVerdict.WouldBe?,
+        guardMode: GuardMode,
+        observeOnlyStop: Bool
     ) {
         let verb: PolicyVerb
         switch intent {
@@ -529,7 +581,7 @@ public struct GatedEvaluate: Sendable {
         // The effects the offloaded steps ask for (exemption audit, judge
         // log) come back out of the closure, in order, with the result;
         // the denial row is appended after the Policy gate, here.
-        let (screened, safety, offloaded) = await JudgeOffload.run { [self] in
+        let (screened, safety, guardMode, offloaded) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var effects: [GatedEffect] = []
             let result = HookTiming.measure(.policy) {
@@ -544,26 +596,35 @@ public struct GatedEvaluate: Sendable {
                     cwd: cwd, home: home, now: now, effects: &effects
                 )
             }
-            return (screened, gathered.store.safety, effects)
+            return (screened, gathered.store.safety, gathered.guardMode, effects)
         }
         var effects = offloaded
         let candidate: EvaluationResult
+        var observeOnlyStop = false
         switch screened {
         case .observe(let observed, nil):
             // A plain peek reads nothing past the observed allow: enforce's
             // verdict was never asked for (`Judged.result`).
-            return (observed, effects, nil)
+            return (observed, effects, nil, guardMode, false)
         case .observe(let observed, let enforced?):
+            // Watch mode lets a would-be stop run: keep a copy first.
+            if verb.recordsDenial, case .deny = enforced.decision, let keep = UndoHookPoint.request(
+                for: enforced, command: request.command, cwd: cwd, host: host, reason: .watched
+            ) {
+                effects.append(.keepCopy(keep))
+            }
             let wouldBe = await Self.policyFinish(
                 .peek, candidate: enforced, request: request, cwd: cwd, grants: grants,
                 now: now, allowlist: allowlist, safety: safety
             ).result
-            return Self.observe(
+            let step = Self.observe(
                 wouldBe, allow: observed, recordsDenial: verb.recordsDenial,
                 cwd: cwd, host: host, tool: tool, now: now, effects: effects
             )
-        case .enforce(let enforced):
+            return (step.result, step.effects, step.wouldBe, guardMode, false)
+        case .enforce(let enforced, let floorRaised):
             candidate = enforced
+            observeOnlyStop = floorRaised
         }
         let decision = await HookTiming.measure(.gate) {
             await Self.policyFinish(
@@ -573,6 +634,12 @@ public struct GatedEvaluate: Sendable {
         }
         let finished = decision.result
         let override = decision.override
+        // An unlock lets a stop through: keep a copy first.
+        if verb == .apply, override == .allowOnce, let keep = UndoHookPoint.request(
+            for: candidate, command: request.command, cwd: cwd, host: host, reason: .unlocked
+        ) {
+            effects.append(.keepCopy(keep))
+        }
         // On the task, after the offload (`HookDeadline.current` is
         // task-local). Checked on every apply, allow included: past the
         // deadline the check trips it and `HookDoor` swaps in the timeout
@@ -591,7 +658,7 @@ public struct GatedEvaluate: Sendable {
                                         withDenial: denialInTime || override == .allowOnce) {
             effects.append(row)
         }
-        return (finished, effects, nil)
+        return (finished, effects, nil, guardMode, observeOnlyStop && finished.decision != .allow)
     }
 
     /// The one observe step: the door returns `allow`, and `wouldBe`, the
@@ -678,12 +745,15 @@ public struct GatedEvaluate: Sendable {
         door: ObserveFloor.Door,
         guardMode: GuardMode,
         cwd: WorkingDirectory?,
-        home: HomeDirectory?
-    ) -> (observing: Bool, result: EvaluationResult) {
-        guard guardMode == .observe else { return (false, evaluated) }
-        switch ObserveFloor.rule(evaluated, door: door, context: ObserveFloor.Context(home: home, cwd: cwd)) {
-        case .observed: return (true, evaluated)
-        case .enforce(let floored): return (false, floored)
+        home: HomeDirectory?,
+        segmentVerdict: ((ShellCommand) -> EvaluationResult)? = nil
+    ) -> (observing: Bool, result: EvaluationResult, floorRaised: Bool) {
+        guard guardMode == .observe else { return (false, evaluated, false) }
+        let context = ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segmentVerdict)
+        switch ObserveFloor.rule(evaluated, door: door, context: context) {
+        case .observed: return (true, evaluated, false)
+        case .enforce(let floored):
+            return (false, floored, evaluated.decision == .allow && floored.decision != .allow)
         }
     }
 
@@ -693,9 +763,29 @@ public struct GatedEvaluate: Sendable {
     /// `allow` is what the door returns instead; `enforced` is nil when
     /// the caller asked for no would-be (a plain peek), so that peek never
     /// parses the inline program.
+    /// `floorRaised` on enforce: the observe floor stopped what enforce
+    /// would let run (stopping rvd, writing rv's install: enforce fails
+    /// closed without rvd instead), so the stop is observe's alone.
     private enum ShellPosture: Sendable {
-        case enforce(EvaluationResult)
+        case enforce(EvaluationResult, floorRaised: Bool)
         case observe(allow: EvaluationResult, enforced: EvaluationResult?)
+    }
+
+    /// The observe floor's reader for one segment of a shell command: the
+    /// same pack and semantic evaluation as the whole command, with its
+    /// audit rows dropped (the whole command's verdict records them).
+    private func segmentVerdict(
+        _ request: EvaluationRequest, inputs: EvaluationInputs, cwd: WorkingDirectory?, home: HomeDirectory?,
+        now: Date
+    ) -> (ShellCommand) -> EvaluationResult {
+        { segment in
+            var inner = request
+            inner.command = segment
+            var dropped: [GatedEffect] = []
+            return self.evaluateWithSemantics(
+                inner, cwd: cwd, home: home, store: inputs.store, now: now, effects: &dropped
+            )
+        }
     }
 
     /// The enforce path over one evaluated shell result, on observe and
@@ -719,7 +809,8 @@ public struct GatedEvaluate: Sendable {
     ) -> ShellPosture {
         let posture = Self.posture(
             evaluated, door: .shell(request.command, store: inputs.store),
-            guardMode: inputs.guardMode, cwd: cwd, home: home
+            guardMode: inputs.guardMode, cwd: cwd, home: home,
+            segmentVerdict: segmentVerdict(request, inputs: inputs, cwd: cwd, home: home, now: now)
         )
         let screened = scriptScreen(
             posture.result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects
@@ -733,7 +824,7 @@ public struct GatedEvaluate: Sendable {
         if let log = posture.observing ? judged.observedLog : judged.log {
             effects.append(.judgeLog(log))
         }
-        guard posture.observing else { return .enforce(judged.result) }
+        guard posture.observing else { return .enforce(judged.result, floorRaised: posture.floorRaised) }
         return .observe(allow: posture.result.observedAllow, enforced: wantsWouldBe ? judged.result : nil)
     }
 
@@ -930,7 +1021,7 @@ public struct GatedEvaluate: Sendable {
             cwd: cwd, home: home, now: now, effects: &effects
         )
         switch screened {
-        case .enforce(let enforced): return (enforced, effects)
+        case .enforce(let enforced, _): return (enforced, effects)
         case .observe(let allow, _): return (allow, effects)
         }
     }
@@ -1002,9 +1093,12 @@ public struct GatedEvaluate: Sendable {
         // whose candidates really land on secret paths (F-2: symlinks
         // disarming path rules must not buy an allow).
         let stance = run(secretPaths)
-        guard secretPaths.escalatesToAliasPass(stance) else { return stance }
-        return run(secretPaths.withResolution(
-            SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+        let resolved = secretPaths.escalatesToAliasPass(stance)
+            ? run(secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+            : stance
+        // `git commit --no-verify` or moving core.hooksPath skips rv's
+        // commit check, but only in a repository that has it.
+        return SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
     }
 
     /// After apply stayed deny. Not peek. Not Ask. Nil when the deny is not unlockable.
@@ -1018,7 +1112,7 @@ public struct GatedEvaluate: Sendable {
         maskedSegments: [String]? = nil,
         invocationPrefix: [String] = [],
         invocationDisplay: String? = nil,
-        rawCommand: String? = nil
+        rawCommand: String? = nil, stop: AllowOnceStopContext? = nil
     ) async -> AllowOnceUnlockMint? {
         guard home != nil else { return nil }
         guard let cwd, HookAuthorization.shouldMintUnlock(result: result, cwd: cwd) else {
@@ -1033,12 +1127,36 @@ public struct GatedEvaluate: Sendable {
             maskedSegments: maskedSegments,
             invocationPrefix: invocationPrefix,
             invocationDisplay: invocationDisplay,
-            rawCommand: rawCommand
+            rawCommand: rawCommand, stop: stop
         )
     }
 
     private static func workspaceURL(cwd: WorkingDirectory?) -> URL? {
         cwd.map { URL(fileURLWithPath: $0.rawValue, isDirectory: true) }
+    }
+
+    /// The `pre-commit` file that holds rv's hook block, wherever
+    /// `core.hooksPath` puts it (`.husky/pre-commit`): an edit could cut
+    /// the block out. Only a path named `pre-commit` is probed.
+    static func writesRVHook(_ typed: String, home: HomeDirectory?, cwd: WorkingDirectory?) -> Bool {
+        guard (typed as NSString).lastPathComponent.lowercased() == "pre-commit",
+              let hook = SecretsScanHookProbe.installedHook(cwd: cwd, home: home)
+        else { return false }
+        let homePath = home?.rawValue ?? FileManager.default.homeDirectoryForCurrentUser.path
+        guard let lexical = WiringPathGuard.absolute(typed, home: homePath, cwd: cwd) else { return false }
+        let target = WiringPathGuard.absolute(hook, home: homePath, cwd: cwd) ?? hook
+        let resolvedTarget = SecretPathCandidateResolver.resolvedPath(target)
+        let resolvedPath = SecretPathCandidateResolver.resolvedPath(lexical)
+        return lexical == target || (resolvedPath != nil && resolvedPath == resolvedTarget)
+    }
+
+    /// `SecretsScanGuard.protectsFile` for a file-door path as typed, made
+    /// absolute against the cwd and home, and as its symlink target.
+    static func touchesScanControls(_ typed: String, home: HomeDirectory?, cwd: WorkingDirectory?) -> Bool {
+        let homePath = home?.rawValue ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let lexical = WiringPathGuard.absolute(typed, home: homePath, cwd: cwd) ?? typed
+        let resolved = lexical.hasPrefix("/") ? SecretPathCandidateResolver.resolvedPath(lexical) : nil
+        return [lexical, resolved].compactMap { $0 }.contains { SecretsScanGuard.protectsFile($0, home: homePath) }
     }
 
     /// The audit row for a deny the Policy gate overrode; nil otherwise.
@@ -1066,7 +1184,7 @@ public struct GatedEvaluate: Sendable {
         } else {
             denial = GatedEffect.DenialRow(
                 at: now, host: host, tool: tool, ruleID: deny.ruleID, category: .pack(deny.ruleID.pack), path: "",
-                session: attributedSession())
+                session: attributedSession(), id: DecisionCall.current?.id)
         }
         let name: String
         switch override {
@@ -1093,11 +1211,14 @@ public struct GatedEvaluate: Sendable {
         observed: Bool = false,
         wouldBe: LedgerWouldBe = .deny
     ) -> GatedEffect? {
+        let call = DecisionCall.current
         if case .indeterminate(let reason) = result.outcome {
             let ruleID = indeterminateRuleID(reason)
+            if observed { call?.note(DecisionWouldBe(verdict: .refused, rule: ruleID.rawValue)) }
             return .denialRow(GatedEffect.DenialRow(
                 at: now, host: host, tool: tool, ruleID: ruleID, category: .pack(ruleID.pack), path: path ?? "",
-                observed: observed, wouldBe: wouldBe, indeterminate: reason, session: attributedSession()
+                observed: observed, wouldBe: wouldBe, indeterminate: reason, session: attributedSession(),
+                id: call?.id
             ))
         }
         guard case .deny(let deny, let matched) = result.outcome else { return nil }
@@ -1119,9 +1240,14 @@ public struct GatedEvaluate: Sendable {
         } else {
             category = .pack(deny.ruleID.pack)
         }
+        // Watch mode let it run: the decision-log row for this call says
+        // what guarding would have done (`DecisionLogRecorder`).
+        if observed {
+            call?.note(DecisionWouldBe(verdict: .denied, rule: deny.ruleID.rawValue, ask: wouldBe == .ask))
+        }
         return .denialRow(GatedEffect.DenialRow(
             at: now, host: host, tool: tool, ruleID: deny.ruleID, category: category, path: rawPath,
-            observed: observed, wouldBe: wouldBe, session: attributedSession()
+            observed: observed, wouldBe: wouldBe, session: attributedSession(), id: call?.id
         ))
     }
 
@@ -1180,8 +1306,11 @@ public struct GatedEvaluate: Sendable {
                 // writes then sees the chained row and drops the blocks copy.
                 auditDenial(row, home: home)
                 // The ledger is rule-oriented (`rv blocks`; the review queue
-                // offers allow-once): an indeterminate refusal is neither.
-                if row.indeterminate == nil { recordDenial(row, home: home) }
+                // offers allow-once): an indeterminate refusal is neither,
+                // except the observe floor's own stop (`ledgerRow`).
+                if let ledgerRow = row.ledgerRow { recordDenial(ledgerRow, home: home) }
+            case .keepCopy(let request):
+                UndoHookPoint.keep(request, home: home)
             case .overrideAudit(let row):
                 let wait = lockWait()
                 guard auditOverride(row, home: home, wait: wait) == false else { continue }
@@ -1266,6 +1395,10 @@ public struct GatedEvaluate: Sendable {
                 if recordDenial(row, home: home, wait: wait) == false { record.drops.append(.denialLedger) }
             case .overrideAudit:
                 record.drops.append(.audit)
+            case .keepCopy:
+                // rvd is down: the local hook keeps its budget for the
+                // reply and keeps no copy.
+                break
             }
         }
         return record
@@ -1360,7 +1493,8 @@ public struct GatedEvaluate: Sendable {
             path: DenialPathRedaction.redact(row.path, home: home),
             observed: row.observed,
             wouldBe: row.wouldBe,
-            session: row.session
+            session: row.session,
+            id: row.id
         )
         let ledger = DenialLedger(configDirectory: configDir)
         if let wait, wait.expired { return false }
