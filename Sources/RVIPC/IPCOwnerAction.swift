@@ -68,6 +68,9 @@ public struct ConfirmOwnerActionReply: Sendable, Equatable, Codable {
         case daemonPrompt
         /// rvd verified the login password the CLI sent (Linux).
         case password
+        /// The pinned rv menu bar ran a fresh Touch ID or password check
+        /// for a challenge rvd bound (F2 proposals from the menu bar).
+        case menuBar
     }
 
     public var outcome: Outcome

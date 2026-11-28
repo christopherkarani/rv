@@ -126,13 +126,25 @@ struct AdapterFailureMessageTests {
     }
 }
 
-/// `kUnreachableMessage` in Sources/rv-c/hook_fallback.c.
-let daemonUnreachableMessage =
-    "RV daemon is not reachable (dev.rv.evaluate). Run `rv doctor`; `rv setup` repairs the service."
+/// The C hook's unreachable stop (`rv_hook_stop_text` in
+/// Sources/rv-c/hook_fallback.c) for an account with no usable first name.
+let daemonUnreachableMessage = cDownStop("rv.hook/unreachable", why: "rv's daemon is not running", fix: "rv doctor")
+
+/// The C hook's stop for a down class: the B1 shape, no command.
+func cDownStop(_ rule: String, why: String, fix: String, owner: String = "your user") -> String {
+    "✕ Stopped   (\(rule))\nwhy     \(why)\nwho     ask \(owner) to run  \(fix)"
+}
+
+/// `text` as it appears between the quotes of a JSON string.
+func jsonStringBody(_ text: String) -> String {
+    text.replacingOccurrences(of: "\\", with: "\\\\")
+        .replacingOccurrences(of: "\"", with: "\\\"")
+        .replacingOccurrences(of: "\n", with: "\\n")
+}
 
 /// Mirrors `rv_hook_fallback_render` for `.unreachable` in the default ask mode.
 func daemonDownWire(_ host: HookHost) -> AdapterStub {
-    let msg = daemonUnreachableMessage
+    let msg = jsonStringBody(daemonUnreachableMessage)
     switch host {
     case .claude:
         return .stdout(
@@ -255,13 +267,19 @@ private func writeStub(_ stub: AdapterStub, in root: URL) throws -> String {
         try "#!/bin/sh\nexit 0\n".write(toFile: rvPath, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: rvPath)
     case .stdout, .sleep:
+        // The reply goes through a file, not the environment: on macOS
+        // Process hands environment values over decomposed (NFD), which
+        // would change a non-ASCII owner name the C hook writes as NFC.
+        if case .stdout(let stdout, _) = stub {
+            try Data(stdout.utf8).write(to: URL(fileURLWithPath: rvPath + ".stdout"))
+        }
         let script = """
         #!/bin/sh
         cat > /dev/null
         if [ -n "$RV_STUB_SLEEP" ]; then
           exec sleep "$RV_STUB_SLEEP"
         fi
-        printf '%s' "$RV_STUB_STDOUT"
+        cat "$0.stdout"
         exit "${RV_STUB_EXIT:-0}"
         """
         try writeExecutableStub(script, toFile: rvPath)
@@ -283,8 +301,7 @@ private func stubEnvironment(_ stub: AdapterStub, root: URL) -> [String: String]
     environment["HOME"] = root.path
     environment["PYTHONDONTWRITEBYTECODE"] = "1"
     switch stub {
-    case .stdout(let stdout, let exitCode):
-        environment["RV_STUB_STDOUT"] = stdout
+    case .stdout(_, let exitCode):
         environment["RV_STUB_EXIT"] = String(exitCode)
     case .sleep(let seconds):
         environment["RV_STUB_SLEEP"] = String(seconds)

@@ -16,7 +16,13 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case help
     case test
     case `try`
+    case term
+    case wait
+    case undo
     case explain
+    case check
+    case prompt
+    case news
     case service
     case serviceStatus
     case serviceRestart
@@ -27,12 +33,17 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case doctor
     case allowOnce
     case packs
+    case protect
     case scan
     case policy
+    case rule
     case allowlist
     case safety
+    case proposals
     case blocks
+    case log
     case host
+    case pause
     case audit
     case secrets
     case mcp
@@ -41,6 +52,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case run
     case opencode
     case workspace
+    case box
     case `operator`
     case egress
     case login
@@ -61,7 +73,8 @@ public enum HelpDispatch {
             let path = arguments.dropFirst().filter { isHelpFlag($0) == false }
             if path.isEmpty { return .root }
             if path == [help] { return .help }
-            return page(before: path[...]) ?? .root
+            // A passthrough command (`rv help box list`) keeps its own page.
+            return (0...path.count).reversed().lazy.compactMap { page(before: path.prefix($0)) }.first ?? .root
         }
 
         guard let index = arguments.firstIndex(where: isHelpFlag) else { return nil }
@@ -157,7 +170,13 @@ extension HelpTopic {
         case .help: []
         case .test: [Test.self]
         case .`try`: [Try.self]
+        case .term: [Term.self]
+        case .wait: [Wait.self]
+        case .undo: [Undo.self]
         case .explain: [Explain.self]
+        case .check: [CheckCommand.self]
+        case .prompt: [PromptCommand.self]
+        case .news: [NewsCommand.self]
         case .service: [Service.self]
         case .serviceStatus: [Status.self]
         case .serviceRestart: [Restart.self, Start.self]
@@ -168,12 +187,17 @@ extension HelpTopic {
         case .doctor: [Doctor.self]
         case .allowOnce: [AllowOnceCommand.self]
         case .packs: [Packs.self]
+        case .protect: [Protect.self]
         case .scan: [Scan.self]
         case .policy: [Policy.self]
+        case .rule: [RuleCommand.self]
         case .allowlist: [AllowlistCommand.self]
         case .safety: [Safety.self]
+        case .proposals: [ProposalsCommand.self]
         case .blocks: [Blocks.self]
+        case .log: [Log.self]
         case .host: [HostCommand.self]
+        case .pause: [PauseCommand.self]
         case .audit: [Audit.self]
         case .secrets: [Secrets.self]
         case .mcp: [MCP.self]
@@ -182,6 +206,7 @@ extension HelpTopic {
         case .run: [Run.self]
         case .opencode: [OpenCode.self]
         case .workspace: [Workspace.self]
+        case .box: [BoxCommand.self]
         case .`operator`: [Operator.self]
         case .egress: [Egress.self]
         case .login: [Login.self]

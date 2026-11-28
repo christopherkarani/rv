@@ -3,6 +3,7 @@ import RVDomain
 import RVHistory
 import RVLaya
 import RVPolicy
+import RVUndo
 
 /// One side-effect write a gated evaluation asks for. The decision part of
 /// each door returns these in the order they would have been written; the
@@ -29,6 +30,10 @@ enum GatedEffect: Sendable, Equatable {
     /// rebase recovery, contained delete). Appended to `audit.jsonl` as
     /// `command.override`. Apply only; never written for a peek.
     case overrideAudit(OverrideRow)
+    /// Keep an undo copy before the command runs (H3): an observe-mode
+    /// would-be deny or an allow-once override of a reset, discard, clean
+    /// or delete. Apply and hook hosts only (`UndoHookPoint`).
+    case keepCopy(UndoRequest)
 
     struct ExemptionAudit: Sendable, Equatable {
         let dropped: [String]
@@ -99,6 +104,30 @@ enum GatedEffect: Sendable, Equatable {
         /// The hook request's host session id, when it is an opaque token
         /// (`DenialLedgerRecord.attributableSession`); nil otherwise.
         var session: String?
+        /// The hook call's id (`DecisionCall.current`), so the ledger row
+        /// and the decision-log row name the same call. Nil off the hook path.
+        var id: String?
+
+        /// The row the rule-oriented denial ledger keeps: a rule deny as
+        /// it is; the observe floor's own stop for a program rv cannot see
+        /// under its rule id (`observe.floor:unanalyzable`), so `rv blocks`
+        /// lists what watch mode stopped; no other indeterminate refusal.
+        /// That rule takes no allow-once: the gate never spends a grant on
+        /// an indeterminate verdict.
+        var ledgerRow: DenialRow? {
+            switch indeterminate {
+            case nil:
+                return self
+            case .observeUnanalyzable?:
+                guard let rule = RuleID(rawValue: IndeterminateReason.observeUnanalyzable.rawValue) else { return nil }
+                return DenialRow(
+                    at: at, host: host, tool: tool, ruleID: rule, category: .pack(rule.pack), path: path,
+                    observed: observed, wouldBe: wouldBe, indeterminate: nil, session: session, id: id
+                )
+            default:
+                return nil
+            }
+        }
     }
 
     struct OverrideRow: Sendable, Equatable {

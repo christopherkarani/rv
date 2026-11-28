@@ -83,6 +83,38 @@ public struct AllowlistStore: Sendable {
         }
     }
 
+    /// The menu bar's Always allow (K2): leaves `entry`'s exact command
+    /// allowed from now on, with `entry`'s bindings, and returns the entries
+    /// as written. An entry with the same selector and bindings that never
+    /// expires is kept as it is. One with the same selector that expires
+    /// (or already has) or is legacy (unbound) is replaced, so an old row
+    /// cannot stand in for the new answer. A permanent entry bound to
+    /// another payload or wrapper is left beside it. All or nothing: the
+    /// change is written only when `accept` passes the entries it would
+    /// leave (so a command the blocklist still stops gets no dead entry).
+    /// True when written, or already current, and accepted.
+    package func pinExact(_ entry: AllowlistEntry, accept: ([AllowlistEntry]) -> Bool) throws -> Bool {
+        var accepted = false
+        try mutate { entries in
+            var next = entries
+            let current = next.contains {
+                $0.selector == entry.selector && $0.expiresAt == nil
+                    && $0.maskedPayloadDigest == entry.maskedPayloadDigest
+                    && $0.invocationDigest == entry.invocationDigest
+            }
+            if current == false {
+                next.removeAll {
+                    $0.selector == entry.selector
+                        && ($0.expiresAt != nil || ($0.maskedPayloadDigest == nil && $0.invocationDigest == nil))
+                }
+                next.append(entry)
+            }
+            accepted = accept(next)
+            if accepted { entries = next }
+        }
+        return accepted
+    }
+
     public func remove(
         matching ruleOrCommand: String,
         tty: TTYCapability,

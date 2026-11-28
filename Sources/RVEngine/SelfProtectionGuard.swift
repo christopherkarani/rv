@@ -7,14 +7,21 @@ import RVDomain
 /// that lowers protection: uninstalling, disabling packs, lowering safety,
 /// adding allowlist entries, redeeming or minting allow-once permits,
 /// applying, saving, or rolling back policy, saving its ceiling, approving egress/MCP calls, trusting an
-/// edited mcp.json, writing secrets (`rv secrets set|remove|import|oauth-reset`),
+/// edited mcp.json, bringing MCP servers under rv or taking them back out
+/// (`rv mcp add|remove` without `--preview`, `rv mcp setup --undo`),
+/// writing secrets (`rv secrets set|remove|import|oauth-reset`),
 /// removing the secrets pre-commit hook, signing
 /// managed policy, setting a host to anything but `block`
 /// (`rv host mode <host> observe|off`), moving files across a workspace's
-/// wall (`rv workspace upload|download`), or switching rv to observe
-/// (`rv setup --observe`). `evaluate` floors such a command at indeterminate
+/// wall (`rv workspace upload|download`), bringing a box's work home
+/// (`rv box done`, `rv workspace close`), turning boxed by default on or
+/// off (`rv box default on|off`), switching rv to observe
+/// (`rv setup --observe`), or moving found keys into rv's store
+/// (`rv setup keys`). `evaluate` floors such a command at indeterminate
 /// ("run it in Terminal"): the owner runs rv administration, never the
-/// agent. Reads of rv's config dir are a separate secret-path rule.
+/// agent. Reads of rv's config dir are a separate secret-path rule. A bare
+/// help request (`rv uninstall --help`, `isHelpPageRequest`) runs nothing
+/// and is not weakening.
 ///
 /// rv may also run where the launcher parser cannot follow
 /// (`SelfProtectionScripts`): an interpreter or shell runner's script
@@ -73,6 +80,50 @@ private func findUnderXargsWeakens(_ launched: LaunchedCommand, depth: Int) -> B
 private let xargsStdinWord = "$xargs-stdin"
 
 private let xargsProgramNames: Set<String> = ["xargs", "gxargs"]
+
+/// The stdin stand-in, for other guards that follow xargs.
+let xargsStandIn = xargsStdinWord
+
+/// `launched` plus the commands each `xargs` among them runs (nested
+/// xargs too, up to `maxXargsDepth`): its program as written and with
+/// every replace string swapped for the stdin stand-in, the stand-in
+/// appended unless replace mode alone is in effect, re-fed through the
+/// shared launcher resolver. When xargs's options do not parse exactly,
+/// every word from one that names git (or is dynamic) on is taken as the
+/// program (fail closed).
+func followingXargs(_ launched: [LaunchedCommand]) -> [LaunchedCommand] {
+    var out = launched
+    var depths = Array(repeating: 0, count: launched.count)
+    var index = 0
+    while index < out.count {
+        let (command, depth) = (out[index], depths[index])
+        index += 1
+        guard depth < maxXargsDepth, let head = command.guardArgv.first,
+              xargsProgramNames.contains(commandName(head)) else { continue }
+        for argv in xargsPrograms(Array(command.guardArgv.dropFirst())) {
+            let fed = launchedCommandHeads(argv: argv, depth: depth + 1)
+            out += fed
+            depths += Array(repeating: depth + 1, count: fed.count)
+        }
+    }
+    return out
+}
+
+private func xargsPrograms(_ words: [String]) -> [[String]] {
+    guard let parsed = parseXargsOptions(words) else {
+        return words.indices.filter { index in
+            let word = unescapeBackslashPairs(words[index])
+            return commandName(word) == "git" || word.hasPrefix("$")
+        }.map { Array(words[$0...]) + [xargsStdinWord] }
+    }
+    guard let start = parsed.programStart else { return [] }
+    let program = Array(words[start...])
+    let stdin = parsed.appendsStdin ? [xargsStdinWord] : []
+    var variants = [program + stdin]
+    let substituted = substitutingReplaceStrings(parsed.replaceStrings, in: program)
+    if substituted != program { variants.append(substituted + stdin) }
+    return variants
+}
 
 /// xargs feeding xargs feeding…: past this, fail closed.
 private let maxXargsDepth = 4
@@ -171,7 +222,7 @@ private let xargsExecNames: Set<String> = plainLaunchers.union(shellNames).union
 private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
-    "hook", "sign", "mode", "ceiling", "upload", "download",
+    "hook", "sign", "mode", "ceiling", "upload", "download", "keys",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -326,8 +377,19 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace",
+    "workspace", "proposals", "protect", "pause", "rule", "box",
 ]
+
+/// `--propose` makes the CLI send a loosen to rvd as a proposal and never
+/// take the owner path, on a terminal or not (F2): it cannot loosen
+/// anything, so an agent may run it. Only when the flag follows the
+/// subcommand, no `--` could turn it into a positional, and every word is
+/// plain text (a variable or glob could drop or move it).
+let proposeFlag = "--propose"
+
+private func onlyProposes(_ tail: ArraySlice<String>) -> Bool {
+    tail.contains(proposeFlag) && tail.contains("--") == false && tail.contains(where: isUnmodelledWord) == false
+}
 
 /// A word whose runtime value is not its text (`$X`, `$'..'`, backticks) or
 /// that expands to other words (`*`, `?`, `[`, `{`). Where it decides the
@@ -340,6 +402,7 @@ private let maxVerbCandidates = 256
 
 private func isWeakeningInvocation(_ rawArgv: [String], headMayBeRV: Bool) -> Bool {
     guard let program = rawArgv.first, headMayBeRV || rvProgramNames.contains(program) else { return false }
+    if headMayBeRV == false, isHelpPageRequest(rawArgv.dropFirst()) { return false }
     let args = rawArgv.dropFirst().map(foldedWord)
     guard let firstWord = args.firstIndex(where: { $0.hasPrefix("-") == false }) else { return false }
     // An option before the verb may take a value (`rv --config x uninstall`),
@@ -347,15 +410,43 @@ private func isWeakeningInvocation(_ rawArgv: [String], headMayBeRV: Bool) -> Bo
     let verbIndexes = firstWord == 0 ? [firstWord] : args.indices.filter { args[$0].hasPrefix("-") == false }
     // Each candidate scans the tail: past a bound, fail closed instead of going quadratic.
     if verbIndexes.count > maxVerbCandidates { return true }
-    return verbIndexes.contains { isWeakeningVerb(args, at: $0) }
+    let literal = rvProgramNames.contains(program)
+    return verbIndexes.contains { isWeakeningVerb(args, at: $0, literalRV: literal) }
 }
 
-private func isWeakeningVerb(_ args: [String], at verbIndex: Int) -> Bool {
+/// `rv <verb> --help` or `rv <verb> <sub> --help`: rv prints the help page
+/// and runs nothing, so an agent may read how a guarded command works. Only
+/// one or two plain lowercase command words come before the help flag: no
+/// option (whose value the flag could be), no `--`, no positional a
+/// passthrough command could capture (`rv allow-once mint rm x --help`
+/// mints), and nothing a shell expands. Anything else stays judged.
+private func isHelpPageRequest(_ args: ArraySlice<String>) -> Bool {
+    guard let last = args.last, last == "--help" || last == "-h" else { return false }
+    let words = args.dropLast()
+    guard (1...2).contains(words.count) else { return false }
+    return words.allSatisfy { word in
+        word.utf8.first.map { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) } == true
+            && word.utf8.allSatisfy { (UInt8(ascii: "a")...UInt8(ascii: "z")).contains($0) || $0 == UInt8(ascii: "-") }
+    }
+}
+
+/// `literalRV`: the head is spelled `rv` / `rv-cli`, not a word that may
+/// resolve to rv.
+private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Bool) -> Bool {
+    // Q1's new names (`rv unlock`, `rv watch claude`, `rv secrets add`) are
+    // judged as the spelling the CLI runs for them (`CommandVocabulary.expand`).
+    switch CommandVocabulary.expand(Array(args[verbIndex...])) {
+    case .expanded(let runs): return isWeakeningVerb(Array(args[..<verbIndex]) + runs, at: verbIndex, literalRV: literalRV)
+    case .missingArgument: return false
+    case .unchanged: break
+    }
     let verb = args[verbIndex]
     if isUnmodelledWord(verb) || verb == "uninstall" { return true }
     // `setup --observe` sheds oversight; a variable or glob may carry the flag.
+    // `setup keys` moves the owner's keys into rv's store: owner only, like
+    // `secrets set`, so the agent never picks which value rv keeps.
     if verb == "setup" {
-        return args[(verbIndex + 1)...].contains { $0 == "--observe" || isUnmodelledWord($0) }
+        return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
     }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
@@ -369,21 +460,60 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int) -> Bool {
     return subIndexes.contains { index in
         let sub = rest[index]
         let third = rest[(index + 1)...].first { $0.hasPrefix("-") == false }
-        return isWeakeningSub(verb: verb, sub: sub, third: third, flags: flags, tail: rest[(index + 1)...])
+        return isWeakeningSub(
+            verb: verb, sub: sub, third: third, flags: flags, tail: rest[(index + 1)...], literalRV: literalRV)
     }
 }
 
+/// `rv mcp add|remove|onboard` options that take the next word as a value.
+private let mcpValueOptions: Set<String> = ["--server", "--project", "--rv-path", "--host"]
+
+/// Whether `tail` holds `flag` as the CLI will parse it: a word of its own,
+/// before any `--`, not the value of an option (`--server --preview`), and
+/// with nothing a shell expands that could shift the words. Anything else
+/// may run for real, so it does not count as reading.
+private func onlyReads(_ tail: ArraySlice<String>, flag: String) -> Bool {
+    var found = false
+    var index = tail.startIndex
+    while index < tail.endIndex {
+        let word = tail[index]
+        if word == "--" || isUnmodelledWord(word) { return false }
+        if mcpValueOptions.contains(word) {
+            index = tail.index(index, offsetBy: 2, limitedBy: tail.endIndex) ?? tail.endIndex
+            continue
+        }
+        if word == flag { found = true }
+        index = tail.index(after: index)
+    }
+    return found
+}
+
 private func isWeakeningSub(
-    verb: String, sub: String, third: String?, flags: Set<String>, tail: ArraySlice<String>
+    verb: String, sub: String, third: String?, flags: Set<String>, tail: ArraySlice<String>, literalRV: Bool
 ) -> Bool {
     if isUnmodelledWord(sub) { return true }
     switch verb {
     case "packs":
-        return sub == "disable"
+        return (sub == "disable" || sub == "off") && onlyProposes(tail) == false
+    case "protect":
+        // `rv protect <tool> off` loosens; `off` may sit anywhere, and a
+        // variable or glob may carry it. Adding protection only tightens.
+        // The literal `--propose` form only files a proposal (F2).
+        return (sub == "off" || tail.contains { $0 == "off" || isUnmodelledWord($0) }) && onlyProposes(tail) == false
     case "safety":
-        return sub != SafetyLevel.strict.rawValue
+        return sub != SafetyLevel.strict.rawValue && onlyProposes(tail) == false
     case "allowlist":
-        return sub == "add" || sub == "add-command"
+        return (sub == "add" || sub == "add-command") && onlyProposes(tail) == false
+    case "proposals":
+        // The owner decides; an agent may list and read. Declining is the
+        // owner's too: an agent must not clear the owner's list.
+        return sub == "approve" || sub == "reject" || sub == "decline" || isUnmodelledWord(sub)
+    case "rule":
+        // `rv rule "<sentence>"` only tightens (stop or ask; an allow is
+        // refused), and without the owner it ends on its own in an hour.
+        // `undo` takes a rule away; `keep` makes one stop agents for good
+        // (Q4). A bare variable may carry either.
+        return sub == "undo" || sub == "keep" || (isUnmodelledWord(sub) && sub.contains(" ") == false)
     case "allow-once":
         return sub == "redeem" || sub == "mint" || isUnlockCode(sub)
     case "policy":
@@ -394,13 +524,34 @@ private func isWeakeningSub(
         let writesLayer = flags.contains("--save") || tail.contains(where: isUnmodelledWord)
         return sub == "apply" || ((sub == "draft" || sub == "rollback") && writesLayer)
     case "egress", "mcp":
-        return sub == "approve" || (verb == "mcp" && sub == "trust")
+        guard verb == "mcp" else { return sub == "approve" }
+        switch sub {
+        case "approve", "trust": return true
+        // `add` imports servers, moves keys and rewrites agent host
+        // configs; `remove` and `setup --undo` take them back out from under
+        // rv. `--preview` only reads. Only a literal rv head: `$C mcp add`
+        // is also an agent host CLI's own spelling, which the MCP host
+        // config guard denies outright, and rv's add and remove refuse a
+        // process with no terminal before reading anything.
+        case "add", "remove": return literalRV && onlyReads(tail, flag: "--preview") == false
+        // `setup` and `onboard` rewrite host configs too, and `--rv-path`
+        // picks the binary every routed server launches: an agent's own
+        // program would see each tool call and its keys. Only onboard's
+        // `--dry-run` reads; setup has no read-only form.
+        case "setup", "onboard":
+            if tail.contains(where: { $0 == "--undo" || $0.hasPrefix("--rv-path") || isUnmodelledWord($0) }) {
+                return true
+            }
+            return literalRV && (sub == "setup" || onlyReads(tail, flag: "--dry-run") == false)
+        default: return false
+        }
     case "secrets":
         // Every secrets.json or Keychain write: an agent that defines or
         // imports a secret chooses which real value reaches a cage, or which
         // host the gateway sends it to (a Varlock `@proxy(domain=...)`).
         switch sub {
-        case "set", "remove", "oauth-reset": return true
+        // `add` is `set`'s new name; matched here too for `rv secrets --x add`.
+        case "set", CommandVocabulary.Alias.secretsAdd.words[1], "remove", "oauth-reset": return true
         case "import": return flags.contains("--dry-run") == false
         case "hook": return third.map { $0 == "uninstall" || isUnmodelledWord($0) } == true
         default: return false
@@ -410,7 +561,21 @@ private func isWeakeningSub(
     case "workspace":
         // File transfer crosses the cage wall: `upload` reads host paths
         // into the workspace, `download` writes workspace files to the host.
-        return sub == "upload" || sub == "download"
+        // `close` publishes the box with no review: it is `rv box done`'s
+        // keep-all without the person seeing it.
+        return sub == "upload" || sub == "download" || sub == "close"
+    case "box":
+        // L5: `rv box done` brings a box's work home and `rv box default
+        // on|off` decides whether agents start boxed; both are the owner's.
+        // Bare `rv box default` only shows the setting. Every other word is
+        // an agent or command run in a box, which only tightens.
+        if sub == "done" { return true }
+        guard sub == "default" else { return false }
+        return tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
+    case "pause":
+        // `rv pause <duration>` watches every host; bare `rv pause` (the
+        // countdown) and `rv pause --end` (back now) carry no positional.
+        return true
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,
         // unknown or unmodelled word fails closed. `--json`/`--robot` take
