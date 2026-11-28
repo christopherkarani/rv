@@ -29,6 +29,8 @@ public enum CommandVocabulary {
         case check
         case prompt
         case news
+        /// `rv week`: the Monday recap you opt into.
+        case week
         case packs
         case protect
         case policy

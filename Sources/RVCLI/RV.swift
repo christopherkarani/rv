@@ -20,6 +20,7 @@ public struct RV: AsyncParsableCommand {
             CheckCommand.self,
             PromptCommand.self,
             NewsCommand.self,
+            WeekCommand.self,
             Packs.self,
             Protect.self,
             Policy.self,

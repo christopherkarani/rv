@@ -50,11 +50,14 @@ public struct StatusInputs: Equatable, Sendable {
     /// Secrets rv holds for agents (names only; values are never read).
     public var secrets: Int
     public var consoleConnected: Bool
+    /// The owner opted into the Monday nudge (`week.recap`): on a Monday
+    /// the next command is `rv week`.
+    public var weekRecap: Bool
 
     public init(
         version: String, service: StatusService, agents: [HookHost: GuardMode],
         commandsChecked: Int? = nil, events: [StatusEvent], eventsRecorded: Bool = true,
-        secrets: Int, consoleConnected: Bool
+        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false
     ) {
         self.version = version
         self.service = service
@@ -64,6 +67,7 @@ public struct StatusInputs: Equatable, Sendable {
         self.eventsRecorded = eventsRecorded
         self.secrets = secrets
         self.consoleConnected = consoleConnected
+        self.weekRecap = weekRecap
     }
 }
 
@@ -151,7 +155,8 @@ public struct StatusViewModel: Equatable, Sendable {
         }
         self.secrets = inputs.secrets
         self.consoleConnected = inputs.consoleConnected
-        self.next = Self.next(coverage: coverage, today: today.count)
+        let recapDay = inputs.weekRecap && calendar.component(.weekday, from: now) == Self.recapWeekday
+        self.next = Self.next(coverage: coverage, today: today.count, recapDay: recapDay)
     }
 
     private static func coverage(_ inputs: StatusInputs) -> Coverage {
@@ -168,7 +173,10 @@ public struct StatusViewModel: Equatable, Sendable {
     }
 
     /// The one command worth typing next, last on screen and ready to copy.
-    private static func next(coverage: Coverage, today: Int) -> Next {
+    /// Monday, in `Calendar`'s weekday numbering (Sunday is 1).
+    public static let recapWeekday = 2
+
+    private static func next(coverage: Coverage, today: Int, recapDay: Bool) -> Next {
         switch coverage {
         case .notInstalled:
             Next(command: CommandVocabulary.Command.setup.invocation, hint: "cover your agents")
@@ -177,6 +185,8 @@ public struct StatusViewModel: Equatable, Sendable {
                  hint: "rv can't check commands until it runs")
         case .noAgents:
             Next(command: CommandVocabulary.Command.setup.invocation, hint: "connect your agents")
+        case .agents where recapDay:
+            Next(command: CommandVocabulary.Command.week.invocation, hint: "your week with rv")
         case .agents:
             today > 0
                 ? Next(command: logCommand, hint: "see what rv saw today")
