@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - `rv keys forget NAME` removes a key from rv (v6b "Forget", with Q1's name), as the owner: only at a terminal with no agent's markers, after Touch ID or the password, and the hook guard stops an agent's `rv keys forget` ("rv protects itself"). It says what happens to agents already running: a key rv stored itself is cut off on their next call on macOS (the gateway sees the Keychain item gone, finds no definition and revokes the stand-in); a key re-read on a timer is cut off at its next refresh; an environment variable, or a key in a store nothing re-reads, stays with them until they stop. A value in 1Password, Vault or another store stays there, and the line says so. A name rv does not keep exits 2 with "No key called X. Did you mean Y?" before anything is asked. There is no 10-minute undo: it would mean keeping the value after "Forgot" with nothing to guarantee its delete at minute ten. `rv secrets remove` acts as before, except that a name with no definition and no value in rv's store is now "No key called X" with exit 2 instead of "Deleted X" and exit 0.
@@ -494,7 +496,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
