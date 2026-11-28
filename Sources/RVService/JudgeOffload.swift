@@ -46,14 +46,19 @@ enum JudgeOffload {
         // `HookTiming` is task-local too: rebind it on the queue thread and
         // count the wait for that thread.
         let timing = HookTiming.current
+        // So is `DecisionCall`: judge-log rows built in `body` read it to
+        // name their hook call (`rv tune` pairs on it).
+        let call = DecisionCall.current
         let enqueued = ContinuousClock.now
         return await withCheckedContinuation { continuation in
             queue.async {
                 timing?.add(.offloadWait, ContinuousClock.now - enqueued)
                 let judge = hook ?? budget.map { ContinuousClock.now.advanced(by: $0) }
                 let value = HookTiming.$current.withValue(timing) {
-                    $hookDeadline.withValue(hook) {
-                        JudgeAdmission.$deadline.withValue(judge) { body() }
+                    DecisionCall.$current.withValue(call) {
+                        $hookDeadline.withValue(hook) {
+                            JudgeAdmission.$deadline.withValue(judge) { body() }
+                        }
                     }
                 }
                 continuation.resume(returning: value)

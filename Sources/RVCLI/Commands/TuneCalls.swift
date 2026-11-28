@@ -197,8 +197,10 @@ enum TuneSelection {
     /// by the call's id when the row carries one. A row without one pairs
     /// on time only when it is from before rvd tagged judge-log rows
     /// (older than the first tagged row), and only with a decision row
-    /// that has no id either (an rvd that old minted none): rows from the
-    /// agent door (`evaluateAgent`) carry no call and have no decision
+    /// that has no id either. That an rvd old enough to write untagged
+    /// rows minted no decision ids holds only because decision-row ids and
+    /// judge-log call tagging ship in the same release; if one ships
+    /// without the other, this rule must change. Rows from the agent door (`evaluateAgent`) carry no call and have no decision
     /// row, so they must never land on a nearby hook command. Even then a
     /// row pairs only when one decision is near it and that decision no
     /// other row (a busy second pairs nothing rather than guess).
