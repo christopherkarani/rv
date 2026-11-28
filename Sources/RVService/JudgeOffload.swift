@@ -46,14 +46,20 @@ enum JudgeOffload {
         // `HookTiming` is task-local too: rebind it on the queue thread and
         // count the wait for that thread.
         let timing = HookTiming.current
+        // The managed-policy test seam is task-local as well: without the
+        // rebind, a gather on the queue thread reads the installed bundle
+        // instead of the state a test bound (nil in production).
+        let managed = ManagedGate.override
         let enqueued = ContinuousClock.now
         return await withCheckedContinuation { continuation in
             queue.async {
                 timing?.add(.offloadWait, ContinuousClock.now - enqueued)
                 let judge = hook ?? budget.map { ContinuousClock.now.advanced(by: $0) }
                 let value = HookTiming.$current.withValue(timing) {
-                    $hookDeadline.withValue(hook) {
-                        JudgeAdmission.$deadline.withValue(judge) { body() }
+                    ManagedGate.$override.withValue(managed) {
+                        $hookDeadline.withValue(hook) {
+                            JudgeAdmission.$deadline.withValue(judge) { body() }
+                        }
                     }
                 }
                 continuation.resume(returning: value)
