@@ -593,7 +593,7 @@ enum SecretsRun {
     /// Values a leak scan looks for. Organization policy applies first: a
     /// source it forbids is never resolved, and an invalid policy fails. Only
     /// the source rule applies: the scan reads on the host and delivers nothing.
-    private static func scannableValues(
+    static func scannableValues(
         _ configuration: SecretsConfiguration, environment: SecretsEnvironment, skippedPrefix: String
     ) -> Result<(values: [(name: String, value: SecretValue)], skipped: [String]), CommandFailure> {
         if let reason = environment.managed.invalidReason {
@@ -1369,7 +1369,7 @@ struct SecretsHookRun: AsyncParsableCommand {
         // with HOME pointed elsewhere must not swap in an empty store.
         let environment = SecretsEnvironment.live(home: try Self.passwdHome() ?? ctx.requireHome())
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch SecretsRun.hookRun(workTree: workTree, environment: environment, palette: palette) {
+        switch LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
         case .failure(let failure): try ctx.fail("rv secrets hook run: \(failure.message)\n")
         case .success(let result):
             if result.failed { try ctx.emit(stdout: result.text, exitCode: 1) }
