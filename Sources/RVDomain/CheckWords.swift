@@ -20,6 +20,13 @@ public enum CheckWords {
         }
     }
 
+    /// The words for a loosen proposal: those of the first three bytes of
+    /// its fingerprint (`rv proposals <id>` and the menu bar both show
+    /// them). Nil when the fingerprint is not hex.
+    public static func line(forFingerprint fingerprint: String) -> String? {
+        AllowOnceUnlockCode(validating: String(fingerprint.prefix(6))).map(line(for:))
+    }
+
     /// `orchid · rocket · crane`.
     public static func line(for code: AllowOnceUnlockCode) -> String {
         words(for: code).joined(separator: separator)

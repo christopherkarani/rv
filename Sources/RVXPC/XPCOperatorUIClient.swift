@@ -1,5 +1,6 @@
 #if canImport(XPC)
 import Foundation
+import RVDomain
 import Synchronization
 import RVIsolation
 import RVIPC
@@ -235,14 +236,58 @@ public final class XPCOperatorUIClient: Sendable {
         return status
     }
 
+    // MARK: - Proposal reviews (F2 seam of K2)
+
+    /// Proposal-review calls ride the same connection and UI session on
+    /// their own key. Approve carries the fresh prompt's outcome; reject
+    /// carries none.
+    public func proposalList() async throws -> UIProposalListDTO {
+        let response = try await proposalRoundTrip(.proposalList)
+        guard case .uiProposalList(let list) = response.result else {
+            throw mapUnexpected(response.result)
+        }
+        return list
+    }
+
+    public func proposalBind(id: ProposalID) async throws -> UIProposalChallengeBundleDTO {
+        let response = try await proposalRoundTrip(.proposalBind(id: id))
+        guard case .uiProposalChallengeBundle(let bundle) = response.result else {
+            throw mapUnexpected(response.result)
+        }
+        return bundle
+    }
+
+    public func proposalComplete(_ completion: UIProposalCompletion) async throws -> UIProposalStatusDTO {
+        let response = try await proposalRoundTrip(.proposalComplete(completion))
+        guard case .uiProposalStatus(let status) = response.result else {
+            throw mapUnexpected(response.result)
+        }
+        return status
+    }
+
+    public func proposalRelease(id: ProposalID) async throws -> UIProposalStatusDTO {
+        let response = try await proposalRoundTrip(.proposalRelease(id: id))
+        guard case .uiProposalStatus(let status) = response.result else {
+            throw mapUnexpected(response.result)
+        }
+        return status
+    }
+
+    private func proposalRoundTrip(_ request: UIProposalBridgeRequest) async throws -> IPCResponse {
+        try await keyedRoundTrip(try IPCJSON.encode(request), key: UIBridgeWire.proposalRequestKey)
+    }
+
     private func unlockRoundTrip(_ request: UIUnlockBridgeRequest) async throws -> IPCResponse {
+        try await keyedRoundTrip(try IPCJSON.encode(request), key: UIBridgeWire.unlockRequestKey)
+    }
+
+    private func keyedRoundTrip(_ body: Data, key: String) async throws -> IPCResponse {
         if Task.isCancelled {
             throw XPCOperatorUIClientError.cancelled
         }
         let actions = try await liveActions()
-        let body = try IPCJSON.encode(request)
         do {
-            let frame = try await exchangeRaw(body: body, key: UIBridgeWire.unlockRequestKey, on: actions).body
+            let frame = try await exchangeRaw(body: body, key: key, on: actions).body
             return try IPCJSON.decode(IPCResponse.self, from: frame)
         } catch let error as XPCOperatorUIClientError {
             forgetActions()

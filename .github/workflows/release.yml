@@ -55,17 +55,27 @@ jobs:
             RVDomainTests RVEngineTests RVPacksTests RVPolicyTests \
             RVHooksTests RVIPCTests RVPresentationTests \
             RVThemeTests RVTUITests RVHistoryTests RVAnalyticsTests \
-            RVCorpusTests RVMCPTests RVMCPCustodianCoreTests
-          Scripts/swift-6.4 test --filter 'RVServiceTests|RVCLITests|RVOperatorUITests' --skip 'injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof'
+            RVMCPTests RVMCPCustodianCoreTests
+          Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
+            --skip "injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
 
+      # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped in
+      # the blocking runs and run in the non-blocking step after them, so a
+      # loaded runner cannot hold a release back.
       - name: Isolation tests (A-E)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]'
+        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[A-Ea-e]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
 
       - name: Isolation tests (F-M)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]'
+        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[F-Mf-m]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
 
       - name: Isolation tests (N-Z)
-        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]'
+        run: Scripts/swift-6.4 test --skip-build --test-product RVIsolationTests --filter 'RVIsolationTests\.[N-Zn-z]' --skip "$(Scripts/ci-timing-tests.sh pattern)"
+
+      - name: Timing tests (non-blocking)
+        if: ${{ !cancelled() }}
+        run: |
+          Scripts/ci-timing-tests.sh run release \
+            Scripts/swift-6.4 test --skip-build --filter "$(Scripts/ci-timing-tests.sh pattern)"
 
       # rv-guest-relay (micro-VM backend) is a static Linux binary built
       # with zig's bundled musl.
