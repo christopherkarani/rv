@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import ArgumentParser
 import Foundation
 import RVDomain
@@ -18,6 +23,11 @@ struct MCPEnvironment: Sendable {
     var approvalSigning: MCPApprovalSigning = .unavailable
     var presence = UserPresence { _, _ in .refused("no user presence available") }
     var oauthTokens: MCPOAuthTokenStore = .none
+    /// Whether this process has a terminal the person can answer on. Trust
+    /// and onboard ask for that first, so an agent's shell gets one line
+    /// and the fix instead of a prompt nobody will answer. No terminal
+    /// unless one is proven: `live` checks `/dev/tty`.
+    var hasTerminal: @Sendable () -> Bool = { false }
 
     static func live(home: HomeDirectory) -> MCPEnvironment {
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
@@ -29,7 +39,8 @@ struct MCPEnvironment: Sendable {
             managed: ManagedRun.installed(home: home),
             approvalSigning: .live(configDirectory: configDirectory, home: home.rawValue),
             presence: .live,
-            oauthTokens: .live(configDirectory: configDirectory, home: home.rawValue)
+            oauthTokens: .live(configDirectory: configDirectory, home: home.rawValue),
+            hasTerminal: { MCPRun.controllingTerminalExists() }
         )
     }
 
@@ -223,6 +234,7 @@ enum MCPRun {
         }
         var problems = inventory.problems.map { Problem(path: $0.path, message: $0.message) }
         problems += sandboxProblems(configuration, configDirectory: environment.configDirectory)
+        problems += argumentSecretProblems(configuration, configDirectory: environment.configDirectory)
         let auditing = configuration.servers.filter { $0.sandbox?.enforcement == .audit }
         return Report(
             servers: configuration.servers.count,
@@ -351,10 +363,8 @@ enum MCPRun {
         let host = reviewField(row.host)
         let name = shellQuotedReviewFields([row.name])
         switch status {
-        case .bypass:
-            return "  Fix: `rv mcp setup --host \(host) --server \(name)`"
-        case .unreviewed:
-            return "  Fix: `rv mcp onboard --host \(host) --server \(name)`"
+        case .bypass, .unreviewed:
+            return "  Fix: `rv mcp add \(host) --server \(name)`"
         case .dangling:
             return "  Fix: `rv mcp setup --host \(host) --server \(name) --undo`, or define \(name) in mcp.json"
         case .blocked:
@@ -467,6 +477,17 @@ enum MCPRun {
         }
     }
 
+    /// Local servers that name a secret in their args: serve never starts
+    /// them, because a process's arguments are readable by every user.
+    static func argumentSecretProblems(_ configuration: MCPConfiguration, configDirectory: URL) -> [Problem] {
+        let path = MCPConfiguration.fileURL(configDirectory: configDirectory).path
+        return configuration.servers.compactMap { server in
+            MCPLaunchPlanner.argumentSecret(server).map {
+                Problem(path: path, message: "\(server.name): " + MCPLaunchPlanner.argumentSecretMessage($0))
+            }
+        }
+    }
+
     static func problemLines(_ report: Report, home: URL) -> [String] {
         report.problems.map {
             "problem: \(reviewField(abbreviate($0.path, home: home))): \(reviewField($0.message))"
@@ -516,6 +537,7 @@ enum MCPRun {
         return (lines + [
             "approve in your own terminal with `rv mcp approve <id>` (once) or `--always`; refuse with `rv mcp deny <id>`",
             "approving needs you present: \(OwnerAuthWording.method). A pseudo-terminal cannot approve",
+            "the confirmation code is in the terminal where the agent runs; an agent retry keeps the same code",
         ])
             .joined(separator: "\n") + "\n"
     }
@@ -698,11 +720,32 @@ enum MCPRun {
             : "could not create rv's approvals key (\(MCPApprovalKeyIdentity.keychainService))"
     }
 
+    /// True when this process has a controlling terminal: `/dev/tty`
+    /// opens and is a tty. An agent's shell usually has none.
+    static func controllingTerminalExists() -> Bool {
+        let fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC | O_NONBLOCK)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return isatty(fd) == 1
+    }
+
+    /// The one-line refusal, and its one fix, for a command that needs the
+    /// person at a terminal when this process has none. Checked before
+    /// anything is read or any key is used, so nothing waits on a prompt
+    /// (Touch ID included) that no one at a terminal asked for.
+    static func needsTerminal(_ subcommand: String, _ nothing: String) -> CommandFailure {
+        let command = "\(CommandVocabulary.Command.mcp.invocation) \(subcommand)"
+        return CommandFailure(
+            "\(CommandVocabulary.Glyph.stopped.rawValue) needs you at your own terminal, and this process has no terminal; \(nothing)\n"
+                + "\(CommandVocabulary.Glyph.next.rawValue) \(command)")
+    }
+
     /// Signs mcp.json as it is now, after showing what it allows and confirming presence.
     static func trust(
         environment: MCPEnvironment, show: @Sendable (String) -> Void
     ) async -> Result<String, CommandFailure> {
         if environment.approvalSigning.custodyIsSameUser { return .failure(CommandFailure(MCPPlatformSupport.trustUnavailable)) }
+        guard environment.hasTerminal() else { return .failure(needsTerminal("trust", "nothing was signed")) }
         let url = MCPConfiguration.fileURL(configDirectory: environment.configDirectory)
         let data: Data
         switch OwnerOnlyFile.read(url, maximumBytes: MCPConfiguration.maximumBytes) {
@@ -1386,15 +1429,19 @@ enum MCPRun {
 
     /// Every server that will be signed: command, arguments, tool policy, env
     /// bindings, secret bindings, and every allow, ask, and deny name.
-    /// The digest is of that whole text. Nothing is clipped.
-    static func importPresenceReview(servers: [MCPServerDefinition]) -> (shown: String, reason: String) {
+    /// The digest is of that whole text. Nothing is clipped. `routes` are
+    /// the host config rewrites `rv mcp add` makes after the import, so one
+    /// confirmation covers both.
+    static func importPresenceReview(
+        servers: [MCPServerDefinition], routes: [String] = []
+    ) -> (shown: String, reason: String) {
         let policy = "ask before every tool"
         let lines = servers.flatMap { server -> [String] in
             let command = reviewField(server.name) + ": " + quotedReviewFields([server.command] + server.args)
             return ["\(command) (\(policy))"] + bindingLines(server) + sandboxLines(server)
                 + reviewedServerLines(server)
         }
-        let body = (["tools: \(policy)"] + lines).joined(separator: "\n")
+        let body = (["tools: \(policy)"] + lines + routes).joined(separator: "\n")
         let digest = RVDigest.sha256Hex(Array(body.utf8))
         return (body + "\nsha256 \(digest)\n", "rv: import sha256 \(digest)\n\(body)")
     }
@@ -1438,6 +1485,9 @@ enum MCPRun {
             if names.isEmpty == false {
                 detail += " (credentials → rv secrets " + names.sorted().map(reviewField).joined(separator: ", ") + ")"
             }
+            if server.remote == nil, let sandbox = server.sandbox {
+                detail += " · " + MCPImport.sealedNote(sandbox)
+            }
             lines.append(detail)
         }
         lines += plan.skipped.map { "skip \(reviewField($0.name)): \(reviewField($0.reason))" }
@@ -1446,90 +1496,18 @@ enum MCPRun {
             return .success((lines + ["nothing to import"]).joined(separator: "\n") + "\n")
         }
         if dryRun { return .success((lines + ["dry run: nothing written"]).joined(separator: "\n") + "\n") }
-        let integrity = MCPIntegrity.status(
-            of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
-        if let problem = integrity.problem {
-            return .failure(CommandFailure("\(problem); nothing imported"))
-        }
-        if let definition = plan.secrets.first?.definition,
-            let reason = SecretOrganizationRules.violation(definition, policy: environment.managed.policy)
+        if case .failure(let failure) = await commitImport(
+            plan, base: base, secrets: secrets, environment: environment,
+            toolModeForFreshConfig: toolModeForFreshConfig, show: show)
         {
-            return .failure(CommandFailure("organization policy: \(reason); nothing imported"))
-        }
-
-        for secret in plan.secrets where SecretValue(secret.value) == nil {
-            return .failure(CommandFailure(
-                "\(secret.definition.name) is empty, contains NUL, or is over \(SecretValue.maximumBytes) bytes; nothing imported"))
-        }
-        let review = importPresenceReview(servers: plan.servers)
-        guard reviewShowsEveryLiteral(plan, review.shown) else {
-            return .failure(CommandFailure("import review omitted a literal value; nothing imported"))
-        }
-        show(review.shown)
-        let outcome = await environment.presence.confirm(review.reason, .deviceOwner)
-        guard case .confirmed = outcome else {
-            let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }
-            return .failure(CommandFailure("not imported: \(refusal); nothing imported"))
-        }
-        var stored: [String] = []
-        func rollback() -> Bool {
-            stored.allSatisfy { environment.keychain.delete(SecretKeychain.service, $0) }
-        }
-        func keychainFailure(_ name: String) -> CommandFailure {
-            let cleared = rollback()
-            let tail = cleared
-                ? "nothing imported"
-                : "could not remove secrets this import already stored in \(SecretKeychain.storeName)"
-            return CommandFailure("could not store \(name) \(SecretKeychainWriter.storeFailureSuffix); \(tail)")
-        }
-        for secret in plan.secrets {
-            guard environment.keychain.store(SecretKeychain.service, secret.definition.name, Data(secret.value.utf8)) else {
-                return .failure(keychainFailure(secret.definition.name))
-            }
-            stored.append(secret.definition.name)
-        }
-        if plan.secrets.isEmpty == false {
-            var updatedSecrets = secrets
-            updatedSecrets.secrets += plan.secrets.map(\.definition)
-            if case .failure(let error) = updatedSecrets.write(configDirectory: environment.configDirectory) {
-                let cleared = rollback()
-                let message = cleared ? error.message : "\(error.message); could not remove secrets this import already stored in \(SecretKeychain.storeName)"
-                return .failure(CommandFailure(message))
-            }
-        }
-        var updated = configuration
-        updated.servers += plan.servers
-        // A first import chooses the compact tool listing: clients see only
-        // rv_search_tools and rv_call_tool instead of every upstream schema.
-        // Existing configs keep whatever mode the operator already chose.
-        if let toolModeForFreshConfig, configuration.servers.isEmpty {
-            updated.toolMode = toolModeForFreshConfig
-        }
-        // End any custodian auth window an earlier key use opened (the
-        // integrity check) so signing authenticates for itself, after the
-        // confirmed review.
-        environment.approvalSigning.beginFreshAuth()
-        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signing: environment.approvalSigning) {
-            let restoredSecrets: Bool
-            if plan.secrets.isEmpty {
-                restoredSecrets = true
-            } else if case .success = secrets.write(configDirectory: environment.configDirectory) {
-                restoredSecrets = true
-            } else {
-                restoredSecrets = false
-            }
-            let cleared = rollback()
-            let message = restoredSecrets && cleared
-                ? error.message
-                : "\(error.message); could not remove secrets this import already stored"
-            return .failure(CommandFailure(message))
-        }
-        guard fileMatches(updated, configDirectory: environment.configDirectory) else {
-            return .failure(CommandFailure("mcp.json changed while it was being signed"))
+            return .failure(failure)
         }
         lines.append("wrote mcp.json\(plan.secrets.isEmpty ? "" : " and secrets.json (values in \(SecretKeychain.storeName), service \(SecretKeychain.service))")")
         if toolModeForFreshConfig != nil, configuration.servers.isEmpty {
             lines.append("tool mode search: clients see only rv_search_tools and rv_call_tool")
+        }
+        if plan.servers.contains(where: { $0.remote == nil }) {
+            lines.append("local servers are sealed: each reaches only the sites in its sandbox.hosts; add any it needs to mcp.json, then `rv mcp trust`")
         }
         lines.append("every tool asks for approval until you allow it (mcp.json \"tools\" or `rv mcp approve <id> --always`)")
         lines.append("next: `rv mcp setup --host \(host.rawValue)` routes the host through rv")
@@ -1544,6 +1522,9 @@ enum MCPRun {
         rvPath: String, environment: MCPEnvironment,
         show: @escaping @Sendable (String) -> Void = { _ in }
     ) async -> Result<String, CommandFailure> {
+        if dryRun == false, environment.hasTerminal() == false {
+            return .failure(needsTerminal("onboard --host \(host.rawValue)", "nothing was imported"))
+        }
         let imported: String
         switch await importServers(
             host: host, names: names, project: project, dryRun: dryRun,
@@ -1765,7 +1746,8 @@ struct MCP: AsyncParsableCommand {
         commandName: "mcp",
         abstract: "Find, review, and govern the MCP servers your agents use.",
         subcommands: [
-            MCPList.self, MCPCheck.self, MCPImportCommand.self, MCPSetupCommand.self, MCPOnboard.self, MCPServe.self,
+            MCPList.self, MCPCheck.self, MCPAdd.self, MCPRemove.self, MCPImportCommand.self, MCPSetupCommand.self,
+            MCPOnboard.self, MCPServe.self,
             MCPPending.self, MCPApprove.self, MCPDeny.self, MCPTrust.self, MCPConnect.self, MCPCustodian.self,
         ],
         defaultSubcommand: MCPList.self
@@ -1968,6 +1950,7 @@ struct MCPServe: AsyncParsableCommand {
             audit: { MCPRun.auditRecord($0, configDirectory: configDirectory) },
             event: { MCPRun.auditOrLog($0, configDirectory: configDirectory) },
             log: log,
+            notice: { MCPPersonTerminal.post($0) },
             placeholdersBound: { server, definitions in
                 for line in MCPRun.placeholderBindingLog(server: server, definitions: definitions) { log(line) }
             })

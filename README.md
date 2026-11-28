@@ -43,8 +43,9 @@ $ rv test 'git status'
 
 ```sh
 curl -fsSL https://rykanv.com/install | sh
-rv setup    # auto-detects your agents and wires their hooks
-rv doctor   # verify everything is live
+rv setup --dry-run   # optional: see which hooks setup would write
+rv setup             # auto-detects your agents and wires their hooks
+rv doctor            # verify everything is live
 ```
 
 Want to watch before you enforce? Install in observe mode: rv logs what it
@@ -116,7 +117,7 @@ turns one on after owner authentication.
 | Secret paths | `.env`, SSH keys, cloud credentials: shell *and* Read/Edit/Write on Grok, Claude, Cursor |
 | Cloud and infra (opt-in packs) | `terraform destroy`, `kubectl delete`, `aws s3 rm --recursive`, `DROP TABLE`, … |
 
-Not sure why something blocked? `rv explain 'git reset --hard'` shows
+Not sure why something blocked? `rv why 'git reset --hard'` shows
 which pack and rule fired. rv does not read file contents, so a search
 tool with no explicit path can still match inside secret files in the
 working directory ([known limits](docs/guides/known-limits.md#the-hook-guard)).
@@ -127,7 +128,7 @@ Every hook deny prints a six-character code. Redeem it once, from your
 own terminal:
 
 ```sh
-rv allow-once a1b2c3    # next matching call in this directory runs once
+rv unlock a1b2c3    # next matching call in this directory runs once
 ```
 
 Redeeming needs owner authentication: Touch ID or your password on
@@ -145,13 +146,13 @@ root in a container usually can't pass
 
 When rv can't decide (the daemon `rvd` is down or slow, or the `rv` binary
 is gone), every hook fails closed: the agent's tool call is blocked, never
-quietly allowed. The block message says which of these it was:
+quietly allowed. The block message names which of these it was:
 
-| Message starts with | What it means | What to do |
+| Message shows | What it means | What to do |
 | --- | --- | --- |
-| `RV daemon is not reachable` | `rvd` isn't running | `rv doctor`; `rv setup` repairs the service |
-| `RV daemon did not answer in time`, `rv did not answer within 15s` | `rvd` is busy or hung | Retry; then `rv service status`, `rv service restart` |
-| `RV daemon identity check failed`, `RV daemon sent an unexpected reply` | a stale `rvd` after an upgrade | `rv service restart`; if that doesn't fix it, `rv setup` |
+| `(rv.hook/unreachable)` | `rvd` isn't running | `rv doctor`; `rv setup` repairs the service |
+| `(rv.hook/timeout)`, `(rv.hook/connection)`, `rv did not answer within 15s` | `rvd` is busy or hung | Retry; then `rv service status`, `rv service restart` |
+| `(rv.hook/untrusted)`, `(rv.hook/protocol)` | a stale `rvd` after an upgrade | `rv service restart`; if that doesn't fix it, `rv setup` |
 | `rv is not installed at <path>` | the hook points at a binary that's gone | Reinstall rv, then `rv setup` |
 | `rv at <path> could not be started`, `rv exited with code N` | `rv` is broken or crashed | `rv doctor` |
 | `Laya judge is still loading` | the on-device judge is still loading after `rvd` started | Retry in a few seconds |
@@ -172,7 +173,7 @@ rv host mode claude off   # stop guarding one host (asks for owner authenticatio
 rv uninstall              # remove rv's hooks, rvd and binaries; keeps your secrets and audit log (owner-auth)
 ```
 
-`rv host mode <host> block` turns guarding back on.
+`rv guard <host>` turns guarding back on.
 
 ## Features
 
@@ -210,7 +211,9 @@ rv mcp check    # fail if any server bypasses rv
 project under a deny-default Seatbelt profile: workspace-only writes,
 proxied HTTPS, no Keychain. `--microvm <image>` uses a network-less Linux
 micro-VM instead (macOS 26+). Work is published back when the workspace
-closes. This is a hardening layer, not a finished isolation boundary
+closes; `rv box done` shows what changed first, in numbers, and lets you
+keep, pick or drop it (dropped work waits 7 days in a trash). `rv box
+default on` starts `rv opencode` in a box by default. This is a hardening layer, not a finished isolation boundary
 ([acceptance audit](docs/security/runtime-acceptance.md)).
 
 ### Egress control
@@ -270,8 +273,8 @@ remains in this repository's history under Apache 2.0, up to commit
 
 ```sh
 rv test 'rm -rf /'          # evaluate a command, don't run it
-rv explain 'rm -rf /'       # why would this block?
-rv packs                    # browse the 95 packs
+rv why 'rm -rf /'       # why would this block?
+rv packs                    # what is on; rv packs --all browses the 95 packs
 rv blocks                   # what got denied lately?
 rv host list                # per-host mode (block / observe / off) and wiring
 rv workspace vms            # micro-VM runtime sessions, newest first
@@ -304,6 +307,25 @@ All commands speak `--json` / `--robot` / `--plain` / `--no-color`.
 Anonymous usage counters are on by default; opt out with
 `"analytics.enabled": false` (or `{"analytics": {"enabled": false}}`)
 in `~/.config/rv/config.json`.
+
+## Words rv uses
+
+| Word | What it means |
+| --- | --- |
+| ✕ stopped | rv stopped the command. It did not run. |
+| ◐ would stop | Watching: rv logged it and let it run. |
+| ✓ ran | It ran. rv had no objection. |
+| ⏺ asks | It waits for a person to say yes. |
+| → next | The one command to type next. |
+| ◆ rv | rv speaking. |
+| guarding | An agent's mode that stops commands (rv guard). |
+| watching | An agent's mode that only logs them (rv watch). |
+| rule | One pattern rv checks a command against. |
+| pack | A named set of rules, such as `core.git`. |
+| code | Six characters on a stop; a person runs it once with rv unlock. |
+| incomplete | rv could not finish checking, so it stops the command. |
+
+`rv why --help` prints the same list.
 
 ## Architecture
 

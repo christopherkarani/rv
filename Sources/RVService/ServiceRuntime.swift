@@ -29,17 +29,19 @@ public actor ServiceRuntime {
     /// built in `init` before `self` can be captured, shares the same
     /// module reference and reads the same live set at peek time.
     private let compileSet: LiveCompileSet
-    private let configHome: HomeDirectory?
-    private let allowOnce: AllowOnceStore
+    let configHome: HomeDirectory?
+    let allowOnce: AllowOnceStore
     /// Step 8B.1 sole grant authority: service-held memory, one instance per
     /// daemon lifetime. A restart drops the table and invalidates every grant.
-    private let grants: EphemeralAllowOnceTable
+    let grants: EphemeralAllowOnceTable
     private let log: (any ServiceLog)?
     private let analytics: AnalyticsCoordinator?
     /// Drains the hook-local evaluator's spool, one drain at a time off the
     /// cooperative pool; nil without a home.
     let hookLocalSpool: HookLocalSpoolDrainer?
     private let clock: @Sendable () -> Date
+    /// Every hook decision, for `rv term` (`DecisionLog`). Nil outside rvd.
+    private let decisionLog: DecisionLogRecorder?
     private let pendingApprovals: (any PendingApprovalCoordinating)?
     private let approvals: ApprovalRuntime
     /// Operator launch ceremonies (proposal → review → permit). Shared with
@@ -67,6 +69,10 @@ public actor ServiceRuntime {
     package nonisolated let events: LiveEventBus
     /// Finishes once the pending store's events reach `events`.
     nonisolated let pendingEventsForwarded: Task<Void, Never>?
+    /// Loosen proposals (F2): stored here, applied only after the owner check.
+    let proposals: LoosenProposalService
+    /// Who may raise rvd's own owner prompt where rvd shows one.
+    let ownerPromptCallers: OwnerPromptCallers
 
     package var compiledPackIDs: [PackID] { compileSet.compiledPackIDs }
 
@@ -117,9 +123,13 @@ public actor ServiceRuntime {
         ownerPresence: OwnerPresence = OwnerPresence(),
         hookBudget: Duration = HookDeadline.budget,
         policyStatusService: PolicyStatusService = PolicyStatusService(),
-        judge: any JudgePort = LiveJudgePort()
+        judge: any JudgePort = LiveJudgePort(),
+        loosenApplier: LoosenApplier? = nil,
+        recordsDecisions: Bool = false,
+        ownerPromptCallers: OwnerPromptCallers = .live()
     ) {
         self.ownerPresence = ownerPresence
+        self.ownerPromptCallers = ownerPromptCallers
         self.hookBudget = hookBudget
         self.policyStatusService = policyStatusService
         let resolvedHome = home ?? HomeDirectory.process()
@@ -157,6 +167,9 @@ public actor ServiceRuntime {
             })
         }
         self.clock = clock
+        // rvd only (`RVDProcess`): tests and in-process runtimes never
+        // write the decision log.
+        self.decisionLog = recordsDecisions ? DecisionLogRecorder.live(home: resolvedHome, clock: clock) : nil
         self.pendingApprovals = Self.resolvePendingApprovals(
             pendingApprovals,
             home: resolvedHome
@@ -164,6 +177,10 @@ public actor ServiceRuntime {
         let events = LiveEventBus()
         self.events = events
         self.pendingEventsForwarded = self.pendingApprovals.map { LivePendingEvents.forward($0, to: events) }
+        self.proposals = LoosenProposalService(
+            store: resolvedHome.map { LoosenProposalStore(configDirectory: RVPolicyPaths.configDirectory(home: $0)) },
+            applier: loosenApplier ?? resolvedHome.map(LoosenApplier.live(home:)),
+            publish: { payload, time in events.publish(payload, at: time) })
         self.approvals = ApprovalRuntime(
             allowOnce: self.allowOnce,
             clock: clock,
@@ -331,8 +348,12 @@ public actor ServiceRuntime {
             return params.clientSemver
         case .explain, .classify, .listPacks, .setPackEnabled, .doctorSnapshot, .policyStatus,
             .pendingList, .pendingWatch, .pendingResolve, .rulePreview, .ruleSave,
-            .proposeWorkspaceLaunch, .launchProposalStatus, .events:
+            .proposeWorkspaceLaunch, .launchProposalStatus, .events, .listProposals:
             return nil
+        case .proposeLoosen(let params):
+            return params.clientSemver
+        case .decideProposal(let params):
+            return params.clientSemver
         case .attestTTYRedemption(let params):
             return params.clientSemver
         case .confirmOwnerAction(let params):
@@ -437,11 +458,27 @@ public actor ServiceRuntime {
         case .attestTTYRedemption(let params):
             result = await attestTTYRedemption(params, context: context)
         case .confirmOwnerAction(let params):
-            result = await confirmOwnerAction(params, context: context)
+            if Self.raisesOwnerPrompt(
+                context: context, rvdPromptsItself: ownerPresence.promptsItself, callers: ownerPromptCallers) {
+                result = await confirmOwnerAction(params, context: context)
+            } else {
+                result = .error(.authorizationDenied)
+            }
         case .mintAllowOnce(let params):
             result = await mintAllowOnce(params, context: context)
         case .events(let params):
             result = .events(await liveEvents(params, context: context, sameUIDSocket: sameUIDSocket))
+        case .proposeLoosen(let params):
+            result = .proposeLoosen(await proposals.propose(params, context: context, now: clock()))
+        case .listProposals(let params):
+            result = .listProposals(await proposals.list(params, now: clock()))
+        case .decideProposal(let params):
+            if Self.raisesOwnerPrompt(
+                context: context, rvdPromptsItself: ownerPresence.promptsItself, callers: ownerPromptCallers) {
+                result = .decideProposal(await decideProposal(params, context: context))
+            } else {
+                result = .error(.authorizationDenied)
+            }
         }
         logIfNeeded(request: request, result: result, started: started)
         return IPCResponse(id: request.id, result: result)
@@ -457,7 +494,7 @@ public actor ServiceRuntime {
         guard enabled else { return false }
         switch ServiceMethodAuthorization.requirement(for: method) {
         // `ownerEvents` checks the uid: `socketSessionReadsEvents`.
-        case .ttyAttestation, .launchProposal, .ownerMutation, .ownerConfirm, .ownerEvents:
+        case .ttyAttestation, .launchProposal, .ownerMutation, .ownerConfirm, .ownerEvents, .proposals:
             return false
         case .diagnostic, .agent, .hookConsult, .controlRead:
             return true
@@ -499,6 +536,55 @@ public actor ServiceRuntime {
         )
     }
 
+    /// Who may approve or decline a proposal, or ask `confirmOwnerAction`
+    /// (security review M2). Where rvd shows its own prompt (macOS), only
+    /// the genuine rv CLI (`OwnerPromptCallers`: the manifest's `.cli`, or
+    /// with no manifest rvd's own sibling rv-cli): any other process, an
+    /// agent's included, could otherwise choose the moment the owner's
+    /// Touch ID panel appears, or take the one prompt slot first. Where rvd
+    /// checks a password (Linux, where socket peers carry no role), the
+    /// owner's password in the request is the authority, for a decline too
+    /// (`LoosenProposalService.decide`).
+    /// What rvd's prompt puts before a `confirmOwnerAction` summary.
+    package static let ownerActionPromptPrefix = "an rv command asks: "
+
+    package static func raisesOwnerPrompt(
+        context: AuthenticatedRequestContext, rvdPromptsItself: Bool, callers: OwnerPromptCallers
+    ) -> Bool {
+        guard context.peer != nil else { return false }
+        return rvdPromptsItself == false || callers.allows(context)
+    }
+
+    /// Approve or decline one loosen proposal. Approving runs the same
+    /// owner check and audit as `confirmOwnerAction`, on rvd's own prompt
+    /// for the stored row; an approval rvd could not record is not given.
+    private func decideProposal(
+        _ params: DecideProposalParams, context: AuthenticatedRequestContext
+    ) async -> DecideProposalReply {
+        let presence = ownerPresence
+        let home = configHome
+        return await proposals.decide(
+            params, now: clock, declineNeedsOwner: presence.promptsItself == false,
+            limitsPrompts: presence.promptsItself
+        ) { prompt in
+            let reply: ConfirmOwnerActionReply
+            switch await presence.confirm(prompt, proof: params.proof, context: context) {
+            case .approved:
+                reply = ConfirmOwnerActionReply(
+                    outcome: .approved, presence: presence.promptsItself ? .daemonPrompt : .password)
+            case .denied(let denied):
+                reply = denied
+            }
+            let recorded = await OwnerPresence.audit(
+                summary: prompt, approved: reply.outcome == .approved, outcome: reply.outcome.rawValue,
+                context: context, home: home)
+            if reply.outcome == .approved, recorded == false {
+                return (false, ConfirmOwnerActionReply(outcome: .auditUnwritable))
+            }
+            return (reply.outcome == .approved, reply)
+        }
+    }
+
     /// The device owner approves `params.summary`: rvd verifies presence
     /// (see `OwnerPresence`), audits the outcome, and answers. The CLI
     /// performs the action only on `.approved`.
@@ -513,7 +599,10 @@ public actor ServiceRuntime {
         guard summary.isEmpty == false,
               summary.unicodeScalars.count <= ConfirmOwnerActionParams.maxSummaryBytes
         else { return .error(.authorizationDenied) }
-        let verdict = await ownerPresence.confirm(summary, proof: params.proof, context: context)
+        // The caller wrote these words, so rvd's prompt says so: the owner
+        // reads them as a request, never as rvd's own statement.
+        let verdict = await ownerPresence.confirm(
+            Self.ownerActionPromptPrefix + summary, proof: params.proof, context: context)
         let reply: ConfirmOwnerActionReply
         switch verdict {
         case .approved:
@@ -647,8 +736,8 @@ public actor ServiceRuntime {
         case .planted:
             await allowOnce.markIssuedRedeemed(codeHash: params.codeHash.rawValue)
             // Memory only. The attesting CLI flips its own display
-            // projection after planted:true; the daemon never writes the
-            // shared projection file (no cross-process append race).
+            // projection after planted:true; rvd writes that file only for
+            // a plant of its own (the menu bar's K2 `projectRedeemed`).
             return .attestTTYRedemption(AttestTTYRedemptionReply(
                 planted: true, epoch: grants.epoch.uuidString,
                 presence: ownerPresence.promptsItself ? .daemonPrompt : .password
@@ -813,7 +902,11 @@ public actor ServiceRuntime {
     ) async -> Result<HookEvaluateReply, IPCError> {
         do {
             let tap = HookDecisionTap()
-            let reply = try await HookDoor.run(
+            // One id per call, minted before evaluation: the ledger row the
+            // effects write and the decision-log row share it, and a watch
+            // mode would-be is noted on it.
+            let call = DecisionCall()
+            let reply = try await DecisionCall.$current.withValue(call) { try await HookDoor.run(
                 host: params.host,
                 stdin: params.stdin,
                 world: tap.tapping(HookEvaluateWorld.live(
@@ -823,12 +916,16 @@ public actor ServiceRuntime {
                     host: params.host,
                     pending: pendingApprovals,
                     clock: clock,
-                    recordDecision: analyticsRecorder()
+                    recordDecision: analyticsRecorder(), stdin: params.stdin
                 ), host: params.host, clock: clock),
                 deadline: deadline
-            )
+            ) }
             // Once, after the reply is final; off the reply's path.
             tap.publish(to: events, timedOut: deadline.requiresTimeoutReply, home: configHome)
+            // The decision log reads the same capture, also detached.
+            if let decisionLog, let capture = tap.capture {
+                decisionLog.record(capture, timedOut: deadline.requiresTimeoutReply, call: call)
+            }
             return .success(reply)
         } catch let error as IPCError {
             return .failure(error)
@@ -945,7 +1042,7 @@ public actor ServiceRuntime {
         let suggestion: String?
         switch result.decision {
         case .deny:
-            suggestion = "Run it in Terminal, or rv allow-once."
+            suggestion = "Run it in Terminal, or \(CommandVocabulary.Alias.unlock.invocation)."
         case .indeterminate:
             suggestion = "Run it in Terminal."
         case .allow:
@@ -970,7 +1067,7 @@ public actor ServiceRuntime {
         let suggestions: [String]
         switch result.decision {
         case .deny:
-            suggestions = ["Run it in Terminal, or rv allow-once."]
+            suggestions = ["Run it in Terminal, or \(CommandVocabulary.Alias.unlock.invocation)."]
         case .indeterminate:
             suggestions = ["Run it in Terminal."]
         case .allow:
@@ -1083,6 +1180,12 @@ public actor ServiceRuntime {
             method = "mintAllowOnce"
         case .events:
             method = "events"
+        case .proposeLoosen:
+            method = "proposeLoosen"
+        case .listProposals:
+            method = "listProposals"
+        case .decideProposal:
+            method = "decideProposal"
         }
         if case .evaluate(let reply) = result {
             switch reply.result.decision {

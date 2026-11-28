@@ -22,6 +22,10 @@ public enum IPCMethod: Sendable, Equatable {
     case mintAllowOnce(MintAllowOnceParams)
     /// Live events long poll (`IPCEvents.swift`).
     case events(EventsParams)
+    /// Loosen proposals (`IPCProposals.swift`).
+    case proposeLoosen(ProposeLoosenParams)
+    case listProposals(ListProposalsParams)
+    case decideProposal(DecideProposalParams)
 }
 
 public enum IPCResult: Sendable, Equatable {
@@ -44,6 +48,9 @@ public enum IPCResult: Sendable, Equatable {
     case confirmOwnerAction(ConfirmOwnerActionReply)
     case mintAllowOnce(MintAllowOnceReply)
     case events(EventsReply)
+    case proposeLoosen(ProposeLoosenReply)
+    case listProposals(ListProposalsReply)
+    case decideProposal(DecideProposalReply)
     case uiRegistered(UIRegisteredDTO)
     case uiReviewList(UIReviewListDTO)
     case uiChallengeBundle(UIChallengeBundleDTO)
@@ -54,6 +61,12 @@ public enum IPCResult: Sendable, Equatable {
     case uiHookReviewList(UIHookReviewListDTO)
     case uiHookChallengeBundle(UIHookChallengeBundleDTO)
     case uiHookStatus(UIHookStatusDTO)
+    case uiUnlockList(UIUnlockListDTO)
+    case uiUnlockChallengeBundle(UIUnlockChallengeBundleDTO)
+    case uiUnlockStatus(UIUnlockStatusDTO)
+    case uiProposalList(UIProposalListDTO)
+    case uiProposalChallengeBundle(UIProposalChallengeBundleDTO)
+    case uiProposalStatus(UIProposalStatusDTO)
     case hostActionApprovalCreated(HostActionApprovalCreatedDTO)
     case hostActionApprovalStatus(HostActionApprovalStatusReplyDTO)
     case hostActionApprovalDecision(HostActionApprovalDecisionDTO)
@@ -86,6 +99,9 @@ extension IPCMethod: Codable {
         case confirmOwnerAction
         case mintAllowOnce
         case events
+        case proposeLoosen
+        case listProposals
+        case decideProposal
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -129,6 +145,12 @@ extension IPCMethod: Codable {
             try container.encode(params, forKey: .mintAllowOnce)
         case .events(let params):
             try container.encode(params, forKey: .events)
+        case .proposeLoosen(let params):
+            try container.encode(params, forKey: .proposeLoosen)
+        case .listProposals(let params):
+            try container.encode(params, forKey: .listProposals)
+        case .decideProposal(let params):
+            try container.encode(params, forKey: .decideProposal)
         }
     }
 
@@ -177,6 +199,12 @@ extension IPCMethod: Codable {
             self = .mintAllowOnce(params)
         } else if let params = try container.decodeIfPresent(EventsParams.self, forKey: .events) {
             self = .events(params)
+        } else if let params = try container.decodeIfPresent(ProposeLoosenParams.self, forKey: .proposeLoosen) {
+            self = .proposeLoosen(params)
+        } else if let params = try container.decodeIfPresent(ListProposalsParams.self, forKey: .listProposals) {
+            self = .listProposals(params)
+        } else if let params = try container.decodeIfPresent(DecideProposalParams.self, forKey: .decideProposal) {
+            self = .decideProposal(params)
         } else {
             throw DecodingError.dataCorrupted(
                 .init(codingPath: decoder.codingPath, debugDescription: "unknown IPCMethod")
@@ -206,6 +234,9 @@ extension IPCResult: Codable {
         case confirmOwnerAction
         case mintAllowOnce
         case events
+        case proposeLoosen
+        case listProposals
+        case decideProposal
         case uiRegistered
         case uiReviewList
         case uiChallengeBundle
@@ -216,6 +247,12 @@ extension IPCResult: Codable {
         case uiHookReviewList
         case uiHookChallengeBundle
         case uiHookStatus
+        case uiUnlockList
+        case uiUnlockChallengeBundle
+        case uiUnlockStatus
+        case uiProposalList
+        case uiProposalChallengeBundle
+        case uiProposalStatus
         case hostActionApprovalCreated
         case hostActionApprovalStatus
         case hostActionApprovalDecision
@@ -263,6 +300,12 @@ extension IPCResult: Codable {
             try container.encode(reply, forKey: .mintAllowOnce)
         case .events(let reply):
             try container.encode(reply, forKey: .events)
+        case .proposeLoosen(let reply):
+            try container.encode(reply, forKey: .proposeLoosen)
+        case .listProposals(let reply):
+            try container.encode(reply, forKey: .listProposals)
+        case .decideProposal(let reply):
+            try container.encode(reply, forKey: .decideProposal)
         case .uiRegistered(let reply):
             try container.encode(reply, forKey: .uiRegistered)
         case .uiReviewList(let reply):
@@ -283,6 +326,18 @@ extension IPCResult: Codable {
             try container.encode(reply, forKey: .uiHookChallengeBundle)
         case .uiHookStatus(let reply):
             try container.encode(reply, forKey: .uiHookStatus)
+        case .uiUnlockList(let reply):
+            try container.encode(reply, forKey: .uiUnlockList)
+        case .uiUnlockChallengeBundle(let reply):
+            try container.encode(reply, forKey: .uiUnlockChallengeBundle)
+        case .uiUnlockStatus(let reply):
+            try container.encode(reply, forKey: .uiUnlockStatus)
+        case .uiProposalList(let reply):
+            try container.encode(reply, forKey: .uiProposalList)
+        case .uiProposalChallengeBundle(let reply):
+            try container.encode(reply, forKey: .uiProposalChallengeBundle)
+        case .uiProposalStatus(let reply):
+            try container.encode(reply, forKey: .uiProposalStatus)
         case .hostActionApprovalCreated(let reply):
             try container.encode(reply, forKey: .hostActionApprovalCreated)
         case .hostActionApprovalStatus(let reply):
@@ -339,6 +394,12 @@ extension IPCResult: Codable {
             self = .mintAllowOnce(reply)
         } else if let reply = try container.decodeIfPresent(EventsReply.self, forKey: .events) {
             self = .events(reply)
+        } else if let reply = try container.decodeIfPresent(ProposeLoosenReply.self, forKey: .proposeLoosen) {
+            self = .proposeLoosen(reply)
+        } else if let reply = try container.decodeIfPresent(ListProposalsReply.self, forKey: .listProposals) {
+            self = .listProposals(reply)
+        } else if let reply = try container.decodeIfPresent(DecideProposalReply.self, forKey: .decideProposal) {
+            self = .decideProposal(reply)
         } else if let reply = try container.decodeIfPresent(
             UIRegisteredDTO.self, forKey: .uiRegistered) {
             self = .uiRegistered(reply)
@@ -369,6 +430,20 @@ extension IPCResult: Codable {
         } else if let reply = try container.decodeIfPresent(
             UIHookStatusDTO.self, forKey: .uiHookStatus) {
             self = .uiHookStatus(reply)
+        } else if let reply = try container.decodeIfPresent(UIUnlockListDTO.self, forKey: .uiUnlockList) {
+            self = .uiUnlockList(reply)
+        } else if let reply = try container.decodeIfPresent(
+            UIUnlockChallengeBundleDTO.self, forKey: .uiUnlockChallengeBundle) {
+            self = .uiUnlockChallengeBundle(reply)
+        } else if let reply = try container.decodeIfPresent(UIUnlockStatusDTO.self, forKey: .uiUnlockStatus) {
+            self = .uiUnlockStatus(reply)
+        } else if let reply = try container.decodeIfPresent(UIProposalListDTO.self, forKey: .uiProposalList) {
+            self = .uiProposalList(reply)
+        } else if let reply = try container.decodeIfPresent(
+            UIProposalChallengeBundleDTO.self, forKey: .uiProposalChallengeBundle) {
+            self = .uiProposalChallengeBundle(reply)
+        } else if let reply = try container.decodeIfPresent(UIProposalStatusDTO.self, forKey: .uiProposalStatus) {
+            self = .uiProposalStatus(reply)
         } else if let reply = try container.decodeIfPresent(
             HostActionApprovalCreatedDTO.self, forKey: .hostActionApprovalCreated) {
             self = .hostActionApprovalCreated(reply)

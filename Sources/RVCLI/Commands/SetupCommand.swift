@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVMCP
 import RVPolicy
 import RVPresentation
 import RVService
@@ -9,7 +10,8 @@ import RVTheme
 struct Setup: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "setup",
-        abstract: "Wire rv-owned host hooks and the rvd service (LaunchAgent on macOS, systemd user unit on Linux)."
+        abstract: "Wire rv-owned host hooks and the rvd service (LaunchAgent on macOS, systemd user unit on Linux).",
+        subcommands: [SetupKeys.self]
     )
 
     @Flag(name: .customLong("json"), help: "One rv.setup.v1 JSON document (same as --robot).")
@@ -21,7 +23,7 @@ struct Setup: AsyncParsableCommand {
     @Flag(name: .customLong("plain"), help: "Disable color.")
     var plain = false
 
-    @Flag(name: .customLong("no-color"), help: "Disable color.")
+    @Flag(name: .customLong("no-color"), help: "Human output without color, even when piped.")
     var noColor = false
 
     @Flag(name: .customLong("force"), help: "Replace occupied owned hooks (backs up to *.bak).")
@@ -30,7 +32,27 @@ struct Setup: AsyncParsableCommand {
     @Flag(name: .customLong("observe"), help: "Log what rv would block instead of blocking (guard.mode observe).")
     var observe = false
 
+    @Flag(name: .customLong("dry-run"), help: "Print what setup would write, and write nothing.")
+    var dryRun = false
+
+    func validate() throws {
+        if dryRun && (json || robot) {
+            throw ValidationError("--dry-run prints text only; drop --json/--robot")
+        }
+    }
+
     func run() async throws {
+        if dryRun {
+            // The same read-only inspection setup plans from; nothing is
+            // written and nothing is started.
+            guard let env = SetupEnvironment.live() else {
+                try CommandContext.failHomeMissing(command: "setup")
+            }
+            let paths = OwnedPaths(home: env.home)
+            let snapshot = try SetupRun.inspectInstallations(layout: paths, env: env)
+            CommandContext.writeStdout(SetupDryRun.text(snapshot: snapshot, paths: paths, force: force, observe: observe))
+            return
+        }
         // Step 8B P9: one-click install. `rv setup` only writes rv-owned
         // hooks, the LaunchAgent, and config — it adds oversight and cannot
         // manufacture ALLOW — so it runs without device-owner
@@ -55,8 +77,21 @@ struct Setup: AsyncParsableCommand {
                 json: json || robot
             ),
             clock: LiveSetupCeremonyClock(),
-            write: CeremonyCLI.stdoutWriter()
+            write: CeremonyCLI.stdoutWriter(),
+            mcpHint: Setup.liveMCPHint
         )
+        // At a terminal, a good setup ends with the keys step: the keys
+        // agents can read, by name, and one question. Robot and piped
+        // output, and an agent's run, never see it (`KeysGate`).
+        if outcome.exitCode == 0, json == false, robot == false, case .pretty(let palette) = resolved.appearance,
+            let home = CLIProcess.home()
+        {
+            CeremonyCLI.write(outcome)
+            _ = await SetupKeysRun.run(
+                .afterSetup, home: home, environment: CLIProcess.environment(), secrets: .live(home: home),
+                palette: palette)
+            throw ExitCode(outcome.exitCode)
+        }
         try CeremonyCLI.emit(outcome)
     }
 
@@ -72,11 +107,24 @@ struct Setup: AsyncParsableCommand {
         probeService: (HomeDirectory) async -> Bool = Setup.liveServiceProbe,
         authenticate: () async throws -> Void = {
             try await CLIOwnerAuth.requireAuthenticated(reason: "Authenticate to switch rv to observe mode.")
-        }
+        },
+        mcpHint: (HomeDirectory) -> String? = { _ in nil }
     ) async -> SetupOutcome {
         var outcome = await flow.run(intent, clock: clock, write: write, authenticate: authenticate)
         await appendHookServiceWarningIfNeeded(to: &outcome, probeService: probeService)
+        // Zero-setup MCP: after a green setup, say how many MCP servers the
+        // agents have outside rv, and the one command that brings them in.
+        if outcome.exitCode == 0, intent.json == false, let home = CLIProcess.home(), let hint = mcpHint(home) {
+            if outcome.stderr.isEmpty == false, outcome.stderr.hasSuffix("\n") == false { outcome.stderr += "\n" }
+            outcome.stderr += hint + "\n"
+        }
         return outcome
+    }
+
+    /// The `rv mcp add` hint for this home (`MCPAdoptRun.setupHint`).
+    static func liveMCPHint(home: HomeDirectory) -> String? {
+        MCPAdoptRun.setupHint(
+            environment: .live(home: home), project: MCPRun.projectURL(nil), rvExecutable: MCPExecutable.currentPath())
     }
 
     /// Liveness of the service the installed hooks talk to, over the same
@@ -102,8 +150,15 @@ struct Setup: AsyncParsableCommand {
         if outcome.stderr.isEmpty == false, outcome.stderr.hasSuffix("\n") == false {
             outcome.stderr += "\n"
         }
-        let observing = GuardConfig.read(home: home).machineMode == .observe
-        outcome.stderr += (observing ? SetupServiceWarning.observeText : SetupServiceWarning.text) + "\n"
+        let config = GuardConfig.read(home: home)
+        let text = if config.machineMode == .observe {
+            SetupServiceWarning.observeText
+        } else if let pause = config.activePause(at: Date()) {
+            SetupServiceWarning.pausedText(until: pause.until)
+        } else {
+            SetupServiceWarning.text
+        }
+        outcome.stderr += text + "\n"
     }
 
     private func hasWiredHosts(home: HomeDirectory) -> Bool {
@@ -132,6 +187,14 @@ enum SetupServiceWarning {
     /// Under observe a missing daemon makes hooks step aside instead.
     static let observeText =
         "Warning: the RV background service (rvd) is not answering. In observe mode hooks let commands run unchecked and unlogged while it is down (a slow rvd still prompts). Run `rv doctor`."
+
+    /// Paused, rv is watching, but a missing daemon does not honour the
+    /// pause: hooks fall back to the stored modes and block or prompt.
+    static func pausedText(until: Date, timeZone: TimeZone = .current) -> String {
+        "Warning: the RV background service (rvd) is not answering. rv is paused (watching) until "
+            + "\(ClockText.hourMinute(until, timeZone: timeZone)), but while rvd is down installed hooks "
+            + "block or prompt on every command. Run `rv doctor`."
+    }
 
     static func needed(hasWiredHosts: Bool, serviceUp: Bool) -> Bool {
         hasWiredHosts && serviceUp == false
