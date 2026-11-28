@@ -25,6 +25,10 @@ private func time(_ text: String) -> Date {
 /// The fixture decision log (`Fixtures/week/decisions`), copied owner-only
 /// into a fresh config folder and read as `rv week` reads it.
 private func fixtureRows() throws -> [DecisionRecord] {
+    try fixtureLog().rows(since: now.addingTimeInterval(-DecisionLog.maxAge), now: now).records
+}
+
+private func fixtureLog() throws -> DecisionLog {
     let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("Fixtures/week/decisions", isDirectory: true)
     let config = FileManager.default.temporaryDirectory
@@ -38,7 +42,7 @@ private func fixtureRows() throws -> [DecisionRecord] {
         try FileManager.default.copyItem(at: source.appendingPathComponent(name), to: target)
         chmod(target.path, 0o600)
     }
-    return log.read(after: nil, now: now).records
+    return log
 }
 
 private func row(
@@ -63,7 +67,8 @@ struct WeekTallyTests {
         // push --force ×3, reset --hard, clean -fdx; the five judge notes are not counted.
         #expect(tally.wouldStop == 5)
         #expect(tally.steppedIn == 8)
-        #expect(tally.thingsLost == 0)
+        // rv keeps no record of a loss, so the line is never claimed.
+        #expect(tally.thingsLost == nil)
         #expect(tally.busiestAgent == .init(host: "claude", commands: 23, percent: 71))
         #expect(tally.riskiestHabit == .init(
             rule: "core.git:push-force", count: 3, stopped: 0, wouldStop: 3, last: time("2026-11-26T03:00:00Z")))
@@ -80,7 +85,7 @@ struct WeekTallyTests {
         let tally = WeekTally(decisions: [], audit: [], now: now, calendar: utc)
         #expect(tally.commandsChecked == 0)
         #expect(tally.steppedIn == 0)
-        #expect(tally.thingsLost == 0)
+        #expect(tally.thingsLost == nil)
         #expect(tally.busiestAgent == nil)
         #expect(tally.riskiestHabit == nil)
         #expect(tally.closestCall == nil)
@@ -220,6 +225,79 @@ struct WeekTallyTests {
         let window = WeekTally.window(now: now, calendar: nairobi)
         #expect(window.start == time("2026-11-21T21:00:00Z"))
         #expect(now.timeIntervalSince(window.start) <= DecisionLog.maxAge)
+    }
+}
+
+@Suite("WeekTally, review fixes")
+struct WeekTallyReviewTests {
+    @Test("a day file rv cannot read is named, and the quietest day is left out")
+    func skippedDay() throws {
+        let log = try fixtureLog()
+        // Group-readable: the owner-only reader refuses it.
+        chmod(log.fileURL(day: "2026-11-24").path, 0o644)
+        let rows = log.rows(since: now.addingTimeInterval(-DecisionLog.maxAge), now: now)
+        #expect(rows.skippedDays == ["2026-11-24"])
+        let tally = WeekTally(decisions: rows.records, audit: [], skippedDays: rows.skippedDays, now: now, calendar: utc)
+        #expect(tally.commandsChecked == 22)
+        #expect(tally.skippedDays == ["2026-11-24"])
+        #expect(tally.coversWeek)
+        #expect(tally.quietestDay == nil)
+    }
+
+    @Test("every fixture day reads: nothing skipped")
+    func nothingSkipped() throws {
+        let rows = try fixtureLog().rows(since: now.addingTimeInterval(-DecisionLog.maxAge), now: now)
+        #expect(rows.skippedDays.isEmpty)
+        #expect(rows.records.count == 33)
+    }
+
+    @Test("the closest call is redacted again on read")
+    func redactedOnRead() {
+        let raw = DecisionRecord(
+            time: time("2026-11-24T10:00:00Z"), verdict: .denied, host: .hook(.claude), tool: .bash,
+            command: "GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 rm -rf /Users/ann/app",
+            rule: "core.filesystem:rm-rf-parent")
+        let call = WeekTally(
+            decisions: [raw], audit: [], home: HomePath(validating: "/Users/ann"), now: now, calendar: utc
+        ).closestCall
+        #expect(call?.what.contains("ghp_") == false)
+        #expect(call?.what.hasSuffix("rm -rf ~/app") == true)
+        let file = DecisionRecord(
+            time: time("2026-11-24T11:00:00Z"), verdict: .denied, host: .hook(.codex), tool: .file(.read),
+            path: "/Users/ann/.ssh/id_ed25519", rule: "core.secrets:ssh-key")
+        let fileCall = WeekTally(
+            decisions: [file], audit: [], home: HomePath(validating: "/Users/ann"), now: now, calendar: utc
+        ).closestCall
+        #expect(fileCall?.what == "Read ~/.ssh/id_ed25519")
+    }
+
+    @Test("a would-be allow is no would-stop, as in rv log")
+    func wouldBeAllow() {
+        let record = DecisionRecord(
+            time: time("2026-11-24T10:00:00Z"), verdict: .allowed, host: .hook(.claude), tool: .bash, command: "ls",
+            wouldBe: DecisionWouldBe(verdict: .allowed, rule: "core.git:push-force"))
+        let tally = WeekTally(decisions: [record], audit: [], now: now, calendar: utc)
+        #expect(tally.wouldStop == 0)
+        #expect(tally.wouldStopByPack.isEmpty)
+    }
+
+    @Test("the terminal's own stops count, but are never the habit or the closest call")
+    func terminalStops() {
+        let rows = (0..<3).map { hour in
+            DecisionRecord(time: time("2026-11-24T1\(hour):00:00Z"), verdict: .denied, host: .tty, tool: .bash,
+                           command: "git push --force", rule: "core.git:push-force")
+        }
+        let tally = WeekTally(decisions: rows, audit: [], now: now, calendar: utc)
+        #expect(tally.stopped == 3)
+        #expect(tally.riskiestHabit == nil)
+        #expect(tally.closestCall == nil)
+        let audit = (0..<2).map { hour in
+            AuditEvent(time: time("2026-11-24T1\(hour):00:00Z"), kind: .commandDenied, decision: .denied,
+                       subject: "core.git:push-force", agent: nil, source: "audit.jsonl")
+        }
+        let fromAudit = WeekTally(decisions: nil, audit: audit, now: now, calendar: utc)
+        #expect(fromAudit.stopped == 2)
+        #expect(fromAudit.riskiestHabit == nil)
     }
 }
 

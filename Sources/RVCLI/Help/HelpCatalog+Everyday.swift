@@ -61,8 +61,8 @@ extension HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv week", description: "Your last 7 days: commands checked, times rv stepped in, things lost, one habit worth a rule"),
-                HelpRow(name: "rv week --card", description: "Also save it as an image: rv-week-<day>.svg in this folder, never over a file"),
+                HelpRow(name: "rv week", description: "Your last 7 days: commands checked, times rv stepped in, one habit worth a rule"),
+                HelpRow(name: "rv week --card", description: "Also save it as an image: rv-week-<day>.svg in this folder (owner-only), never over a file"),
                 HelpRow(name: "--json", description: "rv.week.v1; a line rv cannot count is null"),
             ]),
             HelpSection(heading: "Notes", rows: [

@@ -46,7 +46,6 @@ struct WeekCommandTests {
 
                  3,912   commands checked
                     11   times rv stepped in
-                     0   things lost
 
               busiest agent    Claude Code 71%
               riskiest habit   core.git:push-force ×4  → rv rule
@@ -144,17 +143,59 @@ struct WeekCommandTests {
         log.append(DecisionRecord(time: Self.now.addingTimeInterval(-60), verdict: .allowed, host: .hook(.claude),
                                   tool: .bash, command: "ls"), now: Self.now, prunes: false)
         let before = try EverydayFiles.snapshot(home)
-        let tally = WeekRun.tally(configDirectory: config, now: Self.now, calendar: Self.utc)
+        let tally = WeekRun.tally(configDirectory: config, home: home, now: Self.now, calendar: Self.utc)
         #expect(tally.commandsChecked == 1)
-        #expect(tally.thingsLost == 0)
+        #expect(tally.thingsLost == nil)
         #expect(try EverydayFiles.snapshot(home) == before)
     }
 
     @Test("no decision log: commands checked is not counted")
     func noLog() throws {
         let home = try isolatedHome()
-        let tally = WeekRun.tally(configDirectory: RVPolicyPaths.configDirectory(home: home), now: Self.now, calendar: Self.utc)
+        let tally = WeekRun.tally(
+            configDirectory: RVPolicyPaths.configDirectory(home: home), home: home, now: Self.now, calendar: Self.utc)
         #expect(tally.commandsChecked == nil)
+    }
+
+    @Test("skipped days are named after the details, and in the JSON")
+    func skipped() throws {
+        var tally = Self.fullWeek
+        tally.skippedDays = ["2026-11-24"]
+        let report = WeekReport(tally: tally, calendar: Self.utc)
+        #expect(report.text().contains(
+            "\n\n  Skipped 1 decision-log day rv could not read (2026-11-24): counts may be short.\n\n  → rv week --card"))
+        let json = try RobotJSON.encode(report.robot, options: .compactISO8601)
+        #expect(json.contains(#""skipped_days":["2026-11-24"]"#))
+    }
+
+    @Test("the card file is owner-only and never written over")
+    func cardFile() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("rv-card-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("rv-week-2026-11-28.svg")
+        #expect(WeekCard.write("<svg/>", to: file))
+        let mode = try #require(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int)
+        #expect(mode & 0o777 == 0o600)
+        #expect(WeekCard.write("<svg>other</svg>", to: file) == false)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "<svg/>")
+    }
+
+    @Test("the card is never saved inside rv's config folder")
+    func cardNotInConfig() throws {
+        let home = try isolatedHome()
+        let config = RVPolicyPaths.configDirectory(home: home)
+        try FileManager.default.createDirectory(at: config.appendingPathComponent("decisions"), withIntermediateDirectories: true)
+        #expect(WeekCard.isInside(config, config))
+        #expect(WeekCard.isInside(config.appendingPathComponent("decisions"), config))
+        #expect(WeekCard.isInside(URL(fileURLWithPath: home.rawValue), config) == false)
+        #expect(WeekCard.isInside(URL(fileURLWithPath: config.path + "-other"), config) == false)
+    }
+
+    @Test("--card with --json is a usage error")
+    func cardWithJSON() throws {
+        #expect(throws: (any Error).self) { try WeekCommand.parse(["--card", "--json"]) }
+        _ = try WeekCommand.parse(["--card"])
+        _ = try WeekCommand.parse(["--json"])
     }
 
     @Test("rv week is registered: vocabulary, parser, help page, root help")
