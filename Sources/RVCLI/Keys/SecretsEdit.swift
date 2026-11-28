@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVHistory
 import RVIsolation
 import RVPolicy
 
@@ -125,12 +126,21 @@ enum SecretsEditRun {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// One plain hint for a rule that allows more than it looks.
+    /// Plain hints for a rule that allows more than it looks: any method,
+    /// wildcard segments, GraphQL. Joined with ` · `.
     static func note(_ rule: GatewayAllowance) -> String? {
         guard case .rule(let access) = rule else { return nil }
-        if access.path.hasSuffix("/graphql") { return "reads and writes look the same here" }
-        if access.methods == nil { return "any method" }
-        return nil
+        var notes: [String] = []
+        if access.methods == nil { notes.append("any method") }
+        let segments = access.path.split(separator: "/", omittingEmptySubsequences: true)
+        if let deep = segments.firstIndex(of: "**") {
+            let below = segments[..<deep].joined(separator: "/")
+            notes.append(below.isEmpty ? "any path" : "any path under /\(below)")
+        } else if segments.contains(where: { $0.contains("*") }) {
+            notes.append("matches more than one path")
+        }
+        if access.path.hasSuffix("/graphql") { notes.append("reads and writes look the same here") }
+        return notes.isEmpty ? nil : notes.joined(separator: " · ")
     }
 
     /// The owner check's summary: the names and the rules, never a value.
@@ -182,7 +192,8 @@ enum SecretsEditRun {
             return OwnerConfirmation.refusalExitCode
         }
         CommandContext.writeStdout(diffText(planned))
-        guard await owner.approve(question: "  Save? ⏎ ", summary: ownerSummary(planned)) == .approved else {
+        guard case .approved(let authorization) = await owner.approve(question: "  Save? ⏎ ", summary: ownerSummary(planned))
+        else {
             CommandContext.writeStdout(KeyOwnerGate.nothingChanged)
             return OwnerConfirmation.refusalExitCode
         }
@@ -200,7 +211,10 @@ enum SecretsEditRun {
             CommandContext.writeStderr("rv secrets edit: \(DisplayedText.field(name))'s rules changed while you were asked; nothing was saved. Run it again.\n")
             return 1
         }
-        if case .failure(let error) = fresh.updated.write(configDirectory: secrets.configDirectory) {
+        let written = ConfigChangeAudit.$authorization.withValue(authorization) {
+            fresh.updated.write(configDirectory: secrets.configDirectory)
+        }
+        if case .failure(let error) = written {
             let failure = SecretsRun.failure(error)
             CommandContext.writeStderr("rv secrets edit: \(failure.message)\n")
             return failure.exitCode
