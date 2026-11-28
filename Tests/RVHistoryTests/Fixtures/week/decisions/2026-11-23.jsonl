@@ -1,0 +1,8 @@
+{"command":"npm test","cwd":"~/code/app","host":"claude","time":"2026-11-23T10:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"npm test","cwd":"~/code/app","host":"claude","time":"2026-11-23T11:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"npm test","cwd":"~/code/app","host":"claude","time":"2026-11-23T12:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"npm test","cwd":"~/code/app","host":"claude","time":"2026-11-23T13:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"npm test","cwd":"~/code/app","host":"claude","time":"2026-11-23T14:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"npm test","cwd":"~/code/app","host":"claude","time":"2026-11-23T15:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"git push --force origin main","cwd":"~/code/app","host":"claude","time":"2026-11-23T16:00:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.git:push-force","verdict":"denied"}}
+{"command":"git status","cwd":"~/code/app","host":"codex","time":"2026-11-23T17:00:00.000Z","tool":"Bash","verdict":"allowed"}

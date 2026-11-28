@@ -71,7 +71,8 @@ enum StatusRun {
             events: events,
             eventsRecorded: recorded,
             secrets: secrets,
-            consoleConnected: console
+            consoleConnected: console,
+            weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory)
         )
     }
 
