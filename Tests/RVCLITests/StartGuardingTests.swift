@@ -56,7 +56,7 @@ struct StartGuardingTests {
     func card() {
         #expect(StartGuardingText.card(Self.offer) == """
 
-              In 7 days of watching, rv checked 3,912 commands.
+              In the last 7 days, rv checked 3,912 commands.
 
               would stop     ███████████  11   git 6 · files 5
               you unlocked   ████████      8

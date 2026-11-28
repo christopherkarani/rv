@@ -36,7 +36,7 @@ public enum StartGuarding {
             home: home, paths: OwnedPaths(home: home),
             pathEntries: (environment["PATH"] ?? "").split(separator: ":").map(String.init),
             fileManager: .default)
-        let week = WeekRun.tally(configDirectory: configDirectory, now: now, calendar: calendar)
+        let week = WeekRun.tally(configDirectory: configDirectory, home: home, now: now, calendar: calendar)
         let overrides = AuditLedger(configDirectory: configDirectory).events(AuditFilter(
             since: week.window.start, kinds: [AuditEventKind.commandOverride.rawValue]))
         return StartGuardingGate.evaluate(
@@ -61,7 +61,17 @@ public enum StartGuarding {
             out("  Nothing changed.\n")
             return 0
         }
-        guard let env = SetupEnvironment.live(), let first = offer.agents.first else { return nil }
+        // The owner said yes: from here a failure is a real error, never
+        // the closed gate's "needs an agent" line.
+        guard let env = SetupEnvironment.live() else {
+            CommandContext.writeStderr(CommandContext.homeMissingText(command: CommandVocabulary.Alias.guard.rawValue))
+            CommandContext.writeStderr("  Nothing changed.\n")
+            return 1
+        }
+        guard let first = offer.agents.first else {
+            out("  Nothing changed.\n")
+            return 0
+        }
         do {
             try await CLIOwnerAuth.requireAuthenticatedOrLocalWhenDaemonDown(
                 reason: "Authenticate to guard \(StartGuardingText.names(offer.agents)).",
@@ -90,7 +100,7 @@ public enum StartGuarding {
 
 /// The words of the start-guarding card, from one `StartGuardingOffer`.
 ///
-///       In 7 days of watching, rv checked 3,912 commands.
+///       In the last 7 days, rv checked 3,912 commands.
 ///
 ///       would stop     ███████████  11   git 6 · files 5
 ///       you unlocked   ████████      8
@@ -113,7 +123,7 @@ enum StartGuardingText {
         let countWidth = rows.map { NewsReport.number($0.count).count }.max() ?? 1
         var lines = [
             "",
-            "  In \(offer.days) days of watching, rv checked \(checked) \(offer.commandsChecked == 1 ? "command" : "commands").",
+            "  In the last \(offer.days) days, rv checked \(checked) \(offer.commandsChecked == 1 ? "command" : "commands").",
             "",
         ]
         for row in rows {
