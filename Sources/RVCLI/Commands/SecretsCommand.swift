@@ -1101,8 +1101,11 @@ struct SecretsSet: AsyncParsableCommand {
     var expires: String?
     @Option(help: "Gateway only: re-read the value this often in running sessions, e.g. 15m (min 1m), or none.")
     var refresh: String?
+    @Option(help: "Keep the value in a vault: op://, vault://, aws-sm://, gcp-sm://, azure-kv://, infisical://, bw://.")
+    var from: String?
 
     func validate() throws {
+        try SecretsFromRun.validate(from: from, agents: agents, profile: profile, expires: expires, refresh: refresh)
         if [environment, gateway != nil, provider != nil].filter({ $0 }).count > 1 {
             throw ValidationError("pass one of --gateway, --provider, or --environment")
         }
@@ -1152,6 +1155,7 @@ struct SecretsSet: AsyncParsableCommand {
                 allow: (try? SecretsRun.allowances(allow).get()) ?? [])
         }
         let definition = resolved.definition
+        if let from { try SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
             try ctx.fail("rv secrets set: \(failure.message)\n")
         }

@@ -1,0 +1,171 @@
+import Foundation
+import RVIsolation
+import Testing
+@testable import RVCLI
+
+@Suite("--from vault references")
+struct VaultReferenceTests {
+    @Test(arguments: [
+        ("op://Prod/Stripe/secret", SecretSource.onePassword(reference: "op://Prod/Stripe/secret")),
+        ("op://Prod/Stripe/api/credential", .onePassword(reference: "op://Prod/Stripe/api/credential")),
+        ("vault://secret/stripe#api_key", .vault(path: "secret/stripe", field: "api_key", address: nil)),
+        ("aws-sm://prod/stripe", .awsSecretsManager(secretID: "prod/stripe", field: nil, region: nil)),
+        ("aws-sm://prod/stripe?region=us-east-1#key", .awsSecretsManager(secretID: "prod/stripe", field: "key", region: "us-east-1")),
+        ("aws-sm://arn:aws:secretsmanager:eu-west-1:123456789012:secret:stripe-AbCdEf",
+         .awsSecretsManager(secretID: "arn:aws:secretsmanager:eu-west-1:123456789012:secret:stripe-AbCdEf", field: nil, region: nil)),
+        ("gcp-sm://stripe-key", .gcp(secret: "stripe-key", project: nil, version: "latest")),
+        ("gcp-sm://my-project/stripe-key", .gcp(secret: "stripe-key", project: "my-project", version: "latest")),
+        ("gcp-sm://my-project/stripe-key/3", .gcp(secret: "stripe-key", project: "my-project", version: "3")),
+        ("gcp-sm://projects/my-project/secrets/stripe-key/versions/2", .gcp(secret: "stripe-key", project: "my-project", version: "2")),
+        ("azure-kv://my-vault/stripe-key", .azure(vault: "my-vault", name: "stripe-key", version: nil)),
+        ("azure-kv://my-vault.vault.azure.net/stripe-key/abc123", .azure(vault: "my-vault", name: "stripe-key", version: "abc123")),
+        ("infisical://STRIPE_KEY", .infisical(name: "STRIPE_KEY", project: nil, environment: nil, path: nil)),
+        ("infisical://prod/STRIPE_KEY", .infisical(name: "STRIPE_KEY", project: nil, environment: "prod", path: nil)),
+        ("infisical://prod/api/billing/STRIPE_KEY?project=p-123",
+         .infisical(name: "STRIPE_KEY", project: "p-123", environment: "prod", path: "/api/billing")),
+        ("bw://0F8E5A3C-1B2D-4E5F-8A9B-0C1D2E3F4A5B", .bitwarden(id: "0f8e5a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b")),
+    ])
+    func parsesEachScheme(reference: String, source: SecretSource) {
+        #expect(try VaultReference.parse(reference).get() == source)
+    }
+
+    @Test(arguments: [
+        ("Prod/Stripe/secret", "--from needs a scheme:"),
+        ("op://Prod/Stripe", "op:// needs a vault, an item and a field"),
+        ("op://Prod//secret", "op:// needs a vault, an item and a field"),
+        ("vault://secret/stripe", "vault:// needs a #field"),
+        ("vault://secret/../x#k", "vault:// path must be segments"),
+        ("aws-sm://", "aws-sm:// needs a secret name or ARN"),
+        ("aws-sm://x?zone=1", "aws-sm:// takes only ?region="),
+        ("aws-sm://x?region=US_EAST", "aws-sm:// takes only ?region="),
+        ("gcp-sm://a/b/c/d", "gcp-sm:// needs [project/]secret[/version]"),
+        ("azure-kv://only-vault", "azure-kv:// needs vault/name[/version]"),
+        ("infisical://prod//X", "infisical:// needs [env/[folder/…]]NAME"),
+        ("bw://not-a-uuid", "bw:// needs the secret's UUID"),
+        ("s3://bucket/key", "--from scheme s3:// is not one rv reads"),
+        ("op://Prod/Stripe/sec ret", "--from must be one word"),
+        ("op://Prod/Stripe/\"x\"", "--from must not hold quotes"),
+    ])
+    func refusesMalformedReferencesInOneLine(reference: String, why: String) {
+        guard case .failure(let failure) = VaultReference.parse(reference) else {
+            Issue.record("\(reference) parsed")
+            return
+        }
+        #expect(failure.message.hasPrefix(why), "\(failure.message)")
+        #expect(failure.message.contains("\n") == false)
+    }
+
+    /// Every source a parser makes is one `secrets.json` accepts.
+    @Test func everyParsedSourceRoundTripsThroughSecretsJSON() throws {
+        let references = [
+            "op://Prod/Stripe/secret", "vault://secret/stripe#api_key", "aws-sm://prod/stripe?region=us-east-1#key",
+            "gcp-sm://p/s/3", "azure-kv://v/n/1", "infisical://prod/a/STRIPE_KEY?project=p", "bw://0f8e5a3c-1b2d-4e5f-8a9b-0c1d2e3f4a5b",
+        ]
+        for reference in references {
+            let source = try VaultReference.parse(reference).get()
+            let secret = try SecretsRun.newDefinition(
+                name: "STRIPE_KEY", from: .gateway(upstream: "https://api.stripe.com", baseURLEnv: "STRIPE_API_BASE", placeholderPrefix: ""),
+                agents: [], description: nil, source: source).get()
+            let configuration = SecretsConfiguration(secrets: [secret])
+            let decoded = try SecretsConfiguration.decode(configuration.encoded()).get()
+            #expect(decoded.secret(named: "STRIPE_KEY")?.source == source, "\(reference)")
+        }
+    }
+}
+
+@Suite("rv secrets set --from")
+struct SecretsFromTests {
+    func environment(_ fixture: SecretsCLIFixture, value: String?) -> SecretsEnvironment {
+        var environment = fixture.environment()
+        environment.resolver = SecretResolver { source in
+            guard case .onePassword = source, let value, let secret = SecretValue(value) else {
+                return .failure(.notFound(source.locator))
+            }
+            return .success(secret)
+        }
+        return environment
+    }
+
+    @Test func anyVaultOneFlag() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let outcome = SecretsFromRun.run(
+            name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)))
+        #expect(outcome == KeepRun.Outcome(text: """
+            ✓ STRIPE_KEY stays in 1Password · checked live (200)
+              sends to api.stripe.com · read-only
+            → rv run --secret STRIPE_KEY -- <command>
+
+            """, code: 0))
+        let secret = try #require(try SecretsRun.configuration(fixture.environment()).get().secret(named: "STRIPE_KEY"))
+        #expect(secret.source == .onePassword(reference: "op://Prod/Stripe/secret"))
+        // Nothing is stored in rv's own keychain, and no value reaches the file.
+        #expect(fixture.keychain.items.withLock { $0.isEmpty })
+        let file = try String(contentsOf: fixture.secretsFile, encoding: .utf8)
+        #expect(file.contains(FakeKeys.stripeTest) == false)
+        #expect(outcome.text.contains(FakeKeys.stripeTest) == false)
+    }
+
+    @Test func aWellKnownNameNeedsNoFingerprint() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let outcome = SecretsFromRun.run(
+            name: "VERCEL_TOKEN", reference: "op://Prod/Vercel/token", definition: nil, description: nil,
+            environment: environment(fixture, value: "vercel-" + String(repeating: "x7", count: 10)), checker: .fixed(.works(200)))
+        #expect(outcome.text.hasPrefix("✓ VERCEL_TOKEN stays in 1Password · read it\n  sends to api.vercel.com · read-only\n"))
+    }
+
+    @Test func nothingIsSavedWhenTheVaultOrTheProviderSaysNo() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let unread = SecretsFromRun.run(
+            name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
+            environment: environment(fixture, value: nil), checker: .fixed(.works(200)))
+        #expect(unread.code == 1)
+        #expect(unread.text.hasPrefix("✕ 1Password could not read op://Prod/Stripe/secret: "))
+        #expect(unread.text.hasSuffix(" · nothing saved\n"))
+
+        let rejected = SecretsFromRun.run(
+            name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.rejected(401)))
+        #expect(rejected == KeepRun.Outcome(text: "✕ Stripe turned it down (401) · nothing saved\n", code: 1))
+
+        let malformed = SecretsFromRun.run(
+            name: "STRIPE_KEY", reference: "op://Prod", definition: nil, description: nil,
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)))
+        #expect(malformed.text == "✕ op:// needs a vault, an item and a field: op://Prod/Stripe/secret · nothing saved\n")
+
+        let unknown = SecretsFromRun.run(
+            name: "ACME_KEY", reference: "op://Prod/Acme/key", definition: nil, description: nil,
+            environment: environment(fixture, value: "acme-" + String(repeating: "q9", count: 10)), checker: .fixed(.works(200)))
+        #expect(unknown.text == "✕ ACME_KEY is new: pass --provider ID, or --gateway URL --base-url-env VAR · nothing saved\n")
+
+        let mismatch = SecretsFromRun.run(
+            name: "OPENAI_API_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)))
+        #expect(mismatch.text == "✕ 1Password holds a Stripe test key, but OPENAI_API_KEY sends to api.openai.com · nothing saved\n")
+        #expect(FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false
+            || (try SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty))
+    }
+
+    @Test func flagsStillDecideWhereItGoes() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let outcome = SecretsFromRun.run(
+            name: "ACME_KEY", reference: "op://Prod/Acme/key",
+            definition: .gateway(upstream: "https://api.acme.example", baseURLEnv: "ACME_BASE_URL", placeholderPrefix: ""),
+            description: nil, environment: environment(fixture, value: "acme-" + String(repeating: "q9", count: 10)),
+            checker: .fixed(.works(200)))
+        #expect(outcome.text == """
+            ✓ ACME_KEY stays in 1Password · read it
+              sends to api.acme.example · any method and path
+            → rv run --secret ACME_KEY -- <command>
+
+            """)
+        let again = SecretsFromRun.run(
+            name: "ACME_KEY", reference: "op://Prod/Acme/key", definition: nil, description: nil,
+            environment: environment(fixture, value: "x"), checker: .fixed(.works(200)))
+        #expect(again.text.hasPrefix("✕ ACME_KEY is already defined; --from defines a new secret · nothing saved\n"))
+    }
+}
