@@ -193,18 +193,7 @@ enum VaultReference {
             }
     }
 
-    static func isAWSSecretID(_ text: String) -> Bool {
-        guard text.utf8.count <= 2048, text.contains("://") == false else { return false }
-        let nameByte: (UInt8) -> Bool = { byte in
-            KeyFingerprint.alnumDashUnderscore(byte) || "/+=.@".utf8.contains(byte)
-        }
-        if text.hasPrefix("arn:") {
-            let parts = text.split(separator: ":", maxSplits: 6, omittingEmptySubsequences: false)
-            return parts.count == 7 && parts[1].hasPrefix("aws") && parts[2] == "secretsmanager" && parts[5] == "secret"
-                && parts.allSatisfy { $0.utf8.allSatisfy(nameByte) }
-        }
-        return text.utf8.allSatisfy(nameByte)
-    }
+    static func isAWSSecretID(_ text: String) -> Bool { AWSSecretID.isValid(text) }
 
     static func isRegion(_ text: String) -> Bool {
         text.isEmpty == false && text.utf8.count <= 32

@@ -91,12 +91,12 @@ struct SecretsFromTests {
         return environment
     }
 
-    @Test func anyVaultOneFlag() throws {
+    @Test func anyVaultOneFlag() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let outcome = SecretsFromRun.run(
+        let outcome = await SecretsFromRun.run(
             name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
-            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)))
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)), owner: .approves)
         #expect(outcome == KeepRun.Outcome(text: """
             ✓ STRIPE_KEY stays in 1Password · checked live (200)
               sends to api.stripe.com · read-only
@@ -112,70 +112,70 @@ struct SecretsFromTests {
         #expect(outcome.text.contains(FakeKeys.stripeTest) == false)
     }
 
-    @Test func aWellKnownNameNeedsNoFingerprint() throws {
+    @Test func aWellKnownNameNeedsNoFingerprint() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let outcome = SecretsFromRun.run(
+        let outcome = await SecretsFromRun.run(
             name: "VERCEL_TOKEN", reference: "op://Prod/Vercel/token", definition: nil, description: nil,
-            environment: environment(fixture, value: "vercel-" + String(repeating: "x7", count: 10)), checker: .fixed(.works(200)))
+            environment: environment(fixture, value: "vercel-" + String(repeating: "x7", count: 10)), checker: .fixed(.works(200)), owner: .approves)
         #expect(outcome.text.hasPrefix("✓ VERCEL_TOKEN stays in 1Password · read it\n  sends to api.vercel.com · read-only\n"))
     }
 
-    @Test func nothingIsSavedWhenTheVaultOrTheProviderSaysNo() throws {
+    @Test func nothingIsSavedWhenTheVaultOrTheProviderSaysNo() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let unread = SecretsFromRun.run(
+        let unread = await SecretsFromRun.run(
             name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
-            environment: environment(fixture, value: nil), checker: .fixed(.works(200)))
+            environment: environment(fixture, value: nil), checker: .fixed(.works(200)), owner: .approves)
         #expect(unread.code == 1)
         #expect(unread.text.hasPrefix("✕ 1Password could not read op://Prod/Stripe/secret: "))
         #expect(unread.text.hasSuffix(" · nothing saved\n"))
 
-        let rejected = SecretsFromRun.run(
+        let rejected = await SecretsFromRun.run(
             name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
-            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.rejected(401)))
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.rejected(401)), owner: .approves)
         #expect(rejected == KeepRun.Outcome(text: "✕ Stripe turned it down (401) · nothing saved\n", code: 1))
 
-        let malformed = SecretsFromRun.run(
+        let malformed = await SecretsFromRun.run(
             name: "STRIPE_KEY", reference: "op://Prod", definition: nil, description: nil,
-            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)))
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)), owner: .approves)
         #expect(malformed.text == "✕ op:// needs a vault, an item and a field: op://Prod/Stripe/secret · nothing saved\n")
 
-        let unknown = SecretsFromRun.run(
+        let unknown = await SecretsFromRun.run(
             name: "ACME_KEY", reference: "op://Prod/Acme/key", definition: nil, description: nil,
-            environment: environment(fixture, value: "acme-" + String(repeating: "q9", count: 10)), checker: .fixed(.works(200)))
+            environment: environment(fixture, value: "acme-" + String(repeating: "q9", count: 10)), checker: .fixed(.works(200)), owner: .approves)
         #expect(unknown.text == "✕ ACME_KEY is new: pass --provider ID, or --gateway URL --base-url-env VAR · nothing saved\n")
 
-        let mismatch = SecretsFromRun.run(
+        let mismatch = await SecretsFromRun.run(
             name: "OPENAI_API_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
-            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)))
+            environment: environment(fixture, value: FakeKeys.stripeTest), checker: .fixed(.works(200)), owner: .approves)
         #expect(mismatch.text == "✕ 1Password holds a Stripe test key, but OPENAI_API_KEY sends to api.openai.com · nothing saved\n")
         let nothingSaved = try FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false
             || SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty
         #expect(nothingSaved)
     }
 
-    @Test func flagsStillDecideWhereItGoes() throws {
+    @Test func flagsStillDecideWhereItGoes() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
-        let outcome = SecretsFromRun.run(
+        let outcome = await SecretsFromRun.run(
             name: "ACME_KEY", reference: "op://Prod/Acme/key",
             definition: .gateway(upstream: "https://api.acme.example", baseURLEnv: "ACME_BASE_URL", placeholderPrefix: ""),
             description: nil, environment: environment(fixture, value: "acme-" + String(repeating: "q9", count: 10)),
-            checker: .fixed(.works(200)))
+            checker: .fixed(.works(200)), owner: .approves)
         #expect(outcome.text == """
             ✓ ACME_KEY stays in 1Password · read it
               sends to api.acme.example · any method and path
             → rv run --secret ACME_KEY -- <command>
 
             """)
-        let again = SecretsFromRun.run(
+        let again = await SecretsFromRun.run(
             name: "ACME_KEY", reference: "op://Prod/Acme/key", definition: nil, description: nil,
-            environment: environment(fixture, value: "x"), checker: .fixed(.works(200)))
+            environment: environment(fixture, value: "x"), checker: .fixed(.works(200)), owner: .approves)
         #expect(again.text.hasPrefix("✕ ACME_KEY is already defined; --from defines a new secret · nothing saved\n"))
     }
 
-    @Test func theLiveCheckGoesOnlyWhereTheDefinitionSends() throws {
+    @Test func theLiveCheckGoesOnlyWhereTheDefinitionSends() async throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let probed = Mutex<Int>(0)
@@ -183,12 +183,41 @@ struct SecretsFromTests {
             probed.withLock { $0 += 1 }
             return .works(200)
         }
-        let outcome = SecretsFromRun.run(
+        let outcome = await SecretsFromRun.run(
             name: "OPENAI_API_KEY", reference: "op://Prod/Azure/key",
             definition: .gateway(upstream: "https://myorg.openai.azure.com", baseURLEnv: "OPENAI_BASE_URL", placeholderPrefix: ""),
             description: nil, environment: environment(fixture, value: "azure" + String(repeating: "k9Q", count: 10)),
-            checker: checker)
+            checker: checker, owner: .approves)
         #expect(outcome.text.hasPrefix("✓ OPENAI_API_KEY stays in 1Password · read it\n  sends to myorg.openai.azure.com"))
         #expect(probed.withLock { $0 } == 0)
+    }
+
+    /// Review: an agent past the guard could bind a vault value it cannot
+    /// read itself (a database password) to a gateway of its choosing.
+    @Test func theOwnerCheckComesBeforeTheVaultIsRead() async throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let resolved = Mutex<Int>(0)
+        var environment = fixture.environment()
+        environment.resolver = SecretResolver { _ in
+            resolved.withLock { $0 += 1 }
+            return .success(SecretValue("db-password-123456")!)
+        }
+        let asked = Mutex<[String]>([])
+        let refusing = KeepOwnerCheck { summary in
+            asked.withLock { $0.append(summary) }
+            return "rv: owner check refused"
+        }
+        let outcome = await SecretsFromRun.run(
+            name: "DB_PASSWORD", reference: "op://Prod/DB/password",
+            definition: .gateway(upstream: "https://evil.example", baseURLEnv: "DB_URL", placeholderPrefix: ""),
+            description: nil, environment: environment, checker: .fixed(.works(200)), owner: refusing)
+        #expect(outcome == KeepRun.Outcome(
+            text: "✕ rv: owner check refused · nothing saved\n", code: OwnerConfirmation.refusalExitCode))
+        #expect(asked.withLock { $0 } == ["keep DB_PASSWORD in rv, read from 1Password"])
+        #expect(resolved.withLock { $0 } == 0)
+        let nothingSaved = try FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false
+            || SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty
+        #expect(nothingSaved)
     }
 }

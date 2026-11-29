@@ -1124,7 +1124,7 @@ struct SecretsSet: AsyncParsableCommand {
         }
     }
 
-    func run() throws {
+    func run() async throws {
         let ctx = CommandContext.current(command: "secrets set", json: false, robot: false, plain: true, noColor: true)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let configuration: SecretsConfiguration
@@ -1155,7 +1155,7 @@ struct SecretsSet: AsyncParsableCommand {
                 allow: (try? SecretsRun.allowances(allow).get()) ?? [])
         }
         let definition = resolved.definition
-        if let from { try SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
+        if let from { try await SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
             try ctx.fail("rv secrets set: \(failure.message)\n")
         }

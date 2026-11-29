@@ -508,7 +508,9 @@ public enum VarlockSchema {
         if let named = call.arguments.named["key"] { field = named }
         if field?.isEmpty == true { field = nil }
         id = try (config?.literal("namePrefix") ?? "") + id
-        guard SecretsDecoding.cliToken(id), field.map({ SecretsDecoding.label($0, max: 128) }) ?? true else {
+        guard SecretsDecoding.cliToken(id), AWSSecretID.isValid(id),
+            field.map({ SecretsDecoding.label($0, max: 128) }) ?? true
+        else {
             throw unsupported
         }
         var notes: [String] = []
