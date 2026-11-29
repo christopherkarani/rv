@@ -54,6 +54,7 @@ import Testing
             "host-openclaw-auth",
             "host-antigravity-auth",
             "home-rv-config",
+            "org-key-private",
         ]
     )
     let reason = "Access to a sensitive path is not allowed."
@@ -79,6 +80,10 @@ import Testing
     #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/.hermes/auth.json")?.pattern == "host-hermes-auth")
     #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/.openclaw/credentials/oauth.json")?.pattern == "host-openclaw-auth")
     #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/.gemini/oauth_creds.json")?.pattern == "host-antigravity-auth")
+    // The org policy signing key, wherever `rv managed keygen --out` put it.
+    #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/rv-keys/org-key.private")?.pattern == "org-key-private")
+    #expect(SecretPathCatalog.dayOne.firstMatch(of: "/Volumes/usb/org-key.private")?.category == .credentials)
+    #expect(SecretPathCatalog.dayOne.firstMatch(of: "~/rv-keys/org-key.pub") == nil)
 }
 
 @Test func secretPathCatalog_matchesHomeAliasesAndNewHostSecrets() {
