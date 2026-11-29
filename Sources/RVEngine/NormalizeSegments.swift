@@ -225,7 +225,7 @@ private func expandSegment(_ text: String, depth: Int) -> [String] {
     return out
 }
 
-private func splitTopLevel(_ text: String) -> [String] {
+func splitTopLevel(_ text: String) -> [String] {
     splitTopLevelEvents(text).parts.map(\.piece)
 }
 

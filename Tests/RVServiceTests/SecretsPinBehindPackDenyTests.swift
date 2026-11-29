@@ -157,16 +157,67 @@ import RVDomain
         #expect(HookAuthorization.isPinned(result), "\(command)")
     }
 
-    /// A glob in a database tool's own query text keeps the pack rule
-    /// (corpus `cat.database.mysql.grant-all`, rule guidance `mysql -e
-    /// "GRANT … *.* …"`). An unquoted glob behind another pack deny, or one
-    /// fed by a redirect, still pins.
+    /// A glob behind a pack deny pins, quoted or not: a later
+    /// interpreter or a glob-taking tool expands it.
     @Test(arguments: [
         "git reset --hard; cat *.*",
         "git reset --hard && cat ~/.ssh/id_*",
+        #"git reset --hard; sh -c "cat ~/.ssh/id_*""#,
+        #"git reset --hard; bash -c "cat ~/.ssh/id_*""#,
+        #"git reset --hard; zsh -c "cat ~/.ssh/id_*""#,
+        #"git reset --hard; env sh -c "cat ~/.ssh/id_*""#,
+        #"git reset --hard; eval "cat ~/.ssh/id_*""#,
+        #"git reset --hard; find ~ -name "id_*" -exec cat {} +"#,
+        "git reset --hard; find ~/.ssh -name '*' -print0 | xargs -0 cat",
+        #"git reset --hard; cp ~/.ssh/"id_"* /tmp/x"#,
     ])
     func globBehindAPackDeny_isPinned(_ command: String) {
         expectPinnedSecret(command)
+    }
+
+    /// Not a pin regression: the secret-path guard finds no secret in a
+    /// glob inside Python source at all, with or without a pack deny in
+    /// front. Tracked as a guard follow-up; the pin applies as soon as the
+    /// guard reports a hit.
+    @Test func globInsidePythonSource_isAKnownGuardGap() {
+        let source = #"python -c "import glob; print(open(glob.glob('*.private')[0]).read())""#
+        withKnownIssue("secret-path guard does not read globs in Python source") {
+            expectPinnedSecret("git reset --hard; " + source)
+        }
+        withKnownIssue("secret-path guard does not read globs in Python source") {
+            guard case .deny(let deny) = pack(source).decision else {
+                Issue.record("\(source): \(pack(source).decision)")
+                return
+            }
+            #expect(deny.ruleID.pack == .coreSecrets)
+        }
+    }
+
+    /// The database exception, through the real pipeline with the mysql
+    /// pack loaded: a glob in mysql's own query text keeps
+    /// `database.mysql:grant-all` (corpus `cat.database.mysql.grant-all`).
+    /// The same glob fed through a redirect, a wrapper, or a second
+    /// segment pins.
+    @Test(arguments: [
+        ("mysql GRANT ALL PRIVILEGES ON *.*", "database.mysql:grant-all"),
+        (#"mysql -e "GRANT ALL ON *.* TO x""#, "database.mysql:grant-all"),
+        ("mysql GRANT ALL PRIVILEGES ON *.* < *.private", "core.secrets:org-key-private"),
+        (#"sh -c "mysql GRANT ALL PRIVILEGES ON *.*""#, "core.secrets:org-key-private"),
+        (#"env mysql -e "GRANT ALL ON *.* TO x""#, "core.secrets:org-key-private"),
+        ("mysql GRANT ALL PRIVILEGES ON *.*; cat *.*", "core.secrets:org-key-private"),
+    ])
+    func databaseQueryGlob_keepsTheRuleOnlyForTheToolItself(_ command: String, _ rule: String) {
+        let packs = dayOnePackIDs + [PackID(rawValue: "database.mysql")]
+        let mysql = EvaluateSession(enabledPacks: packs)
+        let request = EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: packs)
+        for result in [mysql.evaluate(request), mysql.evaluateWithSemantics(request)] {
+            guard case .deny(let deny) = result.decision else {
+                Issue.record("\(command) must deny, got \(result.decision)")
+                continue
+            }
+            #expect(deny.ruleID.rawValue == rule, "\(command)")
+            if rule.hasPrefix("core.secrets") { #expect(HookAuthorization.isPinned(result), "\(command)") }
+        }
     }
 
     func expectPinnedSecret(_ command: String, sourceLocation: SourceLocation = #_sourceLocation) {
