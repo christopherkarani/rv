@@ -28,6 +28,8 @@ struct LeakPlan: Sendable, Equatable {
     var offers: [LeakOffer]
     /// Path → the file's new bytes.
     var files: [String: Data]
+    /// Path → the bytes the plan was made from (staged, and on disk).
+    var originals: [String: Data] = [:]
 
     static func make(
         findings: [SecretLeakFinding], defined: Set<String>, staged: (String) -> [UInt8]?,
@@ -38,6 +40,7 @@ struct LeakPlan: Sendable, Equatable {
         var lines: [String: [String]] = [:]
         var texts: [String: String] = [:]
         var names: [String: FoundKeyValue] = [:]
+        var originals: [String: Data] = [:]
         for finding in findings {
             // A value rv already keeps: today's "use it" line, never a second copy.
             guard defined.contains(finding.secret) == false, let language = LeakLanguage(path: finding.path) else {
@@ -48,6 +51,7 @@ struct LeakPlan: Sendable, Equatable {
                     let text = String(bytes: bytes, encoding: .utf8)
                 else { return nil }
                 texts[finding.path] = text
+                originals[finding.path] = Data(bytes)
                 lines[finding.path] = text.components(separatedBy: "\n")
             }
             guard var fileLines = lines[finding.path], let text = texts[finding.path],
@@ -79,7 +83,8 @@ struct LeakPlan: Sendable, Equatable {
             offers.append(LeakOffer(
                 path: finding.path, line: finding.line, key: found.key, name: rewritten.name, value: value))
         }
-        return LeakPlan(offers: offers, files: lines.mapValues { Data($0.joined(separator: "\n").utf8) })
+        return LeakPlan(
+            offers: offers, files: lines.mapValues { Data($0.joined(separator: "\n").utf8) }, originals: originals)
     }
 }
 
@@ -98,6 +103,10 @@ enum LeakScreen {
 
     static let done = "✓ Kept, line rewritten, committed.\n"
     static let doneMany = "✓ Kept, lines rewritten, committed.\n"
+
+    static func changed(_ path: String) -> String {
+        "✕ \(DisplayedText.field(path)) changed while rv asked · nothing rewritten; the key is kept\n"
+    }
 }
 
 /// The commit check with the offer. Today's scan runs first, unchanged;
@@ -114,7 +123,13 @@ enum LeakKeep {
         var staged: @Sendable (String) -> [UInt8]?
         var worktree: @Sendable (String) -> [UInt8]?
         var write: @Sendable (String, Data) -> Bool
-        var restage: @Sendable ([String]) -> Bool
+        /// Stages exactly these bytes at each path (never a pathspec, never the worktree).
+        var restage: @Sendable ([String: Data]) -> Bool
+        /// Touch ID or the login password; the terminal gate alone is not proof.
+        var owner: KeepOwnerCheck
+        /// False for `git commit -- <paths>`: git hands the hook a temporary
+        /// index, and restaging it would leave the key in `.git/index`.
+        var commitsTheIndex: @Sendable () -> Bool
         /// The scan the hook runs: text, and whether it stops the commit.
         var scan: @Sendable () -> Result<(text: String, failed: Bool), CommandFailure>
         var findings: @Sendable () -> [SecretLeakFinding]?
@@ -135,19 +150,24 @@ enum LeakKeep {
                 checker: .live,
                 staged: { SecretGitHook.stagedContents(workTree: workTree, path: $0) },
                 worktree: { path in
-                    readRegularFile(workTree.appendingPathComponent(path), limit: SecretLeakScanner.maximumFileBytes)
+                    contained(path, in: workTree)
+                        .flatMap { readRegularFile($0, limit: SecretLeakScanner.maximumFileBytes) }
                         .map { Array($0) }
                 },
-                write: { path, data in overwrite(workTree.appendingPathComponent(path), with: data) },
-                restage: { SecretGitHook.restage(workTree: workTree, paths: $0) },
+                write: { path, data in contained(path, in: workTree).map { overwrite($0, with: data) } ?? false },
+                restage: { SecretGitHook.restage(workTree: workTree, contents: $0) },
+                owner: .live,
+                commitsTheIndex: { SecretGitHook.commitsTheRealIndex(workTree: workTree) },
                 scan: { SecretsRun.hookRun(workTree: workTree, environment: secrets, palette: palette) },
                 findings: { LeakKeep.findings(workTree: workTree, secrets: secrets) })
         }
     }
 
-    static func hookRun(secrets: SecretsEnvironment, seams: Seams) -> Result<(text: String, failed: Bool), CommandFailure> {
+    static func hookRun(
+        secrets: SecretsEnvironment, seams: Seams
+    ) async -> Result<(text: String, failed: Bool), CommandFailure> {
         let first = seams.scan()
-        guard case .success(let stopped) = first, stopped.failed, seams.gate() == .open,
+        guard case .success(let stopped) = first, stopped.failed, seams.gate() == .open, seams.commitsTheIndex(),
             case .success(let configuration) = SecretsRun.configuration(secrets),
             let findings = seams.findings(),
             let plan = LeakPlan.make(
@@ -159,6 +179,11 @@ enum LeakKeep {
         let answer = seams.ask(LeakScreen.question(plan.offers))?.trimmingCharacters(in: .whitespaces).lowercased()
         guard let answer, answer.isEmpty || answer == "y" || answer == "yes" else {
             return .success((stopped.text, true))
+        }
+        let names = plan.offers.map(\.name).reduce(into: [String]()) { if $0.contains($1) == false { $0.append($1) } }
+        let places = plan.offers.map { "\($0.path):\($0.line)" }.joined(separator: ", ")
+        if let refused = await seams.owner.confirm(KeepOwnerCheck.summary(names, origin: "from \(places)")) {
+            return .success((KeepScreen.ownerRefused(refused) + stopped.text, true))
         }
         var kept: Set<String> = []
         for offer in plan.offers where kept.contains(offer.name) == false {
@@ -179,12 +204,20 @@ enum LeakKeep {
             }
         }
         let paths = plan.files.keys.sorted()
+        // The question waited on a person and a provider: the files must
+        // still be what the plan was made from, staged and on disk.
+        for path in paths {
+            let original = plan.originals[path].map { Array($0) }
+            guard original != nil, seams.staged(path) == original, seams.worktree(path) == original else {
+                return .success((LeakScreen.changed(path) + stopped.text, true))
+            }
+        }
         for path in paths {
             guard let data = plan.files[path], seams.write(path, data) else {
                 return .success(("✕ \(DisplayedText.field(path)) could not be rewritten; the key is kept\n" + stopped.text, true))
             }
         }
-        guard seams.restage(paths) else {
+        guard seams.restage(plan.files) else {
             return .success(("✕ could not stage the rewritten files; the key is kept\n" + stopped.text, true))
         }
         // Never weaker: the commit goes on only if the same scan is clean now.
@@ -201,6 +234,27 @@ enum LeakKeep {
             case .success(let report) = SecretGitHook.scan(workTree: workTree, secrets: resolved.values)
         else { return nil }
         return report.findings
+    }
+
+    /// `root/path`, only when no directory on the way is a symlink: the
+    /// real path of its parent is the real root plus the path's own
+    /// directories. The file itself is then opened with `O_NOFOLLOW`.
+    static func contained(_ path: String, in root: URL) -> URL? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        guard path.hasPrefix("/") == false, parts.isEmpty == false,
+            parts.allSatisfy({ $0.isEmpty == false && $0 != "." && $0 != ".." })
+        else { return nil }
+        func real(_ url: URL) -> String? {
+            guard let resolved = realpath(url.path, nil) else { return nil }
+            defer { free(resolved) }
+            return String(cString: resolved)
+        }
+        guard let top = real(root) else { return nil }
+        let directories = parts.dropLast().joined(separator: "/")
+        let parent = directories.isEmpty ? root : root.appendingPathComponent(directories, isDirectory: true)
+        let expected = directories.isEmpty ? top : (top == "/" ? "/" : top + "/") + directories
+        guard real(parent) == expected else { return nil }
+        return root.appendingPathComponent(path)
     }
 
     /// A regular file's bytes (never through a symlink), or nil past `limit`.

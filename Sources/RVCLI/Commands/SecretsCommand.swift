@@ -1355,7 +1355,7 @@ struct SecretsHookRun: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "run", abstract: "Scan staged files. The installed hook runs this.")
 
-    func run() throws {
+    func run() async throws {
         // The same text either way; the glyphs are coloured only on a terminal
         // (git hands the hook the committer's stderr as stdout), never when
         // piped, in CI, under NO_COLOR or TERM=dumb. `plain` would forbid colour.
@@ -1369,7 +1369,7 @@ struct SecretsHookRun: AsyncParsableCommand {
         // with HOME pointed elsewhere must not swap in an empty store.
         let environment = SecretsEnvironment.live(home: try Self.passwdHome() ?? ctx.requireHome())
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
+        switch await LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
         case .failure(let failure): try ctx.fail("rv secrets hook run: \(failure.message)\n")
         case .success(let result):
             if result.failed { try ctx.emit(stdout: result.text, exitCode: 1) }
