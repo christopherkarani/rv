@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVHistory
+import RVLaya
 import RVPolicy
 import RVUndo
 
@@ -62,6 +63,9 @@ enum GatedEffect: Sendable, Equatable {
             let checkpoint: String
             let milliseconds: Double
             let truncated: Bool
+            /// The bundle operating point `action` was read at; nil for
+            /// the fixed runtime thresholds.
+            var thresholds: LayaThresholds? = nil
         }
 
         let at: Date
