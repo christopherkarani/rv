@@ -14,8 +14,8 @@ struct KeyProvider: Sendable, Equatable {
     var probe: KeyProbe?
 }
 
-/// One read-only HTTPS call: a fixed URL and the headers that carry the key.
-/// The key goes only to `url`'s host; the checker follows no redirect.
+/// One read-only HTTPS call: a fixed host and path, and the headers that
+/// carry the key. The key goes only to `host`; the checker follows no redirect.
 struct KeyProbe: Sendable, Equatable {
     enum Credential: Sendable, Equatable {
         /// `Authorization: Bearer <key>`.
@@ -24,10 +24,20 @@ struct KeyProbe: Sendable, Equatable {
         case header(String)
     }
 
-    var url: URL
+    var host: String
+    var path: String
     var credential: Credential
     /// Headers the provider needs beside the key (`anthropic-version`).
     var fixedHeaders: [String: String] = [:]
+
+    /// `https://<host><path>`, or nil if the pair is not a URL.
+    var url: URL? {
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = host
+        components.path = path
+        return components.url
+    }
 
     /// Every header the request sends, the key's included. Callers never print it.
     func headers(for value: FoundKeyValue) -> [String: String] {
@@ -65,19 +75,19 @@ struct RecognisedKey: Sendable, Equatable {
 enum KeyFingerprint {
     static let openAI = KeyProvider(
         id: "openai", displayName: "OpenAI", secretName: "OPENAI_API_KEY",
-        probe: KeyProbe(url: URL(string: "https://api.openai.com/v1/models")!, credential: .bearer))
+        probe: KeyProbe(host: "api.openai.com", path: "/v1/models", credential: .bearer))
     static let anthropic = KeyProvider(
         id: "anthropic", displayName: "Anthropic", secretName: "ANTHROPIC_API_KEY",
         probe: KeyProbe(
-            url: URL(string: "https://api.anthropic.com/v1/models")!, credential: .header("x-api-key"),
+            host: "api.anthropic.com", path: "/v1/models", credential: .header("x-api-key"),
             fixedHeaders: ["anthropic-version": "2023-06-01"]))
     static let stripe = KeyProvider(
         id: "stripe", displayName: "Stripe", secretName: "STRIPE_SECRET_KEY",
-        probe: KeyProbe(url: URL(string: "https://api.stripe.com/v1/balance")!, credential: .bearer))
+        probe: KeyProbe(host: "api.stripe.com", path: "/v1/balance", credential: .bearer))
     static let github = KeyProvider(
         id: "github", displayName: "GitHub", secretName: "GITHUB_TOKEN",
         probe: KeyProbe(
-            url: URL(string: "https://api.github.com/user")!, credential: .bearer,
+            host: "api.github.com", path: "/user", credential: .bearer,
             fixedHeaders: ["Accept": "application/vnd.github+json"]))
 
     static let providers = [openAI, anthropic, stripe, github]

@@ -82,7 +82,7 @@ enum SecretsFromRun {
         // Checked live only at the host the definition sends to: never an
         // Azure or OpenRouter key to api.openai.com.
         var probe = recognised?.provider.probe ?? KeyFingerprint.provider(forSecretName: name)?.probe
-        if let host = probe?.url.host?.lowercased(), KeepCore.upstreamHost(definition)?.lowercased() != host { probe = nil }
+        if let host = probe?.host.lowercased(), KeepCore.upstreamHost(definition)?.lowercased() != host { probe = nil }
         let check = probe.map { checker.check($0, value) }
         if case .rejected? = check, let check {
             return refuse(KeepScreen.rejected(recognised, check: check).replacingOccurrences(

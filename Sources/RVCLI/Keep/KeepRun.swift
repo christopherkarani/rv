@@ -76,7 +76,7 @@ enum KeepCore {
         } else {
             host = nil
         }
-        guard let host, host.lowercased() == probe.url.host?.lowercased() else { return nil }
+        guard let host, host.lowercased() == probe.host.lowercased() else { return nil }
         return probe
     }
 

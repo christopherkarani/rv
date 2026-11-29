@@ -57,9 +57,9 @@ struct KeyFingerprintTests {
     @Test func probesAreReadOnlyHTTPSCallsToTheProvidersOwnHost() throws {
         for provider in KeyFingerprint.providers {
             let probe = try #require(provider.probe)
-            #expect(probe.url.scheme == "https")
+            #expect(probe.url?.scheme == "https")
             let defaults = try #require(KnownSecretDefaults.gateway(for: provider.secretName))
-            #expect(probe.url.host == URL(string: defaults.upstream)?.host)
+            #expect(probe.host == URL(string: defaults.upstream)?.host)
         }
         let headers = KeyFingerprint.anthropic.probe!.headers(for: FoundKeyValue("k-123"))
         #expect(headers["x-api-key"] == "k-123")
@@ -311,7 +311,7 @@ struct KeepTests {
             agents: [], description: nil, environment: fixture.environment()).get()
         let probed = Mutex<[String]>([])
         let checker = KeyChecker { probe, _ in
-            probed.withLock { $0.append(probe.url.host ?? "") }
+            probed.withLock { $0.append(probe.host) }
             return .works(200)
         }
         let outcome = await KeepRun.run(

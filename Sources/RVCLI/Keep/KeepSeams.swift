@@ -13,7 +13,8 @@ struct KeyChecker: Sendable {
     static let timeout: TimeInterval = 8
 
     static let live = KeyChecker { probe, value in
-        var request = URLRequest(url: probe.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        guard let url = probe.url else { return .offline }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = "GET"
         request.httpShouldHandleCookies = false
         for (name, text) in probe.headers(for: value) { request.setValue(text, forHTTPHeaderField: name) }
