@@ -28,7 +28,8 @@ struct ConsoleConnection: Codable, Equatable, Sendable {
     }
 }
 
-/// `rv connect status` (and its alias `rv audit forward status`): is this
+/// `rv connect status` (and its alias `rv audit forward status`, which
+/// `CommandAlias.expanded` in main.swift rewrites before parsing): is this
 /// machine still sending, how far behind is it, and what went wrong last.
 /// Read-only: it reads `audit-forward/` and the audit trail, never the
 /// token, never the network, and never moves a cursor.
