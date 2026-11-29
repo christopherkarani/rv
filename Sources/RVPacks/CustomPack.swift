@@ -72,6 +72,7 @@ public enum CustomPack {
         // Two parsers read this file (JSONSerialization keeps a repeated
         // key's last value, JSONDecoder its first), so a repeated key could
         // make the id rv checks differ from the id it loads. Refuse it.
+        if let why = JSONKeyScan.encodingProblem(data) { return refuse(why) }
         if let why = JSONKeyScan.duplicateKeyProblem(data) { return refuse(why) }
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
             return refuse("not valid JSON (a pack is one JSON object)")
@@ -311,13 +312,13 @@ public struct CustomPackSet: Equatable, Sendable {
                     || loaded.contains(where: { $0.id == document.id }):
                 refused.append(CustomPackProblem(
                     fileName: entry.fileName, packID: CustomPack.packID(stem: String(entry.fileName.dropLast(5))),
-                    why: "id must be custom.<file name>"))
+                    why: "id must be custom.<file name>", keywords: document.keywords))
             case .success(let document) where loaded.count < CustomPackLimits.maxPacks:
                 loaded.append(document)
             case .success(let document):
                 refused.append(CustomPackProblem(
                     fileName: entry.fileName, packID: document.id,
-                    why: "rv reads at most \(CustomPackLimits.maxPacks) custom packs"))
+                    why: "rv reads at most \(CustomPackLimits.maxPacks) custom packs", keywords: document.keywords))
             case .failure(let problem):
                 refused.append(problem)
             }
@@ -335,6 +336,18 @@ public struct CustomPackSet: Equatable, Sendable {
 /// written with a backslash escape (`"\u0069d"` is `"id"`), which would let
 /// two spellings name one key. Scans bytes only; the parsers decide the rest.
 enum JSONKeyScan {
+    /// The key scan reads UTF-8 bytes, but both parsers also take UTF-16
+    /// and UTF-32, which the scan would read out of step. A pack is one
+    /// UTF-8 JSON object: no NUL byte, valid UTF-8, `{` first.
+    static func encodingProblem(_ data: Data) -> String? {
+        let bytes = [UInt8](data)
+        let first = bytes.first { $0 != 0x20 && $0 != 0x09 && $0 != 0x0A && $0 != 0x0D }
+        guard bytes.contains(0) == false, first == UInt8(ascii: "{"),
+              String(validating: bytes, as: UTF8.self) != nil
+        else { return "not UTF-8 JSON (a pack is one JSON object, saved as UTF-8)" }
+        return nil
+    }
+
     static func duplicateKeyProblem(_ data: Data) -> String? {
         let bytes = [UInt8](data)
         // One entry per open container: nil for an array, the keys so far for an object.

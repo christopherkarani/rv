@@ -183,6 +183,37 @@ import RVDomain
         #expect(set.refused.map(\.fileName) == ["aaa.json"])
     }
 
+    @Test func nonUTF8Input_isRefusedBeforeTheKeyScan() throws {
+        let utf8 = Self.text(Self.pack())
+        // UTF-16 and UTF-32: both parsers read them, the key scan would not.
+        for encoding in [String.Encoding.utf16LittleEndian, .utf16BigEndian, .utf16, .utf32LittleEndian, .utf32] {
+            let data = try #require(utf8.data(using: encoding))
+            #expect(Self.why(Self.load(data))?.contains("not UTF-8 JSON") == true, "\(encoding)")
+        }
+        // A spoof only another encoding would show: refused, never loaded.
+        let spoof = utf8.replacingOccurrences(of: #""id":"custom.acme""#, with: #""id":"custom.acme","id":"custom.aaa""#)
+        let wide = try #require(spoof.data(using: .utf16LittleEndian))
+        #expect(Self.why(Self.load(wide))?.contains("not UTF-8 JSON") == true)
+        #expect(Self.why(Self.load(Data(("[" + utf8 + "]").utf8)))?.contains("not UTF-8 JSON") == true)
+        #expect(Self.why(Self.load(Data((utf8 + "\u{0}").utf8)))?.contains("not UTF-8 JSON") == true)
+        // Leading whitespace is fine.
+        #expect((try? Self.load(Data(("\n  " + utf8).utf8)).get()) != nil)
+    }
+
+    @Test func setRefusals_keepTheDocumentsKeywords() throws {
+        let acme = try Self.load(Self.pack()).get()
+        let mismatch = CustomPackSet(results: [(fileName: "aaa.json", result: .success(acme))])
+        #expect(mismatch.refused.first?.keywords == ["acme"])
+        let many = try (0..<(CustomPackLimits.maxPacks + 1)).map { index in
+            let stem = String(format: "p%03d", index)
+            let document = try Self.load(Self.pack(id: "custom.\(stem)"), fileName: stem + ".json").get()
+            return (fileName: stem + ".json", result: Result<PackDocument, CustomPackProblem>.success(document))
+        }
+        let capped = CustomPackSet(results: many)
+        #expect(capped.refused.count == 1)
+        #expect(capped.refused.first?.keywords == ["acme"])
+    }
+
     @Test func refusal_keepsKeywords_andLibraryFailsClosedForThem() throws {
         let low = Self.pack(rules: [Self.rule(["severity": "low"])])
         guard case .failure(let problem) = Self.load(low) else {

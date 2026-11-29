@@ -198,9 +198,15 @@ public enum DoctorSnapshotBuilder {
         guard refused.isEmpty == false else {
             return DoctorCheck(id: .packs, status: .ok, message: dayOnePacksLoadedMessage)
         }
-        let notes = refused.map { "\($0.label) not loaded: \(DisplayedText.field($0.why))" }
+        let notes = refused.map { problem in
+            "\(problem.label) not loaded: \(DisplayedText.field(problem.why))"
+                + (problem.keywords.isEmpty ? " (nothing stands in for it: its commands are not stopped)" : "")
+        }
+        // A refused pack with keywords still stops its commands (a stand-in
+        // rule); one without stops nothing, so that is an error.
+        let open = refused.contains { $0.keywords.isEmpty }
         return DoctorCheck(
-            id: .packs, status: .warning,
+            id: .packs, status: open ? .error : .warning,
             message: ([dayOnePacksLoadedMessage] + notes).joined(separator: "; ") + " (rv packs test <id>)")
     }
 
