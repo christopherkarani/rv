@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-28
+
 ### Added
 
 - `rv keep`: copy a key from a dashboard and type one word (v6c, "Copy. Keep. Done."). rv reads the clipboard (macOS: the pasteboard; Linux: `wl-paste` or `xclip` when installed; piped stdin when there is one), knows the provider from the key's own shape (OpenAI, Anthropic, Stripe, GitHub), names it (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `STRIPE_SECRET_KEY`, `GITHUB_TOKEN`), checks it with one read-only call to the provider (no redirect followed; a key the provider turns down with 401 is not kept), keeps it as `rv secrets add NAME` would with the known defaults, and wipes the clipboard only if it still holds that key: `◆ rv a Stripe test key, from your clipboard` / `✓ Kept as STRIPE_SECRET_KEY · works (200) · clipboard wiped`. Bare `rv keep` never replaces a key rv keeps; `rv keep NAME` does, and refuses a key whose provider sends somewhere else than NAME. Your own terminal only, and then Touch ID or your login password (the owner check `rv setup keys` uses) before the key is checked or kept: agents get rv's self-protection stop, and no value is ever printed. The live call goes only to the host the key will be sent to.
@@ -491,7 +493,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - Single-source evaluation, explain and lock modules, closed evaluation outcome state machine, typed wire enums, and an agent harness. (#10, #11, #19, #20, #24, #34, #35, #48, #50, #52, #55, #56, #74)
 
-[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/christopherkarani/rv/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/christopherkarani/rv/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/christopherkarani/rv/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/christopherkarani/rv/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/christopherkarani/rv/compare/v0.1.5...v0.2.0
