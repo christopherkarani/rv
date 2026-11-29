@@ -274,7 +274,7 @@ struct LeakKeepTests {
         let result = try await LeakKeep.hookRun(secrets: fixture.environment(), seams: seams(world, owner: refusing)).get()
         #expect(result.text == "✕ rv: owner check refused · nothing kept\n" + Self.stop)
         #expect(result.failed)
-        #expect(asked.withLock { $0 } == ["keep ANTHROPIC_API_KEY in rv (from config.ts:3)"])
+        #expect(asked.withLock { $0 } == ["keep ANTHROPIC_API_KEY in rv (an Anthropic key at config.ts:3)"])
         #expect(stored(fixture, "ANTHROPIC_API_KEY") == nil)
         #expect(world.files.withLock { $0["config.ts"] } == Data(Self.file.utf8))
         #expect(world.staged.withLock { $0["config.ts"] } == Data(Self.file.utf8))
@@ -302,6 +302,12 @@ struct LeakKeepTests {
         _ = try Self.git(work, ["init", "-q"])
         let gitDirectory = work.appendingPathComponent(".git").path
         #expect(SecretGitHook.commitsTheRealIndex(workTree: work, environment: [:]))
+        // What git 2.43 passes for a plain `git commit`: relative to the hook's
+        // directory, the top of the work tree.
+        #expect(SecretGitHook.commitsTheRealIndex(
+            workTree: work, environment: ["GIT_INDEX_FILE": ".git/index"], currentDirectory: work.path))
+        #expect(SecretGitHook.commitsTheRealIndex(
+            workTree: work, environment: ["GIT_INDEX_FILE": ".git/next-index-7.lock"], currentDirectory: work.path) == false)
         #expect(SecretGitHook.commitsTheRealIndex(workTree: work, environment: ["GIT_INDEX_FILE": gitDirectory + "/index"]))
         #expect(SecretGitHook.commitsTheRealIndex(workTree: work, environment: ["GIT_INDEX_FILE": gitDirectory + "/index.lock"]))
         #expect(SecretGitHook.commitsTheRealIndex(
@@ -372,5 +378,14 @@ struct LeakKeepTests {
         #expect(LeakKeep.contained("sub/config.ts", in: root) == nil)
         #expect(LeakKeep.contained("real/../sub/config.ts", in: root) == nil)
         #expect(LeakKeep.contained("/etc/passwd", in: root) == nil)
+        #expect(LeakKeep.readRegularFile("real/config.ts", in: root, limit: 100) == Data("x\n".utf8))
+        #expect(LeakKeep.readRegularFile("sub/config.ts", in: root, limit: 100) == nil)
+        #expect(LeakKeep.overwrite("sub/config.ts", in: root, with: Data("y\n".utf8)) == false)
+        #expect(try String(contentsOf: outside.appendingPathComponent("config.ts"), encoding: .utf8) == "x\n")
+        // A hard link could point anywhere: refused too.
+        try FileManager.default.linkItem(
+            at: outside.appendingPathComponent("config.ts"), to: root.appendingPathComponent("hard.ts"))
+        #expect(LeakKeep.readRegularFile("hard.ts", in: root, limit: 100) == nil)
+        #expect(LeakKeep.overwrite("hard.ts", in: root, with: Data("y\n".utf8)) == false)
     }
 }

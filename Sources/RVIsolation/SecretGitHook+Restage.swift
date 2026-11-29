@@ -31,10 +31,11 @@ extension SecretGitHook {
     /// temporary `next-index-*.lock` of `git commit -- <paths>` (and
     /// anything else), where `.git/index` would keep the key.
     public static func commitsTheRealIndex(
-        workTree: URL, environment: [String: String] = ProcessInfo.processInfo.environment
+        workTree: URL, environment: [String: String] = ProcessInfo.processInfo.environment,
+        currentDirectory: String = FileManager.default.currentDirectoryPath
     ) -> Bool {
         guard let index = environment["GIT_INDEX_FILE"], index.isEmpty == false else { return true }
-        let current = FileManager.default.currentDirectoryPath
+        let current = currentDirectory
         let path = index.hasPrefix("/") ? index : current + "/" + index
         guard let git = SecretCommandProviders.executable("git", environment: ProcessInfo.processInfo.environment),
             let run = BoundedProcess.run(

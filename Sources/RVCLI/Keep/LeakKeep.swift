@@ -150,11 +150,9 @@ enum LeakKeep {
                 checker: .live,
                 staged: { SecretGitHook.stagedContents(workTree: workTree, path: $0) },
                 worktree: { path in
-                    contained(path, in: workTree)
-                        .flatMap { readRegularFile($0, limit: SecretLeakScanner.maximumFileBytes) }
-                        .map { Array($0) }
+                    readRegularFile(path, in: workTree, limit: SecretLeakScanner.maximumFileBytes).map { Array($0) }
                 },
-                write: { path, data in contained(path, in: workTree).map { overwrite($0, with: data) } ?? false },
+                write: { path, data in overwrite(path, in: workTree, with: data) },
                 restage: { SecretGitHook.restage(workTree: workTree, contents: $0) },
                 owner: .live,
                 commitsTheIndex: { SecretGitHook.commitsTheRealIndex(workTree: workTree) },
@@ -181,8 +179,10 @@ enum LeakKeep {
             return .success((stopped.text, true))
         }
         let names = plan.offers.map(\.name).reduce(into: [String]()) { if $0.contains($1) == false { $0.append($1) } }
-        let places = plan.offers.map { "\($0.path):\($0.line)" }.joined(separator: ", ")
-        if let refused = await seams.owner.confirm(KeepOwnerCheck.summary(names, origin: "from \(places)")) {
+        // Repo paths are untrusted text: escaped, as on the question line.
+        let places = plan.offers.map { "\($0.key.phrase) at \(DisplayedText.field($0.path)):\($0.line)" }
+            .joined(separator: ", ")
+        if let refused = await seams.owner.confirm(KeepOwnerCheck.summary(names, origin: places)) {
             return .success((KeepScreen.ownerRefused(refused) + stopped.text, true))
         }
         var kept: Set<String> = []
@@ -257,25 +257,50 @@ enum LeakKeep {
         return root.appendingPathComponent(path)
     }
 
-    /// A regular file's bytes (never through a symlink), or nil past `limit`.
-    static func readRegularFile(_ url: URL, limit: Int) -> Data? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    /// `path` under `root`, opened one directory at a time with
+    /// `openat(O_DIRECTORY | O_NOFOLLOW)` and the file with `O_NOFOLLOW`, so
+    /// no symlink anywhere on the way is followed even if one appears after
+    /// `contained` looked. -1 when anything on the way is not plain.
+    static func openBeneath(_ path: String, in root: URL, flags: Int32) -> Int32 {
+        guard contained(path, in: root) != nil else { return -1 }
+        let parts = path.split(separator: "/").map(String.init)
+        guard let last = parts.last else { return -1 }
+        var directory = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard directory >= 0 else { return -1 }
+        for part in parts.dropLast() {
+            let next = openat(directory, part, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            close(directory)
+            guard next >= 0 else { return -1 }
+            directory = next
+        }
+        let fd = openat(directory, last, flags | O_NOFOLLOW | O_CLOEXEC)
+        close(directory)
+        return fd
+    }
+
+    /// A plain file: regular, one link (a hard link could point outside the repository).
+    static func isPlainFile(_ fd: Int32) -> stat? {
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink == 1 else { return nil }
+        return info
+    }
+
+    /// A plain file's bytes under `root`, or nil past `limit`.
+    static func readRegularFile(_ path: String, in root: URL, limit: Int) -> Data? {
+        let fd = openBeneath(path, in: root, flags: O_RDONLY)
         guard fd >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, Int(info.st_size) <= limit else { return nil }
+        guard let info = isPlainFile(fd), Int(info.st_size) <= limit else { return nil }
         guard let data = try? handle.readToEnd() ?? Data(), data.count <= limit else { return nil }
         return data
     }
 
-    /// The file's bytes replaced in place, so its mode and owner stay;
-    /// never through a symlink.
-    static func overwrite(_ url: URL, with data: Data) -> Bool {
-        let fd = open(url.path, O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
+    /// The file's bytes replaced in place, so its mode and owner stay.
+    static func overwrite(_ path: String, in root: URL, with data: Data) -> Bool {
+        let fd = openBeneath(path, in: root, flags: O_WRONLY)
         guard fd >= 0 else { return false }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return false }
+        guard isPlainFile(fd) != nil else { return false }
         do {
             try handle.truncate(atOffset: 0)
             try handle.write(contentsOf: data)
