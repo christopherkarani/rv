@@ -189,11 +189,11 @@ struct AuditForwardTests {
         ])
         let resolver = SecretResolver { _ in .success(SecretValue("tok123")!) }
         let resolved = try AuditForwardRun.resolveHeaders(
-            ["Authorization": "Bearer ${secret:SIEM}", "X-Plain": "p"], secrets: { .success(secrets) }, resolver: resolver, policy: nil
+            ["Authorization": "Bearer ${secret:SIEM}", "X-Plain": "p"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: nil
         ).get()
         #expect(resolved == ["Authorization": "Bearer tok123", "X-Plain": "p"])
         #expect((try? AuditForwardRun.resolveHeaders(
-            ["A": "${secret:NOPE}"], secrets: { .success(secrets) }, resolver: resolver, policy: nil).get()) == nil)
+            ["A": "${secret:NOPE}"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: nil).get()) == nil)
 
         let sentence = "ok: every MCP server is governed by rv, allowed direct, or disabled"
         let raw = "\u{1B}[2J\u{1B}[H" + sentence + "\u{2028}" + sentence + "\u{202E}" + sentence
@@ -210,7 +210,7 @@ struct AuditForwardTests {
         #expect(header.message.contains("\\u202e"))
         #expect(header.message.contains("\\\\u001b") == false)
         guard case .failure(let secret) = AuditForwardRun.resolveHeaders(
-            ["A": "${secret:\(raw)}"], secrets: { .success(secrets) }, resolver: resolver, policy: nil)
+            ["A": "${secret:\(raw)}"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: nil)
         else {
             Issue.record("unknown header secret was accepted")
             return
@@ -289,7 +289,7 @@ struct AuditForwardTests {
             return .success(SecretValue("tok123")!)
         }
         guard case .failure(let failure) = AuditForwardRun.resolveHeaders(
-            ["Authorization": "Bearer ${secret:SIEM}"], secrets: { .success(secrets) }, resolver: resolver, policy: nil)
+            ["Authorization": "Bearer ${secret:SIEM}"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: nil)
         else {
             Issue.record("an expired header secret was sent")
             return
@@ -328,7 +328,7 @@ struct AuditForwardTests {
         }
         let policy = try ManagedPolicy.decode(Data(#"{"version":1,"secrets":{"allowedSources":["keychain"]}}"#.utf8)).get()
         guard case .failure(let refused) = AuditForwardRun.resolveHeaders(
-            ["Authorization": "Bearer ${secret:SIEM}"], secrets: { .success(secrets) }, resolver: resolver, policy: policy)
+            ["Authorization": "Bearer ${secret:SIEM}"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: policy)
         else {
             Issue.record("a header secret from a disallowed source was resolved")
             return
@@ -352,7 +352,7 @@ struct AuditForwardTests {
             return .success(SecretValue("tok123")!)
         }
         guard case .failure(let refused) = AuditForwardRun.resolveHeaders(
-            ["Authorization": "Bearer ${secret:SIEM}"], secrets: { .success(secrets) }, resolver: resolver, policy: nil)
+            ["Authorization": "Bearer ${secret:SIEM}"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: nil)
         else {
             Issue.record("an AWS credential set was resolved into a header")
             return
@@ -368,7 +368,7 @@ struct AuditForwardTests {
                     upstream: try #require(URL(string: "https://siem.example.com")), baseURLEnv: "SIEM_URL")))
         ])
         guard case .failure(let refusedOAuth) = AuditForwardRun.resolveHeaders(
-            ["Authorization": "Bearer ${secret:SIEM}"], secrets: { .success(oauth) }, resolver: resolver, policy: nil)
+            ["Authorization": "Bearer ${secret:SIEM}"], destination: nil, binding: .unbound, secrets: { .success(oauth) }, resolver: resolver, policy: nil)
         else {
             Issue.record("an OAuth token was minted into a header")
             return
@@ -384,7 +384,7 @@ struct AuditForwardTests {
         let resolver = SecretResolver { _ in .success(SecretValue("tok123")!) }
         let policy = try ManagedPolicy.decode(Data(#"{"version":1,"secrets":{"allowEnvironmentDelivery":false}}"#.utf8)).get()
         let headers = try AuditForwardRun.resolveHeaders(
-            ["Authorization": "Bearer ${secret:SIEM}"], secrets: { .success(secrets) }, resolver: resolver, policy: policy
+            ["Authorization": "Bearer ${secret:SIEM}"], destination: nil, binding: .unbound, secrets: { .success(secrets) }, resolver: resolver, policy: policy
         ).get()
         #expect(headers == ["Authorization": "Bearer tok123"])
     }
@@ -405,7 +405,8 @@ struct AuditForwardTests {
             ).utf8)).get(),
             sha256: "abc", isSigned: true, directory: "/managed"))
         guard case .failure(let refused) = AuditForwardRun.headers(
-            to: nil, flags: [], managed: managed, secrets: { .success(secrets) }, resolver: resolver)
+            to: nil, flags: [], managed: managed, destination: URL(string: "https://org.example/ingest")!,
+            binding: .unbound, secrets: { .success(secrets) }, resolver: resolver)
         else {
             Issue.record("a policy header secret from a disallowed source was resolved")
             return
@@ -415,12 +416,14 @@ struct AuditForwardTests {
         #expect(resolved.withLock { $0 } == 0)
 
         let allowed = try AuditForwardRun.headers(
-            to: nil, flags: [], managed: .none, secrets: { .success(secrets) }, resolver: resolver
+            to: nil, flags: [], managed: .none, destination: URL(string: "https://org.example/ingest")!,
+            binding: .unbound, secrets: { .success(secrets) }, resolver: resolver
         ).get()
         #expect(allowed.isEmpty, "no managed policy means no organization headers")
         // --to drops the organization's headers; the operator's own flags still obey the policy.
         guard case .failure(let flagRefused) = AuditForwardRun.headers(
             to: "https://siem.example/hook", flags: ["X-Token=${secret:SIEM}"], managed: managed,
+            destination: URL(string: "https://siem.example/hook")!, binding: .unbound,
             secrets: { .success(secrets) }, resolver: resolver)
         else {
             Issue.record("a flag header secret from a disallowed source was resolved")
@@ -428,6 +431,68 @@ struct AuditForwardTests {
         }
         #expect(flagRefused.message.hasPrefix("header secret SIEM: organization policy:"))
         #expect(resolved.withLock { $0 } == 0)
+    }
+
+    /// H1: the console token `rv connect` stored goes only to the ingest
+    /// origin console.json records. A forward anywhere else is refused
+    /// before rv reads the token.
+    @Test func consoleTokenResolvesOnlyForItsIngestOrigin() throws {
+        let config = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-bind-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: config) }
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let connection = ConsoleConnection(
+            console: "https://console.example.com", ingest: "https://console.example.com/api/v1/ingest",
+            organization: "Acme", device: "chris-mbp", connectedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            tokenSecret: "RV_CONSOLE_TOKEN")
+        #expect(connection.save(config))
+        let binding = HeaderSecretBinding.recorded(configDirectory: config)
+        #expect(binding == HeaderSecretBinding(origins: ["RV_CONSOLE_TOKEN": "https://console.example.com"]))
+        #expect(HeaderSecretBinding.recorded(configDirectory: config.appendingPathComponent("none")) == .unbound)
+
+        let secrets = SecretsConfiguration(secrets: [
+            SecretDefinition(name: "RV_CONSOLE_TOKEN", source: .hostEnvironment(variable: "T"), delivery: .environment),
+            SecretDefinition(name: "SIEM", source: .hostEnvironment(variable: "S"), delivery: .environment),
+        ])
+        let reads = Mutex(0)
+        let resolver = SecretResolver { _ in
+            reads.withLock { $0 += 1 }
+            return .success(SecretValue("tok123")!)
+        }
+        let header = ["Authorization": "Bearer ${secret:RV_CONSOLE_TOKEN}"]
+        func resolve(_ destination: String?) -> Result<[String: String], CommandFailure> {
+            AuditForwardRun.resolveHeaders(
+                header, destination: destination.map { URL(string: $0)! }, binding: binding,
+                secrets: { .success(secrets) }, resolver: resolver, policy: nil)
+        }
+        for elsewhere in [
+            "https://attacker.example/x", "https://console.example.com.attacker.example/api/v1/ingest",
+            "http://console.example.com/api/v1/ingest", "https://console.example.com:8443/api/v1/ingest", nil,
+        ] as [String?] {
+            guard case .failure(let refused) = resolve(elsewhere) else {
+                Issue.record("the console token resolved for \(elsewhere ?? "no destination")")
+                continue
+            }
+            #expect(refused.message == "header secret RV_CONSOLE_TOKEN goes only to https://console.example.com, "
+                + "the console rv connect linked; rv will not send it anywhere else")
+        }
+        #expect(reads.withLock { $0 } == 0, "a refused destination must not read the token")
+        #expect(try resolve("https://console.example.com/api/v1/ingest").get() == ["Authorization": "Bearer tok123"])
+        #expect(try resolve("https://CONSOLE.example.com:443/other").get() == ["Authorization": "Bearer tok123"])
+        // Other secrets are not bound.
+        #expect(try AuditForwardRun.resolveHeaders(
+            ["X": "${secret:SIEM}"], destination: URL(string: "https://siem.example/hook")!, binding: binding,
+            secrets: { .success(secrets) }, resolver: resolver, policy: nil).get() == ["X": "tok123"])
+        // The run path: --to elsewhere with the token is refused the same way.
+        guard case .failure(let viaFlags) = AuditForwardRun.headers(
+            to: "https://attacker.example/x", flags: ["Authorization=Bearer ${secret:RV_CONSOLE_TOKEN}"], managed: .none,
+            destination: URL(string: "https://attacker.example/x")!, binding: .recorded(configDirectory: config),
+            secrets: { .success(secrets) }, resolver: resolver)
+        else {
+            Issue.record("rv audit forward --to elsewhere resolved the console token")
+            return
+        }
+        #expect(viaFlags.message.hasPrefix("header secret RV_CONSOLE_TOKEN goes only to"))
     }
 
     @Test func cursorPathEscapesControlsFromHome() throws {

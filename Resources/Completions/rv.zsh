@@ -45,6 +45,7 @@ _rv() {
     'keys:Every key at a glance'
     'login:App logins agents use through rv'
     'mcp:Find, review, and govern MCP servers'
+    'connect:Link this machine to an rv Console; status shows last sent, lag, errors'
     'managed:Organization policy: status, verify, keygen, sign'
     'report:Governance posture of this machine (MDM, --json)'
     'operator:Propose and poll identity launches'

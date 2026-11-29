@@ -65,6 +65,7 @@ struct CommandVocabularyTests {
             "rv guard <host> = rv host mode <host> block",
             "rv watch <host> = rv host mode <host> observe",
             "rv secrets add = rv secrets set",
+            "rv audit forward status = rv connect status",
         ])
     }
 

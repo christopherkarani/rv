@@ -44,6 +44,7 @@ public struct RV: AsyncParsableCommand {
             HostCommand.self,
             PauseCommand.self,
             Audit.self,
+            Connect.self,
             Secrets.self,
             Keys.self,
             Login.self,

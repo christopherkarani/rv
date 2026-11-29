@@ -124,6 +124,12 @@ private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling", "tune", "term",
     // `rv keys forget`: `keys` alone only reads, so the removal word is the one needed.
     "forget",
+    // `rv connect` is a verb, not a subcommand: listed so a script or a
+    // program read from stdin (`echo rv connect | sh`) is caught too.
+    "connect",
+    // `rv audit forward --to …` aims the audit trail and the console token
+    // elsewhere (`isRedirectingAuditForward`); `audit` alone is an everyday word.
+    "forward",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,

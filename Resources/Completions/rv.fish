@@ -43,6 +43,7 @@ complete -c rv -n "__fish_use_subcommand" -a "secrets" -d "Secrets agents use th
 complete -c rv -n "__fish_use_subcommand" -a "keys" -d "Every key at a glance"
 complete -c rv -n "__fish_use_subcommand" -a "login" -d "App logins agents use through rv"
 complete -c rv -n "__fish_use_subcommand" -a "mcp" -d "Find, review, and govern MCP servers"
+complete -c rv -n "__fish_use_subcommand" -a "connect" -d "Link this machine to an rv Console; status shows last sent, lag, errors"
 complete -c rv -n "__fish_use_subcommand" -a "managed" -d "Organization policy: status, verify, keygen, sign"
 complete -c rv -n "__fish_use_subcommand" -a "report" -d "Governance posture of this machine (MDM, --json)"
 complete -c rv -n "__fish_use_subcommand" -a "operator" -d "Propose and poll identity launches"

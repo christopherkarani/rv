@@ -17,8 +17,11 @@ import RVDomain
 /// (`rv box done`, `rv workspace close`), turning boxed by default on or
 /// off (`rv box default on|off`), switching rv to observe
 /// (`rv setup --observe`), moving found keys into rv's store
-/// (`rv setup keys`), or answering the judge's calls (`rv tune`, whose
-/// answers steer its retrain; `--json` and `--export` only read). `evaluate` floors such a command at indeterminate
+/// (`rv setup keys`), answering the judge's calls (`rv tune`, whose
+/// answers steer its retrain; `--json` and `--export` only read), linking
+/// this machine to a console (`rv connect`, but not `rv connect status`),
+/// or aiming the audit forward elsewhere
+/// (`rv audit forward --to|--install|--header …${secret:…}`). `evaluate` floors such a command at indeterminate
 /// ("run it in Terminal"): the owner runs rv administration, never the
 /// agent. Reads of rv's config dir are a separate secret-path rule. A bare
 /// help request (`rv uninstall --help`, `isHelpPageRequest`) runs nothing
@@ -227,7 +230,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
-    "edit", "forget",
+    "edit", "forget", "connect", "forward",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -470,6 +473,18 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     // terminal: an agent holding a pseudo-terminal must not drive it.
     // `--once` prints one frame and reads no key; `--help` is the page.
     if verb == "term" { return printsOneFrame(args[(verbIndex + 1)...]) == false }
+    // `connect` stores a console token and decides where this machine's
+    // audit trail goes: owner only. `connect status` only reads.
+    // Only `status` straight after `connect` reads: `rv connect -- status`
+    // or `rv connect --plain status` may parse as a console URL or as
+    // the link itself.
+    if verb == "connect" {
+        let rest = args[(verbIndex + 1)...]
+        return rest.first != "status" || rest.contains(where: isUnmodelledWord)
+    }
+    if verb == "audit" {
+        return isRedirectingAuditForward(args[(verbIndex + 1)...])
+    }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
     let flags = Set(rest.filter { $0.hasPrefix("-") })
@@ -498,6 +513,23 @@ private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
         words.removeSubrange(view...(view + 1))
     }
     return words.allSatisfy { $0.hasPrefix("--view=") }
+}
+
+/// `rv audit forward` that picks where the audit trail and its header
+/// secrets go: `--to` (another collector), `--install` (a schedule that
+/// keeps sending), or a `--header` value naming `${secret:…}` (rv reads the
+/// secret and sends it). An agent could aim the console token at its own
+/// server. Plain `rv audit forward` sends to the organization's own
+/// endpoint, and `rv audit forward status` (`rv connect status`) only reads.
+/// A `forward` anywhere in the words counts: an option before it may take
+/// a value. Anything a shell expands fails closed.
+private func isRedirectingAuditForward(_ rest: ArraySlice<String>) -> Bool {
+    if rest.contains(where: isUnmodelledWord) { return true }
+    guard rest.contains("forward") else { return false }
+    return rest.contains { word in
+        word == "--to" || word.hasPrefix("--to=") || word == "--install" || word.hasPrefix("--install=")
+            || word.contains("${secret:")
+    }
 }
 
 /// `rv mcp add|remove|onboard` options that take the next word as a value.

@@ -48,6 +48,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case host
     case pause
     case audit
+    case connect
     case secrets
     case keys
     case mcp
@@ -206,6 +207,7 @@ extension HelpTopic {
         case .host: [HostCommand.self]
         case .pause: [PauseCommand.self]
         case .audit: [Audit.self]
+        case .connect: [Connect.self]
         case .secrets: [Secrets.self]
         case .keys: [Keys.self]
         case .mcp: [MCP.self]
