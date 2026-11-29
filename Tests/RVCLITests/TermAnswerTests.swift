@@ -67,6 +67,9 @@ struct TermAnswerTests {
         #expect(outcome == TermAnswerRun.Outcome(ok: true, line: "Approved p-1"))
         #expect(run.stdout.contains("◆ rv  approve this?"), "the same words rv proposals approve prints")
         #expect(fixture.prompt.shown.first?.hasPrefix("approve rv proposal p-1:") == true)
+        // The live loop ticks every frame: the answer lands at the current
+        // time, so a slow run cannot age the confirmation out before refresh.
+        state.tick(Date())
         state.finish(request, ok: true, line: try #require(outcome).line)
         sources.refresh(&state)
         #expect(state.waiting.isEmpty)
