@@ -368,7 +368,7 @@ extension ConnectFlow {
         var options = AuditForwardRun.Options(url: ingest)
         switch AuditForwardRun.headers(
             to: ingest.absoluteString, flags: [header], managed: secrets.managed, destination: ingest,
-            binding: .recorded(configDirectory: configDirectory),
+            binding: .console(ingest: ingest),
             secrets: { SecretsConfiguration.load(configDirectory: secrets.configDirectory) }, resolver: secrets.resolver)
         {
         case .failure(let failure):
