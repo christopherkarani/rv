@@ -229,10 +229,16 @@ import RVPolicy
             Issue.record("an edited custom pack must apply without a daemon restart")
             return
         }
-        // Breaking it takes it out; bundled rules keep working.
+        // Breaking it takes its rules out; bundled rules keep working. It is
+        // still on, so its last-good keywords stand in (review round 2):
+        // its tool stays stopped, fail closed, until the owner fixes it.
         try Self.write("{ nope", "acme.json", home: home)
         let d5 = try await Self.decide("acme nuke --env prod", set, home: home)
-        #expect(d5 == .allow)
+        guard case .deny(let standIn) = d5 else {
+            Issue.record("a broken enabled pack must fail closed: \(d5)")
+            return
+        }
+        #expect(standIn.ruleID.rawValue == "custom.acme:not-loaded")
         let d9 = try await Self.decide("git reset --hard", set, home: home)
         guard case .deny = d9 else {
             Issue.record("a broken custom pack never breaks bundled rules")
@@ -336,6 +342,70 @@ import RVPolicy
         let clean = DoctorSnapshotBuilder.make(
             catalog: try PacksFacade.makeCatalog(home: home), corePacksReady: true, idleExitSeconds: 0, home: try Self.home())
         #expect(clean.checks.first { $0.id == .packs }?.status == .ok)
+    }
+
+    // MARK: - Review round 2: the stand-in survives a file rv cannot read back
+
+    @Test(arguments: ["syntax", "oversize", "symlink", "gone"])
+    func enabledPack_keepsItsLastGoodKeywords(_ breakage: String) async throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        try Self.write(Self.acmeJSON(), "acme.json", home: home)
+        _ = try PacksFacade.enableTightening(home: home, ids: [Self.acme.rawValue])
+        let set = LiveCompileSet(snapshots: nil, catalog: nil, home: home)
+        #expect(try await Self.decide("acme status", set, home: home) == .allow)
+        let file = CustomPackDirectory.url(home: home).appendingPathComponent("acme.json")
+        switch breakage {
+        case "syntax": try Self.write("{ nope", "acme.json", home: home)
+        case "oversize": try Self.write("{" + String(repeating: " ", count: CustomPackLimits.maxFileBytes) + "}", "acme.json", home: home)
+        case "symlink":
+            let target = URL(fileURLWithPath: home.rawValue).appendingPathComponent("elsewhere.json")
+            try Data(Self.acmeJSON().utf8).write(to: target)
+            try FileManager.default.removeItem(at: file)
+            try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+        default: try FileManager.default.removeItem(at: file)
+        }
+
+        let stopped = try await Self.decide("acme deploy --env staging", set, home: home)
+        guard case .deny(let deny) = stopped else {
+            Issue.record("\(breakage): an enabled pack must keep failing closed, got \(stopped)")
+            return
+        }
+        #expect(deny.ruleID.rawValue == "custom.acme:not-loaded")
+        #expect(try await Self.decide("ls -la", set, home: home) == .allow)
+        let refused = PacksFacade.refusedEnabledCustomPacks(home: home)
+        #expect(refused.map(\.label) == ["custom.acme"], "\(breakage)")
+        #expect(refused.first?.keywords == ["acme"], "\(breakage)")
+        if breakage == "gone" { #expect(refused.first?.why.contains("gone") == true) }
+    }
+
+    @Test func doctor_isAnError_whenAnEnabledPackHasNoStandIn() throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        // Never loaded in this process, and its keywords cannot be read.
+        try Self.write("{ nope", "bad.json", home: home)
+        try PacksConfigStore.save(PacksConfig(enabled: ["custom.bad"]), home: home)
+        let doctor = DoctorSnapshotBuilder.make(
+            catalog: try PacksFacade.makeCatalog(home: home), corePacksReady: true, idleExitSeconds: 0, home: home)
+        let packs = try #require(doctor.checks.first { $0.id == .packs })
+        #expect(packs.status == .error)
+        #expect(packs.message.contains("custom.bad not loaded: not valid JSON"))
+        #expect(packs.message.contains("nothing stands in for it"))
+    }
+
+    @Test func writableFolder_reusesRecoveredKeywords_untilAFileChanges() throws {
+        let home = try Self.home()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        try Self.write(Self.acmeJSON(), "acme.json", home: home)
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o770], ofItemAtPath: CustomPackDirectory.url(home: home).path)
+        let first = PackLibraries.scan(home: home).set
+        #expect(first.refused.first?.keywords == ["acme"])
+        #expect(PackLibraries.scan(home: home).set == first)
+        // A changed file is read again: the keywords follow it.
+        try Self.write(Self.acmeJSON().replacingOccurrences(of: #"["acme"]"#, with: #"["acme", "acmectl"]"#),
+                       "acme.json", home: home)
+        #expect(PackLibraries.scan(home: home).set.refused.first?.keywords == ["acme", "acmectl"])
     }
 
     // MARK: - rv packs test / rv packs new

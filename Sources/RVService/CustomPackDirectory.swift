@@ -37,10 +37,10 @@ package enum CustomPackDirectory {
         let folder = url(home: home)
         var info = stat()
         guard lstat(folder.path, &info) == 0 else {
-            return errno == ENOENT ? .empty : .folderRefused("rv cannot read \(folder.path)")
+            return remembering(errno == ENOENT ? .empty : .folderRefused("rv cannot read \(folder.path)"), folder: folder.path, read: [])
         }
         guard (info.st_mode & S_IFMT) == S_IFDIR else {
-            return .folderRefused("\(folder.path) is not a folder")
+            return remembering(.folderRefused("\(folder.path) is not a folder"), folder: folder.path, read: [])
         }
         // A folder others can change refuses every file in it, but each file
         // is still named (with its keywords, so an enabled one fails closed).
@@ -50,17 +50,66 @@ package enum CustomPackDirectory {
             .sorted()
         var stamps: [CustomPackScan.Stamp] = [CustomPackScan.Stamp(name: "", info)]
         var results: [(fileName: String, result: Result<PackDocument, CustomPackProblem>)] = []
-        for name in names.prefix(CustomPackLimits.maxPacks * 4) {
+        let read = Array(names.prefix(maxFiles))
+        for name in read {
             let path = folder.appendingPathComponent(name).path
             let (stamp, result) = loadFile(name: name, path: path, index: index, folderProblem: folderProblem)
             stamps.append(stamp)
             results.append((name, result))
         }
-        return CustomPackScan(stamps: stamps, set: CustomPackSet(results: results))
+        return remembering(
+            CustomPackScan(stamps: stamps, set: CustomPackSet(results: results)), folder: folder.path, read: read, all: names)
     }
+
+    /// Files read per scan; names past it are not opened.
+    private static let maxFiles = CustomPackLimits.maxPacks * 4
 
     /// Validated results by path, reused while the file's stat is the same.
     private static let cache = UnfairLock<[String: (CustomPackScan.Stamp, Result<PackDocument, CustomPackProblem>)]>([:])
+
+    /// Recovered keywords by path while the folder itself is refused, so a
+    /// group-writable folder does not re-read every file on every evaluate.
+    private static let folderRefusedKeywords = UnfairLock<[String: (CustomPackScan.Stamp, [String])]>([:])
+
+    /// The keywords each pack last loaded with, for this process. A pack
+    /// that later fails without readable keywords (a syntax error, over
+    /// 64 KB, a symlink, past the file cap, or gone) still stands in with
+    /// these, so an enabled one keeps stopping its commands. Keyed by the
+    /// packs folder, then the pack id.
+    private static let lastGoodKeywords = UnfairLock<[String: [PackID: [String]]]>([:])
+
+    /// Records what loaded and fills in remembered keywords for what did
+    /// not: a refusal with none, a file past `maxFiles`, or a file gone.
+    private static func remembering(
+        _ scan: CustomPackScan, folder: String, read: [String], all: [String] = []
+    ) -> CustomPackScan {
+        let remembered = lastGoodKeywords.withLock { all -> [PackID: [String]] in
+            var memory = all[folder] ?? [:]
+            for document in scan.set.loaded where memory[document.id] != nil || memory.count < maxFiles {
+                memory[document.id] = document.keywords
+            }
+            if memory.isEmpty == false { all[folder] = memory }
+            return memory
+        }
+        guard remembered.isEmpty == false else { return scan }
+        var refused = scan.set.refused.map { problem -> CustomPackProblem in
+            guard problem.keywords.isEmpty, let id = problem.packID, let keywords = remembered[id] else { return problem }
+            var filled = problem
+            filled.keywords = keywords
+            return filled
+        }
+        let seen = Set(scan.set.loaded.map(\.id)).union(refused.compactMap(\.packID))
+        let readNames = Set(read), allNames = Set(all)
+        for (id, keywords) in remembered.sorted(by: { $0.key.rawValue < $1.key.rawValue }) where seen.contains(id) == false {
+            let fileName = String(id.rawValue.dropFirst(CustomPack.namespace.count + 1)) + ".json"
+            guard readNames.contains(fileName) == false else { continue }
+            let why = allNames.contains(fileName)
+                ? "rv reads at most \(maxFiles) files in the packs folder"
+                : "the file is gone (it loaded earlier)"
+            refused.append(CustomPackProblem(fileName: fileName, packID: id, why: why, keywords: keywords))
+        }
+        return CustomPackScan(stamps: scan.stamps, set: CustomPackSet(loaded: scan.set.loaded, refused: refused))
+    }
 
     private static func loadFile(
         name: String, path: String, index: PackIndex, folderProblem: String?
@@ -80,7 +129,14 @@ package enum CustomPackDirectory {
             return (CustomPackScan.Stamp(name: name), refused("rv cannot read it"))
         }
         let stamp = CustomPackScan.Stamp(name: name, info)
-        if let folderProblem { return (stamp, refused(folderProblem, keywords: keywords())) }
+        if let folderProblem {
+            if let cached = folderRefusedKeywords.withLock({ $0[path] }), cached.0 == stamp {
+                return (stamp, refused(folderProblem, keywords: cached.1))
+            }
+            let recovered = keywords()
+            folderRefusedKeywords.withLock { $0[path] = (stamp, recovered) }
+            return (stamp, refused(folderProblem, keywords: recovered))
+        }
         if let cached = cache.withLock({ $0[path] }), cached.0 == stamp { return (stamp, cached.1) }
         let result: Result<PackDocument, CustomPackProblem>
         if (info.st_mode & S_IFMT) != S_IFREG {

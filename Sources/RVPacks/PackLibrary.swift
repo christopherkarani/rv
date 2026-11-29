@@ -54,6 +54,10 @@ public struct PackLibrary: Equatable, Sendable {
     /// The rule a stand-in carries (`custom.acme:not-loaded`).
     public static let failClosedRuleName = "not-loaded"
 
+    /// A stand-in stops every command holding one of the pack's keywords,
+    /// so a very broad keyword (`.`, `-`) stops nearly everything while the
+    /// pack is refused. That costs availability only, never safety; the
+    /// owner fixes the file or turns the pack off.
     static func failClosed(_ problem: CustomPackProblem) -> PackDocument? {
         guard let id = problem.packID, CustomPack.stem(of: id) != nil, problem.keywords.isEmpty == false else {
             return nil
