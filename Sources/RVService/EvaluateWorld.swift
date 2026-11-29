@@ -69,6 +69,14 @@ package enum EvaluationWorld {
         provided ?? ((try? PackRegistry.loadAll()) ?? ((try? PackRegistry.loadDayOne()) ?? []))
     }
 
+    /// `resolveSnapshots` plus the owner's custom packs for `home` (G5).
+    /// Provided snapshots are used exactly as given; with no custom pack the
+    /// result is the bundled chain unchanged.
+    package static func resolveSnapshots(_ provided: [PackSnapshot]?, home: HomeDirectory?) -> [PackSnapshot] {
+        if let provided { return provided }
+        return resolveSnapshots(nil) + PackLibraries.customSnapshots(home: home)
+    }
+
     /// Walk from catalog flags or config; compile = walk ∪ day-one.
     /// Nil home is day-one walk, not process HOME.
     package static func coverage(
@@ -96,10 +104,11 @@ package enum EvaluationWorld {
     /// Eager session for callers that need readiness at build time (rvd).
     package static func makeSession(
         coverage: PackCoverage,
-        snapshots: [PackSnapshot]?
+        snapshots: [PackSnapshot]?,
+        home: HomeDirectory? = nil
     ) -> EvaluateSession {
         EvaluateSession(
-            snapshots: resolveSnapshots(snapshots),
+            snapshots: resolveSnapshots(snapshots, home: home),
             compiledPacks: coverage.compiled
         )
     }
@@ -113,7 +122,8 @@ package enum EvaluationWorld {
         GatedEvaluate(lazySession: {
             makeSession(
                 coverage: coverage(catalog: catalog, home: home),
-                snapshots: snapshots
+                snapshots: snapshots,
+                home: home
             )
         })
     }

@@ -567,6 +567,8 @@ private func isWeakeningSub(
     if isUnmodelledWord(sub) { return true }
     switch verb {
     case "packs":
+        // `new` writes a pack file into rv's own config (G5): the owner's.
+        if sub == "new" { return true }
         return (sub == "disable" || sub == "off") && onlyProposes(tail) == false
     case "protect":
         // `rv protect <tool> off` loosens; `off` may sit anywhere, and a

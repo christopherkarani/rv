@@ -48,10 +48,16 @@ package final class LiveCompileSet: Sendable {
         var compiledIDSet: Set<PackID>
         var lastUncoveredWanted: Set<PackID> = []
         var lastCoverageRebuildAt: UInt64 = 0
+        /// The custom packs folder as last compiled (G5).
+        var custom: CustomPackScan = .empty
     }
 
     private let state: UnfairLock<State>
+    /// The bundled snapshots, or the provided ones (tests).
     private let snapshots: [PackSnapshot]
+    /// Whether the owner's custom packs join `snapshots`: only when the
+    /// snapshots were not provided, so a provided set compiles as given.
+    private let readsCustomPacks: Bool
     private let home: HomeDirectory?
     private let uptimeNanoseconds: @Sendable () -> UInt64
     private let judge: any JudgePort
@@ -79,11 +85,14 @@ package final class LiveCompileSet: Sendable {
     ) {
         let catalog = providedCatalog ?? Self.makeCatalog(home: home) ?? PackCatalog()
         let snapshots = EvaluationWorld.resolveSnapshots(providedSnapshots)
+        let readsCustomPacks = providedSnapshots == nil
+        let custom = readsCustomPacks ? PackLibraries.scan(home: home) : .empty
         let session = EvaluateSession(
-            snapshots: snapshots,
+            snapshots: snapshots + PackLibraries.customSnapshots(of: custom),
             compiledPacks: EvaluationWorld.coverage(catalog: catalog, home: home).compiled
         )
         self.snapshots = snapshots
+        self.readsCustomPacks = readsCustomPacks
         self.home = home
         self.uptimeNanoseconds = uptimeNanoseconds
         self.judge = judge
@@ -92,7 +101,8 @@ package final class LiveCompileSet: Sendable {
             catalog: catalog,
             door: GatedEvaluate(session, judge: judge),
             compiledPackIDs: session.compiledPackIDs,
-            compiledIDSet: Set(session.compiledPackIDs)
+            compiledIDSet: Set(session.compiledPackIDs),
+            custom: custom
         ))
     }
 
@@ -114,7 +124,14 @@ package final class LiveCompileSet: Sendable {
     /// The ready door covering `wanted`, rebuilt first when the compiled
     /// set does not cover it (throttle rule in the module doc).
     package func readyDoor(wanted: WalkedPackIDs) -> GatedEvaluate {
-        state.withLock { state in
+        let custom = readsCustomPacks ? PackLibraries.scan(home: home) : .empty
+        return state.withLock { state in
+            // An edited, added or removed custom pack: recompile before
+            // this evaluate, so the door never runs an old copy of it.
+            if custom.stamps != state.custom.stamps {
+                state.catalog = Self.makeCatalog(home: home) ?? state.catalog
+                rebuild(state: &state, custom: custom)
+            }
             healWhenUncovered(wantedIDs: wanted.ids, state: &state)
             return state.door
         }
@@ -188,7 +205,7 @@ package final class LiveCompileSet: Sendable {
         }
         try state.withLock { state in
             state.catalog = try PacksFacade.makeCatalog(home: home)
-            rebuild(state: &state)
+            rebuild(state: &state, custom: readsCustomPacks ? PackLibraries.scan(home: home) : .empty)
             state.lastUncoveredWanted = []
         }
     }
@@ -225,12 +242,13 @@ package final class LiveCompileSet: Sendable {
         state.lastUncoveredWanted = wanted
         state.lastCoverageRebuildAt = now
         state.catalog = Self.makeCatalog(home: home) ?? state.catalog
-        rebuild(state: &state)
+        rebuild(state: &state, custom: state.custom)
     }
 
-    private func rebuild(state: inout State) {
+    private func rebuild(state: inout State, custom: CustomPackScan) {
+        state.custom = custom
         let session = EvaluateSession(
-            snapshots: snapshots,
+            snapshots: snapshots + PackLibraries.customSnapshots(of: custom),
             compiledPacks: EvaluationWorld.coverage(catalog: state.catalog, home: home).compiled
         )
         state.compiledPackIDs = session.compiledPackIDs
