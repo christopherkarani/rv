@@ -270,10 +270,14 @@ extension SecretPathDecider {
         if case .deny = fold(
             EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: literal)), command: literal
         ).outcome { return false }
+        // A client can run a shell from its own query text (`system`, `\!`).
+        if words.dropFirst().contains(where: { carriesClientShellEscape($0.text) }) { return false }
         var afterRedirect = false
         var afterOption = false
         for word in words.dropFirst() {
             let hits = firstHit(in: MatchingView("cat " + word.text)) != nil
+            // Only a privilege scope (`*.*`, `db.*`) may be what hits.
+            if hits, isPrivilegeScopeText(word.text) == false { return false }
             if word.redirect {
                 if hits { return false }
                 afterRedirect = word.text.isEmpty
@@ -289,6 +293,15 @@ extension SecretPathDecider {
             afterOption = isOption
         }
         return true
+    }
+
+    /// Whether every token of `text` (split on whitespace and `;`) that
+    /// names a secret is a SQL privilege scope: `*.*`, `db.*`, `` `db`.* ``.
+    fileprivate func isPrivilegeScopeText(_ text: String) -> Bool {
+        let tokens = text.split { $0.isWhitespace || $0 == ";" }
+        return tokens.allSatisfy { token in
+            firstHit(in: MatchingView("cat " + token)) == nil || isPrivilegeScope(token)
+        }
     }
 
     /// Whether the command word (no wrapper) is a destroy verb (`rm`,
@@ -339,11 +352,32 @@ private func takesArgument(_ option: String, _ arguments: (long: Set<String>, sh
     return arguments.short.contains(last)
 }
 
-/// The command words of tools the `database.*` packs judge.
+/// The command words of tools the `database.*` packs judge. `sqlite3` is
+/// not one: its first operand is a file it opens, and `.shell`/`.system`
+/// run commands.
 private let databaseTools: Set<String> = [
-    "mysql", "mariadb", "psql", "sqlite3", "mongo", "mongosh", "redis-cli",
+    "mysql", "mariadb", "psql", "mongo", "mongosh", "redis-cli",
     "cqlsh", "clickhouse-client", "sqlcmd",
 ]
+
+/// A whole-database privilege scope: `*.*`, or `^[A-Za-z0-9_`$]*\.\*$`
+/// (`db.*`, `` `db`.* ``).
+private func isPrivilegeScope<S: StringProtocol>(_ token: S) -> Bool {
+    guard token.hasSuffix(".*") else { return false }
+    let database = token.dropLast(2)
+    return database == "*" || database.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_`$".contains($0)) }
+}
+
+/// A database client's own shell escape in query text: mysql `system` and
+/// `\!`, psql `\!`, sqlite `.shell`/`.system`, or a statement opening with
+/// `!`. Case-insensitive.
+private func carriesClientShellEscape(_ text: String) -> Bool {
+    let lowered = text.lowercased()
+    if lowered.contains("\\!") || lowered.contains(".shell") || lowered.contains(".system") { return true }
+    if lowered.split(whereSeparator: { $0.isWhitespace || $0 == ";" }).contains("system") { return true }
+    return lowered.split(separator: ";").contains { $0.drop(while: \.isWhitespace).hasPrefix("!") }
+        || lowered.drop(while: \.isWhitespace).hasPrefix("!")
+}
 
 /// One shell word as written: its text with quotes removed, whether a
 /// glob character in it is unquoted (and unescaped), and whether it holds

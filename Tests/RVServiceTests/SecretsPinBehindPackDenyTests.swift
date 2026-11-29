@@ -207,7 +207,7 @@ import RVDomain
         ("mysql GRANT ALL PRIVILEGES ON *.*; cat *.*", "core.secrets:org-key-private"),
     ])
     func databaseQueryGlob_keepsTheRuleOnlyForTheToolItself(_ command: String, _ rule: String) {
-        let packs = dayOnePackIDs + [PackID(rawValue: "database.mysql")]
+        let packs = dayOnePackIDs + Self.databasePacks
         let mysql = EvaluateSession(enabledPacks: packs)
         let request = EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: packs)
         for result in [mysql.evaluate(request), mysql.evaluateWithSemantics(request)] {
@@ -217,6 +217,38 @@ import RVDomain
             }
             #expect(deny.ruleID.rawValue == rule, "\(command)")
             if rule.hasPrefix("core.secrets") { #expect(HookAuthorization.isPinned(result), "\(command)") }
+        }
+    }
+
+    static let databasePacks = ["database.mysql", "database.postgresql", "database.sqlite"].map { PackID(rawValue: $0) }
+
+    /// A database client runs a shell from its own quoted query text, and
+    /// sqlite3 opens its first operand: none of these keep the database
+    /// rule, alone or behind another pack deny.
+    @Test(arguments: [
+        #"mysql -e "GRANT ALL ON *.* TO x; system cat *.private""#,
+        #"mysql -e "GRANT ALL ON *.* TO x; \! cat ~/.ssh/id_*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x; SYSTEM cat *.private""#,
+        #"psql -c "DROP DATABASE prod; \! cat ~/.ssh/id_*""#,
+        #"psql -c "DROP DATABASE prod; \! cat *.private""#,
+        #"sqlite3 x.db "DROP TABLE t; .shell cat ~/.ssh/id_*""#,
+        #"sqlite3 x.db "DROP TABLE t; .system cat *.private""#,
+        #"sqlite3 *.private "DROP TABLE t""#,
+        #"mysql -e "GRANT ALL ON *.* TO x" *.private"#,
+    ])
+    func databaseClientShellEscape_isPinned(_ command: String) {
+        let packs = dayOnePackIDs + Self.databasePacks
+        let session = EvaluateSession(enabledPacks: packs)
+        for shown in [command, "git reset --hard; " + command] {
+            let request = EvaluationRequest(command: ShellCommand(rawValue: shown), enabledPacks: packs)
+            for result in [session.evaluate(request), session.evaluateWithSemantics(request)] {
+                guard case .deny(let deny) = result.decision else {
+                    Issue.record("\(shown) must deny, got \(result.decision)")
+                    continue
+                }
+                #expect(deny.ruleID.pack == .coreSecrets, "\(shown): \(deny.ruleID.rawValue)")
+                #expect(HookAuthorization.isPinned(result), "\(shown)")
+            }
         }
     }
 
