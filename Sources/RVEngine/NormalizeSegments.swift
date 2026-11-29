@@ -21,13 +21,44 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
         return (text, [])
     }
     let body = String(text[range])
-    return (
-        text.replacingCharacters(
-            in: range,
-            with: String(repeating: " ", count: body.count)
-        ),
-        [body]
-    )
+    // An unquoted delimiter runs the body's `$(...)` and backticks
+    // (`cat <<EOF` with `$(cat ~/.ssh/id_rsa)` inside): those spans stay
+    // visible so they split into segments like any other substitution.
+    let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : blankingAllButSubstitutions(body)
+    return (text.replacingCharacters(in: range, with: blanked), [body])
+}
+
+/// Spaces for every character of a heredoc body except its `$(...)` and
+/// backtick spans, which keep their text and position. An unclosed span
+/// stays visible to the end of the body (fails toward scanning). `\$(` is
+/// kept too: over-scanning data is the safe side.
+func blankingAllButSubstitutions(_ body: String) -> String {
+    let chars = Array(body)
+    var keep = [Bool](repeating: false, count: chars.count)
+    var index = 0
+    while index < chars.count {
+        if chars[index] == "$", index + 1 < chars.count, chars[index + 1] == "(" {
+            var depth = 0
+            var end = index + 1
+            while end < chars.count {
+                if chars[end] == "(" { depth += 1 }
+                if chars[end] == ")" { depth -= 1; if depth == 0 { break } }
+                end += 1
+            }
+            let last = min(end, chars.count - 1)
+            for k in index...last { keep[k] = true }
+            index = last + 1
+        } else if chars[index] == "`" {
+            var end = index + 1
+            while end < chars.count, chars[end] != "`" { end += 1 }
+            let last = min(end, chars.count - 1)
+            for k in index...last { keep[k] = true }
+            index = last + 1
+        } else {
+            index += 1
+        }
+    }
+    return String(chars.indices.map { keep[$0] ? chars[$0] : " " })
 }
 
 /// Splits shell text into executable segments. Separators: `&&`, `||`,

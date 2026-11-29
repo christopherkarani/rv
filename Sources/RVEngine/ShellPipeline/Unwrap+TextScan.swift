@@ -109,6 +109,9 @@ struct HeredocMatch {
     /// operator, or a header line that holds another heredoc or spills
     /// quoting or a substitution past its end.
     let bodyRange: Range<String.Index>?
+    /// `<<'EOF'` / `<<"EOF"`: bash expands nothing in the body. An unquoted
+    /// delimiter runs the body's `$(...)` and backticks.
+    var delimiterQuoted = false
 }
 
 func locateHeredoc(_ text: String) -> HeredocMatch? {
@@ -266,7 +269,8 @@ private func parseHeredoc(
     // this parser reads one quoted span or one bare word. Only words both
     // read the same way may place the body.
     var delimiterIsPlain: Bool
-    if text[cursor] == "'" || text[cursor] == "\"" {
+    let delimiterQuoted = text[cursor] == "'" || text[cursor] == "\""
+    if delimiterQuoted {
         let quote = text[cursor]
         cursor = text.index(after: cursor)
         let start = cursor
@@ -311,7 +315,7 @@ private func parseHeredoc(
     let bodyRange = placeable
         ? placeBody(in: text, from: bodyStart, delimiter: delimiter, stripTabs: stripTabs)
         : nil
-    return HeredocMatch(header: header, body: body, bodyRange: bodyRange)
+    return HeredocMatch(header: header, body: body, bodyRange: bodyRange, delimiterQuoted: delimiterQuoted)
 }
 
 private func isHeredocWordBoundary(_ character: Character) -> Bool {

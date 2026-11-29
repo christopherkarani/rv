@@ -8,7 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
-- A pack stop no longer hides a secret read in the same command. `git reset --hard && cat ~/.ssh/id_rsa` used to stop as a plain `core.git:reset-hard`, so an allow-once or an allowlist entry for that rule let the secret read through. The secret-path check and rv's self-protection now run behind a pack stop, and their verdict replaces it: the `core.secrets` stop (pinned, never unlockable) or "rv protects itself". A pack stop with neither is unchanged.
+- A pack stop no longer hides a secret read in the same command. `git reset --hard && cat ~/.ssh/id_rsa` used to stop as a plain `core.git:reset-hard`, so an allow-once or an allowlist entry for that rule let the secret read through. The secret-path check and rv's self-protection now run behind a pack stop, and their verdict replaces it: the `core.secrets` stop (pinned, never unlockable) or "rv protects itself". Only a one-segment command whose secret is the stopped operation's own visible operand (`rm -rf ~/.ssh`) keeps the pack's stop; deleting rv's own config folder never does. A pack stop with neither is unchanged.
+- `cat <<EOF` with `$(cat ~/.ssh/id_rsa)` in the body is no longer allowed: with an unquoted delimiter, the body's `$(...)` and backticks run, so rv now checks them like any other command substitution. A quoted delimiter (`<<'EOF'`) still keeps the body as data.
 
 ## [0.3.0] - 2026-11-28
 

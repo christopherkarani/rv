@@ -117,10 +117,9 @@ private func evaluatePacks<E: PatternEngine>(
                 ranPacks: &ranPacks
             )
             if let result, isTerminal(result.outcome) {
-                let others = segments.filter { $0 != segment }
                 return pinBehindPackDeny(
                     withMatchingView(result, matchingView), command: request.command,
-                    denyingSegment: segment, otherSegments: others, secretPaths: secretPaths)
+                    singleSegment: false, secretPaths: secretPaths)
             }
             judged.append(JudgedSegment(text: segment, ranPacks: ranPacks))
         }
@@ -141,12 +140,9 @@ private func evaluatePacks<E: PatternEngine>(
     ) {
         let viewed = withMatchingView(result, matchingView)
         if isTerminal(result.outcome) {
-            // One segment is the whole command; a deny across segments
-            // (`curl … | sh`) has no single denying segment.
             return pinBehindPackDeny(
                 viewed, command: request.command,
-                denyingSegment: segments.count > 1 ? nil : matchingView.rawValue,
-                otherSegments: [], secretPaths: secretPaths)
+                singleSegment: segments.count <= 1, secretPaths: secretPaths)
         }
         return floorExhaustion(exhausted, floorSelfProtection(
             request.command, secretPaths.fold(viewed, command: request.command)))
@@ -161,27 +157,29 @@ private func evaluatePacks<E: PatternEngine>(
 /// or weaken rv (`git reset --hard && cat ~/.ssh/id_rsa`). An allow-once or
 /// allowlist entry for the pack rule must not let that through, so the
 /// secret-path fold and the self-protection floor still run behind a pack
-/// deny, and a hit elsewhere in the command replaces the deny with their
-/// pinned verdict: the `core.secrets` deny (pinned, never unlockable) or
-/// `selfProtection` (run it in Terminal).
+/// deny, and a hit replaces the deny with their pinned verdict: the
+/// `core.secrets` deny (pinned, never unlockable) or `selfProtection`
+/// (run it in Terminal). A deny with neither is returned unchanged, as is
+/// any indeterminate.
 ///
-/// When the secret path is the denied operation's own operand (`rm -rf
-/// ~/.ssh`, `unlink ~/.ssh/id_ed25519`) and nothing else in the command
-/// hits, the pack deny and its pinned 0.11.0 rule id stand. A deny with
-/// neither is returned unchanged, as is any indeterminate.
+/// One exemption keeps the pinned 0.11.0 rule ids of `rm -rf ~/.ssh` and
+/// `unlink ~/.ssh/id_ed25519`: a single-segment command whose only secret
+/// hit is the denied operation's own visible operand. Any second segment,
+/// a hit only the secret-scan view or a pager assignment reveals, or rv's
+/// own config folder pins.
 private func pinBehindPackDeny(
     _ result: EvaluationResult,
     command: ShellCommand,
-    denyingSegment: String?,
-    otherSegments: [String],
+    singleSegment: Bool,
     secretPaths: SecretPathDecider
 ) -> EvaluationResult {
     guard case .deny(let deny, _) = result.outcome, deny.ruleID.pack != .coreSecrets else { return result }
     let secret = secretPaths.fold(EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command)
-    if case .deny(let secretDeny, _) = secret.outcome,
-       secretHitIsElsewhere(secretDeny.ruleID, denyingSegment: denyingSegment, otherSegments: otherSegments, secretPaths: secretPaths)
-    {
-        return secret
+    if case .deny(let secretDeny, _) = secret.outcome {
+        let ownOperand = singleSegment
+            && secretDeny.ruleID != rvConfigSecretRule
+            && secretPaths.hitIsOnlyVisibleOperand(secretDeny.ruleID, command: command, matchingView: result.matchingView)
+        if ownOperand == false { return secret }
     }
     if SelfProtectionGuard.weakensPolicy(command) {
         return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
@@ -189,28 +187,26 @@ private func pinBehindPackDeny(
     return result
 }
 
-/// Whether the command's secret hit comes from somewhere other than the
-/// denied segment alone. Unsure (no single denying segment, or the denied
-/// segment alone does not show the same hit) counts as elsewhere: pinning
-/// is the safe side.
-private func secretHitIsElsewhere(
-    _ ruleID: RuleID,
-    denyingSegment: String?,
-    otherSegments: [String],
-    secretPaths: SecretPathDecider
-) -> Bool {
-    guard let denyingSegment else { return true }
-    guard let own = secretDenyRule(of: denyingSegment, secretPaths: secretPaths), own == ruleID else { return true }
-    return otherSegments.contains { secretDenyRule(of: $0, secretPaths: secretPaths) != nil }
-}
+/// rv's own config folder: deleting or writing it behind a pack deny is
+/// never the pack's business alone.
+private let rvConfigSecretRule = RuleID(pack: .coreSecrets, pattern: "home-rv-config")
 
-private func secretDenyRule(of segment: String, secretPaths: SecretPathDecider) -> RuleID? {
-    let folded = secretPaths.fold(
-        EvaluationResult(outcome: .plain, matchingView: MatchingView(segment)),
-        command: ShellCommand(rawValue: segment)
-    )
-    guard case .deny(let deny, _) = folded.outcome else { return nil }
-    return deny.ruleID
+extension SecretPathDecider {
+    /// Whether `ruleID` is the matching view's own first hit and nothing
+    /// the matching view hides adds another: no pager assignment, no
+    /// secret-service or scan-switch hit, and the secret-scan view (which
+    /// unmasks quoted `grep`/`jq` operands) finds the same first hit.
+    fileprivate func hitIsOnlyVisibleOperand(
+        _ ruleID: RuleID, command: ShellCommand, matchingView: MatchingView
+    ) -> Bool {
+        guard firstHit(in: matchingView)?.ruleID == ruleID else { return false }
+        guard pagerAssignmentHit(in: command) == nil,
+              SecretServiceGuard.touchesSecretService(command) == false,
+              SecretsScanGuard.weakensScan(command, leavingGitInternals: true) == false
+        else { return false }
+        let revealed = Normalize.secretScanView(of: command)
+        return revealed == matchingView || firstHit(in: revealed)?.ruleID == ruleID
+    }
 }
 
 /// A time-exhausted search leaves an allow unproven; a deny or another
