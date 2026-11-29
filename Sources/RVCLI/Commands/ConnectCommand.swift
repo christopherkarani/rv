@@ -33,7 +33,7 @@ struct ConnectLink: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "link", abstract: "Link this machine to an rv Console with a code.", shouldDisplay: false)
 
-    @Argument(help: "Console URL. Default: $RV_CONSOLE_URL, the console this machine is connected to, or \(ConnectRun.defaultConsole).")
+    @Argument(help: "Console URL. Default: the console this machine is connected to, $RV_CONSOLE_URL, or \(ConnectRun.defaultConsole).")
     var console: String?
     @OptionGroup var format: FormatFlags
 
@@ -367,7 +367,8 @@ extension ConnectFlow {
     ) -> Result<String, CommandFailure> {
         var options = AuditForwardRun.Options(url: ingest)
         switch AuditForwardRun.headers(
-            to: ingest.absoluteString, flags: [header], managed: secrets.managed,
+            to: ingest.absoluteString, flags: [header], managed: secrets.managed, destination: ingest,
+            binding: .recorded(configDirectory: configDirectory),
             secrets: { SecretsConfiguration.load(configDirectory: secrets.configDirectory) }, resolver: secrets.resolver)
         {
         case .failure(let failure):

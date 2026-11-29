@@ -237,7 +237,7 @@ enum AuditForwardRun {
     /// endpoint) merged under the `--header` flags, then `${secret:NAME}`
     /// resolved. Both sources go through the same organization policy.
     static func headers(
-        to: String?, flags: [String], managed: ManagedPolicyState,
+        to: String?, flags: [String], managed: ManagedPolicyState, destination: URL, binding: HeaderSecretBinding,
         secrets: () -> Result<SecretsConfiguration, SecretsConfigurationError>, resolver: SecretResolver
     ) -> Result<[String: String], CommandFailure> {
         var merged = to == nil ? managed.policy?.auditForward?.headers ?? [:] : [:]
@@ -245,18 +245,28 @@ enum AuditForwardRun {
         case .failure(let failure): return .failure(failure)
         case .success(let parsed): merged.merge(parsed) { _, new in new }
         }
-        return resolveHeaders(merged, secrets: secrets, resolver: resolver, policy: managed.policy)
+        return resolveHeaders(
+            merged, destination: destination, binding: binding, secrets: secrets, resolver: resolver,
+            policy: managed.policy)
     }
 
     /// `${secret:NAME}` in header values, resolved through secrets.json.
-    /// Organization policy applies before a value is read. Only the source
-    /// rule applies: headers are resolved on the host and never enter a cage.
+    /// A secret `binding` ties to one origin (the console token) is refused
+    /// for any other `destination` before anything is read. Organization
+    /// policy applies before a value is read. Only the source rule applies:
+    /// headers are resolved on the host and never enter a cage.
     static func resolveHeaders(
-        _ headers: [String: String], secrets: () -> Result<SecretsConfiguration, SecretsConfigurationError>,
+        _ headers: [String: String], destination: URL?, binding: HeaderSecretBinding,
+        secrets: () -> Result<SecretsConfiguration, SecretsConfigurationError>,
         resolver: SecretResolver, policy: ManagedPolicy?, now: @escaping @Sendable () -> Date = { Date() }
     ) -> Result<[String: String], CommandFailure> {
         let names = Set(headers.values.flatMap { MCPSecretReference.names(in: $0) ?? [] })
         guard names.isEmpty == false else { return .success(headers) }
+        if let (secret, origin) = binding.violation(names: names, destination: destination) {
+            return .failure(CommandFailure(
+                "header secret \(DisplayedText.field(secret)) goes only to \(DisplayedText.field(origin)), "
+                    + "the console rv connect linked; rv will not send it anywhere else"))
+        }
         let configuration: SecretsConfiguration
         switch secrets() {
         case .failure(let error): return .failure(CommandFailure(error.message))
@@ -401,7 +411,8 @@ struct AuditForward: AsyncParsableCommand {
             return
         }
         switch AuditForwardRun.headers(
-            to: to, flags: headers, managed: managed,
+            to: to, flags: headers, managed: managed, destination: url,
+            binding: .recorded(configDirectory: configDirectory),
             secrets: { SecretsConfiguration.load(configDirectory: configDirectory) }, resolver: .live(home: home.rawValue))
         {
         case .failure(let failure):
