@@ -127,6 +127,38 @@ enum AuditForwardRun {
     static func forward(
         options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport
     ) -> Result<String, CommandFailure> {
+        forwardCounting(options: options, configDirectory: configDirectory, hostName: hostName, transport: transport).result
+    }
+
+    /// `forward`, then what it did written beside the cursor
+    /// (`AuditForwardStatus`), so `rv connect status` can show the last
+    /// send, the lag and the last error. A status that cannot be written
+    /// does not fail the pass: the cursor is what at-least-once rests on.
+    static func forwardRecording(
+        options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport,
+        now: Date = Date()
+    ) -> Result<String, CommandFailure> {
+        let pass = forwardCounting(options: options, configDirectory: configDirectory, hostName: hostName, transport: transport)
+        let file = AuditForwardStatus.url(configDirectory, destination: options.url)
+        let previous = AuditForwardStatus.load(file)
+        _ = AuditForwardStatus.recording(previous, destination: options.url, sent: pass.sent, result: pass.result, at: now)
+            .save(to: file)
+        return pass.result
+    }
+
+    /// `forward`, plus how many events went out before it stopped.
+    static func forwardCounting(
+        options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport
+    ) -> (result: Result<String, CommandFailure>, sent: Int) {
+        var sent = 0
+        let result = forwardPass(
+            options: options, configDirectory: configDirectory, hostName: hostName, transport: transport, sent: &sent)
+        return (result, sent)
+    }
+
+    private static func forwardPass(
+        options: Options, configDirectory: URL, hostName: String, transport: AuditForwardTransport, sent: inout Int
+    ) -> Result<String, CommandFailure> {
         let cursorFile = cursorURL(configDirectory, destination: options.url)
         guard let lock = FileLock(stateDirectory(configDirectory).appendingPathComponent(cursorFile.lastPathComponent + ".lock")) else {
             return .failure("another `rv audit forward` to this URL is running")
@@ -155,7 +187,6 @@ enum AuditForwardRun {
             break
         }
         let ledger = AuditLedger(configDirectory: configDirectory)
-        var sent = 0
         var batches = 0
         while true {
             let (events, next) = ledger.events(after: cursor, limit: options.batchSize)
@@ -206,7 +237,7 @@ enum AuditForwardRun {
     /// endpoint) merged under the `--header` flags, then `${secret:NAME}`
     /// resolved. Both sources go through the same organization policy.
     static func headers(
-        to: String?, flags: [String], managed: ManagedPolicyState,
+        to: String?, flags: [String], managed: ManagedPolicyState, destination: URL, binding: HeaderSecretBinding,
         secrets: () -> Result<SecretsConfiguration, SecretsConfigurationError>, resolver: SecretResolver
     ) -> Result<[String: String], CommandFailure> {
         var merged = to == nil ? managed.policy?.auditForward?.headers ?? [:] : [:]
@@ -214,18 +245,34 @@ enum AuditForwardRun {
         case .failure(let failure): return .failure(failure)
         case .success(let parsed): merged.merge(parsed) { _, new in new }
         }
-        return resolveHeaders(merged, secrets: secrets, resolver: resolver, policy: managed.policy)
+        return resolveHeaders(
+            merged, destination: destination, binding: binding, secrets: secrets, resolver: resolver,
+            policy: managed.policy)
     }
 
     /// `${secret:NAME}` in header values, resolved through secrets.json.
-    /// Organization policy applies before a value is read. Only the source
-    /// rule applies: headers are resolved on the host and never enter a cage.
+    /// A secret `binding` ties to one origin (the console token) is refused
+    /// for any other `destination` before anything is read. Organization
+    /// policy applies before a value is read. Only the source rule applies:
+    /// headers are resolved on the host and never enter a cage.
     static func resolveHeaders(
-        _ headers: [String: String], secrets: () -> Result<SecretsConfiguration, SecretsConfigurationError>,
+        _ headers: [String: String], destination: URL?, binding: HeaderSecretBinding,
+        secrets: () -> Result<SecretsConfiguration, SecretsConfigurationError>,
         resolver: SecretResolver, policy: ManagedPolicy?, now: @escaping @Sendable () -> Date = { Date() }
     ) -> Result<[String: String], CommandFailure> {
         let names = Set(headers.values.flatMap { MCPSecretReference.names(in: $0) ?? [] })
         guard names.isEmpty == false else { return .success(headers) }
+        switch binding.violation(names: names, destination: destination) {
+        case nil: break
+        case (let secret, .origin(let origin))?:
+            return .failure(CommandFailure(
+                "header secret \(DisplayedText.field(secret)) goes only to \(DisplayedText.field(origin)), "
+                    + "the console rv connect linked; rv will not send it anywhere else"))
+        case (let secret, .nowhere)?:
+            return .failure(CommandFailure(
+                "header secret \(DisplayedText.field(secret)) is the console token, and no console is recorded "
+                    + "(audit-forward/console.json is missing or unreadable); run rv connect"))
+        }
         let configuration: SecretsConfiguration
         switch secrets() {
         case .failure(let error): return .failure(CommandFailure(error.message))
@@ -370,13 +417,16 @@ struct AuditForward: AsyncParsableCommand {
             return
         }
         switch AuditForwardRun.headers(
-            to: to, flags: headers, managed: managed,
+            to: to, flags: headers, managed: managed, destination: url,
+            binding: .recorded(configDirectory: configDirectory),
             secrets: { SecretsConfiguration.load(configDirectory: configDirectory) }, resolver: .live(home: home.rawValue))
         {
-        case .failure(let failure): try ctx.fail("rv audit forward: \(failure.message)\n")
+        case .failure(let failure):
+            AuditForwardRun.recordFailure(failure.message, destination: url, configDirectory: configDirectory)
+            try ctx.fail("rv audit forward: \(failure.message)\n")
         case .success(let resolved): options.headers = resolved
         }
-        switch AuditForwardRun.forward(
+        switch AuditForwardRun.forwardRecording(
             options: options, configDirectory: configDirectory, hostName: ProcessInfo.processInfo.hostName,
             transport: .live)
         {

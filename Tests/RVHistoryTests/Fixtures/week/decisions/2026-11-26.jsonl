@@ -1,0 +1,4 @@
+{"command":"rm -rf ./build ../","cwd":"~/code/app","host":"claude","rule":"core.filesystem:rm-rf-parent","time":"2026-11-26T02:14:00.000Z","tool":"Bash","verdict":"denied"}
+{"command":"git push --force","cwd":"~/code/app","host":"claude","time":"2026-11-26T03:00:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.git:push-force","verdict":"denied"}}
+{"cwd":"~/code/app","host":"cursor","path":"~/code/app/README.md","time":"2026-11-26T04:00:00.000Z","tool":"Read","verdict":"allowed"}
+{"command":"eval \"$X\"","cwd":"~/code/app","host":"codex","rule":"rv.indeterminate:dynamic-eval","time":"2026-11-26T05:00:00.000Z","tool":"Bash","verdict":"refused"}

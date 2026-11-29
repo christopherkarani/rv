@@ -9,15 +9,19 @@ import RVDomain
 /// applying, saving, or rolling back policy, saving its ceiling, approving egress/MCP calls, trusting an
 /// edited mcp.json, bringing MCP servers under rv or taking them back out
 /// (`rv mcp add|remove` without `--preview`, `rv mcp setup --undo`),
-/// writing secrets (`rv secrets set|remove|import|oauth-reset`),
+/// writing secrets (`rv secrets set|edit|remove|import|oauth-reset`),
 /// removing the secrets pre-commit hook, signing
 /// managed policy, setting a host to anything but `block`
 /// (`rv host mode <host> observe|off`), moving files across a workspace's
 /// wall (`rv workspace upload|download`), bringing a box's work home
 /// (`rv box done`, `rv workspace close`), turning boxed by default on or
 /// off (`rv box default on|off`), switching rv to observe
-/// (`rv setup --observe`), or moving found keys into rv's store
-/// (`rv setup keys`). `evaluate` floors such a command at indeterminate
+/// (`rv setup --observe`), moving found keys into rv's store
+/// (`rv setup keys`), answering the judge's calls (`rv tune`, whose
+/// answers steer its retrain; `--json` and `--export` only read), linking
+/// this machine to a console (`rv connect`, but not `rv connect status`),
+/// or aiming the audit forward elsewhere
+/// (`rv audit forward --to|--install|--header …${secret:…}`). `evaluate` floors such a command at indeterminate
 /// ("run it in Terminal"): the owner runs rv administration, never the
 /// agent. Reads of rv's config dir are a separate secret-path rule. A bare
 /// help request (`rv uninstall --help`, `isHelpPageRequest`) runs nothing
@@ -31,12 +35,15 @@ public enum SelfProtectionGuard {
     public static func weakensPolicy(_ command: ShellCommand) -> Bool {
         let launched = followingFindExec(launchedCommandHeads(command.rawValue))
         if launched.contains(where: { launchWeakens($0, xargsDepth: 0) }) { return true }
+        // Bare `rv` opens rv term; under a pseudo-terminal or a scrubbed
+        // environment an agent would get it (`runsBareRVOutOfReach`).
+        if launched.contains(where: runsBareRVOutOfReach) { return true }
         // A program read from stdin, or a script that runs its input or
         // names rv, takes words from elsewhere on the line (a producer,
         // here-string, heredoc, assignment): the whole line is scanned.
         let readsElsewhere = startsShellOnStdin(command.rawValue)
             || launched.contains(where: { readsProgramFromStdin($0) || scriptReachesPastItself($0) })
-        return readsElsewhere && carriesWeakeningRV(command.rawValue)
+        return readsElsewhere && (carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue))
     }
 }
 
@@ -222,7 +229,9 @@ private let xargsExecNames: Set<String> = plainLaunchers.union(shellNames).union
 private let weakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "apply", "draft", "rollback", "disable", "add",
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
-    "hook", "sign", "mode", "ceiling", "upload", "download", "keys",
+    "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
+    "edit", "forget", "connect", "forward",
+    "keep",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -448,6 +457,37 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     if verb == "setup" {
         return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
     }
+    // `rv tune` answers teach the judge (H5): the owner's, like a loosen.
+    // Only the listing and the export read, and change nothing.
+    if verb == "tune" {
+        let rest = args[(verbIndex + 1)...]
+        let reads = rest.contains { tuneReadingFlags.contains($0) }
+        return (reads && rest.allSatisfy { tuneReadOnlyWords.contains($0) }) == false
+    }
+    // `keys forget NAME` removes a key from rv: owner only, like `secrets
+    // remove`. `forget` may sit after an option; a variable may carry it.
+    // `rv keys` and `rv keys --json` only read.
+    if verb == "keys" {
+        return args[(verbIndex + 1)...].contains { $0 == "forget" || isUnmodelledWord($0) }
+    }
+    // `rv term` answers proposals from the keyboard at the owner's
+    // terminal: an agent holding a pseudo-terminal must not drive it.
+    // `--once` prints one frame and reads no key; `--help` is the page.
+    if verb == "term" { return printsOneFrame(args[(verbIndex + 1)...]) == false }
+    // `connect` stores a console token and decides where this machine's
+    // audit trail goes: owner only. `connect status` only reads.
+    // Only `status` straight after `connect` reads: `rv connect -- status`
+    // or `rv connect --plain status` may parse as a console URL or as
+    // the link itself.
+    if verb == "connect" {
+        let rest = args[(verbIndex + 1)...]
+        return rest.first != "status" || rest.contains(where: isUnmodelledWord)
+    }
+    if verb == "audit" {
+        return isRedirectingAuditForward(args[(verbIndex + 1)...])
+    }
+    // `rv keep [NAME]` stores a key in rv: owner only, like `secrets set`.
+    if verb == "keep" { return true }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
     let flags = Set(rest.filter { $0.hasPrefix("-") })
@@ -462,6 +502,39 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
         let third = rest[(index + 1)...].first { $0.hasPrefix("-") == false }
         return isWeakeningSub(
             verb: verb, sub: sub, third: third, flags: flags, tail: rest[(index + 1)...], literalRV: literalRV)
+    }
+}
+
+/// `rv term --once` (with `--view <name>` at most): one frame, no keys.
+/// No `--`, no other word, nothing a shell expands.
+private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
+    var words = Array(tail)
+    guard words.contains("--once"), words.contains(where: isUnmodelledWord) == false else { return false }
+    words.removeAll { $0 == "--once" }
+    if let view = words.firstIndex(of: "--view") {
+        guard view + 1 < words.count, words[view + 1].hasPrefix("-") == false else { return false }
+        words.removeSubrange(view...(view + 1))
+    }
+    return words.allSatisfy { $0.hasPrefix("--view=") }
+}
+
+/// `rv audit forward` that picks where the audit trail and its header
+/// secrets go: `--to` (another collector), `--install` (a schedule that
+/// keeps sending), or a `--header` value naming `${secret:…}` (rv reads the
+/// secret and sends it). An agent could aim the console token at its own
+/// server. Plain `rv audit forward` sends to the organization's own
+/// endpoint, and `rv audit forward status` (`rv connect status`) only reads.
+/// A `forward` anywhere in the words counts: an option before it may take
+/// a value. Anything a shell expands fails closed.
+private func isRedirectingAuditForward(_ rest: ArraySlice<String>) -> Bool {
+    // An expanded word could be `forward` itself (`rv audit $SUB --to x`), so
+    // only a literal non-forward subcommand ahead of it lets it through:
+    // `rv audit export --since "$SINCE"` stays open.
+    let first = rest.first { $0.hasPrefix("-") == false }
+    guard rest.contains("forward") || first.map(isUnmodelledWord) == true else { return false }
+    return rest.contains { word in
+        isUnmodelledWord(word) || word == "--to" || word.hasPrefix("--to=") || word == "--install"
+            || word.hasPrefix("--install=") || word.contains("${secret:")
     }
 }
 
@@ -494,6 +567,8 @@ private func isWeakeningSub(
     if isUnmodelledWord(sub) { return true }
     switch verb {
     case "packs":
+        // `new` writes a pack file into rv's own config (G5): the owner's.
+        if sub == "new" { return true }
         return (sub == "disable" || sub == "off") && onlyProposes(tail) == false
     case "protect":
         // `rv protect <tool> off` loosens; `off` may sit anywhere, and a
@@ -552,6 +627,8 @@ private func isWeakeningSub(
         switch sub {
         // `add` is `set`'s new name; matched here too for `rv secrets --x add`.
         case "set", CommandVocabulary.Alias.secretsAdd.words[1], "remove", "oauth-reset": return true
+        // `edit` widens or narrows a key's allow rules.
+        case "edit": return true
         case "import": return flags.contains("--dry-run") == false
         case "hook": return third.map { $0 == "uninstall" || isUnmodelledWord($0) } == true
         default: return false
@@ -587,6 +664,11 @@ private func isWeakeningSub(
         return false
     }
 }
+
+/// `rv tune` flags that print and never ask (`--json`, `--export`), and
+/// every word a read-only `rv tune` may carry.
+private let tuneReadingFlags: Set<String> = ["--json", "--robot", "--export"]
+private let tuneReadOnlyWords = tuneReadingFlags.union(["--plain", "--no-color"])
 
 /// `HostMode.block` lives in RVPolicy, which RVEngine does not import.
 private enum HostModeWord {

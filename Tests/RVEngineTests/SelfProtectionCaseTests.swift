@@ -258,7 +258,7 @@ struct SelfProtectionCaseTests {
 
     @Test("an agent may read a guarded command's help page", arguments: [
         "rv uninstall --help", "rv allow-once --help", "rv allow-once mint -h", "rv host mode --help",
-        "rv secrets set --help", "rv policy apply --help", "rv-cli packs disable --help",
+        "rv secrets set --help", "rv secrets edit --help", "rv keys forget --help", "rv policy apply --help", "rv-cli packs disable --help",
     ])
     func helpPagesAreAllowed(command: String) throws {
         #expect(try runEngine(command).decision == .allow, "\(command)")

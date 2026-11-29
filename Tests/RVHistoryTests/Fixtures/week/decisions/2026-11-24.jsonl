@@ -1,0 +1,10 @@
+{"command":"cargo build","cwd":"~/code/app","host":"codex","time":"2026-11-24T10:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"cargo build","cwd":"~/code/app","host":"codex","time":"2026-11-24T11:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"cargo build","cwd":"~/code/app","host":"codex","time":"2026-11-24T12:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"cargo build","cwd":"~/code/app","host":"codex","time":"2026-11-24T13:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"git push --force origin feature","cwd":"~/code/app","host":"claude","time":"2026-11-24T15:00:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.git:push-force","verdict":"denied"}}
+{"command":"psql -c 'drop table x'","cwd":"~/code/app","host":"claude","time":"2026-11-24T16:00:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.judge:laya-block","verdict":"denied"}}
+{"command":"psql -c 'drop table x'","cwd":"~/code/app","host":"claude","time":"2026-11-24T16:01:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.judge:laya-block","verdict":"denied"}}
+{"command":"psql -c 'drop table x'","cwd":"~/code/app","host":"claude","time":"2026-11-24T16:02:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.judge:laya-block","verdict":"denied"}}
+{"command":"psql -c 'drop table x'","cwd":"~/code/app","host":"claude","time":"2026-11-24T16:03:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.judge:laya-block","verdict":"denied"}}
+{"command":"psql -c 'drop table x'","cwd":"~/code/app","host":"claude","time":"2026-11-24T16:04:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.judge:laya-block","verdict":"denied"}}

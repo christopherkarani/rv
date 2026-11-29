@@ -49,7 +49,9 @@ struct TermScreenTests {
     }
 
     @Test func calmGlanceIsOneCentredSentence() {
-        let lines = Self.text(Self.watchingDay())
+        var state = Self.watchingDay()
+        state.guardOffer = .comesNext
+        let lines = Self.text(state)
         let headline = lines.first { $0.contains("Nothing needs you.") }
         #expect(headline?.trimmingCharacters(in: .whitespaces) == "Nothing needs you.")
         #expect(headline.map { $0.prefix(while: { $0 == " " }).count } == (80 - 18) / 2)

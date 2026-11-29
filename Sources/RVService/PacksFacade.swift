@@ -19,18 +19,25 @@ public struct PacksListRow: Equatable, Sendable {
     public var safePatterns: [NamedPattern]
     /// The bundled destructive rules, available to verbose pack presentation.
     public var destructivePatterns: [DestructiveRule]
+    /// One of the owner's packs (`~/.config/rv/packs`), not a bundled one.
+    public var isCustom: Bool = false
 }
 
 public struct PacksListSnapshot: Equatable, Sendable {
     public var packs: [PacksListRow]
     public var enabledCount: Int
     public var totalCount: Int
+    /// The owner's packs rv refused, each with its one-line reason.
+    public var refusedCustomPacks: [CustomPackProblem]
 
     /// Creates a pack catalog snapshot with catalog-wide counts.
-    public init(packs: [PacksListRow], enabledCount: Int, totalCount: Int) {
+    public init(
+        packs: [PacksListRow], enabledCount: Int, totalCount: Int, refusedCustomPacks: [CustomPackProblem] = []
+    ) {
         self.packs = packs
         self.enabledCount = enabledCount
         self.totalCount = totalCount
+        self.refusedCustomPacks = refusedCustomPacks
     }
 }
 
@@ -56,6 +63,8 @@ public enum PacksCommandError: Error, Equatable, Sendable {
     case configInvalid([PolicyDocumentProblem])
     /// A change made without the owner check would turn a pack off.
     case wouldLoosen
+    /// The owner's pack did not load; nothing was changed.
+    case customPackRefused(CustomPackProblem)
 }
 
 /// In-process packs list / enable / disable for CLI and tests (temp HOME).
@@ -64,7 +73,8 @@ public enum PacksFacade {
         home: HomeDirectory,
         enabledOnly: Bool = false
     ) throws -> PacksListSnapshot {
-        let documents = try PackRegistry.loadAllDocuments()
+        let library = try PackLibraries.current(home: home)
+        let documents = library.allDocuments(builtIn: try PackRegistry.loadAllDocuments())
         // The same resolution the doors use (including the fail-closed
         // answer for an unreadable config).
         let enabled = try effectiveIDs(home: home)
@@ -84,7 +94,8 @@ public enum PacksFacade {
                 safePatternCount: doc.safe.count,
                 destructivePatternCount: doc.destructive.count,
                 safePatterns: doc.safe,
-                destructivePatterns: doc.destructive
+                destructivePatterns: doc.destructive,
+                isCustom: library.isCustom(doc.id)
             )
         }
         rows.sort { $0.id.rawValue < $1.id.rawValue }
@@ -93,8 +104,9 @@ public enum PacksFacade {
         }
         return PacksListSnapshot(
             packs: rows,
-            enabledCount: on.count,
-            totalCount: documents.count
+            enabledCount: on.intersection(Set(documents.map(\.id))).count,
+            totalCount: documents.count,
+            refusedCustomPacks: library.custom.refused
         )
     }
 
@@ -112,20 +124,46 @@ public enum PacksFacade {
         Array(Set(index.packIDs.map(\.rawValue)).union(index.categories.keys).union(index.presets.keys)).sorted()
     }
 
+    /// `knownSelections` plus every custom pack in the packs folder, loaded
+    /// or refused: a refused pack is reported as refused (its own reason),
+    /// never as a `[packs]` mistake that blocks every other change.
+    static func knownSelections(library: PackLibrary) -> [String] {
+        Array(Set(knownSelections(index: library.index)).union(library.customSelections)).sorted()
+    }
+
+    /// The owner's custom packs that `[packs]` turns on but that did not
+    /// load, each with its reason. Empty when `[packs]` cannot be read.
+    public static func refusedEnabledCustomPacks(home: HomeDirectory) -> [CustomPackProblem] {
+        guard let library = try? PackLibraries.current(home: home), library.custom.refused.isEmpty == false,
+              let config = try? PacksConfigStore.load(home: home)
+        else { return [] }
+        let on = Set(config.enabled), off = Set(config.disabled)
+        return library.custom.refused.filter { problem in
+            guard let id = problem.packID?.rawValue else { return false }
+            return (on.contains(id) || on.contains(CustomPack.namespace)) && off.contains(id) == false
+        }
+    }
+
     /// `[packs]` lines rv does not read as written; empty when the file is
     /// absent or clean. Throws `configUnreadable` when it cannot be read.
     public static func configProblems(home: HomeDirectory) throws -> [PolicyDocumentProblem] {
         guard let text = try PacksConfigStore.loadText(home: home) else { return [] }
-        return PacksConfigStore.problems(in: text, known: knownSelections(index: try PackRegistry.loadIndex()))
+        return PacksConfigStore.problems(
+            in: text, known: knownSelections(library: try PackLibraries.current(home: home)))
     }
 
     /// Everything a pack change checks before it asks the owner anything:
     /// every name is a real pack, category or preset (else the nearest
     /// spelling), and `[packs]` reads exactly as written. Writes nothing.
-    public static func preflight(home: HomeDirectory, ids: [String]) throws {
-        let index = try PackRegistry.loadIndex()
-        let known = knownSelections(index: index)
+    /// Turning on a custom pack that did not load throws its reason;
+    /// turning one off (`enabling` false) is allowed.
+    public static func preflight(home: HomeDirectory, ids: [String], enabling: Bool = true) throws {
+        let library = try PackLibraries.current(home: home)
+        let known = knownSelections(library: library)
         let knownSet = Set(known)
+        if enabling, let refused = ids.lazy.compactMap({ PackID(validating: $0).flatMap(library.custom.problem(for:)) }).first {
+            throw PacksCommandError.customPackRefused(refused)
+        }
         for id in ids where knownSet.contains(id) == false {
             throw PacksCommandError.unknownSelection(id, suggestion: PacksConfigStore.nearestSelection(to: id, in: known))
         }
@@ -147,9 +185,9 @@ public enum PacksFacade {
     /// `rv packs enable`): the same change, refused before anything is
     /// written unless every pack that was on stays on.
     public static func enableTightening(home: HomeDirectory, ids: [String]) throws -> PacksMutationResult {
-        let index = try PackRegistry.loadIndex()
+        let library = try PackLibraries.current(home: home)
         return try mutate(
-            home: home, selections: selectionTokens(ids, index: index), enabling: true, index: index,
+            home: home, selections: selectionTokens(ids, index: library.index), enabling: true, library: library,
             requireTightening: true)
     }
 
@@ -173,7 +211,7 @@ public enum PacksFacade {
         if PacksConfigStore.isAbsent(home: home) {
             return dayOnePackIDs
         }
-        let index = try PackRegistry.loadIndex()
+        let index = try PackLibraries.current(home: home).index
         let config: PacksConfig
         do {
             config = try PacksConfigStore.load(home: home)
@@ -194,7 +232,7 @@ public enum PacksFacade {
     }
 
     public static func makeCatalog(home: HomeDirectory) throws -> PackCatalog {
-        let index = try PackRegistry.loadIndex()
+        let index = try PackLibraries.current(home: home).index
         let enabled = Set(try effectiveIDs(home: home))
         return PackCatalog.make(enabled: enabled, index: index)
     }
@@ -208,12 +246,12 @@ public enum PacksFacade {
     }
 
     private static func mutate(home: HomeDirectory, ids: [String], enabling: Bool) throws -> PacksMutationResult {
-        let index = try PackRegistry.loadIndex()
+        let library = try PackLibraries.current(home: home)
         return try mutate(
             home: home,
-            selections: selectionTokens(ids, index: index),
+            selections: selectionTokens(ids, index: library.index),
             enabling: enabling,
-            index: index
+            library: library
         )
     }
 
@@ -222,17 +260,17 @@ public enum PacksFacade {
         selections: [SelectionToken],
         enabling: Bool
     ) throws -> PacksMutationResult {
-        let index = try PackRegistry.loadIndex()
-        return try mutate(home: home, selections: selections, enabling: enabling, index: index)
+        try mutate(home: home, selections: selections, enabling: enabling, library: PackLibraries.current(home: home))
     }
 
     private static func mutate(
         home: HomeDirectory,
         selections: [SelectionToken],
         enabling: Bool,
-        index: PackIndex,
+        library: PackLibrary,
         requireTightening: Bool = false
     ) throws -> PacksMutationResult {
+        let index = library.index
         let expansion: Set<PackID>
         do {
             expansion = try PackSet.expand(selections, index: index, rejectUnknown: true)
@@ -245,7 +283,7 @@ public enum PacksFacade {
         do {
             config = try PacksConfigStore.load(home: home)
             problems = try PacksConfigStore.loadText(home: home)
-                .map { PacksConfigStore.problems(in: $0, known: knownSelections(index: index)) } ?? []
+                .map { PacksConfigStore.problems(in: $0, known: knownSelections(library: library)) } ?? []
         } catch {
             throw PacksCommandError.configUnreadable
         }
@@ -262,7 +300,7 @@ public enum PacksFacade {
 
         if enabling {
             // PLAN #16 / phase-2: critical/high ICU miss → typed error, no config write.
-            try PackEnableCompileGate.assertBlockingPatternsCompile(packIDs: expansion)
+            try PackEnableCompileGate.assertBlockingPatternsCompile(packIDs: expansion, library: library)
 
             // Persist operator tokens (pack / category / preset); expand at read time.
             config.enabled = mergeUnique(config.enabled, selections.map(\.rawValue))
@@ -324,8 +362,8 @@ public enum PacksFacade {
     /// (F2) names each of these packs, never the category or preset, so the
     /// owner approves exactly the packs that go off and a pack added to the
     /// category later is not turned off by an old approval.
-    public static func packIDs(named names: [String]) throws -> [PackID] {
-        let index = try PackRegistry.loadIndex()
+    public static func packIDs(named names: [String], home: HomeDirectory? = nil) throws -> [PackID] {
+        let index = try PackLibraries.current(home: home).index
         let expansion: Set<PackID>
         do {
             expansion = try PackSet.expand(selectionTokens(names, index: index), index: index, rejectUnknown: true)

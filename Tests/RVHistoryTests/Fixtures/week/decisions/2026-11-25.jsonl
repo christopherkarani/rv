@@ -1,0 +1,5 @@
+{"command":"make","cwd":"~/code/app","host":"claude","time":"2026-11-25T10:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"make","cwd":"~/code/app","host":"claude","time":"2026-11-25T11:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"make","cwd":"~/code/app","host":"claude","time":"2026-11-25T12:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"git reset --hard HEAD~3","cwd":"~/code/app","host":"codex","time":"2026-11-25T14:00:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":true,"rule":"core.git:reset-hard","verdict":"denied"}}
+{"command":"cat ~/.config/rv/secrets.json","cwd":"~/code/app","host":"claude","rule":"rv.self:home-rv-config","time":"2026-11-25T15:00:00.000Z","tool":"Bash","verdict":"denied"}

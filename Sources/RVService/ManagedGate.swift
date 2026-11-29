@@ -32,6 +32,8 @@ public enum ManagedGate {
         /// root-owned but `state` is invalid (for example the user-owned
         /// anti-rollback serial file is corrupt or locked).
         var signedPacks: [PackID]
+        /// `shell.rules` of that signed bundle, kept the same way (F5).
+        var signedShellRules: [TypedRule]
         var configDirectory: String
         var loadedAt: Date
     }
@@ -42,35 +44,46 @@ public enum ManagedGate {
         loaded(home: home, now: now).state
     }
 
-    private static func loaded(home: HomeDirectory?, now: Date = Date()) -> (state: ManagedPolicyState, signedPacks: [PackID]) {
-        if let override { return (override, override.policy?.gate.requirePacks ?? []) }
+    private static func loaded(home: HomeDirectory?, now: Date = Date())
+        -> (state: ManagedPolicyState, signedPacks: [PackID], signedShellRules: [TypedRule])
+    {
+        if let override {
+            return (override, override.policy?.gate.requirePacks ?? [], override.policy?.shell.typedRules ?? [])
+        }
         let configDirectory = home.map { RVPolicyPaths.configDirectory(home: $0) }
         let key = configDirectory?.path ?? ""
         if let cached = cache.withLock({ $0 }),
            cached.configDirectory == key,
            now.timeIntervalSince(cached.loadedAt) < cacheLifetime,
            now >= cached.loadedAt {
-            return (cached.state, cached.signedPacks)
+            return (cached.state, cached.signedPacks, cached.signedShellRules)
         }
         let state = configDirectory.map { ManagedPolicyLocation.installed.load(serialsIn: $0) }
             ?? ManagedPolicyLocation.installed.load()
         if let configDirectory { ManagedGateAudit.observe(state, configDirectory: configDirectory) }
         let signedPacks: [PackID]
+        let signedShellRules: [TypedRule]
         switch state {
         case .active(let bundle):
             signedPacks = bundle.policy.gate.requirePacks
+            signedShellRules = bundle.policy.shell.typedRules
         case .none:
             signedPacks = []
+            signedShellRules = []
         case .invalid:
             // The serial check reads a user-owned file, so a same-user
-            // process can make it fail. That must not drop the packs a
-            // signed, root-owned bundle requires.
-            signedPacks = ManagedPolicyLocation.installed.load().policy?.gate.requirePacks ?? []
+            // process can make it fail. That must not drop the packs or
+            // the shell rules a signed, root-owned bundle requires.
+            let signed = ManagedPolicyLocation.installed.load().policy
+            signedPacks = signed?.gate.requirePacks ?? []
+            signedShellRules = signed?.shell.typedRules ?? []
         }
         cache.withLock {
-            $0 = Cached(state: state, signedPacks: signedPacks, configDirectory: key, loadedAt: now)
+            $0 = Cached(
+                state: state, signedPacks: signedPacks, signedShellRules: signedShellRules, configDirectory: key,
+                loadedAt: now)
         }
-        return (state, signedPacks)
+        return (state, signedPacks, signedShellRules)
     }
 
     /// Packs the organization requires on every door. An invalid bundle
@@ -79,6 +92,14 @@ public enum ManagedGate {
     /// `safety`).
     public static func requiredPacks(home: HomeDirectory?) -> [PackID] {
         loaded(home: home).signedPacks
+    }
+
+    /// The organization's shell rules (`shell.rules`, F5), which every door
+    /// merges last, restrict-only. Like `requiredPacks`, an invalid bundle
+    /// still contributes the rules of its signed policy when only the
+    /// user-owned serial check failed.
+    public static func requiredShellRules(home: HomeDirectory?) -> [TypedRule] {
+        loaded(home: home).signedShellRules
     }
 
     /// Required pack IDs that name no bundled pack. The policy parser checks
@@ -102,7 +123,8 @@ public enum ManagedGate {
             return .enforce
         case .active(let bundle):
             let gate = bundle.policy.gate
-            return gate.requireStrictSafety || gate.requirePacks.isEmpty == false ? .enforce : mode
+            let organizationRules = bundle.policy.shell.rules.isEmpty == false
+            return gate.requireStrictSafety || gate.requirePacks.isEmpty == false || organizationRules ? .enforce : mode
         }
     }
 

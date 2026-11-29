@@ -42,6 +42,10 @@ final class FakeKeychain: Sendable {
             default:
                 return .failure(.providerUnavailable("fake"))
             }
+        } version: { source in
+            // Metadata only, as the live Keychain reads a modification date.
+            guard case .keychain(let service, let account) = source else { return nil }
+            return self.items.withLock { $0["\(service)/\(account)"] == nil ? nil : "present" }
         }
     }
 }

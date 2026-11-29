@@ -319,11 +319,28 @@ public struct SecretLeakFinding: Sendable, Equatable, Codable {
 public struct SecretLeakReport: Sendable, Equatable {
     public var findings: [SecretLeakFinding]
     public var tooLarge: [String]
+    /// Paths the walk could not read: the root itself (`.`), a folder it
+    /// could not list, or a file it could not open. Not scanned.
+    public var unreadable: [String]
+    /// The walk stopped at `SecretLeakScanner.maximumFiles`; later files were not scanned.
+    public var stoppedAtFileLimit: Bool
 
-    public init(findings: [SecretLeakFinding], tooLarge: [String]) {
+    public init(
+        findings: [SecretLeakFinding], tooLarge: [String], unreadable: [String] = [], stoppedAtFileLimit: Bool = false
+    ) {
         self.findings = findings
         self.tooLarge = tooLarge
+        self.unreadable = unreadable
+        self.stoppedAtFileLimit = stoppedAtFileLimit
     }
+
+    /// True when every file under the root was read.
+    public var complete: Bool { tooLarge.isEmpty && unreadable.isEmpty && stoppedAtFileLimit == false }
+}
+
+/// Paths a directory walk failed on, collected from its error handler.
+private final class WalkErrors: @unchecked Sendable {
+    var paths: [String] = []
 }
 
 /// `.rv-secrets-ignore`: one `path:rule:line` fingerprint per line, `#`
@@ -361,16 +378,32 @@ public enum SecretLeakScanner {
     static let binarySniffBytes = 8000
     static let skippedDirectories: Set<String> = [".git", ".build", "node_modules", "DerivedData"]
 
-    public static func scan(root unresolved: URL, secrets: [(name: String, value: SecretValue)]) -> SecretLeakReport {
+    public static func scan(
+        root unresolved: URL, secrets: [(name: String, value: SecretValue)], fileLimit: Int = maximumFiles
+    ) -> SecretLeakReport {
         let root = unresolved.resolvingSymlinksInPath()
-        guard let walker = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey], options: [])
-        else { return SecretLeakReport(findings: [], tooLarge: []) }
+        func relativePath(_ url: URL) -> String {
+            let path = url.resolvingSymlinksInPath().path
+            return path.hasPrefix(root.path + "/") ? String(path.dropFirst(root.path.count + 1)) : path
+        }
+        let errors = WalkErrors()
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue,
+            FileManager.default.isReadableFile(atPath: root.path),
+            let walker = FileManager.default.enumerator(
+                at: root, includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey], options: [],
+                errorHandler: { url, _ in
+                    errors.paths.append(relativePath(url))
+                    return true
+                })
+        else { return SecretLeakReport(findings: [], tooLarge: [], unreadable: ["."]) }
         let needles = secrets.filter { $0.value.bytes.count >= minimumValueBytes }
         let rules = SecretPatternRules.compiled()
         let ignore = SecretLeakIgnore.load(from: root)
         var findings: [SecretLeakFinding] = []
         var tooLarge: [String] = []
+        var unreadable: [String] = []
+        var stoppedAtFileLimit = false
         var visited = 0
         for case let url as URL in walker {
             let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey])
@@ -379,18 +412,25 @@ public enum SecretLeakScanner {
                 continue
             }
             guard values?.isRegularFile == true else { continue }
-            let path = url.resolvingSymlinksInPath().path
-            let relative = path.hasPrefix(root.path + "/") ? String(path.dropFirst(root.path.count + 1)) : path
+            let relative = relativePath(url)
             guard (values?.fileSize ?? 0) <= maximumFileBytes else {
                 tooLarge.append(relative)
                 continue
             }
             visited += 1
-            if visited > maximumFiles { break }
-            guard let data = try? Data(contentsOf: url) else { continue }
+            if visited > fileLimit {
+                stoppedAtFileLimit = true
+                break
+            }
+            guard let data = try? Data(contentsOf: url) else {
+                unreadable.append(relative)
+                continue
+            }
             findings += scan(path: relative, bytes: [UInt8](data), needles: needles, rules: rules, ignore: ignore)
         }
-        return SecretLeakReport(findings: sorted(findings), tooLarge: tooLarge.sorted())
+        return SecretLeakReport(
+            findings: sorted(findings), tooLarge: tooLarge.sorted(), unreadable: (unreadable + errors.paths).sorted(),
+            stoppedAtFileLimit: stoppedAtFileLimit)
     }
 
     /// Scans buffers already in memory, such as staged blobs, so nothing

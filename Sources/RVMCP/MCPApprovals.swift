@@ -386,6 +386,24 @@ public struct MCPApprovalStore: Sendable {
         (0..<4).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
     }
 
+    /// Requests still inside their lifetime. `requestedAt` is not MAC'd, so
+    /// a future date smuggled into the file must not keep a grant alive
+    /// past its real lifetime.
+    static func unexpired(_ requests: [MCPApprovalRequest], now: Date) -> [MCPApprovalRequest] {
+        let cutoff = now.addingTimeInterval(-lifetime)
+        return requests.filter { $0.requestedAt > cutoff && $0.requestedAt <= now.addingTimeInterval(300) }
+    }
+
+    /// The pending requests as the file holds them now, with the same
+    /// expiry applied in memory. A look only: no lock, no directory, no
+    /// write, so a glance never touches rv's config. Unreadable or unsafe
+    /// reads as none. Never use it to decide a grant: `pending()` is the
+    /// locked read.
+    public func peekPending() -> [MCPApprovalRequest] {
+        guard case .success(let data?) = OwnerOnlyFile.read(fileURL, maximumBytes: 4 * 1024 * 1024) else { return [] }
+        return Self.unexpired(Self.decode(data), now: clock()).filter { $0.state == .pending }
+    }
+
     private func withLockedRequests<T>(_ body: (inout [MCPApprovalRequest]) -> T) -> T? {
         do {
             try FileManager.default.createDirectory(
@@ -406,11 +424,7 @@ public struct MCPApprovalStore: Sendable {
         case .success(nil): original = []
         case .failure: return nil
         }
-        let now = clock()
-        let cutoff = now.addingTimeInterval(-Self.lifetime)
-        // `requestedAt` is not MAC'd, so a future date smuggled into the file
-        // must not keep a grant alive past its real lifetime.
-        var requests = original.filter { $0.requestedAt > cutoff && $0.requestedAt <= now.addingTimeInterval(300) }
+        var requests = Self.unexpired(original, now: clock())
         let result = body(&requests)
         if requests != original {
             guard OwnerOnlyFile.write(Data(Self.encode(requests).prettyText.utf8), to: fileURL) else { return nil }

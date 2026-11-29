@@ -408,6 +408,14 @@ public actor AllowOnceStore {
         }
     }
 
+    /// Live codes rvd issued on a deny (not ones armed ahead with
+    /// `rv unlock mint`), read without the lock and without writing. For
+    /// a viewer (`rv term`); never authority (see the type's note).
+    nonisolated public func stopsWaitingSnapshot(now: Date) -> [AllowOnceListRow] {
+        AllowOnceLedger.rows(records: store.load().filter { $0.schemaVersion == 1 }, now: now)
+            .filter { $0.kind == .pending && $0.ruleID != nil }
+    }
+
     public func list(now: Date) async -> [AllowOnceListRow] {
         AllowOnceLedger.rows(records: loadRecords(), now: now)
     }

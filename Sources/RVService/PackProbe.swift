@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVEngine
 import RVPacks
+import RVPolicy
 
 /// A pack that is off and would stop a command if it were on.
 public struct OffPackHit: Equatable, Sendable {
@@ -37,6 +38,12 @@ public struct PackProbe: Sendable {
     /// Every bundled pack.
     public static func bundled() throws -> PackProbe {
         try PackProbe(documents: PackRegistry.loadAllDocuments())
+    }
+
+    /// Every bundled pack and `home`'s custom packs (G5).
+    public static func current(home: HomeDirectory?) throws -> PackProbe {
+        try PackProbe(
+            documents: PackLibraries.current(home: home).allDocuments(builtIn: PackRegistry.loadAllDocuments()))
     }
 
     /// Packs not in `enabled` that would stop `command` on their own, each
@@ -117,7 +124,9 @@ extension PackProbe {
     /// - an `allow` example must run under the pack evaluate and the hook
     ///   door, and the rule must not fire on either.
     ///
-    /// Nil when no bundled pack has that id.
+    /// A custom pack's `safer_command` runs as one more `allow` example.
+    ///
+    /// Nil when no pack has that id.
     public func runExamples(of packID: PackID) -> [RuleExampleRun]? {
         guard let document = documents.first(where: { $0.id == packID }) else { return nil }
         let base = documents.filter { dayOnePackIDs.contains($0.id) && $0.id != packID }
@@ -145,7 +154,11 @@ extension PackProbe {
                     failures.append(.init(label: .stop, command: command, got: Self.describe(result)))
                 }
             }
-            for command in guidance.examples.allow {
+            // A custom pack's safer command must run with the pack on (G1:
+            // advice rv itself stops is no advice). Bundled packs prove the
+            // same in RuleGuidanceTests.
+            let saferRuns = CustomPack.stem(of: packID) != nil ? guidance.saferCommand.map { [$0] } ?? [] : []
+            for command in guidance.examples.allow + saferRuns {
                 let pin = evaluate(request(command), packs: snapshots, engine: engine, compiled: compiled)
                 let door = evaluateWithSemantics(request(command), packs: snapshots, engine: engine, compiled: compiled)
                 let firing = [pin, door].first { $0.decision != .allow || $0.outcome.explainRuleID == id }
@@ -154,7 +167,7 @@ extension PackProbe {
                 }
             }
             return RuleExampleRun(
-                ruleID: id, stops: guidance.examples.stop.count, allows: guidance.examples.allow.count,
+                ruleID: id, stops: guidance.examples.stop.count, allows: guidance.examples.allow.count + saferRuns.count,
                 failures: failures)
         }
     }

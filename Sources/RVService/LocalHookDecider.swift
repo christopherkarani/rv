@@ -86,7 +86,8 @@ package struct LocalHookDecider: Sendable {
         self.init(home: home, clock: clock, session: {
             EvaluationWorld.makeSession(
                 coverage: EvaluationWorld.coverage(catalog: nil, home: home),
-                snapshots: nil
+                snapshots: nil,
+                home: home
             )
         }, judge: judge, localDeadline: localDeadline)
     }

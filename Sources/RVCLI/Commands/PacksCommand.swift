@@ -12,7 +12,7 @@ struct Packs: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "packs",
         abstract: "List, test, and turn packs on or off (everyday: rv protect <tool>).",
-        subcommands: [List.self, Enable.self, Disable.self, Info.self, TestPack.self],
+        subcommands: [List.self, Enable.self, Disable.self, Info.self, TestPack.self, NewPack.self],
         defaultSubcommand: List.self
     )
 
@@ -63,6 +63,9 @@ struct Packs: AsyncParsableCommand {
                     + problems.flatMap { $0.lines(file: file) }
                 ctx.writeStderr(lines.joined(separator: "\n") + "\n")
             }
+            for problem in PacksFacade.refusedEnabledCustomPacks(home: home) {
+                ctx.writeStderr(CustomPackText.enabledButRefused(problem))
+            }
             let filtered = PacksListFilter.apply(
                 full,
                 category: category,
@@ -82,7 +85,7 @@ struct Packs: AsyncParsableCommand {
                 return
             }
 
-            if rows.isEmpty {
+            if rows.isEmpty && filtered.refusedCustomPacks.isEmpty {
                 let hint: String
                 if category != nil || search != nil {
                     hint = "No packs match. Try `rv packs` or `rv packs --search <term>`.\n"
@@ -113,13 +116,15 @@ struct Packs: AsyncParsableCommand {
                     safePatternCount: row.safePatternCount,
                     destructivePatternCount: row.destructivePatternCount,
                     safePatterns: verboseFlag ? row.safePatterns : [],
-                    destructivePatterns: verboseFlag ? row.destructivePatterns : []
+                    destructivePatterns: verboseFlag ? row.destructivePatterns : [],
+                    isCustom: row.isCustom
                 )
             }
             let model = groupedPacksViewModel(
                 rows: groupedRows,
                 enabledCount: filtered.enabledCount,
-                totalCount: filtered.totalCount
+                totalCount: filtered.totalCount,
+                refused: filtered.refusedCustomPacks.map(CustomPackText.refusedRow)
             )
 
             let text = PacksListFormat.prettyGrouped(model, appearance: ctx.appearance, verbose: verboseFlag, expand: expandFlag, maxPatterns: maxPat, collapsed: collapsedView)
@@ -219,16 +224,24 @@ extension Packs {
         @OptionGroup
         var format: FormatFlags
 
-        @Argument(help: "Pack ID.")
+        @Argument(help: "Pack ID, or a pack file to try before you install it (./acme_deploy.json).")
         var id: String
 
         func run() async throws {
             let ctx = CommandContext.current(command: "packs", format: format)
+            if CustomPacksFacade.isPath(id) {
+                try testFile(ctx: ctx)
+                return
+            }
             let probe: PackProbe
             do {
-                probe = try PackProbe.bundled()
+                probe = try PackProbe.current(home: ctx.home)
             } catch {
                 try ctx.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+            }
+            if let refused = CustomPacksFacade.refusal(for: id, home: ctx.home) {
+                try emitRefused(refused, ctx: ctx)
+                return
             }
             guard let packID = PackID(validating: id), let runs = probe.runExamples(of: packID) else {
                 let ids = probe.packIDs.map(\.rawValue)
@@ -237,7 +250,43 @@ extension Packs {
                 try ctx.fail(text + " rv packs --all lists every pack.\n")
             }
             let enabled = ctx.home.map { EvaluationWorld.walkedPackIDs(home: $0).ids } ?? dayOnePackIDs
-            let model = PackTestReport.model(packID: packID, runs: runs, enabled: enabled.contains(packID))
+            let turnOn = enabled.contains(packID) ? nil : ProtectTurnOn.command(packID, home: ctx.home)
+            try emit(packID: packID, runs: runs, turnOn: turnOn, ctx: ctx)
+        }
+
+        /// `rv packs test ./acme_deploy.json`: the same checks rv makes when
+        /// it loads the packs folder, then the examples, with the pack on
+        /// beside the day-one packs. Installs nothing: the last line is the
+        /// copy the owner makes (an agent cannot write rv's config).
+        private func testFile(ctx: CommandContext) throws {
+            let trial: Result<CustomPacksFacade.FileTrial, CustomPackProblem>
+            do {
+                trial = try CustomPacksFacade.tryFile(path: id, home: ctx.home)
+            } catch {
+                try ctx.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+            }
+            switch trial {
+            case .failure(let problem):
+                try emitRefused(problem, ctx: ctx)
+            case .success(let trial):
+                let on = ctx.home.map { EvaluationWorld.walkedPackIDs(home: $0).ids.contains(trial.packID) } ?? false
+                let next = trial.installed
+                    ? (on ? nil : ProtectTurnOn.command(trial.packID, home: ctx.home))
+                    : CustomPackText.install(path: id, packID: trial.packID)
+                try emit(packID: trial.packID, runs: trial.runs, turnOn: next, ctx: ctx)
+            }
+        }
+
+        private func emitRefused(_ problem: CustomPackProblem, ctx: CommandContext) throws {
+            if ctx.explicitRobot {
+                try ctx.emit(stdout: PackTestReport.refusedJSON(problem) + "\n", exitCode: 1)
+                return
+            }
+            try ctx.emit(stdout: CustomPackText.refusedTest(problem), exitCode: 1)
+        }
+
+        private func emit(packID: PackID, runs: [RuleExampleRun], turnOn: String?, ctx: CommandContext) throws {
+            let model = PackTestReport.model(packID: packID, runs: runs, turnOn: turnOn)
             let exitCode: Int32 = model.passed ? 0 : 1
             if ctx.explicitRobot {
                 try ctx.emit(stdout: PackTestReport.json(packID: packID, runs: runs) + "\n", exitCode: exitCode)
@@ -256,6 +305,10 @@ extension Packs {
 /// `rv packs test` results to the view model and `--json`.
 enum PackTestReport {
     static func model(packID: PackID, runs: [RuleExampleRun], enabled: Bool) -> PackTestViewModel {
+        model(packID: packID, runs: runs, turnOn: enabled ? nil : ProtectTurnOn.command(packID))
+    }
+
+    static func model(packID: PackID, runs: [RuleExampleRun], turnOn: String?) -> PackTestViewModel {
         PackTestViewModel(
             packID: packID,
             rules: runs.map { run in
@@ -266,8 +319,22 @@ enum PackTestReport {
                     failures: run.failures.map { "\($0.label.rawValue): \(DisplayedText.field($0.command)) \($0.got)" }
                 )
             },
-            turnOn: enabled ? nil : ProtectTurnOn.command(packID)
+            turnOn: turnOn
         )
+    }
+
+    /// A custom pack rv did not load: `passed` false, no rules, the reason.
+    static func refusedJSON(_ problem: CustomPackProblem) throws -> String {
+        let object: [String: Any] = [
+            "schema": "rv.packs.test.v1",
+            "pack_id": CustomPackText.label(problem),
+            "passed": false,
+            "loaded": false,
+            "why": problem.why,
+            "rules": [Any](),
+        ]
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+        return String(decoding: data, as: UTF8.self)
     }
 
     /// `{"schema":"rv.packs.test.v1","pack_id":…,"passed":…,"rules":[…]}`
@@ -317,10 +384,22 @@ enum PacksListFilter {
             rows = rows.filter(\.enabled)
         }
 
+        var refused = snapshot.refusedCustomPacks
+        if let category = category?.trimmingCharacters(in: .whitespacesAndNewlines), !category.isEmpty,
+           category != CustomPacksFacade.category {
+            refused = []
+        }
+        if let search = search?.trimmingCharacters(in: .whitespacesAndNewlines), !search.isEmpty {
+            let needle = search.lowercased()
+            refused = refused.filter {
+                CustomPackText.label($0).lowercased().contains(needle) || CustomPacksFacade.category.contains(needle)
+            }
+        }
         return PacksListSnapshot(
             packs: rows,
             enabledCount: snapshot.enabledCount,
-            totalCount: snapshot.totalCount
+            totalCount: snapshot.totalCount,
+            refusedCustomPacks: refused
         )
     }
 }
@@ -328,7 +407,7 @@ enum PacksListFilter {
 private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async throws {
     // Check every name and the config before asking the owner anything:
     // a typo fails in a second, not after Touch ID.
-    try preflightPackMutation(ids: ids)
+    try preflightPackMutation(ids: ids, enabling: enabling)
     // G6: adding protection asks nobody (an agent may add it); only turning
     // packs off needs the owner. The enable path refuses any change that
     // would leave a pack off (`PacksFacade.enableTightening`).
@@ -367,7 +446,7 @@ func packsOffAuthorization(
     // packs, all of them or none.
     let ids: [PackID]
     do {
-        ids = try PacksFacade.packIDs(named: packs)
+        ids = try PacksFacade.packIDs(named: packs, home: CommandContext.requireHome(command: command))
     } catch PacksCommandError.unknownID(let token) {
         try CommandContext.fail("unknown pack id: \(DisplayedText.field(token.rawValue))\n")
     } catch {
@@ -384,13 +463,13 @@ func packsOffAuthorization(
 /// Fails, with the fix, on what `applyPackMutation` would refuse anyway:
 /// a name that is no pack, category or preset, or a `[packs]` section rv
 /// does not read as written. Asks nobody and writes nothing.
-func preflightPackMutation(ids: [String]) throws {
+func preflightPackMutation(ids: [String], enabling: Bool = true) throws {
     guard !ids.isEmpty else {
         throw ValidationError("missing pack id")
     }
     let home = try CommandContext.requireHome(command: "packs")
     do {
-        try PacksFacade.preflight(home: home, ids: ids)
+        try PacksFacade.preflight(home: home, ids: ids, enabling: enabling)
     } catch let error as PacksCommandError {
         try failPackMutation(error, home: home)
     }
@@ -417,6 +496,8 @@ func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws ->
             "\(PacksConfigStore.configURL(home: home).path) cannot be read; every bundled pack is enforced until you fix or remove it\n")
     case .wouldLoosen:
         try CommandContext.fail("rv: that change would turn a pack off, which needs the owner; nothing changed.\n")
+    case .customPackRefused(let problem):
+        try CommandContext.fail(CustomPackText.refusedChange(problem))
     case .packNotFound, .configUnwritable:
         throw ExitCode(1)
     }
