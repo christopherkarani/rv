@@ -370,6 +370,11 @@ struct RVDLifecycleGuardTests {
         ("rv audit tail -n 5", false),
         ("rv audit verify", false),
         ("rv audit export --format ocsf --since 24h", false),
+        // L-B: an expanded word under another audit subcommand stays open.
+        ("rv audit export --since \"$X\"", false),
+        ("rv audit tail --kind 'egress*'", false),
+        ("rv audit forward --batch-size $N", true),
+        ("rv audit $SUB", true),
     ])
     func auditForward(command: String, flagged: Bool) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == flagged, "\(command)")
