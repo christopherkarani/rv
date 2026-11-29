@@ -62,6 +62,8 @@ public enum CommandVocabulary {
         case audit
         /// `rv connect`: link this machine to an rv Console with a code (N1).
         case connect
+        /// `rv keep`: keep the key on the clipboard (v6c).
+        case keep
         case secrets
         /// `rv keys`: every key at a glance.
         case keys

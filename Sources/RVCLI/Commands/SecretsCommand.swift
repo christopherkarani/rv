@@ -1104,8 +1104,11 @@ struct SecretsSet: AsyncParsableCommand {
     var expires: String?
     @Option(help: "Gateway only: re-read the value this often in running sessions, e.g. 15m (min 1m), or none.")
     var refresh: String?
+    @Option(help: "Keep the value in a vault: op://, vault://, aws-sm://, gcp-sm://, azure-kv://, infisical://, bw://.")
+    var from: String?
 
     func validate() throws {
+        try SecretsFromRun.validate(from: from, agents: agents, profile: profile, expires: expires, refresh: refresh)
         if [environment, gateway != nil, provider != nil].filter({ $0 }).count > 1 {
             throw ValidationError("pass one of --gateway, --provider, or --environment")
         }
@@ -1124,7 +1127,7 @@ struct SecretsSet: AsyncParsableCommand {
         }
     }
 
-    func run() throws {
+    func run() async throws {
         let ctx = CommandContext.current(command: "secrets set", json: false, robot: false, plain: true, noColor: true)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let configuration: SecretsConfiguration
@@ -1155,6 +1158,7 @@ struct SecretsSet: AsyncParsableCommand {
                 allow: (try? SecretsRun.allowances(allow).get()) ?? [])
         }
         let definition = resolved.definition
+        if let from { try await SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
             try ctx.fail("rv secrets set: \(failure.message)\n")
         }
@@ -1336,7 +1340,7 @@ struct SecretsHookRun: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "run", abstract: "Scan staged files. The installed hook runs this.")
 
-    func run() throws {
+    func run() async throws {
         // The same text either way; the glyphs are coloured only on a terminal
         // (git hands the hook the committer's stderr as stdout), never when
         // piped, in CI, under NO_COLOR or TERM=dumb. `plain` would forbid colour.
@@ -1350,7 +1354,7 @@ struct SecretsHookRun: AsyncParsableCommand {
         // with HOME pointed elsewhere must not swap in an empty store.
         let environment = SecretsEnvironment.live(home: try Self.passwdHome() ?? ctx.requireHome())
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch SecretsRun.hookRun(workTree: workTree, environment: environment, palette: palette) {
+        switch await LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
         case .failure(let failure): try ctx.fail("rv secrets hook run: \(failure.message)\n")
         case .success(let result):
             if result.failed { try ctx.emit(stdout: result.text, exitCode: 1) }

@@ -49,6 +49,7 @@ enum HelpCatalog {
         case .pause: pause
         case .audit: audit
         case .connect: connect
+        case .keep: keep
         case .secrets: secrets
         case .keys: keys
         case .mcp: mcp
@@ -87,7 +88,7 @@ enum HelpCatalog {
                 HelpRow(name: "log, blocks, week", description: "What rv stopped or would stop; your week"),
                 HelpRow(name: "unlock, wait, undo", description: "Run once; wait for it; put back what it removed"),
                 HelpRow(name: "guard, watch, host, pause", description: "Guard or watch an agent; pause rv an hour"),
-                HelpRow(name: "keys, secrets", description: "Keys your agents use but never see"),
+                HelpRow(name: "keep, keys, secrets", description: "Keep a copied key; keys agents use, never see"),
             ]),
             HelpSection(heading: "Rules", rows: [
                 HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, agents' asks"),
@@ -781,6 +782,29 @@ enum HelpCatalog {
         ]
     )
 
+    static let keep = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv keep"),
+                HelpRow(name: "rv keep <name>"),
+                HelpRow(name: "rv keep < key.txt"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "provider", description: "Known from the key itself: OpenAI, Anthropic, Stripe, GitHub"),
+                HelpRow(name: "check", description: "One read-only call says whether the key works; a rejected key is not kept"),
+                HelpRow(name: "clipboard", description: "Wiped after, only if it still holds that key"),
+                HelpRow(name: "<name>", description: "Replaces the key rv keeps under that name"),
+                HelpRow(name: "owner", description: "Your own terminal only; agents can't keep keys"),
+            ]),
+        ],
+        examples: [
+            "rv keep",
+            "rv keep ANTHROPIC_API_KEY",
+        ]
+    )
+
     static let secrets = HelpViewModel(
         title: "",
         blurb: "",
@@ -790,6 +814,7 @@ enum HelpCatalog {
                 HelpRow(name: "rv secrets check [<name>...] [--json]"),
                 HelpRow(name: "rv secrets add <name> [--gateway <url> --base-url-env <var> | --environment] [--resource-profile <id>]"),
                 HelpRow(name: "rv secrets add <name> --provider <id>[:<endpoint>] [--allow <rule>] [--surface <s>] [--base-url-env <var>] [--placeholder-prefix <p>]"),
+                HelpRow(name: "rv secrets add <name> --from <ref>"),
                 HelpRow(name: "rv secrets providers [<id>] [--json]"),
                 HelpRow(name: "rv secrets add <name> [--expires <date>|none] [--refresh <interval>|none]"),
                 HelpRow(name: "rv secrets edit <name> --allow <rule> [--remove-allow <rule>]"),
@@ -804,6 +829,7 @@ enum HelpCatalog {
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--gateway", description: "https upstream the real value may be sent to"),
                 HelpRow(name: "--provider", description: "Expand a provider profile into upstream, surfaces and allow rules; --allow and --surface only narrow it"),
+                HelpRow(name: "--from", description: "The value stays in a vault: op://, vault://, aws-sm://, gcp-sm://, azure-kv://, infisical://, bw://; checked before it is saved"),
                 HelpRow(name: "--base-url-env", description: "Variable that receives the gateway base URL"),
                 HelpRow(name: "--placeholder-prefix", description: "Prefix kept on the placeholder, e.g. sk-"),
                 HelpRow(name: "--surface", description: "Where the placeholder is swapped: header (default), query, path; repeatable"),

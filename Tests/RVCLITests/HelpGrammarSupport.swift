@@ -243,5 +243,6 @@ enum UsageRow {
         "provider": "vercel",
         "s": "header",
         "policy.toml": "policy.toml",
+        "ref": "op://Prod/Stripe/secret",
     ]
 }

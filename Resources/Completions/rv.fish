@@ -39,6 +39,7 @@ complete -c rv -n "__fish_use_subcommand" -a "guard" -d "Guard an agent (host mo
 complete -c rv -n "__fish_use_subcommand" -a "watch" -d "Watch an agent (host mode observe)"
 complete -c rv -n "__fish_use_subcommand" -a "host" -d "Per-host mode: block, observe, or off"
 complete -c rv -n "__fish_use_subcommand" -a "audit" -d "Unified audit trail"
+complete -c rv -n "__fish_use_subcommand" -a "keep" -d "Keep the key on your clipboard"
 complete -c rv -n "__fish_use_subcommand" -a "secrets" -d "Secrets agents use through placeholders"
 complete -c rv -n "__fish_use_subcommand" -a "keys" -d "Every key at a glance"
 complete -c rv -n "__fish_use_subcommand" -a "login" -d "App logins agents use through rv"

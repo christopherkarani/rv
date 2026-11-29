@@ -41,6 +41,7 @@ _rv() {
     'watch:Watch an agent (host mode observe)'
     'host:Per-host mode: block, observe, or off'
     'audit:Unified audit trail'
+    'keep:Keep the key on your clipboard'
     'secrets:Secrets agents use through placeholders'
     'keys:Every key at a glance'
     'login:App logins agents use through rv'

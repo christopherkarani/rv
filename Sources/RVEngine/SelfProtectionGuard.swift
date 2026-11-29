@@ -231,6 +231,7 @@ private let weakeningWords: Set<String> = subcommandVerbs.union([
     "add-command", "redeem", "mint", "approve", "trust", "set", "remove", "import", "oauth-reset",
     "hook", "sign", "mode", "ceiling", "upload", "download", "keys", "tune",
     "edit", "forget", "connect", "forward",
+    "keep",
 ])
 
 /// Past this many words or characters, the uncertain scan (quadratic in
@@ -485,6 +486,8 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     if verb == "audit" {
         return isRedirectingAuditForward(args[(verbIndex + 1)...])
     }
+    // `rv keep [NAME]` stores a key in rv: owner only, like `secrets set`.
+    if verb == "keep" { return true }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
     let flags = Set(rest.filter { $0.hasPrefix("-") })

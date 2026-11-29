@@ -491,6 +491,9 @@ enum SecretsDecoding {
             guard let secretID = fields["secretID"]?.string, label(secretID, max: 512),
                 secretID.hasPrefix("-") == false
             else { throw Failure("\(place).secretID is required") }
+            guard AWSSecretID.isValid(secretID) else {
+                throw Failure("\(place).secretID must be a secret name or a secretsmanager ARN, never a URL")
+            }
             var field: String?
             if let raw = fields["field"] {
                 guard let text = raw.string, label(text, max: 128) else { throw Failure("\(place).field is invalid") }

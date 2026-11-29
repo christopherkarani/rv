@@ -130,6 +130,8 @@ private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     // `rv audit forward --to …` aims the audit trail and the console token
     // elsewhere (`isRedirectingAuditForward`); `audit` alone is an everyday word.
     "forward",
+    // `rv keep` is a top-level verb: with rv named, the word alone is enough.
+    "keep",
 ])
 
 /// True when `text`, read as opaque script, names an rv binary (`rv`,
