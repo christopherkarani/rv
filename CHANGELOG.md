@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Fixed
 
 - A pack stop no longer hides a secret read in the same command. `git reset --hard && cat ~/.ssh/id_rsa` used to stop as a plain `core.git:reset-hard`, so an allow-once or an allowlist entry for that rule let the secret read through. The secret-path check and rv's self-protection now run behind a pack stop, and their verdict replaces it: the `core.secrets` stop (pinned, never unlockable) or "rv protects itself". Only a one-segment command whose secret is the stopped operation's own visible operand (`rm -rf ~/.ssh`) keeps the pack's stop; deleting rv's own config folder never does. A pack stop with neither is unchanged.
-- `cat <<EOF` with `$(cat ~/.ssh/id_rsa)` in the body is no longer allowed: with an unquoted delimiter, the body's `$(...)` and backticks run, so rv now checks them like any other command substitution. A quoted delimiter (`<<'EOF'`) still keeps the body as data.
+- `cat <<EOF` with `$(cat ~/.ssh/id_rsa)` in the body is no longer allowed: with an unquoted delimiter, the body's `$(...)` and backticks run, so rv now checks each one on its own (`: $(...)`), quote- and comment-aware; the rest of the body stays data, and an escaped `\$(` stays text. A quoted delimiter (`<<'EOF'`, `<<\EOF`) still keeps the body as data, and a body with more than 32 substitutions fails closed. The pack stop is kept only for commands that destroy a secret without copying it (`rm`, `unlink`, `shred`, `truncate -s 0`, `find -delete`); `tar --remove-files ~/.ssh` and `dd if=~/.ssh/id_rsa` are pinned.
 
 ## [0.3.0] - 2026-11-28
 

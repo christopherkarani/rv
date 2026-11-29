@@ -269,8 +269,9 @@ private func parseHeredoc(
     // this parser reads one quoted span or one bare word. Only words both
     // read the same way may place the body.
     var delimiterIsPlain: Bool
-    let delimiterQuoted = text[cursor] == "'" || text[cursor] == "\""
-    if delimiterQuoted {
+    // `<<\EOF` quotes the delimiter too: bash expands nothing in the body.
+    let delimiterQuoted = text[cursor] == "'" || text[cursor] == "\"" || text[cursor] == "\\"
+    if text[cursor] == "'" || text[cursor] == "\"" {
         let quote = text[cursor]
         cursor = text.index(after: cursor)
         let start = cursor
@@ -294,6 +295,8 @@ private func parseHeredoc(
             }
             cursor = text.index(after: cursor)
         }
+        // `\EOF` keeps its backslash here, so the body is never placed
+        // (it stays visible); `delimiterQuoted` still records the quoting.
         delimiter = String(text[start..<cursor])
         delimiterIsPlain = true
     }

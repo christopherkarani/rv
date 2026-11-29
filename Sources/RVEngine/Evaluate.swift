@@ -177,6 +177,7 @@ private func pinBehindPackDeny(
     let secret = secretPaths.fold(EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command)
     if case .deny(let secretDeny, _) = secret.outcome {
         let ownOperand = singleSegment
+            && destroysWithoutCopying(deny.ruleID, command: command)
             && secretDeny.ruleID != rvConfigSecretRule
             && secretPaths.hitIsOnlyVisibleOperand(secretDeny.ruleID, command: command, matchingView: result.matchingView)
         if ownOperand == false { return secret }
@@ -185,6 +186,22 @@ private func pinBehindPackDeny(
         return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
     }
     return result
+}
+
+/// The pack rules whose secret operand can only be destroyed, never read
+/// or copied elsewhere (`rm -rf ~/.ssh`, `unlink ~/.ssh/id_ed25519`). Their
+/// pinned 0.11.0 rule id stands; any other rule (`tar --remove-files`
+/// archives first, `dd if=` reads, `mv` moves the secret somewhere
+/// readable) gives way to the `core.secrets` pin.
+private func destroysWithoutCopying(_ ruleID: RuleID, command: ShellCommand) -> Bool {
+    guard ruleID.pack == PackID(rawValue: "core.filesystem") else { return false }
+    let name = ruleID.pattern
+    if name.hasPrefix("find-delete-") {
+        // `-exec`/`-ok` run another command on what find selects.
+        return ["-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls"].allSatisfy { command.rawValue.contains($0) == false }
+    }
+    return name.hasPrefix("rm-") || name.hasPrefix("unlink-") || name.hasPrefix("shred-")
+        || name.hasPrefix("truncate-zero-")
 }
 
 /// rv's own config folder: deleting or writing it behind a pack deny is

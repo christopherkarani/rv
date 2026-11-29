@@ -22,43 +22,75 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     }
     let body = String(text[range])
     // An unquoted delimiter runs the body's `$(...)` and backticks
-    // (`cat <<EOF` with `$(cat ~/.ssh/id_rsa)` inside): those spans stay
-    // visible so they split into segments like any other substitution.
-    let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : blankingAllButSubstitutions(body)
+    // (`cat <<EOF` with `$(cat ~/.ssh/id_rsa)` inside): each one becomes
+    // its own `: $(...)` line, so it splits into segments like any other
+    // substitution while the body's data never sits in command position.
+    let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
     return (text.replacingCharacters(in: range, with: blanked), [body])
 }
 
-/// Spaces for every character of a heredoc body except its `$(...)` and
-/// backtick spans, which keep their text and position. An unclosed span
-/// stays visible to the end of the body (fails toward scanning). `\$(` is
-/// kept too: over-scanning data is the safe side.
-func blankingAllButSubstitutions(_ body: String) -> String {
+/// Most substitutions read out of one heredoc body; past it the body is
+/// unscannable (fails closed, and keeps a huge body cheap).
+let maxHeredocSubstitutions = 32
+
+/// The `$(...)` and backtick substitutions an unquoted heredoc body runs,
+/// one `: $(...)` line each, or spaces when it runs none.
+///
+/// In the body, quotes are literal; only a backslash escapes, so `\$(`
+/// and `` \` `` are text. Inside a substitution the full shell syntax
+/// applies: the span is matched quote-aware (`matchDollarParen`). A span
+/// this cannot read exactly (unclosed, or holding a comment or a `case`
+/// whose `)` may close it early) keeps the rest of the body visible from
+/// that point, and more than `maxHeredocSubstitutions` spans add
+/// `unscannableSegment`: both fail closed.
+func heredocSubstitutionLines(_ body: String) -> String {
     let chars = Array(body)
-    var keep = [Bool](repeating: false, count: chars.count)
+    var lines: [String] = []
     var index = 0
     while index < chars.count {
-        if chars[index] == "$", index + 1 < chars.count, chars[index + 1] == "(" {
-            var depth = 0
-            var end = index + 1
-            while end < chars.count {
-                if chars[end] == "(" { depth += 1 }
-                if chars[end] == ")" { depth -= 1; if depth == 0 { break } }
-                end += 1
-            }
-            let last = min(end, chars.count - 1)
-            for k in index...last { keep[k] = true }
-            index = last + 1
-        } else if chars[index] == "`" {
-            var end = index + 1
-            while end < chars.count, chars[end] != "`" { end += 1 }
-            let last = min(end, chars.count - 1)
-            for k in index...last { keep[k] = true }
-            index = last + 1
-        } else {
-            index += 1
+        let char = chars[index]
+        if char == "\\" {
+            index += 2
+            continue
         }
+        var span: (text: String, next: Int, exact: Bool)?
+        if char == "$", index + 1 < chars.count, chars[index + 1] == "(" {
+            if let (inner, next) = matchDollarParen(chars, open: index + 1) {
+                span = ("$(" + inner + ")", next, readsExactly(inner))
+            } else {
+                span = ("", chars.count, false)
+            }
+        } else if char == "`" {
+            if let (inner, next) = matchBacktick(chars, open: index) {
+                span = ("`" + inner + "`", next, readsExactly(inner))
+            } else {
+                span = ("", chars.count, false)
+            }
+        }
+        guard let found = span else {
+            index += 1
+            continue
+        }
+        guard found.exact else {
+            lines.append(String(chars[index...]))
+            break
+        }
+        guard lines.count < maxHeredocSubstitutions else {
+            lines.append(unscannableSegment)
+            break
+        }
+        lines.append(": " + found.text)
+        index = found.next
     }
-    return String(chars.indices.map { keep[$0] ? chars[$0] : " " })
+    return lines.isEmpty ? String(repeating: " ", count: body.count) : lines.joined(separator: "\n")
+}
+
+/// A substitution's inner text with no comment and no `case`: the two
+/// forms whose `)` the span matcher cannot place.
+private func readsExactly(_ inner: String) -> Bool {
+    if inner.contains("#") { return false }
+    let words = inner.split { $0.isWhitespace || ";&|()`".contains($0) }
+    return words.contains("case") == false
 }
 
 /// Splits shell text into executable segments. Separators: `&&`, `||`,
