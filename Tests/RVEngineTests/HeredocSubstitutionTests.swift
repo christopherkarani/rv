@@ -22,6 +22,13 @@ import Testing
         #expect(heredocSubstitutionLines("$(cat k") == "$(cat k")
     }
 
+    @Test func lineContinuationsAreJoinedBeforeScanning() {
+        #expect(heredocSubstitutionLines("$\\\n(cat k)") == ": $(cat k)")
+        #expect(heredocSubstitutionLines("`cat \\\nk`") == ": `cat k`")
+        // An escaped backslash before the newline is text, not a continuation.
+        #expect(heredocSubstitutionLines("$\\\\\n(cat k)").contains(": $(") == false)
+    }
+
     @Test func pastTheCap_theBodyIsUnscannable() {
         let lines = heredocSubstitutionLines(String(repeating: "a$(b)", count: 9_000))
             .split(separator: "\n").map(String.init)

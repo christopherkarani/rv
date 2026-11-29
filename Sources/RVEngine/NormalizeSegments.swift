@@ -44,7 +44,7 @@ let maxHeredocSubstitutions = 32
 /// that point, and more than `maxHeredocSubstitutions` spans add
 /// `unscannableSegment`: both fail closed.
 func heredocSubstitutionLines(_ body: String) -> String {
-    let chars = Array(body)
+    let chars = joiningLineContinuations(Array(body))
     var lines: [String] = []
     var index = 0
     while index < chars.count {
@@ -83,6 +83,30 @@ func heredocSubstitutionLines(_ body: String) -> String {
         index = found.next
     }
     return lines.isEmpty ? String(repeating: " ", count: body.count) : lines.joined(separator: "\n")
+}
+
+/// Bash drops an unescaped `\<newline>` in an unquoted heredoc body
+/// before it expands (`$\` + newline + `(cmd)` runs `cmd`). An escaped
+/// backslash (`\\`) is text and never starts one.
+private func joiningLineContinuations(_ chars: [Character]) -> [Character] {
+    var out: [Character] = []
+    out.reserveCapacity(chars.count)
+    var index = 0
+    while index < chars.count {
+        if chars[index] == "\\", index + 1 < chars.count {
+            if chars[index + 1] == "\n" {
+                index += 2
+                continue
+            }
+            out.append(chars[index])
+            out.append(chars[index + 1])
+            index += 2
+            continue
+        }
+        out.append(chars[index])
+        index += 1
+    }
+    return out
 }
 
 /// A substitution's inner text with no comment and no `case`: the two

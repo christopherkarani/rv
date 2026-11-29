@@ -180,6 +180,7 @@ private func pinBehindPackDeny(
             && destroysWithoutCopying(deny.ruleID, command: command)
             && secretDeny.ruleID != rvConfigSecretRule
             && secretPaths.hitIsOnlyVisibleOperand(secretDeny.ruleID, command: command, matchingView: result.matchingView)
+            && secretPaths.secretsAreOnlyDestroyedOperands(command)
         if ownOperand == false { return secret }
     }
     if SelfProtectionGuard.weakensPolicy(command) {
@@ -224,6 +225,59 @@ extension SecretPathDecider {
         let revealed = Normalize.secretScanView(of: command)
         return revealed == matchingView || firstHit(in: revealed)?.ruleID == ruleID
     }
+
+    /// Whether the command word (no wrapper) is a destroy verb (`rm`,
+    /// `unlink`, `shred`, `truncate`, `find`) and every word that names a
+    /// secret is a plain operand it destroys: never an option or its
+    /// argument (`--random-source`, `truncate --reference`, `xargs -a`), a
+    /// redirect target (`> ~/.aws/credentials`), or part of a `find`
+    /// expression. Anything else is a read or a copy, which pins.
+    fileprivate func secretsAreOnlyDestroyedOperands(_ command: ShellCommand) -> Bool {
+        var words = tokenizeFilesystemWords(command.rawValue)[...]
+        while let first = words.first, isShellAssignment(first) { words = words.dropFirst() }
+        guard let head = words.first else { return false }
+        let verb = head.split(separator: "/").last.map(String.init) ?? head
+        guard let arguments = destroyVerbArguments[verb] else { return false }
+        var afterRedirect = false
+        var optionTakesNext = false
+        var inFindExpression = false
+        for word in words.dropFirst() {
+            if word.allSatisfy({ "0123456789<>&|".contains($0) }), word.contains(where: { $0 == "<" || $0 == ">" }) {
+                afterRedirect = true
+                continue
+            }
+            let isOption = word.hasPrefix("-") && word != "-"
+            if verb == "find", isOption || word == "(" || word == "!" { inFindExpression = true }
+            let plain = afterRedirect == false && isOption == false && optionTakesNext == false && inFindExpression == false
+            if plain == false, firstHit(in: MatchingView("cat " + word)) != nil { return false }
+            afterRedirect = false
+            optionTakesNext = isOption && takesArgument(word, arguments)
+        }
+        return true
+    }
+}
+
+/// Each destroy verb's options that take the next word as an argument:
+/// long names, and short letters that do when last in a cluster.
+private let destroyVerbArguments: [String: (long: Set<String>, short: Set<Character>)] = [
+    "rm": ([], []),
+    "unlink": ([], []),
+    "shred": (["--iterations", "--size", "--random-source"], ["n", "s"]),
+    "truncate": (["--size", "--reference"], ["s", "r"]),
+    "find": ([], []),
+]
+
+private func takesArgument(_ option: String, _ arguments: (long: Set<String>, short: Set<Character>)) -> Bool {
+    if option.hasPrefix("--") { return option.contains("=") == false && arguments.long.contains(option) }
+    let letters = option.dropFirst()
+    guard letters.allSatisfy(\.isLetter), let last = letters.last else { return false }
+    return arguments.short.contains(last)
+}
+
+private func isShellAssignment(_ word: String) -> Bool {
+    guard let equals = word.firstIndex(of: "="), equals > word.startIndex,
+          let first = word.first, first.isLetter || first == "_" else { return false }
+    return word[..<equals].allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
 }
 
 /// A time-exhausted search leaves an allow unproven; a deny or another
