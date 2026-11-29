@@ -112,7 +112,11 @@ struct TermAnswerTests {
         let request = try #require(taken)
         #expect(request.command == "rv proposals reject p-1")
         var outcome: TermAnswerRun.Outcome?
-        _ = try await Proposals.run(fixture, terminal: true) { outcome = await TermAnswerRun.perform(request) }
+        // rvd's path alone, on every platform; rv term's own owner check
+        // before a decline (macOS) is covered by the decline tests below.
+        _ = try await Proposals.run(fixture, terminal: true) {
+            outcome = await TermAnswerRun.perform(request, declineChecksOwner: false)
+        }
         #expect(outcome == TermAnswerRun.Outcome(ok: true, line: "Declined p-1. Nothing changed"))
         sources.refresh(&state)
         #expect(state.asks.isEmpty)
