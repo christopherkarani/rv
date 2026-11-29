@@ -117,7 +117,10 @@ private func evaluatePacks<E: PatternEngine>(
                 ranPacks: &ranPacks
             )
             if let result, isTerminal(result.outcome) {
-                return withMatchingView(result, matchingView)
+                let others = segments.filter { $0 != segment }
+                return pinBehindPackDeny(
+                    withMatchingView(result, matchingView), command: request.command,
+                    denyingSegment: segment, otherSegments: others, secretPaths: secretPaths)
             }
             judged.append(JudgedSegment(text: segment, ranPacks: ranPacks))
         }
@@ -138,7 +141,12 @@ private func evaluatePacks<E: PatternEngine>(
     ) {
         let viewed = withMatchingView(result, matchingView)
         if isTerminal(result.outcome) {
-            return viewed
+            // One segment is the whole command; a deny across segments
+            // (`curl … | sh`) has no single denying segment.
+            return pinBehindPackDeny(
+                viewed, command: request.command,
+                denyingSegment: segments.count > 1 ? nil : matchingView.rawValue,
+                otherSegments: [], secretPaths: secretPaths)
         }
         return floorExhaustion(exhausted, floorSelfProtection(
             request.command, secretPaths.fold(viewed, command: request.command)))
@@ -147,6 +155,62 @@ private func evaluatePacks<E: PatternEngine>(
         EvaluationResult(outcome: .plain, matchingView: matchingView),
         command: request.command
     )))
+}
+
+/// A pack deny ends the scan, but the same command may also read a secret
+/// or weaken rv (`git reset --hard && cat ~/.ssh/id_rsa`). An allow-once or
+/// allowlist entry for the pack rule must not let that through, so the
+/// secret-path fold and the self-protection floor still run behind a pack
+/// deny, and a hit elsewhere in the command replaces the deny with their
+/// pinned verdict: the `core.secrets` deny (pinned, never unlockable) or
+/// `selfProtection` (run it in Terminal).
+///
+/// When the secret path is the denied operation's own operand (`rm -rf
+/// ~/.ssh`, `unlink ~/.ssh/id_ed25519`) and nothing else in the command
+/// hits, the pack deny and its pinned 0.11.0 rule id stand. A deny with
+/// neither is returned unchanged, as is any indeterminate.
+private func pinBehindPackDeny(
+    _ result: EvaluationResult,
+    command: ShellCommand,
+    denyingSegment: String?,
+    otherSegments: [String],
+    secretPaths: SecretPathDecider
+) -> EvaluationResult {
+    guard case .deny(let deny, _) = result.outcome, deny.ruleID.pack != .coreSecrets else { return result }
+    let secret = secretPaths.fold(EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command)
+    if case .deny(let secretDeny, _) = secret.outcome,
+       secretHitIsElsewhere(secretDeny.ruleID, denyingSegment: denyingSegment, otherSegments: otherSegments, secretPaths: secretPaths)
+    {
+        return secret
+    }
+    if SelfProtectionGuard.weakensPolicy(command) {
+        return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
+    }
+    return result
+}
+
+/// Whether the command's secret hit comes from somewhere other than the
+/// denied segment alone. Unsure (no single denying segment, or the denied
+/// segment alone does not show the same hit) counts as elsewhere: pinning
+/// is the safe side.
+private func secretHitIsElsewhere(
+    _ ruleID: RuleID,
+    denyingSegment: String?,
+    otherSegments: [String],
+    secretPaths: SecretPathDecider
+) -> Bool {
+    guard let denyingSegment else { return true }
+    guard let own = secretDenyRule(of: denyingSegment, secretPaths: secretPaths), own == ruleID else { return true }
+    return otherSegments.contains { secretDenyRule(of: $0, secretPaths: secretPaths) != nil }
+}
+
+private func secretDenyRule(of segment: String, secretPaths: SecretPathDecider) -> RuleID? {
+    let folded = secretPaths.fold(
+        EvaluationResult(outcome: .plain, matchingView: MatchingView(segment)),
+        command: ShellCommand(rawValue: segment)
+    )
+    guard case .deny(let deny, _) = folded.outcome else { return nil }
+    return deny.ruleID
 }
 
 /// A time-exhausted search leaves an allow unproven; a deny or another
