@@ -44,11 +44,24 @@ enum ConnectRun {
             }
         }
 
-        /// The console to use: the one typed, else `RV_CONSOLE_URL`, else the
-        /// one this machine is connected to, else `defaultConsole`.
+        /// The console to use: the one typed, else the one this machine is
+        /// connected to (console.json), else `RV_CONSOLE_URL`, else
+        /// `defaultConsole`. The environment is anyone's to set, so it never
+        /// moves a connected machine: when it names another console than
+        /// console.json, rv refuses and asks for the URL to be typed.
         static func choose(typed: String?, environment: [String: String], previous: String?) -> Result<Console, CommandFailure> {
+            if let typed { return parse(typed) }
             let variable = environment[ConnectRun.consoleVariable].flatMap { $0.isEmpty ? nil : $0 }
-            return parse(typed ?? variable ?? previous ?? ConnectRun.defaultConsole)
+            guard let previous else { return parse(variable ?? ConnectRun.defaultConsole) }
+            let connected = parse(previous)
+            if let variable, case .success(let current) = connected {
+                guard case .success(let named) = parse(variable), named == current else {
+                    return .failure(CommandFailure(
+                        "$\(ConnectRun.consoleVariable) names \(DisplayedText.field(variable)), but this machine is connected to "
+                            + "\(current.shownHost); to switch consoles, type it: rv connect \(DisplayedText.field(variable))"))
+                }
+            }
+            return connected
         }
 
         private func path(_ suffix: String) -> URL {

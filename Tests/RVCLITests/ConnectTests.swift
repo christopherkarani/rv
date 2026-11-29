@@ -78,8 +78,20 @@ struct ConnectTests {
     @Test func consoleChoice() throws {
         let typed = try ConnectRun.Console.choose(typed: "https://a.example.com", environment: ["RV_CONSOLE_URL": "https://b.example.com"], previous: "https://c.example.com").get()
         #expect(typed.base.host == "a.example.com")
-        let variable = try ConnectRun.Console.choose(typed: nil, environment: ["RV_CONSOLE_URL": "https://b.example.com"], previous: "https://c.example.com").get()
+        // L2: the environment never moves a connected machine. It names the
+        // console only when none is recorded, and a different one is refused.
+        let variable = try ConnectRun.Console.choose(typed: nil, environment: ["RV_CONSOLE_URL": "https://b.example.com"], previous: nil).get()
         #expect(variable.base.host == "b.example.com")
+        let same = try ConnectRun.Console.choose(typed: nil, environment: ["RV_CONSOLE_URL": "c.example.com/"], previous: "https://c.example.com").get()
+        #expect(same.base.host == "c.example.com")
+        guard case .failure(let moved) = ConnectRun.Console.choose(
+            typed: nil, environment: ["RV_CONSOLE_URL": "https://b.example.com"], previous: "https://c.example.com")
+        else {
+            Issue.record("$RV_CONSOLE_URL moved a connected machine to another console")
+            return
+        }
+        #expect(moved.message == "$RV_CONSOLE_URL names https://b.example.com, but this machine is connected to c.example.com; "
+            + "to switch consoles, type it: rv connect https://b.example.com")
         let previous = try ConnectRun.Console.choose(typed: nil, environment: [:], previous: "https://c.example.com").get()
         #expect(previous.base.host == "c.example.com")
         let fallback = try ConnectRun.Console.choose(typed: nil, environment: ["RV_CONSOLE_URL": ""], previous: nil).get()

@@ -12,7 +12,7 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "code", description: "Opens the console's /connect page; an admin confirms the code shown here, like signing in to a TV app"),
-                HelpRow(name: "console", description: "Default: $RV_CONSOLE_URL, the console this machine is connected to, or \(ConnectRun.defaultConsole). https, or http to localhost"),
+                HelpRow(name: "console", description: "Default: the console this machine is connected to, $RV_CONSOLE_URL, or \(ConnectRun.defaultConsole). https, or http to localhost"),
                 HelpRow(name: "token", description: "Bound to this machine; kept in the Keychain (macOS) or secret-tool (Linux) as RV_CONSOLE_TOKEN, given to no agent"),
                 HelpRow(name: "forwarding", description: "Sends once, then installs rv audit forward --install (macOS LaunchAgent every 5 min; Linux prints the crontab line)"),
                 HelpRow(name: "status", description: "Last sent, events waiting, the last error. Read-only; rv audit forward status shows the same"),
