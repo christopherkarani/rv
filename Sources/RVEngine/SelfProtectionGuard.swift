@@ -524,11 +524,14 @@ private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
 /// A `forward` anywhere in the words counts: an option before it may take
 /// a value. Anything a shell expands fails closed.
 private func isRedirectingAuditForward(_ rest: ArraySlice<String>) -> Bool {
-    if rest.contains(where: isUnmodelledWord) { return true }
-    guard rest.contains("forward") else { return false }
+    // An expanded word could be `forward` itself (`rv audit $SUB --to x`), so
+    // only a literal non-forward subcommand ahead of it lets it through:
+    // `rv audit export --since "$SINCE"` stays open.
+    let first = rest.first { $0.hasPrefix("-") == false }
+    guard rest.contains("forward") || first.map(isUnmodelledWord) == true else { return false }
     return rest.contains { word in
-        word == "--to" || word.hasPrefix("--to=") || word == "--install" || word.hasPrefix("--install=")
-            || word.contains("${secret:")
+        isUnmodelledWord(word) || word == "--to" || word.hasPrefix("--to=") || word == "--install"
+            || word.hasPrefix("--install=") || word.contains("${secret:")
     }
 }
 

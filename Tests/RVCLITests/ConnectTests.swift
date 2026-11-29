@@ -353,6 +353,8 @@ struct ConnectTests {
         #expect(connect.console == "https://console.example.com")
         #expect(try RV.parseAsRoot(["connect"]) is ConnectLink)
         #expect(CommandAlias.expanded(["audit", "forward", "status", "--json"]) == ["connect", "status", "--json"])
+        // main.swift parses the expanded words: the alias lands on `rv connect status`.
+        #expect(try RV.parseAsRoot(CommandAlias.expanded(["audit", "forward", "status"])) is ConnectStatusCommand)
         // `rv audit forward` itself is unchanged.
         #expect(CommandAlias.expanded(["audit", "forward", "--to", "https://x.example.com"]) == ["audit", "forward", "--to", "https://x.example.com"])
     }

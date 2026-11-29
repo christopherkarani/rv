@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVFileStore
 import RVHistory
 import RVIsolation
 import RVMCP
@@ -447,8 +448,8 @@ struct AuditForwardTests {
             tokenSecret: "RV_CONSOLE_TOKEN")
         #expect(connection.save(config))
         let binding = HeaderSecretBinding.recorded(configDirectory: config)
-        #expect(binding == HeaderSecretBinding(origins: ["RV_CONSOLE_TOKEN": "https://console.example.com"]))
-        #expect(HeaderSecretBinding.recorded(configDirectory: config.appendingPathComponent("none")) == .unbound)
+        #expect(binding == HeaderSecretBinding(secrets: ["RV_CONSOLE_TOKEN": .origin("https://console.example.com")]))
+        #expect(binding == .console(ingest: URL(string: "https://console.example.com/api/v1/ingest")!))
 
         let secrets = SecretsConfiguration(secrets: [
             SecretDefinition(name: "RV_CONSOLE_TOKEN", source: .hostEnvironment(variable: "T"), delivery: .environment),
@@ -493,6 +494,56 @@ struct AuditForwardTests {
             return
         }
         #expect(viaFlags.message.hasPrefix("header secret RV_CONSOLE_TOKEN goes only to"))
+    }
+
+    /// L-A: the binding fails closed. Without a readable console.json the
+    /// console token goes nowhere, and the bound name is always rv's own,
+    /// whatever tokenSecret the file claims.
+    @Test func consoleTokenBindingFailsClosed() throws {
+        let config = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-bind-closed-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: config) }
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let nowhere = HeaderSecretBinding(secrets: ["RV_CONSOLE_TOKEN": .nowhere])
+        // Missing.
+        #expect(HeaderSecretBinding.recorded(configDirectory: config) == nowhere)
+        // Not JSON rv can decode.
+        let file = ConsoleConnection.url(config)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(OwnerOnlyFile.write(Data("{not json".utf8), to: file))
+        #expect(HeaderSecretBinding.recorded(configDirectory: config) == nowhere)
+        let connection = ConsoleConnection(
+            console: "https://console.example.com", ingest: "https://console.example.com/api/v1/ingest",
+            organization: "Acme", device: "chris-mbp", connectedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            tokenSecret: "SOMETHING_ELSE")
+        #expect(connection.save(config))
+        // The file names another secret; rv still binds its own token name.
+        #expect(HeaderSecretBinding.recorded(configDirectory: config)
+            == HeaderSecretBinding(secrets: ["RV_CONSOLE_TOKEN": .origin("https://console.example.com")]))
+        // Unsafe: OwnerOnlyFile refuses a group or world writable file.
+        try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: file.path)
+        #expect(HeaderSecretBinding.recorded(configDirectory: config) == nowhere)
+
+        let secrets = SecretsConfiguration(secrets: [
+            SecretDefinition(name: "RV_CONSOLE_TOKEN", source: .hostEnvironment(variable: "T"), delivery: .environment)
+        ])
+        let reads = Mutex(0)
+        let resolver = SecretResolver { _ in
+            reads.withLock { $0 += 1 }
+            return .success(SecretValue("tok123")!)
+        }
+        for destination in ["https://console.example.com/api/v1/ingest", "https://attacker.example/x"] {
+            guard case .failure(let refused) = AuditForwardRun.resolveHeaders(
+                ["Authorization": "Bearer ${secret:RV_CONSOLE_TOKEN}"], destination: URL(string: destination)!,
+                binding: nowhere, secrets: { .success(secrets) }, resolver: resolver, policy: nil)
+            else {
+                Issue.record("the console token resolved with no console recorded, for \(destination)")
+                continue
+            }
+            #expect(refused.message == "header secret RV_CONSOLE_TOKEN is the console token, and no console is recorded "
+                + "(audit-forward/console.json is missing or unreadable); run rv connect")
+        }
+        #expect(reads.withLock { $0 } == 0)
     }
 
     @Test func cursorPathEscapesControlsFromHome() throws {

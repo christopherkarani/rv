@@ -262,10 +262,16 @@ enum AuditForwardRun {
     ) -> Result<[String: String], CommandFailure> {
         let names = Set(headers.values.flatMap { MCPSecretReference.names(in: $0) ?? [] })
         guard names.isEmpty == false else { return .success(headers) }
-        if let (secret, origin) = binding.violation(names: names, destination: destination) {
+        switch binding.violation(names: names, destination: destination) {
+        case nil: break
+        case (let secret, .origin(let origin))?:
             return .failure(CommandFailure(
                 "header secret \(DisplayedText.field(secret)) goes only to \(DisplayedText.field(origin)), "
                     + "the console rv connect linked; rv will not send it anywhere else"))
+        case (let secret, .nowhere)?:
+            return .failure(CommandFailure(
+                "header secret \(DisplayedText.field(secret)) is the console token, and no console is recorded "
+                    + "(audit-forward/console.json is missing or unreadable); run rv connect"))
         }
         let configuration: SecretsConfiguration
         switch secrets() {
