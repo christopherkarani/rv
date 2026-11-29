@@ -127,8 +127,13 @@ public enum CustomPacksFacade {
     }
 
     /// The stem the file's own id names (`custom.acme` → `acme`).
+    /// The stem the file's own `id` names, when every parser agrees on it.
+    /// A repeated or ambiguous key falls back to the file name, so the
+    /// refusal names the same pack on every platform (JSONSerialization
+    /// keeps a repeated key's last value on Linux, its first on macOS).
     private static func writtenStem(_ data: Data) -> String? {
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+        guard CustomPack.readsUnambiguously(data),
+              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let id = (object["id"] as? String).flatMap(PackID.init(validating:)),
               let stem = CustomPack.stem(of: id), CustomPack.isValidStem(stem)
         else { return nil }

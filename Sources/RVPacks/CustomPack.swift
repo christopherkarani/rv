@@ -30,6 +30,12 @@ public enum CustomPack {
         return PackID(validating: "\(namespace).\(stem)")
     }
 
+    /// Whether every JSON parser reads `data` the same way: UTF-8, with no
+    /// key written twice. Only then can a caller trust the `id` it reads.
+    public static func readsUnambiguously(_ data: Data) -> Bool {
+        JSONKeyScan.encodingProblem(data) == nil && JSONKeyScan.duplicateKeyProblem(data) == nil
+    }
+
     /// The stem of a custom pack id (`custom.acme_deploy` → `acme_deploy`).
     public static func stem(of id: PackID) -> String? {
         let prefix = namespace + "."
