@@ -157,6 +157,18 @@ import RVDomain
         #expect(HookAuthorization.isPinned(result), "\(command)")
     }
 
+    /// A glob in a database tool's own query text keeps the pack rule
+    /// (corpus `cat.database.mysql.grant-all`, rule guidance `mysql -e
+    /// "GRANT … *.* …"`). An unquoted glob behind another pack deny, or one
+    /// fed by a redirect, still pins.
+    @Test(arguments: [
+        "git reset --hard; cat *.*",
+        "git reset --hard && cat ~/.ssh/id_*",
+    ])
+    func globBehindAPackDeny_isPinned(_ command: String) {
+        expectPinnedSecret(command)
+    }
+
     func expectPinnedSecret(_ command: String, sourceLocation: SourceLocation = #_sourceLocation) {
         for result in [pack(command), door(command)] {
             guard case .deny(let deny) = result.decision else {

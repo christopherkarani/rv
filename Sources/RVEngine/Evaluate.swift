@@ -175,7 +175,9 @@ private func pinBehindPackDeny(
 ) -> EvaluationResult {
     guard case .deny(let deny, _) = result.outcome, deny.ruleID.pack != .coreSecrets else { return result }
     let secret = secretPaths.fold(EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command)
-    if case .deny(let secretDeny, _) = secret.outcome {
+    if case .deny(let secretDeny, _) = secret.outcome, secretPaths.hitSurvivesQuotedGlobs(command),
+       (singleSegment && secretPaths.isGlobOnlyQueryOperand(command, deniedBy: deny.ruleID)) == false
+    {
         let ownOperand = singleSegment
             && destroysWithoutCopying(deny.ruleID, command: command)
             && secretDeny.ruleID != rvConfigSecretRule
@@ -226,6 +228,48 @@ extension SecretPathDecider {
         return revealed == matchingView || firstHit(in: revealed)?.ruleID == ruleID
     }
 
+    /// Whether the command still hits a secret path once every glob
+    /// character the raw command quotes is made literal. A quoted glob
+    /// never expands (`mysql -e "GRANT ALL ON *.* TO …"` reads no
+    /// `org-key.private`), but the matching view unquotes such arguments
+    /// for the packs. A quoted literal path (`grep k ".env"`) is unchanged
+    /// and still hits.
+    fileprivate func hitSurvivesQuotedGlobs(_ command: ShellCommand) -> Bool {
+        let literal = ShellCommand(rawValue: neutralizingQuotedGlobs(command.rawValue))
+        guard literal != command else { return true }
+        let folded = fold(
+            EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: literal)), command: literal)
+        if case .deny = folded.outcome { return true }
+        return false
+    }
+
+    /// A database tool's own query text (`mysql GRANT ALL PRIVILEGES ON
+    /// *.*`): the only secret hit comes from a glob, and every word that
+    /// holds one is a plain positional operand of the tool (never an
+    /// option, an option's argument or a redirect, which could feed it a
+    /// file). The database pack's rule stands for that one command.
+    fileprivate func isGlobOnlyQueryOperand(_ command: ShellCommand, deniedBy ruleID: RuleID) -> Bool {
+        guard ruleID.pack.rawValue.hasPrefix("database.") else { return false }
+        let literal = ShellCommand(rawValue: String(command.rawValue.map { "*?[".contains($0) ? "_" : $0 }))
+        if case .deny = fold(
+            EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: literal)), command: literal
+        ).outcome { return false }
+        var afterRedirect = false
+        var afterOption = false
+        for word in tokenizeFilesystemWords(command.rawValue).dropFirst() {
+            if word.allSatisfy({ "0123456789<>&|".contains($0) }), word.contains(where: { $0 == "<" || $0 == ">" }) {
+                afterRedirect = true
+                continue
+            }
+            let isOption = word.hasPrefix("-")
+            let plain = afterRedirect == false && isOption == false && afterOption == false
+            if plain == false, firstHit(in: MatchingView("cat " + word)) != nil { return false }
+            afterRedirect = false
+            afterOption = isOption
+        }
+        return true
+    }
+
     /// Whether the command word (no wrapper) is a destroy verb (`rm`,
     /// `unlink`, `shred`, `truncate`, `find`) and every word that names a
     /// secret is a plain operand it destroys: never an option or its
@@ -272,6 +316,34 @@ private func takesArgument(_ option: String, _ arguments: (long: Set<String>, sh
     let letters = option.dropFirst()
     guard letters.allSatisfy(\.isLetter), let last = letters.last else { return false }
     return arguments.short.contains(last)
+}
+
+/// `*`, `?` and `[` inside single or double quotes become `_`, which
+/// globs nothing; everything else is kept as written.
+private func neutralizingQuotedGlobs(_ raw: String) -> String {
+    var out = ""
+    var quote: Character?
+    var escaped = false
+    for char in raw {
+        if escaped {
+            escaped = false
+            out.append(char)
+            continue
+        }
+        if char == "\\", quote != "'" {
+            escaped = true
+            out.append(char)
+            continue
+        }
+        if let open = quote {
+            if char == open { quote = nil }
+            out.append(quote != nil && "*?[".contains(char) ? "_" : char)
+            continue
+        }
+        if char == "'" || char == "\"" { quote = char }
+        out.append(char)
+    }
+    return out
 }
 
 private func isShellAssignment(_ word: String) -> Bool {
