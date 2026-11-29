@@ -23,18 +23,18 @@ enum SecretsFromRun {
     static func finish(
         _ ctx: CommandContext, name: String, from: String, definition: SecretsRun.Definition?, description: String?,
         environment: SecretsEnvironment
-    ) throws -> Never {
-        let outcome = run(
+    ) async throws -> Never {
+        let outcome = await run(
             name: name, reference: from, definition: definition, description: description, environment: environment,
-            checker: .live)
+            checker: .live, owner: .live)
         if outcome.code == 0 { try ctx.emit(stdout: outcome.text, exitCode: 0) }
         try ctx.fail(outcome.text, exitCode: outcome.code)
     }
 
     static func run(
         name: String, reference: String, definition flagDefinition: SecretsRun.Definition?, description: String?,
-        environment: SecretsEnvironment, checker: KeyChecker
-    ) -> KeepRun.Outcome {
+        environment: SecretsEnvironment, checker: KeyChecker, owner: KeepOwnerCheck
+    ) async -> KeepRun.Outcome {
         func refuse(_ text: String) -> KeepRun.Outcome { KeepRun.Outcome(text: text, code: 1) }
         let field = DisplayedText.field(name)
         let source: SecretSource
@@ -51,6 +51,14 @@ enum SecretsFromRun {
             return refuse("✕ \(field) is already defined; --from defines a new secret · nothing saved\n→ rv secrets remove \(field)\n")
         }
         let store = VaultReference.storeName(source)
+        // The owner, by Touch ID or the login password, before rv reads the
+        // vault: an agent past the guard must not bind a value it cannot
+        // read itself to a gateway of its choosing.
+        if let refused = await owner.confirm(
+            UserPresence.ownerSummary("keep \(field) in rv, read from \(store)"))
+        {
+            return KeepRun.Outcome(text: "✕ \(refused) · nothing saved\n", code: OwnerConfirmation.refusalExitCode)
+        }
         let value: FoundKeyValue
         switch environment.resolver.resolve(source) {
         case .failure(let error):

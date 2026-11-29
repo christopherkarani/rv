@@ -204,6 +204,8 @@ enum SecretCommandProviders {
         region: String?,
         environment: [String: String]
     ) -> Result<SecretValue, SecretResolutionError> {
+        // Never a URL: the AWS CLI would load `file://…` from disk as the id.
+        guard AWSSecretID.isValid(secretID) else { return .failure(.notFound("an AWS secret id that is not a secret name or ARN")) }
         guard let aws = executable("aws", environment: environment) else {
             return .failure(unavailable("AWS CLI `aws`"))
         }
