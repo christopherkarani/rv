@@ -49,6 +49,10 @@ enum JudgeOffload {
         // So is `DecisionCall`: judge-log rows built in `body` read it to
         // name their hook call (`rv tune` pairs on it).
         let call = DecisionCall.current
+        // The managed-policy test seam is task-local as well: without the
+        // rebind, a gather on the queue thread reads the installed bundle
+        // instead of the state a test bound (nil in production).
+        let managed = ManagedGate.override
         let enqueued = ContinuousClock.now
         return await withCheckedContinuation { continuation in
             queue.async {
@@ -56,8 +60,10 @@ enum JudgeOffload {
                 let judge = hook ?? budget.map { ContinuousClock.now.advanced(by: $0) }
                 let value = HookTiming.$current.withValue(timing) {
                     DecisionCall.$current.withValue(call) {
-                        $hookDeadline.withValue(hook) {
-                            JudgeAdmission.$deadline.withValue(judge) { body() }
+                        ManagedGate.$override.withValue(managed) {
+                            $hookDeadline.withValue(hook) {
+                                JudgeAdmission.$deadline.withValue(judge) { body() }
+                            }
                         }
                     }
                 }

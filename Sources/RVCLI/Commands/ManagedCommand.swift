@@ -142,6 +142,10 @@ enum ManagedRun {
             }
         }
         if policy.gate.requireStrictSafety { lines.append("gate: strict safety required") }
+        for rule in policy.shell.rules {
+            let english = rule.english.map { " (\($0))" } ?? ""
+            lines.append("shell \(rule.verdict.rawValue): \(rule.id.rawValue)\(DisplayedText.field(english))")
+        }
         return lines
     }
 

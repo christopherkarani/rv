@@ -37,7 +37,8 @@ struct PolicyStoreInputs: Sendable {
         // No last-good fallback: a policy that fails to load leaves `policy`
         // nil and the door denies `typed-rules-invalid` (fail closed).
         let policy = try? EffectiveActionPolicy(
-            rules: PolicyWorkspace(home: home, workspace: workspace).loadEffectiveRules(builtin: [])
+            rules: PolicyWorkspace(home: home, workspace: workspace)
+                .loadEffectiveRules(builtin: [], organization: ManagedGate.requiredShellRules(home: home))
         )
         // The organization's gate can only raise safety to strict.
         let safety = ManagedGate.safety(SafetyStore.loadEffective(home: home, workspace: workspace), home: home)
