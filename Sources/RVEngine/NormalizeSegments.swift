@@ -21,13 +21,100 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
         return (text, [])
     }
     let body = String(text[range])
-    return (
-        text.replacingCharacters(
-            in: range,
-            with: String(repeating: " ", count: body.count)
-        ),
-        [body]
-    )
+    // An unquoted delimiter runs the body's `$(...)` and backticks
+    // (`cat <<EOF` with `$(cat ~/.ssh/id_rsa)` inside): each one becomes
+    // its own `: $(...)` line, so it splits into segments like any other
+    // substitution while the body's data never sits in command position.
+    let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
+    return (text.replacingCharacters(in: range, with: blanked), [body])
+}
+
+/// Most substitutions read out of one heredoc body; past it the body is
+/// unscannable (fails closed, and keeps a huge body cheap).
+let maxHeredocSubstitutions = 32
+
+/// The `$(...)` and backtick substitutions an unquoted heredoc body runs,
+/// one `: $(...)` line each, or spaces when it runs none.
+///
+/// In the body, quotes are literal; only a backslash escapes, so `\$(`
+/// and `` \` `` are text. Inside a substitution the full shell syntax
+/// applies: the span is matched quote-aware (`matchDollarParen`). A span
+/// this cannot read exactly (unclosed, or holding a comment or a `case`
+/// whose `)` may close it early) keeps the rest of the body visible from
+/// that point, and more than `maxHeredocSubstitutions` spans add
+/// `unscannableSegment`: both fail closed.
+func heredocSubstitutionLines(_ body: String) -> String {
+    let chars = joiningLineContinuations(Array(body))
+    var lines: [String] = []
+    var index = 0
+    while index < chars.count {
+        let char = chars[index]
+        if char == "\\" {
+            index += 2
+            continue
+        }
+        var span: (text: String, next: Int, exact: Bool)?
+        if char == "$", index + 1 < chars.count, chars[index + 1] == "(" {
+            if let (inner, next) = matchDollarParen(chars, open: index + 1) {
+                span = ("$(" + inner + ")", next, readsExactly(inner))
+            } else {
+                span = ("", chars.count, false)
+            }
+        } else if char == "`" {
+            if let (inner, next) = matchBacktick(chars, open: index) {
+                span = ("`" + inner + "`", next, readsExactly(inner))
+            } else {
+                span = ("", chars.count, false)
+            }
+        }
+        guard let found = span else {
+            index += 1
+            continue
+        }
+        guard found.exact else {
+            lines.append(String(chars[index...]))
+            break
+        }
+        guard lines.count < maxHeredocSubstitutions else {
+            lines.append(unscannableSegment)
+            break
+        }
+        lines.append(": " + found.text)
+        index = found.next
+    }
+    return lines.isEmpty ? String(repeating: " ", count: body.count) : lines.joined(separator: "\n")
+}
+
+/// Bash drops an unescaped `\<newline>` in an unquoted heredoc body
+/// before it expands (`$\` + newline + `(cmd)` runs `cmd`). An escaped
+/// backslash (`\\`) is text and never starts one.
+private func joiningLineContinuations(_ chars: [Character]) -> [Character] {
+    var out: [Character] = []
+    out.reserveCapacity(chars.count)
+    var index = 0
+    while index < chars.count {
+        if chars[index] == "\\", index + 1 < chars.count {
+            if chars[index + 1] == "\n" {
+                index += 2
+                continue
+            }
+            out.append(chars[index])
+            out.append(chars[index + 1])
+            index += 2
+            continue
+        }
+        out.append(chars[index])
+        index += 1
+    }
+    return out
+}
+
+/// A substitution's inner text with no comment and no `case`: the two
+/// forms whose `)` the span matcher cannot place.
+private func readsExactly(_ inner: String) -> Bool {
+    if inner.contains("#") { return false }
+    let words = inner.split { $0.isWhitespace || ";&|()`".contains($0) }
+    return words.contains("case") == false
 }
 
 /// Splits shell text into executable segments. Separators: `&&`, `||`,
@@ -138,7 +225,7 @@ private func expandSegment(_ text: String, depth: Int) -> [String] {
     return out
 }
 
-private func splitTopLevel(_ text: String) -> [String] {
+func splitTopLevel(_ text: String) -> [String] {
     splitTopLevelEvents(text).parts.map(\.piece)
 }
 

@@ -117,7 +117,9 @@ private func evaluatePacks<E: PatternEngine>(
                 ranPacks: &ranPacks
             )
             if let result, isTerminal(result.outcome) {
-                return withMatchingView(result, matchingView)
+                return pinBehindPackDeny(
+                    withMatchingView(result, matchingView), command: request.command,
+                    singleSegment: false, secretPaths: secretPaths)
             }
             judged.append(JudgedSegment(text: segment, ranPacks: ranPacks))
         }
@@ -138,7 +140,9 @@ private func evaluatePacks<E: PatternEngine>(
     ) {
         let viewed = withMatchingView(result, matchingView)
         if isTerminal(result.outcome) {
-            return viewed
+            return pinBehindPackDeny(
+                viewed, command: request.command,
+                singleSegment: segments.count <= 1, secretPaths: secretPaths)
         }
         return floorExhaustion(exhausted, floorSelfProtection(
             request.command, secretPaths.fold(viewed, command: request.command)))
@@ -147,6 +151,293 @@ private func evaluatePacks<E: PatternEngine>(
         EvaluationResult(outcome: .plain, matchingView: matchingView),
         command: request.command
     )))
+}
+
+/// A pack deny ends the scan, but the same command may also read a secret
+/// or weaken rv (`git reset --hard && cat ~/.ssh/id_rsa`). An allow-once or
+/// allowlist entry for the pack rule must not let that through, so the
+/// secret-path fold and the self-protection floor still run behind a pack
+/// deny, and a hit replaces the deny with their pinned verdict: the
+/// `core.secrets` deny (pinned, never unlockable) or `selfProtection`
+/// (run it in Terminal). A deny with neither is returned unchanged, as is
+/// any indeterminate.
+///
+/// One exemption keeps the pinned 0.11.0 rule ids of `rm -rf ~/.ssh` and
+/// `unlink ~/.ssh/id_ed25519`: a single-segment command whose only secret
+/// hit is the denied operation's own visible operand. Any second segment,
+/// a hit only the secret-scan view or a pager assignment reveals, or rv's
+/// own config folder pins.
+private func pinBehindPackDeny(
+    _ result: EvaluationResult,
+    command: ShellCommand,
+    singleSegment: Bool,
+    secretPaths: SecretPathDecider
+) -> EvaluationResult {
+    guard case .deny(let deny, _) = result.outcome, deny.ruleID.pack != .coreSecrets else { return result }
+    let secret = secretBehind(result, command: command, singleSegment: singleSegment, secretPaths: secretPaths)
+    if case .deny(let secretDeny, _) = secret.outcome,
+       (singleSegment && secretPaths.isGlobOnlyQueryOperand(command, deniedBy: deny.ruleID)) == false
+    {
+        let ownOperand = singleSegment
+            && destroysWithoutCopying(deny.ruleID, command: command)
+            && secretDeny.ruleID != rvConfigSecretRule
+            && secretPaths.hitIsOnlyVisibleOperand(secretDeny.ruleID, command: command, matchingView: result.matchingView)
+            && secretPaths.secretsAreOnlyDestroyedOperands(command)
+        if ownOperand == false { return secret }
+    }
+    if SelfProtectionGuard.weakensPolicy(command) {
+        return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
+    }
+    return result
+}
+
+/// The secret fold over the whole command, then, for a multi-segment
+/// command, over each top-level piece of the raw text on its own: the
+/// secret-scan view unmasks a search command's quoted operands only when
+/// it leads the command (`find ~ -name "id_*" -exec cat {} +` hits alone,
+/// not after `git reset --hard;`).
+private func secretBehind(
+    _ result: EvaluationResult, command: ShellCommand, singleSegment: Bool, secretPaths: SecretPathDecider
+) -> EvaluationResult {
+    let whole = secretPaths.fold(EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command)
+    if case .deny = whole.outcome { return whole }
+    guard singleSegment == false else { return whole }
+    for piece in splitTopLevel(command.rawValue) where piece != command.rawValue {
+        let pieceCommand = ShellCommand(rawValue: piece)
+        let folded = secretPaths.fold(
+            EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: pieceCommand)), command: pieceCommand)
+        if case .deny = folded.outcome {
+            return EvaluationResult(outcome: folded.outcome, matchingView: result.matchingView)
+        }
+    }
+    return whole
+}
+
+/// The pack rules whose secret operand can only be destroyed, never read
+/// or copied elsewhere (`rm -rf ~/.ssh`, `unlink ~/.ssh/id_ed25519`). Their
+/// pinned 0.11.0 rule id stands; any other rule (`tar --remove-files`
+/// archives first, `dd if=` reads, `mv` moves the secret somewhere
+/// readable) gives way to the `core.secrets` pin.
+private func destroysWithoutCopying(_ ruleID: RuleID, command: ShellCommand) -> Bool {
+    guard ruleID.pack == PackID(rawValue: "core.filesystem") else { return false }
+    let name = ruleID.pattern
+    if name.hasPrefix("find-delete-") {
+        // `-exec`/`-ok` run another command on what find selects.
+        return ["-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls"].allSatisfy { command.rawValue.contains($0) == false }
+    }
+    return name.hasPrefix("rm-") || name.hasPrefix("unlink-") || name.hasPrefix("shred-")
+        || name.hasPrefix("truncate-zero-")
+}
+
+/// rv's own config folder: deleting or writing it behind a pack deny is
+/// never the pack's business alone.
+private let rvConfigSecretRule = RuleID(pack: .coreSecrets, pattern: "home-rv-config")
+
+extension SecretPathDecider {
+    /// Whether `ruleID` is the matching view's own first hit and nothing
+    /// the matching view hides adds another: no pager assignment, no
+    /// secret-service or scan-switch hit, and the secret-scan view (which
+    /// unmasks quoted `grep`/`jq` operands) finds the same first hit.
+    fileprivate func hitIsOnlyVisibleOperand(
+        _ ruleID: RuleID, command: ShellCommand, matchingView: MatchingView
+    ) -> Bool {
+        guard firstHit(in: matchingView)?.ruleID == ruleID else { return false }
+        guard pagerAssignmentHit(in: command) == nil,
+              SecretServiceGuard.touchesSecretService(command) == false,
+              SecretsScanGuard.weakensScan(command, leavingGitInternals: true) == false
+        else { return false }
+        let revealed = Normalize.secretScanView(of: command)
+        return revealed == matchingView || firstHit(in: revealed)?.ruleID == ruleID
+    }
+
+    /// A database tool's own query text (`mysql GRANT ALL PRIVILEGES ON
+    /// *.*`, `mysql -e "GRANT ALL ON *.* TO x"`) keeps the database rule
+    /// when all of these hold: the deny is `database.*`; the command word
+    /// (only `VAR=` assignments before it, no wrapper) is the database
+    /// tool itself; the secret hit is glob-only (it goes once every glob
+    /// character is made literal); and every word that hits is a plain
+    /// positional operand or holds its globs only inside quotes. An
+    /// unquoted option value or a redirect that hits never qualifies. The
+    /// caller adds the single-segment condition.
+    fileprivate func isGlobOnlyQueryOperand(_ command: ShellCommand, deniedBy ruleID: RuleID) -> Bool {
+        guard ruleID.pack.rawValue.hasPrefix("database.") else { return false }
+        var words = rawShellWords(command.rawValue)[...]
+        while let first = words.first, first.redirect == false, isShellAssignment(first.text) { words = words.dropFirst() }
+        guard let head = words.first, head.redirect == false,
+              databaseTools.contains(head.text.split(separator: "/").last.map(String.init) ?? head.text)
+        else { return false }
+        let literal = ShellCommand(rawValue: String(command.rawValue.map { "*?[".contains($0) ? "_" : $0 }))
+        if case .deny = fold(
+            EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: literal)), command: literal
+        ).outcome { return false }
+        // A client can run a shell from its own query text (`system`, `\!`).
+        if words.dropFirst().contains(where: { carriesClientShellEscape($0.text) }) { return false }
+        var afterRedirect = false
+        var afterOption = false
+        for word in words.dropFirst() {
+            let hits = firstHit(in: MatchingView("cat " + word.text)) != nil
+            // Only a privilege scope (`*.*`, `db.*`) may be what hits.
+            if hits, isPrivilegeScopeText(word.text) == false { return false }
+            if word.redirect {
+                if hits { return false }
+                afterRedirect = word.text.isEmpty
+                continue
+            }
+            let isOption = word.text.hasPrefix("-")
+            let positional = afterRedirect == false && isOption == false && afterOption == false
+            if hits {
+                if afterRedirect { return false }
+                if positional == false && word.unquotedGlob { return false }
+            }
+            afterRedirect = false
+            afterOption = isOption
+        }
+        return true
+    }
+
+    /// Whether every token of `text` (split on whitespace and `;`) that
+    /// names a secret is a SQL privilege scope: `*.*`, `db.*`, `` `db`.* ``.
+    fileprivate func isPrivilegeScopeText(_ text: String) -> Bool {
+        let tokens = text.split { $0.isWhitespace || $0 == ";" }
+        return tokens.allSatisfy { token in
+            firstHit(in: MatchingView("cat " + token)) == nil || isPrivilegeScope(token)
+        }
+    }
+
+    /// Whether the command word (no wrapper) is a destroy verb (`rm`,
+    /// `unlink`, `shred`, `truncate`, `find`) and every word that names a
+    /// secret is a plain operand it destroys: never an option or its
+    /// argument (`--random-source`, `truncate --reference`, `xargs -a`), a
+    /// redirect target (`> ~/.aws/credentials`), or part of a `find`
+    /// expression. Anything else is a read or a copy, which pins.
+    fileprivate func secretsAreOnlyDestroyedOperands(_ command: ShellCommand) -> Bool {
+        var words = tokenizeFilesystemWords(command.rawValue)[...]
+        while let first = words.first, isShellAssignment(first) { words = words.dropFirst() }
+        guard let head = words.first else { return false }
+        let verb = head.split(separator: "/").last.map(String.init) ?? head
+        guard let arguments = destroyVerbArguments[verb] else { return false }
+        var afterRedirect = false
+        var optionTakesNext = false
+        var inFindExpression = false
+        for word in words.dropFirst() {
+            if word.allSatisfy({ "0123456789<>&|".contains($0) }), word.contains(where: { $0 == "<" || $0 == ">" }) {
+                afterRedirect = true
+                continue
+            }
+            let isOption = word.hasPrefix("-") && word != "-"
+            if verb == "find", isOption || word == "(" || word == "!" { inFindExpression = true }
+            let plain = afterRedirect == false && isOption == false && optionTakesNext == false && inFindExpression == false
+            if plain == false, firstHit(in: MatchingView("cat " + word)) != nil { return false }
+            afterRedirect = false
+            optionTakesNext = isOption && takesArgument(word, arguments)
+        }
+        return true
+    }
+}
+
+/// Each destroy verb's options that take the next word as an argument:
+/// long names, and short letters that do when last in a cluster.
+private let destroyVerbArguments: [String: (long: Set<String>, short: Set<Character>)] = [
+    "rm": ([], []),
+    "unlink": ([], []),
+    "shred": (["--iterations", "--size", "--random-source"], ["n", "s"]),
+    "truncate": (["--size", "--reference"], ["s", "r"]),
+    "find": ([], []),
+]
+
+private func takesArgument(_ option: String, _ arguments: (long: Set<String>, short: Set<Character>)) -> Bool {
+    if option.hasPrefix("--") { return option.contains("=") == false && arguments.long.contains(option) }
+    let letters = option.dropFirst()
+    guard letters.allSatisfy(\.isLetter), let last = letters.last else { return false }
+    return arguments.short.contains(last)
+}
+
+/// The command words of tools the `database.*` packs judge. `sqlite3` is
+/// not one: its first operand is a file it opens, and `.shell`/`.system`
+/// run commands.
+private let databaseTools: Set<String> = [
+    "mysql", "mariadb", "psql", "mongo", "mongosh", "redis-cli",
+    "cqlsh", "clickhouse-client", "sqlcmd",
+]
+
+/// A whole-database privilege scope: `*.*`, or `^[A-Za-z0-9_`$]*\.\*$`
+/// (`db.*`, `` `db`.* ``).
+private func isPrivilegeScope<S: StringProtocol>(_ token: S) -> Bool {
+    guard token.hasSuffix(".*") else { return false }
+    let database = token.dropLast(2)
+    return database == "*" || database.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_`$".contains($0)) }
+}
+
+/// A database client's own shell escape in query text: mysql `system` and
+/// `\!`, psql `\!`, sqlite `.shell`/`.system`, or a statement opening with
+/// `!`. Case-insensitive.
+private func carriesClientShellEscape(_ text: String) -> Bool {
+    let lowered = text.lowercased()
+    if lowered.contains("\\!") || lowered.contains(".shell") || lowered.contains(".system") { return true }
+    if lowered.split(whereSeparator: { $0.isWhitespace || $0 == ";" }).contains("system") { return true }
+    return lowered.split(separator: ";").contains { $0.drop(while: \.isWhitespace).hasPrefix("!") }
+        || lowered.drop(while: \.isWhitespace).hasPrefix("!")
+}
+
+/// One shell word as written: its text with quotes removed, whether a
+/// glob character in it is unquoted (and unescaped), and whether it holds
+/// an unquoted redirect operator (`>`, `2>`, `<x`). A bare operator has
+/// empty text, and the next word is its target.
+private struct RawShellWord {
+    var text = ""
+    var unquotedGlob = false
+    var redirect = false
+}
+
+private func rawShellWords(_ raw: String) -> [RawShellWord] {
+    var words: [RawShellWord] = []
+    var current = RawShellWord()
+    var started = false
+    var quote: Character?
+    var escaped = false
+    func finish() {
+        if started { words.append(current) }
+        current = RawShellWord()
+        started = false
+    }
+    for char in raw {
+        if escaped {
+            escaped = false
+            current.text.append(char)
+            continue
+        }
+        if let open = quote {
+            if char == open { quote = nil } else if open == "\"" && char == "\\" { escaped = true } else { current.text.append(char) }
+            continue
+        }
+        switch char {
+        case "\\":
+            escaped = true
+            started = true
+        case "'", "\"":
+            quote = char
+            started = true
+        case " ", "\t", "\n":
+            finish()
+        case "<", ">":
+            current.redirect = true
+            started = true
+            // An operator carries no target text: `2>`/`>`/`<` alone.
+            if current.text.allSatisfy(\.isNumber) { current.text = "" }
+        default:
+            if "*?[".contains(char) { current.unquotedGlob = true }
+            current.text.append(char)
+            started = true
+        }
+    }
+    finish()
+    return words
+}
+
+private func isShellAssignment(_ word: String) -> Bool {
+    guard let equals = word.firstIndex(of: "="), equals > word.startIndex,
+          let first = word.first, first.isLetter || first == "_" else { return false }
+    return word[..<equals].allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
 }
 
 /// A time-exhausted search leaves an allow unproven; a deny or another
