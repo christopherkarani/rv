@@ -82,8 +82,8 @@ enum HelpCatalog {
                 accentNames: true
             ),
             HelpSection(heading: "Everyday", rows: [
-                HelpRow(name: "why", description: "Why rv stopped a command, or let it run"),
-                HelpRow(name: "log, blocks", description: "What rv stopped or would stop, newest first"),
+                HelpRow(name: "why, tune", description: "Why rv stopped a command; tell rv if it was right"),
+                HelpRow(name: "log, blocks, week", description: "What rv stopped or would stop; your week"),
                 HelpRow(name: "unlock, wait, undo", description: "Run once; wait for it; put back what it removed"),
                 HelpRow(name: "guard, watch, host, pause", description: "Guard or watch an agent; pause rv an hour"),
                 HelpRow(name: "keys, secrets", description: "Keys your agents use but never see"),
@@ -96,7 +96,7 @@ enum HelpCatalog {
                 HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),
             ]),
             HelpSection(heading: "Advanced", rows: [
-                HelpRow(name: "term, status, prompt, news, week, tune", description: "Full screen, four lines, prompt, news, week, teach rv"),
+                HelpRow(name: "term, status, prompt, news", description: "Full screen, four lines, your prompt, news"),
                 HelpRow(name: "mcp, login, egress, scan", description: "MCP, app logins, network, past sessions"),
                 HelpRow(name: "run, box, workspace, opencode", description: "Placeholders or a sandbox (macOS only)"),
                 HelpRow(name: "service, init, uninstall", description: "rvd, a sandbox profile, removing rv"),
