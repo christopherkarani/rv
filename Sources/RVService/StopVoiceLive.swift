@@ -86,10 +86,10 @@ extension GatedEvaluate {
     ) async -> Bool {
         let door = withoutJudge()
         let decided = await HookTiming.$current.withValue(nil) {
-            await door.decideVerdict(
+            await door.decide(
                 .peek, Self.makeRequest(command: command, home: home), cwd: cwd, home: home,
                 grants: EphemeralAllowOnceTable(), now: now, allowlist: { AllowlistSnapshot(entries: []) },
-                host: .tty, tool: .bash, previewsWouldBe: true,
+                host: .tty, tool: .bash, showsWouldBe: true,
                 inputs: inputs ?? Self.liveInputs(home: home, cwd: cwd)
             )
         }

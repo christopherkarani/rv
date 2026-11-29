@@ -89,11 +89,11 @@ struct SaferCommandModeTests {
         let control = CountingJudge()
         let judged = GatedEvaluate(EvaluateSession(), judge: control)
         for (_, command) in safer {
-            _ = await judged.decideVerdict(
+            _ = await judged.decide(
                 .peek, GatedEvaluate.makeRequest(command: ShellCommand(rawValue: command), home: home),
                 cwd: cwd, home: home, grants: EphemeralAllowOnceTable(), now: Self.now,
                 allowlist: { AllowlistSnapshot(entries: []) }, host: .tty, tool: .bash,
-                previewsWouldBe: true, inputs: inputs)
+                showsWouldBe: true, inputs: inputs)
         }
         #expect(control.calls > 0)
 

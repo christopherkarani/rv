@@ -285,14 +285,15 @@ public enum JudgeRuntime {
         }
     }
 
-    /// Enforce path: judge may raise a pack-allow. Deny untouched.
+    /// The judge step over one screened shell result, the same on enforce
+    /// and observe: the judge may raise a pack-allow; a deny is untouched.
     ///
     /// `allowSafeLane` is false when a package script the command runs is
     /// not itself safe-lane: the command then reaches the judge (or the
     /// packs-only floor). An unresolved script graph never gets here: the
-    /// door floors it to indeterminate first. `isPeek` only tags the log row.
-    /// The log row is returned, not written; nil when the judge is not
-    /// consulted (a pack deny).
+    /// door floors it to indeterminate first. `isPeek` only tags the log
+    /// rows and `observing` only the late-result row; neither changes the
+    /// verdict. The log rows are returned, not written (`Judged`).
     static func apply(
         to result: EvaluationResult,
         command: ShellCommand,
@@ -303,28 +304,34 @@ public enum JudgeRuntime {
         cwd: WorkingDirectory?,
         allowSafeLane: Bool,
         isPeek: Bool,
+        observing: Bool,
         lateLog: (@Sendable (GatedEffect.JudgeLogRow) -> Void)? = nil
-    ) -> (result: EvaluationResult, log: GatedEffect.JudgeLogRow?) {
-        guard case .allow = result.decision else { return (result, nil) }
-        if inputs.judge.shadow {
+    ) -> Judged {
+        let selection = inputs.judge
+        func judged(
+            _ scored: EvaluationResult, _ lane: Judged.Lane, context: JudgeContext?, unscored: Bool = false
+        ) -> Judged {
+            Judged(
+                scored: scored, unscored: unscored, lane: lane, command: command,
+                allowSafeLane: allowSafeLane, cwd: cwd, context: context, guardMode: inputs.guardMode,
+                engine: selection.engine, shadow: selection.shadow, now: now, isPeek: isPeek
+            )
+        }
+        guard case .allow = result.decision else { return judged(result, .skipped, context: nil) }
+        if selection.shadow {
             // Shadow judge (`judge.mode` not `live`): the call gets what
             // enforce gives with no judge (`packsOnlyFloor`); the judge's
-            // opinion only reaches the judge log.
-            let log = shadow(
+            // opinion only reaches the judge log, the same row in either
+            // guard mode.
+            let row = shadow(
                 result, command: command, inputs: inputs, judge: judge,
                 provenance: provenance, now: now, cwd: cwd, allowSafeLane: allowSafeLane,
                 isPeek: isPeek, lateLog: lateLog)
-            return (packsOnlyFloor(result, command: command), log)
+            return judged(result, .shadow(row), context: nil, unscored: true)
         }
         let context = judgeContext(cwd: cwd)
-        let partial = contextIsPartial(context)
-        let selection = inputs.judge
         if allowSafeLane, SafeCommandLane.isSafe(command.rawValue) {
-            return (result, logRow(
-                guardMode: inputs.guardMode, subject: .live(result),
-                verdict: nil, action: nil, engine: selection.engine,
-                note: noteFor("safe-lane", contextPartial: partial), now: now, isPeek: isPeek
-            ))
+            return judged(result, .safeLane, context: context)
         }
         // Bundle-missing for the SELECTED engine is packs-only with an
         // engine-missing note — NOT fail-closed. Fail-closed Ask applies
@@ -335,69 +342,114 @@ public enum JudgeRuntime {
         // failing on a model that is there, refuses (review): an agent can
         // provoke those (`loadFailureRun`).
         guard let bundle = selection.bundle else {
-            return (packsOnlyFloor(result, command: command), logRow(
-                guardMode: inputs.guardMode, subject: .live(result),
-                verdict: nil, action: nil, engine: selection.engine,
-                note: noteFor("engine-missing", contextPartial: partial), now: now, isPeek: isPeek
-            ))
+            return judged(result, .engineMissing, context: context, unscored: true)
         }
+        let partial = contextIsPartial(context)
         let run = judge.judge(JudgeCall(
             command: command.rawValue, context: context,
             engine: selection.engine, bundle: bundle,
             onLateResult: lateLog.map { log in
                 lateResultLogger(
-                    over: result, observing: false, provenance: provenance, guardMode: inputs.guardMode,
+                    over: result, observing: observing, provenance: provenance, guardMode: inputs.guardMode,
                     engine: selection.engine, contextPartial: partial, isPeek: isPeek, log: log)
             }
         ))
         let reading = read(run, over: result, provenance: provenance)
-        let row = logRow(
-            guardMode: inputs.guardMode, subject: .live(reading.outcome),
-            verdict: reading.verdict, action: reading.action, engine: selection.engine,
-            note: noteFor(reading.note, contextPartial: partial), now: now, isPeek: isPeek
-        )
-        // Only enforce floors an unscored allow; the log keeps the pack
-        // result, as for engine-missing above.
-        if case .unavailable = run {
-            return (packsOnlyFloor(reading.outcome, command: command), row)
-        }
-        return (reading.outcome, row)
+        var unscored = false
+        if case .unavailable = run { unscored = true }
+        return judged(reading.outcome, .judged(reading), context: context, unscored: unscored)
     }
 
-    /// Observe path: the would-be verdict as a log row, always allow.
-    /// `wouldBe` is what enforcement would have returned before the Policy
-    /// gate (the door records an observed denial row from it).
-    ///
-    /// Under a shadow judge the door does not call this: the would-be is
-    /// the packs-only answer enforce gives, and the judge only reaches the
-    /// log (`shadow`).
-    static func observe(
-        wouldBe result: EvaluationResult,
-        command: ShellCommand,
-        inputs: EvaluationInputs,
-        judge: any JudgePort,
-        provenance: ActionProvenance,
-        now: Date,
-        cwd: WorkingDirectory?,
-        allowSafeLane: Bool,
-        isPeek: Bool,
-        lateLog: (@Sendable (GatedEffect.JudgeLogRow) -> Void)? = nil
-    ) -> (result: EvaluationResult, wouldBe: EvaluationResult, floorsWouldBe: Bool, log: GatedEffect.JudgeLogRow) {
-        let scored = score(
-            result, command: command, inputs: inputs, judge: judge, provenance: provenance,
-            cwd: cwd, allowSafeLane: allowSafeLane, isPeek: isPeek, lateLog: lateLog)
-        return (result.observedAllow, scored.reading.outcome, scored.floorsWouldBe, logRow(
-            guardMode: inputs.guardMode, subject: .wouldBe(scored.reading.outcome),
-            verdict: scored.reading.verdict, action: scored.reading.action, engine: inputs.judge.engine,
-            note: noteFor(scored.reading.note, contextPartial: scored.partial), now: now, isPeek: isPeek
-        ))
+    /// What the judge step left over one screened shell result: enforce's
+    /// verdict before the Policy gate, and the judge-log row each posture
+    /// writes for it. Enforce writes `log`; observe writes `observedLog`
+    /// and takes `result` as its would-be.
+    struct Judged: Sendable {
+        enum Lane: Sendable {
+            /// Not a pack-allow: the judge is never consulted.
+            case skipped
+            /// A safe-lane command: allowed without the judge.
+            case safeLane
+            /// The selected engine has no bundle: packs-only.
+            case engineMissing
+            case judged(JudgeReading)
+            /// A shadow judge scored it (`JudgeRuntime.shadow`): packs-only,
+            /// and this row, the same in either guard mode.
+            case shadow(GatedEffect.JudgeLogRow)
+        }
+
+        /// The judge's reading over the result, before the packs-only floor:
+        /// what both log rows describe.
+        let scored: EvaluationResult
+        /// No judge scored this pack-allow (no bundle, or a judge that is
+        /// unavailable): enforce floors it.
+        let unscored: Bool
+        let lane: Lane
+        let command: ShellCommand
+        let allowSafeLane: Bool
+        let cwd: WorkingDirectory?
+        /// Nil when skipped: the judge context is probed only for a row.
+        let context: JudgeContext?
+        let guardMode: GuardMode
+        let engine: JudgeEngine
+        /// A shadow judge (`judge.mode` not `live`): observe's row for a
+        /// result the judge never saw is noted `shadow` too.
+        let shadow: Bool
+        let now: Date
+        let isPeek: Bool
+
+        /// Enforce's verdict before the Policy gate. An unscored pack-allow
+        /// takes the packs-only floor here, so only a caller that reads the
+        /// verdict parses its inline program.
+        var result: EvaluationResult {
+            unscored ? JudgeRuntime.packsOnlyFloor(scored, command: command) : scored
+        }
+
+        /// The enforce row; nil when the judge step did not run (not a
+        /// pack-allow). It keeps the unfloored reading.
+        var log: GatedEffect.JudgeLogRow? {
+            switch lane {
+            case .skipped: return nil
+            case .safeLane: return row(.live(scored), reading: nil, note: "safe-lane")
+            case .engineMissing: return row(.live(scored), reading: nil, note: "engine-missing")
+            case .judged(let reading): return row(.live(scored), reading: reading, note: reading.note)
+            case .shadow(let row): return row
+            }
+        }
+
+        /// The observe row: one for every evaluation, the would-be before
+        /// the packs-only floor. A missing engine carries no note, and a
+        /// result the judge never saw notes only the safe lane.
+        var observedLog: GatedEffect.JudgeLogRow {
+            switch lane {
+            case .skipped:
+                let safe = allowSafeLane && SafeCommandLane.isSafe(command.rawValue)
+                let note = [shadow ? "shadow" : nil, safe ? "safe-lane" : nil].compactMap(\.self)
+                return row(.wouldBe(scored), reading: nil, note: note.isEmpty ? nil : note.joined(separator: "; "))
+            case .safeLane: return row(.wouldBe(scored), reading: nil, note: "safe-lane")
+            case .engineMissing: return row(.wouldBe(scored), reading: nil, note: nil)
+            case .judged(let reading): return row(.wouldBe(scored), reading: reading, note: reading.note)
+            case .shadow(let row): return row
+            }
+        }
+
+        private func row(
+            _ subject: LogSubject, reading: JudgeReading?, note: String?
+        ) -> GatedEffect.JudgeLogRow {
+            let partial = JudgeRuntime.contextIsPartial(context ?? JudgeRuntime.judgeContext(cwd: cwd))
+            return JudgeRuntime.logRow(
+                guardMode: guardMode, subject: subject,
+                verdict: reading?.verdict, action: reading?.action, engine: engine,
+                note: JudgeRuntime.noteFor(note, contextPartial: partial), now: now, isPeek: isPeek
+            )
+        }
     }
 
     /// Shadow judge (`judge.mode` not `live`), in every guard mode: the
     /// judge scores a pack-allow and its opinion is a judge-log row noted
     /// `shadow`, nothing else. It never decides, never raises an allow and
-    /// never becomes an observe would-be or a denial row. Independent of
-    /// `observe`, so either can change alone.
+    /// never becomes an observe would-be or a denial row. `apply` takes it
+    /// in place of the judge, in either guard mode (`Judged.Lane.shadow`).
     static func shadow(
         _ result: EvaluationResult,
         command: ShellCommand,
@@ -421,14 +473,9 @@ public enum JudgeRuntime {
         )
     }
 
-    /// One judge reading of a pack-allow (none for a safe-lane command, a
-    /// deny, or a missing bundle). `floorsWouldBe` marks where `apply`
-    /// would take the packs-only floor (no bundle, or a judge that is
-    /// unavailable). The callers that consume the would-be (`peekVerdict`
-    /// for `rv test` / `rv explain`, `applyVerdict` for the SDK evaluate
-    /// RPC) apply it; a plain `apply` or peek discards the would-be, so it
-    /// skips the parse. The log row keeps the unfloored reading, as
-    /// `apply`'s does.
+    /// One shadow judge reading of a pack-allow (none for a safe-lane
+    /// command, a deny, or a missing bundle). The call never takes it: a
+    /// shadow `apply` always takes the packs-only floor.
     private static func score(
         _ result: EvaluationResult,
         command: ShellCommand,
@@ -439,7 +486,7 @@ public enum JudgeRuntime {
         allowSafeLane: Bool,
         isPeek: Bool,
         lateLog: (@Sendable (GatedEffect.JudgeLogRow) -> Void)?
-    ) -> (reading: JudgeReading, floorsWouldBe: Bool, partial: Bool) {
+    ) -> (reading: JudgeReading, partial: Bool) {
         let context = judgeContext(cwd: cwd)
         let partial = contextIsPartial(context)
         let selection = inputs.judge
@@ -447,25 +494,19 @@ public enum JudgeRuntime {
         var reading = JudgeReading(
             outcome: result, verdict: nil, action: nil, note: safe ? "safe-lane" : nil
         )
-        var floorsWouldBe = false
-        if !safe, case .allow = result.decision {
-            if let bundle = selection.bundle {
-                let run = judge.judge(JudgeCall(
-                    command: command.rawValue, context: context,
-                    engine: selection.engine, bundle: bundle,
-                    onLateResult: lateLog.map { log in
-                        lateResultLogger(
-                            over: result, observing: true, provenance: provenance, guardMode: inputs.guardMode,
-                            engine: selection.engine, contextPartial: partial, isPeek: isPeek, log: log)
-                    }
-                ))
-                reading = read(run, over: result, provenance: provenance)
-                if case .unavailable = run { floorsWouldBe = true }
-            } else {
-                floorsWouldBe = true
-            }
+        if !safe, case .allow = result.decision, let bundle = selection.bundle {
+            let run = judge.judge(JudgeCall(
+                command: command.rawValue, context: context,
+                engine: selection.engine, bundle: bundle,
+                onLateResult: lateLog.map { log in
+                    lateResultLogger(
+                        over: result, observing: true, provenance: provenance, guardMode: inputs.guardMode,
+                        engine: selection.engine, contextPartial: partial, isPeek: isPeek, log: log)
+                }
+            ))
+            reading = read(run, over: result, provenance: provenance)
         }
-        return (reading, floorsWouldBe, partial)
+        return (reading, partial)
     }
 
     /// What one judge run means for a pack-allow: the threshold-resolved
@@ -477,8 +518,8 @@ public enum JudgeRuntime {
         let note: String?
     }
 
-    /// Verdict → provenance thresholds → truncation guard → raise. Shared by
-    /// `apply` and `observe`; neither re-derives it.
+    /// Verdict → provenance thresholds → truncation guard → raise. `apply`
+    /// and the late-result logger both read a run through it.
     static func read(
         _ run: JudgeRun,
         over result: EvaluationResult,

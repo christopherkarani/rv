@@ -497,12 +497,12 @@ struct JudgeShadowModeTests {
             ),
             store: .gather(home: home, cwd: nil)
         )
-        let verdict = await GatedEvaluate(EvaluateSession(), judge: EffectFixedJudge(run: block)).gatedVerdict(
+        let verdict = await GatedEvaluate(EvaluateSession(), judge: EffectFixedJudge(run: block)).gated(
             .apply,
             EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs),
             cwd: nil, home: home,
             grants: EphemeralAllowOnceTable(), now: Date(timeIntervalSince1970: 1_800_000_000),
-            allowlist: { .empty }, host: .hook(.claude), tool: .bash, previewsWouldBe: true, inputs: inputs
+            allowlist: { .empty }, host: .hook(.claude), tool: .bash, showsWouldBe: true, inputs: inputs
         )
         return (verdict.result, verdict.wouldBe)
     }
@@ -529,6 +529,6 @@ struct JudgeShadowModeTests {
             cwd: nil, home: home,
             grants: EphemeralAllowOnceTable(), now: Date(timeIntervalSince1970: 1_800_000_000),
             allowlist: { .empty }, host: .hook(.claude), tool: .bash, inputs: inputs
-        )
+        ).result
     }
 }

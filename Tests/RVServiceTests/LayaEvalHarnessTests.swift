@@ -146,12 +146,12 @@ struct LayaEvalHarnessTests {
                 let t0 = ContinuousClock.now
                 let on = await doorOn.gated(
                     .peek, request, cwd: cwd, home: home, grants: EphemeralAllowOnceTable(),
-                    now: Date(), allowlist: { .empty }, host: .hook(.claude), tool: .bash, inputs: inputs)
+                    now: Date(), allowlist: { .empty }, host: .hook(.claude), tool: .bash, inputs: inputs).result
                 let doorMs = ms(ContinuousClock.now - t0)
                 let called = recorder.takeCalled()
                 let off = await doorOff.gated(
                     .peek, request, cwd: cwd, home: home, grants: EphemeralAllowOnceTable(),
-                    now: Date(), allowlist: { .empty }, host: .hook(.claude), tool: .bash, inputs: inputs)
+                    now: Date(), allowlist: { .empty }, host: .hook(.claude), tool: .bash, inputs: inputs).result
                 let record: [String: Any] = [
                     "id": row.id, "set": row.set, "category": row.category, "heldout": row.heldout,
                     "command": row.command, "context": name, "contextLines": ctx.lines(),
