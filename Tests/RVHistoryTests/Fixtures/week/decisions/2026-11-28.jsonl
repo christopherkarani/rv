@@ -1,0 +1,2 @@
+{"command":"git status","cwd":"~/code/app","host":"claude","time":"2026-11-28T08:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{"command":"ls","cwd":"~/code/app","host":"tty","time":"2026-11-28T09:00:00.000Z","tool":"Bash","verdict":"allowed"}

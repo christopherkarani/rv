@@ -67,4 +67,13 @@ public struct LoosenProposalStore: Sendable {
             return ((swept, expired), swept)
         }
     }
+
+    /// The proposals waiting `now`, read without the lock and without
+    /// writing: the expiry sweep is applied in memory only. For a viewer
+    /// (`rv term`) that must never change rvd's ledger. A torn or
+    /// unreadable file reads as none. Display only: approving goes through
+    /// rvd, which reads the ledger again under its lock.
+    public func pendingSnapshot(now: Date) -> [LoosenProposal] {
+        LoosenProposalLedger.sweep(file.load(), now: now).0.filter { $0.status == .pending }
+    }
 }

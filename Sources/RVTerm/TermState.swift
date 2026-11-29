@@ -11,21 +11,40 @@ public enum TermMode: Equatable, Sendable {
 
 /// One request waiting on a human, as Glance and Needs you show it.
 public struct TermAsk: Equatable, Sendable {
+    /// Stable while the request waits ("proposal:p-21").
+    public var id: String
     public var agent: String
     /// What it wants to do, already redacted ("git push --force", "write ~/.zshrc").
     public var summary: String
     public var since: Date
-    /// The card's small heading ("Request", "Egress", "MCP tool").
+    /// The card's small heading ("Request", "Proposal", "Allow once", "Egress").
     public var kind: String
     /// The line under it ("in ~/src/rv").
     public var detail: String?
+    /// The word on the card beside `a` ("Allow once", "Approve").
+    public var allowLabel: String
+    /// `a` and `d`.
+    public var allow: TermAnswer
+    public var deny: TermAnswer
+    /// The owner check `a` meets, shown at the card's right ("Touch ID").
+    public var check: String?
 
-    public init(agent: String, summary: String, since: Date, kind: String = "Request", detail: String? = nil) {
+    public init(
+        id: String? = nil, agent: String, summary: String, since: Date, kind: String = "Request", detail: String? = nil,
+        allowLabel: String = "Allow once",
+        allow: TermAnswer = .tell("Answer it where it asked"), deny: TermAnswer = .tell("Answer it where it asked"),
+        check: String? = nil
+    ) {
+        self.id = id ?? "\(kind):\(agent):\(since.timeIntervalSince1970)"
         self.agent = agent
         self.summary = summary
         self.since = since
         self.kind = kind
         self.detail = detail
+        self.allowLabel = allowLabel
+        self.allow = allow
+        self.deny = deny
+        self.check = check
     }
 }
 
@@ -102,11 +121,17 @@ public enum TermStreamFocus: Equatable, Sendable {
 /// A short line that takes the headline's place for a moment.
 public struct TermMessage: Equatable, Sendable {
     public var text: String
+    /// The exact command to type, shown under the text.
+    public var command: String?
     public var at: Date
+    /// How long it stays up.
+    public var hold: TimeInterval
 
-    public init(text: String, at: Date) {
+    public init(text: String, command: String? = nil, at: Date, hold: TimeInterval = TermState.messageWindow) {
         self.text = text
+        self.command = command
         self.at = at
+        self.hold = hold
     }
 }
 
@@ -160,7 +185,19 @@ public struct TermState: Equatable, Sendable {
     public var tally: TermTally
     /// Oldest first.
     public private(set) var rows: [TermRow] = []
+    /// Every request waiting, as last read. `waiting` is what shows.
     public var asks: [TermAsk] = []
+    /// Requests answered or left on this screen, hidden until rvd's own
+    /// list drops them.
+    public internal(set) var dismissed: Set<String> = []
+    /// The owner is at this terminal, so `a` / `d` may run the rv command
+    /// for a request. False (a pipe, CI, `--once`): the keys only say what
+    /// to type.
+    public var canAnswer = false
+    /// Whether `G` and the "Ready to guard" card may show.
+    public var guardOffer: TermGuardOffer = .closed
+    /// The request the command should run next (`takeRequest`).
+    public internal(set) var request: TermRequest?
     public var navigation: TermNavigation
     /// Stream's `f`: only would-stops and stops.
     public var wouldStopsOnly = false
@@ -251,7 +288,7 @@ public struct TermState: Equatable, Sendable {
     public mutating func tick(_ now: Date, calendar: Calendar = .current) {
         self.now = now
         tally.advance(to: now, calendar: calendar)
-        if let message, now.timeIntervalSince(message.at) > Self.messageWindow { self.message = nil }
+        if let message, now.timeIntervalSince(message.at) > message.hold { self.message = nil }
         let day = calendar.startOfDay(for: now)
         if day != countedDay {
             countedDay = day
@@ -350,13 +387,11 @@ public struct TermState: Equatable, Sendable {
         case .keys:
             sheet = .keys
         case .startGuarding:
-            if mode == .watching {
-                message = TermMessage(text: "Starting guarding from rv term comes next", at: now)
-            }
-        case .allow, .deny:
-            if let ask = asks.first, view != .stream {
-                message = TermMessage(text: "Answer \(ask.agent) where it asked; answering here comes next", at: now)
-            }
+            startGuarding()
+        case .allow:
+            answer(.allow)
+        case .deny:
+            answer(.deny)
         case .enter:
             if view == .glance, let risk = recentRisk(within: Self.recentRiskWindow) {
                 sheet = .why(rowID: risk.id)

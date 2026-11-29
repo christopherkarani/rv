@@ -167,7 +167,7 @@ enum SecretsRun {
         var note =
             "Using known defaults for \(DisplayedText.field(name)): gateway \(known.upstream) via $\(known.baseURLEnv).\n"
         if allow.isEmpty {
-            note += "Allowed: \(allowText(known.allow.map(\.text))). Pass --allow on first set, or edit secrets.json, to change it.\n"
+            note += "Allowed: \(allowText(known.allow.map(\.text))). Change it with \(CommandVocabulary.Command.secrets.invocation) edit \(DisplayedText.field(name)) --allow RULE.\n"
         }
         return (definition, note)
     }
@@ -593,7 +593,7 @@ enum SecretsRun {
     /// Values a leak scan looks for. Organization policy applies first: a
     /// source it forbids is never resolved, and an invalid policy fails. Only
     /// the source rule applies: the scan reads on the host and delivers nothing.
-    private static func scannableValues(
+    static func scannableValues(
         _ configuration: SecretsConfiguration, environment: SecretsEnvironment, skippedPrefix: String
     ) -> Result<(values: [(name: String, value: SecretValue)], skipped: [String]), CommandFailure> {
         if let reason = environment.managed.invalidReason {
@@ -995,9 +995,11 @@ struct Secrets: AsyncParsableCommand {
         commandName: "secrets",
         abstract: "Manage secrets agents use through placeholders.",
         subcommands: [
-            SecretsList.self, SecretsCheck.self, SecretsSet.self, SecretsRemove.self, SecretsOAuthReset.self,
+            SecretsList.self, SecretsCheck.self, SecretsSet.self, SecretsEdit.self, SecretsRemove.self,
+            SecretsOAuthReset.self,
             SecretsScan.self,
             SecretsDescribe.self, SecretsImport.self, SecretsHook.self, SecretsProviders.self,
+            SecretsGet.self, SecretsShow.self, SecretsExport.self,
         ],
         defaultSubcommand: SecretsList.self
     )
@@ -1035,6 +1037,7 @@ struct SecretsCheck: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets check", format: format)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
+        try SecretsJSONError.checkPreflight(ctx, names: names, environment: environment)
         let rows: [SecretsRun.CheckRow]
         switch SecretsRun.configuration(environment).flatMap({
             SecretsRun.check($0, names: names, environment: environment)
@@ -1101,8 +1104,11 @@ struct SecretsSet: AsyncParsableCommand {
     var expires: String?
     @Option(help: "Gateway only: re-read the value this often in running sessions, e.g. 15m (min 1m), or none.")
     var refresh: String?
+    @Option(help: "Keep the value in a vault: op://, vault://, aws-sm://, gcp-sm://, azure-kv://, infisical://, bw://.")
+    var from: String?
 
     func validate() throws {
+        try SecretsFromRun.validate(from: from, agents: agents, profile: profile, expires: expires, refresh: refresh)
         if [environment, gateway != nil, provider != nil].filter({ $0 }).count > 1 {
             throw ValidationError("pass one of --gateway, --provider, or --environment")
         }
@@ -1121,7 +1127,7 @@ struct SecretsSet: AsyncParsableCommand {
         }
     }
 
-    func run() throws {
+    func run() async throws {
         let ctx = CommandContext.current(command: "secrets set", json: false, robot: false, plain: true, noColor: true)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let configuration: SecretsConfiguration
@@ -1152,8 +1158,15 @@ struct SecretsSet: AsyncParsableCommand {
                 allow: (try? SecretsRun.allowances(allow).get()) ?? [])
         }
         let definition = resolved.definition
+        if let from { try await SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
             try ctx.fail("rv secrets set: \(failure.message)\n")
+        }
+        if let redirect = SecretsEditRun.setRedirect(
+            name: name, allow: allow, configuration: configuration, definition: definition, agents: agents,
+            description: description)
+        {
+            try ctx.fail(redirect)
         }
         if surfaces.isEmpty == false || allow.isEmpty == false, definition == nil, isNew == false {
             try ctx.fail(
@@ -1212,6 +1225,9 @@ struct SecretsRemove: AsyncParsableCommand {
 
     func run() throws {
         let ctx = CommandContext.current(command: "secrets remove", json: false, robot: false, plain: true, noColor: true)
+        if let typo = SecretsRemoveCheck.refusal(name: name, environment: .live(home: try ctx.requireHome())) {
+            try ctx.fail(typo, exitCode: KeyNames.notFoundExitCode)
+        }
         switch SecretsRun.remove(name: name, environment: .live(home: try ctx.requireHome())) {
         case .failure(let failure): try ctx.fail("rv secrets remove: \(failure.message)\n", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
@@ -1238,39 +1254,12 @@ struct SecretsOAuthReset: AsyncParsableCommand {
 struct SecretsScan: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "scan",
-        abstract: "Find secret values rv can resolve and known token patterns in a tree (exits 1 on findings).")
+        abstract: "Find secret values rv can resolve and known token patterns in files or folders (1 on findings, 2 if rv could not scan).")
 
-    @Argument(help: "Directory to scan. Default: current directory.") var path: String?
+    @Argument(help: "Files or folders to scan. Default: current directory.") var paths: [String] = []
     @OptionGroup var format: FormatFlags
 
-    func run() throws {
-        let ctx = CommandContext.current(command: "secrets scan", format: format)
-        let environment = SecretsEnvironment.live(home: try ctx.requireHome())
-        let root = URL(fileURLWithPath: path ?? FileManager.default.currentDirectoryPath, isDirectory: true)
-            .standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: root.path, isDirectory: &isDirectory), isDirectory.boolValue else {
-            try ctx.fail("rv secrets scan: \(SecretsRun.scanNotADirectory(root.path))\n")
-        }
-        let configuration: SecretsConfiguration
-        switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets scan: \(failure.message)\n")
-        case .success(let loaded): configuration = loaded
-        }
-        let report: SecretsRun.ScanReport
-        switch SecretsRun.scan(root: root, configuration: configuration, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv secrets scan: \(failure.message)\n")
-        case .success(let scanned): report = scanned
-        }
-        let text = ctx.explicitRobot
-            ? try RobotJSON.encode(report, options: .pretty)
-            : SecretsRun.scanText(report)
-        if report.findings.isEmpty {
-            ctx.writeStdout(text)
-        } else {
-            try ctx.emit(stdout: text, exitCode: 1)
-        }
-    }
+    func run() throws { try SecretsScanTargets.run(paths: paths, format: format) }
 }
 
 struct SecretsDescribe: AsyncParsableCommand {
@@ -1351,7 +1340,7 @@ struct SecretsHookRun: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "run", abstract: "Scan staged files. The installed hook runs this.")
 
-    func run() throws {
+    func run() async throws {
         // The same text either way; the glyphs are coloured only on a terminal
         // (git hands the hook the committer's stderr as stdout), never when
         // piped, in CI, under NO_COLOR or TERM=dumb. `plain` would forbid colour.
@@ -1365,7 +1354,7 @@ struct SecretsHookRun: AsyncParsableCommand {
         // with HOME pointed elsewhere must not swap in an empty store.
         let environment = SecretsEnvironment.live(home: try Self.passwdHome() ?? ctx.requireHome())
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-        switch SecretsRun.hookRun(workTree: workTree, environment: environment, palette: palette) {
+        switch await LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
         case .failure(let failure): try ctx.fail("rv secrets hook run: \(failure.message)\n")
         case .success(let result):
             if result.failed { try ctx.emit(stdout: result.text, exitCode: 1) }

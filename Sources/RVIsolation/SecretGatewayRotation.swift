@@ -34,15 +34,21 @@ public struct SecretRefreshPolicy: Sendable {
     /// request waits for one at expiry.
     public var followsExpiry: Bool
     public var resolve: @Sendable () -> Result<SecretRefreshed, SecretResolutionError>
+    /// Asked after a refresh fails: true when the key's definition is gone
+    /// (`rv keys forget`, `rv secrets remove`). The entry is then revoked
+    /// instead of serving the value it launched with.
+    public var withdrawn: (@Sendable () -> Bool)?
 
     public init(
         interval: TimeInterval?, marker: String? = nil, probe: (@Sendable () -> String?)? = nil,
-        followsExpiry: Bool = false, resolve: @escaping @Sendable () -> Result<SecretRefreshed, SecretResolutionError>
+        followsExpiry: Bool = false, withdrawn: (@Sendable () -> Bool)? = nil,
+        resolve: @escaping @Sendable () -> Result<SecretRefreshed, SecretResolutionError>
     ) {
         self.interval = interval
         self.marker = marker
         self.probe = probe
         self.followsExpiry = followsExpiry
+        self.withdrawn = withdrawn
         self.resolve = resolve
     }
 }
@@ -226,14 +232,21 @@ extension SecretGateway {
         entries[token]?.rotation?.flight = flight
         // Not the global queue: request handlers run there and wait on this
         // refresh, so under load they could occupy every worker it needs.
-        let thread = Thread { self.finishRefresh(token, result: refresh.resolve(), flight: flight) }
+        let thread = Thread {
+            let result = refresh.resolve()
+            // Read off the lock: it reads secrets.json.
+            let withdrawn: Bool
+            if case .failure = result { withdrawn = refresh.withdrawn?() ?? false } else { withdrawn = false }
+            self.finishRefresh(token, result: result, withdrawn: withdrawn, flight: flight)
+        }
         thread.qualityOfService = .userInitiated
         thread.start()
         return flight
     }
 
     private func finishRefresh(
-        _ token: String, result: Result<SecretRefreshed, SecretResolutionError>, flight: SecretRefreshFlight
+        _ token: String, result: Result<SecretRefreshed, SecretResolutionError>, withdrawn: Bool = false,
+        flight: SecretRefreshFlight
     ) {
         defer { flight.finish() }
         let at = now()
@@ -241,6 +254,18 @@ extension SecretGateway {
         // Revoked, or stopped and re-registered, while the provider was read.
         guard var entry = entries[token], entry.rotation?.flight === flight else {
             lock.unlock()
+            return
+        }
+        if withdrawn {
+            // No longer defined: the next request finds no live placeholder.
+            entries[token] = nil
+            lock.unlock()
+            cancelApprovals(for: [token])
+            _ = audit(SecretUseRecord(
+                secret: entry.secret, runtime: entry.runtime, upstreamHost: entry.upstream.host, method: "", path: "",
+                status: 0, upstreamStatus: nil, activity: .refreshFailed, refusal: nil,
+                reason: "revoked: \(entry.secret) is no longer defined in secrets.json", surfaces: [], fingerprint: entry.fingerprint,
+                responseBytes: 0, durationMilliseconds: 0, stage: .complete))
             return
         }
         entry.rotation?.flight = nil

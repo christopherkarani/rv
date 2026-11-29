@@ -44,7 +44,7 @@ struct CommandVocabularyTests {
         let words = CommandVocabulary.plannedNames.map { $0.spelling.split(separator: " ").map(String.init) }
         #expect(words.allSatisfy { $0.first == CommandVocabulary.program })
         let newWords = Set(words.map { $0[1] }).subtracting(commands)
-        #expect(newWords == ["keys", "rules"])
+        #expect(newWords == ["rules"])
         let spellings = CommandVocabulary.plannedNames.map(\.spelling)
         #expect(Set(spellings).count == spellings.count)
     }
@@ -65,6 +65,7 @@ struct CommandVocabularyTests {
             "rv guard <host> = rv host mode <host> block",
             "rv watch <host> = rv host mode <host> observe",
             "rv secrets add = rv secrets set",
+            "rv audit forward status = rv connect status",
         ])
     }
 

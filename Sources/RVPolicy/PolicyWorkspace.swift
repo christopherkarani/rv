@@ -95,6 +95,13 @@ public struct PolicyWorkspace: Sendable {
         try loadEffective(builtin: builtin).rules
     }
 
+    /// `loadEffectiveRules`, with the organization's shell rules (the signed
+    /// managed policy's `shell.rules`, F5) merged last beside the ceiling:
+    /// restrict-only, so no machine or repo rule can loosen one.
+    public func loadEffectiveRules(builtin: [TypedRule] = [], organization: [TypedRule]) throws -> [TypedRule] {
+        try loadEffective(builtin: builtin, organization: organization).rules
+    }
+
     /// One step of `loadEffective`, in the order it runs.
     enum LoadStep {
         case machine, repo, ceiling
@@ -113,6 +120,7 @@ public struct PolicyWorkspace: Sendable {
     /// so a throw belongs to the last step named.
     func loadEffective(
         builtin: [TypedRule] = [],
+        organization: [TypedRule] = [],
         entering: (LoadStep) -> Void = { _ in }
     ) throws -> EffectiveLoad {
         entering(.machine)
@@ -125,7 +133,7 @@ public struct PolicyWorkspace: Sendable {
             builtin: builtin,
             machine: machine.typedRules(origin: .machine),
             repo: repo.typedRules(origin: .repo),
-            ceiling: ceiling?.typedRules ?? []
+            ceiling: (ceiling?.typedRules ?? []) + organization.filter { $0.verdict != .allow }
         )
         return EffectiveLoad(machine: machine, repo: repo, ceiling: ceiling, rules: rules)
     }

@@ -32,8 +32,8 @@ package struct LoosenApplier: Sendable {
     /// that go off. The CLI expands a category or preset before filing, so
     /// a pack added to a category later is never turned off by an old
     /// approval. Nil when every id is a bundled pack.
-    static func unknownPack(_ packs: [String]) -> String? {
-        guard let index = try? PackRegistry.loadIndex() else { return "rv cannot read its pack index" }
+    static func unknownPack(_ packs: [String], home: HomeDirectory? = nil) -> String? {
+        guard let index = try? PackLibraries.current(home: home).index else { return "rv cannot read its pack index" }
         let known = Set(index.packIDs.map(\.rawValue))
         return packs.first { known.contains($0) == false }.map { "\($0) is not a pack id" }
     }
@@ -47,9 +47,9 @@ package struct LoosenApplier: Sendable {
                 case .allowRule(let rule, _):
                     return parseAllowlistRuleID(rule) == nil ? "\(rule) is not a rule id (pack:rule)" : nil
                 case .packOff(let pack):
-                    return unknownPack([pack])
+                    return unknownPack([pack], home: home)
                 case .packsOff(let packs):
-                    return unknownPack(packs)
+                    return unknownPack(packs, home: home)
                 case .allowCommand, .safetyNormal:
                     return nil
                 }
@@ -75,10 +75,10 @@ package struct LoosenApplier: Sendable {
                     case .safetyNormal:
                         try SafetyStore(configDirectory: configDirectory).saveMachine(.normal)
                     case .packOff(let pack):
-                        if let problem = unknownPack([pack]) { throw LoosenProposalError.invalid(problem) }
+                        if let problem = unknownPack([pack], home: home) { throw LoosenProposalError.invalid(problem) }
                         _ = try PacksFacade.disable(home: home, ids: [pack])
                     case .packsOff(let packs):
-                        if let problem = unknownPack(packs) { throw LoosenProposalError.invalid(problem) }
+                        if let problem = unknownPack(packs, home: home) { throw LoosenProposalError.invalid(problem) }
                         _ = try PacksFacade.disable(home: home, ids: packs)
                     }
                 }

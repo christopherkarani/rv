@@ -1,0 +1,3 @@
+{"command":"git clean -fdx","cwd":"~/code/app","host":"claude","time":"2026-11-27T09:00:00.000Z","tool":"Bash","verdict":"allowed","would_be":{"ask":false,"rule":"core.git:clean-force","verdict":"denied"}}
+{"command":"git status","cwd":"~/code/app","host":"claude","time":"2026-11-27T10:00:00.000Z","tool":"Bash","verdict":"allowed"}
+{not json

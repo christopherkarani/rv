@@ -148,9 +148,12 @@ final class SecretLaunchBroker: @unchecked Sendable {
     /// agent filter would skip, instead of staging or dropping it.
     ///
     /// `runtime` names the launch in the staged records and, from the
-    /// start, in every gateway record for these placeholders.
+    /// start, in every gateway record for these placeholders. `command`
+    /// (`rv run`'s `SecretRunCommand.label`) names what the launch runs in
+    /// the staged records, so `rv keys` can say which command used a key.
     func lease(
-        names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil
+        names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil,
+        command: String? = nil
     ) -> Result<SecretLease, SecretLeaseError> {
         guard names.isEmpty == false else { return .success(.empty) }
         let configuration: SecretsConfiguration
@@ -251,6 +254,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 source: "secret-broker",
                 detail: Self.compact([
                     "event": "staged",
+                    "command": command,
                     "delivery": definition.delivery.kind,
                     "provider": definition.source.kind.rawValue,
                     "fingerprint": fingerprint,
@@ -338,7 +342,15 @@ final class SecretLaunchBroker: @unchecked Sendable {
         var followsExpiry = false
         if case .oauth = launched.source { followsExpiry = true }
         guard interval != nil || probe != nil || followsExpiry else { return nil }
-        return SecretRefreshPolicy(interval: interval, marker: marker, probe: probe, followsExpiry: followsExpiry) {
+        let directory = configDirectory
+        let name = launched.name
+        let withdrawn: @Sendable () -> Bool = {
+            guard case .success(let configuration) = SecretsConfiguration.load(configDirectory: directory) else { return false }
+            return configuration.secret(named: name) == nil
+        }
+        return SecretRefreshPolicy(
+            interval: interval, marker: marker, probe: probe, followsExpiry: followsExpiry, withdrawn: withdrawn
+        ) {
             [weak self] in
             guard let self else { return .failure(.providerUnavailable("the workspace secret broker has stopped")) }
             return self.reresolve(launched)

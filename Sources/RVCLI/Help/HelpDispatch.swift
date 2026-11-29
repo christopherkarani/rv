@@ -17,12 +17,15 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case test
     case `try`
     case term
+    case status
     case wait
     case undo
     case explain
     case check
     case prompt
     case news
+    case week
+    case tune
     case service
     case serviceStatus
     case serviceRestart
@@ -45,7 +48,10 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case host
     case pause
     case audit
+    case connect
+    case keep
     case secrets
+    case keys
     case mcp
     case managed
     case report
@@ -171,12 +177,15 @@ extension HelpTopic {
         case .test: [Test.self]
         case .`try`: [Try.self]
         case .term: [Term.self]
+        case .status: [StatusSummary.self]
         case .wait: [Wait.self]
         case .undo: [Undo.self]
         case .explain: [Explain.self]
         case .check: [CheckCommand.self]
         case .prompt: [PromptCommand.self]
         case .news: [NewsCommand.self]
+        case .week: [WeekCommand.self]
+        case .tune: [TuneCommand.self]
         case .service: [Service.self]
         case .serviceStatus: [Status.self]
         case .serviceRestart: [Restart.self, Start.self]
@@ -199,7 +208,10 @@ extension HelpTopic {
         case .host: [HostCommand.self]
         case .pause: [PauseCommand.self]
         case .audit: [Audit.self]
+        case .connect: [Connect.self]
+        case .keep: [Keep.self]
         case .secrets: [Secrets.self]
+        case .keys: [Keys.self]
         case .mcp: [MCP.self]
         case .managed: [Managed.self]
         case .report: [ReportCommand.self]

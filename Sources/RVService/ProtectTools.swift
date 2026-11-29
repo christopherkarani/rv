@@ -38,9 +38,25 @@ public struct ProtectTools: Sendable {
     /// tool name.
     private let toolName: [PackID: String]
 
-    public init(documents: [PackDocument]) {
-        self.documents = Dictionary(documents.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        table = PackToolNames.table(documents: documents)
+    /// `custom` are the owner's packs (G5). They answer to their file name
+    /// (`acme_deploy`), and to a one-word display name, only where no
+    /// bundled pack or alias already has that name: a custom pack never
+    /// takes a name from a bundled one.
+    public init(documents: [PackDocument], custom: [PackDocument] = []) {
+        self.documents = Dictionary((documents + custom).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var table = PackToolNames.table(documents: documents)
+        for document in custom.sorted(by: { $0.id.rawValue < $1.id.rawValue }) {
+            guard let stem = CustomPack.stem(of: document.id) else { continue }
+            let display = document.name.lowercased()
+            var names = [stem]
+            if display.contains(" ") == false, display.contains("/") == false, display.isEmpty == false {
+                names.append(display)
+            }
+            for name in names where table[name] == nil && PackToolNames.aliases[name] == nil {
+                table[name] = document.id
+            }
+        }
+        self.table = table
         var names: [PackID: String] = [:]
         for (name, id) in table.sorted(by: { ($0.key.count, $0.key) < ($1.key.count, $1.key) }) where names[id] == nil {
             if name.contains(" ") == false { names[id] = name }
@@ -50,6 +66,13 @@ public struct ProtectTools: Sendable {
 
     public static func bundled() throws -> ProtectTools {
         try ProtectTools(documents: PackRegistry.loadAllDocuments())
+    }
+
+    /// The bundled packs and `home`'s custom packs.
+    public static func current(home: HomeDirectory?) throws -> ProtectTools {
+        let library = try PackLibraries.current(home: home)
+        return try ProtectTools(
+            documents: PackRegistry.loadAllDocuments(), custom: library.customDocuments + library.failClosedDocuments)
     }
 
     public func resolve(_ typed: String) -> ProtectResolution {

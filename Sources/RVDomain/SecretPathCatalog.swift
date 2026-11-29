@@ -125,6 +125,9 @@ private let dayOneRules: [SecretPathRule] = [
     // rv's own config dir (policy, HMAC keys, packs, models): an agent must
     // not read or rewrite the policy that guards it.
     dayOneRule("home-rv-config", .homeSuffix([".config", "rv"]), .credentials),
+    // The organization's policy signing key (`rv managed keygen`): whoever
+    // reads it can sign a policy every rv in the org trusts.
+    dayOneRule("org-key-private", .basename("org-key.private"), .credentials),
 ]
 
 // Matching helpers live in SecretPathMatching.swift — single matcher for catalog and policy.

@@ -1762,6 +1762,14 @@ struct MCPList: AsyncParsableCommand {
     @OptionGroup var format: FormatFlags
 
     func run() throws {
+        // Bare `rv mcp` (this is its default subcommand) on a person's
+        // terminal is the glance; every other path is the list as before.
+        if try MCPGlanceRun.runIfBare(project: project, format: format) { return }
+        try Self.list(project: project, format: format)
+    }
+
+    /// `rv mcp list`, and bare `rv mcp` wherever it is not the glance.
+    static func list(project: String?, format: FormatFlags) throws {
         let ctx = CommandContext.current(command: "mcp list", format: format)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch MCPRun.configuration(environment) {

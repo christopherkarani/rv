@@ -366,6 +366,10 @@ final class RotatingKeychain: Sendable {
         items.withLock { $0[account] = (value, ($0[account]?.revision ?? 0) + 1) }
     }
 
+    func delete(_ account: String) {
+        _ = items.withLock { $0.removeValue(forKey: account) }
+    }
+
     var resolver: SecretResolver {
         SecretResolver { source in
             guard case .keychain(_, let account) = source,
@@ -470,6 +474,62 @@ struct SecretLaunchBrokerRotationTests {
 
         clock.advance(3_600)
         #expect(try call(port, placeholder).status == 403)
+    }
+
+    /// `rv keys forget` / `rv secrets remove`: the definition goes, then
+    /// rv's own item. The probe sees the item gone, the refresh finds no
+    /// definition, and the stand-in is revoked on that same request.
+    @Test func aForgottenKeyIsCutOffOnTheNextCall() throws {
+        let fixture = try SecretsFixture(Self.keychainJSON())
+        defer { fixture.tearDown() }
+        let keychain = RotatingKeychain()
+        keychain.store("OPENAI_API_KEY", "sk-live-OLD-0123456789")
+        let clock = TestClock()
+        let upstream = RecordingUpstream()
+        let broker = SecretLaunchBroker(
+            configDirectory: fixture.directory, resolver: keychain.resolver,
+            transport: upstream.transport, peers: .fixed(.member), workspace: nil, now: { clock.now })
+        defer { broker.stop() }
+        let lease = try broker.lease(names: ["OPENAI_API_KEY"], agent: nil).get()
+        broker.bind(lease, processGroup: testProcessGroup)
+        let placeholder = try #require(lease.environment.first { $0.name == "OPENAI_API_KEY" }?.value)
+        let port = try #require(broker.gatewayPort)
+        #expect(try call(port, placeholder).status == 200)
+
+        try rewrite(fixture, #"{"version":1,"secrets":[]}"#)
+        keychain.delete("OPENAI_API_KEY")
+        clock.advance(3)
+        let refused = try call(port, placeholder)
+        #expect(refused.status != 200)
+        #expect(upstream.requests.count == 1)
+        #expect(broker.liveCount == 0)
+        let revoked = fixture.auditLines.filter { ($0["reason"] as? String)?.hasPrefix("revoked:") == true }
+        #expect(revoked.count == 1)
+    }
+
+    /// A store item that cannot be read while the key is still defined (a
+    /// locked Keychain) keeps the launch value, as before: only a key that
+    /// is gone from secrets.json is revoked.
+    @Test func anUnreadableItemOfAKeyStillDefinedKeepsServing() throws {
+        let fixture = try SecretsFixture(Self.keychainJSON())
+        defer { fixture.tearDown() }
+        let keychain = RotatingKeychain()
+        keychain.store("OPENAI_API_KEY", "sk-live-OLD-0123456789")
+        let clock = TestClock()
+        let upstream = RecordingUpstream()
+        let broker = SecretLaunchBroker(
+            configDirectory: fixture.directory, resolver: keychain.resolver,
+            transport: upstream.transport, peers: .fixed(.member), workspace: nil, now: { clock.now })
+        defer { broker.stop() }
+        let lease = try broker.lease(names: ["OPENAI_API_KEY"], agent: nil).get()
+        broker.bind(lease, processGroup: testProcessGroup)
+        let placeholder = try #require(lease.environment.first { $0.name == "OPENAI_API_KEY" }?.value)
+        let port = try #require(broker.gatewayPort)
+
+        keychain.delete("OPENAI_API_KEY")
+        clock.advance(3)
+        #expect(try call(port, placeholder).status == 200)
+        #expect(broker.liveCount == 1)
     }
 
     @Test func aChangedDeliveryIsNotPickedUpByARunningSession() throws {

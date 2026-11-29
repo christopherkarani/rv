@@ -84,9 +84,11 @@ struct LocalHookRecordParityTests {
         #expect(try Self.counts(local.home) == ingested)
     }
 
-    /// `"id":"a7c835000001"` → `"id":"<id>"`.
+    /// `"id":"a7c835000001"` → `"id":"<id>"`, and a judge-log row's
+    /// `"call":"a7c835000001"` → `"call":"<id>"`.
     static func idsMasked(_ text: String) -> String {
         text.replacing(/"id":"[0-9a-f]{12}"/, with: #""id":"<id>""#)
+            .replacing(/"call":"[0-9a-f]{12}"/, with: #""call":"<id>""#)
     }
 
     @Test func analyticsOptOutSpoolsNoDecision() async throws {
