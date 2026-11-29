@@ -121,7 +121,7 @@ private func programKind(_ program: String) -> ProgramKind {
 /// case-sensitively, as the CLI parses them.
 private let scriptWeakeningWords: Set<String> = subcommandVerbs.union([
     "uninstall", "setup", "--observe", "--save", "draft", "rollback", "disable", "add-command",
-    "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling", "tune",
+    "redeem", "mint", "approve", "trust", "oauth-reset", "ceiling", "tune", "term",
     // `rv keys forget`: `keys` alone only reads, so the removal word is the one needed.
     "forget",
 ])
@@ -408,4 +408,91 @@ private func startsShellFlag(_ word: String) -> Bool {
         return name.isEmpty == false && ("shell".hasPrefix(name) || "login".hasPrefix(name))
     }
     return word.hasPrefix("-") && word.dropFirst().contains(where: { $0 == "s" || $0 == "i" })
+}
+
+// MARK: - Bare rv out of an agent's reach
+
+// Bare `rv` on a terminal with no agent marker opens rv term (Q3), which
+// answers proposals from the keyboard. An agent's own `rv` keeps its
+// markers and gets the four lines. Wrapped so it gets a pseudo-terminal
+// (`script`, `unbuffer`, `expect`, `tmux`), or with its environment
+// scrubbed (`env -i`, `env -u CLAUDECODE`), it would get rv term: stopped.
+// Plain `rv`, `rv --help` and `rv <command>` are not touched here.
+
+/// Programs that give the command they run a pseudo-terminal.
+private let ptyRunnerNames: Set<String> = ["script", "unbuffer", "expect", "tmux", "screen", "dtach", "zpty"]
+
+/// Words in a script that open a pseudo-terminal (`pty.spawn`, `IO::Pty`,
+/// `node-pty`, Expect's `spawn`).
+private let ptyWords: Set<String> = ptyRunnerNames.union(["spawn", "pty", "openpty", "forkpty", "Pty", "node-pty"])
+
+/// Words that may follow `rv` without making it bare: a command (other
+/// than `term`, the screen itself) or a help or version flag.
+private let rvNonBareWords: Set<String> = Set(CommandVocabulary.Command.allCases.map(\.rawValue))
+    .union(CommandVocabulary.Alias.allCases.compactMap(\.words.first))
+    .subtracting(["term"])
+    .union(["--help", "-h", "help", "--version", "-V", "version"])
+
+/// `rv` run directly with no command (redirects aside): the argv bare
+/// `rv` opens rv term with. A help or version flag stays open.
+private func isBareRV(_ argv: [String]) -> Bool {
+    guard let program = argv.first, rvProgramNames.contains(program) else { return false }
+    let rest = argv.dropFirst().map(foldedWord)
+    return rest.allSatisfy { $0.hasPrefix("-") } && rest.contains(where: rvNonBareWords.contains) == false
+}
+
+/// One of `env`'s options that drops variables: `-i`, `-`, `-u NAME`, a
+/// cluster holding either, `--ignore-environment`, `--unset`.
+private func scrubsEnvironment(_ option: String) -> Bool {
+    if option == "-" { return true }
+    if option.hasPrefix("--") {
+        let name = String(option.dropFirst(2).prefix { $0 != "=" })
+        return name.isEmpty == false && ("ignore-environment".hasPrefix(name) || "unset".hasPrefix(name))
+    }
+    guard option.hasPrefix("-") else { return false }
+    for char in option.dropFirst() {
+        if char == "i" || char == "u" { return true }
+        // A valued option: the rest is its value.
+        if "CPaS".contains(char) { return false }
+    }
+    return false
+}
+
+/// A launched bare `rv` whose launchers scrub its environment or give it
+/// a pseudo-terminal (`env -i rv`, `unbuffer rv`, `sh -c 'env -u X rv'`),
+/// or a pseudo-terminal runner or script that names a bare rv
+/// (`script -q /dev/null rv`, `expect -c 'spawn rv'`, `python3 -c
+/// 'import pty; pty.spawn("rv")'`).
+func runsBareRVOutOfReach(_ launched: LaunchedCommand) -> Bool {
+    if isBareRV(launched.guardArgv) {
+        if launched.launchers.contains(where: { ptyRunnerNames.contains($0) || scrubsEnvironment($0) }) { return true }
+    }
+    guard let program = launched.guardArgv.first, let text = opaqueScriptText(launched) else { return false }
+    return carriesWrappedBareRV(text, givesPTY: ptyRunnerNames.contains(program))
+}
+
+/// An rv binary as a program, not a folder named rv (`tmux new -c
+/// ~/src/rv`): `rv` / `rv-cli` itself, or one in a `bin`, `release` or
+/// `debug` folder (`/usr/local/bin/rv`, `.build/release/rv`).
+private func namesRVProgram(_ token: String) -> Bool {
+    let parts = token.split(separator: "/").map { trimmingDots(String($0)) }
+    guard let last = parts.last, rvProgramNames.contains(last.lowercased()) else { return false }
+    guard parts.count > 1 else { return true }
+    return ["bin", "release", "debug"].contains(parts[parts.count - 2].lowercased())
+}
+
+/// Opaque text that names a bare rv (an rv binary not followed by one of
+/// its commands) together with a pseudo-terminal or a scrubbed
+/// environment. `givesPTY`: the text's runner gives one itself.
+func carriesWrappedBareRV(_ text: String, givesPTY: Bool = false) -> Bool {
+    scriptViews(text).contains { view in
+        let tokens = scriptTokens(view)
+        let bare = tokens.indices.contains { index in
+            namesRVProgram(tokens[index])
+                && (index + 1 == tokens.count || rvNonBareWords.contains(tokens[index + 1]) == false)
+        }
+        guard bare else { return false }
+        if givesPTY || tokens.contains(where: ptyWords.contains) { return true }
+        return zip(tokens, tokens.dropFirst()).contains { $0 == "env" && scrubsEnvironment($1) }
+    }
 }

@@ -82,7 +82,16 @@ public enum HostTighten {
 /// residual case, an agent with no marker of its own under an outer agent
 /// that set one, gets at most the one-hour block, which ends on its own.
 public enum AgentHostMarkers {
-    public static func callingHosts(in environment: [String: String]) -> Set<HookHost> {
+    /// Whether any agent's marker is present: one of rv's hosts, or an
+    /// agent rv has no host for (Gemini CLI, Cline, Copilot, Windsurf).
+    /// Screens a person drives (`rv term`, bare `rv`) use this; host
+    /// decisions use `callingHosts`.
+    public static func underAnAgent(in environment: [String: String]) -> Bool {
+        callingHosts(in: environment).isEmpty == false
+            || environment.keys.contains { key in otherAgents.contains { $0.matches(key) } }
+    }
+
+        public static func callingHosts(in environment: [String: String]) -> Set<HookHost> {
         var hosts: Set<HookHost> = []
         for key in environment.keys {
             for (host, markers) in table where markers.contains(where: { $0.matches(key) }) {
@@ -108,7 +117,10 @@ public enum AgentHostMarkers {
     // is not a marker; every other CODEX_ variable is.
     private static let table: [(HookHost, [Marker])] = [
         (.claude, [.exact("CLAUDECODE"), .prefix("CLAUDE_CODE_")]),
-        (.codex, [.exact("CODEX_SANDBOX"), .exact("CODEX_SANDBOX_NETWORK_DISABLED"), .exact("CODEX_THREAD_ID"), .exact("CODEX_CI")]),
+        (.codex, [
+            .exact("CODEX_SANDBOX"), .exact("CODEX_SANDBOX_NETWORK_DISABLED"), .exact("CODEX_THREAD_ID"), .exact("CODEX_CI"),
+            .exact("CODEX_CLI"),
+        ]),
         (.cursor, [.exact("CURSOR_AGENT"), .exact("CURSOR_TRACE_ID")]),
         (.opencode, [.exact("OPENCODE"), .prefix("OPENCODE_")]),
         (.grok, [.prefix("GROK_")]),
@@ -117,5 +129,15 @@ public enum AgentHostMarkers {
         (.hermes, [.prefix("HERMES_")]),
         (.antigravity, [.prefix("ANTIGRAVITY_")]),
         (.muse, [.prefix("MUSE_")]),
+    ]
+
+    /// Agents with no rv host, by the variable each sets in its tools'
+    /// environment. Settings a person may export themselves (a model name,
+    /// a token) are left out.
+    private static let otherAgents: [Marker] = [
+        .exact("GEMINI_CLI"),
+        .exact("CLINE_TASK_ID"),
+        .exact("COPILOT_CLI"), .exact("GITHUB_COPILOT_CLI_MODE"), .exact("COPILOT_AGENT"),
+        .exact("WINDSURF_SESSION"),
     ]
 }

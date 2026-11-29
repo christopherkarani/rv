@@ -15,14 +15,13 @@ enum RVEntry {
     static func main() async {
         let args = CommandAlias.expanded(VersionSpelling.normalized(Array(CommandLine.arguments.dropFirst())))
         if args.isEmpty {
-            // Piped, in CI, or from an agent, bare `rv` prints the command
-            // list: pipes and scripts always get help (Q3). On a terminal
-            // it answers "am I safe?" in four lines (C4).
-            guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
-                _ = HelpDispatch.tryEmit(arguments: [])
-                return
-            }
-            await BareStatus.run()
+            // Piped or from a script, bare `rv` prints the command list:
+            // pipes and scripts always get help (Q3). On a terminal a
+            // person is at it opens rv term; under an agent or CI it
+            // answers "am I safe?" in four lines (C4), as `rv status` does.
+            await BareRV.run(
+                stdinIsTTY: isatty(STDIN_FILENO) == 1, stdoutIsTTY: isatty(STDOUT_FILENO) == 1,
+                environment: ProcessInfo.processInfo.environment)
             return
         }
         if HelpDispatch.tryEmit(arguments: args) {

@@ -32,12 +32,15 @@ public enum SelfProtectionGuard {
     public static func weakensPolicy(_ command: ShellCommand) -> Bool {
         let launched = followingFindExec(launchedCommandHeads(command.rawValue))
         if launched.contains(where: { launchWeakens($0, xargsDepth: 0) }) { return true }
+        // Bare `rv` opens rv term; under a pseudo-terminal or a scrubbed
+        // environment an agent would get it (`runsBareRVOutOfReach`).
+        if launched.contains(where: runsBareRVOutOfReach) { return true }
         // A program read from stdin, or a script that runs its input or
         // names rv, takes words from elsewhere on the line (a producer,
         // here-string, heredoc, assignment): the whole line is scanned.
         let readsElsewhere = startsShellOnStdin(command.rawValue)
             || launched.contains(where: { readsProgramFromStdin($0) || scriptReachesPastItself($0) })
-        return readsElsewhere && carriesWeakeningRV(command.rawValue)
+        return readsElsewhere && (carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue))
     }
 }
 
@@ -463,6 +466,10 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     if verb == "keys" {
         return args[(verbIndex + 1)...].contains { $0 == "forget" || isUnmodelledWord($0) }
     }
+    // `rv term` answers proposals from the keyboard at the owner's
+    // terminal: an agent holding a pseudo-terminal must not drive it.
+    // `--once` prints one frame and reads no key; `--help` is the page.
+    if verb == "term" { return printsOneFrame(args[(verbIndex + 1)...]) == false }
     guard subcommandVerbs.contains(verb) else { return false }
     let rest = Array(args[(verbIndex + 1)...])
     let flags = Set(rest.filter { $0.hasPrefix("-") })
@@ -478,6 +485,19 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
         return isWeakeningSub(
             verb: verb, sub: sub, third: third, flags: flags, tail: rest[(index + 1)...], literalRV: literalRV)
     }
+}
+
+/// `rv term --once` (with `--view <name>` at most): one frame, no keys.
+/// No `--`, no other word, nothing a shell expands.
+private func printsOneFrame(_ tail: ArraySlice<String>) -> Bool {
+    var words = Array(tail)
+    guard words.contains("--once"), words.contains(where: isUnmodelledWord) == false else { return false }
+    words.removeAll { $0 == "--once" }
+    if let view = words.firstIndex(of: "--view") {
+        guard view + 1 < words.count, words[view + 1].hasPrefix("-") == false else { return false }
+        words.removeSubrange(view...(view + 1))
+    }
+    return words.allSatisfy { $0.hasPrefix("--view=") }
 }
 
 /// `rv mcp add|remove|onboard` options that take the next word as a value.

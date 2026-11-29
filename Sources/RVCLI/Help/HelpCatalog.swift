@@ -17,6 +17,7 @@ enum HelpCatalog {
         case .test: test
         case .`try`: tryDemo
         case .term: term
+        case .status: status
         case .wait: wait
         case .undo: undo
         case .explain: explain
@@ -95,7 +96,7 @@ enum HelpCatalog {
                 HelpRow(name: "managed, report, audit", description: "Org policy, this machine's posture, the audit trail"),
             ]),
             HelpSection(heading: "Advanced", rows: [
-                HelpRow(name: "term, prompt, news, week, tune", description: "Full screen, prompt, news, week, teach rv"),
+                HelpRow(name: "term, status, prompt, news, week, tune", description: "Full screen, four lines, prompt, news, week, teach rv"),
                 HelpRow(name: "mcp, login, egress, scan", description: "MCP, app logins, network, past sessions"),
                 HelpRow(name: "run, box, workspace, opencode", description: "Placeholders or a sandbox (macOS only)"),
                 HelpRow(name: "service, init, uninstall", description: "rvd, a sandbox profile, removing rv"),
@@ -203,6 +204,20 @@ enum HelpCatalog {
         examples: ["rv workspace start", "rv workspace status"]
     )
 
+    static let status = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv status", description: "Who rv covers, today's would-stops and stops, the last one, secrets and console"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "bare rv", description: "On your terminal opens rv term; under an agent or CI prints these four lines; piped prints the command list"),
+                HelpRow(name: "read-only", description: "Reads rvd's snapshot, the hook files and the denial ledger; counts secrets by name only"),
+            ]),
+        ]
+    )
+
     static let term = HelpViewModel(
         title: "",
         blurb: "",
@@ -217,11 +232,13 @@ enum HelpCatalog {
                 HelpRow(name: "space", description: "Swap Glance and Stream"),
                 HelpRow(name: "↑↓ ⏎", description: "Stream: move, and why a command ran or stopped"),
                 HelpRow(name: "f", description: "Stream: would-stops and stops only"),
+                HelpRow(name: "a d", description: "Allow or deny the first request: runs the rv command for it, with its owner check"),
                 HelpRow(name: "?", description: "Every key"),
                 HelpRow(name: "esc / q", description: "Back / quit"),
             ]),
             HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the pending requests; never writes them and never answers a request"),
+                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the requests waiting; never writes them"),
+                HelpRow(name: "answering", description: "A proposal runs rv \(CommandVocabulary.Command.proposals.rawValue) approve or reject at your own terminal, and both ask for \(OwnerAuthWording.method) first. Anything else, or an agent's terminal, shows the command to type"),
                 HelpRow(name: "commands checked", description: "Needs an rvd that keeps the decision log; an older one shows only would-stops and stops"),
             ]),
         ]

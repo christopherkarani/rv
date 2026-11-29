@@ -23,6 +23,8 @@ public enum CommandVocabulary {
         case test
         case `try`
         case term
+        /// `rv status`: the four lines bare `rv` printed before rv term (C4).
+        case status
         case wait
         case undo
         case explain

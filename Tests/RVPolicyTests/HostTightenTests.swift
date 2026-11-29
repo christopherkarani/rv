@@ -101,6 +101,16 @@ struct HostTightenTests {
         // A person's own setting is no marker.
         #expect(AgentHostMarkers.callingHosts(in: ["CODEX_HOME": "/Users/me/.codex", "HOME": "/Users/me"]).isEmpty)
     }
+
+    @Test func markers_seeAgentsRvHasNoHostFor() {
+        #expect(AgentHostMarkers.callingHosts(in: ["CODEX_CLI": "1"]) == [.codex])
+        for marker in ["GEMINI_CLI", "CLINE_TASK_ID", "COPILOT_CLI", "GITHUB_COPILOT_CLI_MODE", "COPILOT_AGENT", "WINDSURF_SESSION"] {
+            #expect(AgentHostMarkers.underAnAgent(in: [marker: "1"]), "\(marker)")
+            #expect(AgentHostMarkers.callingHosts(in: [marker: "1"]).isEmpty, "no rv host: host decisions unchanged")
+        }
+        #expect(AgentHostMarkers.underAnAgent(in: ["CLAUDECODE": "1"]))
+        #expect(AgentHostMarkers.underAnAgent(in: ["HOME": "/Users/me", "TERM": "xterm-256color", "COPILOT_MODEL": "x"]) == false)
+    }
 }
 
 struct HostModeStoreWindowTests {

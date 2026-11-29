@@ -36,7 +36,7 @@ public enum TermScreen {
         case nil: break
         case .keys:
             canvas.fadeAll()
-            keysSheet(&canvas, bottom: height)
+            keysSheet(&canvas, state, bottom: height)
         case .why(let id):
             if let row = state.row(id: id) {
                 canvas.fadeAll()
@@ -48,7 +48,7 @@ public enum TermScreen {
 
     /// The Glance sentence: whether anything needs you.
     public static func headline(_ state: TermState) -> String {
-        if let ask = state.asks.first { return "\(ask.agent) is asking you something." }
+        if let ask = state.waiting.first { return "\(ask.agent) is asking you something." }
         return "Nothing needs you."
     }
 
@@ -58,7 +58,7 @@ public enum TermScreen {
         let width = canvas.width
         canvas.put(2, 0, "◆", .rv, bold: true)
         canvas.put(3, 0, " rv", .fg, bold: true)
-        let asks = state.asks.count
+        let asks = state.waiting.count
         let labels = TermView.allCases.map { view in
             "\(view.number) \(view.title)" + (view == .needsYou && asks > 0 ? " \(asks)" : "")
         }
@@ -91,12 +91,12 @@ public enum TermScreen {
 
     static func hints(_ canvas: inout TermCanvas, _ state: TermState, row: Int) {
         var keys: [(String, String)]
-        let asking = !state.asks.isEmpty
+        let asking = !state.waiting.isEmpty
         switch state.navigation.current {
         case .glance:
             if asking {
                 keys = [("a", "allow"), ("d", "deny"), ("3", "all requests")]
-            } else if state.mode == .guarding {
+            } else if state.mode == .guarding || state.guardOffer == .closed {
                 keys = [("space", "stream"), ("3", "needs you")]
             } else {
                 keys = [("space", "stream"), ("G", "start guarding")]
@@ -145,9 +145,9 @@ public enum TermScreen {
         y += 2
         let cardWidth = min(72, width - 6)
         let x = (width - cardWidth) / 2
-        if let ask = state.asks.first {
-            needCard(&canvas, x: x, y: min(y, top + room - 7), width: cardWidth, ask: ask, total: state.asks.count, now: state.now)
-        } else if state.mode == .watching, state.message == nil, state.recentRisk(within: TermState.recentRiskWindow) == nil {
+        if let ask = state.waiting.first {
+            needCard(&canvas, x: x, y: min(y, top + room - 7), width: cardWidth, ask: ask, total: state.waiting.count, now: state.now)
+        } else if state.mode == .watching, state.guardOffer != .closed, state.message == nil, state.recentRisk(within: TermState.recentRiskWindow) == nil {
             let week = state.wouldStopThisWeek
             let saved = week == 0
                 ? "nothing rv would have stopped this week"
@@ -162,17 +162,17 @@ public enum TermScreen {
 
     /// Glance's headline and the line under it.
     static func sentence(_ state: TermState, width: Int) -> (head: [TermSpan], sub: [TermSpan]) {
-        if let ask = state.asks.first {
-            let count = state.asks.count
+        let risk = state.recentRisk(within: TermState.recentRiskWindow)
+        if let message = state.message, risk.map({ $0.time <= message.at }) ?? true {
+            return ([TermSpan(message.text + ".", .fg, bold: true)], messageSub(message, width: width))
+        }
+        if let ask = state.waiting.first {
+            let count = state.waiting.count
             return (
                 [TermSpan("⏺ ", .agent, bold: true), TermSpan(ask.agent, .agent, bold: true),
                  TermSpan(" is asking you something.", .fg, bold: true)],
-                [TermSpan("answer where it asked, or press 3 to see " + (count > 1 ? "all \(count)" : "it") + " in Needs you", .mute)]
+                [TermSpan("answer here, or press 3 to see " + (count > 1 ? "all \(count)" : "it") + " in Needs you", .mute)]
             )
-        }
-        let risk = state.recentRisk(within: TermState.recentRiskWindow)
-        if let message = state.message, risk.map({ $0.time <= message.at }) ?? true {
-            return ([TermSpan(message.text + ".", .fg, bold: true)], [TermSpan("back to work", .mute)])
         }
         if let risk {
             let head: [TermSpan] = risk.event == .stopped
@@ -192,6 +192,12 @@ public enum TermScreen {
             sub = [TermSpan(outcome + " today", .mute)]
         }
         return ([TermSpan("Nothing needs you.", .fg, bold: true)], sub)
+    }
+
+    /// The line under a message: the command to type, or "back to work".
+    static func messageSub(_ message: TermMessage, width: Int) -> [TermSpan] {
+        guard let command = message.command else { return [TermSpan("back to work", .mute)] }
+        return [TermSpan("→ ", .go, bold: true), TermSpan(fit(command, width - 8), .fg, bold: true)]
     }
 
     /// The last 30 minutes: would-stops and stops pinned on top, with what
@@ -406,9 +412,11 @@ public enum TermScreen {
         let x = (width - cardWidth) / 2
         let y = top + max(2, (room - cardHeight) / 2)
         if let message = state.message {
-            canvas.center(center, max(top, y - 3), [TermSpan(message.text, .soft)])
+            let line = max(top, y - 4)
+            canvas.center(center, line, [TermSpan(message.text, .soft)])
+            if message.command != nil { canvas.center(center, line + 1, messageSub(message, width: width)) }
         }
-        let asks = state.asks.sorted { $0.since < $1.since }
+        let asks = state.waiting
         guard let first = asks.first else {
             canvas.center(center, y + 1, [TermSpan("✓  ", .ok, bold: true), TermSpan("Nothing needs you.", .fg, bold: true)])
             canvas.center(center, y + 3, [TermSpan("Agents keep working while they wait.", .mute)])
@@ -435,9 +443,12 @@ public enum TermScreen {
         let detail = [ask.detail, "asked " + ago(ask.since, now)].compactMap { $0 }.joined(separator: " · ")
         canvas.put(left, y + 3, fit(detail, inner), .mute)
         canvas.segs(left, y + 5, [
-            TermSpan("a", .go, bold: true), TermSpan("  Allow once", .fg), TermSpan("      ", .ghost),
+            TermSpan("a", .go, bold: true), TermSpan("  " + ask.allowLabel, .fg), TermSpan("      ", .ghost),
             TermSpan("d", .go, bold: true), TermSpan("  Deny", .fg),
         ], limit: inner)
+        if let check = ask.check, check.count < inner - ask.allowLabel.count - 18 {
+            canvas.put(left + inner - check.count, y + 5, check, .ghost)
+        }
     }
 
     // MARK: - Over the view
@@ -454,6 +465,12 @@ public enum TermScreen {
         canvas.segs(x + 2, y + 2, [TermSpan(fit(row.display, width - 14), .fg), TermSpan("   space why", .go)], limit: width - 4)
     }
 
+    static func keyRows(_ state: TermState) -> [(String, String)] {
+        keyRows.map { row in
+            row.0 == "G  W" && state.guardOffer == .closed ? ("G", "start guarding (comes next)") : row
+        }
+    }
+
     static let keyRows: [(String, String)] = [
         ("1  2  3", "Glance, Stream, Needs you"),
         ("space", "glance ⇄ stream"),
@@ -465,7 +482,8 @@ public enum TermScreen {
         ("q", "quit"),
     ]
 
-    static func keysSheet(_ canvas: inout TermCanvas, bottom: Int) {
+    static func keysSheet(_ canvas: inout TermCanvas, _ state: TermState, bottom: Int) {
+        let keyRows = keyRows(state)
         let width = min(50, canvas.width - 4)
         let height = keyRows.count + 4
         let x = max(1, (canvas.width - width) / 2)

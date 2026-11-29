@@ -16,11 +16,12 @@ import Synchronization
 
 /// `rv term`: the full-screen view of what rv is doing (v5c, "the cut").
 ///
-/// Read-only. It reads what rvd and the hook write (the audit log, the
-/// local decision log, the pending requests file and the guard mode) and
-/// never writes any of them, never talks to rvd, and never answers a
-/// request. Glance, Stream and Needs you; keys 1 to 3, space, tab, f, esc,
-/// ? and q.
+/// It reads what rvd and the hook write (the audit log, the local decision
+/// log, the requests waiting and the guard mode) and never writes any of
+/// them. Glance, Stream and Needs you; keys 1 to 3, space, tab, f, esc, ?
+/// and q. `a` and `d` answer the first request only by running the rv
+/// command a person would type for it, at the owner's terminal, with that
+/// command's own owner check (`TermAsks`); otherwise they show the command.
 struct Term: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "term",
@@ -47,6 +48,7 @@ struct Term: AsyncParsableCommand {
         var sources = TermSources(home: home)
         var state = TermState(now: Date(), mode: sources.mode(), start: start)
         state.pausedUntil = sources.pausedUntil()
+        state.guardOffer = sources.guardOffer()
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
         sources.refresh(&state)
@@ -56,6 +58,8 @@ struct Term: AsyncParsableCommand {
             depth: depth,
             background: depth == .none
                 ? .dark : ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false).background)
+        state.canAnswer = Self.canAnswer(
+            interactive: interactive, ownerTerminal: LoosenRoute.isOwnerTerminal(), environment: CLIProcess.environment())
         guard interactive else {
             let size = TermTerminal.size() ?? (columns: 80, rows: 24)
             let frame = TermScreen.render(state, width: size.columns, height: size.rows)
@@ -63,6 +67,14 @@ struct Term: AsyncParsableCommand {
             return
         }
         try await TermLoop.run(state: state, sources: sources, palette: palette)
+    }
+
+    /// Whether `a` and `d` may run a proposal's command here: a person at
+    /// the owner's terminal (stdin and stdout, not CI), and no agent's
+    /// marker in the environment. An agent holding a pseudo-terminal
+    /// (`script`, `expect`) gets the command to type instead.
+    static func canAnswer(interactive: Bool, ownerTerminal: Bool, environment: [String: String]) -> Bool {
+        interactive && ownerTerminal && AgentHostMarkers.underAnAgent(in: environment) == false
     }
 }
 
@@ -83,6 +95,12 @@ struct TermSources: Sendable {
     func mode(now: Date = Date()) -> TermMode {
         let config = GuardConfig.read(home: home)
         return config.activePause(at: now) != nil || config.machineMode == .observe ? .watching : .guarding
+    }
+
+    /// Start guarding stays closed while the judge is in shadow (the
+    /// default, and whenever `judge.mode` is unset or unreadable).
+    func guardOffer() -> TermGuardOffer {
+        GuardConfig.read(home: home).judgeMode == .live ? .comesNext : .closed
     }
 
     /// When the owner's `rv pause` ends, while one is open.
@@ -114,12 +132,8 @@ struct TermSources: Sendable {
             state.absorb(decisions: read.records.filter { $0.time >= now.addingTimeInterval(-TermTally.weekWindow) }, now: now)
         }
         state.absorb(audit: audit, now: now)
-        let store = PendingApprovalStore(baseDirectory: configDirectory)
-        state.asks = store.awaitingSnapshot(now: now).map { record in
-            let item = PendingListProjection.item(from: record)
-            return TermAsk(agent: item.host.rawValue, summary: "asks for: \(item.actionKind)", since: record.createdAt,
-                           detail: "in \(item.folder)")
-        }
+        state.guardOffer = guardOffer()
+        state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
     }
 }
 
@@ -127,7 +141,8 @@ struct TermSources: Sendable {
 /// and resize.
 enum TermLoop {
     enum Input: Sendable {
-        case key(TermKey)
+        /// A key, and the reader's generation when it was read.
+        case key(TermKey, generation: UInt64)
         case tick
         case resize
     }
@@ -139,7 +154,7 @@ enum TermLoop {
         defer { TermTerminal.restore() }
         var sources = initialSources
         let (inputs, continuation) = AsyncStream.makeStream(of: Input.self)
-        TermTerminal.readKeys { continuation.yield(.key($0)) }
+        TermTerminal.readKeys { continuation.yield(.key($0, generation: $1)) }
         let resize = DispatchSource.makeSignalSource(signal: SIGWINCH, queue: .global())
         signal(SIGWINCH, SIG_IGN)
         resize.setEventHandler { continuation.yield(.resize) }
@@ -173,16 +188,46 @@ enum TermLoop {
                 sources.refresh(&state)
             case .resize:
                 break
-            case .key(.exit):
+            case .key(.exit, _):
                 return
-            case .key(.other):
+            case .key(_, let generation) where TermTerminal.typedAhead(generation):
+                // Typed while a command had the terminal: never replayed.
                 continue
-            case .key(.input(let key)):
+            case .key(.other, _):
+                continue
+            case .key(.input(let key), _):
                 let width = TermTerminal.size()?.columns ?? 80
                 guard state.press(key, width: width) else { return }
+                if let request = state.takeRequest() {
+                    let outcome = await answer(request)
+                    state.finish(request, ok: outcome.ok, line: outcome.line)
+                    sources.refresh(&state)
+                }
             }
             draw(state, palette: palette)
         }
+    }
+
+    /// Runs one request on the normal screen, where the command's own
+    /// prompts (rvd's Touch ID, the login password) and words appear, then
+    /// takes the screen back. A refusal stays up until the person has read
+    /// it.
+    static func answer(_ request: TermRequest) async -> TermAnswerRun.Outcome {
+        await TermTerminal.pauseKeys()
+        TermTerminal.restore()
+        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  \(request.command)\n\n")
+        let outcome = await TermAnswerRun.perform(request)
+        if !outcome.ok {
+            TermTerminal.write("\n\(CommandVocabulary.Glyph.stopped.rawValue) \(outcome.line)\n"
+                + "\(CommandVocabulary.Glyph.next.rawValue) press return to go back to rv term\n")
+            await TermTerminal.waitForReturn()
+        }
+        _ = TermTerminal.engage()
+        // Keys pressed before or during the command (a second `a`, a `d`)
+        // must not answer the next request.
+        TermTerminal.dropTypedAhead()
+        TermTerminal.resumeKeys()
+        return outcome
     }
 
     static func draw(_ state: TermState, palette: TermPaint.Palette) {
@@ -411,21 +456,116 @@ enum TermTerminal {
         }
     }
 
+    private static let reader = Mutex(TermKeyReader())
+
     /// Reads stdin on its own thread, so a blocking read never holds a
-    /// Swift concurrency thread.
-    static func readKeys(_ deliver: @escaping @Sendable (TermKey) -> Void) {
+    /// Swift concurrency thread. It polls, so `pauseKeys` can park it while
+    /// a command reads the same terminal (a password prompt).
+    static func readKeys(_ deliver: @escaping @Sendable (TermKey, UInt64) -> Void) {
         let thread = Thread {
             var buffer = [UInt8](repeating: 0, count: 64)
             while true {
+                let paused = reader.withLock { $0.parkIfPaused() }
+                if paused {
+                    usleep(20_000)
+                    continue
+                }
+                var ready = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+                let polled = poll(&ready, 1, 50)
+                if polled < 0, errno == EINTR { continue }
+                if polled == 0 || reader.withLock({ $0.paused }) { continue }
                 let count = buffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, $0.count) }
-                if count < 0, errno == EINTR { continue }
+                if count < 0, errno == EINTR || errno == EAGAIN { continue }
                 guard count > 0 else {
-                    deliver(.exit)
+                    let generation = reader.withLock { $0.finish() }
+                    deliver(.exit, generation)
                     return
                 }
-                for key in TermKey.decode(Array(buffer[0..<count])) { deliver(key) }
+                let generation = reader.withLock { $0.generation }
+                for key in TermKey.decode(Array(buffer[0..<count])) { deliver(key, generation) }
             }
         }
         thread.start()
+    }
+
+    /// Stops reading keys and returns once the reader is parked, or at
+    /// once when it has already stopped (end of input).
+    static func pauseKeys() async {
+        reader.withLock { $0.pause() }
+        while !reader.withLock({ $0.isStill }) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    /// Throws away what was typed ahead: bytes still in the terminal's
+    /// input queue, and keys already read but not yet handled.
+    static func dropTypedAhead() {
+        _ = tcflush(STDIN_FILENO, TCIFLUSH)
+        reader.withLock { $0.dropTypedAhead() }
+    }
+
+    /// Whether a key read under `generation` was typed ahead of the last
+    /// `dropTypedAhead`.
+    static func typedAhead(_ generation: UInt64) -> Bool {
+        reader.withLock { $0.isTypedAhead(generation) }
+    }
+
+    static func resumeKeys() {
+        reader.withLock { $0.resume() }
+    }
+
+    /// Waits for a line on stdin (the terminal is back in its normal mode).
+    static func waitForReturn() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            Thread {
+                _ = readLine()
+                done.resume()
+            }.start()
+        }
+    }
+}
+
+/// What rv term's key reader and its loop share: whether the reader is
+/// paused (a command has the terminal), whether it has parked or stopped,
+/// and the generation that marks keys typed ahead of an answer.
+struct TermKeyReader: Equatable, Sendable {
+    private(set) var paused = false
+    private(set) var parked = false
+    /// The reader saw the end of input or an error and has stopped.
+    private(set) var finished = false
+    /// Bumped by `dropTypedAhead`: keys read under an older one are dropped.
+    private(set) var generation: UInt64 = 0
+
+    /// Asks the reader to stop reading.
+    mutating func pause() {
+        paused = true
+        parked = false
+    }
+
+    /// The reader's side: parks when asked to. True while paused.
+    mutating func parkIfPaused() -> Bool {
+        if paused { parked = true }
+        return paused
+    }
+
+    /// The reader stopped for good; returns the generation its last key
+    /// (the exit) carries.
+    mutating func finish() -> UInt64 {
+        finished = true
+        return generation
+    }
+
+    /// No key is being read: parked, or stopped for good. A reader that
+    /// already stopped never parks, so waiting for `parked` alone would
+    /// never end.
+    var isStill: Bool { parked || finished }
+
+    mutating func dropTypedAhead() { generation &+= 1 }
+
+    func isTypedAhead(_ keyGeneration: UInt64) -> Bool { keyGeneration != generation }
+
+    mutating func resume() {
+        paused = false
+        parked = false
     }
 }

@@ -17,6 +17,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case test
     case `try`
     case term
+    case status
     case wait
     case undo
     case explain
@@ -174,6 +175,7 @@ extension HelpTopic {
         case .test: [Test.self]
         case .`try`: [Try.self]
         case .term: [Term.self]
+        case .status: [StatusSummary.self]
         case .wait: [Wait.self]
         case .undo: [Undo.self]
         case .explain: [Explain.self]
