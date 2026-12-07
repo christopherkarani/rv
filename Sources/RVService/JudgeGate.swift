@@ -98,13 +98,22 @@ public enum JudgeRuntime {
         home: HomeDirectory?,
         config: GuardConfig
     ) -> JudgeSelection {
+        // The judge is opt-in (`judge.mode` unset or `off`): no bundle probe,
+        // no model load, no judge-log row. Engine is kept for display only.
+        guard config.judgeRuns else {
+            return JudgeSelection(
+                engine: config.judgeEngine ?? .ft, bundle: nil,
+                shadow: true, enabled: false)
+        }
         let resolved = resolveEngine(config: config) { engine -> URL? in
             switch engine {
             case .ft: return ftBundleDir(home: home)
             case .laya: return bundleDir(home: home)
             }
         }
-        return JudgeSelection(engine: resolved.engine, bundle: resolved.bundle, shadow: config.judgeDecides == false)
+        return JudgeSelection(
+            engine: resolved.engine, bundle: resolved.bundle,
+            shadow: config.judgeDecides == false, enabled: true)
     }
 
     /// The engine that will actually run, with its validated bundle dir.
@@ -112,7 +121,7 @@ public enum JudgeRuntime {
     /// packs-only (never fail-closed; see `apply`).
     static func resolvedJudge(home: HomeDirectory?, config: GuardConfig) -> (engine: JudgeEngine, bundle: URL)? {
         let selected = selection(home: home, config: config)
-        guard let bundle = selected.bundle else { return nil }
+        guard selected.enabled, let bundle = selected.bundle else { return nil }
         return (selected.engine, bundle)
     }
 
@@ -128,6 +137,7 @@ public enum JudgeRuntime {
     /// choice) from present-but-invalid (a broken install that would
     /// silently run packs-only).
     public enum BundleHealth: Sendable {
+        case off
         case ok(engine: JudgeEngine, bundle: URL)
         case invalid(engine: JudgeEngine, dir: URL, problems: [String])
         case missing(engine: JudgeEngine, expected: URL?)
@@ -135,6 +145,7 @@ public enum JudgeRuntime {
 
     public static func bundleHealth(home: HomeDirectory?) -> BundleHealth {
         let config = GuardConfig.read(home: home)
+        guard config.judgeRuns else { return .off }
         if let resolved = resolvedJudge(home: home, config: config) {
             let problems = bundleProblems(engine: resolved.engine, dir: resolved.bundle)
             return problems.isEmpty
@@ -309,6 +320,10 @@ public enum JudgeRuntime {
         lateLog: (@Sendable (GatedEffect.JudgeLogRow) -> Void)? = nil
     ) -> (result: EvaluationResult, log: GatedEffect.JudgeLogRow?) {
         guard case .allow = result.decision else { return (result, nil) }
+        guard inputs.judge.enabled else {
+            // Opted out: exactly the no-judge answer, with no judge-log row.
+            return (packsOnlyFloor(result, command: command), nil)
+        }
         if inputs.judge.shadow {
             // Shadow judge (`judge.mode` not `live`): the call gets what
             // enforce gives with no judge (`packsOnlyFloor`); the judge's
@@ -455,7 +470,7 @@ public enum JudgeRuntime {
         )
         var floorsWouldBe = false
         if !safe, case .allow = result.decision {
-            if let bundle = selection.bundle {
+            if selection.enabled, let bundle = selection.bundle {
                 let run = judge.judge(JudgeCall(
                     command: command.rawValue, context: context,
                     engine: selection.engine, bundle: bundle,

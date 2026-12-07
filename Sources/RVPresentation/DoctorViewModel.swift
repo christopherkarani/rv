@@ -251,8 +251,11 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var safety: SafetyLevel
     /// Whether the denial ledger is writing.
     public var blocksEnabled: Bool
-    /// Whether the judge decides (`judge.mode` `live`); false is shadow,
-    /// the default: it scores and logs, never stops or asks.
+    /// Whether the judge runs at all (`judge.mode` `shadow` or `live`);
+    /// false is off, the default.
+    public var judgeEnabled: Bool = false
+    /// Whether the judge decides (`judge.mode` `live`); false while enabled
+    /// is shadow: it scores and logs, never stops or asks.
     public var judgeLive: Bool = false
     /// Workspace leftovers, when the caller probed for them.
     public var leftovers: DoctorLeftoversView?
@@ -271,6 +274,7 @@ public struct DoctorViewModel: Equatable, Sendable {
         grade: DoctorProtectionGrade = .hook,
         safety: SafetyLevel = .normal,
         blocksEnabled: Bool = true,
+        judgeEnabled: Bool = false,
         judgeLive: Bool = false,
         leftovers: DoctorLeftoversView? = nil,
         problems: [DoctorProblem] = []
@@ -282,6 +286,7 @@ public struct DoctorViewModel: Equatable, Sendable {
         self.grade = grade
         self.safety = safety
         self.blocksEnabled = blocksEnabled
+        self.judgeEnabled = judgeEnabled
         self.judgeLive = judgeLive
         self.leftovers = leftovers
         self.problems = problems

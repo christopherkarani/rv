@@ -226,7 +226,7 @@ func guardHome(mode: String?) throws -> HomeDirectory {
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     let home = try #require(HomeDirectory(validating: url.path))
     // These tests characterize the judge deciding: `judge.mode` live
-    // (unset is shadow, which never decides).
+    // (unset is off, and shadow never decides).
     let config = RVPolicyPaths.configDirectory(home: home)
     try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
     let guardKey = mode.map { #","guard":{"mode":"\#($0)"}"# } ?? ""

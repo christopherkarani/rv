@@ -119,13 +119,14 @@ struct LocalHookJudgeTests {
         }
     }
 
-    /// Shadow (no `judge.mode`, the default) covers the hook-local path:
-    /// a review or block from the pool never blocks or asks, it is logged
-    /// as a would-be and the call is allowed, exactly as rvd answers it.
+    /// Shadow (`judge.mode` shadow, an explicit opt-in) covers the
+    /// hook-local path: a review or block from the pool never blocks or
+    /// asks, it is logged as a would-be and the call is allowed, exactly as
+    /// rvd answers it.
     @Test(arguments: ["review", "block"])
     func shadowNeverBlocksOrAsksLocally(_ choice: String) async throws {
         let fixture = try LocalHookFixture(
-            judgeBundle: true, judge: ScoredPoolClient(.fixed(choice: choice)), judgeMode: nil)
+            judgeBundle: true, judge: ScoredPoolClient(.fixed(choice: choice)), judgeMode: "shadow")
         let stdin = claudeBash(Self.judged, cwd: fixture.workspace)
         let local = await fixture.decider.decide(host: .claude, stdin: stdin)
         let rvd = try await fixture.rvdReply(host: .claude, stdin: stdin)
@@ -144,17 +145,20 @@ struct LocalHookJudgeTests {
         #expect(log.contains("wouldBe"), "\(log)")
     }
 
-    /// An unknown `judge.mode` is shadow too, on the hook-local path.
-    @Test func unknownJudgeModeIsShadowLocally() async throws {
-        let fixture = try LocalHookFixture(
-            judgeBundle: true, judge: ScoredPoolClient(.fixed(choice: "block")), judgeMode: "bogus")
+    /// An unknown `judge.mode` is off, like unset, on the hook-local path:
+    /// the pool is never asked and nothing is logged.
+    @Test func unknownJudgeModeIsOffLocally() async throws {
+        let client = ScoredPoolClient(.fixed(choice: "block"))
+        let fixture = try LocalHookFixture(judgeBundle: true, judge: client, judgeMode: "bogus")
         let local = await fixture.decider.decide(host: .claude, stdin: claudeBash(Self.judged, cwd: fixture.workspace))
         guard case .final(let reply) = local else {
-            Issue.record("a shadow verdict is final locally, got \(local)")
+            Issue.record("a packs-only verdict is final locally, got \(local)")
             return
         }
         #expect(!reply.stdout.contains(#""permissionDecision":"deny""#))
         #expect(!reply.stdout.contains(#""permissionDecision":"ask""#))
+        #expect(client.count == 0, "the judge is off and must not be asked")
+        #expect(fixture.configFileExists("judge-log.jsonl") == false)
     }
 
     static let nonVerdicts: [PoolOutcome?] = [

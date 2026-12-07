@@ -165,7 +165,9 @@ public struct DoctorRenderer: FrameRenderer {
             slot: configInk,
             reset: palette.reset
         )
-        let judge = model.judgeLive ? "judge  live" : "judge  shadow · logs only"
+        let judge = !model.judgeEnabled
+            ? "judge  off · opt in with judge.mode"
+            : (model.judgeLive ? "judge  live" : "judge  shadow · logs only")
         var lines = [
             heading("Config", palette: palette),
             "  \(body)",

@@ -951,9 +951,9 @@ struct ObserveFloorBypassTests {
         #expect(result.decision != .allow, "\(command)")
     }
 
-    /// A shadow judge (`judge.mode` unset or `shadow`) is scored and logged
-    /// but never decides: under enforce, a judge block on a pack-allowed
-    /// command leaves it allowed, while pack denies stand.
+    /// A shadow judge (`judge.mode` `shadow`, an explicit opt-in) is scored
+    /// and logged but never decides: under enforce, a judge block on a
+    /// pack-allowed command leaves it allowed, while pack denies stand.
     @Test("enforce host, shadow judge: a judge block does not decide", arguments: [
         "stat ~/.local/bin/rvd",
         "brew list",

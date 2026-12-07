@@ -277,7 +277,7 @@ struct LocalHookFixture {
     /// deadline pass `LocalHookDecider.localDeadline`. `judgeMode` defaults
     /// to `live` (these tests characterize the judge deciding); nil writes
     /// none (over the live judge `isolatedHomeDirectory` seeds), so the
-    /// judge runs in its default shadow.
+    /// judge is off, its default.
     init(
         judgeBundle: Bool = false, guardMode: String? = nil, repo: Bool = true, judge: (any JudgeClient)? = nil,
         judgeMode: String? = "live", localDeadline: Duration = testLocalDeadline

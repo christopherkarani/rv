@@ -131,6 +131,23 @@ struct JudgeEngineResolutionTests {
         )
         #expect(got.engine == .ft)
     }
+
+    @Test("the judge is opt-in: no judge.mode selects no bundle and does not run")
+    func selectionIsOptIn() {
+        let off = JudgeRuntime.selection(home: nil, config: .empty)
+        #expect(off.enabled == false)
+        #expect(off.bundle == nil)
+
+        let shadow = JudgeRuntime.selection(
+            home: nil,
+            config: GuardConfig(.object(["judge": .object(["mode": .string("shadow")])])))
+        #expect(shadow.enabled && shadow.shadow)
+
+        let live = JudgeRuntime.selection(
+            home: nil,
+            config: GuardConfig(.object(["judge": .object(["mode": .string("live")])])))
+        #expect(live.enabled && !live.shadow)
+    }
 }
 
 @Suite("Judge context from gated inputs")
@@ -458,6 +475,15 @@ struct JudgeRaisePinTests {
         #expect(GuardConfig(.object([:])).mode == nil)
     }
 
+    /// Opts the judge in for a test home (`judge.mode` shadow), the posture
+    /// these bundle-health tests describe.
+    static func enableJudge(at home: URL) throws {
+        let config = home.appendingPathComponent(".config/rv", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"judge":{"mode":"shadow"}}"#.utf8)
+            .write(to: config.appendingPathComponent("config.json"))
+    }
+
     @Test("bundle health distinguishes missing from invalid installs")
     func bundleHealthStates() throws {
         let root = FileManager.default.temporaryDirectory
@@ -465,6 +491,11 @@ struct JudgeRaisePinTests {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let home = try #require(HomePath(validating: root.path))
+        guard case .off = JudgeRuntime.bundleHealth(home: home) else {
+            Issue.record("no judge.mode must report the judge off")
+            return
+        }
+        try Self.enableJudge(at: root)
         guard case .missing(let engine, _) = JudgeRuntime.bundleHealth(home: home) else {
             Issue.record("empty home must report missing bundle")
             return
@@ -497,6 +528,7 @@ struct JudgeRaisePinTests {
             .appendingPathComponent("rv-doctor-home-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
         let home = try #require(HomePath(validating: root.path))
+        try Self.enableJudge(at: root)
         let dir = try #require(JudgeRuntime.expectedBundleDir(engine: .ft, home: home))
         try FileManager.default.createDirectory(
             at: dir.appendingPathComponent("model.mlpackage"), withIntermediateDirectories: true)

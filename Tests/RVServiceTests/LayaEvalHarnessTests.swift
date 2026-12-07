@@ -35,9 +35,8 @@ import RVPolicy
 /// at a corpus index (appending); `RV_LAYA_EVAL_LIMIT` caps the row count.
 /// Score the run with `python3 -I Scripts/laya/eval/metrics.py`.
 ///
-/// When the `judge.mode` setting lands (an unset mode means shadow: the
-/// judge never decides), build `selection` below as live (shadow off), or
-/// the door-ON numbers measure packs only, not the judge deciding.
+/// The judge is off by default, so the harness opts in (live) before it
+/// resolves the engine: otherwise the door-ON numbers measure packs only.
 @Suite("Laya eval harness", .enabled(if: ProcessInfo.processInfo.environment["RV_LAYA_EVAL"] == "1"))
 struct LayaEvalHarnessTests {
     static let root = URL(fileURLWithPath: #filePath)
@@ -73,7 +72,8 @@ struct LayaEvalHarnessTests {
         let env = ProcessInfo.processInfo.environment
         let homePath = try #require(env["RV_LAYA_EVAL_HOME"] ?? env["HOME"], "set HOME or RV_LAYA_EVAL_HOME")
         let realHome = try #require(HomeDirectory(validating: homePath))
-        let config = GuardConfig.read(home: realHome)
+        var config = GuardConfig.read(home: realHome)
+        config.judgeMode = .live
         guard let resolved = JudgeRuntime.resolvedJudge(home: realHome, config: config) else {
             try writeMeta(["error": "no judge bundle resolved for the real home"])
             Issue.record("no judge bundle installed; refusing to run a stub")
@@ -105,7 +105,7 @@ struct LayaEvalHarnessTests {
         let doorOff = GatedEvaluate(session, judge: EffectFixedJudge(run: .unavailable("eval-judge-off")))
         // Live judge: the eval measures what the judge would decide, so
         // it selects shadow off explicitly (see the type comment). This is
-        // a test harness only; rvd's default stays judge.mode = shadow.
+        // a test harness only; rvd's default is the judge off.
         let selection = JudgeSelection(engine: resolved.engine, bundle: bundleLink, shadow: false)
 
         // Load + confirm the real model (no stub): first call blocks on load.

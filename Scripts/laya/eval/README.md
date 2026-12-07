@@ -52,10 +52,9 @@ Env: `RV_LAYA_EVAL_HOME` (home whose judge bundle is used; default `$HOME`), `RV
 `metrics.py [RESULTS] [META]` writes `metrics.md` and `score.json` beside
 `RESULTS`.
 
-The door runs with a live judge. Once the `judge.mode` setting lands (an
-unset mode means shadow, where the judge never decides), the harness must
-build its `JudgeSelection` with shadow off, or the door numbers measure
-packs only.
+The door runs with a live judge. The judge is off by default, so the
+harness opts in (`judge.mode` live) and builds its `JudgeSelection` with
+shadow off; otherwise the door numbers measure packs only.
 
 Smoke set, bare command through the model only:
 

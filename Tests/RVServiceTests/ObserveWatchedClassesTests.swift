@@ -413,21 +413,24 @@ struct ObserveWatchedClassesTests {
     }
 }
 
-/// `judge.mode` shadow (the default, Chris 2026-11-21): the judge scores
-/// and logs, never decides.
+/// `judge.mode` shadow: the judge runs, scores and logs, never decides.
+/// It is opt-in; unset is off.
 @Suite("Judge shadow mode")
 struct JudgeShadowModeTests {
-    @Test("unset, shadow or unknown judge.mode selects a shadow judge; only live decides")
+    @Test("only shadow or live runs the judge; only live decides")
     func selectionFollowsConfig() throws {
-        let cases: [(String, Bool)] = [
-            ("{}", true),
-            (#"{"judge":{"mode":"shadow"}}"#, true),
-            (#"{"judge":{"mode":"bogus"}}"#, true),
-            (#"{"judge":{"mode":"live"}}"#, false),
+        let cases: [(String, Bool, Bool)] = [
+            ("{}", false, true),
+            (#"{"judge":{"mode":"off"}}"#, false, true),
+            (#"{"judge":{"mode":"shadow"}}"#, true, true),
+            (#"{"judge":{"mode":"bogus"}}"#, false, true),
+            (#"{"judge":{"mode":"live"}}"#, true, false),
         ]
-        for (json, shadow) in cases {
+        for (json, enabled, shadow) in cases {
             let config = GuardConfig(jsonData: Data(json.utf8))
-            #expect(JudgeRuntime.selection(home: nil, config: config).shadow == shadow, "\(json)")
+            let selection = JudgeRuntime.selection(home: nil, config: config)
+            #expect(selection.enabled == enabled, "\(json)")
+            #expect(selection.shadow == shadow, "\(json)")
         }
     }
 
