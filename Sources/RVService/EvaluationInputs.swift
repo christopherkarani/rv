@@ -14,6 +14,17 @@ struct JudgeSelection: Sendable, Equatable {
     /// an observe would-be (`GatedEvaluate.posture`). Required, so no
     /// caller gets a deciding judge by omission.
     let shadow: Bool
+    /// False when the judge is opted out (`judge.mode` unset or `off`): the
+    /// door never loads, scores or logs the judge, and the packs-only floor
+    /// decides. Defaults true for test fixtures built directly.
+    let enabled: Bool
+
+    init(engine: JudgeEngine, bundle: URL?, shadow: Bool, enabled: Bool = true) {
+        self.engine = engine
+        self.bundle = bundle
+        self.shadow = shadow
+        self.enabled = enabled
+    }
 }
 
 /// Policy-store state for one (home, workspace). Package-script bodies that

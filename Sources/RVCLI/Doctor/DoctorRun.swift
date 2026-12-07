@@ -158,6 +158,8 @@ enum DoctorRun {
         var service = snapshot.health.service
         service.fix = serviceFix(snapshot.health, paths: paths)
         service.trust = environment.install?.daemonTrust
+        let guardConfig = GuardConfig.read(
+            configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true))
         var model = DoctorViewModel(
             service: service,
             packs: packsView(
@@ -183,9 +185,8 @@ enum DoctorRun {
             blocksEnabled: DenialLedgerPreferences.isEnabled(
                 inConfigDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true)
             ),
-            judgeLive: GuardConfig.read(
-                configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true)
-            ).judgeDecides,
+            judgeEnabled: guardConfig.judgeRuns,
+            judgeLive: guardConfig.judgeDecides,
             leftovers: environment.leftovers,
             problems: (environment.install.map {
                 DoctorInstallChecks.problems(paths: paths, fileManager: environment.fileManager, probes: $0)

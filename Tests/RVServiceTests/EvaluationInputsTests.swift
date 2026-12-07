@@ -613,4 +613,34 @@ struct JudgePortPacksOnlyFloorTests {
         let row = try #require(try judgeLog(home).last)
         #expect(row["wouldBe"] as? String == "allow")
     }
+
+    /// Off is the default: the port is never asked, no judge-log row is
+    /// written, and the packs-only floor still applies in enforce.
+    @Test("judge off: enforce floors an inline program without asking the judge")
+    func judgeOffNeverConsults() throws {
+        let home = try guardHome(mode: nil)
+        defer { remove(home) }
+        let off = JudgeSelection(
+            engine: .ft, bundle: URL(fileURLWithPath: "/nonexistent/rv-fake-bundle", isDirectory: true),
+            shadow: true, enabled: false)
+        let result = GatedEvaluate(EvaluateSession(), judge: FixedJudge(run: .failed)).evaluateAgent(
+            request(Self.inline), cwd: nil, home: home, now: now,
+            inputs: inputs(.enforce, home: home, judge: off))
+        #expect(result.decision == .indeterminate(.inlineProgramNeedsJudge))
+        #expect(try judgeLog(home).isEmpty)
+    }
+
+    @Test("judge off: observe writes no judge-log row")
+    func judgeOffObserveLogsNothing() throws {
+        let home = try guardHome(mode: nil)
+        defer { remove(home) }
+        let off = JudgeSelection(
+            engine: .ft, bundle: URL(fileURLWithPath: "/nonexistent/rv-fake-bundle", isDirectory: true),
+            shadow: true, enabled: false)
+        let observed = GatedEvaluate(EvaluateSession(), judge: FixedJudge(run: .failed)).evaluateAgent(
+            request(Self.inline), cwd: nil, home: home, now: now,
+            inputs: inputs(.observe, home: home, judge: off))
+        #expect(observed.decision == .allow)
+        #expect(try judgeLog(home).isEmpty)
+    }
 }

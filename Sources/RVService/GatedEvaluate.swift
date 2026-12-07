@@ -856,6 +856,11 @@ public struct GatedEvaluate: Sendable {
             let screened = scriptScreen(
                 result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects
             )
+            guard inputs.judge.enabled else {
+                // Judge opted out: the would-be is the packs-only answer
+                // enforce gives, and nothing reaches the judge log.
+                return .observed(screened.result.observedAllow, wouldBe: screened.result, floorsWouldBe: true)
+            }
             if inputs.judge.shadow {
                 // Shadow judge: the would-be is the packs-only answer
                 // enforce gives (`floorsWouldBe`, as `JudgeRuntime.apply`

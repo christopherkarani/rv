@@ -108,6 +108,10 @@ What it does, in order:
    install intact.
 5. Runs `rv setup` (or `rv setup --observe`).
 
+The judge is off by default. Its weights are installed, but nothing loads
+or scores them until you opt in with `"judge": {"mode": "shadow"}` (log
+only) or `"live"` in `~/.config/rv/config.json`.
+
 On macOS the installer also checks that rv's executables, the Swift
 runtime dylib and RVApprovals.app carry rv's Developer ID signature, and
 asks Gatekeeper (`spctl`) whether Apple notarized each of them but the

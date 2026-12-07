@@ -23,7 +23,8 @@ private let doctorRendererFixture = DoctorViewModel(
         DoctorHostView(host: .opencode, state: .absentFile),
         DoctorHostView(host: .claude, state: .missing),
     ],
-    config: .readable
+    config: .readable,
+    judgeEnabled: true
 )
 
 @Test func doctorRenderer_emitsSectionedPrettyFacts() {
@@ -60,6 +61,14 @@ private let doctorRendererFixture = DoctorViewModel(
     let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
     #expect(lines.contains("    judge  live"))
     #expect(!lines.contains { $0.contains("shadow") })
+}
+
+@Test func doctorRenderer_judgeOffLine() {
+    var fixture = doctorRendererFixture
+    fixture.judgeEnabled = false
+    let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
+    #expect(lines.contains("    judge  off · opt in with judge.mode"))
+    #expect(!lines.contains { $0.contains("shadow") || $0.contains("live") })
 }
 
 @Test func doctorRenderer_usesHumanServiceStateText() {

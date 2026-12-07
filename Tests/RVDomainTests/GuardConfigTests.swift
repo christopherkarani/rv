@@ -55,7 +55,7 @@ struct GuardConfigTests {
         #expect(try Self.config(testCase.json).judgeEngine == testCase.engine)
     }
 
-    @Test("judge.mode: only an explicit live decides; unset or unknown is shadow")
+    @Test("judge.mode: only shadow or live opts in; only live decides; unset or unknown is off")
     func judgeMode() throws {
         #expect(try Self.config(#"{"judge": {"mode": "live"}}"#).judgeDecides)
         #expect(try Self.config(#"{"judge.mode": "LIVE"}"#).judgeDecides)
@@ -63,6 +63,12 @@ struct GuardConfigTests {
         #expect(try Self.config(#"{"judge": {"mode": "bogus"}}"#).judgeDecides == false)
         #expect(try Self.config("{}").judgeDecides == false)
         #expect(try Self.config(#"{"judge": {"mode": "Shadow"}}"#).judgeMode == .shadow)
+
+        #expect(try Self.config("{}").judgeRuns == false)
+        #expect(try Self.config(#"{"judge": {"mode": "off"}}"#).judgeRuns == false)
+        #expect(try Self.config(#"{"judge": {"mode": "bogus"}}"#).judgeRuns == false)
+        #expect(try Self.config(#"{"judge": {"mode": "shadow"}}"#).judgeRuns)
+        #expect(try Self.config(#"{"judge": {"mode": "live"}}"#).judgeRuns)
     }
 
     @Test("guard.hosts: nested only, known hosts and modes, lowercased")

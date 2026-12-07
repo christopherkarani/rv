@@ -40,7 +40,10 @@ public enum DoctorSnapshotBuilder {
         ]
         checks.append(judgeCheck(home: home))
         let bundleInstalled = if case .ok = JudgeRuntime.bundleHealth(home: home) { true } else { false }
-        if let pool = judgePoolCheck(judgePool, bundleInstalled: bundleInstalled) { checks.append(pool) }
+        // Judge off (the default) means the pool is never asked: no row.
+        if bundleInstalled, let pool = judgePoolCheck(judgePool, bundleInstalled: bundleInstalled) {
+            checks.append(pool)
+        }
         if lastError != nil {
             checks.append(DoctorCheck(id: .lastError, status: .warning, message: "see lastError"))
         }
@@ -66,6 +69,11 @@ public enum DoctorSnapshotBuilder {
         let mode = GuardModeResolution.resolve(
             GuardConfig.read(home: home), host: nil, environment: ProcessInfo.processInfo.environment)
         switch JudgeRuntime.bundleHealth(home: home) {
+        case .off:
+            return DoctorCheck(
+                id: .judge, status: .skipped,
+                message: "judge off (default); set \"judge\": {\"mode\": \"shadow\"} in config.json to opt in (guard \(mode.rawValue))"
+            )
         case .ok(let engine, let bundle):
             #if canImport(CoreML)
             var on = "laya-\(engine.rawValue) judge on (guard \(mode.rawValue)), bundle \(bundle.path)"

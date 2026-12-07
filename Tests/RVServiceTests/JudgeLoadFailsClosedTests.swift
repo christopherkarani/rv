@@ -71,6 +71,11 @@ struct JudgeLoadFailsClosedTests {
             try? FileManager.default.removeItem(at: root)
         }
         let home = try #require(HomePath(validating: root.path))
+        // These tests describe a selected bundle: opt the judge in.
+        let config = root.appendingPathComponent(".config/rv", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"judge":{"mode":"shadow"}}"#.utf8)
+            .write(to: config.appendingPathComponent("config.json"))
         let models = RVPolicyPathsProbe.models(home: home)
         try FileManager.default.createDirectory(at: models, withIntermediateDirectories: true)
         try body(home, models)
@@ -131,9 +136,10 @@ struct JudgeLoadFailsClosedTests {
             try FileManager.default.createDirectory(
                 at: stock.appendingPathComponent("tokenizer"), withIntermediateDirectories: true)
             try Data("{}".utf8).write(to: stock.appendingPathComponent("tokenizer/tokenizer.json"))
-            #expect(JudgeRuntime.selection(home: home, config: GuardConfig()).engine == .laya)
+            let optedIn = GuardConfig(.object(["judge": .object(["mode": .string("shadow")])]))
+            #expect(JudgeRuntime.selection(home: home, config: optedIn).engine == .laya)
             try FileManager.default.createDirectory(at: ft, withIntermediateDirectories: true)
-            let selected = JudgeRuntime.selection(home: home, config: GuardConfig())
+            let selected = JudgeRuntime.selection(home: home, config: optedIn)
             #expect(selected.engine == .ft)
             #expect(selected.bundle == ft)
         }
@@ -265,6 +271,10 @@ struct JudgeLoadFailsClosedTests {
             try? FileManager.default.removeItem(at: root)
         }
         let home = try #require(HomePath(validating: root.path))
+        let config = root.appendingPathComponent(".config/rv", isDirectory: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"judge":{"mode":"shadow"}}"#.utf8)
+            .write(to: config.appendingPathComponent("config.json"))
         let bundle = try #require(JudgeRuntime.expectedBundleDir(engine: .ft, home: home))
         try FileManager.default.createDirectory(
             at: bundle.appendingPathComponent("model.mlpackage"), withIntermediateDirectories: true)

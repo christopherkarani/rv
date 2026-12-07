@@ -19,14 +19,16 @@ public enum JudgeEngine: String, Sendable {
     case laya
 }
 
-/// Whether the judge's verdict decides a call (`live`) or is only logged
-/// (`shadow`, the default). In shadow the judge still scores every
-/// pack-allowed command and its would-be verdict lands in judge-log.jsonl,
-/// but it never raises an allow: rule packs alone decide. Set
-/// `"judge": {"mode": "live"}` once the model is trusted.
+/// Whether the judge runs at all (`off`, the default), only logs (`shadow`),
+/// or decides (`live`). The judge is opt-in: with `judge.mode` unset it never
+/// loads or scores, and rule packs alone decide. In shadow it still scores
+/// every pack-allowed command and its would-be verdict lands in
+/// judge-log.jsonl, but it never raises an allow. Set
+/// `"judge": {"mode": "shadow"}` to measure, or `"live"` once trusted.
 public enum JudgeMode: String, Sendable {
-    case live
+    case off
     case shadow
+    case live
 }
 
 /// How rv guards one hook host. `block` enforces, `observe` allows and logs
@@ -62,8 +64,12 @@ public struct GuardConfig: Sendable, Equatable {
     public var hosts: [HookHost: HostMode]
     /// `judge.engine`; nil when unset or unparseable.
     public var judgeEngine: JudgeEngine?
-    /// `judge.mode`; nil when unset or unparseable (shadow).
+    /// `judge.mode`; nil when unset or unparseable (off).
     public var judgeMode: JudgeMode?
+
+    /// Whether the judge runs at all: only an explicit `shadow` or `live`
+    /// opts in. Unset and `off` are off.
+    public var judgeRuns: Bool { judgeMode == .shadow || judgeMode == .live }
 
     /// Whether the judge's verdict decides: only an explicit `live`.
     public var judgeDecides: Bool { judgeMode == .live }
