@@ -126,6 +126,11 @@ extension WorkspaceHosts {
     public static func diskLeftovers() -> WorkspaceDiskLeftovers {
         let temporaryDirectory = FileManager.default.temporaryDirectory.path
         let files = (try? FileManager.default.contentsOfDirectory(atPath: temporaryDirectory)) ?? []
+        // 7.2: new images live in rv's own folder; older ones may still be
+        // in the temp folder, so both are listed.
+        let boxes = WorkspaceHostLocation.configurationDirectory()
+            .map { CageImagePlan.folder(configurationDirectory: $0).path }
+        let boxFiles = boxes.flatMap { try? FileManager.default.contentsOfDirectory(atPath: $0) } ?? []
         guard let directory = WorkspaceHostLocation.configurationDirectory(),
             let data = hdiutilInfo(),
             let images = AttachedWorkspaceImage.parse(hdiutilInfo: data, mounts: mountTable())
@@ -134,6 +139,8 @@ extension WorkspaceHosts {
                 images: [],
                 temporaryDirectory: temporaryDirectory,
                 temporaryFiles: files,
+                imageFolder: boxes,
+                imageFolderFiles: boxFiles,
                 inspect: { _ in .unsupported },
                 openImages: [],
                 attachedKnown: false
@@ -146,6 +153,8 @@ extension WorkspaceHosts {
             images: images,
             temporaryDirectory: temporaryDirectory,
             temporaryFiles: files,
+            imageFolder: boxes,
+            imageFolderFiles: boxFiles,
             inspect: inspect,
             openImages: openWorkspaceImages(
                 lifecycleLog: WorkspaceHostLocation.lifecycleLog(in: directory),
@@ -179,6 +188,8 @@ extension WorkspaceHosts {
         images: [AttachedWorkspaceImage],
         temporaryDirectory: String,
         temporaryFiles: [String],
+        imageFolder: String? = nil,
+        imageFolderFiles: [String] = [],
         inspect: (String) -> WorkspaceAttachment,
         openImages: [OpenWorkspaceImage] = [],
         attachedKnown: Bool = true
@@ -187,10 +198,12 @@ extension WorkspaceHosts {
             .sorted { ($0.mountPoint ?? $0.imagePath) < ($1.mountPoint ?? $1.imagePath) }
         let retained = stranded.filter { retains($0, inspect: inspect, openImages: openImages) }
         let attachedNames = Set(images.map { ($0.imagePath as NSString).lastPathComponent })
-        let detached = temporaryFiles
-            .filter { AttachedWorkspaceImage.isWorkspaceImage($0) && attachedNames.contains($0) == false }
-            .map { (temporaryDirectory as NSString).appendingPathComponent($0) }
-            .sorted()
+        func detachedImages(_ names: [String], in folder: String) -> [String] {
+            names.filter { AttachedWorkspaceImage.isWorkspaceImage($0) && attachedNames.contains($0) == false }
+                .map { (folder as NSString).appendingPathComponent($0) }
+        }
+        let detached = (detachedImages(temporaryFiles, in: temporaryDirectory)
+            + (imageFolder.map { detachedImages(imageFolderFiles, in: $0) } ?? [])).sorted()
         return WorkspaceDiskLeftovers(
             attachedCount: attachedKnown ? images.count : 0,
             stranded: attachedKnown ? stranded : [],

@@ -105,10 +105,12 @@ outside in. It drives the installed, pinned CLI, starts a box, and from inside
 that box runs the same CLI again: `rv box -- ...` must not run its payload and
 `rv workspace close` must leave the box open. It also tries a host Unix
 socket, a write and a read outside the project, the files the Mac runs later
-(`.git/hooks`, `.git/config`, `.envrc`), and a signal to a host process. The
-holes the cage already accepts (R2 loopback, R3 per-user temp, R4 process
-arguments in `runtime-boundary.md`) are reported as known gaps on the cage and
-as failures on a micro-VM. The script runs last in the `macos essentials` job
+(`.git/hooks`, `.git/config`, `.envrc`), a signal to a host process, and a
+read of a host process's arguments and environment (`KERN_PROCARGS2`; refused
+on every wall since box-first 7.1, `SeatbeltProcessPrivacy.swift`, so a read
+is a failure). The holes the cage still accepts (R2 loopback, R3 per-user
+temp in `runtime-boundary.md`) are reported as known gaps on the cage and as
+failures on a micro-VM. The script runs last in the `macos essentials` job
 on every pull request.
 
 ## What did not change

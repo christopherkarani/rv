@@ -214,6 +214,8 @@ enum BoxRun {
         }
         if presentation == .asked { writeStderr(BoxPlan.headerLine(launch, home: home)) }
         let exitLine = BoxPlan.exitLine(project: launch.project, workingDirectory: workingDirectory, home: home)
+        // 7.4: read before the launch, so the box's own servers are not listed.
+        let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
         let comeHome = {
@@ -240,7 +242,8 @@ enum BoxRun {
                     switch presentation {
                     case .asked:
                         writeStderr(BoxPlan.launchedLines(
-                            launch, seconds: elapsed(), home: home, workingDirectory: workingDirectory))
+                            launch, seconds: elapsed(), home: home, workingDirectory: workingDirectory,
+                            wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []))
                     case .byDefault:
                         writeStderr(BoxPlan.boxedLine(launch, home: home))
                     }
