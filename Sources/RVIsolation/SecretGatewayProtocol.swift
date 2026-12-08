@@ -259,6 +259,9 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable {
     case awsCredentialsInResponse = "awsCredentialsInResponse"
     /// The request head, or its body, did not arrive by its deadline.
     case requestTimeout = "requestTimeout"
+    /// The edge rule table stops this request outright (force-push or
+    /// delete of the default branch, minting cloud credentials, ...).
+    case edgeStopped = "edgeStopped"
 
     /// Seconds a client should wait before retrying, sent as `Retry-After`.
     var retryAfter: Int? { self == .approvalPending ? 5 : nil }
@@ -275,7 +278,8 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable {
             true
         case .malformed, .unknownRoute, .noPlaceholder, .unknownPlaceholder, .tooLarge, .unsafeValue,
             .auditUnavailable, .runtimeUnverified, .expired, .refreshFailed, .awsSignedStreaming, .awsUnsignedPayload,
-            .awsCredentialsInResponse, .approvalPending, .approvalDenied, .approvalUnavailable, .requestTimeout:
+            .awsCredentialsInResponse, .approvalPending, .approvalDenied, .approvalUnavailable, .requestTimeout,
+            .edgeStopped:
             false
         }
     }
@@ -291,7 +295,7 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable {
         case .noPlaceholder: 401
         case .unknownPlaceholder, .foreignPlaceholder, .surfaceNotAllowed, .repeatedPlaceholder, .outsideAllowRules,
             .runtimeMismatch, .runtimeUnverified, .expired, .awsKeyMismatch, .approvalPending, .approvalDenied,
-            .approvalUnavailable, .binaryMismatch:
+            .approvalUnavailable, .binaryMismatch, .edgeStopped:
             403
         case .tooLarge: 413
         case .requestTimeout: 408
@@ -333,6 +337,7 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable {
         case .awsCredentialsInResponse:
             "the AWS response carried new credentials, which are never passed to the agent"
         case .requestTimeout: "the request did not arrive in time"
+        case .edgeStopped: "rv stops this request in a box; no approval can allow it"
         }
     }
 }

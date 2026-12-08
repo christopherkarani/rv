@@ -104,11 +104,30 @@ extension SecretGateway {
             return .approvalUnavailable
         }
         let bound = Self.requestHeaders(headers)
-        let action = ProposedAction.secretRequest(SecretRequestAction(
+        let action = SecretRequestAction(
             secret: entry.secret, method: method, host: url.host ?? "",
             path: basePath + SecretPlaceholder.redactedPath(route.remainder),
             targetSHA256: RVDigest.sha256Hex(Array(target.utf8)), bodySHA256: RVDigest.sha256Hex(Array(body)),
-            bodyBytes: body.count, headersSHA256: bound.sha256, operationHeaders: bound.operation))
+            bodyBytes: body.count, headersSHA256: bound.sha256, operationHeaders: bound.operation)
+        return fileApproval(
+            action, token: token, approver: approver, subject: subject,
+            policy: "secret \(entry.secret): approve rule")
+    }
+
+    /// Files an approval for `action` (or joins the one already filed for
+    /// it by this placeholder) and holds the request until it resolves.
+    /// Nil once a human's yes was consumed for this exact action digest.
+    func fileApproval(
+        _ action: SecretRequestAction, token: String, approver: SecretRequestApprover,
+        subject: RuntimeAdmissionSubject, policy: String
+    ) -> GatewayRefusal? {
+        fileProposedApproval(.secretRequest(action), token: token, approver: approver, subject: subject, policy: policy)
+    }
+
+    private func fileProposedApproval(
+        _ action: ProposedAction, token: String, approver: SecretRequestApprover,
+        subject: RuntimeAdmissionSubject, policy: String
+    ) -> GatewayRefusal? {
         let digest = CanonicalActionDigest.sha256Hex(of: action)
         let key = ParkedApprovalKey(token: token, digest: digest)
         lock.lock()
@@ -116,8 +135,7 @@ extension SecretGateway {
         lock.unlock()
         if let existing { return awaitApproval(existing, key: key) }
         guard let created = approver.asker.createApproval(
-            subject: subject, action: action, reason: .mandatoryHuman,
-            policyContext: "secret \(entry.secret): approve rule")
+            subject: subject, action: action, reason: .mandatoryHuman, policyContext: policy)
         else { return .approvalUnavailable }
         let filed = ParkedApproval(token: token, approval: created, approver: approver, filed: now())
         lock.lock()

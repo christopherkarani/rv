@@ -1899,6 +1899,8 @@ final class WorkspaceSessionSupervisor: Sendable {
         if let approver = child.live.admission.secretRequestApprover() {
             secretBroker?.bind(lease, approver: approver)
         }
+        // Box edge rules (GitHub, publish, AWS) read what leaves on rv's keys.
+        secretBroker?.guardEdge(lease, projectRoot: original.rawValue)
         let recorded = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .runtimeStarted,
