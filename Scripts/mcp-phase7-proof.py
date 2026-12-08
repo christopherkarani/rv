@@ -3,21 +3,66 @@
 
 Usage: Scripts/mcp-phase7-proof.py <path-to-rv>
 
-Runs rv under a throwaway HOME in a temp dir, never the real ~/.config/rv.
-Each section writes mcp.json by hand, trusts it on a pseudo-terminal with the
-code `rv mcp trust` shows, and drives `rv mcp serve` as an MCP client would.
-On macOS rv keeps its approvals key in the login Keychain, so the script
-refuses there unless RV_LIVE_KEYCHAIN=1. Exit 0 when every step passes.
+Runs rv under a throwaway HOME in a temp dir, never the real ~/.config/rv;
+on Linux under the home of the throwaway account it runs as (see below).
+Each section writes mcp.json by hand, trusts it as the owner would, lists
+its tools once through `rv mcp serve` and trusts again to pin them, then
+drives `rv mcp serve` as an MCP client would.
+
+Trusting needs the device owner. On Linux that is the approvals custodian
+checking the login password, so the script needs `rv mcp custodian status`
+to answer and RV_PROOF_PASSWORD to hold this account's password, which it
+types on a pseudo-terminal; without a custodian rv never trusts mcp.json
+(Scripts/mcp-approvals-proof.py proves that). Run it as
+`sudo RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh`, which sets both up
+for a throwaway account. On macOS rv keeps its approvals key in the login
+Keychain and asks for Touch ID or the password itself, so the script
+refuses there unless RV_LIVE_KEYCHAIN=1, and you answer each prompt.
+Exit 0 when every step passes.
 """
-import atexit, json, os, pty, re, select, shutil, subprocess, sys, tempfile, time
+import atexit, json, os, pty, re, select, shutil, subprocess, sys, time
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
 if sys.platform == "darwin" and os.environ.get("RV_LIVE_KEYCHAIN") != "1":
     sys.exit("refusing on macOS: rv would write the login Keychain (set RV_LIVE_KEYCHAIN=1 to accept)")
 RV = os.path.abspath(sys.argv[1])
-ROOT = tempfile.mkdtemp(prefix="rv-mcp-phase7-", dir="/tmp")
+PASSWORD = os.environ.pop("RV_PROOF_PASSWORD", None)
+if sys.platform != "darwin":
+    status = subprocess.run([RV, "mcp", "custodian", "status"], capture_output=True, text=True, timeout=60)
+    if "installed and answering" not in status.stdout or PASSWORD is None:
+        sys.exit("needs the approvals custodian and RV_PROOF_PASSWORD (this account's login password): without them "
+                 "rv never trusts mcp.json on Linux. Run: sudo RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh\n"
+                 + (status.stdout + status.stderr).strip())
+
+
+def scratch_root(prefix):
+    """A new private directory under /tmp. rv refuses a server argument that
+    looks like a secret, and paths under a mkdtemp name (or a pid) can have
+    that shape: a long run of letters and digits mixed, or one that spells a
+    token prefix. So the name spells the pid in the letters a to j only."""
+    letters = lambda n: "".join("abcdefghij"[int(d)] for d in str(n))
+    for n in range(1000):
+        path = f"/tmp/{prefix}{letters(os.getpid())}-{letters(n)}"
+        try:
+            os.mkdir(path, 0o700)
+            return path
+        except FileExistsError:
+            continue
+    sys.exit("could not make a scratch directory under /tmp")
+
+
+ROOT = scratch_root("rv-phase7-")
 HOME = f"{ROOT}/home"
+if sys.platform != "darwin":
+    # The Linux cage runs a local server only under the account's own home,
+    # the one `~` named in the review, so HOME is this (throwaway) account's.
+    # Refuse rather than touch an rv configuration that is already there.
+    import pwd
+    HOME = pwd.getpwuid(os.getuid()).pw_dir
+    for existing in (f"{HOME}/.config/rv", f"{HOME}/.cursor"):
+        if os.path.exists(existing):
+            sys.exit(f"{existing} exists; run this as a throwaway account (Scripts/linux-custodian-e2e.sh does)")
 CONFIG = f"{HOME}/.config/rv"
 os.makedirs(CONFIG, mode=0o700, exist_ok=True)
 ENV = {"HOME": HOME, "PATH": "/usr/bin:/bin", "USER": os.environ.get("USER", "ubuntu"), "LANG": "C.UTF-8"}
@@ -62,13 +107,14 @@ def rv(*args, stdin=subprocess.DEVNULL):
     return subprocess.run([RV, *args], env=ENV, stdin=stdin, capture_output=True, text=True, timeout=60)
 
 
-def pty_run(args, answer):
-    """Runs rv on a fresh pseudo-terminal; `answer(output_so_far)` returns the line to type, or None to wait."""
+def pty_run(args, answers):
+    """Runs rv on a fresh pseudo-terminal, as the owner sitting at it. `answers`
+    is a list of (text to wait for, line to type), used in order."""
     pid, fd = pty.fork()
     if pid == 0:
         os.execve(RV, [RV, *args], ENV)
-    out, sent = b"", False
-    deadline = time.time() + 30
+    out, pending, seen = b"", list(answers), 0
+    deadline = time.time() + 60
     while time.time() < deadline:
         ready, _, _ = select.select([fd], [], [], 0.2)
         if ready:
@@ -79,27 +125,48 @@ def pty_run(args, answer):
             if not chunk:
                 break
             out += chunk
-        if not sent:
-            line = answer(out.decode(errors="replace"))
-            if line is not None:
-                os.write(fd, (line + "\n").encode())
-                sent = True
+        text = out.decode(errors="replace")
+        if pending and pending[0][0] in text[seen:]:
+            seen = len(text)
+            os.write(fd, (pending.pop(0)[1] + "\n").encode())
+    else:
+        os.kill(pid, 9)
     _, status = os.waitpid(pid, 0)
     return os.waitstatus_to_exitcode(status), out.decode(errors="replace")
 
 
-def echo_code(out):
-    m = re.search(r"Type ([A-Z2-9]{6}) to confirm", out)
-    return m.group(1) if m else None
+# The owner's answer to the device-owner prompt: the login password, checked
+# by the custodian on Linux. On macOS rv asks through its own prompt.
+OWNER = [("assword", PASSWORD)] if PASSWORD is not None else []
 
 
-def write_and_trust(config, label):
+def last_line(out):
+    lines = [l for l in out.strip().splitlines() if l.strip()]
+    return lines[-1] if lines else ""
+
+
+def pin_tools(label, env=None, search=False):
+    """Lists every server's tools once through `rv mcp serve`, which queues
+    their definitions for review, then trusts again, which pins them: until
+    then even an allowed tool asks. A definition pinned by an earlier section
+    stays pinned, so there may be nothing new to pin."""
+    g = Gateway(env=env)
+    if search:
+        g.call("queue", "rv_search_tools", {})  # search mode lists upstream tools only when searched
+    g.close()
+    code, out = pty_run(["mcp", "trust"], OWNER)
+    step(f"{label}: tool definitions reviewed and pinned", code == 0, last_line(out))
+
+
+def write_and_trust(config, label, env=None, pin=True):
     path = f"{CONFIG}/mcp.json"
     with open(path, "w") as f:
         json.dump(config, f, indent=2)
     os.chmod(path, 0o600)
-    code, out = pty_run(["mcp", "trust"], echo_code)
-    step(f"{label}: trusted on a terminal", code == 0 and "trusted mcp.json" in out, out.strip().splitlines()[-1] if out else "")
+    code, out = pty_run(["mcp", "trust"], OWNER)
+    step(f"{label}: trusted by the owner", code == 0 and "trusted mcp.json" in out, last_line(out))
+    if pin:
+        pin_tools(label, env, search=config.get("toolMode") == "search")
     return out
 
 
@@ -126,15 +193,22 @@ for line in sys.stdin:
 
 class Gateway:
     def __init__(self, elicitation=False, env=None, args=None):
+        self.err = f"{ROOT}/serve-{time.time_ns()}.err"
         self.p = subprocess.Popen([RV, "mcp", "serve", *(args or [])], env=env or ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=open(f"{ROOT}/serve-{time.time_ns()}.err", "w+"), text=True, bufsize=1)
+                                  stderr=open(self.err, "w+"), text=True, bufsize=1)
         caps = {"elicitation": {}} if elicitation else {}
         self.send({"jsonrpc": "2.0", "id": 0, "method": "initialize",
                    "params": {"protocolVersion": "2025-06-18", "capabilities": caps, "clientInfo": {"name": "e2e", "version": "1"}}})
         self.recv()
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self.send({"jsonrpc": "2.0", "id": "list", "method": "tools/list"})
-        self.tools = self.recv()["result"]["tools"]
+        listed = self.recv()
+        # A refused serve answers every request with a JSON-RPC error; keep
+        # it, and serve's stderr, so the step that fails says why.
+        self.error = None if "result" in listed else (listed.get("error"), open(self.err).read().strip())
+        self.tools = listed.get("result", {}).get("tools", [])
+        if self.error:
+            print("  rv mcp serve refused:", json.dumps(self.error[0]), "|", self.error[1][-300:], flush=True)
 
     def send(self, msg):
         self.p.stdin.write(json.dumps(msg) + "\n")
@@ -150,6 +224,13 @@ class Gateway:
     def close(self):
         self.p.stdin.close()
         self.p.wait(timeout=10)
+
+
+def outcomes():
+    """One mcp.call record per call: its outcome. A forwarded call also has
+    a record written before it was forwarded (stage forward)."""
+    records = [json.loads(l) for l in open(f"{CONFIG}/audit.jsonl")]
+    return [r for r in records if r["kind"] == "mcp.call" and r["detail"].get("stage") != "forward"]
 
 
 def text_of(reply):
@@ -203,7 +284,7 @@ step("7.2 missing database falls through to allow", text_of(reply).startswith("r
 g.close()
 pending = rv("mcp", "pending").stdout
 approval = re.search(r"([0-9a-f]{8})", pending).group(1) if re.search(r"([0-9a-f]{8})", pending) else ""
-code, out = pty_run(["mcp", "approve", approval, "--always"], lambda o: "AAAAA-AAAAA" if "confirmation code" in o else None)
+code, out = pty_run(["mcp", "approve", approval, "--always"], [("confirmation code", "AAAAA-AAAAA"), *OWNER])
 step("7.2 approve --always refuses a ruled tool", code != 0 and "has argument rules" in out, out.strip().splitlines()[-1] if out else "")
 calls = rv("audit", "--kind", "mcp.call", "--json").stdout.replace(" ", "")
 step("7.2 audit records the denial", '"policy":"deny"' in calls)
@@ -286,7 +367,7 @@ step("7.3 rv_call_tool still asks", "rv paused this call: wh tool query" in text
 reply = g.call(14, "rv_call_tool", {"name": "db__tables"})
 step("7.3 rv_call_tool still denies", "rv policy denies db tool tables" in text_of(reply))
 g.close()
-calls = [json.loads(l) for l in open(AUDIT)][-3:]
+calls = outcomes()[-3:]
 step("7.3 audit names the real tools", [(c["subject"], c["detail"].get("policy")) for c in calls]
      == [("db/query", "allow"), ("wh/query", "ask"), ("db/tables", "deny")], str([c["subject"] for c in calls]))
 
@@ -314,14 +395,20 @@ auth = {"Authorization": "Bearer ${secret:FIXTURE_TOKEN}"}
 out = write_and_trust({"version": 1, "servers": [
     {"name": "web", "url": f"{base}/mcp", "headers": {**auth, "X-Team": "eng"}, "tools": {"allow": ["*"], "deny": ["delete_all"]}},
     {"name": "old", "url": f"{base}/sse", "transport": "sse", "headers": auth, "tools": {"allow": ["*"], "ask": ["delete_all"]}},
-]}, "7.1 remote")
+]}, "7.1 remote", env=ENV_T)
+# The fixture posts legacy messages to its one open stream; wait until the
+# listing's stream is gone before the next gateway opens its own.
+deadline = time.time() + 10
+while time.time() < deadline and (fx_log.seek(0) or "CLOSED legacy" not in fx_log.read()):
+    time.sleep(0.1)
 step("7.1 trust review shows URL, transport and header names, never the token",
      f"web: {base}/mcp (remote, streamable HTTP)" in out and "old: " in out and "legacy SSE" in out
      and "Authorization → secret FIXTURE_TOKEN" in out and TOKEN not in out)
 g = Gateway(env=ENV_T)
 names = sorted(t["name"] for t in g.tools)
 step("7.1 tools from both transports; deny hides web delete_all",
-     {"web__echo", "web__whoami", "old__echo", "old__delete_all"} <= set(names) and "web__delete_all" not in names, ", ".join(names))
+     {"web__echo", "web__whoami", "old__echo", "old__delete_all"} <= set(names) and "web__delete_all" not in names,
+     ", ".join(names) + " | " + open(g.err).read()[-400:])
 reply = g.call(20, "web__whoami", {})
 step("7.1 streamable HTTP: header secret sent, scrubbed from the reply",
      text_of(reply) == "authorization=Bearer [redacted:FIXTURE_TOKEN] team=eng", text_of(reply))
@@ -336,7 +423,7 @@ time.sleep(0.3)
 fx_log.seek(0)
 requests = fx_log.read()
 step("7.1 gateway ends the HTTP session on exit (DELETE)", re.search(r"^DELETE sess-\S+ ok$", requests, re.M) is not None, requests.strip().splitlines()[-1] if requests else "")
-calls = [json.loads(l) for l in open(AUDIT)][-4:]
+calls = outcomes()[-4:]
 step("7.1 audit records remote calls by server/tool", [c["subject"] for c in calls] == ["web/whoami", "old/echo", "old/whoami", "old/delete_all"],
      str([c["subject"] for c in calls]))
 step("7.1 audit holds no token", TOKEN not in open(AUDIT).read())
@@ -361,26 +448,32 @@ step("7.1 import dry run: url entries, header credential becomes a secret, plain
      and "import legacy:" in r.stdout and "(sse)" in r.stdout and "skip plain: url must be https" in r.stdout and TOKEN not in r.stdout + r.stderr,
      r.stdout.strip().replace("\n", " | ")[:160])
 if sys.platform != "darwin":
-    r = rv("mcp", "import", "--host", "cursor", "--server", "keyed")
-    step("7.1 import keyed on Linux: no Keychain, nothing imported, nothing leaked",
-         r.returncode != 0 and "could not store KEYED_AUTHORIZATION in the Keychain; nothing imported" in r.stderr
-         and TOKEN not in r.stdout + r.stderr + open(f"{CONFIG}/mcp.json").read(), r.stderr.strip())
+    # The owner at a terminal, password at hand: the credential still has
+    # nowhere to go (this account has no Secret Service session), so nothing
+    # is imported and the token is printed and written nowhere.
+    code, out = pty_run(["mcp", "import", "--host", "cursor", "--server", "keyed"], OWNER)
+    step("7.1 import keyed on Linux: no secret store, nothing imported, nothing leaked",
+         code != 0 and "could not store KEYED_AUTHORIZATION" in out and "nothing imported" in out
+         and TOKEN not in out + open(f"{CONFIG}/mcp.json").read(), last_line(out))
 r = rv("mcp", "import", "--host", "cursor", "--server", "hosted", "--server", "legacy")
-step("7.1 import hosted and legacy", r.returncode == 0 and "wrote mcp.json" in r.stdout, r.stdout.strip().splitlines()[-1] if r.stdout else r.stderr)
+step("7.1 import without the owner present writes nothing", r.returncode != 0 and "nothing imported" in r.stderr, last_line(r.stderr))
+code, out = pty_run(["mcp", "import", "--host", "cursor", "--server", "hosted", "--server", "legacy"], OWNER)
+step("7.1 import hosted and legacy", code == 0 and "wrote mcp.json" in out, last_line(out))
 imported = {s["name"]: s for s in json.load(open(f"{CONFIG}/mcp.json"))["servers"]}
 step("7.1 imported definitions", imported["hosted"].get("url") == f"{base}/mcp" and imported["hosted"].get("headers") == {"X-Team": "eng"}
      and imported["legacy"].get("transport") == "sse" and "command" not in imported["hosted"], json.dumps(imported.get("legacy")))
 r = rv("mcp", "setup", "--host", "cursor", "--server", "hosted")
 host = json.load(open(f"{HOME}/.cursor/mcp.json"))["mcpServers"]["hosted"]
 step("7.1 setup routes the remote host entry through rv", r.returncode == 0 and host.get("args") == ["mcp", "serve", "--server", "hosted"] and os.path.realpath(host.get("command", "")) == os.path.realpath(RV),
-     json.dumps(host))
+     json.dumps(host) + " " + r.stderr.strip())
 rows = {row["name"]: row["status"] for row in json.loads(rv("mcp", "list", "--json").stdout)["rows"]}
 step("7.1 list: hosted governed, keyed unreviewed", rows.get("hosted") == "governed" and rows.get("keyed") == "unreviewed", json.dumps(rows))
 fx.kill()
 
 ofx, oport, ofx_log = remote_fixture("--oauth")
 obase = f"http://127.0.0.1:{oport}"
-write_and_trust({"version": 1, "servers": [{"name": "acme", "url": f"{obase}/mcp", "tools": {"allow": ["*"]}}]}, "7.1 oauth")
+# Its tools can be listed, and so pinned, only once rv holds a token.
+write_and_trust({"version": 1, "servers": [{"name": "acme", "url": f"{obase}/mcp", "tools": {"allow": ["*"]}}]}, "7.1 oauth", pin=False)
 connect = subprocess.Popen([RV, "mcp", "connect", "acme", "--no-browser"], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 prompt = connect.stderr.readline() + connect.stderr.readline()
 sign_in = prompt.strip().splitlines()[-1].strip() if prompt.strip() else ""
@@ -397,6 +490,7 @@ if sys.platform != "darwin":
     step("7.1 Linux token file is 0600", os.path.exists(store) and oct(os.stat(store).st_mode & 0o777) == "0o600")
     first = json.load(open(store))
     step("7.1 connect output holds no token", first["accessToken"] not in stdout + stderr and first["refreshToken"] not in stdout + stderr)
+pin_tools("7.1 oauth")
 g = Gateway()
 reply = g.call(30, "whoami", {})
 step("7.1 serve sends the OAuth token, scrubbed", text_of(reply) == "authorization=Bearer [redacted:OAUTH_ACCESS_TOKEN] team=none", text_of(reply))
@@ -419,13 +513,13 @@ r = rv("mcp", "connect", "nope")
 step("7.1 connect refuses an unknown server", r.returncode != 0 and "mcp.json has no server named nope" in r.stderr, r.stderr.strip())
 ofx.kill()
 
-# 7.4 hard defaults: unlisted tools deny; local servers need a sandbox where the cage is enforced (macOS); open network is refused
+# 7.4 hard defaults: unlisted tools deny; local servers need a sandbox where the cage is enforced; open network is refused
 fx4, port4, _ = remote_fixture()
 base4 = f"http://127.0.0.1:{port4}"
 out = write_and_trust({"version": 1, "profile": "strict", "defaultDecision": "allow", "servers": [
     {"name": "web", "url": f"{base4}/mcp", "tools": {"allow": ["echo"], "ask": ["whoami"]}},
     {"name": "open", "command": "/usr/bin/python3", "args": ["-u", FIXTURE], "sandbox": {"network": True}},
-    {"name": "proxied", "command": "/usr/bin/python3", "args": ["-u", FIXTURE], "tools": {"allow": ["echo"]}, "sandbox": {"hosts": ["api.example.com"]}},
+    {"name": "proxied", "command": "/usr/bin/python3", "args": ["-u", FIXTURE], "tools": {"allow": ["query"]}, "sandbox": {"hosts": ["api.example.com"]}},
     {"name": "bare", "command": "/usr/bin/python3", "args": ["-u", FIXTURE]},
 ]}, "7.4 strict")
 step("7.4 trust review names the denials and the allowlist",
@@ -441,35 +535,30 @@ step("7.4 an ask tool still asks", "rv paused this call: web tool whoami" in tex
 reply = g.call(42, "delete_all", {})
 step("7.4 an unlisted tool is denied", "rv policy denies web tool delete_all" in text_of(reply), text_of(reply)[:70])
 g.close()
-if sys.platform == "darwin":
+if HOST_CAGES:
+    # Where the cage is enforced (macOS, Linux with Landlock ABI 4 and
+    # seccomp) a local server needs a sandbox with the network closed.
     r = rv("mcp", "serve", "--server", "bare")
     step("7.4 a local server without a sandbox is refused", "not starting MCP server bare: sandbox: bare needs a sandbox" in r.stderr,
          r.stderr.strip()[:140])
-else:
-    try:
-        g = Gateway(args=["--server", "bare"])
-        names = sorted(t["name"] for t in g.tools)
-        g.close()
-        step("7.4 a local server without a sandbox serves on Linux (uncaged until the cage lands)", True,
-             ", ".join(names) or "no listed tools")
-    except Exception as error:
-        step("7.4 a local server without a sandbox serves on Linux (uncaged until the cage lands)", False, str(error)[:100])
-r = rv("mcp", "serve", "--server", "open")
-if sys.platform == "darwin":
+    r = rv("mcp", "serve", "--server", "open")
     step("7.4 open network is refused", "not starting MCP server open: sandbox: open stays off the network" in r.stderr,
          r.stderr.strip()[:140])
-else:
-    step("7.4 a sandboxed server is refused on Linux (the cage is macOS)", r.returncode != 0 and "only on macOS" in r.stderr,
-         r.stderr.strip()[:140])
-if sys.platform == "darwin":
     g = Gateway(args=["--server", "proxied"])
-    reply = g.call(43, "echo", {"text": "caged"})
-    step("7.4 a hosts sandbox launches on macOS", "caged" in text_of(reply), text_of(reply))
+    reply = g.call(43, "query", {"sql": "caged"})
+    step("7.4 a hosts sandbox launches in the cage", "caged" in text_of(reply), text_of(reply) or json.dumps(reply)[:140])
     g.close()
 else:
-    r = rv("mcp", "serve", "--server", "proxied")
-    step("7.4 sandbox.hosts is refused on Linux (the cage is macOS)", r.returncode != 0 and "only on macOS" in r.stderr,
-         r.stderr.strip()[:140])
+    # Linux without the cage: a sandbox entry cannot be kept, so that
+    # server is refused, and one without an entry runs as it always did.
+    g = Gateway(args=["--server", "bare"])
+    step("7.4 without the cage a local server with no sandbox entry serves", g.error is None and g.tools != [],
+         ", ".join(t["name"] for t in g.tools) or str(g.error)[:140])
+    g.close()
+    for name in ("open", "proxied"):
+        r = rv("mcp", "serve", "--server", name)
+        step(f"7.4 without the cage a sandboxed server is refused ({name})",
+             r.returncode != 0 and f"{name} cannot be sandboxed" in r.stderr, r.stderr.strip()[:140])
 fx4.kill()
 
 failed = [n for n, ok in STEPS if not ok]

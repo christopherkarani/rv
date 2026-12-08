@@ -14,7 +14,11 @@
 # itself, under the same accounts and paths. Either way everything it
 # made is removed at the end.
 #
-#   Scripts/linux-custodian-e2e.sh [BUILD-DIRECTORY]   (default .build/debug)
+# With RV_E2E_PROOFS=1 it then runs Scripts/mcp-approvals-proof.py and
+# Scripts/mcp-phase7-proof.py as the same account, with its password: on
+# Linux those need the custodian to trust an mcp.json at all.
+#
+#   [RV_E2E_PROOFS=1] Scripts/linux-custodian-e2e.sh [BUILD-DIRECTORY]   (default .build/debug)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -91,6 +95,10 @@ done
 # The driver too: a checkout is often under a home the throwaway account
 # cannot enter.
 install -m 0644 "$ROOT/Scripts/linux-custodian-e2e.py" "$STAGE/"
+if [[ "${RV_E2E_PROOFS:-0}" == "1" ]]; then
+  install -m 0644 "$ROOT/Scripts/mcp-approvals-proof.py" "$ROOT/Scripts/mcp-phase7-proof.py" \
+    "$ROOT/Scripts/mcp-remote-fixture.py" "$STAGE/"
+fi
 chmod 0755 "$STAGE"
 
 # A copy only root can write whose loader still looks somewhere another
@@ -188,6 +196,24 @@ status=0
     env -i HOME="/home/$OWNER" USER="$OWNER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
     RV_E2E_PASSWORD="$PASSWORD" python3 "$STAGE/linux-custodian-e2e.py" "$STAGE/rv"
 ) || status=$?
+
+# The MCP proofs, as the same account. The phase 7 proof runs under the
+# account's own home (the cage needs it) and refuses an rv configuration
+# that is already there. They start in that home: `rv mcp setup` cannot
+# write a host config from a directory its user may not enter (Foundation's
+# createFile makes its temporary file in the working directory).
+if [[ "${RV_E2E_PROOFS:-0}" == "1" ]]; then
+  for proof in mcp-approvals-proof.py mcp-phase7-proof.py; do
+    log "running $proof as $OWNER"
+    rm -rf "/home/$OWNER/.config/rv" "/home/$OWNER/.cursor"
+    (
+      cd "/home/$OWNER"
+      setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups \
+        env -i HOME="/home/$OWNER" USER="$OWNER" PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 \
+        RV_PROOF_PASSWORD="$PASSWORD" python3 "$STAGE/$proof" "$STAGE/rv"
+    ) || { log "FAIL $proof"; status=1; }
+  done
+fi
 
 # What the custodian holds is unreadable to the account it holds it for.
 if setpriv --reuid "$OWNER" --regid "$OWNER" --init-groups \
