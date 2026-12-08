@@ -7,11 +7,21 @@
 # Sources/RVIsolation/BoxProjectVM.swift), one tab-separated step per line:
 #
 #   no-nic                         stop if any network interface but lo exists
-#   mount <device> <dir>           mount an ext4 disk (format it if blank);
+#   mount <device> <dir>           mount an ext4 disk (format it only when
+#                                  blkid finds no signature on it at all);
 #                                  skipped when dir is already a mountpoint
 #   seed  <src> <dest> <marker>    copy src into dest once, then write marker
 #   bind  <src> <target>           bind-mount src over target
 #   own   <dir>                    give the guest user the directory itself
+#
+# Some of these paths sit on disks the agent writes (/rv/build/<folder>,
+# <project>/node_modules), and they persist from one boot to the next: a
+# symbolic link planted there would turn a root bind-mount or chown onto
+# /etc or /usr/local/bin. Every path a step acts on is refused when any
+# of its components is a symbolic link, checked before and after mkdir -p;
+# chown never follows one (-h), and seeding replaces a link rather than
+# writing through it. No agent runs while this does, so nothing changes a
+# path between the check and the step.
 #
 # usage: rv-box-init [plan-file]      (default /run/rv/box-plan)
 # env:   RV_BOX_USER        guest user (default rv)
@@ -37,6 +47,24 @@ absolute() {
     case "/$1/" in
         */../*|*/./*) fail "path has . or .. segments: $1" ;;
     esac
+    case "$1" in
+        *//*) fail "path has an empty segment: $1" ;;
+    esac
+}
+# Refuses each path any component of which is a symbolic link.
+no_links() {
+    for whole in "$@"; do
+        rest=${whole#/}
+        prefix=
+        while [ -n "$rest" ]; do
+            prefix="$prefix/${rest%%/*}"
+            [ -L "$prefix" ] && fail "path goes through a symbolic link: $prefix (in $whole)"
+            case "$rest" in
+                */*) rest=${rest#*/} ;;
+                *) rest= ;;
+            esac
+        done
+    done
 }
 
 [ -r "$plan" ] || fail "cannot read plan $plan"
@@ -61,11 +89,22 @@ while IFS="$tab" read -r verb a b c extra || [ -n "${verb:-}" ]; do
             if [ "$dry" != 1 ] && mountpoint -q "$b" 2>/dev/null; then
                 continue
             fi
+            no_links "$b"
             run mkdir -p "$b"
+            no_links "$b"
+            # Format only a disk with no signature at all (blkid exits 2).
+            # Any other failure to read it must not wipe a disk that holds
+            # the project, the agent's home or the build caches.
             if [ "$dry" = 1 ]; then
-                echo "blkid $a || mkfs.ext4 -q -L rv $a"
-            elif ! blkid "$a" >/dev/null 2>&1; then
-                mkfs.ext4 -q -L rv "$a"
+                echo "blkid -p $a (2: mkfs.ext4 -q -L rv $a)"
+            else
+                probed=0
+                blkid -p "$a" >/dev/null 2>&1 || probed=$?
+                case "$probed" in
+                    0) ;;
+                    2) mkfs.ext4 -q -L rv "$a" ;;
+                    *) fail "cannot read disk $a (blkid exit $probed); not formatting it" ;;
+                esac
             fi
             run mount -t ext4 -o noatime "$a" "$b"
             ;;
@@ -75,20 +114,27 @@ while IFS="$tab" read -r verb a b c extra || [ -n "${verb:-}" ]; do
                 continue
             fi
             [ "$dry" = 1 ] && echo "test -e $c && skip"
+            no_links "$b" "$c"
             run mkdir -p "$b"
-            run cp -a --no-preserve=ownership "$a/." "$b/"
-            run chown -R "$user:$user" "$b"
+            no_links "$b" "$c"
+            # --remove-destination: a link left in an earlier copy is
+            # replaced, not written through (a link to a directory fails).
+            run cp -a --no-preserve=ownership --remove-destination "$a/." "$b/"
+            run chown -hR "$user:$user" "$b"
             run sync
             run touch "$c"
             ;;
         bind)
             absolute "$a"; absolute "$b"; [ -z "${c:-}" ] || fail "line $line_number: bind takes 2 fields"
+            no_links "$a" "$b"
             run mkdir -p "$a" "$b"
+            no_links "$a" "$b"
             run mount --bind "$a" "$b"
             ;;
         own)
             absolute "$a"; [ -z "${b:-}" ] || fail "line $line_number: own takes 1 field"
-            run chown "$user:$user" "$a"
+            no_links "$a"
+            run chown -h "$user:$user" "$a"
             ;;
         "")
             ;;
