@@ -613,6 +613,31 @@ struct UnixSocketListenerTests {
         #expect(try IPCJSON.decode(HelloAck.self, from: data).status == .ok)
     }
 
+    /// A caller is waiting on every reply, so the listener serves at
+    /// user-initiated QoS: at the default QoS a host whose cores are busy
+    /// with user-initiated work leaves it unscheduled for seconds.
+    @Test func acceptAndServeRunAtUserInitiatedQoS() async throws {
+        let home = try makeIsolatedHome("qos")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let socketURL = try UnixSocketPath.resolve(homeDirectory: home.path)
+        let accepted = QoSBox()
+        let listener = UnixSocketListener(
+            runtime: try isolatedRuntime(),
+            watchdog: IdleWatchdog(seconds: 300),
+            socketURL: socketURL,
+            limits: .standard,
+            afterAccept: { accepted.set(qos_class_self()) }
+        )
+        try listener.start()
+        defer { listener.stop() }
+
+        let client = try retryDarwinConnect(path: socketURL.path)
+        defer { client.close() }
+        let ack = try IPCJSON.decode(HelloAck.self, from: await client.exchange(body: try IPCJSON.encode(Hello())))
+        #expect(ack.status == .ok)
+        #expect(accepted.get() == QOS_CLASS_USER_INITIATED)
+    }
+
     @Test func idleConnectionIsClosedAfterReceiveTimeout() async throws {
         let home = try makeIsolatedHome("rcvto")
         defer { try? FileManager.default.removeItem(at: home) }
@@ -801,6 +826,13 @@ extension DarwinEvaluateClient {
         let held = UncheckedClient(self)
         return try await offPool { try held.client.send(body: body) }
     }
+}
+
+private final class QoSBox: Sendable {
+    private let box = Mutex<qos_class_t?>(nil)
+
+    func set(_ qos: qos_class_t) { box.withLock { $0 = qos } }
+    func get() -> qos_class_t? { box.withLock { $0 } }
 }
 
 private final class OutcomeBox: Sendable {
