@@ -26,7 +26,8 @@
  *
  * Third form, for an MCP server (Sources/RVIsolation/landlock_confine.c):
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
- *                     [--temp PATH]... [--tcp PORT]
+ *                     [--temp PATH]... [--device PATH]... [--tcp PORT]
+ *                     [--listen loopback]
  *                     -- EXECUTABLE ARGV0 [ARG...]
  * closes inherited descriptors, sets NO_NEW_PRIVS, applies the Landlock
  * ruleset the request describes, installs the socket filter
@@ -143,14 +144,20 @@ static int rv_start_confined(int argc, char **argv, int channel) {
     int listener = -1;
     int abi = 0;
     int port = 0;
+    int listens;
 
     executable = rv_landlock_confine(argc, argv, &abi, &port);
-    if (executable < 0 || (port > 0) != (channel >= 0)) {
+    listens = rv_landlock_confine_listens(argc, argv);
+    if (executable >= 0 && listens < 0) {
+        dprintf(STDERR_FILENO, "rv: the agent was not started: --listen needs a --tcp port\n");
+    }
+    if (executable < 0 || (port > 0) != (channel >= 0) || listens < 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     /* Plain TCP sockets only where a connector will connect them; Unix
-     * sockets only where Landlock confines them (ABI 9). */
-    if (rv_socket_filter_install(port > 0, abi >= 9, &listener) != 0) {
+     * sockets only where Landlock confines them (ABI 9); bind and listen
+     * through the connector only in the agent cage (--listen loopback). */
+    if (rv_socket_filter_install(port > 0, abi >= 9, listens, &listener) != 0) {
         dprintf(STDERR_FILENO, "rv mcp: the server was not started: the socket filter could not be installed: %s\n",
             strerror(errno));
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
@@ -178,7 +185,7 @@ static int rv_start_confined(int argc, char **argv, int channel) {
 
 /* A cage with a port: the server is this process's child, and this
  * process stays outside the cage as its connector (proxy_connector.c). */
-static int rv_run_connected(int argc, char **argv, unsigned short port) {
+static int rv_run_connected(int argc, char **argv, unsigned short port, int listens) {
     sigset_t relayed;
     pid_t self = getpid();
     pid_t server;
@@ -235,7 +242,7 @@ static int rv_run_connected(int argc, char **argv, unsigned short port) {
     }
     close(null);
     close(channel[0]);
-    return rv_connector_serve(listener, server, port);
+    return rv_connector_serve(listener, server, port, listens);
 }
 
 static int rv_run_confined(int argc, char **argv) {
@@ -247,7 +254,8 @@ static int rv_run_confined(int argc, char **argv) {
     }
     port = rv_landlock_confine_port(argc, argv);
     if (port > 0) {
-        return rv_run_connected(argc, argv, (unsigned short)port);
+        /* -1 (malformed): the cage refuses it before anything runs. */
+        return rv_run_connected(argc, argv, (unsigned short)port, rv_landlock_confine_listens(argc, argv) == 1);
     }
     /* A malformed request too: rv_landlock_confine says what is wrong. */
     return rv_start_confined(argc, argv, -1);

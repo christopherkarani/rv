@@ -4,8 +4,23 @@
  * landlock_apply.c and shares its syscall wrappers.
  *
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
- *                     [--temp PATH]... [--tcp PORT]
+ *                     [--temp PATH]... [--device PATH]... [--tcp PORT]
+ *                     [--listen loopback]
  *                     -- EXECUTABLE ARGV0 [ARG...]
+ *
+ * --device and --listen are the agent cage's (Sources/RVIsolation/
+ * LinuxAgentCage.swift); an MCP server never gets them:
+ *
+ *   --device PATH     read, write and `ioctl` on the devices beneath PATH
+ *                     (ABI 5 handles ioctl). The agent cage names
+ *                     /dev/ptmx and /dev/pts, so a build or test can open
+ *                     a new terminal. TIOCSTI still needs the terminal to
+ *                     be the caller's controlling one (or CAP_SYS_ADMIN),
+ *                     so another terminal of the user's takes no input.
+ *   --listen loopback the cage may listen on loopback and connect to
+ *                     what it listens on itself. Still no Landlock rule:
+ *                     the connector binds, listens and connects for it
+ *                     (proxy_connector.c). Needs --tcp.
  *
  * In this process, before exec: NO_NEW_PRIVS, then one ruleset that
  * handles every file, network and scope right this file knows (through
@@ -81,6 +96,13 @@ struct rv_ruleset_attr {
  * TIOCSTI) is not a file write. Descriptors the server inherits are not
  * affected. */
 #define RV_FS_NEVER_GRANTED LANDLOCK_ACCESS_FS_IOCTL_DEV
+
+/* What a --device rule grants, before masking with what the kernel
+ * handles. No MAKE_* or REMOVE_*: a device directory is not a place to
+ * create files. */
+#define RV_FS_DEVICE_RIGHTS                                                                      \
+    (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_READ_DIR \
+        | LANDLOCK_ACCESS_FS_IOCTL_DEV)
 
 #define RV_FS_READ_RIGHTS \
     (LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR)
@@ -244,6 +266,18 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
                 close(ruleset_fd);
                 return -1;
             }
+        } else if (strcmp(argv[index], "--device") == 0) {
+            if (rv_confine_allow_path(ruleset_fd, argv[index + 1], RV_FS_DEVICE_RIGHTS & handled_fs, 0) != 0) {
+                close(ruleset_fd);
+                return -1;
+            }
+        } else if (strcmp(argv[index], "--listen") == 0) {
+            /* No Landlock rule either; read by rv_landlock_confine_listens. */
+            if (strcmp(argv[index + 1], "loopback") != 0) {
+                close(ruleset_fd);
+                rv_confine_fail("the confined listener is not loopback", argv[index + 1]);
+                return -1;
+            }
         } else if (strcmp(argv[index], "--tcp") == 0) {
             /* No Landlock rule: a port rule would allow the port on every
              * host. The connector makes these connections (proxy_connector.c). */
@@ -296,6 +330,27 @@ int rv_landlock_confine_port(int argc, char **argv) {
     return index < argc && strcmp(argv[index], "--") == 0 ? found : -1;
 }
 
+/* Whether the request asks for loopback listening (--listen loopback):
+ * 1 or 0, or -1 when it asks without a --tcp port, which carries the
+ * connector that does the listening, or the request is malformed. */
+int rv_landlock_confine_listens(int argc, char **argv) {
+    int index;
+    int listens = 0;
+
+    for (index = 3; index + 1 < argc && strcmp(argv[index], "--") != 0; index += 2) {
+        if (strcmp(argv[index], "--listen") == 0) {
+            if (listens != 0 || strcmp(argv[index + 1], "loopback") != 0) {
+                return -1;
+            }
+            listens = 1;
+        }
+    }
+    if (listens && rv_landlock_confine_port(argc, argv) <= 0) {
+        return -1;
+    }
+    return listens;
+}
+
 /* The running kernel's Landlock ABI; 0 when it has none. */
 int rv_landlock_abi(void) {
     int abi = rv_sys_landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
@@ -313,6 +368,12 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
 }
 
 int rv_landlock_confine_port(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    return -1;
+}
+
+int rv_landlock_confine_listens(int argc, char **argv) {
     (void)argc;
     (void)argv;
     return -1;

@@ -20,7 +20,15 @@
  *             the cage (proxy_connector.c), which makes the connection
  *             to the proxy itself or refuses it
  *   listen    refused while TCP sockets exist: one never bound would
- *             pick a port and accept connections
+ *             pick a port and accept connections. In the agent cage
+ *             (--listen loopback) it is handed to the connector instead,
+ *             which listens only on a socket it bound to loopback itself
+ *   bind      in the agent cage, handed to the connector, which binds
+ *             internet sockets to loopback only; elsewhere left to
+ *             Landlock, which refuses every TCP bind
+ *   setsockopt  SO_REUSEPORT is refused in the agent cage: a socket that
+ *             shares a port could take connections meant for another
+ *             program of the user's on that port
  *   send      `sendto`, `sendmsg` and `sendmmsg` with MSG_FASTOPEN are
  *             refused
  *   io_uring  `io_uring_setup`, `_enter` and `_register` answer ENOSYS,
@@ -88,11 +96,17 @@
  * connector, so plain TCP sockets may exist; `*listener` is then the
  * descriptor the connector reads the cage's `connect` calls from, and -1
  * otherwise. `unix_allowed`: Landlock confines AF_UNIX sockets on this
- * kernel. 0, or -1 with errno set. */
-static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int *listener) {
+ * kernel. `loopback_listen` (only with `inet_allowed`): the connector
+ * also carries out the cage's `bind` and `listen`. 0, or -1 with errno
+ * set. */
+static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loopback_listen, int *listener) {
+    const int serves = inet_allowed && loopback_listen;
     const unsigned int inet = inet_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
     const unsigned int local = unix_allowed ? RV_SECCOMP_ALLOW : RV_SECCOMP_DENY;
-    const unsigned int listening = inet_allowed ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW;
+    const unsigned int listening =
+        serves ? SECCOMP_RET_USER_NOTIF : (inet_allowed ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW);
+    const unsigned int binding = serves ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
+    const unsigned int sharing = serves ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW;
     const unsigned int connecting = inet_allowed ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     int installed;
     /* Each jump is "skip this many instructions": (if equal, if not). */
@@ -113,6 +127,18 @@ static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int *lis
 
         RV_IF_EQUAL(SYS_listen, 0, 1),
         RV_RETURN(listening),
+        RV_IF_EQUAL(SYS_bind, 0, 1),
+        RV_RETURN(binding),
+
+        /* setsockopt(fd, level, name, ...): SO_REUSEPORT */
+        RV_IF_EQUAL(SYS_setsockopt, 0, 6),
+        RV_LOAD(RV_SECCOMP_ARG(1)),
+        RV_IF_EQUAL(SOL_SOCKET, 0, 3),
+        RV_LOAD(RV_SECCOMP_ARG(2)),
+        RV_IF_EQUAL(SO_REUSEPORT, 0, 1),
+        RV_RETURN(sharing),
+        RV_RETURN(RV_SECCOMP_ALLOW),
+
         RV_IF_EQUAL(SYS_connect, 0, 1),
         RV_RETURN(connecting),
 
@@ -191,9 +217,10 @@ static int rv_socket_filter_available(void) {
 
 #else
 
-static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int *listener) {
+static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loopback_listen, int *listener) {
     (void)inet_allowed;
     (void)unix_allowed;
+    (void)loopback_listen;
     (void)listener;
     return -1;
 }

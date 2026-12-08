@@ -24,6 +24,27 @@
  * it; if the server puts an internet socket under that number in
  * between, the kernel's own `connect` is the one Landlock refuses.
  *
+ * In the agent cage (--listen loopback) this process also carries out
+ * the cage's `bind` and `listen`, so that a dev server or a test server
+ * can listen on loopback and the cage can reach it:
+ *
+ *   - `bind` on an internet socket: this process binds its own copy to
+ *     the loopback address of the asked family (a wildcard address is
+ *     narrowed to loopback; any other address is refused), and records
+ *     the socket's inode;
+ *   - `listen`: on an internet socket only one this process bound, still
+ *     on loopback; a Unix socket listens as asked;
+ *   - `connect` to loopback on a port other than the proxy's: made only
+ *     when the socket listening there (read from /proc/net/tcp and tcp6)
+ *     is one this process bound for the cage, and made to that socket's
+ *     own address. A port the cage closed and another program took is
+ *     not the cage's any more, so it is refused.
+ *
+ * A `bind` on a socket that is not an internet socket is handed back to
+ * the kernel, as `connect` is. A `listen` never is: an unbound internet
+ * socket swapped in under that number would pick a port on every
+ * address.
+ *
  * The gateway holds this process, not the server: it relays the
  * server's exit and the signals sent to it, kills a server that outlives
  * SIGTERM, and the server is killed if this process is.
@@ -43,6 +64,7 @@
 #include <sys/resource.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -185,29 +207,309 @@ static int rv_connector_can_serve(pid_t server) {
     return errno == EBADF;
 }
 
-/* The answer to one `connect` the cage made. */
-static void rv_connector_answer(
-    int listener, const struct seccomp_notif *request, struct seccomp_notif_resp *answer, unsigned short port) {
+
+/* How many sockets the cage may have bound through this process that
+ * are still known; the oldest is forgotten first, and a connection to a
+ * forgotten one is refused. */
+#define RV_CONNECTOR_BOUND_LIMIT 1024
+
+struct rv_connector_state {
+    unsigned short proxy_port;
+    int loopback_listen;
+    /* Inodes of the sockets bound for the cage, a ring. */
+    unsigned long bound[RV_CONNECTOR_BOUND_LIMIT];
+    size_t bound_count;
+    size_t bound_next;
+};
+
+static void rv_connector_remember(struct rv_connector_state *state, unsigned long inode) {
+    state->bound[state->bound_next] = inode;
+    state->bound_next = (state->bound_next + 1) % RV_CONNECTOR_BOUND_LIMIT;
+    if (state->bound_count < RV_CONNECTOR_BOUND_LIMIT) {
+        state->bound_count++;
+    }
+}
+
+static int rv_connector_remembers(const struct rv_connector_state *state, unsigned long inode) {
+    size_t index;
+    for (index = 0; index < state->bound_count; index++) {
+        if (state->bound[index] == inode) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static unsigned long rv_connector_inode(int sock) {
+    struct stat info;
+    return fstat(sock, &info) == 0 ? (unsigned long)info.st_ino : 0;
+}
+
+static int rv_connector_is_loopback4(const struct sockaddr_in *address) {
+    return (ntohl(address->sin_addr.s_addr) >> 24) == IN_LOOPBACKNET;
+}
+
+static int rv_connector_is_loopback6(const struct sockaddr_in6 *address) {
+    return IN6_IS_ADDR_LOOPBACK(&address->sin6_addr)
+        || (IN6_IS_ADDR_V4MAPPED(&address->sin6_addr) && address->sin6_addr.s6_addr[12] == IN_LOOPBACKNET);
+}
+
+/* One hex digit's value, or -1. */
+static int rv_connector_hex(char digit) {
+    if (digit >= '0' && digit <= '9') {
+        return digit - '0';
+    }
+    if (digit >= 'A' && digit <= 'F') {
+        return digit - 'A' + 10;
+    }
+    if (digit >= 'a' && digit <= 'f') {
+        return digit - 'a' + 10;
+    }
+    return -1;
+}
+
+/* Parses a /proc/net/tcp{,6} address ("0100007F:1F90"): `bytes` raw
+ * address bytes as the kernel prints them (each 32-bit word in host
+ * order), then the port. 0 or -1. */
+static int rv_connector_parse_address(const char *text, unsigned char *raw, size_t bytes, unsigned short *port) {
+    size_t index;
+    unsigned int value = 0;
+    for (index = 0; index < bytes * 2; index++) {
+        int high = rv_connector_hex(text[index]);
+        if (high < 0) {
+            return -1;
+        }
+        if (index % 2 == 1) {
+            raw[index / 2] = (unsigned char)((rv_connector_hex(text[index - 1]) << 4) | high);
+        }
+    }
+    if (text[bytes * 2] != ':') {
+        return -1;
+    }
+    for (index = bytes * 2 + 1; index < bytes * 2 + 5; index++) {
+        int digit = rv_connector_hex(text[index]);
+        if (digit < 0) {
+            return -1;
+        }
+        value = (value << 4) | (unsigned int)digit;
+    }
+    *port = (unsigned short)value;
+    return 0;
+}
+
+/* The address of the listening socket on loopback port `port` that this
+ * process bound for the cage, from /proc/net/tcp (`family` AF_INET) or
+ * tcp6. 1 when found, 0 when not. Each 32-bit word of the printed
+ * address is in host order; this process runs on the host it reads. */
+static int rv_connector_find_listener(
+    const struct rv_connector_state *state, int family, unsigned short port, struct sockaddr_storage *found) {
+    const char *path = family == AF_INET ? "/proc/net/tcp" : "/proc/net/tcp6";
+    const size_t bytes = family == AF_INET ? 4 : 16;
+    char line[512];
+    FILE *table = fopen(path, "re");
+    int result = 0;
+
+    if (table == NULL) {
+        return 0;
+    }
+    /* The header line. */
+    if (fgets(line, sizeof(line), table) == NULL) {
+        fclose(table);
+        return 0;
+    }
+    while (result == 0 && fgets(line, sizeof(line), table) != NULL) {
+        unsigned char raw[16];
+        unsigned short local_port;
+        unsigned long inode;
+        char local[64];
+        char remote[64];
+        char status[8];
+        uint32_t word;
+        size_t index;
+
+        if (sscanf(line, " %*s %63s %63s %7s %*s %*s %*s %*s %*s %lu", local, remote, status, &inode) != 4) {
+            continue;
+        }
+        if (strcmp(status, "0A") != 0 || rv_connector_parse_address(local, raw, bytes, &local_port) != 0
+            || local_port != port || !rv_connector_remembers(state, inode)) {
+            continue;
+        }
+        /* The kernel prints each word with %08X of its in-memory value. */
+        for (index = 0; index < bytes; index += 4) {
+            word = ((uint32_t)raw[index] << 24) | ((uint32_t)raw[index + 1] << 16) | ((uint32_t)raw[index + 2] << 8)
+                | (uint32_t)raw[index + 3];
+            memcpy(&raw[index], &word, 4);
+        }
+        memset(found, 0, sizeof(*found));
+        if (family == AF_INET) {
+            struct sockaddr_in *address = (struct sockaddr_in *)found;
+            address->sin_family = AF_INET;
+            address->sin_port = htons(port);
+            memcpy(&address->sin_addr, raw, 4);
+            result = rv_connector_is_loopback4(address);
+        } else {
+            struct sockaddr_in6 *address = (struct sockaddr_in6 *)found;
+            address->sin6_family = AF_INET6;
+            address->sin6_port = htons(port);
+            memcpy(&address->sin6_addr, raw, 16);
+            result = rv_connector_is_loopback6(address);
+        }
+    }
+    fclose(table);
+    return result;
+}
+
+/* Reads what `connect` or `bind` (fd, address, length) asked for, into
+ * `asked`. 0, or a negative errno. */
+static int rv_connector_read_address(
+    pid_t process, const struct seccomp_notif *request, struct sockaddr_storage *asked, size_t *length) {
+    struct iovec local;
+    struct iovec remote;
+
+    if ((int)request->data.args[2] < (int)sizeof(sa_family_t)) {
+        return -EINVAL;
+    }
+    *length = (size_t)(int)request->data.args[2];
+    if (*length > sizeof(*asked)) {
+        *length = sizeof(*asked);
+    }
+    memset(asked, 0, sizeof(*asked));
+    local.iov_base = asked;
+    local.iov_len = *length;
+    remote.iov_base = (void *)(unsigned long)request->data.args[1];
+    remote.iov_len = *length;
+    if (process_vm_readv(process, &local, 1, &remote, 1, 0) != (ssize_t)*length) {
+        return -EFAULT;
+    }
+    return 0;
+}
+
+/* `bind` on the cage's internet socket `sock`: to loopback only. */
+static int rv_connector_bind(struct rv_connector_state *state, int sock, int domain,
+    const struct sockaddr_storage *asked, size_t length) {
+    struct sockaddr_in to4;
+    struct sockaddr_in6 to6;
+    const struct sockaddr_in *asked4 = (const struct sockaddr_in *)asked;
+    const struct sockaddr_in6 *asked6 = (const struct sockaddr_in6 *)asked;
+    int result;
+
+    if (domain == AF_INET && asked->ss_family == AF_INET && length >= sizeof(*asked4)) {
+        memset(&to4, 0, sizeof(to4));
+        to4.sin_family = AF_INET;
+        to4.sin_port = asked4->sin_port;
+        if (asked4->sin_addr.s_addr == htonl(INADDR_ANY)) {
+            to4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        } else if (rv_connector_is_loopback4(asked4)) {
+            to4.sin_addr = asked4->sin_addr;
+        } else {
+            return -EACCES;
+        }
+        result = bind(sock, (const struct sockaddr *)&to4, sizeof(to4));
+    } else if (domain == AF_INET6 && asked->ss_family == AF_INET6 && length >= sizeof(*asked6)) {
+        memset(&to6, 0, sizeof(to6));
+        to6.sin6_family = AF_INET6;
+        to6.sin6_port = asked6->sin6_port;
+        if (IN6_IS_ADDR_UNSPECIFIED(&asked6->sin6_addr)) {
+            to6.sin6_addr = in6addr_loopback;
+        } else if (rv_connector_is_loopback6(asked6)) {
+            to6.sin6_addr = asked6->sin6_addr;
+        } else {
+            return -EACCES;
+        }
+        result = bind(sock, (const struct sockaddr *)&to6, sizeof(to6));
+    } else {
+        return -EACCES;
+    }
+    if (result != 0) {
+        return -errno;
+    }
+    rv_connector_remember(state, rv_connector_inode(sock));
+    return 0;
+}
+
+/* `listen` on the cage's socket `sock`. */
+static int rv_connector_listen(const struct rv_connector_state *state, int sock, int domain, int backlog) {
+    struct sockaddr_storage bound;
+    socklen_t size = sizeof(bound);
+
+    if (domain == AF_INET || domain == AF_INET6) {
+        memset(&bound, 0, sizeof(bound));
+        if (getsockname(sock, (struct sockaddr *)&bound, &size) != 0) {
+            return -errno;
+        }
+        if (!rv_connector_remembers(state, rv_connector_inode(sock))) {
+            return -EACCES;
+        }
+        if (bound.ss_family == AF_INET) {
+            const struct sockaddr_in *address = (const struct sockaddr_in *)&bound;
+            if (address->sin_port == 0 || !rv_connector_is_loopback4(address)) {
+                return -EACCES;
+            }
+        } else if (bound.ss_family == AF_INET6) {
+            const struct sockaddr_in6 *address = (const struct sockaddr_in6 *)&bound;
+            if (address->sin6_port == 0 || !rv_connector_is_loopback6(address)) {
+                return -EACCES;
+            }
+        } else {
+            return -EACCES;
+        }
+    } else if (domain != AF_UNIX) {
+        return -EACCES;
+    }
+    return listen(sock, backlog) == 0 ? 0 : -errno;
+}
+
+/* `connect` to loopback `port` that is not the proxy's: to a socket this
+ * process bound for the cage, at that socket's own address. */
+static int rv_connector_connect_local(const struct rv_connector_state *state, int sock, int domain, unsigned short port) {
+    struct sockaddr_storage target;
+    struct sockaddr_in6 mapped;
+
+    if (domain == AF_INET) {
+        if (!rv_connector_find_listener(state, AF_INET, port, &target)) {
+            return -ECONNREFUSED;
+        }
+        return connect(sock, (const struct sockaddr *)&target, sizeof(struct sockaddr_in)) == 0 ? 0 : -errno;
+    }
+    if (rv_connector_find_listener(state, AF_INET6, port, &target)) {
+        return connect(sock, (const struct sockaddr *)&target, sizeof(struct sockaddr_in6)) == 0 ? 0 : -errno;
+    }
+    if (rv_connector_find_listener(state, AF_INET, port, &target)) {
+        /* An IPv6 socket reaches an IPv4 listener at ::ffff:127.x.y.z. */
+        memset(&mapped, 0, sizeof(mapped));
+        mapped.sin6_family = AF_INET6;
+        mapped.sin6_port = htons(port);
+        mapped.sin6_addr.s6_addr[10] = 0xff;
+        mapped.sin6_addr.s6_addr[11] = 0xff;
+        memcpy(&mapped.sin6_addr.s6_addr[12], &((const struct sockaddr_in *)&target)->sin_addr, 4);
+        return connect(sock, (const struct sockaddr *)&mapped, sizeof(mapped)) == 0 ? 0 : -errno;
+    }
+    return -ECONNREFUSED;
+}
+
+/* The answer to one `connect`, `bind` or `listen` the cage made. */
+static void rv_connector_answer(int listener, const struct seccomp_notif *request,
+    struct seccomp_notif_resp *answer, struct rv_connector_state *state) {
+    const unsigned short port = state->proxy_port;
     struct sockaddr_storage asked;
     struct sockaddr_in to_proxy;
     struct sockaddr_in6 to_proxy6;
     struct sockaddr unspecified;
     const struct sockaddr_in *asked4 = (const struct sockaddr_in *)&asked;
     const struct sockaddr_in6 *asked6 = (const struct sockaddr_in6 *)&asked;
-    struct iovec local;
-    struct iovec remote;
     socklen_t size = sizeof(int);
     size_t length;
     pid_t process;
     int domain = 0;
     int result;
     int sock;
+    const int nr = request->data.nr;
 
     answer->id = request->id;
     answer->val = 0;
     answer->flags = 0;
     answer->error = -EACCES;
-    if (request->data.nr != SYS_connect) {
+    if (nr != SYS_connect && !(state->loopback_listen && (nr == SYS_bind || nr == SYS_listen))) {
         return;
     }
     process = rv_connector_process((pid_t)request->pid);
@@ -226,6 +528,11 @@ static void rv_connector_answer(
         close(sock);
         return;
     }
+    if (nr == SYS_listen) {
+        answer->error = rv_connector_listen(state, sock, domain, (int)request->data.args[1]);
+        close(sock);
+        return;
+    }
     if (domain != AF_INET && domain != AF_INET6) {
         /* The kernel carries it out, and Landlock decides it there. */
         answer->error = 0;
@@ -236,22 +543,14 @@ static void rv_connector_answer(
 
     /* connect(fd, address, length): what was asked for, to refuse what
      * is not the proxy. */
-    if ((int)request->data.args[2] < (int)sizeof(sa_family_t)) {
-        answer->error = -EINVAL;
+    result = rv_connector_read_address(process, request, &asked, &length);
+    if (result != 0) {
+        answer->error = result;
         close(sock);
         return;
     }
-    length = (size_t)(int)request->data.args[2];
-    if (length > sizeof(asked)) {
-        length = sizeof(asked);
-    }
-    memset(&asked, 0, sizeof(asked));
-    local.iov_base = &asked;
-    local.iov_len = length;
-    remote.iov_base = (void *)(unsigned long)request->data.args[1];
-    remote.iov_len = length;
-    if (process_vm_readv(process, &local, 1, &remote, 1, 0) != (ssize_t)length) {
-        answer->error = -EFAULT;
+    if (nr == SYS_bind) {
+        answer->error = rv_connector_bind(state, sock, domain, &asked, length);
         close(sock);
         return;
     }
@@ -281,6 +580,16 @@ static void rv_connector_answer(
         to_proxy6.sin6_addr.s6_addr[12] = IN_LOOPBACKNET;
         to_proxy6.sin6_addr.s6_addr[15] = 1;
         result = connect(sock, (const struct sockaddr *)&to_proxy6, sizeof(to_proxy6));
+    } else if (state->loopback_listen && domain == AF_INET && asked.ss_family == AF_INET && length >= sizeof(*asked4)
+        && rv_connector_is_loopback4(asked4)) {
+        answer->error = rv_connector_connect_local(state, sock, domain, ntohs(asked4->sin_port));
+        close(sock);
+        return;
+    } else if (state->loopback_listen && domain == AF_INET6 && asked.ss_family == AF_INET6
+        && length >= sizeof(*asked6) && rv_connector_is_loopback6(asked6)) {
+        answer->error = rv_connector_connect_local(state, sock, domain, ntohs(asked6->sin6_port));
+        close(sock);
+        return;
     } else {
         close(sock);
         return;
@@ -328,7 +637,8 @@ static void rv_connector_signals(sigset_t *signals) {
 
 /* Serves the cage's connections until `server` ends; returns the exit
  * status for this process (or dies of the signal the server died of). */
-static int rv_connector_serve(int listener, pid_t server, unsigned short port) {
+static int rv_connector_serve(int listener, pid_t server, unsigned short port, int loopback_listen) {
+    static struct rv_connector_state state;
     struct seccomp_notif_sizes sizes;
     struct seccomp_notif *request;
     struct seccomp_notif_resp *answer;
@@ -343,6 +653,9 @@ static int rv_connector_serve(int listener, pid_t server, unsigned short port) {
     int ready;
     int wait;
 
+    memset(&state, 0, sizeof(state));
+    state.proxy_port = port;
+    state.loopback_listen = loopback_listen;
     rv_connector_signals(&signals);
     signal_fd = signalfd(-1, &signals, SFD_CLOEXEC);
     request_size = sizeof(*request);
@@ -398,7 +711,7 @@ static int rv_connector_serve(int listener, pid_t server, unsigned short port) {
             memset(request, 0, request_size);
             memset(answer, 0, answer_size);
             if (ioctl(listener, SECCOMP_IOCTL_NOTIF_RECV, request) == 0) {
-                rv_connector_answer(listener, request, answer, port);
+                rv_connector_answer(listener, request, answer, &state);
                 /* A caller that is gone by now has no use for the answer. */
                 (void)ioctl(listener, SECCOMP_IOCTL_NOTIF_SEND, answer);
             }
