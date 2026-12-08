@@ -26,6 +26,9 @@
  *   bind      in the agent cage, handed to the connector, which binds
  *             internet sockets to loopback only; elsewhere left to
  *             Landlock, which refuses every TCP bind
+ *   AF_UNIX   in the agent cage, stream and sequenced-packet sockets on
+ *             every kernel: the connector carries out their `connect`
+ *             and `listen` (a datagram socket still needs ABI 9)
  *   setsockopt  SO_REUSEPORT is refused in the agent cage: a socket that
  *             shares a port could take connections meant for another
  *             program of the user's on that port
@@ -107,6 +110,7 @@ static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loop
         serves ? SECCOMP_RET_USER_NOTIF : (inet_allowed ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW);
     const unsigned int binding = serves ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     const unsigned int sharing = serves ? RV_SECCOMP_DENY : RV_SECCOMP_ALLOW;
+    const unsigned int local_stream = serves ? RV_SECCOMP_ALLOW : local;
     const unsigned int connecting = inet_allowed ? SECCOMP_RET_USER_NOTIF : RV_SECCOMP_ALLOW;
     int installed;
     /* Each jump is "skip this many instructions": (if equal, if not). */
@@ -171,8 +175,14 @@ static int rv_socket_filter_install(int inet_allowed, int unix_allowed, int loop
         RV_RETURN(RV_SECCOMP_ALLOW),
         /* socket(family, type, protocol) */
         RV_LOAD(RV_SECCOMP_ARG(0)),
-        RV_IF_EQUAL(AF_UNIX, 0, 1),
+        RV_IF_EQUAL(AF_UNIX, 0, 6),
+        RV_LOAD(RV_SECCOMP_ARG(1)),
+        BPF_STMT(BPF_ALU | BPF_AND | BPF_K, ~(unsigned int)(SOCK_NONBLOCK | SOCK_CLOEXEC)),
+        RV_IF_EQUAL(SOCK_STREAM, 1, 0),
+        RV_IF_EQUAL(SOCK_SEQPACKET, 0, 1),
+        RV_RETURN(local_stream),
         RV_RETURN(local),
+        RV_LOAD(RV_SECCOMP_ARG(0)),
         RV_IF_EQUAL(AF_INET, 1, 0),
         RV_IF_EQUAL(AF_INET6, 0, 6),
         RV_LOAD(RV_SECCOMP_ARG(1)),

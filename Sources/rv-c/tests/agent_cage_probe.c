@@ -17,6 +17,11 @@
  *   reuseport           set SO_REUSEPORT
  *   udp                 make a UDP socket
  *   pty                 open a new terminal pair and read its settings
+ *   unix-serve PATH     listen on a Unix socket at PATH, connect to it,
+ *                       accept, pass one byte
+ *   unix-connect PATH   connect to the Unix socket at PATH
+ *   unix-outside PATH   (not caged) listen on a Unix socket at PATH, accept
+ *                       forever
  *   outside PORTFILE    (not caged) listen on 127.0.0.1:0, write the port
  *                       to PORTFILE, accept forever
  */
@@ -29,6 +34,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/un.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -98,6 +104,14 @@ static int serve(int family, const char *address) {
     return byte == 'x' ? 0 : 201;
 }
 
+static struct sockaddr_un unix_address(const char *path) {
+    struct sockaddr_un address;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    strncpy(address.sun_path, path, sizeof(address.sun_path) - 1);
+    return address;
+}
+
 int main(int argc, char **argv) {
     const char *op = argc > 1 ? argv[1] : "";
     const char *arg = argc > 2 ? argv[2] : "";
@@ -143,6 +157,35 @@ int main(int argc, char **argv) {
         slave = open(ptsname(master), O_RDWR | O_NOCTTY);
         if (slave < 0) return fail();
         return tcgetattr(slave, &settings) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "unix-serve") == 0 || strcmp(op, "unix-outside") == 0) {
+        struct sockaddr_un address = unix_address(arg);
+        int server = socket(AF_UNIX, SOCK_STREAM, 0);
+        int client;
+        int accepted;
+        char byte = 0;
+        if (server < 0) return fail();
+        if (bind(server, (struct sockaddr *)&address, sizeof(address)) != 0) return fail();
+        if (listen(server, 4) != 0) return fail();
+        if (strcmp(op, "unix-outside") == 0) {
+            for (;;) {
+                accepted = accept(server, NULL, NULL);
+                if (accepted >= 0) close(accepted);
+            }
+        }
+        client = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (client < 0) return fail();
+        if (connect(client, (struct sockaddr *)&address, sizeof(address)) != 0) return fail();
+        accepted = accept(server, NULL, NULL);
+        if (accepted < 0) return fail();
+        if (write(client, "x", 1) != 1 || read(accepted, &byte, 1) != 1) return fail();
+        return byte == 'x' ? 0 : 201;
+    }
+    if (strcmp(op, "unix-connect") == 0) {
+        struct sockaddr_un address = unix_address(arg);
+        int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (sock < 0) return fail();
+        return connect(sock, (struct sockaddr *)&address, sizeof(address)) == 0 ? 0 : fail();
     }
     if (strcmp(op, "outside") == 0) {
         struct sockaddr_in at = { .sin_family = AF_INET };

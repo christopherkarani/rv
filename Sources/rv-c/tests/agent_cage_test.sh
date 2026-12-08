@@ -100,6 +100,25 @@ expect listen-unbound-refused "$EACCES" agent listen-unbound
 expect reuseport-refused "$EACCES" agent reuseport
 expect udp-refused "$EACCES" agent udp
 
+# Unix sockets, on every kernel: the cage reaches the ones it listens
+# on, wherever Landlock let it make them, and no other program's, not
+# even through a hard link made inside a write root.
+"$PROBE" unix-outside "$WORK/outside/host.sock" </dev/null >/dev/null 2>&1 &
+OUTSIDE_PIDS+=("$!")
+for _ in $(seq 1 100); do [[ -S "$WORK/outside/host.sock" ]] && break; sleep 0.05; done
+ln "$WORK/outside/host.sock" "$WORK/project/linked.sock"
+ln -s "$WORK/outside/host.sock" "$WORK/project/symlinked.sock"
+expect unix-serve-in-project 0 agent unix-serve "$WORK/project/own.sock"
+expect unix-serve-relative 0 "$HELPER" "${AGENT[@]}" -- /bin/sh sh -c "cd '$WORK/project' && exec '$PROBE' unix-serve rel.sock"
+expect unix-serve-in-shared-scratch 0 "$HELPER" "${AGENT[@]}" --temp /tmp -- "$PROBE" agent_cage_probe unix-serve "$WORK/scratch.sock"
+expect unix-connect-outside-refused "$EACCES" agent unix-connect "$WORK/outside/host.sock"
+expect unix-connect-hard-link-refused "$EACCES" agent unix-connect "$WORK/project/linked.sock"
+expect unix-connect-symlink-refused "$EACCES" agent unix-connect "$WORK/project/symlinked.sock"
+expect unix-serve-outside-refused "$EACCES" agent unix-serve "$WORK/outside/made.sock"
+if [[ "$ABI" -lt 9 ]]; then
+  expect mcp-unix-refused-below-abi-9 "$EACCES" mcp unix-serve "$WORK/project/mcp.sock"
+fi
+
 # The MCP server cage is unchanged: no listening, no other port.
 expect mcp-serve-refused "$EACCES" mcp serve 127.0.0.1
 expect mcp-connect-host-port-refused "$EACCES" mcp connect "$HOST_PORT"

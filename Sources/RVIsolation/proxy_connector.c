@@ -40,10 +40,25 @@
  *     own address. A port the cage closed and another program took is
  *     not the cage's any more, so it is refused.
  *
+ * Unix sockets in the agent cage go through this process too, on every
+ * kernel (Landlock confines them only from ABI 9, and even then by the
+ * path used, so a hard link to another program's socket made inside a
+ * write root would pass):
+ *
+ *   - `listen` on one: this process listens on its copy and records it;
+ *   - `connect` to a path: made only when the socket bound there is
+ *     listening and is one this process listened on for the cage (the
+ *     kernel's socket diagnostics map the path's inode to the socket),
+ *     through an O_PATH descriptor of that inode, so the path cannot be
+ *     swapped in between;
+ *   - an abstract address: handed to the kernel from ABI 6, where
+ *     Landlock scopes abstract sockets to the cage, refused below it.
+ *
  * A `bind` on a socket that is not an internet socket is handed back to
- * the kernel, as `connect` is. A `listen` never is: an unbound internet
- * socket swapped in under that number would pick a port on every
- * address.
+ * the kernel (Landlock decides where a socket file may be made), as an
+ * MCP server's Unix `connect` is. A `listen` never is: an unbound
+ * internet socket swapped in under that number would pick a port on
+ * every address.
  *
  * The gateway holds this process, not the server: it relays the
  * server's exit and the signals sent to it, kills a server that outlives
@@ -53,7 +68,14 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/netlink.h>
+#include <linux/rtnetlink.h>
 #include <linux/seccomp.h>
+#include <linux/sock_diag.h>
+#include <linux/unix_diag.h>
+#include <stddef.h>
+#include <sys/sysmacros.h>
+#include <sys/un.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <signal.h>
@@ -216,6 +238,8 @@ static int rv_connector_can_serve(pid_t server) {
 struct rv_connector_state {
     unsigned short proxy_port;
     int loopback_listen;
+    /* The kernel's Landlock ABI: abstract Unix sockets are scoped from 6. */
+    int abi;
     /* Inodes of the sockets bound for the cage, a ring. */
     unsigned long bound[RV_CONNECTOR_BOUND_LIMIT];
     size_t bound_count;
@@ -384,6 +408,128 @@ static int rv_connector_read_address(
     return 0;
 }
 
+
+/* The socket inode (sockfs) of the listening Unix socket bound at the
+ * file `dev`/`ino`, from the kernel's socket diagnostics; 0 when none is
+ * listening there or the diagnostics cannot be read. */
+static unsigned long rv_connector_unix_listener(dev_t dev, ino_t ino) {
+    struct {
+        struct nlmsghdr header;
+        struct unix_diag_req request;
+    } ask;
+    struct sockaddr_nl kernel;
+    /* The kernel's own encoding of a device number, as diagnostics print it. */
+    const unsigned int wanted_dev = (major(dev) << 20) | minor(dev);
+    unsigned long found = 0;
+    long buffer[8192 / sizeof(long)];
+    int done = 0;
+    int link = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_SOCK_DIAG);
+
+    if (link < 0) {
+        return 0;
+    }
+    memset(&ask, 0, sizeof(ask));
+    ask.header.nlmsg_len = sizeof(ask);
+    ask.header.nlmsg_type = SOCK_DIAG_BY_FAMILY;
+    ask.header.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
+    ask.request.sdiag_family = AF_UNIX;
+    ask.request.udiag_states = 1u << 10; /* TCP_LISTEN */
+    ask.request.udiag_show = UDIAG_SHOW_VFS;
+    memset(&kernel, 0, sizeof(kernel));
+    kernel.nl_family = AF_NETLINK;
+    if (sendto(link, &ask, sizeof(ask), 0, (struct sockaddr *)&kernel, sizeof(kernel)) != (ssize_t)sizeof(ask)) {
+        close(link);
+        return 0;
+    }
+    while (!done) {
+        ssize_t count = recv(link, buffer, sizeof(buffer), 0);
+        struct nlmsghdr *header = (struct nlmsghdr *)buffer;
+        if (count <= 0) {
+            break;
+        }
+        for (; NLMSG_OK(header, (unsigned int)count); header = NLMSG_NEXT(header, count)) {
+            struct unix_diag_msg *message;
+            struct rtattr *attribute;
+            unsigned int left;
+            if (header->nlmsg_type == NLMSG_DONE || header->nlmsg_type == NLMSG_ERROR) {
+                done = 1;
+                break;
+            }
+            message = NLMSG_DATA(header);
+            left = header->nlmsg_len - NLMSG_LENGTH(sizeof(*message));
+            for (attribute = (struct rtattr *)(message + 1); RTA_OK(attribute, left);
+                 attribute = RTA_NEXT(attribute, left)) {
+                struct unix_diag_vfs vfs;
+                if (attribute->rta_type != UNIX_DIAG_VFS || RTA_PAYLOAD(attribute) < (int)sizeof(vfs)) {
+                    continue;
+                }
+                memcpy(&vfs, RTA_DATA(attribute), sizeof(vfs));
+                if (vfs.udiag_vfs_ino == (unsigned int)ino && vfs.udiag_vfs_dev == wanted_dev && found == 0) {
+                    found = message->udiag_ino;
+                }
+            }
+        }
+    }
+    close(link);
+    return found;
+}
+
+/* `connect` on the cage's Unix socket `sock` to what it asked for. */
+static int rv_connector_connect_unix(const struct rv_connector_state *state, pid_t process, int sock,
+    const struct sockaddr_storage *asked, size_t length) {
+    const struct sockaddr_un *address = (const struct sockaddr_un *)asked;
+    const size_t path_offset = offsetof(struct sockaddr_un, sun_path);
+    char path[sizeof(address->sun_path) + 64];
+    char through[64];
+    struct sockaddr_un target;
+    struct stat info;
+    size_t size;
+    int handle;
+    int result;
+
+    if (asked->ss_family != AF_UNIX || length <= path_offset) {
+        return -EINVAL;
+    }
+    size = length - path_offset;
+    if (address->sun_path[0] == '\0') {
+        /* Abstract: Landlock keeps the cage to its own from ABI 6. */
+        return state->abi >= 6 ? 1 : -EACCES;
+    }
+    if (memchr(address->sun_path, '\0', size) != NULL) {
+        size = strlen(address->sun_path);
+    }
+    if (address->sun_path[0] == '/') {
+        memcpy(path, address->sun_path, size);
+        path[size] = '\0';
+    } else {
+        int prefix = snprintf(path, sizeof(path), "/proc/%d/cwd/", (int)process);
+        memcpy(path + prefix, address->sun_path, size);
+        path[prefix + size] = '\0';
+    }
+    /* A link to a socket is followed, as connect follows it; what is
+     * checked is the socket found. */
+    handle = open(path, O_PATH | O_CLOEXEC);
+    if (handle < 0) {
+        return -errno;
+    }
+    if (fstat(handle, &info) != 0 || !S_ISSOCK(info.st_mode)) {
+        close(handle);
+        return -ECONNREFUSED;
+    }
+    if (!rv_connector_remembers(state, rv_connector_unix_listener(info.st_dev, info.st_ino))) {
+        close(handle);
+        return -EACCES;
+    }
+    memset(&target, 0, sizeof(target));
+    target.sun_family = AF_UNIX;
+    snprintf(through, sizeof(through), "/proc/self/fd/%d", handle);
+    memcpy(target.sun_path, through, strlen(through));
+    result = connect(sock, (const struct sockaddr *)&target, sizeof(target));
+    result = result == 0 ? 0 : -errno;
+    close(handle);
+    return result;
+}
+
 /* `bind` on the cage's internet socket `sock`: to loopback only. */
 static int rv_connector_bind(struct rv_connector_state *state, int sock, int domain,
     const struct sockaddr_storage *asked, size_t length) {
@@ -428,7 +574,7 @@ static int rv_connector_bind(struct rv_connector_state *state, int sock, int dom
 }
 
 /* `listen` on the cage's socket `sock`. */
-static int rv_connector_listen(const struct rv_connector_state *state, int sock, int domain, int backlog) {
+static int rv_connector_listen(struct rv_connector_state *state, int sock, int domain, int backlog) {
     struct sockaddr_storage bound;
     socklen_t size = sizeof(bound);
 
@@ -456,7 +602,14 @@ static int rv_connector_listen(const struct rv_connector_state *state, int sock,
     } else if (domain != AF_UNIX) {
         return -EACCES;
     }
-    return listen(sock, backlog) == 0 ? 0 : -errno;
+    if (listen(sock, backlog) != 0) {
+        return -errno;
+    }
+    if (domain == AF_UNIX) {
+        /* The one a connect from the cage may reach. */
+        rv_connector_remember(state, rv_connector_inode(sock));
+    }
+    return 0;
 }
 
 /* `connect` to loopback `port` that is not the proxy's: to a socket this
@@ -530,6 +683,28 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
     }
     if (nr == SYS_listen) {
         answer->error = rv_connector_listen(state, sock, domain, (int)request->data.args[1]);
+        close(sock);
+        return;
+    }
+    if (domain == AF_UNIX && state->loopback_listen) {
+        result = rv_connector_read_address(process, request, &asked, &length);
+        if (result == 0 && nr == SYS_bind) {
+            /* Landlock decides where a socket file is made; an abstract
+             * name is the cage's own only from ABI 6. */
+            const struct sockaddr_un *address = (const struct sockaddr_un *)&asked;
+            result = asked.ss_family == AF_UNIX && length > offsetof(struct sockaddr_un, sun_path)
+                    && address->sun_path[0] == '\0' && state->abi < 6
+                ? -EACCES
+                : 1;
+        } else if (result == 0) {
+            result = rv_connector_connect_unix(state, process, sock, &asked, length);
+        }
+        if (result == 1) {
+            answer->error = 0;
+            answer->flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE;
+        } else {
+            answer->error = result;
+        }
         close(sock);
         return;
     }
@@ -656,6 +831,7 @@ static int rv_connector_serve(int listener, pid_t server, unsigned short port, i
     memset(&state, 0, sizeof(state));
     state.proxy_port = port;
     state.loopback_listen = loopback_listen;
+    state.abi = rv_landlock_abi();
     rv_connector_signals(&signals);
     signal_fd = signalfd(-1, &signals, SFD_CLOEXEC);
     request_size = sizeof(*request);
