@@ -10,6 +10,10 @@
 #   build.sh --push          build both and push to the manifest's repository;
 #                            prints the manifest-list digest to pin in
 #                            agent-image.json ("digest") for the release
+#                            (.github/workflows/agent-image.yml runs this)
+#   build.sh --oci ARCH DIR  build one platform into an OCI layout directory,
+#                            for `rv-microvm prepare --image <ref> --load DIR`
+#                            on a Mac before the image is published
 #   build.sh --print-args    print the build arguments and exit (no docker)
 #
 # Reproducibility: the base image is pinned by digest, the three npm agents
@@ -61,12 +65,18 @@ case "${1:-}" in
     case "$arch" in arm64|amd64) ;; *) echo "unknown arch: $arch" >&2; exit 64 ;; esac
     docker "${common[@]}" --platform "linux/$arch" --load
     ;;
+  --oci)
+    arch="${2:?--oci needs arm64 or amd64}"
+    dest="${3:?--oci needs a destination directory}"
+    case "$arch" in arm64|amd64) ;; *) echo "unknown arch: $arch" >&2; exit 64 ;; esac
+    docker "${common[@]}" --platform "linux/$arch" --output "type=oci,tar=false,dest=$dest"
+    ;;
   --push)
     docker "${common[@]}" --platform "$platforms" --push
     docker buildx imagetools inspect "$repository:$version" --format '{{json .Manifest.Digest}}'
     ;;
   *)
-    sed -n '2,20p' "$0" >&2
+    sed -n '2,24p' "$0" >&2
     exit 64
     ;;
 esac
