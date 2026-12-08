@@ -44,6 +44,9 @@ struct OperatorPropose: AsyncParsableCommand {
     @Option(help: "Expected content digest hex (custom only).")
     var digest: String?
 
+    @Option(help: "Wall: cage, or linuxVM to run a named agent in rv's micro-VM.")
+    var wall: String = "cage"
+
     @Argument(help: "Arguments recorded for review (never trusted).")
     var arguments: [String] = []
 
@@ -83,6 +86,12 @@ struct OperatorPropose: AsyncParsableCommand {
         guard let launchKind = WorkspaceLaunchKind(rawValue: kind) else {
             throw ValidationError("--kind must be named or custom")
         }
+        guard let launchWall = WorkspaceLaunchWallKind(rawValue: wall) else {
+            throw ValidationError("--wall must be cage or linuxVM")
+        }
+        guard launchWall == .cage || launchKind == .named else {
+            throw ValidationError("--wall linuxVM runs named agents only")
+        }
         if launchKind == .named {
             guard definition != nil else {
                 throw ValidationError("--definition is required for named proposals")
@@ -107,7 +116,8 @@ struct OperatorPropose: AsyncParsableCommand {
             executable: executable,
             expectedDigest: digest,
             arguments: arguments,
-            io: .discard)
+            io: .discard,
+            wall: launchWall == .cage ? nil : launchWall)
     }
 }
 

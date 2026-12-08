@@ -307,6 +307,9 @@ enum PreparedLaunchError: Error, Sendable, Equatable {
     case invalidIntent(WorkspaceLaunchIntentError)
     /// Store holds the maximum live preparations (after evicting expired).
     case storeFull
+    /// The requested wall cannot run this launch (plan piece 1.2). Nothing
+    /// was retained.
+    case wallUnavailable(BoxIdentityWallRefusal)
 }
 
 /// Ephemeral host-owned prepared-operation state.

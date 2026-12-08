@@ -569,6 +569,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         selection: ResolvedAgentLaunch,
         arguments: [String],
         io: IsolatedIO,
+        wall wallKind: WorkspaceLaunchWallKind = .cage,
         host: WorkspaceHostID,
         generation: WorkspaceHostGeneration,
         requestID: UUID? = nil,
@@ -593,9 +594,24 @@ final class WorkspaceSessionSupervisor: Sendable {
         case .success(let profile):
             effectiveProfile = profile
         }
-        guard let command = IsolatedCommand(executable: selection.executable, arguments: arguments) else {
+        // Plan piece 1.2: the wall is resolved here and bound into the
+        // intent below, so the owner reviews (and the permit authorizes)
+        // the agent together with the wall it runs behind.
+        let walled: BoxIdentityWallLaunch
+        switch BoxIdentityWall.resolve(
+            kind: wallKind, named: kind.isNamed,
+            definitionID: selection.resolved.definition.id.rawValue,
+            hostExecutable: selection.executable, arguments: arguments,
+            profile: effectiveProfile
+        ) {
+        case .failure(.invalidCommand):
             return .failure(.invalidCommand)
+        case .failure(let refusal):
+            return .failure(.wallUnavailable(refusal))
+        case .success(let resolved):
+            walled = resolved
         }
+        let command = walled.command
         // M4: measure the custom executable now. The intent below records
         // the expected digest; the spawn commit re-measures adjacent to
         // posix_spawn, so a swap between prepare and spawn still refuses.
@@ -644,7 +660,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 workspaceSessionID: id,
                 workingDirectory: resolved,
                 arguments: arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         case .custom(let digest):
             intentResult = WorkspaceLaunchIntent.makeCustom(
@@ -653,7 +670,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 workspaceSessionID: id,
                 workingDirectory: resolved,
                 arguments: arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         }
         let intent: WorkspaceLaunchIntent
@@ -665,12 +683,20 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         let plan = compileContainedPlan(workspace: policyWorkspace)
         let compiled: IsolatedLaunchRequest
-        switch prepareSeatbelt(
-            plan.isolationPlan(), command,
-            resourceProfile: effectiveProfile,
-            legacyAgentIntegration: false,
-            gitIdentity: { _ in (nil, nil) }
-        ) {
+        let compiledResult: Result<IsolatedLaunchRequest, IsolationApplyError>
+        if let microVM = walled.microVM {
+            compiledResult = prepareMicroVM(
+                plan.isolationPlan(), command, options: microVM, resourceProfile: walled.profile
+            )
+        } else {
+            compiledResult = prepareSeatbelt(
+                plan.isolationPlan(), command,
+                resourceProfile: effectiveProfile,
+                legacyAgentIntegration: false,
+                gitIdentity: { _ in (nil, nil) }
+            )
+        }
+        switch compiledResult {
         case .failure(let error):
             return .failure(.preparationFailed(error))
         case .success(let request):
@@ -679,11 +705,18 @@ final class WorkspaceSessionSupervisor: Sendable {
         guard compiled.containedWorkspacePath == resolved else {
             return .failure(.preparationFailed(.workspacePathUnresolvable))
         }
-        guard let productive = compiled.productive else {
+        // A guest has no host productive facts (no host PATH, home or
+        // grants): the image defines them. The cage must have them.
+        guard let productive = compiled.productive
+            ?? (walled.microVM == nil ? nil : ProductiveWorkspaceResolution())
+        else {
             return .failure(.preparationFailed(.containedGuaranteesUnsupported))
         }
         let frozenHost = hostEnvironment ?? ProcessInfo.processInfo.environment
-        let entries = containedRuntimeEnvironment(
+        // A guest projects no host environment (`guestProjectionV1`): the
+        // spawn builds it from the image, the per-runtime proxy binding and
+        // the profile's forwarded names. The frozen snapshot is empty.
+        let entries: [String] = walled.microVM != nil ? [] : containedRuntimeEnvironment(
             workspace: resolved,
             io: io,
             agentBin: nil,
@@ -811,7 +844,8 @@ final class WorkspaceSessionSupervisor: Sendable {
         let outcome = establishRuntime(
             request: request,
             expectedWorkspacePath: prepared.resolvedWorkspacePath,
-            preparedEnvironment: prepared.environment.entries,
+            preparedEnvironment: prepared.launchRequest.microVMProfile == nil
+                ? prepared.environment.entries : nil,
             host: prepared.hook,
             stagingAgent: prepared.stagingAgent,
             sessionStore: sessionStore,
@@ -960,7 +994,8 @@ final class WorkspaceSessionSupervisor: Sendable {
         let dispatched = establishRuntime(
             request: request,
             expectedWorkspacePath: prepared.resolvedWorkspacePath,
-            preparedEnvironment: prepared.environment.entries,
+            preparedEnvironment: prepared.launchRequest.microVMProfile == nil
+                ? prepared.environment.entries : nil,
             host: prepared.hook,
             stagingAgent: prepared.stagingAgent,
             sessionStore: sessionStore,
@@ -1114,15 +1149,25 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// correspond to the bound intent instead of having drifted after
     /// preparation.
     private func retainedIntentMatches(_ prepared: PreparedWorkspaceLaunch) -> Bool {
-        guard prepared.command.executable == prepared.selection.executable,
-            prepared.launchRequest.command == prepared.command,
-            prepared.launchRequest.containedWorkspacePath == prepared.resolvedWorkspacePath,
-            prepared.io == prepared.launchRequest.io,
-            case .success(let kind) = verifyPreparedSelection(prepared.selection),
+        guard case .success(let kind) = verifyPreparedSelection(prepared.selection),
             case .success(let effectiveProfile) = committedEffectiveProfile(
                 kind: kind, selection: prepared.selection
             ),
-            prepared.launchRequest.resources?.profile == effectiveProfile,
+            // The wall is re-derived from retained parts too: the bound
+            // wall kind must still yield the retained command, VM and profile.
+            case .success(let walled) = BoxIdentityWall.resolve(
+                kind: prepared.intent.wall.kind, named: kind.isNamed,
+                definitionID: prepared.selection.resolved.definition.id.rawValue,
+                hostExecutable: prepared.selection.executable,
+                arguments: prepared.command.arguments,
+                profile: effectiveProfile
+            ),
+            walled.command == prepared.command,
+            prepared.launchRequest.command == prepared.command,
+            prepared.launchRequest.microVMProfile?.options == walled.microVM,
+            prepared.launchRequest.containedWorkspacePath == prepared.resolvedWorkspacePath,
+            prepared.io == prepared.launchRequest.io,
+            prepared.launchRequest.resources?.profile == walled.profile,
             let intentIO = preparedLaunchIO(from: prepared.io)
         else {
             return false
@@ -1133,11 +1178,12 @@ final class WorkspaceSessionSupervisor: Sendable {
             rebuilt = WorkspaceLaunchIntent.makeNamed(
                 definition: definition,
                 revision: prepared.selection.resolved.revision,
-                resolvedExecutable: prepared.command.executable,
+                resolvedExecutable: prepared.selection.executable,
                 workspaceSessionID: prepared.binding.workspace,
                 workingDirectory: prepared.resolvedWorkspacePath,
                 arguments: prepared.command.arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         case .custom(let digest):
             rebuilt = WorkspaceLaunchIntent.makeCustom(
@@ -1146,7 +1192,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 workspaceSessionID: prepared.binding.workspace,
                 workingDirectory: prepared.resolvedWorkspacePath,
                 arguments: prepared.command.arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         }
         guard case .success(let intent) = rebuilt else {
@@ -1222,8 +1269,10 @@ final class WorkspaceSessionSupervisor: Sendable {
         let request: IsolatedLaunchRequest
         let prepared: Result<IsolatedLaunchRequest, IsolationApplyError>
         if let microVM {
-            // Identity launches mint agent instances whose admission channel
-            // the guest cannot reach; only the legacy entry selects a VM.
+            // An identity launch reaches a VM only through prepare, permit,
+            // redeem (`prepareIdentityLaunch(wall:)`, plan piece 1.2), where
+            // the wall is bound into the intent the owner reviewed. This
+            // direct entry carries no intent, so it still refuses.
             guard agentDefinition == nil else {
                 return .failure(.apply(.backendMismatch))
             }
