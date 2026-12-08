@@ -19,7 +19,7 @@
 ///
 /// A caller inside a box never reaches this table. The cage has no
 /// Unix-domain rule, so it cannot connect to the control socket, and a
-/// micro-VM guest has no host socket at all (`BoxBreakoutTests`).
+/// micro-VM guest has no host socket at all (`Scripts/box-door-proof.py` tries both from inside).
 enum WorkspaceOperationAuthorization {
     /// What an op can do, which decides who may send it.
     enum OperationClass: Sendable, Equatable {

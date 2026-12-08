@@ -410,10 +410,11 @@ jobs:
   # Isolation, MCP, the release-staged hook grade, the macOS 15 smoke and
   # the micro-VM backend run in macos-full.yml (nightly, `ci:full` label,
   # or by hand). One job per push keeps PRs off the macOS runner queue.
+  # The box door proof rides at the end of this job for the same reason.
   macos-essentials:
     name: macos essentials
     runs-on: macos-26
-    timeout-minutes: 35
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -485,6 +486,43 @@ jobs:
       # A test process killed by a signal (e.g. SIGBUS) leaves only
       # "unexpected signal code N" in the log. Keep the Darwin crash
       # reports so the faulting thread and frame are visible.
+      # The box door (box-first plan M0: pieces 0.3, 0.4, 0.6). The real
+      # `rv box` through the installed, pinned CLI and the workspace host:
+      # start a box, try the escapes every wall must refuse from inside it,
+      # time the start, bring the work home. These steps come after the
+      # tests so the development trust they install cannot colour them, and
+      # the trust is always removed. Micro-VM walls need nested
+      # virtualization, which hosted runners lack: this proves the cage.
+      - name: Install development peer trust
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          bin="$(Scripts/swift-6.4 build --show-bin-path)"
+          sudo Scripts/phase2a-development-trust.sh install \
+            --host "$bin/rv-workspace-host" --service "$bin/rvd" --cli "$bin/rv"
+
+      - name: Box door, breakout suite and start time
+        if: ${{ !cancelled() }}
+        run: |
+          python3 Scripts/box-door-proof.py \
+            --cli "/Library/Application Support/RV/phase2a-development/rv" \
+            --warm 3 --report "$RUNNER_TEMP/box-door.jsonl" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: box-door-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/box-door.jsonl
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Remove development peer trust
+        if: always()
+        run: |
+          if [ -e "/Library/Application Support/RV/peer-trust.json" ]; then
+            sudo Scripts/phase2a-development-trust.sh uninstall
+          fi
+
       - name: Collect crash reports
         if: failure()
         run: |

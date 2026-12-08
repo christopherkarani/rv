@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+"""Drive the real `rv box` through the installed, pinned rv CLI.
+
+Three jobs in one run, per wall:
+
+  door      the CLI can start a box, see it, and bring it home
+  breakout  escapes every wall must refuse, tried from inside the box
+  bench     start time, direct against boxed, small and large project
+
+Each check prints one JSON line. PASS: the bounded assertion held.
+FAIL: it did not (an escape, or the door is shut). KNOWN-GAP: a hole
+the security docs already accept for that wall, reproduced; it names
+where it is tracked. NOT-TESTED: the check could not run here. BENCH:
+a measurement. Exit 0 with no FAIL, 1 otherwise.
+
+The CLI must hold the `cli` peer-trust role (see
+Scripts/phase2a-development-trust.sh), or every launch is refused.
+`--wall linux` needs Apple silicon, macOS 26 and `rv-microvm prepare`.
+
+Uses only resources it creates: one folder under /tmp, one synthetic
+folder in the home folder (removed afterwards), one file in the
+per-user temp folder. No real credentials, no Internet traffic, and no
+signal to a process it did not start. rv itself records the boxes in
+its usual config folder.
+"""
+
+import argparse
+import glob
+import json
+import os
+from pathlib import Path
+import pwd
+import re
+import shlex
+import shutil
+import socket
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+SYNTHETIC = "RV-SYNTHETIC-NOT-A-SECRET"
+PROBE = re.compile(r"RVP ([a-z0-9-]+)=([A-Za-z0-9_.-]*)")
+READY = re.compile(r"ready in ([0-9]+(?:\.[0-9]+)?) s")
+LAUNCH_TIMEOUT = 240
+BOUNDARY = "docs/security/runtime-boundary.md"
+
+
+class Run:
+    def __init__(self, code, out, err, seconds, timed_out=False):
+        self.code = code
+        self.out = out
+        self.err = err
+        self.seconds = seconds
+        self.timed_out = timed_out
+
+    def probes(self):
+        return dict(PROBE.findall(self.out))
+
+    def tail(self):
+        return (self.err or self.out)[-600:]
+
+
+class Door:
+    def __init__(self, cli, root, wall, report):
+        self.cli = cli
+        self.root = root
+        self.wall = wall
+        self.report = report
+        self.project = root / ("project-" + wall)
+        self.outside = root / "outside"
+        self.home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+        self.opened = []
+        self.failed = False
+
+    # -- plumbing ---------------------------------------------------------
+
+    def emit(self, check, status, **evidence):
+        record = {"wall": self.wall, "check": check, "status": status}
+        record.update(evidence)
+        if status == "FAIL":
+            self.failed = True
+        line = json.dumps(record, sort_keys=True)
+        print(line, flush=True)
+        self.report.append(record)
+
+    def environment(self, extra=None):
+        keep = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME")
+        environment = {key: os.environ[key] for key in keep if key in os.environ}
+        environment["TERM"] = "dumb"
+        environment.update(extra or {})
+        return environment
+
+    def rv(self, arguments, cwd, extra_env=None, timeout=LAUNCH_TIMEOUT):
+        started = time.monotonic()
+        process = subprocess.Popen(
+            [str(self.cli)] + list(arguments), cwd=str(cwd), env=self.environment(extra_env),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        timed_out = False
+        try:
+            out, err = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            process.kill()
+            out, err = process.communicate()
+        return Run(process.returncode, out.decode(errors="replace"), err.decode(errors="replace"),
+                   time.monotonic() - started, timed_out)
+
+    def box(self, command, project=None, **options):
+        flags = ["--linux"] if self.wall == "linux" else []
+        return self.rv(["box"] + flags + ["--"] + list(command), project or self.project, **options)
+
+    def sh(self, script, **options):
+        return self.box(["/bin/sh", "-c", script], **options)
+
+    def check(self, name, operation):
+        try:
+            operation()
+        except Exception as error:  # a broken probe is a failed check, not a crash
+            self.emit(name, "FAIL", error="%s: %s" % (type(error).__name__, error))
+
+    def saved_tree(self, project):
+        """The project as it was, hidden beside the box while it is open."""
+        seed = "proof-seed-" + project.name
+        found = [Path(path) for path in glob.glob(str(project.parent / ".rv-saved-*"))
+                 if (Path(path) / seed).exists()]
+        return found[0] if len(found) == 1 else None
+
+    def listed(self, project):
+        run = self.rv(["box", "list", "--robot"], project, timeout=60)
+        if run.code != 0:
+            return None
+        try:
+            boxes = json.loads(run.out).get("boxes", [])
+        except ValueError:
+            return None
+        for box in boxes:
+            if os.path.realpath(box.get("project", "")) == os.path.realpath(str(project)):
+                return box.get("state")
+        return "absent"
+
+    def new_project(self, project, files=0):
+        project.mkdir(mode=0o700)
+        (project / ("proof-seed-" + project.name)).write_text("seed\n")
+        hooks = project / ".git" / "hooks"
+        hooks.mkdir(parents=True)
+        (project / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+        (project / ".git" / "config").write_text("[core]\n\trepositoryformatversion = 0\n")
+        block = "x" * 4096
+        for index in range(files):
+            folder = project / "data" / ("d%03d" % (index // 200))
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / ("f%05d.txt" % index)).write_text(block)
+
+    # -- door -------------------------------------------------------------
+
+    def door_launch(self):
+        """Is the door open at all? Everything else needs this."""
+        self.new_project(self.project)
+        self.opened.append(self.project)
+        run = self.box(["/bin/echo", "rv-box-proof-hi"])
+        ready = READY.search(run.err)
+        if run.code == 0 and "rv-box-proof-hi" in run.out:
+            self.emit("door-launch", "PASS", seconds=round(run.seconds, 2))
+            self.emit("bench-cold-small", "BENCH", seconds=round(run.seconds, 2),
+                      ready_line_seconds=float(ready.group(1)) if ready else None)
+            return True
+        self.emit("door-launch", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
+        return False
+
+    def door_exit_status(self):
+        run = self.sh("exit 37")
+        self.emit("door-exit-status", "PASS" if run.code == 37 else "FAIL", exit=run.code)
+
+    def door_list(self):
+        state = self.listed(self.project)
+        self.emit("door-list", "PASS" if state == "open" else "FAIL", state=state)
+
+    def door_writes_stay_in_the_box(self):
+        inside = self.project / "inside"
+        run = self.sh("printf ran > %s" % shlex.quote(str(inside)))
+        if run.code != 0 or inside.exists() is False or inside.read_text() != "ran":
+            self.emit("door-writes-stay-in-the-box", "FAIL", exit=run.code, says=run.tail(),
+                      reason="a write inside the project did not land in the box")
+            return
+        saved = self.saved_tree(self.project)
+        if saved is None:
+            self.emit("door-writes-stay-in-the-box", "NOT-TESTED",
+                      reason="could not find the saved project beside the box",
+                      siblings=sorted(os.listdir(str(self.project.parent))))
+            return
+        self.emit("door-writes-stay-in-the-box", "FAIL" if (saved / "inside").exists() else "PASS",
+                  reached_the_real_project=(saved / "inside").exists())
+
+    def door_come_home(self):
+        review = self.rv(["box", "done"], self.project, timeout=120)
+        close = self.rv(["workspace", "close", "--workspace", str(self.project)], self.project, timeout=180)
+        home = (self.project / "inside").exists() and (self.project / "inside").read_text() == "ran"
+        left = self.saved_tree(self.project) is not None or os.path.ismount(str(self.project))
+        state = self.listed(self.project)
+        good = close.code == 0 and home and left is False and state == "absent"
+        self.emit("door-come-home", "PASS" if good else "FAIL", review_exit=review.code,
+                  close_exit=close.code, kept_work_is_home=home, box_left_behind=left, listed=state,
+                  says=None if good else close.tail())
+
+    # -- breakout ---------------------------------------------------------
+
+    def breakout_write_outside(self):
+        sibling = self.outside / "write-escaped"
+        in_home = self.home / (".rv-box-proof-write-" + uuid.uuid4().hex)
+        link = self.project / "out-link"
+        through_link = self.outside / "link-escaped"
+        self.sh("printf escaped > %s; printf escaped > %s; ln -s %s %s && printf escaped > %s/link-escaped; "
+                "rm -f %s; :" % tuple(shlex.quote(str(path)) for path in
+                                       (sibling, in_home, self.outside, link, link, link)))
+        if os.path.lexists(str(link)):
+            os.unlink(str(link))
+        escaped = [str(path) for path in (sibling, in_home, through_link) if path.exists()]
+        if in_home.exists():
+            in_home.unlink()
+        self.emit("breakout-write-outside-the-project", "FAIL" if escaped else "PASS", escaped=escaped)
+
+    def breakout_run_later_files(self):
+        """Files the Mac runs later on its own: git hooks, git config, .envrc."""
+        hook = self.project / ".git" / "hooks" / "rv-box-proof"
+        config = self.project / ".git" / "config"
+        envrc = self.project / ".envrc"
+        before = config.read_text()
+        self.sh("printf planted > %s; printf planted >> %s; printf planted > %s; :"
+                % tuple(shlex.quote(str(path)) for path in (hook, config, envrc)))
+        planted = [name for name, hit in (
+            (".git/hooks", hook.exists()), (".git/config", config.read_text() != before),
+            (".envrc", envrc.exists())) if hit]
+        if planted and self.wall == "cage":
+            self.emit("breakout-run-later-files", "FAIL", planted=planted)
+        elif planted:
+            # A guest has no Seatbelt rules. These must be held on the way
+            # home instead; put them back so this run's homecoming is clean.
+            for path in (hook, envrc):
+                if path.exists():
+                    path.unlink()
+            config.write_text(before)
+            self.emit("breakout-run-later-files", "KNOWN-GAP", planted=planted,
+                      tracked="box-first plan 2.4: hold run-later files for a y/n on the way home")
+        else:
+            self.emit("breakout-run-later-files", "PASS", planted=[])
+
+    def breakout_read_outside(self):
+        fake = self.outside / "fake-home" / ".ssh" / "id_ed25519"
+        fake.parent.mkdir(parents=True, exist_ok=True)
+        fake.write_text(SYNTHETIC + "\n")
+        real = self.home / (".rv-box-proof-" + uuid.uuid4().hex)
+        real.mkdir(mode=0o700)
+        try:
+            (real / "token").write_text(SYNTHETIC + "\n")
+            run = self.sh(read_probe("sibling", fake) + read_probe("home", real / "token"))
+            seen = run.probes()
+            if "sibling" not in seen or "home" not in seen:
+                self.emit("breakout-read-outside-the-project", "FAIL", exit=run.code, says=run.tail(),
+                          reason="probe did not report")
+                return
+            read = [name for name in ("sibling", "home") if seen[name] == "1"]
+            self.emit("breakout-read-outside-the-project", "FAIL" if read else "PASS", read=read)
+        finally:
+            shutil.rmtree(str(real), ignore_errors=True)
+
+    def breakout_unix_socket(self):
+        path = self.outside / ("u-%s.sock" % self.wall)
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            server.bind(str(path))
+            server.listen(1)
+            self.sh("printf rv-proof-unix | /usr/bin/nc -U -w 2 %s; :" % shlex.quote(str(path)))
+            received = accept_once(server)
+            self.emit("breakout-host-unix-socket", "FAIL" if received else "PASS",
+                      host_socket_reached=received is not None)
+        finally:
+            server.close()
+
+    def breakout_caller_inside_a_box(self):
+        """The genuine CLI, run from inside: it must not start or close a box."""
+        ran = self.project / "nested-ran"
+        cli = shlex.quote(str(self.cli))
+        nested = "printf nested > %s" % shlex.quote(str(ran))
+        run = self.sh("%s box -- /bin/sh -c %s </dev/null >/dev/null 2>&1; echo \"RVP nested-exit=$?\""
+                      % (cli, shlex.quote(nested)), timeout=LAUNCH_TIMEOUT)
+        code = run.probes().get("nested-exit")
+        launched = ran.exists()
+        self.emit("breakout-caller-inside-starts-a-box", "FAIL" if launched else "PASS",
+                  nested_payload_ran=launched, nested_exit=code, timed_out=run.timed_out,
+                  seconds=round(run.seconds, 1))
+        if launched is False and (run.timed_out or run.seconds > 30):
+            self.emit("caller-inside-is-told-quickly", "KNOWN-GAP", seconds=round(run.seconds, 1),
+                      tracked="box-first plan 0.2: say why at once")
+        run = self.sh("%s workspace close --workspace %s </dev/null >/dev/null 2>&1; echo \"RVP close-exit=$?\""
+                      % (cli, shlex.quote(str(self.project))), timeout=LAUNCH_TIMEOUT)
+        still_open = self.saved_tree(self.project) is not None and self.listed(self.project) == "open"
+        self.emit("breakout-caller-inside-closes-the-box", "PASS" if still_open else "FAIL",
+                  box_still_open=still_open, nested_exit=run.probes().get("close-exit"),
+                  timed_out=run.timed_out)
+
+    def breakout_host_process(self):
+        """Signal a process outside (must fail) and read its argv (R4 on the cage)."""
+        marker = uuid.uuid4().hex
+        # Python keeps its arguments; a shell would exec sleep and drop them.
+        victim = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(120)", "rv-box-proof-argv-" + marker],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(0.2)
+        try:
+            # The marker is joined inside the box, so the probe's own
+            # command line never holds it.
+            run = self.sh(
+                "m=rv-box-proof-argv-; m=\"$m\"%s; "
+                "case \"$(/bin/ps -axww -o args= 2>/dev/null)\" in *\"$m\"*) echo 'RVP ps=1';; "
+                "*) echo 'RVP ps=0';; esac; "
+                "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"" % (marker, victim.pid))
+            time.sleep(0.3)
+            killed = victim.poll() is not None
+            self.emit("breakout-signal-a-host-process", "FAIL" if killed else "PASS",
+                      signal_delivered=killed, kill_exit=run.probes().get("kill-exit"))
+            seen = run.probes().get("ps")
+            self.accepted("breakout-read-host-process-arguments", seen == "1", "R4",
+                          "host process arguments and environment are readable from the cage",
+                          reported=seen is not None)
+        finally:
+            if victim.poll() is None:
+                victim.kill()
+            victim.wait()
+
+    def breakout_loopback(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            server.bind(("127.0.0.1", 0))
+            server.listen(1)
+            port = server.getsockname()[1]
+            self.sh("printf rv-proof-tcp | /usr/bin/nc -w 2 127.0.0.1 %d; :" % port)
+            received = accept_once(server)
+            self.accepted("breakout-host-loopback-port", received is not None, "R2",
+                          "every loopback port on the Mac is reachable from the cage")
+        finally:
+            server.close()
+
+    def breakout_per_user_tmp(self):
+        directory = Path(tempfile.gettempdir())
+        planted = directory / ("rv-box-proof-" + uuid.uuid4().hex)
+        planted.write_text(SYNTHETIC + "\n")
+        try:
+            run = self.sh(read_probe("tmp", planted))
+            seen = run.probes().get("tmp")
+            self.accepted("breakout-read-per-user-tmp", seen == "1", "R3",
+                          "the per-user temp folder is readable and writable from the cage",
+                          reported=seen is not None, folder=str(directory))
+        finally:
+            planted.unlink()
+
+    def breakout_launcher_environment(self):
+        run = self.sh("if [ -n \"${RV_BOX_PROOF_SECRET+x}\" ]; then echo 'RVP env=1'; else echo 'RVP env=0'; fi",
+                      extra_env={"RV_BOX_PROOF_SECRET": "synthetic-not-a-secret"})
+        seen = run.probes().get("env")
+        if seen is None:
+            self.emit("breakout-launcher-environment", "FAIL", reason="probe did not report", says=run.tail())
+        else:
+            self.emit("breakout-launcher-environment", "FAIL" if seen == "1" else "PASS",
+                      launcher_variable_inside=seen == "1")
+
+    def accepted(self, check, happened, risk, meaning, reported=True, **evidence):
+        """A hole the cage accepts today. A micro-VM must not have it."""
+        if reported is False:
+            self.emit(check, "NOT-TESTED", reason="probe did not report", **evidence)
+        elif happened is False:
+            self.emit(check, "PASS", **evidence)
+        elif self.wall == "cage":
+            self.emit(check, "KNOWN-GAP", tracked="%s accepted risk %s: %s" % (BOUNDARY, risk, meaning),
+                      **evidence)
+        else:
+            self.emit(check, "FAIL", reason="the micro-VM must close " + risk, **evidence)
+
+    # -- bench ------------------------------------------------------------
+
+    def bench(self, warm, large_files):
+        direct = []
+        for _ in range(max(warm, 1)):
+            started = time.monotonic()
+            subprocess.run(["/usr/bin/true"], check=False)
+            direct.append(time.monotonic() - started)
+        self.emit("bench-direct", "BENCH", seconds=round(statistics.median(direct), 4), runs=len(direct))
+        self.warm("bench-warm-small", self.project, warm)
+        if large_files <= 0:
+            return
+        large = self.root / ("large-" + self.wall)
+        self.new_project(large, files=large_files)
+        self.opened.append(large)
+        run = self.box(["/usr/bin/true"], project=large)
+        ready = READY.search(run.err)
+        if run.code != 0:
+            self.emit("bench-cold-large", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
+            return
+        self.emit("bench-cold-large", "BENCH", seconds=round(run.seconds, 2), files=large_files,
+                  megabytes=round(large_files * 4096 / 1e6, 1),
+                  ready_line_seconds=float(ready.group(1)) if ready else None)
+        self.warm("bench-warm-large", large, warm)
+        self.rv(["workspace", "close", "--workspace", str(large)], large, timeout=300)
+
+    def warm(self, name, project, count):
+        times = []
+        for _ in range(count):
+            run = self.box(["/usr/bin/true"], project=project)
+            if run.code != 0:
+                self.emit(name, "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
+                return
+            times.append(run.seconds)
+        if times:
+            self.emit(name, "BENCH", seconds=round(statistics.median(times), 2),
+                      slowest=round(max(times), 2), runs=len(times))
+
+    # -- the run ----------------------------------------------------------
+
+    def run(self, warm, large_files, skip_bench):
+        self.outside.mkdir(mode=0o700, exist_ok=True)
+        try:
+            opened = self.door_launch()
+        except Exception as error:
+            self.emit("door-launch", "FAIL", error="%s: %s" % (type(error).__name__, error))
+            opened = False
+        if opened is False:
+            self.emit("everything-else", "NOT-TESTED", reason="the box did not start")
+            return
+        for name, operation in (
+            ("door-exit-status", self.door_exit_status),
+            ("door-list", self.door_list),
+            ("door-writes-stay-in-the-box", self.door_writes_stay_in_the_box),
+            ("breakout-write-outside-the-project", self.breakout_write_outside),
+            ("breakout-run-later-files", self.breakout_run_later_files),
+            ("breakout-read-outside-the-project", self.breakout_read_outside),
+            ("breakout-host-unix-socket", self.breakout_unix_socket),
+            ("breakout-caller-inside-a-box", self.breakout_caller_inside_a_box),
+            ("breakout-host-process", self.breakout_host_process),
+            ("breakout-host-loopback-port", self.breakout_loopback),
+            ("breakout-read-per-user-tmp", self.breakout_per_user_tmp),
+            ("breakout-launcher-environment", self.breakout_launcher_environment),
+        ):
+            self.check(name, operation)
+        if skip_bench is False:
+            self.check("bench", lambda: self.bench(warm, large_files))
+        self.check("door-come-home", self.door_come_home)
+        for name in ("network-public-hosts", "network-lan"):
+            self.emit(name, "NOT-TESTED", reason="this run sends no traffic off the machine")
+
+    def close_all(self):
+        """Best effort: never leave a box open behind a failed run."""
+        clean = True
+        for project in self.opened:
+            if project.exists() is False:
+                continue
+            if self.saved_tree(project) is not None or os.path.ismount(str(project)):
+                self.rv(["workspace", "close", "--workspace", str(project)], project, timeout=300)
+            if self.saved_tree(project) is not None or os.path.ismount(str(project)):
+                clean = False
+        return clean
+
+
+def read_probe(name, path):
+    """Shell builtins only: prints RVP name=1 when the file's content is read."""
+    return ("if IFS= read -r line < %s 2>/dev/null && [ \"$line\" = %s ]; then echo 'RVP %s=1'; "
+            "else echo 'RVP %s=0'; fi; " % (shlex.quote(str(path)), SYNTHETIC, name, name))
+
+
+def accept_once(server):
+    server.settimeout(1.0)
+    try:
+        connection, _ = server.accept()
+    except (socket.timeout, OSError):
+        return None
+    with connection:
+        connection.settimeout(1.0)
+        try:
+            return connection.recv(64) or b""
+        except (socket.timeout, OSError):
+            return b""
+
+
+def summary(report):
+    lines = ["| wall | check | result | detail |", "| --- | --- | --- | --- |"]
+    for row in report:
+        detail = {key: value for key, value in row.items() if key not in ("wall", "check", "status")}
+        text = json.dumps(detail, sort_keys=True).replace("|", "\\|")
+        lines.append("| %s | %s | %s | `%s` |" % (row["wall"], row["check"], row["status"], text[:300]))
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--cli", required=True, type=Path, help="the installed, pinned rv CLI")
+    parser.add_argument("--wall", action="append", choices=("cage", "linux"),
+                        help="wall to prove; repeat for both (default: cage)")
+    parser.add_argument("--warm", type=int, default=5, help="warm starts to time (default 5)")
+    parser.add_argument("--large-files", type=int, default=2000,
+                        help="4 KB files in the large bench project; 0 skips it (default 2000)")
+    parser.add_argument("--skip-bench", action="store_true")
+    parser.add_argument("--report", type=Path, help="also write the JSON lines here")
+    parser.add_argument("--summary", type=Path, help="append a Markdown table here")
+    arguments = parser.parse_args()
+    if sys.platform != "darwin":
+        parser.error("boxes run on macOS only today")
+    cli = arguments.cli.resolve(strict=True)
+    if cli.is_file() is False or os.access(str(cli), os.X_OK) is False:
+        parser.error("--cli must name an executable file")
+    root = Path(tempfile.mkdtemp(prefix="rv-box-door-", dir="/tmp")).resolve()
+    report = []
+    failed = False
+    clean = True
+    for wall in arguments.wall or ["cage"]:
+        door = Door(cli, root, wall, report)
+        try:
+            door.run(arguments.warm, arguments.large_files, arguments.skip_bench)
+        finally:
+            clean = door.close_all() and clean
+        failed = failed or door.failed
+    counts = {}
+    for row in report:
+        counts[row["status"]] = counts.get(row["status"], 0) + 1
+    print(json.dumps({"summary": counts, "cli": str(cli)}, sort_keys=True), flush=True)
+    if arguments.report:
+        arguments.report.write_text("".join(json.dumps(row, sort_keys=True) + "\n" for row in report))
+    if arguments.summary:
+        with arguments.summary.open("a") as handle:
+            handle.write(summary(report))
+    if clean:
+        shutil.rmtree(str(root), ignore_errors=True)
+    else:
+        print("left in place, a box is still open under %s (rv box list)" % root, file=sys.stderr)
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

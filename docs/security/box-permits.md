@@ -69,7 +69,16 @@ A boxed process never reaches this table.
   the workspace share and the listed loopback relays cross the wall
   (`Packages/rv-microvm/Sources/rv-microvm/Runner.swift`).
 
-The breakout suite (plan piece 0.6) pins both.
+`Scripts/box-door-proof.py` (plan pieces 0.3 and 0.6) pins this from the
+outside in. It drives the installed, pinned CLI, starts a box, and from inside
+that box runs the same CLI again: `rv box -- ...` must not run its payload and
+`rv workspace close` must leave the box open. It also tries a host Unix
+socket, a write and a read outside the project, the files the Mac runs later
+(`.git/hooks`, `.git/config`, `.envrc`), and a signal to a host process. The
+holes the cage already accepts (R2 loopback, R3 per-user temp, R4 process
+arguments in `runtime-boundary.md`) are reported as known gaps on the cage and
+as failures on a micro-VM. The script runs last in the `macos essentials` job
+on every pull request.
 
 ## What did not change
 
