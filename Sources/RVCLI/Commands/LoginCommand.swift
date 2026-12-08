@@ -18,6 +18,12 @@ struct LoginProvider: Equatable, Sendable {
     var secretName: String
     var upstream: String
     var baseURLEnv: String
+    var placeholderPrefix = ""
+    /// Allow rules a new login is stored with. Nil: the curated defaults
+    /// for its name, else read-only.
+    var allow: [GatewayAllowance]?
+    /// The agent whose model login this is: its sign-in and value checks.
+    var agent: BoxAgentLogin?
 
     static let all: [LoginProvider] = [
         LoginProvider(
@@ -26,7 +32,21 @@ struct LoginProvider: Equatable, Sendable {
         LoginProvider(
             id: "github", displayName: "GitHub", secretName: "GITHUB_TOKEN",
             upstream: "https://api.github.com", baseURLEnv: "GITHUB_API_URL"),
-    ]
+    ] + BoxAgentLogin.allCases.compactMap(agentLogin)
+
+    /// An agent's model login, from its recipe and the shipped provider
+    /// profile: the swap is pinned to that provider's own host. Nil when
+    /// the shipped catalog does not load.
+    static func agentLogin(_ agent: BoxAgentLogin) -> LoginProvider? {
+        let recipe = agent.recipe
+        guard case .success(let catalog) = ProviderCatalog.shipped,
+            let binding = recipe.gatewayBinding(catalog: catalog)
+        else { return nil }
+        return LoginProvider(
+            id: agent.rawValue, displayName: recipe.displayName, secretName: recipe.secretName,
+            upstream: binding.upstream.absoluteString, baseURLEnv: binding.baseURLEnv,
+            placeholderPrefix: binding.placeholderPrefix, allow: binding.allow, agent: agent)
+    }
 
     static func named(_ raw: String) -> LoginProvider? {
         let key = raw.lowercased()
@@ -123,8 +143,10 @@ enum LoginRun {
         let definition: SecretsRun.Definition? = existing
             ? nil
             : .gateway(
-                upstream: provider.upstream, baseURLEnv: provider.baseURLEnv, placeholderPrefix: "",
-                allow: KnownSecretDefaults.gateway(for: provider.secretName)?.allow ?? [.preset(.readOnly)])
+                upstream: provider.upstream, baseURLEnv: provider.baseURLEnv,
+                placeholderPrefix: provider.placeholderPrefix,
+                allow: provider.allow
+                    ?? KnownSecretDefaults.gateway(for: provider.secretName)?.allow ?? [.preset(.readOnly)])
         switch SecretsRun.set(
             name: provider.secretName, value: value, definition: definition, agents: [],
             description: existing ? nil : "\(provider.displayName) login (\(origin))",
@@ -190,6 +212,7 @@ enum LoginAcquire {
     static func value(
         provider: LoginProvider, home: URL, variables: [String: String]
     ) -> (value: Data, origin: String)? {
+        if let agent = provider.agent { return agentValue(agent.recipe, variables: variables) }
         switch provider.id {
         case "vercel":
             if let token = variables["VERCEL_TOKEN"], isRealToken(token) {
@@ -216,6 +239,19 @@ enum LoginAcquire {
         default:
             return nil
         }
+    }
+
+    /// An agent login is never imported from the agent's own files or
+    /// Keychain entry (`userSessionFiles`): rv's session is its own. Only an
+    /// API key in rv's own environment is taken, and only if it looks like one.
+    static func agentValue(_ recipe: AgentLoginRecipe, variables: [String: String]) -> (value: Data, origin: String)? {
+        guard case .apiKey(let names) = recipe.signIn else { return nil }
+        for name in names {
+            if let raw = variables[name], let value = recipe.acceptedValue(raw) {
+                return (Data(value.utf8), "imported from $\(name)")
+            }
+        }
+        return nil
     }
 
     /// Non-empty and not an rv gateway placeholder. Inside an rv-launched
@@ -283,7 +319,7 @@ struct LoginCheck: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "check", abstract: "Resolve app logins and show fingerprints, never values.")
 
-    @Argument(help: "Providers (vercel, github). Default: all connected.") var providers: [String] = []
+    @Argument(help: "Providers (vercel, github, claude, codex, agy). Default: all connected.") var providers: [String] = []
     @OptionGroup var format: FormatFlags
 
     func run() throws {
@@ -322,6 +358,9 @@ struct LoginConnect: AsyncParsableCommand {
         discussion: """
             rv first looks for a login you already have (the provider's CLI
             auth file, its token environment variable, or `gh auth token`).
+            Agent logins are rv's own: `rv login connect claude` runs
+            `claude setup-token` and you paste the token it prints; rv
+            never reads Claude Code's or Codex's own login files.
             If none is found, the token is read from a hidden prompt, or
             from stdin when piped:
               rv login connect vercel
@@ -333,7 +372,7 @@ struct LoginConnect: AsyncParsableCommand {
             """
     )
 
-    @Argument(help: "Provider: vercel or github.") var provider: String
+    @Argument(help: "Provider: vercel, github, claude, codex or agy.") var provider: String
     @Flag(name: .customLong("stdin"), help: "Skip importing; read the token from stdin (hidden prompt on a terminal).")
     var readStdin = false
     @Option(name: .customLong("resource-profile"), help: "Wire the secret into this runtime profile (see `rv init`).")
@@ -365,7 +404,20 @@ struct LoginConnect: AsyncParsableCommand {
             }
         }
         let acquired: (value: Data, origin: String)?
-        if readStdin {
+        if let agent = known.agent {
+            let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
+            switch LoginAgentSignIn.acquire(
+                agent.recipe, readStdin: readStdin, atTerminal: atTerminal,
+                variables: ProcessInfo.processInfo.environment,
+                prompt: { SecretsRun.readValue(name: known.secretName, stdinIsTTY: isatty(STDIN_FILENO) == 1) },
+                say: { ctx.writeStderr($0) })
+            {
+            case .failure(let failure):
+                try ctx.fail("rv login connect: \(failure.message)\n")
+                return
+            case .success(let found): acquired = found
+            }
+        } else if readStdin {
             acquired = SecretsRun.readValue(name: known.secretName, stdinIsTTY: isatty(STDIN_FILENO) == 1)
                 .map { (value: $0, origin: "pasted token") }
         } else if let found = LoginAcquire.value(
@@ -406,7 +458,7 @@ struct LoginLogout: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "logout", abstract: "Remove an app login: its definition and rv-stored Keychain value.")
 
-    @Argument(help: "Provider: vercel or github.") var provider: String
+    @Argument(help: "Provider: vercel, github, claude, codex or agy.") var provider: String
 
     func run() throws {
         let ctx = CommandContext.current(command: "login logout", json: false, robot: false, plain: true, noColor: true)

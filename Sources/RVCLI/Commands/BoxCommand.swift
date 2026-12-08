@@ -207,6 +207,11 @@ enum BoxRun {
         }
         let home = surroundings.home
         let workingDirectory = surroundings.workingDirectory
+        if let rvHome = CLIProcess.home() {
+            LoginFirstRun.run(
+                agentName: launch.agentName, executable: launch.executable, profileID: launch.profile?.id,
+                home: rvHome, say: writeStderr)
+        }
         if presentation == .asked { writeStderr(BoxPlan.headerLine(launch, home: home)) }
         let exitLine = BoxPlan.exitLine(project: launch.project, workingDirectory: workingDirectory, home: home)
         // Boxed by default: the review comes on the way home, at a
