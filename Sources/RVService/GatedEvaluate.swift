@@ -653,21 +653,26 @@ public struct GatedEvaluate: Sendable {
             ) {
                 effects.append(.keepCopy(keep))
             }
-            if verb.recordsDenial, case .indeterminate = unfloored.decision, let row = Self.denialRow(
-                for: unfloored, path: nil, host: host, tool: tool, now: now, observed: true,
-                wouldBe: Self.ledgerWouldBe(HookAuthorization.project(result: unfloored, cwd: cwd))
+            // The packs-only floor turns an unscored allow (no bundle, or a
+            // judge that is unavailable) indeterminate, as enforce does. Apply
+            // always records what enforce would refuse, so it floors here; a
+            // peek floors only below, where the would-be is consumed, so a
+            // plain peek never parses the inline program.
+            let floored = verb.recordsDenial && floorsWouldBe
+                ? JudgeRuntime.packsOnlyFloor(unfloored, command: request.command)
+                : unfloored
+            if verb.recordsDenial, case .indeterminate = floored.decision, let row = Self.denialRow(
+                for: floored, path: nil, host: host, tool: tool, now: now, observed: true,
+                wouldBe: Self.ledgerWouldBe(HookAuthorization.project(result: floored, cwd: cwd))
             ) {
                 // An unfinished evaluation enforcement would refuse. It never
                 // reaches the Policy gate as a ledger row, not even a preview.
                 effects.append(row)
             }
             guard recordsDenial || previewsWouldBe else { return (observed, effects, nil, guardMode, false) }
-            // The packs-only floor only turns an allow indeterminate, so it
-            // never changes whether a denial row is recorded: it runs here,
-            // where the would-be is consumed, not on every observed allow.
-            let wouldBe = floorsWouldBe
+            let wouldBe = floorsWouldBe && !verb.recordsDenial
                 ? JudgeRuntime.packsOnlyFloor(unfloored, command: request.command)
-                : unfloored
+                : floored
             let previewed = await Self.policyFinish(
                 .peek, candidate: wouldBe, request: request, cwd: cwd, grants: grants,
                 now: now, allowlist: allowlist, safety: safety
