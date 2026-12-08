@@ -286,3 +286,19 @@ private func dynamicOutsideTarget(
         resolution: .lexical
     )
 }
+
+/// Every filesystem action a command's chain performs, each segment read in
+/// the directory the straight-line `cd`/`pushd`/`popd` before it leaves
+/// (`cd ~ && rm -r Documents` deletes `~/Documents`). The whole-command
+/// verdict reports only its first deny; a caller that must vouch for every
+/// segment after a `cd` (the lean stop list) reads them all here.
+public func directoryTrackedFilesystemActions(
+    _ command: ShellCommand,
+    context: FilesystemAnalysisContext
+) -> [FilesystemAction] {
+    let assignmentValues = ShellPipeline.collectTopLevelAssignmentValues(
+        ShellPipeline.peelStage(command.rawValue)
+    )
+    return parseFilesystemSegments(
+        chainSegmentView(of: command), context: context, assignmentValues: assignmentValues)
+}

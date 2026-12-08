@@ -24,13 +24,15 @@ rv workspace / rv opencode (RVCLI)
                                                    close:  publish → detach → restore, lifecycle log
 ```
 
-`WorkspaceOperationAuthorization.permits` gates every control op. Today it
-refuses the launch, cancel, close, detach and terminal ops from every peer:
-its comment says they wait for scoped operator permits over an
-authenticated host/service channel, because an owner token alone cannot
-authorize them. `hello`, `capabilities` and `ping` pass for any peer with
-a component role. `describeWorkspace` and `listRuntimes` pass only for the
-service or a workspace host.
+`WorkspaceOperationAuthorization.permits` gates every control op. `hello`,
+`capabilities` and `ping` pass for any peer with a component role.
+`describeWorkspace` and `listRuntimes` pass for the CLI, the service or a
+workspace host. The box-session ops (legacy launch, ensure, cancel, detach
+and the terminal ops) and `closeWorkspace` pass for the pinned CLI only.
+The identity-launch ops pass for nobody: they go through prepare, permit,
+redeem. A second fence refuses every op that names a permit-launched
+runtime. The table and its reasoning are in
+[`docs/security/box-permits.md`](../../docs/security/box-permits.md).
 
 The CLI never owns a workspace (`Tests/RVCLITests/WorkspaceOwnershipTests`
 enforces it). `IsolationBackends.apply` / `LocalExecutor` are a separate,
@@ -98,8 +100,9 @@ keyed per allowlisted host in `EgressHostPolicy`; the verdict carries them and
 **Add a control RPC.** `WorkspaceControlProtocol` (op and codec),
 `WorkspaceControlPayloads`, a case in `WorkspaceHostServer.operation`,
 the client call in `WorkspaceHostClient`, and a case in
-`WorkspaceOperationAuthorization.permits`. A new mutating op is refused
-there, like launch and close, until `permits` changes. If clients need to
+`WorkspaceOperationAuthorization.operationClass`. Give a new op a class
+there, a row in `docs/security/box-permits.md`, and a line in
+`WorkspaceOperationAuthorizationTests`. If clients need to
 know the host supports it, add a name to `WorkspaceControlFeature`
 (`WorkspaceControlProtocol.swift`) and advertise it.
 

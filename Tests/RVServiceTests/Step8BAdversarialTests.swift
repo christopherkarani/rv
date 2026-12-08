@@ -126,6 +126,9 @@ struct Step8BAdversarialTests {
             try? FileManager.default.removeItem(at: allowOnceDirectory)
         }
         let home = try #require(HomeDirectory(validating: homeURL.path))
+        // The full stop list, where a plain push asks (the lean launch list
+        // lets it run).
+        try writeStops("full", home: home)
         let pending = PendingApprovalStore.makeLive(home: home)
         let grants = AllowOnceStore(baseDirectory: allowOnceDirectory)
         // One shared memory table: the ceremony plants, the world spends.
@@ -207,12 +210,13 @@ struct Step8BAdversarialTests {
     // MARK: - No-Ask host
 
     @Test func noAskHostFailsClosedWithGuidance() async throws {
-        // No host offers native Ask; the consult denies with retry
-        // guidance plus a pending row and a TTY code path — never ALLOW.
+        // Grok has no prompt; an ask-tier remote delete has no way back, so
+        // the consult denies with retry guidance plus a pending row and a
+        // TTY code path — never ALLOW.
         let approvals = FakePendingApprovals()
         let runtime = try makeAdversarialRuntime(approvals: approvals)
         let stdin =
-            #"{"hookEventName":"pre_tool_use","sessionId":"sess-g","cwd":"/tmp/ws","toolName":"run_terminal_command","toolInput":{"command":"git push origin feature"}}"#
+            #"{"hookEventName":"pre_tool_use","sessionId":"sess-g","cwd":"/tmp/ws","toolName":"run_terminal_command","toolInput":{"command":"git push origin --delete feature"}}"#
         let asked = await runtime.dispatch(
             IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .grok, stdin: stdin))),
             context: peerHookContext()

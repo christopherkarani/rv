@@ -338,7 +338,7 @@ struct ClaudeAdapterHookTests {
             event: event,
             stub: .calls(first: (cDownAskJSON(reason: reason), 0), spend: nil),
             confirm: "yes",
-            environment: ["CLAUDE_CODE_SESSION_ATTENDED": "1"]
+            environment: ["CLAUDE_CODE_SESSION_ATTENDED": "1", "RV_HOOK_WHEN_DOWN": "ask"]
         )
         let json = try #require(
             JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])

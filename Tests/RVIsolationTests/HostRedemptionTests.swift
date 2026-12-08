@@ -1083,13 +1083,17 @@ struct HostRedemptionTests {
             Issue.record("expected launch")
             return
         }
-        // A launch permit authorizes only the initial IO mode. Terminal
-        // input, resize, attach, and the direct identity-launch door stay
-        // denied for every peer — before and after the launch alike. The
-        // identity-launch ops exist as reserved cases, require a permit,
-        // and never launch directly (see identityLaunchDoor below).
+        // A launch permit authorizes only the initial IO mode. For the
+        // runtime it launched, terminal input, resize, attach and cancel
+        // stay denied for every peer — before and after the launch alike:
+        // the runtime carries an AgentInstance, and the per-runtime fence
+        // refuses it even to the pinned CLI. The identity-launch ops exist
+        // as reserved cases, require a permit, and never launch directly
+        // (see identityLaunchDoor below).
         #expect(WorkspaceControlOp(rawValue: "launchAgentRuntime") == .launchAgentRuntime)
         #expect(WorkspaceControlOp(rawValue: "launchCustomRuntime") == .launchCustomRuntime)
+        // The fact the host's per-runtime fence reads for this runtime.
+        #expect(supervisor.agentInstances.instance(forRuntime: runtime) != nil)
         for role in [nil] + TrustedRVComponentRole.allCases.map({ $0 as TrustedRVComponentRole? }) {
             let peer = PlatformPeerEvidence(
                 processID: 1, effectiveUserID: 501, auditToken: nil,
@@ -1098,15 +1102,19 @@ struct HostRedemptionTests {
                     cdHash: Data([9]), executablePath: "/redeem-fixture",
                     isAdHoc: true, hardenedRuntime: true, injectionExceptions: []),
                 componentRole: role)
-            for operation: WorkspaceControlOp in [
-                .launchAgentRuntime, .launchCustomRuntime, .launchRuntime,
-                .ensureTerminalRuntime, .terminalInput, .acquireTerminalInput,
-                .releaseTerminalInput, .resizeTerminal, .subscribeTerminal,
-                .unsubscribeTerminal, .cancelRuntime, .closeWorkspace, .detach,
-            ] {
+            for operation: WorkspaceControlOp in [.launchAgentRuntime, .launchCustomRuntime] {
                 #expect(
                     WorkspaceOperationAuthorization.permits(operation, peer: peer) == false,
                     "denied: \(operation) for \(String(describing: role))")
+            }
+            for operation: WorkspaceControlOp in [
+                .terminalInput, .acquireTerminalInput, .releaseTerminalInput,
+                .resizeTerminal, .subscribeTerminal, .unsubscribeTerminal, .cancelRuntime,
+            ] {
+                #expect(
+                    WorkspaceOperationAuthorization.permits(
+                        operation, peer: peer, runtimeHasAgentInstance: true) == false,
+                    "denied on a permit-launched runtime: \(operation) for \(String(describing: role))")
             }
         }
         try supervisor.cancel(runtime).get()

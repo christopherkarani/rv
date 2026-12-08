@@ -253,12 +253,15 @@ struct ProtectedPathProbeTests {
             ),
         ])
         let grants = EphemeralAllowOnceTable()
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
         let lifted = await GatedEvaluate().peek(
             EvaluationRequest(
                 command: ShellCommand(rawValue: "echo leaked > \(relative)"),
                 enabledPacks: dayOnePackIDs
             ),
             cwd: WorkingDirectory(validating: repo.path),
+            home: fullStops,
             grants: grants,
             now: now,
             allowlist: { allowlist }
@@ -284,6 +287,11 @@ private func peek(
     cwd: URL,
     home: HomeDirectory? = nil
 ) async throws -> EvaluationResult {
+    // Probe classification under the full stop list: the lean launch list
+    // lets an out-of-repo write run (LeanStopsTests).
+    let fullStops = try stopsHome("full")
+    defer { remove(fullStops) }
+    let home = home ?? fullStops
     let grants = EphemeralAllowOnceTable()
     return await GatedEvaluate().peek(
         EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs),

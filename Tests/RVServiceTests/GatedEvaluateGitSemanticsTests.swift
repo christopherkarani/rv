@@ -30,9 +30,26 @@ struct GatedEvaluateGitSemanticsTests {
         #expect(pathspecs == ["file.swift"])
     }
 
-    @Test func pushVersusForcePush_differAndForceStaysDenied() async throws {
+    @Test func plainPush_runsUnderTheLeanListAndForceStaysDenied() async throws {
+        // The lean launch list (the default) lets a plain push run; a force
+        // push still stops.
         let normal = try await peek("git push origin feature")
+        #expect(normal.decision == .allow)
         let forced = try await peek("git push --force origin main")
+        guard case .deny(let deny) = forced.decision else {
+            Issue.record("force-push must deny under the lean list")
+            return
+        }
+        #expect(deny.ruleID.rawValue == "core.git:push-force-long")
+        let plusRefspec = try await peek("git push origin +feature")
+        #expect(plusRefspec.decision != .allow)
+    }
+
+    @Test func pushVersusForcePush_differAndForceStaysDenied() async throws {
+        let fullStops = try stopsHome("full")
+        defer { remove(fullStops) }
+        let normal = try await peek("git push origin feature", home: fullStops)
+        let forced = try await peek("git push --force origin main", home: fullStops)
         #expect(normal.analysis != forced.analysis)
         // Step 8B P1: plain push is remote mutation (ASK-carrying deny),
         // not an auto-allow. The human approves once; the retry consumes.
@@ -164,10 +181,11 @@ private enum GitSemanticsHEAD {
     case detached
 }
 
-private func peek(_ command: String, cwd: String = "/tmp/ws") async throws -> EvaluationResult {
+private func peek(_ command: String, cwd: String = "/tmp/ws", home: HomeDirectory? = nil) async throws -> EvaluationResult {
     return await GatedEvaluate().peek(
         EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs),
         cwd: WorkingDirectory(validating: cwd),
+        home: home,
         grants: EphemeralAllowOnceTable(),
         now: Date(timeIntervalSince1970: 1_700_000_000),
         allowlist: { .empty }

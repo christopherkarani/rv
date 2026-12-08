@@ -180,6 +180,24 @@ public enum WorkspaceControlRequestPayload: Sendable, Equatable {
     /// echo the raw op in its failure reply.
     case unknown(rawOperation: String)
 
+    /// The one runtime this request acts on, for ops that name one. Nil for
+    /// every other op, and nil when the field is missing (the handler then
+    /// answers `invalidRequest`).
+    public var targetRuntime: UUID? {
+        switch self {
+        case .cancelRuntime(let fields), .unsubscribeTerminal(let fields),
+            .acquireTerminalInput(let fields), .releaseTerminalInput(let fields):
+            fields.runtime
+        case .subscribeTerminal(let fields): fields.runtime
+        case .terminalInput(let fields): fields.runtime
+        case .resizeTerminal(let fields): fields.runtime
+        case .hello, .capabilities, .ping, .describeWorkspace, .listRuntimes,
+            .launchRuntime, .launchAgentRuntime, .launchCustomRuntime,
+            .ensureTerminalRuntime, .closeWorkspace, .detach, .unsupported, .unknown:
+            nil
+        }
+    }
+
     public var operation: WorkspaceControlOp? {
         switch self {
         case .hello: .hello

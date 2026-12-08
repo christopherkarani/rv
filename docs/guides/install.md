@@ -343,9 +343,9 @@ script); and a renamed or symlinked `launchctl`. When `rvd` is *absent*,
 hooks under observe let the call run unchecked and
 unlogged (with a notice on stderr) instead of prompting; a slow `rvd`, a
 daemon that fails its identity check, or a malformed reply still asks or
-denies (an "ask" is Claude Code's own prompt only in a session Claude
-Code reports as attended, in a prompting permission mode, a block
-everywhere else). Only `RV_HOOK_WHEN_DOWN=deny` closes the step-aside
+denies (a stop by default; with `RV_HOOK_WHEN_DOWN=ask` an absent
+`rvd` gets Claude Code's own prompt in an attended session in a
+prompting permission mode, a block everywhere else). Only `RV_HOOK_WHEN_DOWN=deny` closes the step-aside
 and keeps denying an absent `rvd`; `"hookAskWhenDown": false` in
 `config.json` only turns Claude Code's prompt into a block and does not
 stop the observe step-aside. "Absent" is

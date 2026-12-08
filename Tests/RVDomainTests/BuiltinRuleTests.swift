@@ -48,6 +48,7 @@ struct BuiltinRuleTests {
             .forbiddenHTTPDestination: "forbidden-http-destination",
             .leftoverAsk: "leftover-ask",
             .typedRulesInvalid: "typed-rules-invalid",
+            .nestedAgentBypass: "nested-agent-bypass",
         ]
         #expect(expected.count == BuiltinRule.allCases.count)
         for (rule, spelling) in expected { #expect(rule.rawValue == spelling) }

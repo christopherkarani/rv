@@ -633,6 +633,13 @@ check is a stub that always passes **[C150]**.
 
 ## 4. Fail-closed behaviour
 
+Since the lean-defaults release, a daemon the hook cannot use stops the
+call by default. An agent can cause a daemon failure (stop or overload
+`rvd`), so a fallback to the agent's own prompt would let it launder its
+own approvals. `RV_HOOK_WHEN_DOWN=ask` restores the native prompt, and
+only for an *absent* `rvd`; a slow or dropped connection always stops.
+The rest of this section describes that opt-in.
+
 "Ask" means the host's native confirmation prompt where the host has one
 (Claude Code and Cursor), and the host's deny otherwise **[C151]**. The
 installed adapters narrow that. Claude Code's adapter forwards the ask
@@ -692,8 +699,8 @@ gives the hook no signal for auto-run, background agents or
 
 | Situation | Enforce mode | Observe mode |
 | --- | --- | --- |
-| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Ask; `RV_HOOK_WHEN_DOWN=deny` makes it deny. No value allows **[C153]** | The call runs unchecked and unlogged, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, `RV_HOOK_WHEN_DOWN` is not `deny`, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s. Once `rvd` has run, a stop or crash leaves the marker `armed` and the hook asks or denies as in enforce **[C154]** |
-| `rvd` slow or the connection drops (hook timeouts: 3 s per hello, 8 s for the evaluation, request never sent after 5 s, one retry before sending) **[C155]** | Ask, or deny with `RV_HOOK_WHEN_DOWN=deny` | Same as enforce (observe never steps aside for a slow or dropped `rvd`) **[C153]** |
+| `rvd` absent. macOS: the XPC connection is invalid (service not registered; an `rvd` that launchd is restarting is not absent). Linux: `ENOENT`/`ECONNREFUSED` on the uid-derived socket path **[C152]** | Deny (stop) by default. Only `RV_HOOK_WHEN_DOWN=ask` turns it into the host's native prompt (Claude Code, Cursor); no value allows **[C153]** | The call runs unchecked and unlogged, only if the owner's config selects observe for that host, the config file passes ownership checks, no organization policy directory exists, `RV_HOOK_WHEN_DOWN` is not `deny`, and the rvd state marker (`~/.config/rv/rvd-state`) is absent (rvd never ran) or announces a restart due within 120 s. Once `rvd` has run, a stop or crash leaves the marker `armed` and the hook asks or denies as in enforce **[C154]** |
+| `rvd` slow or the connection drops (hook timeouts: 3 s per hello, 8 s for the evaluation, request never sent after 5 s, one retry before sending) **[C155]** | Deny (stop), whatever `RV_HOOK_WHEN_DOWN` says: a slow or dropped `rvd` never falls back to the agent's prompt | Same as enforce (observe never steps aside for a slow or dropped `rvd`) **[C153]** |
 | `rvd` fails its identity check, sends a malformed reply, or skews in major version; hook input invalid | Deny **[C153]** | Deny |
 | `rvd` exceeds its own 7 s budget | Side effects attempted after 7 s are skipped and the reply becomes a timeout deny, unless an allow-once grant was already spent (its allow is sent); a slow reply that attempted no side effect is returned as computed **[C156]** | Same |
 | Pattern budget exhausted, command over 64 KiB, core packs missing | Indeterminate (not overridable) **[C39] [C40] [C41]** | Same |

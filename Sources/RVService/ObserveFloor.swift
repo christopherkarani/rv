@@ -165,7 +165,7 @@ enum ObserveFloor {
     /// every simple command it launches (`launchedCommands`: chains,
     /// pipes, launchers, nested payloads), rejoined as shell words, and its
     /// outer segments as written. nil: the budget ran out while reading.
-    private static func catastropheSegments(_ command: ShellCommand, inTime: () -> Bool) -> [String]? {
+    static func catastropheSegments(_ command: ShellCommand, inTime: () -> Bool) -> [String]? {
         func nonEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
         var seen: Set<String> = [command.rawValue]
         var segments: [String] = []

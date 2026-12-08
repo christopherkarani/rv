@@ -14,17 +14,24 @@ import RVXPC
 
 /// `RV_HOOK_WHEN_DOWN`: how a hook renders when rvd is absent, slow or the
 /// connection failed (`.unreachable` / `.timeout` / `.connection`). Exactly
-/// `deny` is `.deny`; unset or any
-/// other value is `.ask`. There is deliberately no allow/bypass value: the
-/// variable can reach the hook from project-scoped host config an agent
-/// can write. Identity and protocol failures always deny.
+/// `deny` is `.deny` (observe never steps aside), exactly `ask` is `.ask`
+/// (the agent's own prompt, for a daemon positively absent only); unset or
+/// any other value is `.stop`. A slow, dropped or stopped rvd may be
+/// mid-decision, so it never falls back to a prompt the requester answers.
+/// There is deliberately no allow/bypass value: the variable can reach the
+/// hook from project-scoped host config an agent can write. Identity and
+/// protocol failures always deny.
 public enum HookWhenDown: String, Sendable, Equatable {
-    case ask, deny
+    case ask, deny, stop
 
     public static let environmentKey = "RV_HOOK_WHEN_DOWN"
 
     public init(environmentValue: String?) {
-        self = environmentValue.flatMap(Self.init(rawValue:)) ?? .ask
+        switch environmentValue {
+        case "ask": self = .ask
+        case "deny": self = .deny
+        default: self = .stop
+        }
     }
 }
 
@@ -124,12 +131,10 @@ enum HookDaemonFallback {
             return HookWire(
                 stdout: allow.stdout, exitCode: allow.exitCode, stderr: HookObserveFallback.message + "\n")
         }
-        switch mode {
-        case .deny:
+        guard mode == .ask, failure == .unreachable else {
             return deny(host: host, message: message)
-        case .ask:
-            return ask(host: host, message: message) ?? deny(host: host, message: message)
         }
+        return ask(host: host, message: message) ?? deny(host: host, message: message)
     }
 
     /// Classifies a transport-level error from the hook consult send. Same
@@ -182,31 +187,9 @@ enum HookDaemonFallback {
     }
 
     private static func ask(host: HookHost, message: String) -> HookWire? {
-        let text = jsonString(message)
-        switch host {
-        case .claude:
-            return HookWire(
-                stdout: "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\(text)},\"systemMessage\":\(text)}\n",
-                exitCode: 0
-            )
-        case .cursor:
-            return HookWire(
-                stdout: "{\"permission\":\"ask\",\"user_message\":\(text),\"agent_message\":\(text)}\n",
-                exitCode: 0
-            )
-        case .grok, .pi, .opencode, .openclaw, .hermes, .codex, .antigravity, .muse:
-            return nil
-        }
+        productionHostCodec(host).encodeNativeAsk(reason: message)
     }
 
-    private static func jsonString(_ value: String) -> String {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.withoutEscapingSlashes]
-        guard let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) else {
-            return "\"RV daemon unavailable.\""
-        }
-        return text
-    }
 }
 
 /// Swift twin of `Sources/rv-c/observe_gate.c`: whether a hook that could
