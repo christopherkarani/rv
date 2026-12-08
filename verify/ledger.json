@@ -1,0 +1,292 @@
+{
+  "about": "Every behaviour rv promises, mapped to the script that proves it on a real build. Rules: VERIFY.md. Run: Scripts/verify.py list | run ID... | run --changed.",
+  "rows": [
+    {
+      "id": "BOX-01",
+      "tier": "T2",
+      "promise": "rv box starts a box, lists it and brings it home; escapes from inside are refused (cage wall)",
+      "artifact": "Isolation v4 / box-first plan, docs/security/box-permits.md",
+      "paths": [
+        "Sources/RVIsolation/**",
+        "Sources/rv-workspace-host/**",
+        "Sources/rv-isolation-exec/**",
+        "Sources/RVCLI/Commands/Box*",
+        "Sources/RVCLI/Commands/Workspace*",
+        "Scripts/box-door-proof.py",
+        "Scripts/phase2a-development-trust.sh"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/box-door-proof.py",
+          "--cli",
+          "/Library/Application Support/RV/phase2a-development/rv",
+          "--warm",
+          "3",
+          "--report",
+          "{out}/box-door.jsonl"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "needs": "development peer trust installed: sudo Scripts/phase2a-development-trust.sh install (see pr.yml)",
+        "ci": "pr / macos essentials"
+      }
+    },
+    {
+      "id": "BOX-02",
+      "tier": "T2",
+      "promise": "rv box runs inside the micro-VM wall on Apple silicon, with the same escapes refused",
+      "artifact": "Box-first plan (micro-VM first, cage fallback)",
+      "paths": [
+        "Packages/rv-microvm/**",
+        "Sources/rv-guest-relay/**",
+        "Sources/RVCLI/Commands/WorkspaceMicroVM.swift",
+        "Sources/RVIsolation/**",
+        "Scripts/box-door-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/box-door-proof.py",
+          "--cli",
+          "/Library/Application Support/RV/phase2a-development/rv",
+          "--wall",
+          "linux",
+          "--report",
+          "{out}/box-door-vm.jsonl"
+        ],
+        "platforms": [
+          "mac-local"
+        ],
+        "needs": "a real Apple silicon Mac (hosted runners have no nested virtualization), rv-microvm prepare, the rvqa test user",
+        "ci": null
+      }
+    },
+    {
+      "id": "BOX-03",
+      "tier": "T3",
+      "promise": "rv claude opens Claude Code in the box, signed in with the owner's login, ready to work",
+      "artifact": "Box-first plan, Apple-way box review",
+      "paths": [
+        "Sources/RVCLI/Commands/Box*"
+      ],
+      "proof": null,
+      "unproved_because": "not built yet (box-first M1+); its proof lands with the feature"
+    },
+    {
+      "id": "NEVER-01",
+      "tier": "T3",
+      "promise": "Everyday commands are never stopped: mkdir in ~, npm install, git commit, rm -rf of a build folder in the repo",
+      "artifact": "Lean launch defaults (PR #689)",
+      "paths": [
+        "Sources/RVEngine/**",
+        "Sources/RVDomain/**",
+        "Sources/RVPacks/**",
+        "Sources/RVPolicy/**",
+        "Sources/RVHooks/**",
+        "Sources/rv-c/**",
+        "Sources/rv-hook-local/**"
+      ],
+      "proof": null,
+      "unproved_because": "never-stop proof is the next adoption step (VERIFY.md, step 3); rv stopped a plain mkdir in ~ on a real Mac in Dec 2026"
+    },
+    {
+      "id": "STOP-01",
+      "tier": "T2",
+      "promise": "After rv setup, git reset --hard is stopped through the hook files rv writes for Codex, Grok and OpenClaw",
+      "artifact": "Five Words / policy rules",
+      "paths": [
+        "Sources/RVHooks/**",
+        "Sources/RVCLI/Setup/**",
+        "Sources/rv-c/**",
+        "Scripts/host-attach-proof.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/host-attach-proof.sh"
+        ],
+        "platforms": [
+          "linux",
+          "macos"
+        ],
+        "ci": "pr / swift test"
+      }
+    },
+    {
+      "id": "STOP-02",
+      "tier": "T2",
+      "promise": "In observe mode, if rvd's launchd job is booted out after it ran, the hook fails closed; an announced restart steps aside",
+      "artifact": "Observe mode",
+      "paths": [
+        "Sources/rv-c/**",
+        "Scripts/observe-stop-proof-macos.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/observe-stop-proof-macos.sh"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "ci": null
+      }
+    },
+    {
+      "id": "HOOK-01",
+      "tier": "T2",
+      "promise": "The C hook pipe answers every host with the right wire shape and the default fallback posture",
+      "artifact": "C hook spec AC-001..AC-012",
+      "paths": [
+        "Sources/rv-c/**",
+        "Scripts/c-hook-proof.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/c-hook-proof.sh"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "ci": "macos-full / release"
+      }
+    },
+    {
+      "id": "HOOK-02",
+      "tier": "T1",
+      "promise": "rv setup wires the Muse hook adapter without clobbering a foreign or malformed settings file",
+      "artifact": "Host adapters",
+      "paths": [
+        "Sources/RVHooks/**",
+        "Sources/RVCLI/Setup/**",
+        "Scripts/muse-hook-proof.sh"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/muse-hook-proof.sh"
+        ],
+        "platforms": [
+          "macos"
+        ],
+        "ci": null
+      }
+    },
+    {
+      "id": "KEYS-01",
+      "tier": "T2",
+      "promise": "rv secrets add / import / use work end to end and a secret's value never shows in output",
+      "artifact": "Secrets v6, Keys v6b",
+      "paths": [
+        "Sources/RVCLI/Commands/Secrets*",
+        "Sources/RVCLI/Keys/**",
+        "Sources/RVCLI/Keep/**",
+        "Sources/RVIsolation/*Secret*",
+        "Scripts/secrets-phase8-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/secrets-phase8-proof.py",
+          "{rv}"
+        ],
+        "platforms": [
+          "linux",
+          "macos"
+        ],
+        "ci": null
+      }
+    },
+    {
+      "id": "RUN-01",
+      "tier": "T2",
+      "promise": "rv run injects a key into a real HTTPS request through the gateway without the agent seeing it",
+      "artifact": "Secrets gateway policy (docs/security/secrets-gateway-policy.md)",
+      "paths": [
+        "Sources/RVIsolation/**",
+        "Sources/rv-run-probe/**",
+        "Scripts/linux-rv-run-e2e.*"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/linux-rv-run-e2e.sh",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e"
+      }
+    },
+    {
+      "id": "MCP-01",
+      "tier": "T2",
+      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json",
+      "artifact": "MCP Gateway (simplified), docs/security/mcp-linux-custodian.md",
+      "paths": [
+        "Sources/RVMCP/**",
+        "Sources/RVMCPCustodianCore/**",
+        "Sources/rv-mcp-custodian*/**",
+        "Scripts/linux-custodian-e2e.*"
+      ],
+      "proof": {
+        "run": [
+          "Scripts/linux-custodian-e2e.sh",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "root": true,
+        "ci": "pr / linux root e2e"
+      }
+    },
+    {
+      "id": "MCP-02",
+      "tier": "T2",
+      "promise": "rv mcp trust and rv mcp serve gate servers the way the MCP gateway artifact shows",
+      "artifact": "MCP Gateway (simplified)",
+      "paths": [
+        "Sources/RVMCP/**",
+        "Scripts/mcp-phase7-proof.py",
+        "Scripts/mcp-approvals-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/mcp-phase7-proof.py",
+          "{rv}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": null
+      }
+    },
+    {
+      "id": "INST-01",
+      "tier": "T3",
+      "promise": "install.sh on a clean machine gives a first stop in under 2 minutes, and uninstall leaves no files, launch agents or hooks",
+      "artifact": "Sellable rv: boringly works list",
+      "paths": [
+        "install.sh",
+        "Scripts/release*.sh",
+        "Scripts/install-smoke.sh",
+        "Sources/RVCLI/Commands/UninstallCommand.swift"
+      ],
+      "proof": null,
+      "unproved_because": "install-smoke.sh runs only at release time and checks no uninstall; needs a clean-machine proof"
+    },
+    {
+      "id": "UNDO-01",
+      "tier": "T2",
+      "promise": "rv undo puts back a folder the agent deleted and a branch it reset",
+      "artifact": "UX v3 everyday magic",
+      "paths": [
+        "Sources/RVUndo/**"
+      ],
+      "proof": null,
+      "unproved_because": "no real-binary proof yet; unit tests only"
+    }
+  ]
+}
