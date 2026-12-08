@@ -1,0 +1,348 @@
+import Foundation
+import Testing
+@testable import RVIsolation
+
+/// The runner's box plans (1.3 1.4 1.5 1.6 1.9), shared with rv-microvm by
+/// symlink. The Mac runner compiles the same file.
+@Suite("Box VM boot")
+struct BoxVMBootTests {
+    static let idText = String(repeating: "ab", count: 16)
+    static let id = BoxProjectID(idText)!
+    static let layout = BoxProjectVMLayout(stateRoot: "/state", project: id)
+
+    static func request(project: String = "/Users/me/app", publish: [Int] = []) -> BoxRunRequest {
+        BoxRunRequest(project: project, id: id, agent: "claude", publishPorts: publish)
+    }
+
+    // MARK: request
+
+    @Test func noBoxFlagsIsAClassicRun() throws {
+        #expect(try BoxRunRequest.validate(project: nil, id: nil, agent: nil, publishPorts: []).get() == nil)
+        #expect(BoxRunRequest.validate(project: nil, id: nil, agent: nil, publishPorts: [3000]) == .failure(.publishWithoutBox))
+    }
+
+    @Test func boxFlagsGoTogether() {
+        #expect(BoxRunRequest.validate(project: "/p", id: nil, agent: "claude", publishPorts: []) == .failure(.incomplete))
+        #expect(BoxRunRequest.validate(project: "/p", id: Self.idText, agent: nil, publishPorts: []) == .failure(.incomplete))
+    }
+
+    @Test func requestFieldsAreChecked() throws {
+        #expect(BoxRunRequest.validate(project: "rel", id: Self.idText, agent: "claude", publishPorts: [])
+            == .failure(.projectNotAbsolute("rel")))
+        #expect(BoxRunRequest.validate(project: "/", id: Self.idText, agent: "claude", publishPorts: [])
+            == .failure(.projectNotAbsolute("/")))
+        #expect(BoxRunRequest.validate(project: "/p", id: "../x", agent: "claude", publishPorts: []) == .failure(.invalidID("../x")))
+        #expect(BoxRunRequest.validate(project: "/p", id: Self.idText, agent: "Claude", publishPorts: [])
+            == .failure(.invalidAgent("Claude")))
+        #expect(BoxRunRequest.validate(project: "/p", id: Self.idText, agent: "a/b", publishPorts: [])
+            == .failure(.invalidAgent("a/b")))
+        #expect(BoxRunRequest.validate(project: "/p", id: Self.idText, agent: "agy", publishPorts: [0])
+            == .failure(.invalidPublishPort(0)))
+        #expect(BoxRunRequest.validate(project: "/p", id: Self.idText, agent: "agy", publishPorts: [3000, 3000])
+            == .failure(.duplicatePublishPort(3000)))
+        let ok = try #require(try BoxRunRequest.validate(
+            project: "/p", id: Self.idText, agent: "codex", publishPorts: [5173]).get())
+        #expect(ok.id == Self.id && ok.agent == "codex" && ok.publishPorts == [5173])
+    }
+
+    // MARK: boot plan
+
+    @Test func firstBootSharesTheRealFolderReadOnlyAndSeeds() throws {
+        let plan = try BoxVMBoot.plan(
+            request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: false,
+            treeBytes: 1 << 20, servicePorts: [41000, 41001], grants: BoxPortGrants()
+        ).get()
+        #expect(plan.sourceShare == "/Users/me/app")
+        #expect(plan.planText.contains("seed\t/run/rv/source\t/rv/project/tree\t/rv/project/.seeded\n"))
+        #expect(plan.planText.hasPrefix("no-nic\n"))
+        #expect(plan.initArguments == ["/usr/local/sbin/rv-box-init", "/run/rv/box/plan"])
+        #expect(plan.bootDirectory == "\(Self.layout.directory)/boot")
+        #expect(plan.relayPorts == [41000, 41001])
+    }
+
+    @Test func laterBootsNeitherShareNorCopy() throws {
+        let plan = try BoxVMBoot.plan(
+            request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: true,
+            treeBytes: 0, servicePorts: [41000], grants: BoxPortGrants()
+        ).get()
+        #expect(plan.sourceShare == nil)
+        #expect(!plan.planText.contains("seed\t"))
+    }
+
+    @Test func disksAttachInContainerizationOrder() throws {
+        let plan = try BoxVMBoot.plan(
+            request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: false,
+            treeBytes: 0, servicePorts: [], grants: BoxPortGrants()
+        ).get()
+        #expect(plan.disks.map(\.role) == [.project, .home, .build])
+        #expect(plan.disks.map(\.guestDevice) == ["/dev/vdc", "/dev/vdd", "/dev/vde"])
+        #expect(plan.disks.map(\.guestMount) == ["/rv/project", "/home/rv", "/rv/build"])
+        #expect(plan.disks.map(\.hostPath) == [Self.layout.projectDisk, Self.layout.homeDisk, Self.layout.buildDisk])
+        #expect(plan.disks[0].bytes == BoxDiskSizing.minimumProjectDiskBytes)
+        // The guest init's mount lines name the same devices the runtime attached.
+        #expect(plan.planText.contains("mount\t/dev/vdc\t/rv/project\n"))
+        #expect(plan.planText.contains("mount\t/dev/vdd\t/home/rv\n"))
+        #expect(plan.planText.contains("mount\t/dev/vde\t/rv/build\n"))
+    }
+
+    @Test func firecrackerKeepsItsDeviceNames() throws {
+        let steps = try BoxGuestPlan.steps(projectPath: "/p", home: "/home/rv", seeded: true).get()
+        #expect(steps.contains(.mountDisk(device: "/dev/vdb", at: "/rv/project")))
+    }
+
+    @Test func grantedMacPortsJoinTheRelaysAndPublishedPortsMustNotCollide() throws {
+        let grants = BoxPortGrants(allowed: [5432])
+        let plan = try BoxVMBoot.plan(
+            request: Self.request(publish: [3000]), layout: Self.layout, home: "/home/rv", user: "rv",
+            seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants
+        ).get()
+        #expect(plan.relayPorts == [41000, 5432])
+        #expect(plan.publishPorts == [3000])
+        let taken = BoxVMBoot.plan(
+            request: Self.request(publish: [5432]), layout: Self.layout, home: "/home/rv", user: "rv",
+            seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants)
+        #expect(taken == .failure(.publishPortTaken(5432)))
+        let service = BoxVMBoot.plan(
+            request: Self.request(publish: [41000]), layout: Self.layout, home: "/home/rv", user: "rv",
+            seeded: true, treeBytes: 0, servicePorts: [41000], grants: grants)
+        #expect(service == .failure(.publishPortTaken(41000)))
+    }
+
+    @Test func relayAndPublishShareTheGuestRelayBound() {
+        let result = BoxVMBoot.plan(
+            request: Self.request(publish: [3000, 3001, 3002, 3003, 3004, 3005, 3006]), layout: Self.layout,
+            home: "/home/rv", user: "rv", seeded: true, treeBytes: 0, servicePorts: [41000, 41001],
+            grants: BoxPortGrants())
+        #expect(result == .failure(.tooManyPorts(9)))
+    }
+
+    @Test func bootRefusesWhatTheGuestPlanRefuses() {
+        let reserved = BoxVMBoot.plan(
+            request: Self.request(project: "/home/rv/app"), layout: Self.layout, home: "/home/rv", user: "rv",
+            seeded: true, treeBytes: 0, servicePorts: [], grants: BoxPortGrants())
+        #expect(reserved == .failure(.guestPlan(.projectPathReserved)))
+        let other = BoxProjectVMLayout(stateRoot: "/state", project: BoxProjectID(String(repeating: "c", count: 32))!)
+        #expect(BoxVMBoot.plan(
+            request: Self.request(), layout: other, home: "/home/rv", user: "rv", seeded: true, treeBytes: 0,
+            servicePorts: [], grants: BoxPortGrants()) == .failure(.layoutMismatch))
+        #expect(BoxVMBoot.plan(
+            request: Self.request(), layout: Self.layout, home: "/home/rv", user: "root:0", seeded: true,
+            treeBytes: 0, servicePorts: [], grants: BoxPortGrants()) == .failure(.userUnusable("root:0")))
+    }
+
+    // MARK: record
+
+    @Test func recordRoundTripsAndSeedNeedsTheDisk() throws {
+        let record = BoxVMRecord(seeded: true, image: "ghcr.io/christopherkarani/rv-agent:2026.12.0", allowedPorts: [5432])
+        let data = try JSONEncoder().encode(record)
+        #expect(try JSONDecoder().decode(BoxVMRecord.self, from: data) == record)
+        #expect(record.skipsSeed(projectDiskExists: true))
+        #expect(!record.skipsSeed(projectDiskExists: false))
+        #expect(!BoxVMRecord().skipsSeed(projectDiskExists: true))
+        #expect(record.grants.decide(5432, .boxToMac, reserved: []) == .open)
+    }
+
+    // MARK: egress
+
+    @Test func proxiesMustNameARelayedLoopbackPort() {
+        let ok = ["HTTPS_PROXY=http://rv:secret@127.0.0.1:41000", "http_proxy=http://localhost:41000/", "TERM=x"]
+        #expect(BoxEgressCheck.refusal(environment: ok, relayPorts: [41000]) == nil)
+        #expect(BoxEgressCheck.refusal(environment: ["HTTPS_PROXY=http://127.0.0.1:9"], relayPorts: [41000]) != nil)
+        #expect(BoxEgressCheck.refusal(environment: ["HTTPS_PROXY=http://proxy.corp:41000"], relayPorts: [41000]) != nil)
+        #expect(BoxEgressCheck.refusal(environment: ["ALL_PROXY=garbage"], relayPorts: [41000]) != nil)
+        #expect(BoxEgressCheck.refusal(environment: ["NO_PROXY=localhost"], relayPorts: []) == nil)
+    }
+
+    @Test func loopbackPortParsing() {
+        #expect(BoxEgressCheck.loopbackPort("http://127.0.0.1:8080") == 8080)
+        #expect(BoxEgressCheck.loopbackPort("HTTP://u:p@w@LOCALHOST:8080/x?y") == 8080)
+        #expect(BoxEgressCheck.loopbackPort("http://[::1]:1") == 1)
+        #expect(BoxEgressCheck.loopbackPort("http://127.0.0.1") == nil)
+        #expect(BoxEgressCheck.loopbackPort("http://127.0.0.1:0") == nil)
+        #expect(BoxEgressCheck.loopbackPort("http://127.0.0.1:99999") == nil)
+        #expect(BoxEgressCheck.loopbackPort("http://127.0.0.2:80") == nil)
+        #expect(BoxEgressCheck.loopbackPort("ftp://127.0.0.1:21") == nil)
+        #expect(BoxEgressCheck.loopbackPort("127.0.0.1:80") == nil)
+    }
+
+    // MARK: terminal
+
+    @Test func terminalKeepsTheMacsTermWhenPlain() {
+        let pairs = BoxTerminalEnvironment.entries(term: "xterm-ghostty", colorTerm: "truecolor")
+        #expect(pairs.map(\.name) == ["TERM", "COLORTERM"])
+        #expect(pairs.map(\.value) == ["xterm-ghostty", "truecolor"])
+        #expect(BoxTerminalEnvironment.entries(term: nil, colorTerm: nil).map(\.value) == ["xterm-256color"])
+        #expect(BoxTerminalEnvironment.entries(term: "x;rm -rf /", colorTerm: "yes").map(\.value) == ["xterm-256color"])
+        #expect(BoxTerminalEnvironment.entries(term: "", colorTerm: "24bit").map(\.value) == ["xterm-256color", "24bit"])
+    }
+
+    @Test func detachKeys() {
+        var keys = BoxDetachKeys()
+        #expect(keys.feed(Array("ls\r".utf8)) == (Array("ls\r".utf8), false))
+        #expect(keys.feed([0x1d, 0x1d]) == ([0x1d], false))
+        #expect(keys.feed([0x1d, 0x61]) == ([0x1d, 0x61], false))
+        #expect(keys.feed([0x61, 0x1d, 0x64, 0x62]) == ([0x61], true))
+    }
+
+    @Test func detachKeysAcrossChunks() {
+        var keys = BoxDetachKeys()
+        #expect(keys.feed([0x1d]) == ([], false))
+        #expect(keys.feed([0x64]) == ([], true))
+        var other = BoxDetachKeys()
+        #expect(other.feed([0x1d]) == ([], false))
+        #expect(other.feed([0x03]) == ([0x1d, 0x03], false))
+    }
+
+    // MARK: warm holder
+
+    @Test func firstAgentBootsLaterOnesReuseAndTakeSeats() {
+        var holder = BoxWarmHolder()
+        #expect(holder.admit(agent: "claude", relayPorts: [1, 2], now: 0)
+            == .start(session: 1, ordinal: 0, stopFirst: false, action: .boot))
+        #expect(holder.admit(agent: "codex", relayPorts: [1, 2], now: 1)
+            == .start(session: 2, ordinal: 1, stopFirst: false, action: .nothing))
+        holder.ready(now: 2)
+        #expect(holder.warmth == .warm(attached: 2))
+        #expect(holder.admit(agent: "agy", relayPorts: [1, 2], now: 3)
+            == .start(session: 3, ordinal: 2, stopFirst: false, action: .reattach))
+        holder.end(2, now: 4)
+        // The freed seat is reused.
+        #expect(holder.admit(agent: "codex", relayPorts: [1, 2], now: 5)
+            == .start(session: 4, ordinal: 1, stopFirst: false, action: .reattach))
+    }
+
+    @Test func idleSleepsAfterTenMinutesAndWakes() {
+        var holder = BoxWarmHolder()
+        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
+        holder.ready(now: 1)
+        holder.end(1, now: 100)
+        #expect(holder.warmth == .idle(since: 100))
+        #expect(holder.nextDeadline == 700)
+        #expect(holder.tick(now: 699) == .nothing)
+        #expect(holder.tick(now: 700) == .sleep)
+        #expect(holder.nextDeadline == 87_100.0)
+        #expect(holder.admit(agent: "claude", relayPorts: [1], now: 800)
+            == .start(session: 2, ordinal: 0, stopFirst: false, action: .wake))
+        holder.ready(now: 801)
+        #expect(holder.warmth == .warm(attached: 1))
+        #expect(holder.nextDeadline == nil)
+    }
+
+    @Test func aDayAsleepStops() {
+        var holder = BoxWarmHolder()
+        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
+        holder.ready(now: 0)
+        holder.end(1, now: 0)
+        _ = holder.tick(now: 600)
+        #expect(holder.tick(now: 600 + 86_400) == .stop)
+        #expect(holder.warmth == .cold)
+        #expect(holder.bootedRelayPorts == nil)
+    }
+
+    @Test func detachedSessionsKeepTheVMAwakeAndReattach() {
+        var holder = BoxWarmHolder()
+        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
+        holder.ready(now: 0)
+        holder.detach(1)
+        #expect(holder.warmth == .warm(attached: 1))
+        #expect(holder.tick(now: 10_000) == .nothing)
+        #expect(holder.admit(agent: "claude", relayPorts: [1], now: 10_001) == .reattach(session: 1))
+        #expect(holder.sessions.first?.detached == false)
+    }
+
+    @Test func otherServicesRestartAnIdleVMButNeverABusyOne() {
+        var holder = BoxWarmHolder()
+        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
+        holder.ready(now: 0)
+        guard case .refuse = holder.admit(agent: "codex", relayPorts: [2], now: 1) else {
+            Issue.record("a busy VM must not be restarted")
+            return
+        }
+        holder.end(1, now: 2)
+        #expect(holder.admit(agent: "codex", relayPorts: [2], now: 3)
+            == .start(session: 2, ordinal: 0, stopFirst: true, action: .boot))
+        #expect(holder.bootedRelayPorts == [2])
+    }
+
+    @Test func lostVMForgetsEverything() {
+        var holder = BoxWarmHolder()
+        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
+        holder.lost()
+        #expect(holder.sessions.isEmpty && holder.warmth == .cold)
+        #expect(holder.admit(agent: "claude", relayPorts: [1], now: 1)
+            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
+    }
+
+    @Test func holderSocketIsShortAndPerUser() {
+        let path = BoxHolderPaths.socket(uid: 501, project: Self.id)
+        #expect(path == "/tmp/rvbox-501/\(Self.idText).sock")
+        #expect(path.utf8.count < 104)
+    }
+
+    @Test func seatWorktreeKeepsPathsOutOfTheScript() {
+        let argv = BoxAgentSeat.worktreeArguments(projectPath: "/p q", directory: "/rv/project/worktrees/codex-1")
+        #expect(argv[0] == "/bin/sh")
+        #expect(!argv[2].contains("/p q"))
+        #expect(Array(argv.suffix(2)) == ["/p q", "/rv/project/worktrees/codex-1"])
+    }
+
+    // MARK: attach wire
+
+    @Test func framesRoundTripInPieces() throws {
+        let frames: [BoxAttachFrame] = [
+            .request(Array("{}".utf8)), .started, .proceed, .reattached, .resize(columns: 120, rows: 40), .signal(2),
+            .signal(-1), .exit(130), .detach, .detached, .refused(Array("no".utf8)), .note(Array("booting".utf8)),
+            .stdin([0x1d, 0x03]), .stdinClosed, .stdout(Array("hi\r\n".utf8)), .stderr([]),
+        ]
+        let bytes = frames.flatMap(\.encoded)
+        var decoder = BoxAttachFrame.Decoder()
+        var out: [BoxAttachFrame] = []
+        for byte in bytes {
+            decoder.feed([byte])
+            while case .success(let frame?) = decoder.next() { out.append(frame) }
+        }
+        #expect(out == frames)
+        var whole = BoxAttachFrame.Decoder()
+        whole.feed(bytes)
+        var again: [BoxAttachFrame] = []
+        while case .success(let frame?) = whole.next() { again.append(frame) }
+        #expect(again == frames)
+    }
+
+    @Test func malformedFramesAreRefused() {
+        var unknown = BoxAttachFrame.Decoder()
+        unknown.feed([0x42, 0, 0, 0, 0])
+        #expect(unknown.next() == .failure(.unknownType(0x42)))
+        var large = BoxAttachFrame.Decoder()
+        large.feed([1, 0x7f, 0xff, 0xff, 0xff])
+        #expect(large.next() == .failure(.tooLarge(0x7fff_ffff)))
+        var bad = BoxAttachFrame.Decoder()
+        bad.feed([6, 0, 0, 0, 1, 9])
+        #expect(bad.next() == .failure(.badLength(type: 6, length: 1)))
+    }
+
+    @Test func bigOutputIsChunked() {
+        let bytes = [UInt8](repeating: 7, count: BoxAttachFrame.maxPayload * 2 + 3)
+        let frames = BoxAttachFrame.chunked(bytes, BoxAttachFrame.stdout)
+        #expect(frames.count == 3)
+        #expect(frames.last == .stdout([7, 7, 7]))
+        #expect(BoxAttachFrame.chunked([], BoxAttachFrame.stdout).isEmpty)
+    }
+
+    @Test func backlogKeepsTheNewestBytes() {
+        var backlog = BoxOutputBacklog(capacity: 4)
+        backlog.append([1, 2, 3])
+        backlog.append([4, 5, 6])
+        #expect(backlog.drain() == [3, 4, 5, 6])
+        #expect(backlog.drain().isEmpty)
+    }
+
+    @Test func requestIsJSON() throws {
+        let request = BoxAttachRequest(
+            project: "/p", image: "ghcr.io/christopherkarani/rv-agent:2026.12.0", agent: "claude",
+            command: ["/usr/local/bin/claude"], environment: ["A=b"],
+            terminal: true, terminalEnvironment: ["TERM=xterm-256color"], relayPorts: [41000], publishPorts: [])
+        let decoded = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(request))
+        #expect(decoded == request)
+    }
+}

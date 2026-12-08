@@ -109,13 +109,27 @@ package enum BoxGuestStep: Equatable, Sendable {
     }
 }
 
+/// Where the three box disks appear in the guest. Virtio block devices are
+/// named in attach order, and each runtime attaches something first.
+package struct BoxGuestDevices: Equatable, Sendable {
+    package let project: String
+    package let home: String
+    package let build: String
+
+    /// Firecracker: the root filesystem is `vda`, the box disks follow.
+    package static let firecracker = BoxGuestDevices(project: "/dev/vdb", home: "/dev/vdc", build: "/dev/vdd")
+    /// Containerization on the Mac: the init filesystem is `vda` and the
+    /// container root filesystem `vdb`; block mounts follow in order.
+    package static let containerization = BoxGuestDevices(project: "/dev/vdc", home: "/dev/vdd", build: "/dev/vde")
+}
+
 /// Builds the guest setup for one project. The disks appear as virtio
 /// block devices in attach order: project, home, build.
 package enum BoxGuestPlan {
-    /// The block devices, in the order the runner attaches them.
-    package static let projectDevice = "/dev/vdb"
-    package static let homeDevice = "/dev/vdc"
-    package static let buildDevice = "/dev/vdd"
+    /// The block devices, in the order the runner attaches them (Firecracker).
+    package static let projectDevice = BoxGuestDevices.firecracker.project
+    package static let homeDevice = BoxGuestDevices.firecracker.home
+    package static let buildDevice = BoxGuestDevices.firecracker.build
     /// Where the project disk is mounted; the tree itself is a directory in
     /// it, so the seed marker and agent worktrees sit beside the tree.
     package static let projectDiskMount = "/rv/project"
@@ -139,7 +153,9 @@ package enum BoxGuestPlan {
     /// The steps for `projectPath` (the same absolute path as on the Mac).
     /// `seeded` is the host's record that the first copy finished: once it
     /// is true the plan needs no source share and has no seed step.
-    package static func steps(projectPath: String, home: String, seeded: Bool) -> Result<[BoxGuestStep], Refusal> {
+    package static func steps(
+        projectPath: String, home: String, seeded: Bool, devices: BoxGuestDevices = .firecracker
+    ) -> Result<[BoxGuestStep], Refusal> {
         guard projectPath.hasPrefix("/"), projectPath != "/" else { return .failure(.projectPathNotAbsolute) }
         guard isUsablePath(projectPath) else { return .failure(.projectPathUnusable) }
         guard home.hasPrefix("/"), isUsablePath(home) else { return .failure(.homeNotAbsolute) }
@@ -150,7 +166,7 @@ package enum BoxGuestPlan {
         }
         var steps: [BoxGuestStep] = [
             .requireNoNetworkInterface,
-            .mountDisk(device: projectDevice, at: projectDiskMount),
+            .mountDisk(device: devices.project, at: projectDiskMount),
         ]
         if !seeded {
             steps.append(.seedOnce(source: sourceShare, destination: projectTree, marker: seedMarker))
@@ -158,9 +174,9 @@ package enum BoxGuestPlan {
         steps += [
             .bind(source: projectTree, target: projectPath),
             .own(path: projectDiskMount),
-            .mountDisk(device: homeDevice, at: home),
+            .mountDisk(device: devices.home, at: home),
             .own(path: home),
-            .mountDisk(device: buildDevice, at: buildMount),
+            .mountDisk(device: devices.build, at: buildMount),
             .own(path: buildMount),
         ]
         for folder in buildFolders {
@@ -275,9 +291,7 @@ package enum BoxAgentSeat {
     /// the agents already attached (0 for the first).
     package static func workingDirectory(projectPath: String, agent: String, ordinal: Int) -> String? {
         guard ordinal > 0 else { return projectPath }
-        guard !agent.isEmpty, agent.utf8.count <= 32,
-            agent.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 || $0 == 95 })
-        else { return nil }
+        guard isAgentName(agent) else { return nil }
         return "\(BoxGuestPlan.worktrees)/\(agent)-\(ordinal)"
     }
 }
