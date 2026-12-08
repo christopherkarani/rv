@@ -59,6 +59,15 @@ struct AskRoutingTests {
         #expect(result.decision != .allow, "\(command) must not run without its own way back")
     }
 
+    @Test("a nested-agent launch is read from shell words, not from quoted text")
+    func nestedAgentWords() {
+        #expect(NestedAgentLaunch.launchesUnprompted(#"claude -p "fix it" --dangerously-skip-permissions"#))
+        #expect(NestedAgentLaunch.launchesUnprompted(#"cd x && codex --yolo"#))
+        #expect(NestedAgentLaunch.launchesUnprompted(#"bash -c 'codex -a never'"#))
+        #expect(NestedAgentLaunch.launchesUnprompted(#"git commit -m "document codex --yolo""#) == false)
+        #expect(NestedAgentLaunch.launchesUnprompted(#"echo 'claude --dangerously-skip-permissions' > notes.md"#) == false)
+    }
+
     @Test("prompt per agent and mode")
     func prompts() {
         #expect(AgentPrompt.of(host: .claude, permissionMode: nil) == .native)

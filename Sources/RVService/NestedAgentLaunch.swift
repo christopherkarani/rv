@@ -1,4 +1,5 @@
 import RVDomain
+import RVEngine
 
 /// An agent starting another agent with that agent's permission prompts
 /// turned off. rv's hooks still run in the nested agent, but there an ask
@@ -69,10 +70,10 @@ enum NestedAgentLaunch {
         String(word.split(separator: "/").last ?? Substring(word))
     }
 
-    /// Whitespace-split words with plain quotes removed.
+    /// The shell words of one simple command, quotes resolved: quoted text
+    /// stays one word, so `git commit -m "document codex --yolo"` names no
+    /// agent.
     private static func words(_ segment: String) -> [String] {
-        segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).map { word in
-            word.filter { $0 != "'" && $0 != "\"" }
-        }
+        ShellPipeline.tokenize(segment).map(\.lexeme)
     }
 }
