@@ -233,10 +233,11 @@ jobs:
       - name: Isolated-HOME host attach
         run: Scripts/host-attach-proof.sh
 
-      # Everyday commands through the real hook against a throwaway rvd: any
-      # stop fails (VERIFY.md, ledger NEVER-01). About 2 s.
-      - name: Never-stop proof (NEVER-01)
-        run: python3 Scripts/verify.py run NEVER-01 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
+      # Real-binary proofs (VERIFY.md): everyday commands through the real
+      # hook against a throwaway rvd, where any stop fails (NEVER-01), then
+      # rv secrets (KEYS-01) and MCP approvals (MCP-02). Under a minute.
+      - name: Proofs (NEVER-01, KEYS-01, MCP-02)
+        run: python3 Scripts/verify.py run NEVER-01 KEYS-01 MCP-02 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
@@ -396,7 +397,7 @@ jobs:
         run: |
           test -d /run/systemd/system
           sudo apt-get install -y --no-install-recommends patchelf
-          sudo env "PATH=$PATH" Scripts/linux-custodian-e2e.sh
+          sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
 
       # Last: ptrace_scope=3 cannot be undone on a running kernel.
       - name: Secrets gateway peer binding under hidepid, pid namespaces, no CAP_SYS_PTRACE, AppArmor, Docker, Yama

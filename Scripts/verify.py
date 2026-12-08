@@ -183,15 +183,17 @@ def run_row(row: dict, here: str, values: dict, out: Path) -> dict:
         need = " or ".join(proof["platforms"])
         return {"id": row["id"], "result": "CANT-VERIFY", "detail": "needs %s (this is %s)" % (need, here)}
     argv = expand(proof["run"], values)
+    extra = {key: str(value) for key, value in (proof.get("env") or {}).items()}
     if proof.get("root") and os.geteuid() != 0:
-        argv = ["sudo", "env", "PATH=" + os.environ.get("PATH", "")] + argv
+        argv = ["sudo", "env", "PATH=" + os.environ.get("PATH", "")] + ["%s=%s" % item for item in extra.items()] + argv
+        extra = {}
     transcript = out / ("%s.txt" % row["id"])
     started = time.monotonic()
     header = "$ %s\n# row %s: %s\n# %s on %s\n\n" % (
         " ".join(argv), row["id"], row["promise"],
         datetime.datetime.now().astimezone().isoformat(timespec="seconds"), platform.platform())
     try:
-        result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True,
+        result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, env=dict(os.environ, **extra),
                                 timeout=proof.get("timeout", 900), stdin=subprocess.DEVNULL)
         text, code = result.stdout + result.stderr, result.returncode
     except subprocess.TimeoutExpired as error:

@@ -205,9 +205,9 @@
           "linux",
           "macos"
         ],
-        "ci": null
+        "ci": "pr / swift test"
       },
-      "last_run": "2026-12-08 linux: FAILED, pre-commit.rv-saved not written after rv installs its commit hook; script drift or regression, needs triage"
+      "last_run": "2026-12-08 linux: PROVED 14/14 after the proof was brought up to the current hook and provider rules (c1f0fbd2)"
     },
     {
       "id": "RUN-01",
@@ -234,13 +234,14 @@
     {
       "id": "MCP-01",
       "tier": "T2",
-      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json",
+      "promise": "MCP approvals custodian installs, gates an approval, refuses a replayed grant and a rolled-back mcp.json; rv mcp trust and serve gate servers through it",
       "artifact": "MCP Gateway (simplified), docs/security/mcp-linux-custodian.md",
       "paths": [
         "Sources/RVMCP/**",
         "Sources/RVMCPCustodianCore/**",
         "Sources/rv-mcp-custodian*/**",
-        "Scripts/linux-custodian-e2e.*"
+        "Scripts/linux-custodian-e2e.*",
+        "Scripts/mcp-phase7-proof.py"
       ],
       "proof": {
         "run": [
@@ -251,31 +252,34 @@
           "linux"
         ],
         "root": true,
-        "ci": "pr / linux root e2e"
-      }
+        "ci": "pr / linux root e2e",
+        "env": {
+          "RV_E2E_PROOFS": "1"
+        }
+      },
+      "last_run": "2026-12-08 linux container: PASS (custodian 41/41, approvals 16/16, phase7 72/72); systemd path first runs in CI"
     },
     {
       "id": "MCP-02",
       "tier": "T2",
-      "promise": "rv mcp trust and rv mcp serve gate servers the way the MCP gateway artifact shows",
+      "promise": "rv mcp approvals work end to end without a key custodian",
       "artifact": "MCP Gateway (simplified)",
       "paths": [
         "Sources/RVMCP/**",
-        "Scripts/mcp-phase7-proof.py",
         "Scripts/mcp-approvals-proof.py"
       ],
       "proof": {
         "run": [
           "python3",
-          "Scripts/mcp-phase7-proof.py",
+          "Scripts/mcp-approvals-proof.py",
           "{rv}"
         ],
         "platforms": [
           "linux"
         ],
-        "ci": null
+        "ci": "pr / swift test"
       },
-      "last_run": "2026-12-08 linux: FAILED, rv mcp serve answers tools/list with an error; likely the fixture server now needs a sandbox (72fbabd4); needs triage"
+      "last_run": "2026-12-08 linux: PROVED 16/16 (1273c1ad)"
     },
     {
       "id": "INST-01",
