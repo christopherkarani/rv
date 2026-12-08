@@ -35,3 +35,5 @@ ServiceRuntimeAnalyticsTests.hookEvaluateRecordsDecisionAnalyticsWithoutCommandT
 LiveEventsDispatchTests.stuckSubscribersLeaveHookLatencyUnchanged
 # 100 ms wall-clock bound on a drain with the spool lock held; hit 161 ms on a loaded macOS runner (#689).
 LocalHookRecordFailureTests.drainWithTheSpoolLockHeldReturnsAtOnceAndKeepsTheRows
+# The watched copy has a wall-clock deadline; on a loaded Linux runner the test takes ~38 s and the copy is skipped (passes alone in 2 s).
+LeanStopsTests.cutDeleteKeepsCopy
