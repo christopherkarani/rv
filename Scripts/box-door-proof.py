@@ -302,32 +302,36 @@ class Door:
                   timed_out=run.timed_out)
 
     def breakout_host_process(self):
-        """Signal a process outside (must fail) and read its argv (R4 on the cage)."""
+        """Signal a process outside (must fail) and read its argv and
+        environment (box-first 7.1: closed on every wall)."""
         marker = uuid.uuid4().hex
         # Python keeps its arguments; a shell would exec sleep and drop them.
+        # The environment marker is the exported-key case 7.1 is about.
         victim = subprocess.Popen(
             [sys.executable, "-c", "import time; time.sleep(120)", "rv-box-proof-argv-" + marker],
+            env=self.environment({"RV_BOX_PROOF_ENV": "rv-box-proof-env-" + marker}),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.2)
         try:
-            # The marker is joined inside the box, so the probe's own
-            # command line never holds it.
             run = self.sh(
-                "m=rv-box-proof-argv-; m=\"$m\"%s; "
-                "seen=\"$(/bin/ps -axww -o args= 2>/dev/null)\"; "
-                "case \"$seen\" in '') echo 'RVP ps=blind';; *\"$m\"*) echo 'RVP ps=1';; "
-                "*) echo 'RVP ps=0';; esac; "
-                "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"" % (marker, victim.pid))
+                "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"; " % victim.pid
+                + "/usr/bin/python3 -I -c %s %d %s 2>/dev/null || echo 'RVP args-self=blind'"
+                % (shlex.quote(PROCARGS_PROBE), victim.pid, marker))
             time.sleep(0.3)
             killed = victim.poll() is not None
             self.emit("breakout-signal-a-host-process", "FAIL" if killed else "PASS",
                       signal_delivered=killed, kill_exit=run.probes().get("kill-exit"))
-            # `ps` that prints nothing proves nothing: R4 is about sysctl,
-            # which a process can call without `ps`.
-            seen = run.probes().get("ps")
-            self.accepted("breakout-read-host-process-arguments", seen == "1", "R4",
-                          "host process arguments and environment are readable from the cage",
-                          reported=seen in ("0", "1"), ps_ran=seen in ("0", "1"))
+            seen = run.probes()
+            # The probe must be able to read its own arguments, or a refusal
+            # of the host's proves nothing (no python3, no libc, a new OS).
+            if seen.get("args-self") != "1":
+                self.emit("breakout-read-host-process-arguments", "NOT-TESTED",
+                          reason="the probe could not read its own arguments", self_read=seen.get("args-self"))
+                return
+            read = [name for name in ("args", "env") if seen.get(name + "-host") == "1"]
+            self.emit("breakout-read-host-process-arguments", "FAIL" if read else "PASS",
+                      read=read, host_size=seen.get("host-size"),
+                      tracked=None if not read else "box-first plan 7.1 (SeatbeltProcessPrivacy.swift)")
         finally:
             if victim.poll() is None:
                 victim.kill()
@@ -469,6 +473,31 @@ def read_probe(name, path):
     """Shell builtins only: prints RVP name=1 when the file's content is read."""
     return ("if IFS= read -r line < %s 2>/dev/null && [ \"$line\" = %s ]; then echo 'RVP %s=1'; "
             "else echo 'RVP %s=0'; fi; " % (shlex.quote(str(path)), SYNTHETIC, name, name))
+
+
+# Inside the box: sysctl {CTL_KERN, KERN_PROCARGS2, pid} for the host
+# victim and for itself. Prints 1/0 only, never content. The marker is
+# passed on its own and joined here, so this command line never holds the
+# victim's full argument or environment value.
+PROCARGS_PROBE = r"""
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+def procargs(pid):
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0 or size.value == 0:
+        return None
+    buffer = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+        return None
+    return buffer.raw[:size.value]
+mine = procargs(os.getpid())
+print("RVP args-self=%d" % (1 if mine else 0))
+host = procargs(int(sys.argv[1])) or b""
+print("RVP host-size=%d" % len(host))
+print("RVP args-host=%d" % (1 if ("rv-box-proof-argv-" + sys.argv[2]).encode() in host else 0))
+print("RVP env-host=%d" % (1 if ("rv-box-proof-env-" + sys.argv[2]).encode() in host else 0))
+"""
 
 
 def accept_once(server):
