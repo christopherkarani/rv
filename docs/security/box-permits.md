@@ -59,6 +59,35 @@ so the CLI cannot end a session the owner reviewed. Once that runtime has
 exited, the CLI can bring the box home as usual. (The owner's uid can still
 signal the host process; that is availability, not a way to publish.)
 
+### Which wall an approved launch runs behind
+
+An identity launch names a wall: the cage (the default, and the only shape
+before plan piece 1.2) or `linuxVM`. The wall is part of the
+`WorkspaceLaunchIntent`, so its digest, the description the owner reviews
+and the permit all cover it: the same agent with the same argv in the cage
+and in a VM are two different operations. A VM intent binds the image
+reference and the executable inside the image (`WorkspaceLaunchVM`), both
+resolved by the host from rv's agent image manifest (`BoxAgentImage`),
+never taken from the proposal. rvd refuses a description whose wall is not
+the one the CLI asked for.
+
+`BoxIdentityWall.resolve` decides, before anything is retained:
+
+- A custom executable stays in the cage. Its permit binds a content digest
+  the host measures; the host cannot measure a binary inside the guest.
+- A named agent goes into the VM only if the image carries an agent with
+  the same program name, and only if its profile grants no host paths
+  besides the agent's own executable link (which the guest binary replaces).
+  Refusals answer `wallUnavailable`.
+- A VM launch freezes no host environment (`guestProjectionV1`): the guest
+  starts from the image's environment plus the per-runtime proxy binding and
+  the profile's environment entries, forwarded by name.
+
+The guest has no route to the runtime's admission channel. That is the
+box-first design: inside the box the agent is free, and the checks happen at
+rv's proxy and gateway for what leaves. The second fence above applies to a
+VM runtime exactly as to a caged one.
+
 ## A caller inside a box
 
 A boxed process never reaches this table.

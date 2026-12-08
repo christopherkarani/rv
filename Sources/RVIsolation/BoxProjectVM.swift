@@ -1,0 +1,374 @@
+/// One micro-VM per project, kept warm (plan pieces 1.3, 1.6, 1.7, 1.9):
+/// where its disks live, what the guest mounts, when it sleeps, where a
+/// second agent works, and which Mac ports the box may reach.
+///
+/// This file is compiled into two modules. `Packages/rv-microvm` cannot
+/// import RVIsolation, so `RVMicroVMCore/BoxProjectVM.swift` there is a
+/// symlink to this file (same arrangement as `ProtectedWorkspacePaths`).
+/// The Linux Firecracker backend reads the same plans. Keep it pure: no
+/// imports, no I/O, no clock reads (time comes in as seconds).
+
+// MARK: - Project identity and disk layout (1.3, 1.6, 1.7)
+
+/// The stable name of one project's VM. The host derives it from the
+/// project's canonical path (`BoxProjectIdentity` in RVIsolation hashes
+/// it); this type only checks its form, so it is safe as a directory name.
+package struct BoxProjectID: Hashable, Sendable {
+    package let rawValue: String
+
+    /// 16...64 lowercase hex digits.
+    package init?(_ rawValue: String) {
+        guard (16...64).contains(rawValue.utf8.count),
+            rawValue.utf8.allSatisfy({ ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) })
+        else { return nil }
+        self.rawValue = rawValue
+    }
+}
+
+/// Where one project's VM keeps its state, under the micro-VM state root
+/// (`~/.config/rv/microvm`). Each disk is its own file so a project can be
+/// forgotten (`rm -r projects/<id>`) without touching another.
+package struct BoxProjectVMLayout: Equatable, Sendable {
+    package let stateRoot: String
+    package let project: BoxProjectID
+
+    package init(stateRoot: String, project: BoxProjectID) {
+        var root = stateRoot
+        while root.count > 1, root.hasSuffix("/") { root.removeLast() }
+        self.stateRoot = root
+        self.project = project
+    }
+
+    package var directory: String { "\(stateRoot)/projects/\(project.rawValue)" }
+    /// The private copy of the project (1.3). Lives only in the VM: the
+    /// real folder is never mounted over and never written by the guest.
+    package var projectDisk: String { "\(directory)/project.ext4" }
+    /// The guest user's home and caches (1.3). Survives runs and reboots.
+    package var homeDisk: String { "\(directory)/home.ext4" }
+    /// Build folders (1.7): `node_modules`, `.venv`, `target`, `.build`.
+    /// Linux builds land here, never in the Mac folder.
+    package var buildDisk: String { "\(directory)/build.ext4" }
+    /// The warm VM's record (``BoxVMWarmth`` and its timestamps).
+    package var stateFile: String { "\(directory)/vm.json" }
+    /// One project, one VM: holders of this lock own the running VM.
+    package var lockFile: String { "\(directory)/vm.lock" }
+}
+
+/// How big each disk starts. Sparse files: unused space costs nothing on
+/// APFS, so the sizes are ceilings, not allocations.
+package enum BoxDiskSizing {
+    package static let gibibyte: UInt64 = 1 << 30
+    package static let homeDiskBytes: UInt64 = 16 * gibibyte
+    package static let buildDiskBytes: UInt64 = 32 * gibibyte
+    package static let minimumProjectDiskBytes: UInt64 = 8 * gibibyte
+
+    /// Room for the copy, its git history growing, and the agent's edits:
+    /// three times the tree, never under ``minimumProjectDiskBytes``,
+    /// rounded up to a whole GiB.
+    package static func projectDiskBytes(treeBytes: UInt64) -> UInt64 {
+        let (tripled, overflow) = treeBytes.multipliedReportingOverflow(by: 3)
+        let wanted = overflow ? UInt64.max - gibibyte : max(tripled, minimumProjectDiskBytes)
+        let whole = (wanted + gibibyte - 1) / gibibyte
+        return whole * gibibyte
+    }
+
+    /// The disk the first start needs in total, for the preflight line.
+    package static func firstStartBytes(treeBytes: UInt64) -> UInt64 {
+        // Sparse: the real cost is the copy itself plus a little metadata.
+        treeBytes + homeDiskBytes / 64 + buildDiskBytes / 64
+    }
+}
+
+// MARK: - What the guest mounts (1.3, 1.4, 1.7)
+
+/// One step of the guest's box setup, run in order by the guest init
+/// (`Packages/rv-microvm/image/guest-init/rv-box-init`).
+package enum BoxGuestStep: Equatable, Sendable {
+    /// Mount an ext4 block device.
+    case mountDisk(device: String, at: String)
+    /// Copy `source` into `destination` once; `marker` records that the
+    /// copy finished, so a reattach or reboot never copies again.
+    case seedOnce(source: String, destination: String, marker: String)
+    /// Bind `source` over `target` (creating both directories).
+    case bind(source: String, target: String)
+    /// Give the guest user ownership of a directory.
+    case own(path: String)
+    /// Refuse to continue if the guest has any network interface but `lo`.
+    case requireNoNetworkInterface
+
+    /// The line the guest init reads. Fields are tab-separated; paths are
+    /// absolute and the plan refuses tabs and newlines in them.
+    package var line: String {
+        switch self {
+        case .mountDisk(let device, let at): "mount\t\(device)\t\(at)"
+        case .seedOnce(let source, let destination, let marker): "seed\t\(source)\t\(destination)\t\(marker)"
+        case .bind(let source, let target): "bind\t\(source)\t\(target)"
+        case .own(let path): "own\t\(path)"
+        case .requireNoNetworkInterface: "no-nic"
+        }
+    }
+}
+
+/// Builds the guest setup for one project. The disks appear as virtio
+/// block devices in attach order: project, home, build.
+package enum BoxGuestPlan {
+    /// The block devices, in the order the runner attaches them.
+    package static let projectDevice = "/dev/vdb"
+    package static let homeDevice = "/dev/vdc"
+    package static let buildDevice = "/dev/vdd"
+    /// Where the project disk is mounted; the tree itself is a directory in
+    /// it, so the seed marker and agent worktrees sit beside the tree.
+    package static let projectDiskMount = "/rv/project"
+    package static let projectTree = "/rv/project/tree"
+    package static let seedMarker = "/rv/project/.seeded"
+    package static let worktrees = "/rv/project/worktrees"
+    package static let buildMount = "/rv/build"
+    /// The real project folder, shared read-only, only until the first seed.
+    package static let sourceShare = "/run/rv/source"
+    /// Build folders kept on the box-only build volume (1.7).
+    package static let buildFolders = ["node_modules", ".venv", "target", ".build"]
+
+    package enum Refusal: Error, Equatable, Sendable {
+        case projectPathNotAbsolute
+        case projectPathUnusable
+        case homeNotAbsolute
+        /// The project path would land on top of rv's own guest paths.
+        case projectPathReserved
+    }
+
+    /// The steps for `projectPath` (the same absolute path as on the Mac).
+    /// `seeded` is the host's record that the first copy finished: once it
+    /// is true the plan needs no source share and has no seed step.
+    package static func steps(projectPath: String, home: String, seeded: Bool) -> Result<[BoxGuestStep], Refusal> {
+        guard projectPath.hasPrefix("/"), projectPath != "/" else { return .failure(.projectPathNotAbsolute) }
+        guard isUsablePath(projectPath) else { return .failure(.projectPathUnusable) }
+        guard home.hasPrefix("/"), isUsablePath(home) else { return .failure(.homeNotAbsolute) }
+        for reserved in ["/rv", "/run", "/proc", "/sys", "/dev", "/.rv", "/etc", "/usr", "/bin", "/sbin", "/lib", home] {
+            if projectPath == reserved || projectPath.hasPrefix(reserved + "/") || reserved.hasPrefix(projectPath + "/") {
+                return .failure(.projectPathReserved)
+            }
+        }
+        var steps: [BoxGuestStep] = [
+            .requireNoNetworkInterface,
+            .mountDisk(device: projectDevice, at: projectDiskMount),
+        ]
+        if !seeded {
+            steps.append(.seedOnce(source: sourceShare, destination: projectTree, marker: seedMarker))
+        }
+        steps += [
+            .bind(source: projectTree, target: projectPath),
+            .own(path: projectDiskMount),
+            .mountDisk(device: homeDevice, at: home),
+            .own(path: home),
+            .mountDisk(device: buildDevice, at: buildMount),
+            .own(path: buildMount),
+        ]
+        for folder in buildFolders {
+            steps.append(.bind(source: "\(buildMount)/\(folder)", target: "\(projectPath)/\(folder)"))
+        }
+        return .success(steps)
+    }
+
+    /// Whether the runner must share the real folder (read-only) this boot.
+    package static func needsSourceShare(seeded: Bool) -> Bool { !seeded }
+
+    /// The plan file the guest init reads: one step per line.
+    package static func render(_ steps: [BoxGuestStep]) -> String {
+        steps.map(\.line).joined(separator: "\n") + "\n"
+    }
+
+    private static func isUsablePath(_ path: String) -> Bool {
+        path.utf8.count <= 1024
+            && !path.contains("\t") && !path.contains("\n") && !path.contains("\r") && !path.contains("\0")
+            && path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
+                .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+}
+
+// MARK: - Warm VM lifecycle (1.6)
+
+/// One project's VM over time. A start is a reattach when the VM is warm,
+/// a wake when it sleeps, a boot only when it is cold.
+package enum BoxVMWarmth: Equatable, Sendable {
+    /// Not running. The disks persist.
+    case cold
+    /// Booting; `attached` agents wait for it.
+    case booting(attached: Int)
+    /// Running with agents attached.
+    case warm(attached: Int)
+    /// Running, nobody attached since `since` (seconds).
+    case idle(since: Double)
+    /// Paused since `since` to save memory and CPU; resumes far faster
+    /// than a boot.
+    case sleeping(since: Double)
+}
+
+/// What the runner does next.
+package enum BoxVMAction: Equatable, Sendable {
+    case boot
+    case reattach
+    case wake
+    case sleep
+    case stop
+    case nothing
+}
+
+package enum BoxVMEvent: Equatable, Sendable {
+    /// An agent asks to start in this project.
+    case attach
+    /// An agent session ended.
+    case detach
+    /// The VM finished booting or resuming.
+    case ready
+    /// The clock moved (seconds since any fixed origin).
+    case tick(now: Double)
+    /// The VM died or was stopped from outside.
+    case lost
+}
+
+/// The pure transition function of the warm VM.
+package enum BoxVMLifecycle {
+    /// Idle VMs sleep after ten minutes (plan piece 1.6).
+    package static let idleSleepSeconds: Double = 600
+    /// A sleeping VM is stopped after a day; its disks stay.
+    package static let sleepStopSeconds: Double = 86_400
+
+    package static func next(
+        _ state: BoxVMWarmth, _ event: BoxVMEvent, now: Double
+    ) -> (state: BoxVMWarmth, action: BoxVMAction) {
+        switch (state, event) {
+        case (.cold, .attach):
+            return (.booting(attached: 1), .boot)
+        case (.booting(let n), .attach):
+            return (.booting(attached: n + 1), .nothing)
+        case (.booting(let n), .ready):
+            return n > 0 ? (.warm(attached: n), .nothing) : (.idle(since: now), .nothing)
+        case (.booting(let n), .detach):
+            return (.booting(attached: max(0, n - 1)), .nothing)
+        case (.warm(let n), .attach):
+            return (.warm(attached: n + 1), .reattach)
+        case (.warm(let n), .detach):
+            return n > 1 ? (.warm(attached: n - 1), .nothing) : (.idle(since: now), .nothing)
+        case (.idle, .attach):
+            return (.warm(attached: 1), .reattach)
+        case (.idle(let since), .tick(let at)):
+            return at - since >= idleSleepSeconds ? (.sleeping(since: at), .sleep) : (state, .nothing)
+        case (.sleeping(let since), .tick(let at)):
+            return at - since >= sleepStopSeconds ? (.cold, .stop) : (state, .nothing)
+        case (.sleeping, .attach):
+            return (.booting(attached: 1), .wake)
+        case (_, .lost):
+            return (.cold, .nothing)
+        default:
+            return (state, .nothing)
+        }
+    }
+}
+
+// MARK: - More agents, one VM (1.6)
+
+/// Where an agent works inside the shared VM. The first agent works in the
+/// project tree; each agent that joins while others run gets its own git
+/// worktree beside it, so two agents never edit the same checkout.
+package enum BoxAgentSeat {
+    /// `agent` is a launcher name (`claude`, `codex`, ...); `ordinal` counts
+    /// the agents already attached (0 for the first).
+    package static func workingDirectory(projectPath: String, agent: String, ordinal: Int) -> String? {
+        guard ordinal > 0 else { return projectPath }
+        guard !agent.isEmpty, agent.utf8.count <= 32,
+            agent.utf8.allSatisfy({ ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 || $0 == 95 })
+        else { return nil }
+        return "\(BoxGuestPlan.worktrees)/\(agent)-\(ordinal)"
+    }
+}
+
+// MARK: - Ports (1.9)
+
+/// Direction of a port crossing the wall.
+package enum BoxPortDirection: Equatable, Sendable {
+    /// The Mac's browser reaching the agent's dev server: same port on
+    /// both sides, open with nothing to type.
+    case macToBox
+    /// The box reaching a service on the Mac: closed until the owner says
+    /// yes, asked once per port per project.
+    case boxToMac
+}
+
+package enum BoxPortDecision: Equatable, Sendable {
+    case open
+    case closed
+    case ask
+}
+
+/// The owner's answers about box-to-Mac ports, for one project. A value:
+/// the host persists it beside the project's VM state.
+package struct BoxPortGrants: Equatable, Sendable {
+    package private(set) var allowed: Set<Int> = []
+    package private(set) var refused: Set<Int> = []
+
+    package init(allowed: Set<Int> = [], refused: Set<Int> = []) {
+        self.allowed = allowed.filter(Self.isPort)
+        self.refused = refused.filter(Self.isPort).subtracting(self.allowed)
+    }
+
+    package static func isPort(_ port: Int) -> Bool { (1...65535).contains(port) }
+
+    /// `reserved` are ports rv itself relays (its proxy and gateway): the
+    /// box always reaches those, and nothing else may claim them.
+    package func decide(_ port: Int, _ direction: BoxPortDirection, reserved: Set<Int>) -> BoxPortDecision {
+        guard Self.isPort(port), !reserved.contains(port) else { return .closed }
+        switch direction {
+        case .macToBox:
+            return .open
+        case .boxToMac:
+            if allowed.contains(port) { return .open }
+            if refused.contains(port) { return .closed }
+            return .ask
+        }
+    }
+
+    /// Records the owner's one answer for this port in this project.
+    package mutating func record(_ port: Int, yes: Bool) {
+        guard Self.isPort(port) else { return }
+        if yes {
+            allowed.insert(port)
+            refused.remove(port)
+        } else {
+            refused.insert(port)
+            allowed.remove(port)
+        }
+    }
+}
+
+// MARK: - Relay-only network (1.4, 1.9)
+
+/// The only ways out of a box: no network card, just host loopback ports
+/// relayed to the same port on guest loopback. rv's proxy and gateway are
+/// always relayed; a Mac port the owner said yes to joins them.
+package enum BoxRelayPlan {
+    /// Matches `RunOptions.maxRelayPorts` and RV_RELAY_MAX_PAIRS in the
+    /// guest relay.
+    package static let maxPorts = 8
+
+    package enum Refusal: Error, Equatable, Sendable {
+        /// rv's own proxy or gateway port is unusable.
+        case invalidServicePort(Int)
+        /// More approved Mac ports than the relay carries.
+        case tooManyPorts(Int)
+    }
+
+    /// The relay ports for one boot: rv's services first, then the
+    /// approved Mac ports in ascending order, without duplicates.
+    package static func ports(services: [Int], grants: BoxPortGrants) -> Result<[Int], Refusal> {
+        var out: [Int] = []
+        for port in services {
+            guard BoxPortGrants.isPort(port) else { return .failure(.invalidServicePort(port)) }
+            if !out.contains(port) { out.append(port) }
+        }
+        for port in grants.allowed.sorted() where !out.contains(port) {
+            out.append(port)
+        }
+        guard out.count <= maxPorts else { return .failure(.tooManyPorts(out.count)) }
+        return .success(out)
+    }
+}

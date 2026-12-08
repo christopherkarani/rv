@@ -214,13 +214,17 @@ public struct UIReviewItemDTO: Sendable, Equatable, Codable {
     public let intentDigestHex: String
     public let status: WorkspaceOperationStatus
     public let advisoryExpiresWall: Date?
+    /// The micro-VM the agent runs in (image, executable inside it); both
+    /// absent for the cage.
+    public let vmImage: String?
+    public let guestExecutable: String?
 
     public init(
         operationID: UUID, kind: String, definitionID: String?,
         definitionRevisionDigest: String?, executable: String, expectedContentDigest: String?,
         workspaceSessionID: UUID, workingDirectory: String, arguments: [String], io: UIIODTO,
         environmentPolicy: String, intentDigestHex: String, status: WorkspaceOperationStatus,
-        advisoryExpiresWall: Date?
+        advisoryExpiresWall: Date?, vmImage: String? = nil, guestExecutable: String? = nil
     ) {
         self.operationID = operationID
         self.kind = kind
@@ -236,6 +240,8 @@ public struct UIReviewItemDTO: Sendable, Equatable, Codable {
         self.intentDigestHex = intentDigestHex
         self.status = status
         self.advisoryExpiresWall = advisoryExpiresWall
+        self.vmImage = vmImage
+        self.guestExecutable = guestExecutable
     }
 }
 
@@ -299,10 +305,13 @@ public struct HostPrepareRequestDTO: Sendable, Equatable, Codable {
     public let expectedDigest: String?
     public let arguments: [String]
     public let io: UIIODTO
+    /// Requested wall; absent means the cage.
+    public let wall: WorkspaceLaunchWallKind?
 
     public init(
         requestID: UUID, kind: WorkspaceLaunchKind, definitionID: String?, executable: String?,
-        expectedDigest: String?, arguments: [String], io: UIIODTO
+        expectedDigest: String?, arguments: [String], io: UIIODTO,
+        wall: WorkspaceLaunchWallKind? = nil
     ) {
         self.requestID = requestID
         self.kind = kind
@@ -311,6 +320,7 @@ public struct HostPrepareRequestDTO: Sendable, Equatable, Codable {
         self.expectedDigest = expectedDigest
         self.arguments = arguments
         self.io = io
+        self.wall = wall
     }
 }
 
@@ -335,13 +345,19 @@ public struct HostPreparedDescriptionDTO: Sendable, Equatable, Codable {
     public let environmentDigestHex: String
     public let preparedAt: Date
     public let expiresAt: Date
+    /// The VM the agent runs in, as the intent binds it: image reference
+    /// and the executable inside the image. Both absent for the cage, so a
+    /// cage description keeps its original bytes. What the reviewer reads.
+    public let vmImage: String?
+    public let guestExecutable: String?
 
     public init(
         workspaceSessionID: UUID, hostID: UUID, generation: UUID, preparedID: UUID,
         requestID: UUID?, target: WorkspaceLaunchKind, definitionID: String?, revisionDigest: String?,
         executable: String, expectedDigest: String?, workingDirectory: String,
         arguments: [String], io: UIIODTO, environmentPolicy: String, intentDigestHex: String,
-        environmentDigestHex: String, preparedAt: Date, expiresAt: Date
+        environmentDigestHex: String, preparedAt: Date, expiresAt: Date,
+        vmImage: String? = nil, guestExecutable: String? = nil
     ) {
         self.workspaceSessionID = workspaceSessionID
         self.hostID = hostID
@@ -361,6 +377,18 @@ public struct HostPreparedDescriptionDTO: Sendable, Equatable, Codable {
         self.environmentDigestHex = environmentDigestHex
         self.preparedAt = preparedAt
         self.expiresAt = expiresAt
+        self.vmImage = vmImage
+        self.guestExecutable = guestExecutable
+    }
+
+    /// The wall this description binds: a VM when both VM fields are
+    /// present, the cage when both are absent, nil (malformed) otherwise.
+    public var wall: WorkspaceLaunchWallKind? {
+        switch (vmImage, guestExecutable) {
+        case (nil, nil): .cage
+        case (.some, .some): .linuxVM
+        default: nil
+        }
     }
 }
 
@@ -380,6 +408,9 @@ public enum HostPrepareRefusal: String, Sendable, Equatable, Codable, CaseIterab
     case unsupportedExecutable
     case credentialDeferred
     case invalidDigest
+    /// The requested wall cannot run this launch: a custom executable in a
+    /// VM, an agent missing from rv's image, or a profile with host paths.
+    case wallUnavailable
     /// Generic refusal: also the decode fallback for unrecognized strings.
     case refused
 
