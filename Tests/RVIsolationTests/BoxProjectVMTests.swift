@@ -85,7 +85,7 @@ struct BoxProjectVMTests {
         #expect(text.hasSuffix("\n"))
         // Same verbs as guest-init/rv-box-init accepts.
         let verbs = Set(lines.map { String($0.split(separator: "\t").first ?? "") })
-        #expect(verbs.isSubset(of: ["no-nic", "mount", "seed", "bind", "own"]))
+        #expect(verbs.isSubset(of: ["no-nic", "mount", "seed", "unmount", "bind", "own"]))
     }
 
     @Test func unusableProjectPathsAreRefused() {

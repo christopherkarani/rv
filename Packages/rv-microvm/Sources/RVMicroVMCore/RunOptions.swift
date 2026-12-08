@@ -92,9 +92,11 @@ public struct RunOptions: Sendable, Equatable {
         minimumMemoryMiB: Int = RunOptions.minimumMemoryMiB,
         boxID: String? = nil,
         boxAgent: String? = nil,
-        publishPorts: [Int] = []
+        publishPorts: [Int] = [],
+        boxHomeStage: String? = nil
     ) -> Result<RunOptions, MicroVMOptionError> {
-        let all = [root, image, workspace] + command + forwardedEnvironment + [nonce ?? "", boxID ?? "", boxAgent ?? ""]
+        let all = [root, image, workspace] + command + forwardedEnvironment
+            + [nonce ?? "", boxID ?? "", boxAgent ?? "", boxHomeStage ?? ""]
         guard all.allSatisfy({ !$0.contains("\0") }) else { return .failure(.containsNUL) }
         guard root.hasPrefix("/") else { return .failure(.rootMustBeAbsolute) }
         guard workspace.hasPrefix("/") else { return .failure(.workspaceMustBeAbsolute) }
@@ -125,7 +127,8 @@ public struct RunOptions: Sendable, Equatable {
         let box: BoxRunRequest?
         let boxed = boxID != nil || boxAgent != nil
         switch BoxRunRequest.validate(
-            project: boxed ? workspace : nil, id: boxID, agent: boxAgent, publishPorts: publishPorts
+            project: boxed ? workspace : nil, id: boxID, agent: boxAgent, publishPorts: publishPorts,
+            homeStage: boxHomeStage
         ) {
         case .failure(let refusal): return .failure(.box(refusal.description))
         case .success(let value): box = value

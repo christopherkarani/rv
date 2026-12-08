@@ -63,6 +63,20 @@ public enum BoxAgentLaunchStaging {
         agent: BoxAgentLogin, lease: [(name: String, value: String)], boxHome: String, workspace: String,
         projectPathInBox: String?, hostHome: String? = nil, now: Date = Date()
     ) -> BoxAgentLaunchPlan? {
+        guard let plan = launchPlan(
+            agent: agent, lease: lease, workspace: workspace, projectPathInBox: projectPathInBox, hostHome: hostHome,
+            now: now)
+        else { return nil }
+        BoxHomeStaging.write(plan.home, toHome: boxHome)
+        return plan
+    }
+
+    /// The plan `stage` writes, from the lease's placeholders and the host
+    /// home; nil when there is no host home to read from.
+    static func launchPlan(
+        agent: BoxAgentLogin, lease: [(name: String, value: String)], workspace: String, projectPathInBox: String?,
+        hostHome: String?, now: Date
+    ) -> BoxAgentLaunchPlan? {
         guard let hostHome = hostHome ?? passwdHome() else { return nil }
         // Only placeholders and gateway URLs: a profile's keychain entry
         // can carry a real value under the same name, and that must never
@@ -79,7 +93,6 @@ public enum BoxAgentLaunchStaging {
                 lease: environment, remote: remote(workspace: workspace), identity: identity(hostHome: hostHome),
                 projectPathInBox: projectPathInBox, now: now),
             source: BoxHomeStaging.liveSource(hostHome: hostHome))
-        BoxHomeStaging.write(plan.home, toHome: boxHome)
         return plan
     }
 }

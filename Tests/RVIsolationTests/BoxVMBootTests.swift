@@ -43,6 +43,26 @@ struct BoxVMBootTests {
         let ok = try #require(try BoxRunRequest.validate(
             project: "/p", id: Self.idText, agent: "codex", publishPorts: [5173]).get())
         #expect(ok.id == Self.id && ok.agent == "codex" && ok.publishPorts == [5173])
+        #expect(ok.homeStage == nil)
+    }
+
+    @Test func homeStageTokenIsChecked() throws {
+        let token = String(repeating: "7", count: 32)
+        let ok = try #require(try BoxRunRequest.validate(
+            project: "/p", id: Self.idText, agent: "codex", publishPorts: [], homeStage: token).get())
+        #expect(ok.homeStage == token)
+        #expect(BoxRunRequest.validate(project: "/p", id: Self.idText, agent: "codex", publishPorts: [], homeStage: "../x")
+            == .failure(.invalidHomeStage("../x")))
+        #expect(BoxRunRequest.validate(project: nil, id: nil, agent: nil, publishPorts: [], homeStage: token)
+            == .failure(.incomplete))
+        // The attach wire carries it; an older request without it decodes.
+        let request = BoxAttachRequest(
+            project: "/p", image: "i", agent: "codex", command: ["/usr/local/bin/codex"], environment: [],
+            terminal: false, relayPorts: [], publishPorts: [], homeStage: token)
+        let decoded = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(request))
+        #expect(decoded.homeStage == token)
+        let old = #"{"schema":1,"project":"/p","image":"i","agent":"codex","command":["/x"],"environment":[],"terminal":false,"terminalEnvironment":[],"relayPorts":[],"publishPorts":[]}"#
+        #expect(try JSONDecoder().decode(BoxAttachRequest.self, from: Data(old.utf8)).homeStage == nil)
     }
 
     // MARK: boot plan
@@ -58,6 +78,12 @@ struct BoxVMBootTests {
         #expect(plan.initArguments == ["/usr/local/sbin/rv-box-init", "/run/rv/box/plan"])
         #expect(plan.bootDirectory == "\(Self.layout.directory)/boot")
         #expect(plan.relayPorts == [41000, 41001])
+        // The share goes right after the seed: a warm VM outlives the
+        // session whose masked volume it was, and the real folder returns.
+        #expect(plan.planText.contains(
+            "seed\t/run/rv/source\t/rv/project/tree\t/rv/project/.seeded\nunmount\t/run/rv/source\n"))
+        #expect(plan.homeStageShare == "\(Self.layout.directory)/home-stage")
+        #expect(plan.homeStageShare == Self.layout.homeStage)
     }
 
     @Test func laterBootsNeitherShareNorCopy() throws {
@@ -67,6 +93,8 @@ struct BoxVMBootTests {
         ).get()
         #expect(plan.sourceShare == nil)
         #expect(!plan.planText.contains("seed\t"))
+        #expect(!plan.planText.contains("unmount\t"))
+        #expect(plan.homeStageShare == Self.layout.homeStage)
     }
 
     @Test func disksAttachInContainerizationOrder() throws {

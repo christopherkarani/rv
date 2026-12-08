@@ -22,6 +22,27 @@ struct BoxMicroVMSeatTests {
         ])
     }
 
+    @Test func aBoxSeatCarriesItsHomeStageToken() throws {
+        let profile = MicroVMProfile(workspacePath: "/Users/ada/app", options: try #require(MicroVMLaunchOptions(image: Self.agentImage)))
+        let codex = try #require(IsolatedCommand(executable: "/usr/local/bin/codex", arguments: []))
+        let token = String(repeating: "c4", count: 16)
+        let spawn = microVMSpawnCommand(
+            helper: "/opt/rv/rv-microvm", claim: nil, profile: profile, stateRoot: "/s", relayPorts: [],
+            forwardedNames: [], nonce: "n", command: codex, homeStage: token)
+        let agent = try #require(spawn.arguments.firstIndex(of: "--box-agent"))
+        #expect(Array(spawn.arguments[(agent + 2)...].prefix(2)) == ["--box-home-stage", token])
+        let bad = microVMSpawnCommand(
+            helper: "/opt/rv/rv-microvm", claim: nil, profile: profile, stateRoot: "/s", relayPorts: [],
+            forwardedNames: [], nonce: "n", command: codex, homeStage: "../x")
+        #expect(bad.arguments.contains("--box-home-stage") == false)
+        // Not a seat: no home stage either.
+        let alpine = MicroVMProfile(workspacePath: "/w", options: try #require(MicroVMLaunchOptions(image: "alpine:3.20")))
+        let oneShot = microVMSpawnCommand(
+            helper: "/opt/rv/rv-microvm", claim: nil, profile: alpine, stateRoot: "/s", relayPorts: [],
+            forwardedNames: [], nonce: "n", command: codex, homeStage: token)
+        #expect(oneShot.arguments.contains("--box-home-stage") == false)
+    }
+
     @Test func otherImagesAndCommandsStayOneShot() throws {
         let alpine = MicroVMProfile(workspacePath: "/w", options: try #require(MicroVMLaunchOptions(image: "alpine:3.20")))
         let claude = try #require(IsolatedCommand(executable: "/usr/local/bin/claude", arguments: []))

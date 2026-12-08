@@ -48,6 +48,10 @@ package struct BoxProjectVMLayout: Equatable, Sendable {
     /// Build folders (1.7): `node_modules`, `.venv`, `target`, `.build`.
     /// Linux builds land here, never in the Mac folder.
     package var buildDisk: String { "\(directory)/build.ext4" }
+    /// Per-launch box home files rv stages for the guest (owner-only, one
+    /// folder per launch), shared read-only at ``BoxHomeStage/guestDirectory``.
+    /// Placeholders and settings only, never a real login.
+    package var homeStage: String { "\(directory)/home-stage" }
     /// The warm VM's record (``BoxVMWarmth`` and its timestamps).
     package var stateFile: String { "\(directory)/vm.json" }
     /// One project, one VM: holders of this lock own the running VM.
@@ -93,6 +97,9 @@ package enum BoxGuestStep: Equatable, Sendable {
     case bind(source: String, target: String)
     /// Give the guest user ownership of a directory.
     case own(path: String)
+    /// Unmount a share once its job is done (the read-only seed source):
+    /// a warm VM outlives the workspace session whose masked copy it was.
+    case unmount(path: String)
     /// Refuse to continue if the guest has any network interface but `lo`.
     case requireNoNetworkInterface
 
@@ -104,6 +111,7 @@ package enum BoxGuestStep: Equatable, Sendable {
         case .seedOnce(let source, let destination, let marker): "seed\t\(source)\t\(destination)\t\(marker)"
         case .bind(let source, let target): "bind\t\(source)\t\(target)"
         case .own(let path): "own\t\(path)"
+        case .unmount(let path): "unmount\t\(path)"
         case .requireNoNetworkInterface: "no-nic"
         }
     }
@@ -169,7 +177,12 @@ package enum BoxGuestPlan {
             .mountDisk(device: devices.project, at: projectDiskMount),
         ]
         if !seeded {
+            // The share is the workspace volume rv masked (`.env` keys are
+            // placeholders) before any runtime started. It goes as soon as
+            // the copy is made, seeded now or by an earlier boot: once the
+            // session closes, the real folder is back at that path.
             steps.append(.seedOnce(source: sourceShare, destination: projectTree, marker: seedMarker))
+            steps.append(.unmount(path: sourceShare))
         }
         steps += [
             .bind(source: projectTree, target: projectPath),

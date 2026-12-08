@@ -236,7 +236,8 @@ struct MicroVMSpawnCommand: Equatable {
 
 /// argv that starts one `rv-microvm run`. A terminal launch goes through
 /// the claim helper exactly like Seatbelt. Guest environment values never
-/// appear here: only their names (`--forward-env`).
+/// appear here: only their names (`--forward-env`). `homeStage` is the
+/// launch's ``BoxHomeStage`` token, passed only with a box seat.
 func microVMSpawnCommand(
     helper: String,
     claim: (path: String, slave: String)?,
@@ -245,7 +246,8 @@ func microVMSpawnCommand(
     relayPorts: [Int],
     forwardedNames: [String],
     nonce: String,
-    command: IsolatedCommand
+    command: IsolatedCommand,
+    homeStage: String? = nil
 ) -> MicroVMSpawnCommand {
     var arguments: [String] = []
     let path: String
@@ -265,6 +267,7 @@ func microVMSpawnCommand(
     if let memory = profile.options.memoryMiB { arguments += ["--memory-mib", String(memory)] }
     if let seat = microVMBoxSeat(profile: profile, command: command) {
         arguments += ["--box-id", seat.id.rawValue, "--box-agent", seat.agent]
+        if let homeStage, BoxHomeStage.isToken(homeStage) { arguments += ["--box-home-stage", homeStage] }
     }
     for port in relayPorts { arguments += ["--relay-port", String(port)] }
     for name in forwardedNames { arguments += ["--forward-env", name] }

@@ -25,6 +25,9 @@ struct BoxRunClient {
 
     func run() async -> Int32 {
         signal(SIGPIPE, SIG_IGN)
+        // The holder copies the staged home before the guest command
+        // starts; after the run it is only a leftover.
+        defer { removeHomeStage() }
         let terminal = isatty(STDIN_FILENO) == 1
         let request = makeRequest(terminal: terminal)
         if let line = BoxEgressCheck.refusal(environment: request.environment, relayPorts: options.relayPorts) {
@@ -79,7 +82,13 @@ struct BoxRunClient {
             project: box.project, image: options.image, agent: box.agent, command: options.command,
             environment: environment,
             terminal: terminal, terminalEnvironment: terminalEnvironment, relayPorts: options.relayPorts,
-            publishPorts: box.publishPorts)
+            publishPorts: box.publishPorts, homeStage: box.homeStage)
+    }
+
+    private func removeHomeStage() {
+        guard let token = box.homeStage, BoxHomeStage.isToken(token) else { return }
+        let layout = BoxProjectVMLayout(stateRoot: options.layout.root.path, project: box.id)
+        try? FileManager.default.removeItem(atPath: "\(layout.homeStage)/\(token)")
     }
 
     // MARK: Finding the holder

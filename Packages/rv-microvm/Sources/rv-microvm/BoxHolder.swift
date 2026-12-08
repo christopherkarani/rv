@@ -44,7 +44,8 @@ actor BoxHolder {
     func admit(_ request: BoxAttachRequest, from connection: BoxConnection) async {
         guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
             let executable = request.command.first, executable.hasPrefix("/"),
-            request.command.allSatisfy({ !$0.contains("\0") })
+            request.command.allSatisfy({ !$0.contains("\0") }),
+            request.homeStage.map(BoxHomeStage.isToken) ?? true
         else {
             connection.refuse("the request does not match this project's box")
             return
@@ -88,6 +89,9 @@ actor BoxHolder {
                 }
                 guard sessions[id] != nil else { return }
                 let directory = await seat(ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
+                if let token = request.homeStage, await booted.stageHome(token: token) == false {
+                    connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
+                }
                 var configuration = booted.processConfiguration(for: request, workingDirectory: directory)
                 configuration.stdin = BoxSessionInput(session: session)
                 configuration.stdout = BoxSessionOutput(session: session, stderr: false)

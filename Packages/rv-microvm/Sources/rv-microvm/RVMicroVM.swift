@@ -129,6 +129,9 @@ struct Run: AsyncParsableCommand {
     @Option(help: "Boxed agent run: guest loopback TCP port the Mac reaches at its own 127.0.0.1 (repeatable).")
     var publishPort: [Int] = []
 
+    @Option(help: "Boxed agent run: the launch's folder under the project's home-stage (16-64 lowercase hex), whose files the guest home takes before the agent starts. Removed when the run ends.")
+    var boxHomeStage: String?
+
     @Option(help: "Handshake nonce.")
     var nonce: String?
 
@@ -151,7 +154,8 @@ struct Run: AsyncParsableCommand {
             hostMemoryMiB: Int(ProcessInfo.processInfo.physicalMemory / 1_048_576),
             boxID: boxId,
             boxAgent: boxAgent,
-            publishPorts: publishPort
+            publishPorts: publishPort,
+            boxHomeStage: boxHomeStage
         )
         let options: RunOptions
         switch validated {

@@ -20,6 +20,7 @@ cat > "$work/plan" <<PLAN
 no-nic
 mount${t}/dev/vdb${t}/rv/project
 seed${t}/run/rv/source${t}/rv/project/tree${t}/rv/project/.seeded
+unmount${t}/run/rv/source
 bind${t}/rv/project/tree${t}/Users/me/app
 own${t}/rv/project
 mount${t}/dev/vdc${t}/home/rv
@@ -39,6 +40,7 @@ cp -a --no-preserve=ownership --remove-destination /run/rv/source/. /rv/project/
 chown -hR rv:rv /rv/project/tree
 sync
 touch /rv/project/.seeded
+umount /run/rv/source (while mountpoint)
 mkdir -p /rv/project/tree /Users/me/app
 mount --bind /rv/project/tree /Users/me/app
 chown -h rv:rv /rv/project
@@ -136,6 +138,78 @@ printf 'seed\t%s\t%s\t%s\n' "$root/source" "$root/seeded" "$root/seeded.marker" 
 : > "$work/log"
 check "a reseed replaces a planted file link, not its target" sh -c \
     "PATH='$stubs:$PATH' '$init' '$work/reseed' >/dev/null 2>&1 && [ ! -L '$root/seeded/file' ] && grep -q keep '$root/etc/passwd'"
+
+# The seed source is unmounted after the seed (and after a skipped one):
+# mountpoint answers yes until umount ran.
+printf '#!/bin/sh\n[ -e "%s" ]\n' "$work/mounted" > "$stubs/mountpoint"
+printf '#!/bin/sh\necho "umount $*" >> "%s"\nrm -f "%s"\n' "$work/log" "$work/mounted" > "$stubs/umount"
+chmod +x "$stubs/mountpoint" "$stubs/umount"
+printf 'unmount\t%s\n' "$root/source" > "$work/unmount-plan"
+: > "$work/log"; touch "$work/mounted"
+check "the seed source share is unmounted" sh -c \
+    "PATH='$stubs:$PATH' '$init' '$work/unmount-plan' >/dev/null 2>&1 && grep -q '^umount $root/source' '$work/log' && [ ! -e '$work/mounted' ]"
+printf '#!/bin/sh\nexit 1\n' > "$stubs/umount"
+: > "$work/log"; touch "$work/mounted"
+check "a share that will not unmount stops the box" sh -c \
+    "! PATH='$stubs:$PATH' '$init' '$work/unmount-plan' >/dev/null 2>&1"
+rm -f "$work/mounted"
+printf 'unmount\t%s\t/x\n' "$root/source" > "$work/bad6"
+check "unmount takes one field" sh -c "! RV_BOX_INIT_DRY_RUN=1 '$init' '$work/bad6' >/dev/null 2>&1"
+
+# --home: the box home files rv staged for one launch. Run as the guest
+# user; as root here, drop to nobody exactly as the guest drops to rv.
+as_user=
+if [ "$(id -u)" = 0 ]; then
+    if command -v setpriv >/dev/null 2>&1 && id nobody >/dev/null 2>&1; then
+        as_user=nobody
+    else
+        as_user=skip
+    fi
+fi
+if [ "$as_user" = skip ]; then
+    echo "skip --home real runs (root without setpriv)"
+else
+    chmod 755 "$work"
+    stage="$work/stage"
+    home="$work/home"
+    mkdir -p "$stage/owned/.codex" "$stage/copied/.claude" "$home/.claude" "$home/.codex" "$work/outside"
+    echo '{"tokens":"rvph_new"}' > "$stage/owned/.codex/auth.json"
+    echo '[http]' > "$stage/owned/.gitconfig"
+    echo '{"from":"mac"}' > "$stage/copied/.claude/settings.json"
+    echo '{"theme":"mac"}' > "$stage/copied/.claude/theme.json"
+    mkdir -p "$stage/copied/.claude/agents"
+    echo 'agent' > "$stage/copied/.claude/agents/a.md"
+    echo '{"tokens":"rvph_old"}' > "$home/.codex/auth.json"
+    echo '{"from":"box"}' > "$home/.claude/settings.json"
+    echo keep > "$work/outside/gitconfig"
+    ln -s "$work/outside/gitconfig" "$home/.gitconfig"
+    chmod -R a+rX "$stage"
+    [ -n "$as_user" ] && chown -R "$as_user" "$home" "$work/outside"
+    RV_BOX_USER=${as_user:-$(id -un)} "$init" --home "$stage" "$home" 2> "$work/home-err" || echo "home copy exited $?" >> "$work/home-err"
+    check "an rv-managed stand-in replaces the old one" grep -q rvph_new "$home/.codex/auth.json"
+    check "a setting the agent changed in the box is kept" grep -q box "$home/.claude/settings.json"
+    check "a setting the box lacks is copied, folders made" sh -c "grep -q mac '$home/.claude/theme.json' && [ -f '$home/.claude/agents/a.md' ]"
+    check "a home link is not followed, even for a managed file" sh -c "[ -L '$home/.gitconfig' ] && grep -q keep '$work/outside/gitconfig'"
+    check "copied files are owner-only" sh -c "[ \"\$(stat -c %a '$home/.claude/theme.json' 2>/dev/null || stat -f %Lp '$home/.claude/theme.json')\" = 600 ]"
+    if [ -n "$as_user" ]; then
+        check "files belong to the guest user" sh -c "[ \"\$(stat -c %U '$home/.codex/auth.json')\" = '$as_user' ]"
+    fi
+    rm "$home/.gitconfig"
+    ln -s "$work/outside" "$home/.config"
+    mkdir -p "$stage/owned/.config/gh"
+    echo 'hosts' > "$stage/owned/.config/gh/hosts.yml"
+    chmod -R a+rX "$stage"
+    RV_BOX_USER=${as_user:-$(id -un)} "$init" --home "$stage" "$home" 2>/dev/null || true
+    check "nothing is written behind a linked home folder" sh -c "[ ! -e '$work/outside/gh' ] && grep -q '\[http\]' '$home/.gitconfig'"
+fi
+guest=$( [ "$as_user" = skip ] && echo rv || echo "${as_user:-$(id -un)}" )
+check "--home refuses a missing stage" sh -c "! RV_BOX_USER=$guest '$init' --home '$work/none' '$work' >/dev/null 2>&1 && ! RV_BOX_USER=$guest RV_BOX_INIT_DRY_RUN=1 '$init' --home '$work/none' '$work' 2>/dev/null | grep -q -v setpriv"
+check "--home takes exactly two paths" sh -c "! '$init' --home '$work' >/dev/null 2>&1"
+if [ "$(id -u)" = 0 ]; then
+    check "--home as root drops to the guest user" sh -c \
+        "RV_BOX_INIT_DRY_RUN=1 '$init' --home /run/rv/home-stage/abc /home/rv | grep -q '^setpriv --reuid=rv --regid=rv --init-groups .* --home /run/rv/home-stage/abc /home/rv'"
+    check "--home never copies as root" sh -c "! RV_BOX_USER=root '$init' --home '$work' '$work' >/dev/null 2>&1"
+fi
 
 [ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
 echo "all passed"

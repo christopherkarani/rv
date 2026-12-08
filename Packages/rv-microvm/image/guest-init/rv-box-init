@@ -13,6 +13,8 @@
 #   seed  <src> <dest> <marker>    copy src into dest once, then write marker
 #   bind  <src> <target>           bind-mount src over target
 #   own   <dir>                    give the guest user the directory itself
+#   unmount <dir>                  unmount a share (the seed source) so the
+#                                  warm VM cannot read it after the seed
 #
 # Some of these paths sit on disks the agent writes (/rv/build/<folder>,
 # <project>/node_modules), and they persist from one boot to the next: a
@@ -23,7 +25,23 @@
 # writing through it. No agent runs while this does, so nothing changes a
 # path between the check and the step.
 #
+# A second mode copies the box home files rv staged for one launch
+# (BoxHomeStage in Sources/RVIsolation/BoxVMBoot.swift) into the guest
+# home, before the agent starts:
+#
+#   rv-box-init --home <stage> <home>
+#
+# It runs as the guest user: started as root, it drops to RV_BOX_USER
+# first (setpriv), so the files are the user's own and a link the agent
+# planted in its home can only redirect the user's own writes. No link in
+# the home is followed: a path through one is skipped. <stage>/owned
+# holds rv-managed files (login stand-ins, routing, git), which replace a
+# regular file of the same name every launch; <stage>/copied holds the
+# user's settings, written only where the home has no entry, so what the
+# agent changed in the box wins.
+#
 # usage: rv-box-init [plan-file]      (default /run/rv/box-plan)
+#        rv-box-init --home <stage> <home>
 # env:   RV_BOX_USER        guest user (default rv)
 #        RV_BOX_INIT_DRY_RUN=1   print the commands instead of running them
 #        RV_BOX_INIT_SYSFS  sysfs root for the no-nic check (default /sys)
@@ -66,6 +84,85 @@ no_links() {
         done
     done
 }
+
+# Like no_links, but answers instead of stopping: a home entry the agent
+# made a link is skipped, not fatal.
+has_link() {
+    rest=${1#/}
+    prefix=
+    while [ -n "$rest" ]; do
+        prefix="$prefix/${rest%%/*}"
+        [ -L "$prefix" ] && return 0
+        case "$rest" in
+            */*) rest=${rest#*/} ;;
+            *) rest= ;;
+        esac
+    done
+    return 1
+}
+
+copy_home() {
+    stage=$1 home=$2
+    absolute "$stage"; absolute "$home"
+    if [ "$(id -u)" = 0 ]; then
+        # Never copy as root, and never re-run as root (that would loop).
+        case "$user" in
+            root|0|"") fail "--home copies as the guest user, not $user" ;;
+        esac
+        group=$(id -g "$user" 2>/dev/null || echo "$user")
+        if [ "$dry" = 1 ]; then
+            echo "setpriv --reuid=$user --regid=$group --init-groups $0 --home $stage $home"
+            return 0
+        fi
+        exec setpriv --reuid="$user" --regid="$group" --init-groups "$0" --home "$stage" "$home"
+    fi
+    [ -d "$stage" ] || fail "no staged home at $stage"
+    [ -d "$home" ] && ! has_link "$home" || fail "home $home is not a plain directory"
+    umask 077
+    for kind in owned copied; do
+        [ -d "$stage/$kind" ] || continue
+        list=$(cd "$stage/$kind" && find . -type f)
+        while IFS= read -r relative; do
+            relative=${relative#./}
+            [ -n "$relative" ] || continue
+            source="$stage/$kind/$relative"
+            dest="$home/$relative"
+            # A name find split at a newline is not a staged file.
+            [ -f "$source" ] && [ ! -L "$source" ] || continue
+            case "/$relative/" in */../*|*/./*) continue ;; esac
+            if has_link "$dest"; then
+                echo "rv-box-init: left $relative alone: its path goes through a link" >&2
+                continue
+            fi
+            if [ -e "$dest" ]; then
+                [ "$kind" = copied ] && continue
+                if [ ! -f "$dest" ]; then
+                    echo "rv-box-init: left $relative alone: not a regular file" >&2
+                    continue
+                fi
+            fi
+            parent=$(dirname "$dest")
+            run mkdir -p "$parent"
+            if has_link "$dest"; then
+                echo "rv-box-init: left $relative alone: its path goes through a link" >&2
+                continue
+            fi
+            temporary="$parent/.rv-home.$$.tmp"
+            run rm -f "$temporary"
+            run cp "$source" "$temporary"
+            run chmod 600 "$temporary"
+            run mv -f "$temporary" "$dest"
+        done <<LIST
+$list
+LIST
+    done
+}
+
+if [ "${1:-}" = --home ]; then
+    [ $# -eq 3 ] || fail "usage: rv-box-init --home <stage> <home>"
+    copy_home "$2" "$3"
+    exit 0
+fi
 
 [ -r "$plan" ] || fail "cannot read plan $plan"
 
@@ -135,6 +232,17 @@ while IFS="$tab" read -r verb a b c extra || [ -n "${verb:-}" ]; do
             absolute "$a"; [ -z "${b:-}" ] || fail "line $line_number: own takes 1 field"
             no_links "$a"
             run chown -h "$user:$user" "$a"
+            ;;
+        unmount)
+            absolute "$a"; [ -z "${b:-}" ] || fail "line $line_number: unmount takes 1 field"
+            if [ "$dry" = 1 ]; then
+                echo "umount $a (while mountpoint)"
+                continue
+            fi
+            # Fail closed: the box never starts with the share still there.
+            while mountpoint -q "$a" 2>/dev/null; do
+                umount "$a" || fail "cannot unmount $a"
+            done
             ;;
         "")
             ;;

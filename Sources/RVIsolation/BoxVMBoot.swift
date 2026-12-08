@@ -20,6 +20,9 @@ package struct BoxRunRequest: Equatable, Sendable {
     package let agent: String
     /// Mac-to-box ports: the Mac's 127.0.0.1:<port> reaches the guest's.
     package let publishPorts: [Int]
+    /// The launch's folder under ``BoxProjectVMLayout/homeStage`` (a
+    /// ``BoxHomeStage`` token): the guest home takes its files at start.
+    package let homeStage: String?
 
     package enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
         /// Some but not all of --box-project, --box-id, --box-agent.
@@ -30,6 +33,7 @@ package struct BoxRunRequest: Equatable, Sendable {
         case invalidPublishPort(Int)
         case duplicatePublishPort(Int)
         case publishWithoutBox
+        case invalidHomeStage(String)
 
         package var description: String {
             switch self {
@@ -40,22 +44,25 @@ package struct BoxRunRequest: Equatable, Sendable {
             case .invalidPublishPort(let port): "--publish-port \(port) is out of range 1...65535"
             case .duplicatePublishPort(let port): "--publish-port \(port) is given twice"
             case .publishWithoutBox: "--publish-port needs a box run (--box-project)"
+            case .invalidHomeStage(let token): "--box-home-stage must be 16...64 lowercase hex digits: \(token)"
             }
         }
     }
 
-    package init(project: String, id: BoxProjectID, agent: String, publishPorts: [Int]) {
+    package init(project: String, id: BoxProjectID, agent: String, publishPorts: [Int], homeStage: String? = nil) {
         self.project = project
         self.id = id
         self.agent = agent
         self.publishPorts = publishPorts
+        self.homeStage = homeStage
     }
 
     /// Nil when no box flag is given.
     package static func validate(
-        project: String?, id: String?, agent: String?, publishPorts: [Int]
+        project: String?, id: String?, agent: String?, publishPorts: [Int], homeStage: String? = nil
     ) -> Result<BoxRunRequest?, Refusal> {
         guard project != nil || id != nil || agent != nil else {
+            if homeStage != nil { return .failure(.incomplete) }
             return publishPorts.isEmpty ? .success(nil) : .failure(.publishWithoutBox)
         }
         guard let project, let id, let agent else { return .failure(.incomplete) }
@@ -67,7 +74,9 @@ package struct BoxRunRequest: Equatable, Sendable {
             guard BoxPortGrants.isPort(port) else { return .failure(.invalidPublishPort(port)) }
             guard seen.insert(port).inserted else { return .failure(.duplicatePublishPort(port)) }
         }
-        return .success(BoxRunRequest(project: project, id: projectID, agent: agent, publishPorts: publishPorts))
+        if let homeStage, BoxHomeStage.isToken(homeStage) == false { return .failure(.invalidHomeStage(homeStage)) }
+        return .success(BoxRunRequest(
+            project: project, id: projectID, agent: agent, publishPorts: publishPorts, homeStage: homeStage))
     }
 }
 
@@ -150,6 +159,10 @@ package struct BoxVMBootPlan: Equatable, Sendable {
     package let bootDirectory: String
     /// Contents of `<bootDirectory>/plan`.
     package let planText: String
+    /// ``BoxProjectVMLayout/homeStage``, shared read-only at
+    /// ``BoxHomeStage/guestDirectory`` for the whole boot: each launch adds
+    /// its own folder there and the guest home takes it at agent start.
+    package let homeStageShare: String
     /// The guest init run as root before any agent.
     package let initArguments: [String]
     /// Host loopback ports the guest reaches at its own 127.0.0.1: rv's
@@ -244,12 +257,56 @@ package enum BoxVMBoot {
             sourceShare: BoxGuestPlan.needsSourceShare(seeded: seeded) ? request.project : nil,
             bootDirectory: "\(layout.directory)/boot",
             planText: BoxGuestPlan.render(steps),
+            homeStageShare: layout.homeStage,
             initArguments: [initPath, "\(guestBootDirectory)/\(planFileName)"],
             relayPorts: relayPorts,
             publishPorts: request.publishPorts,
             home: home,
             user: user
         ))
+    }
+}
+
+// MARK: - Box home files (3.5 in the VM)
+
+/// How rv's box home files reach the guest home disk. Per launch, the host
+/// stages the files `BoxAgentLaunchPlan` chose (settings, the login's
+/// stand-in such as Codex's `auth.json`, git) into
+/// `<homeStage>/<token>/owned` and `.../copied`; the warm VM sees that
+/// folder read-only, and before the agent starts `rv-box-init --home`
+/// copies it into the home **as the guest user** (never root, so a link
+/// the agent planted can only redirect its own writes), with no link
+/// followed in the home:
+/// - `owned`: rv-managed stand-ins and routing, replaced every launch (a
+///   stale placeholder never works); an entry that is not a regular file
+///   is left alone.
+/// - `copied`: the user's own settings, written only when the home has no
+///   entry by that name, so what the agent changed in the box wins.
+package enum BoxHomeStage {
+    package static let guestDirectory = "/run/rv/home-stage"
+    package static let ownedFolder = "owned"
+    package static let copiedFolder = "copied"
+
+    /// 16...64 lowercase hex digits, safe as one folder name.
+    package static func isToken(_ token: String) -> Bool {
+        (16...64).contains(token.utf8.count)
+            && token.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 97 && $0 <= 102) }
+    }
+
+    /// Guest argv, run as the image's user, that copies launch `token`'s
+    /// files into `home`. Nil for a token that is not one.
+    package static func guestArguments(token: String, home: String) -> [String]? {
+        guard isToken(token), home.hasPrefix("/") else { return nil }
+        return [BoxVMBoot.initPath, "--home", "\(guestDirectory)/\(token)", home]
+    }
+
+    /// Whether a home-relative path can travel to the guest copy, which
+    /// reads one path per line: no control characters, no `.`/`..`.
+    package static func isStageablePath(_ path: String) -> Bool {
+        !path.isEmpty && !path.hasPrefix("/") && path.utf8.count <= 1024
+            && path.unicodeScalars.allSatisfy { $0.value >= 0x20 && $0.value != 0x7f }
+            && path.split(separator: "/", omittingEmptySubsequences: false)
+                .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
     }
 }
 
@@ -499,10 +556,12 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     /// rv's proxy and gateway ports on the Mac.
     package var relayPorts: [Int]
     package var publishPorts: [Int]
+    /// The launch's ``BoxHomeStage`` token; nil when rv staged nothing.
+    package var homeStage: String?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,
-        terminalEnvironment: [String] = [], relayPorts: [Int], publishPorts: [Int]
+        terminalEnvironment: [String] = [], relayPorts: [Int], publishPorts: [Int], homeStage: String? = nil
     ) {
         self.project = project
         self.image = image
@@ -513,6 +572,7 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
         self.terminalEnvironment = terminalEnvironment
         self.relayPorts = relayPorts
         self.publishPorts = publishPorts
+        self.homeStage = homeStage
     }
 }
 

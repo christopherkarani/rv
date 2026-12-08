@@ -112,6 +112,9 @@ final class BoxMachine: Sendable {
         }
         for disk in plan.disks { try createDisk(disk) }
         try makePrivateDirectory(plan.bootDirectory)
+        // The guest user (not the Mac user's uid) reads the launch folders
+        // here; the project's 0700 folder keeps them private on the Mac.
+        try makeSharedDirectory(plan.homeStageShare)
         try writeAtomically(plan.planText, to: "\(plan.bootDirectory)/\(BoxVMBoot.planFileName)")
 
         var teardown = Cleanup()
@@ -200,6 +203,8 @@ final class BoxMachine: Sendable {
             }
             config.mounts.append(.share(
                 source: plan.bootDirectory, destination: BoxVMBoot.guestBootDirectory, options: ["ro"]))
+            config.mounts.append(.share(
+                source: plan.homeStageShare, destination: BoxHomeStage.guestDirectory, options: ["ro"]))
             // The real folder only until the first copy finished, read-only.
             if let source = plan.sourceShare {
                 config.mounts.append(.share(source: source, destination: BoxGuestPlan.sourceShare, options: ["ro"]))
@@ -317,6 +322,25 @@ final class BoxMachine: Sendable {
         return status == 0
     }
 
+    /// Copies launch `token`'s staged box home into the guest home, as the
+    /// image's user (`rv-box-init --home`). False when it did not finish.
+    func stageHome(token: String) async -> Bool {
+        guard let arguments = BoxHomeStage.guestArguments(token: token, home: plan.home) else { return false }
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = arguments
+        process.workingDirectory = "/"
+        process.terminal = false
+        let output = CapturedOutput()
+        process.stdout = output
+        process.stderr = output
+        guard let copy = try? await container.exec("rv-home-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+        else { return false }
+        var status: Int32 = 1
+        if (try? await copy.start()) != nil, let exit = try? await copy.wait() { status = exit.exitCode }
+        try? await copy.delete()
+        return status == 0
+    }
+
     func pause() async throws {
         try await container.withVirtualMachineInstance { try await $0.pause() }
     }
@@ -381,6 +405,16 @@ final class BoxMachine: Sendable {
     private static func makePrivateDirectory(_ path: String) throws {
         try FileManager.default.createDirectory(
             atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+
+    /// A 0755 directory, not a link (made when missing).
+    private static func makeSharedDirectory(_ path: String) throws {
+        try FileManager.default.createDirectory(
+            atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, chmod(path, 0o755) == 0 else {
+            throw SetupError("\(path) is not a directory rv can share")
+        }
     }
 
     private static func makeRelayDirectory() throws -> String {
