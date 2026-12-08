@@ -27,33 +27,66 @@ public struct AWSEdgeCall: Hashable, Sendable {
         self.body = body
     }
 
-    /// The operation name when the call carries one: from `X-Amz-Target`
-    /// (JSON protocols), or `Action=` in the query or a form body (query
-    /// protocols: EC2, IAM, SQS, RDS, ...). Nil for REST protocols (S3,
-    /// Lambda, ...), whose operation is the method and path.
-    public var action: String? {
-        if let target, let dot = target.lastIndex(of: ".") {
+    /// What the call says its operation is.
+    public enum ActionReading: Hashable, Sendable {
+        /// No operation name: a REST protocol (S3, Lambda, ...), whose
+        /// operation is the method and path.
+        case none
+        case named(String)
+        /// More than one name (the header, the query and the body
+        /// disagree, or one of them repeats `Action`), or a form body too
+        /// large to read: rv can't tell which one the service runs.
+        case ambiguous([String])
+    }
+
+    /// Query-protocol services read only `Action=` and ignore `X-Amz-Target`.
+    static let queryProtocolServices: Set<String> = [
+        "ec2", "iam", "sts", "sns", "rds", "neptune", "docdb", "autoscaling", "elasticloadbalancing",
+        "cloudformation", "elasticache", "redshift", "ses", "email", "monitoring", "elasticbeanstalk", "sdb",
+        "cloudsearch", "importexport",
+    ]
+
+    static let maximumFormBytes = 1024 * 1024
+
+    /// Every place the call names an operation: `X-Amz-Target` (JSON
+    /// protocols; ignored for query-protocol services, as they do), and
+    /// each `Action=` in the query or a form body. One distinct name is
+    /// the operation; more than one is ambiguous, so the rules ask.
+    public var actionReading: ActionReading {
+        var names: [String] = []
+        if let target, Self.queryProtocolServices.contains(service) == false, let dot = target.lastIndex(of: ".") {
             let name = target[target.index(after: dot)...]
-            return name.isEmpty ? nil : String(name)
+            if name.isEmpty == false { names.append(String(name)) }
         }
-        if let action = Self.formValue("Action", in: query) { return action }
-        if contentType?.lowercased().hasPrefix("application/x-www-form-urlencoded") == true,
-            body.count <= 1024 * 1024
-        {
-            return Self.formValue("Action", in: String(decoding: body, as: UTF8.self))
+        names += Self.formValues("Action", in: query)
+        if contentType?.lowercased().hasPrefix("application/x-www-form-urlencoded") == true {
+            guard body.count <= Self.maximumFormBytes else { return .ambiguous(names + ["(unread form body)"]) }
+            names += Self.formValues("Action", in: String(decoding: body, as: UTF8.self))
         }
+        var distinct: [String] = []
+        for name in names where distinct.contains(name) == false { distinct.append(name) }
+        switch distinct.count {
+        case 0: return .none
+        case 1: return .named(distinct[0])
+        default: return .ambiguous(distinct)
+        }
+    }
+
+    /// The operation name when the call carries exactly one; nil for REST
+    /// protocols and for ambiguous calls (see ``actionReading``).
+    public var action: String? {
+        if case .named(let name) = actionReading { return name }
         return nil
     }
 
-    /// The first value of `name` in `a=b&c=d`, percent-decoded. `+` is a space.
-    static func formValue(_ name: String, in text: String) -> String? {
-        for pair in text.split(separator: "&") {
+    /// Every value of `name` in `a=b&c=d`, percent-decoded. `+` is a space.
+    static func formValues(_ name: String, in text: String) -> [String] {
+        text.split(separator: "&").compactMap { pair in
             let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, parts[0] == name else { continue }
+            guard parts.count == 2, parts[0] == name else { return nil }
             let raw = parts[1].replacingOccurrences(of: "+", with: " ")
             return raw.removingPercentEncoding ?? raw
         }
-        return nil
     }
 }
 
@@ -105,6 +138,7 @@ public enum AWSEdgeRules {
     static let readPostServices: Set<String> = ["bedrock-runtime", "bedrock-agent-runtime"]
 
     public static func effect(of call: AWSEdgeCall) -> Effect {
+        if case .ambiguous = call.actionReading { return .write }
         if let action = call.action {
             let key = "\(call.service):\(action)"
             if minting.contains(key) { return .mint }
@@ -127,6 +161,12 @@ public enum AWSEdgeRules {
     }
 
     public static func verdict(_ call: AWSEdgeCall) -> EdgeVerdict {
+        if case .ambiguous(let names) = call.actionReading {
+            return .ask(EdgeAsk(
+                summary: "AWS \(call.service) call that names more than one operation (\(names.joined(separator: ", "))); "
+                    + "rv can't tell which one runs",
+                binding: .exactRequest))
+        }
         let name = call.action.map { "\(call.service):\($0)" } ?? "\(call.service) \(call.method) \(call.path)"
         switch effect(of: call) {
         case .read:

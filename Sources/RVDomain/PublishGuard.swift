@@ -48,19 +48,34 @@ public enum PublishRegistry: String, Sendable, Hashable, CaseIterable {
 
 public enum PublishGuard {
     /// Nil when `host` is no registry rv guards. `path` is the raw request
-    /// path without its query: npm's scoped names keep their `%2f`.
+    /// path without its query. It is percent-decoded once, as the registry
+    /// does, before matching; npm's scoped names keep their `%2f`. A path
+    /// that could be read more than one way (double encoding, a bad escape,
+    /// an encoded `/` elsewhere, dot or empty segments) asks.
     public static func verdict(host: String, method: String, path: String) -> EdgeVerdict? {
         guard let registry = PublishRegistry.of(host: host) else { return nil }
         let method = method.uppercased()
         let line = "\(method) \(host.lowercased())\(path)"
         let ask = { (what: String) in EdgeVerdict.ask(EdgeAsk(summary: "\(what) (\(line))", binding: .exactRequest)) }
         let mint = { (what: String) in EdgeVerdict.stop(reason: "\(what) would put a new registry token in the box (\(line))") }
+        guard var segments = decodedSegments(path, keepEncodedSlash: registry == .npm) else {
+            return ask("a registry call to a path rv can't read one way only")
+        }
+        if registry == .rubygems, var last = segments.last {
+            // Rails routes take a format suffix: `/api/v1/gems.json` is a push.
+            for suffix in [".json", ".yaml", ".yml", ".xml"] where last.hasSuffix(suffix) {
+                last.removeLast(suffix.count)
+                segments[segments.count - 1] = last
+                break
+            }
+        }
         if ["GET", "HEAD", "OPTIONS"].contains(method) {
             // RubyGems answers a GET of the key endpoint with the account's key.
-            if registry == .rubygems, path.lowercased().hasPrefix("/api/v1/api_key") { return mint("reading the RubyGems API key") }
+            if registry == .rubygems, segments.joined(separator: "/").hasPrefix("api/v1/api_key") {
+                return mint("reading the RubyGems API key")
+            }
             return .pass(log: line)
         }
-        let segments = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map { $0.lowercased() }
         switch registry {
         case .npm:
             if segments.starts(with: ["-", "npm", "v1", "security"]) { return .pass(log: line) }
@@ -87,11 +102,67 @@ public enum PublishGuard {
             if segments.last == "owners" { return ask("gem owner change") }
             return .pass(log: line)
         case .container:
-            guard segments.first == "v2", segments.count >= 4 else { return .pass(log: line) }
-            let kind = segments[segments.count - 2]
-            if kind == "manifests" { return ask(method == "DELETE" ? "image tag deletion" : "image push") }
-            if method == "DELETE", kind == "blobs" { return ask("image blob deletion") }
+            guard segments.first == "v2", segments.count >= 3 else { return .pass(log: line) }
+            // Image names may hold any number of segments; any `manifests`
+            // after `v2` asks rather than guess where the name ends.
+            if segments.dropFirst().contains("manifests") { return ask(method == "DELETE" ? "image tag deletion" : "image push") }
+            if method == "DELETE", segments.dropFirst().contains("blobs") { return ask("image blob deletion") }
             return .pass(log: line)
+        }
+    }
+
+    /// Path segments after the leading `/`, each percent-decoded once and
+    /// lowercased, one trailing `/` ignored. Nil when the path is not read
+    /// one way only: no leading `/`, an empty, `.` or `..` segment, a bad
+    /// escape, an escape that decodes to `%` (double encoding), to `/`
+    /// (except npm's scope separator, kept as `%2f`), to a control byte,
+    /// `\` or `;`, or bytes that are not UTF-8.
+    static func decodedSegments(_ path: String, keepEncodedSlash: Bool) -> [String]? {
+        guard path.hasPrefix("/") else { return nil }
+        var parts = path.utf8.dropFirst().split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
+        if parts.count > 1, parts.last?.isEmpty == true { parts.removeLast() }
+        if parts.count == 1, parts[0].isEmpty { return [""] }
+        var segments: [String] = []
+        for part in parts {
+            guard part.isEmpty == false, let bytes = percentDecodedOnce(Array(part), keepEncodedSlash: keepEncodedSlash),
+                let text = String(validating: bytes, as: UTF8.self), text != ".", text != ".."
+            else { return nil }
+            segments.append(text.lowercased())
+        }
+        return segments
+    }
+
+    static func percentDecodedOnce(_ bytes: [UInt8], keepEncodedSlash: Bool) -> [UInt8]? {
+        var out: [UInt8] = []
+        var index = 0
+        while index < bytes.count {
+            var byte = bytes[index]
+            if byte == UInt8(ascii: "%") {
+                guard index + 2 < bytes.count, let high = hexValue(bytes[index + 1]), let low = hexValue(bytes[index + 2])
+                else { return nil }
+                byte = high << 4 | low
+                index += 3
+                if byte == UInt8(ascii: "/") {
+                    guard keepEncodedSlash else { return nil }
+                    out += Array("%2f".utf8)
+                    continue
+                }
+                if byte == UInt8(ascii: "%") { return nil }
+            } else {
+                index += 1
+            }
+            guard byte >= 0x20, byte != 0x7F, byte != UInt8(ascii: "\\"), byte != UInt8(ascii: ";") else { return nil }
+            out.append(byte)
+        }
+        return out
+    }
+
+    static func hexValue(_ byte: UInt8) -> UInt8? {
+        switch byte {
+        case UInt8(ascii: "0")...UInt8(ascii: "9"): byte - UInt8(ascii: "0")
+        case UInt8(ascii: "a")...UInt8(ascii: "f"): byte - UInt8(ascii: "a") + 10
+        case UInt8(ascii: "A")...UInt8(ascii: "F"): byte - UInt8(ascii: "A") + 10
+        default: nil
         }
     }
 }

@@ -17,8 +17,8 @@ struct BoxProjectVMTests {
         #expect(BoxProjectID("../../../../etc/x") == nil)
     }
 
-    @Test func oneStableIDPerProject() {
-        let a = BoxProjectIdentity.id(forCanonicalProject: "/Users/me/app")
+    @Test func oneStableIDPerProject() throws {
+        let a = try #require(BoxProjectIdentity.id(forCanonicalProject: "/Users/me/app"))
         #expect(a == BoxProjectIdentity.id(forCanonicalProject: "/Users/me/app"))
         #expect(a != BoxProjectIdentity.id(forCanonicalProject: "/Users/me/app2"))
         #expect(a.rawValue.count == 32)

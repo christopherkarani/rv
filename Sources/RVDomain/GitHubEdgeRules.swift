@@ -44,7 +44,8 @@ public struct GitHubRepository: Hashable, Sendable, CustomStringConvertible {
 /// What the GitHub rules know about the project (plan piece 4.2).
 public struct GitHubEdgeScope: Hashable, Sendable {
     /// The project's own remote. Writes to any other repo ask. Nil when
-    /// rv could not read it: then no repo counts as foreign.
+    /// rv could not read it: then every repo counts as foreign, so every
+    /// write asks (fail closed).
     public var repository: GitHubRepository?
     /// Branch names treated as the default branch. `main` and `master`
     /// always; add the remote's real default when rv knows it.
@@ -58,7 +59,7 @@ public struct GitHubEdgeScope: Hashable, Sendable {
     func isProtected(_ branch: String) -> Bool { protectedBranches.contains(branch) }
 
     func isForeign(_ repository: GitHubRepository) -> Bool {
-        self.repository.map { $0 != repository } ?? false
+        self.repository.map { $0 != repository } ?? true
     }
 }
 
@@ -176,7 +177,16 @@ public enum GitHubEdgeRules {
             if foreign { return ask("push of \(update.ref) to a repo that is not this project's remote") }
             return .pass(log: "push \(update.kind.rawValue) \(update.ref) in \(repository) \(range)")
         }
-        return EdgeVerdict.strictest(verdicts)
+        guard push.signed else { return EdgeVerdict.strictest(verdicts) }
+        // A push certificate is read the way git reads it, but rv does not
+        // check the signature or vouch for it: a signed push always asks.
+        let tuples = push.updates.map {
+            EdgeRefTuple(repository: repository.description, ref: $0.ref, old: $0.old, new: $0.new)
+        }
+        let signed = EdgeVerdict.ask(EdgeAsk(
+            summary: "signed push (push certificate) to \(repository): \(push.updates.map(\.ref).joined(separator: ", "))",
+            binding: .refUpdates(tuples)))
+        return EdgeVerdict.strictest(verdicts + [signed])
     }
 
     // MARK: REST
@@ -189,6 +199,11 @@ public enum GitHubEdgeRules {
         func ask(_ summary: String) -> EdgeVerdict { .ask(EdgeAsk(summary: summary, binding: .exactRequest)) }
         if host == "uploads.github.com" { return ask("upload of a release asset (\(path))") }
         let segments = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
+        // `/repositories/{id}/...` serves the same writes by numeric id; rv
+        // can't tell which repo or route that is, so every write there asks.
+        if segments.first?.lowercased() == "repositories" {
+            return ask("\(method) to a repository by id (\(path)); rv can't tell which repo or what it changes")
+        }
         guard segments.count >= 3, segments[0] == "repos",
             let repository = GitHubRepository(owner: segments[1], name: segments[2])
         else { return .pass(log: line) }
@@ -310,47 +325,66 @@ public enum GitHubEdgeRules {
         var verdicts: [EdgeVerdict] = []
         func ask(_ text: String) { verdicts.append(.ask(EdgeAsk(summary: text, binding: .exactRequest))) }
         if mutations.contains(where: \.unresolvedSpread) { ask("a GraphQL mutation that spreads a fragment rv can't see") }
-        let input = summary.variables?["input"]
-        for field in mutations.flatMap(\.rootFields) {
-            if let text = askingMutations[field] {
-                ask(text)
-                continue
-            }
-            switch field {
-            case "createRef":
-                // `name` is the full ref, such as `refs/tags/v1.0.0`.
-                guard let ref = input?["name"]?.string else {
-                    ask("ref creation through the API rv could not read")
-                    continue
-                }
-                if let verdict = refVerdict(ref: ref, deleting: false, force: false, scope: scope, ask: {
-                    .ask(EdgeAsk(summary: $0, binding: .exactRequest))
-                }) {
-                    verdicts.append(verdict)
-                } else {
-                    verdicts.append(.pass(log: "graphql createRef \(ref)"))
-                }
-            case "createCommitOnBranch":
-                guard let branch = input?["branch"]?["branchName"]?.string else {
-                    ask("commit through the API to a branch rv could not read")
-                    continue
-                }
-                let paths = (input?["fileChanges"]?["additions"]?.arrayValues ?? [])
-                    + (input?["fileChanges"]?["deletions"]?.arrayValues ?? [])
-                let workflow = paths.compactMap { $0["path"]?.string }.first(where: isWorkflowPath)
-                let short = branch.hasPrefix("refs/heads/") ? String(branch.dropFirst(11)) : branch
-                if let workflow {
-                    ask("change to workflow file \(workflow) through the API")
-                } else if scope.isProtected(short) {
-                    ask("commit to \(short) through the API")
-                } else {
-                    verdicts.append(.pass(log: "graphql createCommitOnBranch \(short)"))
-                }
-            default:
-                verdicts.append(.pass(log: "graphql \(field)"))
+        for operation in mutations {
+            for field in operation.fields {
+                graphQLFieldVerdict(field, input: Self.input(of: field, in: operation), scope: scope, into: &verdicts)
             }
         }
         return EdgeVerdict.strictest(verdicts)
+    }
+
+    /// The `input` argument's value, only when the call is exactly
+    /// `field(input: $name)` and the same batch item sends `name`. An inline
+    /// literal, another argument, or a missing variable gives nil (ask).
+    static func input(of field: GraphQLRequestSummary.RootField, in operation: GraphQLRequestSummary.Operation) -> JSONValue? {
+        guard field.arguments.count == 1, case .variable(let name)? = field.arguments["input"],
+            let value = operation.variables?[name], value.isNull == false
+        else { return nil }
+        return value
+    }
+
+    static func graphQLFieldVerdict(
+        _ root: GraphQLRequestSummary.RootField, input: JSONValue?, scope: GitHubEdgeScope, into verdicts: inout [EdgeVerdict]
+    ) {
+        func ask(_ text: String) { verdicts.append(.ask(EdgeAsk(summary: text, binding: .exactRequest))) }
+        let field = root.name
+        if let text = askingMutations[field] {
+            ask(text)
+            return
+        }
+        switch field {
+        case "createRef":
+            // `name` is the full ref, such as `refs/tags/v1.0.0`.
+            guard let ref = input?["name"]?.string else {
+                ask("ref creation through the API rv could not read")
+                return
+            }
+            if let verdict = refVerdict(ref: ref, deleting: false, force: false, scope: scope, ask: {
+                .ask(EdgeAsk(summary: $0, binding: .exactRequest))
+            }) {
+                verdicts.append(verdict)
+            } else {
+                verdicts.append(.pass(log: "graphql createRef \(ref)"))
+            }
+        case "createCommitOnBranch":
+            guard let branch = input?["branch"]?["branchName"]?.string else {
+                ask("commit through the API to a branch rv could not read")
+                return
+            }
+            let paths = (input?["fileChanges"]?["additions"]?.arrayValues ?? [])
+                + (input?["fileChanges"]?["deletions"]?.arrayValues ?? [])
+            let workflow = paths.compactMap { $0["path"]?.string }.first(where: isWorkflowPath)
+            let short = branch.hasPrefix("refs/heads/") ? String(branch.dropFirst(11)) : branch
+            if let workflow {
+                ask("change to workflow file \(workflow) through the API")
+            } else if scope.isProtected(short) {
+                ask("commit to \(short) through the API")
+            } else {
+                verdicts.append(.pass(log: "graphql createCommitOnBranch \(short)"))
+            }
+        default:
+            verdicts.append(.pass(log: "graphql \(field)"))
+        }
     }
 }
 

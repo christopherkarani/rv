@@ -55,9 +55,9 @@ struct CodexChatGPTLoginTests {
         #expect(config.contains("base_url = \"http://127.0.0.1:4400/s/RV_CODEX_ACCESS_TOKEN\""))
     }
 
-    @Test func refreshHappensHostSideFromRvsOwnItem() {
+    @Test func refreshHappensHostSideFromRvsOwnItem() throws {
         let item = SecretKeychainItem(service: "rv.logins", account: "codex")
-        let source = CodexChatGPTLogin.source(refreshToken: item)
+        let source = try #require(CodexChatGPTLogin.source(refreshToken: item))
         #expect(source.tokenURL.host == "auth.openai.com")
         #expect(source.refreshToken == item)
         #expect(CodexChatGPTLogin.signInHome(configDirectory: URL(fileURLWithPath: "/Users/ada/.config/rv")).path
