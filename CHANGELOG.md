@@ -28,6 +28,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- `rv box` starts again from the command line (box-first M0). Since the peer-trust work, the workspace host refused every launch, list, attach and close the `rv` CLI sent, so `rv box`, `rv box done`, `rv workspace run|status|attach|close` and `rv opencode` could not reach a box. The host now sorts each request into a class: rv's own pinned CLI may start a plain box session, see it, type into it and bring it home; launches that bind an agent identity still need the owner's review, and a box started that way stays closed to the CLI. A process inside a box still cannot reach the host at all. The table and the reasoning are in `docs/security/box-permits.md`, and `Scripts/box-door-proof.py` drives the real `rv box` and tries the escapes from inside it on every pull request.
 - The Laya judge is off by default: `judge.mode` now has `off`, and unset, `off` or an unknown value means it never loads, scores or logs. Opt in with `"judge": {"mode": "shadow"}` to log its would-be verdicts only, or `"live"` to let it stop and ask. The macOS installer still fetches the judge weights, and `rv doctor` shows `judge  off · opt in with judge.mode`; with the judge off, a bundle is not warmed and the pool check is not reported.
 
 ### Fixed
