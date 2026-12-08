@@ -6,7 +6,7 @@ import RVPolicy
 import RVPresentation
 import RVService
 import RVTUI
-#if os(macOS)
+#if os(macOS) || os(Linux)
 import RVIsolation
 #endif
 
@@ -19,6 +19,8 @@ struct DoctorEnvironment {
     /// Install probes (launchd domains, trust manifest, owned files). Nil
     /// skips the install-problem checks entirely.
     var install: DoctorInstallProbes? = nil
+    /// The box wall this machine gets. Nil where doctor does not probe it.
+    var box: DoctorBoxView? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -35,9 +37,21 @@ struct DoctorEnvironment {
             launchAgentLoaded: install.launchd.map { $0.loadedInGui || $0.loadedInUser }
                 ?? LaunchAgentProbe.isLoaded(label: SetupRun.launchAgentLabel),
             leftovers: liveLeftovers(),
-            install: install
+            install: install,
+            box: liveBox(environment: environment)
         )
     }
+
+    #if os(Linux)
+    /// Which wall a box gets here (plan piece 8.11): KVM and Firecracker,
+    /// else the agent cage, else none, in one line.
+    static func liveBox(environment: [String: String]) -> DoctorBoxView? {
+        let choice = LinuxWallChoice.choose(LinuxHostProbe.facts(.live(environment: environment)))
+        return DoctorBoxView(wall: choice.wallName, line: choice.doctorLine)
+    }
+    #else
+    static func liveBox(environment: [String: String]) -> DoctorBoxView? { nil }
+    #endif
 
     #if os(macOS)
     /// The same read-only scans as `rv workspace leftovers`.
@@ -197,6 +211,7 @@ enum DoctorRun {
             } ?? []) + judgeProblems(environment: environment, diagnostics: diagnostics, paths: paths)
                 + packsConfigProblems(home: environment.home)
         )
+        model.box = environment.box
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment
