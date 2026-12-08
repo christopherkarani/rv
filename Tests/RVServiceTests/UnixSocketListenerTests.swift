@@ -614,8 +614,9 @@ struct UnixSocketListenerTests {
     }
 
     /// A caller is waiting on every reply, so the listener serves at
-    /// user-initiated QoS: at the default QoS a host whose cores are busy
-    /// with user-initiated work leaves it unscheduled for seconds.
+    /// user-initiated QoS: at the default QoS it queues behind the
+    /// process's other default-QoS tasks, for seconds when they keep
+    /// every core busy.
     @Test func acceptAndServeRunAtUserInitiatedQoS() async throws {
         let home = try makeIsolatedHome("qos")
         defer { try? FileManager.default.removeItem(at: home) }

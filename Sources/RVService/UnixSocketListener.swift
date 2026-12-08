@@ -126,9 +126,10 @@ public final class UnixSocketListener: Sendable {
     /// A caller of this socket is waiting on the reply (a hook holds its
     /// agent's tool call), so accept, the serve loop and the handler task
     /// all run at user-initiated QoS, like the judge offload they hand to.
-    /// At the default QoS they rank below user-initiated work: on a 3-core
-    /// CI runner whose cores were busy with test bodies, a `Hello` went
-    /// unanswered for more than 5 s.
+    /// At the default QoS they queue behind every other default-QoS task
+    /// in the process: with one busy task per core, each yielding every
+    /// 20 ms, a `Hello` waited 11 s on a 14-core Mac (1-2 ms at
+    /// user-initiated), and missed its 5 s window on a 3-core CI runner.
     static let serveQoS: DispatchQoS = .userInitiated
     static let servePriority: TaskPriority = .userInitiated
     private let queue = DispatchQueue(label: "rv.unix-socket", qos: UnixSocketListener.serveQoS)
