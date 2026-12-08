@@ -13,14 +13,18 @@ import RVPolicy
 /// holds no login for that agent; a script or a refused sign-in launches
 /// as before.
 enum LoginFirstRun {
-    /// The login to offer before this launch, or nil.
+    /// The login to offer before this launch, or nil: none while rv holds
+    /// any login for the agent (Codex: its ChatGPT sign-in or an API key).
     static func offer(
-        agentName: String?, executable: String, configuration: SecretsConfiguration, atTerminal: Bool
+        agentName: String?, executable: String, configuration: SecretsConfiguration, atTerminal: Bool,
+        codexAccount: CodexChatGPTLogin.Account? = nil
     ) -> BoxAgentLogin? {
         guard atTerminal else { return nil }
         let name = agentName ?? (executable as NSString).lastPathComponent
         guard let agent = BoxAgentLogin(agentName: name) else { return nil }
-        return configuration.secret(named: agent.recipe.secretName) == nil ? agent : nil
+        let codexSignIn = agent == .codex && configuration.secret(named: CodexChatGPTLogin.secretName) != nil
+        let held = BoxAgentHeldLogin.held(agent, configuration: configuration, codexAccount: codexAccount) != nil
+        return held || codexSignIn ? nil : agent
     }
 
     /// Signs in and stores the login, wired into the launch's profile when
@@ -35,6 +39,22 @@ enum LoginFirstRun {
                 atTerminal: isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1),
             let provider = LoginProvider.agentLogin(agent)
         else { return }
+        if agent == .codex {
+            // Codex signs in with ChatGPT; an API key stays one command away.
+            switch LoginCodexChatGPT.connect(environment: environment, deviceCode: false, atTerminal: true, say: say) {
+            case .failure(let failure):
+                say("rv: \(failure.message); the box starts without it. Later: rv login connect codex "
+                    + "(or --api-key)\n")
+            case .success(let text):
+                say(text)
+                if let profileID, case .failure(let failure) = InitRun.attachSecret(
+                    CodexChatGPTLogin.secretName, profileID: profileID, configDirectory: environment.configDirectory)
+                {
+                    say("rv: stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
+                }
+            }
+            return
+        }
         let acquired = LoginAgentSignIn.acquire(
             agent.recipe, readStdin: false, atTerminal: true, variables: ProcessInfo.processInfo.environment,
             prompt: { SecretsRun.readValue(name: provider.secretName, stdinIsTTY: true) }, say: say)

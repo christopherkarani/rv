@@ -151,9 +151,13 @@ final class SecretLaunchBroker: @unchecked Sendable {
     /// start, in every gateway record for these placeholders. `command`
     /// (`rv run`'s `SecretRunCommand.label`) names what the launch runs in
     /// the staged records, so `rv keys` can say which command used a key.
+    ///
+    /// `narrowing` moves a gateway secret's upstream deeper for this lease
+    /// only (a box pins its git secret to the project's repository); one
+    /// that would widen the stored binding is ignored.
     func lease(
         names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil,
-        command: String? = nil
+        command: String? = nil, narrowing: [String: URL] = [:]
     ) -> Result<SecretLease, SecretLeaseError> {
         guard names.isEmpty == false else { return .success(.empty) }
         let configuration: SecretsConfiguration
@@ -217,7 +221,8 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 // Release guarantees text within the environment limit for this delivery.
                 guard let text = secret.text else { return fail(.environmentValueUnusable(name)) }
                 environment.append((name, text))
-            case .gateway(let binding):
+            case .gateway(let stored):
+                let binding = narrowing[name].flatMap { stored.narrowed(to: $0) } ?? stored
                 guard case .success = gateway.start(), let baseURL = gateway.baseURL(secret: name) else {
                     return fail(.gatewayUnavailable)
                 }

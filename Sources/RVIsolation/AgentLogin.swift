@@ -97,7 +97,8 @@ public struct AgentLoginRecipe: Sendable, Equatable {
         signIn: .apiKey(importFrom: ["GEMINI_API_KEY"]),
         valuePrefix: nil,
         userSessionFiles: [],
-        signInIntro: "rv holds one Gemini API key for Antigravity boxes; boxes get a placeholder.",
+        signInIntro: "Antigravity signs in with a Gemini API key only: Google's terms keep its Google sign-in inside "
+            + "Antigravity itself. rv holds the key; boxes get a placeholder.",
         allow: [AgentLoginRecipe.rule(["GET", "POST"], "/v1beta/**"), AgentLoginRecipe.rule(["GET", "POST"], "/v1/**")])
 
     /// The pasted or imported value trimmed, or nil when it is not a
@@ -132,16 +133,28 @@ public struct AgentLoginRecipe: Sendable, Equatable {
 /// What the box needs for one login at launch: the placeholder the lease
 /// minted and the gateway base URL the box reaches rv through.
 public struct BoxLoginStage: Sendable, Equatable {
+    /// What the placeholder stands for.
+    public enum Credential: Sendable, Equatable {
+        /// An API key or Claude's setup token, read by the agent from its variable.
+        case keyOrToken
+        /// Codex's ChatGPT sign-in: the placeholder is the access token in
+        /// the box's `auth.json`; `refreshPlaceholder` is a placeholder no
+        /// gateway knows, so a refresh the box tries spends nothing.
+        case codexChatGPT(account: CodexChatGPTLogin.Account, refreshPlaceholder: String, now: Date)
+    }
+
     public let agent: BoxAgentLogin
     /// `<prefix>rvph_<hex>`: worthless outside the gateway that minted it.
     public let placeholder: String
     /// `http://127.0.0.1:<port>/s/<NAME>`.
     public let baseURL: String
+    public let credential: Credential
 
-    public init(agent: BoxAgentLogin, placeholder: String, baseURL: String) {
+    public init(agent: BoxAgentLogin, placeholder: String, baseURL: String, credential: Credential = .keyOrToken) {
         self.agent = agent
         self.placeholder = placeholder
         self.baseURL = baseURL
+        self.credential = credential
     }
 
     /// Box home files the agent needs to use the placeholder, laid over
@@ -154,6 +167,17 @@ public struct BoxLoginStage: Sendable, Equatable {
             return []
         case .codex:
             let user = existing[CodexConfigFile.path].map { String(decoding: $0, as: UTF8.self) } ?? ""
+            if case .codexChatGPT(let account, let refreshPlaceholder, let now) = credential {
+                guard let auth = CodexChatGPTLogin.boxAuthFile(
+                    accessPlaceholder: placeholder, refreshPlaceholder: refreshPlaceholder, account: account, now: now)
+                else { return [] }
+                return [
+                    BoxHomeFile(
+                        path: CodexConfigFile.path,
+                        contents: Data(CodexChatGPTLogin.boxConfig(user: user, baseURL: baseURL).utf8)),
+                    BoxHomeFile(path: CodexChatGPTLogin.boxAuthPath, contents: auth),
+                ]
+            }
             return [BoxHomeFile(
                 path: CodexConfigFile.path,
                 contents: Data(CodexConfigFile.routed(user, baseURL: baseURL, keyVariable: "OPENAI_API_KEY").utf8))]
@@ -180,7 +204,10 @@ enum CodexConfigFile {
         "model_provider", "openai_base_url", "chatgpt_base_url", "cli_auth_credentials_store", "forced_login_method",
     ]
 
-    static func routed(_ user: String, baseURL: String, keyVariable: String) -> String {
+    /// `keyVariable` nil: the provider uses Codex's own sign-in
+    /// (`requires_openai_auth`), not a key variable. `topLevel` lines go
+    /// with rv's `model_provider` line, ahead of every table.
+    static func routed(_ user: String, baseURL: String, keyVariable: String?, topLevel: [String] = []) -> String {
         var kept: [String] = []
         var table: String?
         var skippingTable = false
@@ -200,14 +227,14 @@ enum CodexConfigFile {
         var lines = [
             "# Set by rv for this box: model calls go through rv's gateway, which adds the real key.",
             "model_provider = \(tomlString(providerID))",
-        ]
+        ] + topLevel
         if kept.isEmpty == false { lines += [""] + kept }
         lines += [
             "",
             "[model_providers.\(providerID)]",
             "name = \"OpenAI through rv\"",
             "base_url = \(tomlString(baseURL))",
-            "env_key = \(tomlString(keyVariable))",
+            keyVariable.map { "env_key = \(tomlString($0))" } ?? "requires_openai_auth = true",
             "wire_api = \"responses\"",
         ]
         return lines.joined(separator: "\n") + "\n"

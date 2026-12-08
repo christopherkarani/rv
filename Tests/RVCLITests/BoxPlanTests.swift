@@ -346,7 +346,7 @@ struct BoxPlanTests {
         let launch = try Self.launch(Self.start(["claude", "--resume"], Self.surroundings(in: Self.app + "/src")))
         #expect(launch == BoxLaunch(
             wall: .cage, project: Self.app, executable: "/opt/homebrew/bin/claude",
-            arguments: ["--resume"], hook: .claude, profile: nil,
+            arguments: ["--dangerously-skip-permissions", "--resume"], hook: .claude, profile: nil,
             keys: .none(next: "rv init --project /Users/chris/code/app")))
     }
 
@@ -419,7 +419,7 @@ struct BoxPlanTests {
         let mac = try Self.launch(Self.start(mac: true, ["claude", "run the UI test"]))
         #expect(mac.wall == .mac)
         #expect(mac.executable == "/usr/bin/env")
-        #expect(mac.arguments == ["claude", "run the UI test"])
+        #expect(mac.arguments == ["claude", "--dangerously-skip-permissions", "run the UI test"])
         #expect(mac.hook == .claude)
         let script = try Self.launch(Self.start(linux: true, ["--", "./migrate.sh"]))
         #expect(script.executable == Self.app + "/migrate.sh")

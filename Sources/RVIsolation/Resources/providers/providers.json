@@ -63,7 +63,7 @@
         {"variable": "RV_CODEX_ACCESS_TOKEN", "baseURLEnv": "RV_CODEX_BASE_URL", "endpoint": "api"}
       ],
       "notes": [
-        "Not offered by rv login until the OpenAI terms question in docs/plans/box-logins-spike.md is decided"
+        "rv login connect codex runs codex login in rv's own CODEX_HOME and keeps the refresh token; rv is the only refresher, and boxes get a stand-in auth.json"
       ]
     },
     {

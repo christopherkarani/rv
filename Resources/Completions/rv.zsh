@@ -5,6 +5,9 @@ _rv() {
   commands=(
     'run:Run a command with secrets as placeholders'
     'opencode:Launch OpenCode with workspace write containment'
+    'claude:Run Claude Code in a box on the login rv holds'
+    'codex:Run Codex in a box on the login rv holds'
+    'agy:Run Antigravity CLI in a box on the Gemini key rv holds'
     'box:Run an agent in a box for this repo'
     'workspace:Attach to the persistent workspace host'
     'test:Evaluate a command'

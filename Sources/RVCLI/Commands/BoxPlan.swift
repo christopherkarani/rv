@@ -515,7 +515,10 @@ enum BoxPlan {
         case .list, .setupMac, .tidy, .done, .defaultSwitch:
             return .failure(BoxRefusal(why: "Nothing to launch.", fix: "rv box --help", exitCode: 64))
         case .agent(let agent, let rest):
-            (name, arguments, hook) = (agent, rest, HookHost(rawValue: agent))
+            // Claude, Codex and Antigravity start in their no-prompt mode (6.2).
+            (name, arguments, hook) = (
+                BoxAgentFrontDoor.executableName(agent), BoxAgentFrontDoor.arguments(agent, user: rest),
+                HookHost(rawValue: agent) ?? BoxAgentFrontDoor.hook(agent))
         case .command(let command, let rest):
             (name, arguments, hook) = (command, rest, nil)
         }

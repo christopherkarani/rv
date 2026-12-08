@@ -1656,7 +1656,12 @@ final class WorkspaceSessionSupervisor: Sendable {
             guard keychainReader.allowsSecrets, let secretBroker else {
                 return .failure(.apply(.resourceStagingFailed("secrets are not available on this launch path")))
             }
-            switch secretBroker.lease(names: secretNames, agent: agentName) {
+            // A box agent's git secret is pinned to this project's remote.
+            let narrowing = BoxAgentLaunchStaging.narrowing(
+                agent: BoxAgentLaunchStaging.agent(
+                    executable: request.command.executable, arguments: request.command.arguments),
+                workspace: workspace)
+            switch secretBroker.lease(names: secretNames, agent: agentName, narrowing: narrowing) {
             case .failure(let error):
                 return .failure(.apply(.resourceStagingFailed(error.message)))
             case .success(let leased):

@@ -1,0 +1,348 @@
+import Foundation
+
+/// How a boxed agent starts with no prompts for shell and file tools (plan
+/// piece 6.2). rv is the wall, so the agent's own approval prompts and its
+/// own sandbox would only stand between the user and the work.
+///
+/// Flags as each CLI documents them (checked 2026-12-08):
+/// - Claude Code: `--dangerously-skip-permissions` (the same as
+///   `--permission-mode bypassPermissions`).
+/// - Codex: `--dangerously-bypass-approvals-and-sandbox`, a global flag
+///   ("avoid ... unless you are inside a dedicated sandbox VM": rv's box
+///   is that VM).
+/// - Antigravity CLI (antigravity.google/docs/cli/reference):
+///   `--dangerously-skip-permissions` ("auto-approve all tool permission
+///   requests"); `--mode accept-edits|auto|plan` is the user's own choice.
+public enum BoxAgentMode {
+    /// The flag that turns the agent's prompts and own sandbox off.
+    public static func noPromptFlag(_ agent: BoxAgentLogin) -> String {
+        switch agent {
+        case .claude, .agy: "--dangerously-skip-permissions"
+        case .codex: "--dangerously-bypass-approvals-and-sandbox"
+        }
+    }
+
+    /// Flags the user may pass that already choose a mode. When one is
+    /// there, rv adds nothing: what the user typed wins.
+    static func modeFlags(_ agent: BoxAgentLogin) -> [String] {
+        switch agent {
+        case .claude: ["--dangerously-skip-permissions", "--permission-mode", "--allow-dangerously-skip-permissions"]
+        case .codex:
+            ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--sandbox", "-s",
+             "--ask-for-approval", "-a"]
+        case .agy: ["--dangerously-skip-permissions", "--mode"]
+        }
+    }
+
+    /// First words that are the agent's own housekeeping, not a session:
+    /// `claude mcp list`, `codex login`. The flag would be refused or mean
+    /// nothing there.
+    static func housekeeping(_ agent: BoxAgentLogin) -> Set<String> {
+        switch agent {
+        case .claude: ["mcp", "config", "doctor", "update", "install", "setup-token", "migrate-installer", "plugin", "auth"]
+        case .codex:
+            ["login", "logout", "mcp", "completion", "apply", "cloud", "features", "app-server", "app", "sandbox",
+             "debug", "doctor", "update", "plugin", "execpolicy", "archive", "unarchive", "delete", "remote-control",
+             "help"]
+        case .agy:
+            ["help", "install", "update", "mcp", "plugin", "models", "usage", "changelog", "conversations", "agents",
+             "acp", "remote-control", "mic-serve"]
+        }
+    }
+
+    static let informational: Set<String> = ["--help", "-h", "--version", "-v", "-V"]
+
+    /// The agent's argv in the box: the no-prompt flag first, then the
+    /// user's words unchanged. Nothing is added when the user chose a mode,
+    /// asked for help or a version, or ran a housekeeping subcommand.
+    public static func arguments(_ agent: BoxAgentLogin, user: [String]) -> [String] {
+        let words = user.prefix { $0 != "--" }
+        let chosen = modeFlags(agent)
+        if words.contains(where: { word in
+            chosen.contains { word == $0 || word.hasPrefix($0 + "=") } || informational.contains(word)
+        }) {
+            return user
+        }
+        if let first = user.first, housekeeping(agent).contains(first) { return user }
+        return [noPromptFlag(agent)] + user
+    }
+}
+
+/// The login rv holds for an agent, as `secrets.json` (and, for Codex's
+/// ChatGPT sign-in, rv's account file) say.
+public enum BoxAgentHeldLogin: Sendable, Equatable {
+    /// Claude's setup token, `CLAUDE_CODE_OAUTH_TOKEN`.
+    case claudeToken
+    /// Codex's ChatGPT sign-in, `RV_CODEX_ACCESS_TOKEN`.
+    case codexChatGPT(CodexChatGPTLogin.Account)
+    /// An OpenAI API key for Codex, `OPENAI_API_KEY`.
+    case codexAPIKey
+    /// A Gemini API key for Antigravity, `GEMINI_API_KEY`.
+    case geminiAPIKey
+
+    public var secretName: String {
+        switch self {
+        case .claudeToken: AgentLoginRecipe.claude.secretName
+        case .codexChatGPT: CodexChatGPTLogin.secretName
+        case .codexAPIKey: AgentLoginRecipe.codex.secretName
+        case .geminiAPIKey: AgentLoginRecipe.agy.secretName
+        }
+    }
+
+    /// The variable the agent reads the gateway base URL from.
+    var baseURLVariable: String {
+        switch self {
+        case .claudeToken: "ANTHROPIC_BASE_URL"
+        case .codexChatGPT: CodexChatGPTLogin.baseURLEnv
+        case .codexAPIKey: "OPENAI_BASE_URL"
+        case .geminiAPIKey: "GOOGLE_GEMINI_BASE_URL"
+        }
+    }
+
+    /// The login for `agent`, or nil when rv holds none. Codex prefers the
+    /// ChatGPT sign-in, and needs its account file to stand it in.
+    public static func held(
+        _ agent: BoxAgentLogin, configuration: SecretsConfiguration, codexAccount: CodexChatGPTLogin.Account?
+    ) -> BoxAgentHeldLogin? {
+        func defined(_ name: String) -> Bool { configuration.secret(named: name) != nil }
+        switch agent {
+        case .claude:
+            return defined(AgentLoginRecipe.claude.secretName) ? .claudeToken : nil
+        case .codex:
+            if let codexAccount, defined(CodexChatGPTLogin.secretName) { return .codexChatGPT(codexAccount) }
+            return defined(AgentLoginRecipe.codex.secretName) ? .codexAPIKey : nil
+        case .agy:
+            return defined(AgentLoginRecipe.agy.secretName) ? .geminiAPIKey : nil
+        }
+    }
+}
+
+/// Everything a box launch of Claude, Codex or Antigravity needs besides
+/// the agent itself (plan 3.4 to 3.6, wired for 6.1): which secrets to
+/// lease, how the git secret is narrowed to this project, and the box
+/// home, built from the lease's placeholders only. Pure: the supervisor
+/// (cage) or the VM runner leases, calls `plan`, and writes the result
+/// with `BoxHomeStaging.write`.
+///
+/// The canary property (3.5): every value in the plan is a placeholder,
+/// a base URL, or a filtered copy of the user's own settings; the lease's
+/// real values are never an input.
+public struct BoxAgentLaunchPlan: Sendable, Equatable {
+    public var home: BoxHomeStagingPlan
+    /// Plain lines for the start: what the box lacks and how to add it.
+    public var notes: [String]
+
+    public struct Input: Sendable {
+        public var agent: BoxAgentLogin
+        public var login: BoxAgentHeldLogin?
+        /// The lease's environment: placeholder and base-URL variables.
+        public var lease: [String: String]
+        public var remote: GitHubRemote?
+        public var identity: (name: String?, email: String?)
+        /// The project's path as the agent sees it, for its trust prompt.
+        public var projectPathInBox: String?
+        public var now: Date
+        /// The worthless refresh token Codex's stand-in `auth.json` holds.
+        public var refreshPlaceholder: @Sendable () -> String
+
+        public init(
+            agent: BoxAgentLogin, login: BoxAgentHeldLogin?, lease: [String: String], remote: GitHubRemote?,
+            identity: (name: String?, email: String?), projectPathInBox: String?, now: Date,
+            refreshPlaceholder: @escaping @Sendable () -> String = { SecretPlaceholder.mint(prefix: "").text }
+        ) {
+            self.agent = agent
+            self.login = login
+            self.lease = lease
+            self.remote = remote
+            self.identity = identity
+            self.projectPathInBox = projectPathInBox
+            self.now = now
+            self.refreshPlaceholder = refreshPlaceholder
+        }
+    }
+
+    /// The secrets a box launch of `agent` leases: its login, and git when
+    /// the project has a GitHub remote and rv holds the git secret.
+    public static func leaseNames(
+        login: BoxAgentHeldLogin?, remote: GitHubRemote?, configuration: SecretsConfiguration
+    ) -> [String] {
+        var names: [String] = []
+        if let login { names.append(login.secretName) }
+        if remote != nil, configuration.secret(named: BoxGitAccess.secretName) != nil {
+            names.append(BoxGitAccess.secretName)
+        }
+        return names
+    }
+
+    /// The git secret pinned to this project's one repository: the lease
+    /// swaps its upstream for `https://github.com/<owner>/<repo>.git`, so
+    /// the box's git token works for that remote and nothing else.
+    public static func narrowing(remote: GitHubRemote?) -> [String: URL] {
+        guard let remote, let binding = BoxGitAccess.binding(remote) else { return [:] }
+        return [BoxGitAccess.secretName: binding.upstream]
+    }
+
+    public static func plan(_ input: Input, source: BoxHomeSource) -> BoxAgentLaunchPlan {
+        var notes: [String] = []
+        var login: BoxLoginStage?
+        if let held = input.login {
+            if let placeholder = input.lease[held.secretName], let baseURL = input.lease[held.baseURLVariable] {
+                let credential: BoxLoginStage.Credential
+                if case .codexChatGPT(let account) = held {
+                    credential = .codexChatGPT(account: account, refreshPlaceholder: input.refreshPlaceholder(), now: input.now)
+                } else {
+                    credential = .keyOrToken
+                }
+                login = BoxLoginStage(agent: input.agent, placeholder: placeholder, baseURL: baseURL, credential: credential)
+            } else {
+                notes.append("\(held.secretName) is not in this box's profile; add it: rv login connect \(input.agent.rawValue)")
+            }
+        } else {
+            notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv login connect \(input.agent.rawValue)")
+        }
+        var git: (remote: GitHubRemote, gatewayURL: String, placeholder: String)?
+        if let remote = input.remote, let placeholder = input.lease[BoxGitAccess.secretName],
+            let url = input.lease[BoxGitAccess.baseURLEnv]
+        {
+            git = (remote, url, placeholder)
+        }
+        var home = BoxHomeStaging.plan(
+            agent: input.agent, source: source, identity: input.identity, git: git, login: login)
+        for file in modeFiles(input.agent, over: home, project: input.projectPathInBox) {
+            home.files.removeAll { $0.path == file.path }
+            home.files.append(file)
+        }
+        return BoxAgentLaunchPlan(home: home, notes: notes)
+    }
+
+    /// The box home settings that let the no-prompt mode start without a
+    /// dialog: Claude's one-time bypass warning and onboarding, and each
+    /// agent's trust prompt for the project. Laid over the staged copies.
+    static func modeFiles(_ agent: BoxAgentLogin, over home: BoxHomeStagingPlan, project: String?) -> [BoxHomeFile] {
+        func object(_ path: String) -> [String: Any] {
+            home.file(path).flatMap { (try? JSONSerialization.jsonObject(with: $0.contents)) as? [String: Any] } ?? [:]
+        }
+        switch agent {
+        case .claude:
+            var settings = object(".claude/settings.json")
+            settings["skipDangerousModePermissionPrompt"] = true
+            var state = object(".claude.json")
+            state["hasCompletedOnboarding"] = true
+            if let project {
+                var projects = state["projects"] as? [String: Any] ?? [:]
+                var entry = projects[project] as? [String: Any] ?? [:]
+                entry["hasTrustDialogAccepted"] = true
+                projects[project] = entry
+                state["projects"] = projects
+            }
+            return [(".claude/settings.json", settings), (".claude.json", state)].compactMap { path, value in
+                BoxHomeStaging.json(value).map { BoxHomeFile(path: path, contents: $0) }
+            }
+        case .codex:
+            guard let project else { return [] }
+            let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
+            return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(CodexConfigFile.trusting(text, project: project).utf8))]
+        case .agy:
+            return []
+        }
+    }
+}
+
+extension CodexConfigFile {
+    /// `text` with `[projects."<project>"] trust_level = "trusted"` as its
+    /// last table. A table of the same name is dropped first: TOML refuses
+    /// a table defined twice, and Codex would not start.
+    static func trusting(_ text: String, project: String) -> String {
+        let header = "[projects.\(tomlString(project))]"
+        var kept: [String] = []
+        var skipping = false
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("[") { skipping = trimmed == header || trimmed == "[projects.'\(project)']" }
+            if skipping == false { kept.append(line) }
+        }
+        while kept.last?.isEmpty == true { kept.removeLast() }
+        let body = kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n\n"
+        return body + "\(header)\ntrust_level = \"trusted\"\n"
+    }
+}
+
+/// Reads the two things a box needs from git config text: the GitHub
+/// remote `origin` names, and the user's name and email. Pure.
+public enum BoxGitConfigText {
+    /// `[remote "origin"] url = …` as a GitHub remote, or nil.
+    public static func origin(_ text: String) -> GitHubRemote? {
+        value(text, section: "remote \"origin\"", key: "url").flatMap(GitHubRemote.init(remoteURL:))
+    }
+
+    public static func identity(_ text: String) -> (name: String?, email: String?) {
+        (value(text, section: "user", key: "name"), value(text, section: "user", key: "email"))
+    }
+
+    /// The last `key` in `[section]` (git's last-one-wins), unquoted.
+    /// Sections are matched case-insensitively by name, subsections exactly.
+    static func value(_ text: String, section wanted: String, key wantedKey: String) -> String? {
+        var section: String?
+        var found: String?
+        for raw in text.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("#") || line.hasPrefix(";") || line.isEmpty { continue }
+            if line.hasPrefix("["), let close = line.firstIndex(of: "]") {
+                let inner = line[line.index(after: line.startIndex)..<close].trimmingCharacters(in: .whitespaces)
+                if let space = inner.firstIndex(of: " ") {
+                    section = inner[..<space].lowercased() + inner[space...]
+                } else {
+                    section = inner.lowercased()
+                }
+                continue
+            }
+            guard section == wanted, let equals = line.firstIndex(of: "=") else { continue }
+            let key = line[..<equals].trimmingCharacters(in: .whitespaces).lowercased()
+            guard key == wantedKey.lowercased() else { continue }
+            var value = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 { value = String(value.dropFirst().dropLast()) }
+            guard value.isEmpty == false, value.count <= 256, value.contains("\0") == false else { continue }
+            found = value
+        }
+        return found
+    }
+}
+
+extension SecretGatewayBinding {
+    /// This binding with its upstream moved to `upstream`, when that only
+    /// narrows it: same scheme, host and port, and a path at or below the
+    /// stored one. Rules, surfaces and approvals are kept, and the gateway
+    /// matches them on the full upstream path, so the result never allows
+    /// what the stored binding refuses. Nil for anything that would widen.
+    public func narrowed(to upstream: URL) -> SecretGatewayBinding? {
+        guard let scheme = upstream.scheme?.lowercased(), scheme == self.upstream.scheme?.lowercased(),
+            let host = upstream.host?.lowercased(), host == self.upstream.host?.lowercased(),
+            upstream.port == self.upstream.port, upstream.query == nil, upstream.user == nil
+        else { return nil }
+        let stored = self.upstream.path.hasSuffix("/") ? String(self.upstream.path.dropLast()) : self.upstream.path
+        let path = upstream.path
+        guard path.split(separator: "/").contains(where: { $0 == ".." || $0 == "." }) == false,
+            stored.isEmpty || path == stored || path.hasPrefix(stored + "/")
+        else { return nil }
+        var narrowed = self
+        narrowed.upstream = upstream
+        return narrowed
+    }
+}
+
+extension BoxGitAccess {
+    /// The stored git secret for boxes, defined from the GitHub login
+    /// (`GITHUB_TOKEN`): the same key-store item, delivered only through
+    /// the gateway to `github.com` for clone and fetch (`github-clone`).
+    /// Each box lease narrows it to its project's one repository
+    /// (`BoxAgentLaunchPlan.narrowing`). Nil unless the login is held in
+    /// rv's key store.
+    public static func definition(sharing login: SecretDefinition) -> SecretDefinition? {
+        guard case .keychain = login.source, let upstream = URL(string: "https://github.com") else { return nil }
+        return SecretDefinition(
+            name: secretName, description: "git in boxes, from the GitHub login; each box: its own repository only",
+            source: login.source,
+            delivery: .gateway(SecretGatewayBinding(
+                upstream: upstream, baseURLEnv: baseURLEnv, surfaces: [.header], allow: [.preset(.githubClone)])))
+    }
+}
