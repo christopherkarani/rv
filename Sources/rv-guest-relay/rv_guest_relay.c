@@ -8,6 +8,12 @@
  * agent's HTTPS_PROXY and gateway URLs keep their host values.
  *
  *   rv-guest-relay [<port>=<absolute unix socket path> ...]
+ *                  [pub:<port>=<absolute unix socket path> ...]
+ *
+ * A `pub:` pair runs the other way, for Mac-to-box ports: the relay listens
+ * on the unix socket (rv-microvm relays the Mac's 127.0.0.1:<port> to it)
+ * and forwards every connection to guest 127.0.0.1:<port>, where the
+ * agent's dev server listens. Both kinds share RV_RELAY_MAX_PAIRS.
  *
  * It is the container's init process. With no pairs it only idles, so a
  * launch without relayed services still has a long-lived init.
@@ -17,6 +23,15 @@
  * Second role, for terminal launches: wait (at most 2 s) until stdin's pty
  * has a window size, then exec the command. vminitd creates the guest pty
  * at 0x0 and rv-microvm can only resize it after the process starts.
+ *
+ *   rv-guest-relay --exec-group <absolute path> [args...]
+ *
+ * Third role, for launches without a terminal: run the command in its own
+ * process group and forward SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1,
+ * SIGUSR2 and SIGWINCH to the whole group, so a Ctrl-C on the Mac reaches
+ * `npm test` and every child it started, not only the first process. Exits
+ * with the command's status (128+n when a signal ended it).
+ *
  * Prints "ready\n" on stdout once every listener is bound. Setup failures
  * exit 1 before "ready". Not an SPM target: built statically for Linux by
  * Scripts/build-guest-relay.sh and natively by tests/run.sh.
@@ -35,8 +50,10 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -47,9 +64,16 @@ struct relay_pair {
     int port;
     char path[sizeof(((struct sockaddr_un *)0)->sun_path)];
     int listener;
+    /* 1 for a pub: pair: listen on the unix socket, connect to the port. */
+    int publish;
 };
 
 static int parse_pair(const char *argument, struct relay_pair *pair) {
+    int publish = 0;
+    if (strncmp(argument, "pub:", 4) == 0) {
+        publish = 1;
+        argument += 4;
+    }
     const char *equals = strchr(argument, '=');
     if (equals == NULL || equals == argument) {
         return -1;
@@ -68,6 +92,7 @@ static int parse_pair(const char *argument, struct relay_pair *pair) {
     pair->port = (int)port;
     memcpy(pair->path, path, length + 1);
     pair->listener = -1;
+    pair->publish = publish;
     return 0;
 }
 
@@ -89,6 +114,43 @@ static int bind_loopback(int port) {
         return -1;
     }
     (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
+/* Listens on a fresh unix socket at `path`, replacing a stale one. */
+static int bind_unix(const char *path) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    struct sockaddr_un address;
+    memset(&address, 0, sizeof(address));
+    address.sun_family = AF_UNIX;
+    memcpy(address.sun_path, path, strlen(path) + 1);
+    (void)unlink(path);
+    if (bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0 || chmod(path, 0600) != 0 ||
+        listen(fd, 64) != 0) {
+        close(fd);
+        return -1;
+    }
+    (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    return fd;
+}
+
+static int connect_loopback(int port) {
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    struct sockaddr_in address;
+    memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons((unsigned short)port);
+    address.sin_addr.s_addr = htonl(0x7f000001u);
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        close(fd);
+        return -1;
+    }
     return fd;
 }
 
@@ -218,7 +280,7 @@ static void splice_pair(int a, int b) {
 }
 
 static void serve_connection(int client, const struct relay_pair *pair) {
-    int upstream = connect_unix(pair->path);
+    int upstream = pair->publish ? connect_loopback(pair->port) : connect_unix(pair->path);
     if (upstream < 0) {
         close(client);
         _exit(0);
@@ -249,12 +311,88 @@ static int exec_when_sized(int argc, char **argv) {
     return 127;
 }
 
+static volatile sig_atomic_t group_leader = 0;
+
+static void forward_to_group(int signal_number) {
+    if (group_leader > 0) {
+        (void)kill(-(pid_t)group_leader, signal_number);
+    }
+}
+
+static const int forwarded_signals[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGUSR1, SIGUSR2, SIGWINCH};
+#define FORWARDED_COUNT ((int)(sizeof(forwarded_signals) / sizeof(forwarded_signals[0])))
+
+static int exec_in_group(int argc, char **argv) {
+    if (argc < 1 || argv[0][0] != '/') {
+        fprintf(stderr, "usage: rv-guest-relay --exec-group <absolute path> [args...]\n");
+        return 1;
+    }
+    /* Block the forwarded signals across fork, so one that arrives before
+     * the child exists is held and then forwarded, never lost or fatal. */
+    sigset_t forwarded;
+    sigset_t previous;
+    sigemptyset(&forwarded);
+    for (int i = 0; i < FORWARDED_COUNT; i++) {
+        sigaddset(&forwarded, forwarded_signals[i]);
+    }
+    if (sigprocmask(SIG_BLOCK, &forwarded, &previous) != 0) {
+        return 1;
+    }
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_handler = forward_to_group;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    for (int i = 0; i < FORWARDED_COUNT; i++) {
+        (void)sigaction(forwarded_signals[i], &action, NULL);
+    }
+    pid_t child = fork();
+    if (child < 0) {
+        fprintf(stderr, "rv-guest-relay: cannot fork: %s\n", strerror(errno));
+        return 127;
+    }
+    if (child == 0) {
+        (void)setpgid(0, 0);
+        struct sigaction reset;
+        memset(&reset, 0, sizeof(reset));
+        reset.sa_handler = SIG_DFL;
+        sigemptyset(&reset.sa_mask);
+        for (int i = 0; i < FORWARDED_COUNT; i++) {
+            (void)sigaction(forwarded_signals[i], &reset, NULL);
+        }
+        (void)sigprocmask(SIG_SETMASK, &previous, NULL);
+        execv(argv[0], argv);
+        fprintf(stderr, "rv-guest-relay: cannot execute %s: %s\n", argv[0], strerror(errno));
+        _exit(127);
+    }
+    /* Both sides set the group, so neither order of scheduling races. */
+    (void)setpgid(child, child);
+    group_leader = (sig_atomic_t)child;
+    (void)sigprocmask(SIG_SETMASK, &previous, NULL);
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0) {
+        if (errno != EINTR) {
+            return 1;
+        }
+    }
+    if (WIFEXITED(status)) {
+        return WEXITSTATUS(status);
+    }
+    if (WIFSIGNALED(status)) {
+        return 128 + WTERMSIG(status);
+    }
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "--exec-sized") == 0) {
         return exec_when_sized(argc - 2, argv + 2);
     }
+    if (argc >= 2 && strcmp(argv[1], "--exec-group") == 0) {
+        return exec_in_group(argc - 2, argv + 2);
+    }
     if (argc < 1 || argc - 1 > RV_RELAY_MAX_PAIRS) {
-        fprintf(stderr, "usage: rv-guest-relay [<port>=<unix socket path> ...] (at most %d)\n",
+        fprintf(stderr, "usage: rv-guest-relay [[pub:]<port>=<unix socket path> ...] (at most %d)\n",
                 RV_RELAY_MAX_PAIRS);
         return 1;
     }
@@ -266,8 +404,9 @@ int main(int argc, char **argv) {
             return 1;
         }
         for (int j = 0; j < i; j++) {
-            if (pairs[j].port == pairs[i].port) {
-                fprintf(stderr, "rv-guest-relay: duplicate port %d\n", pairs[i].port);
+            if (pairs[j].port == pairs[i].port || strcmp(pairs[j].path, pairs[i].path) == 0) {
+                fprintf(stderr, "rv-guest-relay: duplicate port %d or socket %s\n", pairs[i].port,
+                        pairs[i].path);
                 return 1;
             }
         }
@@ -276,6 +415,14 @@ int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_IGN);
     signal(SIGPIPE, SIG_IGN);
     for (int i = 0; i < count; i++) {
+        if (pairs[i].publish) {
+            pairs[i].listener = bind_unix(pairs[i].path);
+            if (pairs[i].listener < 0) {
+                fprintf(stderr, "rv-guest-relay: cannot listen on %s: %s\n", pairs[i].path, strerror(errno));
+                return 1;
+            }
+            continue;
+        }
         pairs[i].listener = bind_loopback(pairs[i].port);
         if (pairs[i].listener < 0) {
             fprintf(stderr, "rv-guest-relay: cannot listen on 127.0.0.1:%d: %s\n", pairs[i].port,
