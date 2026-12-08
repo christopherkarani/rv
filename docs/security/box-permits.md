@@ -124,6 +124,43 @@ on every pull request.
   `~/.config/rv/runtime-resources.json`; the values are released by
   `SecretLaunchBroker` through the same path `rv run` uses, as placeholders
   swapped at the gateway. Opening the launch op adds no new way to a secret.
+- **Asks from the box.** Every box runtime launched through the launch op,
+  cage or micro-VM, carries the box runtime identity
+  (`BoxRuntimeIdentity.swift`, plan piece 4.4): a reserved definition id
+  (`rv-box`) with an empty authority ceiling and no credential bindings. It
+  names who asked, so a gateway `approve` rule, an edge-rule ask (push to
+  main, release tag, API merge) or the upload meter files an approval with
+  the owner instead of ending `approvalUnavailable`. It grants nothing the
+  launch op did not already allow, and it dies with the runtime.
+- **git push from the box.** The box's git binding (`BoxGitAccess`) and the
+  `github-push` preset allow `git-receive-pack`, which the gateway spends
+  only under the GitHub edge rules (`GitHubEdgeRules`): a feature branch
+  passes and is logged; a push to the default branch, a release-looking tag
+  (`v*`, `release*`), an API merge or GraphQL `deleteRef` asks; other tags
+  pass and are logged; deleting the default branch stops. A force-push to
+  the default branch stays an ask, not a stop: the push body carries only
+  old and new commit ids, never a force flag, and the gateway holds no
+  object store to prove the new commit doesn't descend from the old one.
+  Stopping on a guess would refuse ordinary fast-forward pushes to main, so
+  the ask says rv can't tell whether it rewrites history.
+- **Uploads to hosts rv hasn't seen.** Each runtime's egress proxy feeds the
+  project's `ProjectUploadMeter` (plan piece 4.5): bytes relayed toward an
+  external host outside `KnownDeveloperHosts` are counted without
+  decryption. Small uploads pass and are logged; past 256 KB per project per
+  host the write is held and asked about once through the same approval
+  surface. Yes holds for the project; no refuses that host from then on.
+- **Keys in the project's files.** When the cage's box copy is made, rv
+  masks the keys `ProjectSecretMask` reads (`.env*`, `.npmrc`, `.netrc`,
+  `.pypirc`, `.git/config` URL passwords) with placeholders
+  (`BoxCopySecretMask.swift`, plan piece 5.3); the real values stay in the
+  workspace host's memory. For names rv knows a provider for, the gateway
+  swaps the placeholder back for one cage runtime at a time, and the
+  provider's base-URL variable points at the gateway unless the launch
+  already sets it. Before the box is published home the saved tree's real
+  values are put back (reached without following links), and the review
+  shows a file that differs only by its masked keys as unchanged. A
+  micro-VM seed has the pure `BoxCopySecretMask.mask` to call (the runner
+  does not call it yet).
 - **Owner mutations.** Loosening policy, allow-once and `rv workspace abandon`
   stay on the owner action route with a presence proof.
 - **Hooks.** `SelfProtectionGuard` still floors `rv box done` and

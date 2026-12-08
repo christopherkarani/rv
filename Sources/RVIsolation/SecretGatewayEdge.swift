@@ -92,6 +92,13 @@ extension SecretGateway {
         _ entry: Entry, token: String, client: Int32, method: String, route: GatewayRoute, basePath: String,
         url: URL, target: String, headers: [(name: String, value: String)], body: Data, started: DispatchTime
     ) -> EdgeOutcome {
+        // A push rule (`github-push`, the box's git binding) is spent only
+        // where the edge rules read the push: with no table, refuse it.
+        if entry.edge == nil, entry.rules.contains(where: \.allowsGitPush),
+            Self.isGitPush(method: method, remainder: route.remainder)
+        {
+            return .refuse(.outsideAllowRules)
+        }
         guard let (verdict, push) = Self.edgeVerdict(
             entry, method: method, route: route, basePath: basePath, headers: headers, body: body)
         else { return .proceed(held: false, log: nil) }
@@ -116,6 +123,17 @@ extension SecretGateway {
                 return refuse(refusal, line: "\(refusal.reason): \(ask.summary)")
             }
         }
+    }
+
+    /// A smart-HTTP push: the receive-pack POST, or the ref advertisement
+    /// that starts one. Case-folded the way `approve` rules fold.
+    static func isGitPush(method: String, remainder: String) -> Bool {
+        let queryStart = remainder.firstIndex(of: "?") ?? remainder.endIndex
+        var path = remainder[..<queryStart].lowercased()
+        while path.hasSuffix("/") { path.removeLast() }
+        if path.hasSuffix("/git-receive-pack") || path == "git-receive-pack" { return true }
+        let query = GatewayAccess.queryPairs(String(remainder[queryStart...].dropFirst()))
+        return query.contains { $0.name.lowercased() == "service" && $0.value.lowercased() == "git-receive-pack" }
     }
 
     /// Files (or finds) the approval for `ask` and waits for it, like an

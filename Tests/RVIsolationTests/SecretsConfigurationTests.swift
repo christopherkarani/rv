@@ -185,7 +185,7 @@ struct SecretsConfigurationTests {
         #expect(invalidReason(gatewayJSON(#","allow":[]"#)) == "\(place) must list 1 to 32 presets or rules")
         #expect(invalidReason(gatewayJSON(#","allow":"read-only""#)) == "\(place) must list 1 to 32 presets or rules")
         #expect(invalidReason(gatewayJSON(#","allow":["write-all"]"#))
-            == "\(place)[0] preset write-all is unknown; use read-only, github-clone, github-read")
+            == "\(place)[0] preset write-all is unknown; use read-only, github-clone, github-read, github-push")
         #expect(invalidReason(gatewayJSON(#","allow":[7]"#)) == "\(place)[0] must be a preset name or {methods, path}")
         #expect(invalidReason(gatewayJSON(#","allow":[{"methods":"*","path":"/x","query":{}}]"#))
             == "unknown key query in \(place)[0]")

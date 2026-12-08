@@ -91,6 +91,12 @@ public enum GatewayAccessPreset: String, Sendable, Hashable, CaseIterable {
     case githubClone = "github-clone"
     /// GET and HEAD on api.github.com; no writes and no GraphQL.
     case githubRead = "github-read"
+    /// `github-clone` plus push (git-receive-pack) on github.com. A push is
+    /// spent only where rv's GitHub edge rules read it (a box launch turns
+    /// them on with `guardEdge`): pushes to the default branch and release
+    /// tags ask, deleting the default branch stops, feature branches pass
+    /// and are logged. Without the edge rules the push half is refused.
+    case githubPush = "github-push"
 
     public var rules: [GatewayAccessRule] {
         switch self {
@@ -103,7 +109,22 @@ public enum GatewayAccessPreset: String, Sendable, Hashable, CaseIterable {
             ]
         case .githubRead:
             [GatewayAccessRule(methods: ["GET", "HEAD"], path: "/**", query: [:])]
+        case .githubPush:
+            GatewayAccessPreset.githubClone.rules + [
+                GatewayAccessRule(methods: ["GET"], path: "/**/info/refs", query: ["service": "git-receive-pack"]),
+                GatewayAccessRule(methods: ["POST"], path: "/**/git-receive-pack", query: [:]),
+            ]
         }
+    }
+}
+
+extension GatewayAccessRule {
+    /// Whether this rule lets git push (smart-HTTP receive-pack) through:
+    /// the receive-pack POST, or the ref advertisement that starts a push.
+    /// An entry with such a rule spends a push only under the edge rules.
+    var allowsGitPush: Bool {
+        (path.hasSuffix("/git-receive-pack") && methods?.contains("POST") ?? true)
+            || query["service"] == "git-receive-pack"
     }
 }
 

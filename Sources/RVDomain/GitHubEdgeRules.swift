@@ -104,8 +104,9 @@ public enum GitHubEdgeRequest: Equatable, Sendable {
 
 /// The one GitHub rule table for git, REST and GraphQL (plan piece 4.2).
 ///
-/// - Ask: a push to the default branch (or `main`/`master`), any tag
-///   push, a merge through the API, a write to a workflow file where the
+/// - Ask: a push to the default branch (or `main`/`master`), a push of
+///   a release-looking tag (`v*`, `release*`; other tags pass and are
+///   logged), a merge through the API, a write to a workflow file where the
 ///   request shows the path, a release, repo settings, starting a workflow,
 ///   and any write to a repo other than the project's remote.
 /// - Stop: deleting the default branch, a force update of it where the
@@ -118,7 +119,11 @@ public enum GitHubEdgeRequest: Equatable, Sendable {
 /// file list (workflow edits by push are not seen; a token without the
 /// `workflow` scope makes GitHub refuse them) and no force flag (an update
 /// of the default branch asks whether or not it rewrites history, unless
-/// the caller's ancestry check answers).
+/// the caller's ancestry check answers). Settled: a force-push to the
+/// default branch that the body cannot show stays an ask, never a guess
+/// at stop; the ask says rv can't tell.
+///
+/// GraphQL `deleteRef` names the ref only by node id, so it always asks.
 public enum GitHubEdgeRules {
     /// `fastForward` answers whether `new` descends from `old` for an
     /// update, when the caller can look (nil: unknown).
@@ -171,7 +176,7 @@ public enum GitHubEdgeRules {
                     }
                 }
             }
-            if let tag = update.tag {
+            if let tag = update.tag, isReleaseTag(tag) {
                 return ask(update.kind == .delete ? "push that deletes tag \(tag)" : "push of tag \(tag)")
             }
             if foreign { return ask("push of \(update.ref) to a repo that is not this project's remote") }
@@ -283,9 +288,17 @@ public enum GitHubEdgeRules {
         }
         if ref.hasPrefix("refs/tags/") {
             let tag = String(ref.dropFirst("refs/tags/".count))
+            guard isReleaseTag(tag) else { return nil }
             return ask(deleting ? "deletion of tag \(tag) through the API" : "tag \(tag) through the API")
         }
         return nil
+    }
+
+    /// A tag that looks like a release (settled: `v*` and `release*`, any
+    /// case). Those ask; other tags pass and are logged.
+    public static func isReleaseTag(_ tag: String) -> Bool {
+        let lowered = tag.lowercased()
+        return lowered.hasPrefix("v") || lowered.hasPrefix("release")
     }
 
     static func isWorkflowPath(_ path: String) -> Bool {

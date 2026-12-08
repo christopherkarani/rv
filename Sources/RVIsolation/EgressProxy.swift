@@ -228,6 +228,13 @@ public final class EgressProxy: @unchecked Sendable {
     let maximumProposalWaiters: Int
     static let defaultMaximumProposalWaiters = 4
     private let proposalWaiters = Mutex(0)
+    /// The project's upload meter (plan piece 4.5): bytes relayed toward an
+    /// external host rv hasn't seen are counted, and past 256 KB the write
+    /// waits on the project's one ask for that host. Nil counts nothing.
+    private let upload: ProjectUploadMeter?
+    /// Who this runtime's upload asks go to; bound once the runtime's
+    /// admission channel exists (after spawn, before resume).
+    private let uploadApprover = Mutex<SecretRequestApprover?>(nil)
     /// Resolves one admitted target to the candidate set `dial` checks and
     /// connects. Production is `boundedResolver(budget: resolverBudget)`;
     /// tests inject answers.
@@ -293,6 +300,16 @@ public final class EgressProxy: @unchecked Sendable {
         )
     }
 
+    /// Credentialed mode feeding the project's upload meter (plan piece 4.5).
+    convenience init(
+        grants: [EgressProxyCredential: EgressGrant],
+        record: (@Sendable (EgressProxyDenial) -> Void)?,
+        review: EgressReviewHook?,
+        upload: ProjectUploadMeter
+    ) {
+        self.init(policy: .publicHTTPS, grants: grants, record: record, review: review, upload: upload)
+    }
+
     /// Designated initializer behind both modes. `grants == nil` is open
     /// mode. Module-internal so tests can inject the resolver or budget;
     /// a nil `resolve` is production `getaddrinfo` under this instance's
@@ -306,6 +323,7 @@ public final class EgressProxy: @unchecked Sendable {
         record: (@Sendable (EgressProxyDenial) -> Void)?,
         review: EgressReviewHook? = nil,
         audit: EgressAuditMode? = nil,
+        upload: ProjectUploadMeter? = nil,
         proposalWait: TimeInterval = EgressProxy.defaultProposalWait,
         maximumProposalWaiters: Int = EgressProxy.defaultMaximumProposalWaiters,
         resolverBudget: EgressResolverBudget = EgressResolverBudget(
@@ -322,6 +340,7 @@ public final class EgressProxy: @unchecked Sendable {
         self.record = record ?? EgressProxy.productionDenialLog()
         self.review = review
         self.audit = audit
+        self.upload = upload
         self.proposalWait = proposalWait
         self.maximumProposalWaiters = maximumProposalWaiters
         self.resolverBudget = resolverBudget
@@ -356,6 +375,20 @@ public final class EgressProxy: @unchecked Sendable {
             record: record,
             audit: audit
         )
+    }
+
+    /// Binds the admission channel this runtime's upload asks go through.
+    func bindUploadApprover(_ approver: SecretRequestApprover) {
+        uploadApprover.withLock { $0 = approver }
+    }
+
+    /// The upload check for bytes relayed toward `host`, or nil when this
+    /// instance meters nothing there (no meter, or a loopback target).
+    private func uploadCheck(host: String, external: Bool) -> (@Sendable (Int) -> Bool)? {
+        guard let upload, external else { return nil }
+        return { [weak self] bytes in
+            upload.admit(host: host, bytes: bytes, approver: self?.uploadApprover.withLock { $0 })
+        }
     }
 
     /// Whether this instance audits its allowlist instead of enforcing it.
@@ -693,8 +726,9 @@ public final class EgressProxy: @unchecked Sendable {
             return
         }
         EgressProxy.suppressSIGPIPE(upstream)
+        let outbound = uploadCheck(host: target.host, external: external)
         guard (established || EgressProxy.writeAll(client, bytes: Array("HTTP/1.1 200 Connection established\r\n\r\n".utf8))),
-            hello.isEmpty || EgressProxy.writeAll(upstream, bytes: hello)
+            hello.isEmpty || ((outbound?(hello.count) ?? true) && EgressProxy.writeAll(upstream, bytes: hello))
         else {
             close(client)
             close(upstream)
@@ -702,7 +736,7 @@ public final class EgressProxy: @unchecked Sendable {
         }
         EgressProxy.setTimeout(client, seconds: 0)
         EgressProxy.setTimeout(upstream, seconds: 0)
-        relay(client: client, upstream: upstream)
+        relay(client: client, upstream: upstream, outbound: outbound)
     }
 
     /// Executes an admitted absolute-URI request.
@@ -730,15 +764,16 @@ public final class EgressProxy: @unchecked Sendable {
         // request with hop-by-hop proxy credentials consumed (LEAK-1: the
         // authenticated Proxy-Authorization field must not travel upstream),
         // then relay both directions.
-        let forwarded = EgressProxy.stripProxyAuthorization(header: header)
-        guard EgressProxy.writeAll(upstream, bytes: Array(forwarded.utf8) + leftover) else {
+        let forwarded = Array(EgressProxy.stripProxyAuthorization(header: header).utf8) + leftover
+        let outbound = uploadCheck(host: target.host, external: external)
+        guard outbound?(forwarded.count) ?? true, EgressProxy.writeAll(upstream, bytes: forwarded) else {
             close(client)
             close(upstream)
             return
         }
         EgressProxy.setTimeout(client, seconds: 0)
         EgressProxy.setTimeout(upstream, seconds: 0)
-        relay(client: client, upstream: upstream)
+        relay(client: client, upstream: upstream, outbound: outbound)
     }
 
     /// Establish the golden pin at bind time: construction of a bound
@@ -1025,12 +1060,15 @@ public final class EgressProxy: @unchecked Sendable {
         return nil
     }
 
-    private func relay(client: Int32, upstream: Int32) {
+    /// `outbound` sees each chunk headed upstream before it is written; false closes the relay.
+    private func relay(client: Int32, upstream: Int32, outbound: (@Sendable (Int) -> Bool)? = nil) {
         let group = DispatchGroup()
         let activity = Mutex(Date())
         group.enter()
         relayQueue.async { [weak self] in
-            EgressProxy.copy(from: client, to: upstream, activity: activity, shouldStop: { self?.isRunning() != true })
+            EgressProxy.copy(
+                from: client, to: upstream, activity: activity, shouldStop: { self?.isRunning() != true },
+                admit: outbound)
             group.leave()
         }
         group.enter()
@@ -1472,7 +1510,10 @@ public final class EgressProxy: @unchecked Sendable {
         }
     }
 
-    private static func copy(from source: Int32, to destination: Int32, activity: borrowing Mutex<Date>, shouldStop: @escaping () -> Bool) {
+    private static func copy(
+        from source: Int32, to destination: Int32, activity: borrowing Mutex<Date>, shouldStop: @escaping () -> Bool,
+        admit: ((Int) -> Bool)? = nil
+    ) {
         var buffer = [UInt8](repeating: 0, count: 32_768)
         while shouldStop() == false {
             var item = pollfd(fd: source, events: Int16(POLLIN), revents: 0)
@@ -1495,6 +1536,7 @@ public final class EgressProxy: @unchecked Sendable {
                 return recv(source, base, pointer.count, 0)
             }
             if count <= 0 { break }
+            if let admit, admit(count) == false { break }
             if writeAll(destination, bytes: Array(buffer[..<count])) == false { break }
             if item.revents & Int16(POLLHUP) != 0 { break }
         }

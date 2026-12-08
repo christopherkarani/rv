@@ -77,9 +77,33 @@ struct GitHubEdgeRulesTests {
         #expect(ask?.summary.contains("rewrites") == false)
     }
 
-    @Test func tagsAsk() {
+    @Test func releaseLookingTagsAsk() {
         #expect(Self.push(["\(Self.zero) \(Self.b) refs/tags/v1.2.0"]).ask?.summary.contains("tag v1.2.0") == true)
         #expect(Self.push(["\(Self.a) \(Self.zero) refs/tags/v1.2.0"]).ask?.summary.contains("deletes tag") == true)
+        #expect(Self.push(["\(Self.zero) \(Self.b) refs/tags/release-2026.12"]).ask != nil)
+        #expect(Self.push(["\(Self.zero) \(Self.b) refs/tags/Release/3"]).ask != nil)
+        #expect(Self.push(["\(Self.zero) \(Self.b) refs/tags/V2"]).ask != nil)
+    }
+
+    /// Settled decision: only release-looking tags ask; other tags pass and are logged.
+    @Test func otherTagsPassAndAreLogged() {
+        let created = Self.push(["\(Self.zero) \(Self.b) refs/tags/wip-snapshot"])
+        #expect(Self.isPass(created))
+        if case .pass(let log) = created { #expect(log.contains("refs/tags/wip-snapshot")) }
+        #expect(Self.isPass(Self.push(["\(Self.a) \(Self.zero) refs/tags/build-17"])))
+        // A tag to another repo still asks: that repo is foreign.
+        #expect(Self.push(["\(Self.zero) \(Self.b) refs/tags/wip"], repo: "someone/else").ask != nil)
+        // The API reads tags the same way.
+        #expect(Self.isPass(Self.rest("POST", "/repos/chris/rv/git/refs", #"{"ref":"refs/tags/nightly","sha":"x"}"#)))
+        #expect(Self.rest("DELETE", "/repos/chris/rv/git/refs/tags/v1").ask != nil)
+        #expect(Self.isPass(Self.rest("DELETE", "/repos/chris/rv/git/refs/tags/nightly")))
+    }
+
+    /// Settled decision: a force-push to main can't be seen in the push body,
+    /// so without an ancestry answer it stays an ask that says so.
+    @Test func aForcePushToMainThatTheBodyCannotShowStillAsks() throws {
+        let ask = try #require(Self.push(["\(Self.a) \(Self.b) refs/heads/main"]).ask)
+        #expect(ask.summary.contains("can't tell from the push whether it rewrites history"))
     }
 
     @Test func pushToAnotherRepoAsks() {
@@ -177,6 +201,13 @@ struct GitHubEdgeRulesTests {
     @Test func graphQLMergesAsk() {
         #expect(Self.graphQL("mutation { mergePullRequest(input: {pullRequestId: \"1\"}) { clientMutationId } }").ask != nil)
         #expect(Self.graphQL("mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"1\"}) { clientMutationId } }").ask != nil)
+    }
+
+    /// Settled decision: GraphQL deleteRef names its ref only by node id, so it asks.
+    @Test func graphQLDeleteRefAsks() {
+        let query = "mutation($input: DeleteRefInput!) { deleteRef(input: $input) { clientMutationId } }"
+        let ask = Self.graphQL(query, variables: #"{"input":{"refId":"REF_kwDO"}}"#).ask
+        #expect(ask?.summary.contains("ref deletion") == true)
     }
 
     @Test func graphQLQueriesAndEverydayMutationsPass() {

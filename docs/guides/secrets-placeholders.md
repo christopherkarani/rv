@@ -84,7 +84,7 @@ The flags that shape a gateway secret:
 
 | Flag | Meaning |
 | --- | --- |
-| `--allow` | Methods and paths the placeholder may be spent on: a preset (`read-only`, `github-clone`, `github-read`) or `"GET,HEAD /repos/**"`. Repeatable. Without any rule (and no curated default) any method and path is allowed, and rv prints a note saying so. |
+| `--allow` | Methods and paths the placeholder may be spent on: a preset (`read-only`, `github-clone`, `github-read`, `github-push`) or `"GET,HEAD /repos/**"`. Repeatable. Without any rule (and no curated default) any method and path is allowed, and rv prints a note saying so. |
 | `--surface` | Where in a request the placeholder may be swapped: `header` (default), `query`, `path`. A placeholder anywhere else, or twice on one surface, is refused with `403`. The body is never a surface. |
 | `--placeholder-prefix` | Kept on the front of the placeholder, for SDKs that check a key's format (`sk-`). |
 | `--expires` | `2026-12-31` or `2026-12-31T18:00:00Z`; past it launches fail and the gateway refuses. |
