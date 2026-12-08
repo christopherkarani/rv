@@ -318,6 +318,22 @@ final class SecretLaunchBroker: @unchecked Sendable {
         gateway.revoke(lease.placeholders)
     }
 
+    /// The gateway's base URL for `secret`, starting the gateway if needed.
+    func startedGatewayBaseURL(secret: String) -> String? {
+        guard case .success = gateway.start() else { return nil }
+        return gateway.baseURL(secret: secret)
+    }
+
+    /// Registers a placeholder minted outside a lease (the box copy's masked keys).
+    func registerWithGateway(_ placeholder: SecretPlaceholder, entry: SecretGateway.Entry) {
+        gateway.register(placeholder, entry: entry)
+    }
+
+    /// Whether the gateway holds an entry for `placeholder` right now.
+    func isRegisteredWithGateway(_ placeholder: SecretPlaceholder) -> Bool {
+        gateway.entry(placeholder.token) != nil
+    }
+
     func revoke(runtime: String) {
         lock.lock()
         let placeholders = byRuntime.removeValue(forKey: runtime) ?? []

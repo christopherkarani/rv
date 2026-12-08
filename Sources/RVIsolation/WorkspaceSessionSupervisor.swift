@@ -122,9 +122,16 @@ final class WorkspaceSessionSupervisor: Sendable {
     private let boundary: WorkspaceInodeBoundary
     private let lifecycleLog: WorkspaceLifecycleStore
     private let ownerLock: WorkspaceOwnerLock
-    /// Live Agent Instances this workspace host owns. Launches without an
-    /// Agent Definition mint no instance and keep the legacy behavior.
+    /// Live Agent Instances this workspace host owns. A box runtime
+    /// launched without an Agent Definition carries `BoxRuntimeIdentity`
+    /// (plan piece 4.4) and otherwise keeps the legacy behavior.
     let agentInstances: AgentInstanceRegistry
+    /// What this project's boxes upload to hosts rv hasn't seen (plan piece
+    /// 4.5), shared by every runtime's egress proxy.
+    let uploadMeter = ProjectUploadMeter()
+    /// The keys masked in this box copy (plan piece 5.3). Real values in
+    /// memory only; the gateway swaps them back for cage runtimes.
+    let boxCopyMask = Mutex(BoxCopySecretMask.Manifest())
     /// Ephemeral prepared identity launches. In-memory only; every entry
     /// is dropped when close is accepted. Preparation and closure nest
     /// store access inside the lifecycle lock (ordering: lifecycle, then
@@ -386,6 +393,11 @@ final class WorkspaceSessionSupervisor: Sendable {
             releaseAdmission(owner: id.rawValue)
             return .failure(.apply(.workspaceInodeBoundaryFailed))
         }
+        // Plan 5.3: keys in the project's files become placeholders in the
+        // box copy before any runtime starts; publish puts the real ones back.
+        let masked = BoxCopySecretMask.maskTree(root: URL(fileURLWithPath: directory.rawValue), mint: BoxMaskMint.standard)
+        if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
+        supervisor.boxCopyMask.withLock { $0 = masked }
         supervisor.beginLiveReview()
         return .success(supervisor)
     }
@@ -1202,7 +1214,9 @@ final class WorkspaceSessionSupervisor: Sendable {
         return intent.canonicalDigest == prepared.intentDigest
     }
 
-    /// Legacy launches do not mint an AgentInstance, regardless of integration name.
+    /// Legacy launches mint no operator-defined AgentInstance. Each runtime
+    /// carries `BoxRuntimeIdentity` instead (plan piece 4.4): no authority,
+    /// only a principal its asks belong to, cage or micro-VM alike.
     ///
     /// Step 8 (F2): this entry takes no staging tag, so wire-selected
     /// credential staging is unrepresentable here. Filtered credentials
@@ -1218,6 +1232,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         launch(host: host, stagingAgent: nil, command: command, plan: plan,
                io: io, resourceProfile: resourceProfile, microVM: microVM, admission: admission,
                sessionStore: sessionStore, runningLimit: runningLimit, agentDefinition: nil,
+               runtimeIdentity: BoxRuntimeIdentity.definition(host: host),
                timeoutSeconds: timeoutSeconds)
     }
 
@@ -1264,6 +1279,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         keychainReader: KeychainReader = .live,
         spawnFault: RuntimeSpawnFault? = nil,
         agentDefinition: AgentDefinition? = nil,
+        runtimeIdentity: AgentDefinition? = nil,
         timeoutSeconds: UInt64? = nil
     ) -> Result<RunningRuntime, WorkspaceSessionError> {
         let request: IsolatedLaunchRequest
@@ -1305,7 +1321,10 @@ final class WorkspaceSessionSupervisor: Sendable {
             admission: admission,
             runningLimit: runningLimit,
             keychainReader: keychainReader,
-            agentDefinition: agentDefinition,
+            // `runtimeIdentity` names the principal only: preparation above
+            // still saw no definition, so the cage profile and VM refusal
+            // are unchanged.
+            agentDefinition: agentDefinition ?? runtimeIdentity,
             timeoutSeconds: timeoutSeconds
         )
     }
@@ -1530,7 +1549,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 )
             ],
             record: denialRecorder ?? EgressProxy.productionDenialLog(),
-            review: makeEgressReview()
+            review: makeEgressReview(),
+            upload: uploadMeter
         )
         switch proxy.start() {
         case .success(let port):
@@ -1663,6 +1683,13 @@ final class WorkspaceSessionSupervisor: Sendable {
                 lease = leased
                 keychain += leased.environment
             }
+        }
+        // Plan 5.3: the cage runs on the masked box copy, so its masked keys
+        // are swapped back at the gateway (never over a variable already set).
+        if request.microVMProfile == nil, keychainReader.allowsSecrets, let secretBroker {
+            let masked = secretBroker.leaseMasked(boxCopyMask.withLock { $0 }, taken: Set(keychain.map { $0.name }))
+            lease = lease.merging(masked)
+            keychain += masked.environment
         }
         // Per-runtime egress, minted before the commit lock: the port must
         // be known to freeze into the child's environment, and a socket bind
@@ -1898,6 +1925,8 @@ final class WorkspaceSessionSupervisor: Sendable {
         // `approve` rules ask through this runtime's admission channel.
         if let approver = child.live.admission.secretRequestApprover() {
             secretBroker?.bind(lease, approver: approver)
+            // Upload asks (4.5) go to the same surface.
+            child.egressProxy.bindUploadApprover(approver)
         }
         // Box edge rules (GitHub, publish, AWS) read what leaves on rv's keys.
         secretBroker?.guardEdge(lease, projectRoot: original.rawValue)
