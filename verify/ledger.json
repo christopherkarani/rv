@@ -100,7 +100,7 @@
         ],
         "ci": "pr / swift test"
       },
-      "last_run": "2026-12-08 linux: PROVED, 2 known gaps (rm -rf /tmp/... stopped)"
+      "last_run": "2026-12-08 linux: PROVED, no known gaps after the lean list allows named /tmp deletes"
     },
     {
       "id": "STOP-01",

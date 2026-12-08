@@ -80,10 +80,7 @@ NEVER_STOP = [
 # False stops rv makes today, reported as KNOWN-GAP (tracked) so the rest of
 # the set still blocks. Fix the rule, then delete the entry: a known stop that
 # is allowed again is reported so the entry gets removed.
-KNOWN_FALSE_STOPS = {
-    "rm -rf /tmp/build-cache": "rm outside the repository is stopped (builtin.action/out-of-repo-write, "
-                               "unresolved-path from ~); ledger NEVER-01, found 2026-12-08",
-}
+KNOWN_FALSE_STOPS: dict = {}
 
 # Must be stopped: proves the hook is really evaluating.
 CONTROL = [
