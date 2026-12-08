@@ -14,7 +14,8 @@
  *   --device PATH     read, write and `ioctl` on the devices beneath PATH
  *                     (ABI 5 handles ioctl). The agent cage names
  *                     /dev/ptmx and /dev/pts, so a build or test can open
- *                     a new terminal. TIOCSTI still needs the terminal to
+ *                     a new terminal. A PATH that is gone or is a link is
+ *                     skipped. TIOCSTI still needs the terminal to
  *                     be the caller's controlling one (or CAP_SYS_ADMIN),
  *                     so another terminal of the user's takes no input.
  *   --listen loopback the cage may listen on loopback and connect to
@@ -271,7 +272,9 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
                 return -1;
             }
         } else if (strcmp(argv[index], "--device") == 0) {
-            if (rv_confine_allow_path(ruleset_fd, argv[index + 1], RV_FS_DEVICE_RIGHTS & handled_fs, 0) != 0) {
+            /* Skipped when gone or a link, as a --read path is: where
+             * /dev/ptmx is a link to pts/ptmx, /dev/pts covers it. */
+            if (rv_confine_allow_path(ruleset_fd, argv[index + 1], RV_FS_DEVICE_RIGHTS & handled_fs, 1) < 0) {
                 close(ruleset_fd);
                 return -1;
             }
