@@ -129,7 +129,7 @@ public enum UndoPlan {
     static func isPlainBranchName(_ name: String) -> Bool {
         guard name.isEmpty == false, name.hasPrefix("-") == false, name.count <= 255 else { return false }
         let forbidden: Set<Character> = [" ", "~", "^", ":", "?", "*", "[", "\\", "@", "{", "}"]
-        return name.contains(where: { forbidden.contains($0) || $0.isASCII == false || $0.asciiValue! < 0x20 }) == false
+        return name.contains(where: { forbidden.contains($0) || ($0.asciiValue.map { $0 < 0x20 || $0 == 0x7F } ?? true) }) == false
             && name.contains("..") == false
     }
 
