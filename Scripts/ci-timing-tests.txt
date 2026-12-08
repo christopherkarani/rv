@@ -33,3 +33,5 @@ SingleFlightLoaderTests.concurrentRequestsShareOneLoad
 ServiceRuntimeAnalyticsTests.hookEvaluateRecordsDecisionAnalyticsWithoutCommandText
 # Hook latency with stuck subscribers must stay under 3x an idle baseline + 1 s.
 LiveEventsDispatchTests.stuckSubscribersLeaveHookLatencyUnchanged
+# 100 ms wall-clock bound on a drain with the spool lock held; hit 161 ms on a loaded macOS runner (#689).
+LocalHookRecordFailureTests.drainWithTheSpoolLockHeldReturnsAtOnceAndKeepsTheRows
