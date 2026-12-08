@@ -17,6 +17,36 @@ struct BoxPlanTests {
         "npm": BoxPathHit(path: "/opt/homebrew/bin/npm", resolved: "/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js"),
     ]
 
+    // MARK: A shell left in the saved tree
+
+    static let openBox = BoxPlan.SavedTree(
+        project: "/Users/chris/code/app", savedRoot: "/Users/chris/code/.rv-saved-BF34759C868C")
+
+    @Test func aShellInTheSavedTreeIsInTheProject() {
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C", openBoxes: [Self.openBox]) == Self.app)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C/Sources/App", openBoxes: [Self.openBox])
+            == "/Users/chris/code/app/Sources/App")
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C/", openBoxes: [Self.openBox]) == Self.app)
+    }
+
+    @Test func onlyAnOpenBoxesSavedTreeMaps() {
+        // Another box's tree, a folder that only shares the prefix, the
+        // project itself, and a saved root that is not rv's name.
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-0000", openBoxes: [Self.openBox]) == nil)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C-copy", openBoxes: [Self.openBox]) == nil)
+        #expect(BoxPlan.projectPath(forSavedPath: Self.app, openBoxes: [Self.openBox]) == nil)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/other/x",
+            openBoxes: [BoxPlan.SavedTree(project: Self.app, savedRoot: "/Users/chris/code/other")]) == nil)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C", openBoxes: []) == nil)
+    }
+
     static func surroundings(
         in directory: String = app,
         policy: RuntimeResourcePolicy = .empty,

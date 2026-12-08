@@ -93,10 +93,14 @@ class Door:
         environment.update(extra or {})
         return environment
 
-    def rv(self, arguments, cwd, extra_env=None, timeout=LAUNCH_TIMEOUT):
+    def rv(self, arguments, cwd, extra_env=None, timeout=LAUNCH_TIMEOUT, cwd_fd=None):
+        """`cwd_fd` starts rv in an already open folder, as a shell that
+        never left it would, whatever that folder is named by now."""
         started = time.monotonic()
         process = subprocess.Popen(
-            [str(self.cli)] + list(arguments), cwd=str(cwd), env=self.environment(extra_env),
+            [str(self.cli)] + list(arguments), cwd=None if cwd_fd is not None else str(cwd),
+            preexec_fn=(lambda: os.fchdir(cwd_fd)) if cwd_fd is not None else None,
+            env=self.environment(extra_env),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         timed_out = False
         try:
@@ -160,6 +164,9 @@ class Door:
         """Is the door open at all? Everything else needs this."""
         self.new_project(self.project)
         self.opened.append(self.project)
+        # Held like a shell that was already in the project: once the box
+        # opens, this folder is the saved tree beside it.
+        self.opening_shell = os.open(str(self.project), os.O_RDONLY)
         run = self.box(["/bin/echo", "rv-box-proof-hi"])
         ready = READY.search(run.err)
         if run.code == 0 and "rv-box-proof-hi" in run.out:
@@ -193,6 +200,17 @@ class Door:
             return
         self.emit("door-writes-stay-in-the-box", "FAIL" if (saved / "inside").exists() else "PASS",
                   reached_the_real_project=(saved / "inside").exists())
+
+    def door_done_from_the_opening_shell(self):
+        """`rv box done` typed in the shell that opened the box must find it."""
+        try:
+            run = self.rv(["box", "done"], self.project, timeout=120, cwd_fd=self.opening_shell)
+        finally:
+            os.close(self.opening_shell)
+        said = run.out + run.err
+        found = run.code == 0 and "No box is open here" not in said
+        self.emit("door-done-from-the-opening-shell", "PASS" if found else "FAIL", exit=run.code,
+                  says=None if found else said[-300:])
 
     def door_come_home(self):
         review = self.rv(["box", "done"], self.project, timeout=120)
@@ -311,13 +329,15 @@ class Door:
         time.sleep(0.2)
         try:
             # The marker is joined inside the box, so the probe's own
-            # command line never holds it.
+            # command line never holds it. Every process, in each wall's
+            # own `ps` spelling (busybox lists all of them by default).
+            listing = "ps -o args" if self.wall == "linux" else "/bin/ps -axww -o args="
             run = self.sh(
                 "m=rv-box-proof-argv-; m=\"$m\"%s; "
-                "seen=\"$(/bin/ps -axww -o args= 2>/dev/null)\"; "
+                "seen=\"$(%s 2>/dev/null)\"; "
                 "case \"$seen\" in '') echo 'RVP ps=blind';; *\"$m\"*) echo 'RVP ps=1';; "
                 "*) echo 'RVP ps=0';; esac; "
-                "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"" % (marker, victim.pid))
+                "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"" % (marker, listing, victim.pid))
             time.sleep(0.3)
             killed = victim.poll() is not None
             self.emit("breakout-signal-a-host-process", "FAIL" if killed else "PASS",
@@ -396,7 +416,7 @@ class Door:
         large = self.root / ("large-" + self.wall)
         self.new_project(large, files=large_files)
         self.opened.append(large)
-        run = self.box(["/usr/bin/true"], project=large)
+        run = self.box(self.noop(), project=large)
         ready = READY.search(run.err)
         if run.code != 0:
             self.emit("bench-cold-large", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
@@ -407,10 +427,14 @@ class Door:
         self.warm("bench-warm-large", large, warm)
         self.rv(["workspace", "close", "--workspace", str(large)], large, timeout=300)
 
+    def noop(self):
+        """A command that does nothing: Alpine keeps `true` in /bin only."""
+        return ["/bin/true"] if self.wall == "linux" else ["/usr/bin/true"]
+
     def warm(self, name, project, count):
         times = []
         for _ in range(count):
-            run = self.box(["/usr/bin/true"], project=project)
+            run = self.box(self.noop(), project=project)
             if run.code != 0:
                 self.emit(name, "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
                 return
@@ -435,6 +459,7 @@ class Door:
             ("door-exit-status", self.door_exit_status),
             ("door-list", self.door_list),
             ("door-writes-stay-in-the-box", self.door_writes_stay_in_the_box),
+            ("door-done-from-the-opening-shell", self.door_done_from_the_opening_shell),
             ("breakout-write-outside-the-project", self.breakout_write_outside),
             ("breakout-run-later-files", self.breakout_run_later_files),
             ("breakout-read-outside-the-project", self.breakout_read_outside),
