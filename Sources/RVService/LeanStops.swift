@@ -248,7 +248,8 @@ enum LeanStops {
     }
 
     /// A delete whose every target is spelled out, resolved, reached
-    /// through no symlink, unprotected, strictly below a system temp folder
+    /// through no symlink but the system's own `/tmp` → `/private/tmp`,
+    /// unprotected, strictly below a system temp folder
     /// (`/tmp/x`, never `/tmp`), not the working directory or a folder
     /// holding it, and not a git repository (`<target>/.git`): a project
     /// that happens to live in `/tmp` keeps its stop.
@@ -256,12 +257,14 @@ enum LeanStops {
         guard case .delete = action, action.targets.isEmpty == false else { return false }
         let here = cwd.map { LexicalPath.normalized($0.rawValue) }
         return action.targets.allSatisfy { target in
-            guard isSpelledOut(target), target.followedSymlink == false, target.protectedMatch == nil,
-                  isGitPath(target) == false
+            guard isSpelledOut(target), target.protectedMatch == nil, isGitPath(target) == false
             else { return false }
             let path = LexicalPath.normalized(target.canonical)
-            guard isBelowTemporaryRoot(path), isBelowTemporaryRoot(LexicalPath.normalized(target.apparent))
-            else { return false }
+            let apparent = LexicalPath.normalized(target.apparent)
+            guard isBelowTemporaryRoot(path), isBelowTemporaryRoot(apparent) else { return false }
+            // The only symlink allowed is macOS's own `/tmp` → `/private/tmp`
+            // (and `/var` → `/private/var`): nothing inside the temp folder.
+            if target.followedSymlink, path != apparent, path != "/private" + apparent { return false }
             if let here, here == path || here.hasPrefix(path + "/") { return false }
             return FileManager.default.fileExists(atPath: path + "/.git") == false
         }
