@@ -404,6 +404,10 @@ helper's lines from an imitation.
   root's copies search only their own directory, and uninstalls. The
   units' hardening and the install itself run nowhere but under real
   systemd, in the `linux root e2e` job of `.github/workflows/pr.yml`.
+  With `RV_E2E_PROOFS=1` it also runs `Scripts/mcp-approvals-proof.py`
+  and `Scripts/mcp-phase7-proof.py` as that account with its password
+  (by hand; no workflow sets it): the phase 7 proof needs a trusted
+  `mcp.json`, which Linux has only with the custodian.
 - Not covered by a test: the helper's refusal of a PAM stack that asks
   nothing, of an invalid account (`pam_acct_mgmt`) and of root; the
   daemons' limits over real sockets; `serve` refusing to run as root.
