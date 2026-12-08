@@ -76,8 +76,19 @@ a rule:
 | `read-only`    | GET, HEAD, OPTIONS on `/**`                                                            |
 | `github-clone` | GET `/**/info/refs` with `service=git-upload-pack`, POST `/**/git-upload-pack`; no push |
 | `github-read`  | GET, HEAD on `/**` (for `api.github.com`; no GraphQL, which needs POST)                 |
+| `github-push`  | `github-clone` plus GET `/**/info/refs` with `service=git-receive-pack`, POST `/**/git-receive-pack` |
 
-`github-clone` belongs on a binding whose upstream is `https://github.com`.
+`github-clone` and `github-push` belong on a binding whose upstream is `https://github.com`.
+A push is spent only where rv's GitHub edge rules read it, which a box
+launch turns on: a push to the default branch or a release-looking tag
+(`v*`, `release*`) asks, other tags and feature branches pass and are
+logged, deleting the default branch stops. A force-push cannot be seen in
+the push body, so an update of the default branch asks and says so. Where
+no edge rules read the binding (`rv run` outside a box), the gateway
+refuses the push half of any rule that allows `git-receive-pack`. The box's
+own git binding (`RV_GIT_GITHUB`) carries the same push rules, scoped to
+the project's remote. The `github` profile's `git` endpoint stays
+`github-clone`: push needs a binding of its own.
 The query condition can only come from the preset; hand-written rules
 match method and path only.
 

@@ -25,7 +25,7 @@ struct BoxGitAccessTests {
         #expect(GitHubRemote(remoteURL: url) == nil)
     }
 
-    @Test func bindingPinsThisRepositoryAndFetchOnly() throws {
+    @Test func bindingPinsThisRepositoryForFetchAndPush() throws {
         let remote = try #require(GitHubRemote(owner: "acme", repo: "app"))
         let binding = try #require(BoxGitAccess.binding(remote))
         #expect(binding.upstream.absoluteString == "https://github.com/acme/app.git")
@@ -37,8 +37,10 @@ struct BoxGitAccessTests {
         }
         #expect(try permits("GET", "/info/refs?service=git-upload-pack"))
         #expect(try permits("POST", "/git-upload-pack"))
-        #expect(try permits("GET", "/info/refs?service=git-receive-pack") == false, "push waits on the GitHub rules")
-        #expect(try permits("POST", "/git-receive-pack") == false)
+        // Push is allowed by the rules; the gateway spends it only under the edge table.
+        #expect(try permits("GET", "/info/refs?service=git-receive-pack"))
+        #expect(try permits("POST", "/git-receive-pack"))
+        #expect(try permits("POST", "/../other.git/git-receive-pack") == false)
         #expect(try permits("GET", "/../other.git/info/refs?service=git-upload-pack") == false)
         #expect(try permits("GET", "/objects/info/packs") == false)
     }
@@ -82,8 +84,8 @@ struct BoxGitAccessTests {
         }
         let fetched = try apply("/s/RV_GIT_GITHUB/info/refs?service=git-upload-pack").get()
         #expect(fetched.header("Authorization") == "Basic " + Data("x-access-token:ghp_REALtoken".utf8).base64EncodedString())
-        guard case .failure = try apply("/s/RV_GIT_GITHUB/info/refs?service=git-receive-pack") else {
-            Issue.record("a push must not get the token")
+        guard case .failure = try apply("/s/RV_GIT_GITHUB/objects/info/packs") else {
+            Issue.record("a path outside the rules must not get the token")
             return
         }
     }

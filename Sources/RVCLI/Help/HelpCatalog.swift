@@ -833,7 +833,7 @@ enum HelpCatalog {
                 HelpRow(name: "--base-url-env", description: "Variable that receives the gateway base URL"),
                 HelpRow(name: "--placeholder-prefix", description: "Prefix kept on the placeholder, e.g. sk-"),
                 HelpRow(name: "--surface", description: "Where the placeholder is swapped: header (default), query, path; repeatable"),
-                HelpRow(name: "--allow", description: "read-only, github-clone, github-read, or \"GET,HEAD /repos/**\"; repeatable"),
+                HelpRow(name: "--allow", description: "read-only, github-clone, github-read, github-push, or \"GET,HEAD /repos/**\"; repeatable"),
                 HelpRow(name: "--environment", description: "Real value in the cage env instead (weaker)"),
                 HelpRow(name: "--agent", description: "Only stage for this agent tag (repeatable)"),
                 HelpRow(name: "--resource-profile", description: "Wire the secret (or every imported name) into this runtime profile (see `rv init`)"),

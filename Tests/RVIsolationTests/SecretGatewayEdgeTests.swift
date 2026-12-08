@@ -8,11 +8,11 @@ import Testing
 /// bytes), and git gets its answer in git's own protocol.
 @Suite("Secret gateway edge rules")
 struct SecretGatewayEdgeTests {
-    static func json(upstream: String) -> String {
+    static func json(upstream: String, allow: String = "") -> String {
         """
         {"version":1,"secrets":[
           {"name":"GH","source":{"hostEnvironment":{"variable":"FAKE_GH"}},
-           "delivery":{"gateway":{"upstream":"\(upstream)","baseURLEnv":"GH_API"}}}
+           "delivery":{"gateway":{"upstream":"\(upstream)","baseURLEnv":"GH_API"\(allow)}}}
         ]}
         """
     }
@@ -39,8 +39,8 @@ struct SecretGatewayEdgeTests {
         }
     }
 
-    private func harness(upstream: String = "https://github.com", guarded: Bool = true) throws -> Harness {
-        let fixture = try SecretsFixture(Self.json(upstream: upstream))
+    private func harness(upstream: String = "https://github.com", guarded: Bool = true, allow: String = "") throws -> Harness {
+        let fixture = try SecretsFixture(Self.json(upstream: upstream, allow: allow))
         let recording = RecordingUpstream()
         let resolver = SecretResolver { _ in .success(SecretValue("ghp_realtoken_edge")!) }
         let broker = SecretLaunchBroker(
@@ -162,6 +162,35 @@ struct SecretGatewayEdgeTests {
         #expect(exchange.status == 403)
         #expect(h.upstream.requests.isEmpty)
         #expect(edgeAsks(h).first?.operationHeaders.first?.value.contains("merge of pull request #7") == true)
+    }
+
+    /// The push preset in the box: the edge reads every push.
+    @Test func thePushPresetPushesThroughTheEdgeRules() throws {
+        let h = try harness(allow: #","allow":["github-push"]"#)
+        defer { h.tearDown() }
+        #expect(try push(h, "\(Self.a) \(Self.b) refs/heads/feature").status == 200)
+        #expect(h.upstream.requests.count == 1)
+        let held = try push(h, "\(Self.a) \(Self.b) refs/heads/main")
+        #expect(held.body.contains("ng refs/heads/main rv: waiting for your OK"))
+        #expect(h.upstream.requests.count == 1)
+        // A non-release tag passes and is logged; a release tag asks.
+        #expect(try push(h, "\(Self.zero) \(Self.b) refs/tags/nightly").body.contains("ng ") == false)
+        #expect(h.upstream.requests.count == 2)
+        #expect(try push(h, "\(Self.zero) \(Self.b) refs/tags/v1.0.0").body.contains("ng refs/tags/v1.0.0"))
+        #expect(h.upstream.requests.count == 2)
+    }
+
+    /// Outside a box no edge rules read the push, so a push rule is not spent.
+    @Test func withoutTheEdgeThePushPresetRefusesThePush() throws {
+        let h = try harness(guarded: false, allow: #","allow":["github-push"]"#)
+        defer { h.tearDown() }
+        #expect(try push(h, "\(Self.a) \(Self.b) refs/heads/feature").status == 403)
+        #expect(h.upstream.requests.isEmpty)
+        #expect(refusals(h.fixture).contains("outsideAllowRules"))
+        // Fetch still works.
+        let fetched = try gatewayExchange(port: h.port,
+            "GET /s/GH/chris/rv.git/info/refs?service=git-upload-pack HTTP/1.1\r\nAuthorization: Basic \(h.placeholder)\r\n\r\n")
+        #expect(fetched.status == 200)
     }
 
     @Test func withoutTheEdgeThePushIsUnread() throws {

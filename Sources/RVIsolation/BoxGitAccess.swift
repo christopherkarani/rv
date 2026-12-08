@@ -74,15 +74,17 @@ public struct GitHubRemote: Sendable, Equatable {
 /// ssh included, is rewritten there by the box's global gitconfig, so the
 /// project's own `.git/config` is never touched.
 ///
-/// Fetch and clone only. Push waits on the GitHub rule table (plan 4.0 and
-/// 4.2, another lane): until it reads the branch from a push, the gateway
-/// refuses `git-receive-pack` here.
+/// Fetch, clone and push. A push is spent only under the GitHub edge rules
+/// (plan 4.2), which the box launch turns on for this entry: a push to the
+/// default branch or a release tag asks, deleting or force-updating the
+/// default branch stops, a feature branch passes and is logged. Where no
+/// edge table reads the entry, the gateway refuses `git-receive-pack`.
 public enum BoxGitAccess {
     public static let secretName = "RV_GIT_GITHUB"
     public static let baseURLEnv = "RV_GIT_GITHUB_URL"
 
     /// The delivery for this project's remote. The upstream path pins the
-    /// repository and the rules pin smart-HTTP fetch on it.
+    /// repository and the rules pin smart-HTTP fetch and push on it.
     public static func binding(_ remote: GitHubRemote) -> SecretGatewayBinding? {
         guard let upstream = URL(string: remote.httpsURL) else { return nil }
         let base = "/\(remote.owner)/\(remote.repo).git"
@@ -92,6 +94,9 @@ public enum BoxGitAccess {
                 .rule(GatewayAccessRule(
                     methods: ["GET"], path: base + "/info/refs", query: ["service": "git-upload-pack"])),
                 .rule(GatewayAccessRule(methods: ["POST"], path: base + "/git-upload-pack", query: [:])),
+                .rule(GatewayAccessRule(
+                    methods: ["GET"], path: base + "/info/refs", query: ["service": "git-receive-pack"])),
+                .rule(GatewayAccessRule(methods: ["POST"], path: base + "/git-receive-pack", query: [:])),
             ])
     }
 
