@@ -24,7 +24,12 @@ struct GraphQLOperationReaderTests {
             }
             """
         let summary = try Self.summary(query, variables: #"{"input":{"pullRequestId":"PR_1","mergeMethod":"SQUASH"}}"#)
-        #expect(summary.operations == [.init(type: .mutation, name: "PullRequestMerge", rootFields: ["mergePullRequest"])])
+        #expect(summary.operations == [
+            .init(
+                type: .mutation, name: "PullRequestMerge",
+                fields: [.init(name: "mergePullRequest", arguments: ["input": .variable("input")])],
+                variables: summary.variables),
+        ])
         #expect(summary.variables?["input"]?["mergeMethod"]?.string == "SQUASH")
     }
 
@@ -128,6 +133,18 @@ struct GraphQLOperationReaderTests {
             }
             _ = GraphQLRequestSummary.parse(query: String(decoding: bytes, as: UTF8.self))
         }
+    }
+
+    @Test func readerKeepsArgumentsAndPerItemVariables() throws {
+        let one = EgressJSON.quote("mutation { createRef(input: $x) { ref { id } } b: createRef(input: {name: \"n\"}) { ref { id } } }")
+        let body = #"[{"query":"query { viewer { login } }","variables":{"x":1}},{"query":\#(one),"variables":{"x":2}}]"#
+        let summary = try GraphQLRequestSummary.parse(body: Array(body.utf8)).get()
+        #expect(summary.operations.count == 2)
+        #expect(summary.operations[0].variables?["x"] == .number(1))
+        #expect(summary.operations[1].variables?["x"] == .number(2))
+        #expect(summary.operations[1].fields.map(\.name) == ["createRef", "createRef"])
+        #expect(summary.operations[1].fields[0].arguments == ["input": .variable("x")])
+        #expect(summary.operations[1].fields[1].arguments == ["input": .literal])
     }
 }
 

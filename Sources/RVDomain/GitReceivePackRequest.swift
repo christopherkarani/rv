@@ -1,12 +1,13 @@
-/// A git object name as it appears in a push: 40 lowercase hex digits
-/// (SHA-1) or 64 (SHA-256). All zeros means "no object": the ref is being
+/// A git object name as it appears in a push: 40 hex digits (SHA-1) or 64
+/// (SHA-256), kept lowercase. All zeros means "no object": the ref is being
 /// created (old) or deleted (new).
 public struct GitObjectName: Hashable, Sendable, CustomStringConvertible {
     public let hex: String
 
-    /// Nil unless `text` is 40 or 64 lowercase hex digits.
+    /// Nil unless `text` is 40 or 64 hex digits. Git reads either case,
+    /// so uppercase is accepted and stored lowercase.
     public init?(_ text: some StringProtocol) {
-        let bytes = Array(text.utf8)
+        let bytes = Array(text.utf8).map { ($0 >= UInt8(ascii: "A") && $0 <= UInt8(ascii: "F")) ? $0 | 0x20 : $0 }
         guard bytes.count == 40 || bytes.count == 64, bytes.allSatisfy(Self.isLowerHex) else { return nil }
         hex = String(decoding: bytes, as: UTF8.self)
     }
@@ -119,7 +120,7 @@ public struct GitReceivePackRequest: Hashable, Sendable {
         var request = GitReceivePackRequest(updates: [])
         var first = true
         var inCertificate = false
-        var certificateBody = false
+        var certificate: [UInt8] = []
         while true {
             let packet: PktLineReader.Packet
             switch reader.next() {
@@ -132,28 +133,28 @@ public struct GitReceivePackRequest: Hashable, Sendable {
                 if inCertificate { return .failure(.badCommand) }
                 break
             }
+            if inCertificate {
+                // Git joins the certificate's packets and reads it as one
+                // text; it ends at exactly `push-cert-end\n`.
+                if line == Array("push-cert-end\n".utf8) {
+                    inCertificate = false
+                    guard let updates = certificateUpdates(certificate) else { return .failure(.badCommand) }
+                    guard updates.count <= maximumUpdates else { return .failure(.tooLarge) }
+                    request.updates = updates
+                    continue
+                }
+                // Git copies each packet as a C string: a NUL would cut it.
+                guard line.contains(0) == false else { return .failure(.badCommand) }
+                certificate += line
+                continue
+            }
+            // Git refuses unsigned commands after a certificate.
+            if request.signed { return .failure(.badCommand) }
             if line.last == UInt8(ascii: "\n") { line.removeLast() }
             if first, let nul = line.firstIndex(of: 0) {
                 request.capabilities = String(decoding: line[(nul + 1)...], as: UTF8.self)
                     .split(separator: " ").map(String.init)
                 line = Array(line[..<nul])
-            }
-            if inCertificate {
-                if line == Array("push-cert-end".utf8) {
-                    inCertificate = false
-                    continue
-                }
-                // Header lines, a blank line, then commands, then the signature.
-                if certificateBody == false {
-                    if line.isEmpty { certificateBody = true }
-                    continue
-                }
-                if let update = Self.update(line) {
-                    guard request.updates.count < maximumUpdates else { return .failure(.tooLarge) }
-                    request.updates.append(update)
-                }
-                // Signature lines are skipped.
-                continue
             }
             if first, line == Array("push-cert".utf8) {
                 first = false
@@ -182,6 +183,35 @@ public struct GitReceivePackRequest: Hashable, Sendable {
             }
         }
         return .success(request)
+    }
+
+    /// The commands of a push certificate, read as git's
+    /// `queue_commands_from_cert` does: the text after the first blank line
+    /// up to the signature, split on every `\n`, each piece a command. Nil
+    /// when any piece is not a command (git dies there) or the certificate
+    /// has no blank line. The signature starts at the last line that begins
+    /// `-----BEGIN `: git looks for the last line in a known signature
+    /// format, which is never later, so every line git reads as a command
+    /// rv reads too.
+    static func certificateUpdates(_ text: [UInt8]) -> [GitRefUpdate]? {
+        let newline = UInt8(ascii: "\n")
+        guard let blank = text.indices.dropLast().first(where: { text[$0] == newline && text[$0 + 1] == newline }) else {
+            return nil
+        }
+        let begin = Array("-----BEGIN ".utf8)
+        var signature = text.count
+        for index in text.indices where (index == 0 || text[index - 1] == newline) && text[index...].starts(with: begin) {
+            signature = index
+        }
+        var updates: [GitRefUpdate] = []
+        var start = blank + 2
+        while start < signature {
+            let end = text[start..<signature].firstIndex(of: newline) ?? signature
+            guard let update = update(Array(text[start..<end])), updates.count <= maximumUpdates else { return nil }
+            updates.append(update)
+            start = end + 1
+        }
+        return updates
     }
 
     /// `old SP new SP ref`, with each part well formed.

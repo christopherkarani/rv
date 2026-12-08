@@ -8,21 +8,54 @@ public struct GraphQLRequestSummary: Equatable, Sendable {
         case query, mutation, subscription
     }
 
-    public struct Operation: Hashable, Sendable {
+    /// How one argument of a root field is given.
+    public enum ArgumentValue: Hashable, Sendable {
+        /// Exactly `$name`: the value is `variables[name]` of the same batch item.
+        case variable(String)
+        /// Anything else: an inline literal (object, list, string, ...), or
+        /// an argument given twice. Rules that need the value ask.
+        case literal
+    }
+
+    /// One root field as called: its real name (not an alias) and how each
+    /// argument is given.
+    public struct RootField: Hashable, Sendable {
+        public var name: String
+        public var arguments: [String: ArgumentValue]
+
+        public init(name: String, arguments: [String: ArgumentValue] = [:]) {
+            self.name = name
+            self.arguments = arguments
+        }
+    }
+
+    public struct Operation: Equatable, Sendable {
         public var type: OperationType
         public var name: String?
-        /// Root field names (not aliases), in order, fragments at the root
-        /// resolved: `mergePullRequest`, `createRef`, ...
-        public var rootFields: [String]
+        /// Root fields in order, fragments at the root resolved.
+        public var fields: [RootField]
         /// A root field whose name could not be resolved (a spread of a
         /// fragment the document does not define).
         public var unresolvedSpread: Bool
+        /// The `variables` of the batch item this operation came from, the
+        /// only ones its `$name` arguments can mean.
+        public var variables: JSONValue?
+
+        /// Root field names (not aliases), in order: `mergePullRequest`, `createRef`, ...
+        public var rootFields: [String] { fields.map(\.name) }
 
         public init(type: OperationType, name: String?, rootFields: [String], unresolvedSpread: Bool = false) {
+            self.init(type: type, name: name, fields: rootFields.map { RootField(name: $0) }, unresolvedSpread: unresolvedSpread)
+        }
+
+        public init(
+            type: OperationType, name: String?, fields: [RootField], unresolvedSpread: Bool = false, variables: JSONValue? = nil
+        ) {
             self.type = type
             self.name = name
-            self.rootFields = rootFields
+            self.fields = fields
             self.unresolvedSpread = unresolvedSpread
+            self.variables = variables
         }
     }
 
@@ -30,7 +63,8 @@ public struct GraphQLRequestSummary: Equatable, Sendable {
     /// only the one `operationName` picks, but reading them all means a
     /// misread name can only make the summary stricter.
     public var operations: [Operation]
-    /// The `variables` object as sent, for rules that read an input.
+    /// The first batch item's `variables`, as sent. Rules read
+    /// ``Operation/variables`` instead: each batch item has its own.
     public var variables: JSONValue?
 
     public var mutationFields: [String] {
@@ -77,13 +111,17 @@ public struct GraphQLRequestSummary: Equatable, Sendable {
         var summary = GraphQLRequestSummary(operations: [])
         for item in items {
             guard let query = item["query"]?.string else { return .failure(.notGraphQLJSON) }
+            let variables = item["variables"].flatMap { $0.isNull ? nil : $0 }
             switch parse(query: query) {
             case .failure(let failure): return .failure(failure)
-            case .success(let operations): summary.operations += operations
+            case .success(let operations):
+                summary.operations += operations.map {
+                    var operation = $0
+                    operation.variables = variables
+                    return operation
+                }
             }
-            if summary.variables == nil, let variables = item["variables"], variables.isNull == false {
-                summary.variables = variables
-            }
+            if summary.variables == nil { summary.variables = variables }
         }
         return .success(summary)
     }
@@ -226,7 +264,7 @@ struct GraphQLDocumentReader {
 
     /// A root selection: a field name, a named spread, or an inline fragment's selections.
     indirect enum RootSelection {
-        case field(String)
+        case field(GraphQLRequestSummary.RootField)
         case spread(String)
         case inline([RootSelection])
     }
@@ -279,25 +317,25 @@ struct GraphQLDocumentReader {
         guard operations.isEmpty == false else { return .failure(.syntax) }
         var result: [GraphQLRequestSummary.Operation] = []
         for (type, name, selections) in operations {
-            var fields: [String] = []
+            var fields: [GraphQLRequestSummary.RootField] = []
             var unresolved = false
             guard Self.resolve(selections, fragments: fragments, depth: 0, into: &fields, unresolved: &unresolved) else {
                 return .failure(.tooComplex)
             }
-            result.append(.init(type: type, name: name, rootFields: fields, unresolvedSpread: unresolved))
+            result.append(.init(type: type, name: name, fields: fields, unresolvedSpread: unresolved))
         }
         return .success(result)
     }
 
     static func resolve(
         _ selections: [RootSelection], fragments: [String: [RootSelection]], depth: Int,
-        into fields: inout [String], unresolved: inout Bool
+        into fields: inout [GraphQLRequestSummary.RootField], unresolved: inout Bool
     ) -> Bool {
         guard depth <= GraphQLRequestSummary.maximumFragmentDepth else { return false }
         for selection in selections {
             switch selection {
-            case .field(let name):
-                fields.append(name)
+            case .field(let field):
+                fields.append(field)
             case .spread(let name):
                 guard let fragment = fragments[name] else {
                     unresolved = true
@@ -352,14 +390,55 @@ struct GraphQLDocumentReader {
                     index += 1
                     field = real
                 }
+                var arguments: [String: GraphQLRequestSummary.ArgumentValue] = [:]
                 if peek() == .punctuator(UInt8(ascii: "(")) {
-                    guard skipBalanced() else { return nil }
+                    guard let read = readArguments() else { return nil }
+                    arguments = read
                 }
                 guard skipDirectives() else { return nil }
                 if peek() == .punctuator(UInt8(ascii: "{")) {
                     guard skipBalanced() else { return nil }
                 }
-                selections.append(.field(field))
+                selections.append(.field(.init(name: field, arguments: arguments)))
+            default:
+                return nil
+            }
+        }
+    }
+
+    /// `( name: value ... )` at the current token; nil on a syntax error.
+    /// A value is recorded as a variable only when it is exactly `$name`.
+    private mutating func readArguments() -> [String: GraphQLRequestSummary.ArgumentValue]? {
+        guard peek() == .punctuator(UInt8(ascii: "(")) else { return nil }
+        index += 1
+        var arguments: [String: GraphQLRequestSummary.ArgumentValue] = [:]
+        while true {
+            switch peek() {
+            case .punctuator(UInt8(ascii: ")"))?:
+                index += 1
+                return arguments.isEmpty ? nil : arguments
+            case .name(let name)?:
+                index += 1
+                guard peek() == .punctuator(UInt8(ascii: ":")) else { return nil }
+                index += 1
+                let value: GraphQLRequestSummary.ArgumentValue
+                switch peek() {
+                case .punctuator(UInt8(ascii: "$"))?:
+                    index += 1
+                    guard case .name(let variable) = peek() else { return nil }
+                    index += 1
+                    value = .variable(variable)
+                case .punctuator(UInt8(ascii: "["))?, .punctuator(UInt8(ascii: "{"))?:
+                    guard skipBalanced() else { return nil }
+                    value = .literal
+                case .name?, .value?:
+                    index += 1
+                    value = .literal
+                default:
+                    return nil
+                }
+                // Given twice: a validation error upstream; never trust either.
+                arguments[name] = arguments[name] == nil ? value : .literal
             default:
                 return nil
             }

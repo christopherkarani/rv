@@ -288,7 +288,10 @@ public enum BoxHomeStaging {
         var bytes = [UInt8](repeating: 0, count: Int(info.st_size))
         var offset = 0
         while offset < bytes.count {
-            let count = bytes.withUnsafeMutableBytes { read(fd, $0.baseAddress! + offset, $0.count - offset) }
+            let count = bytes.withUnsafeMutableBytes { buffer -> Int in
+                guard let base = buffer.baseAddress else { return -1 }
+                return read(fd, base + offset, buffer.count - offset)
+            }
             guard count > 0 else { break }
             offset += count
         }
@@ -336,7 +339,10 @@ public enum BoxHomeStaging {
             let bytes = Array(file.contents)
             var offset = 0
             while offset < bytes.count {
-                let count = bytes.withUnsafeBytes { posixWrite(fd, $0.baseAddress! + offset, $0.count - offset) }
+                let count = bytes.withUnsafeBytes { buffer -> Int in
+                    guard let base = buffer.baseAddress else { return -1 }
+                    return posixWrite(fd, base + offset, buffer.count - offset)
+                }
                 guard count > 0 else { break }
                 offset += count
             }

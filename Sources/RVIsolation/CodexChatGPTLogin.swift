@@ -23,7 +23,7 @@ public enum CodexChatGPTLogin {
 
     /// Refresh endpoint and Codex's public client id, used host-side only.
     /// Read from third-party clients, not OpenAI docs: verify in the spike.
-    static let tokenURL = URL(string: "https://auth.openai.com/oauth/token")!
+    static let tokenURL = URL(string: "https://auth.openai.com/oauth/token")
     static let clientID = "app_EMoamEEZ73f0CkXaXp7hrann"
 
     /// What rv keeps from its own sign-in. `refreshToken` goes to the key
@@ -62,9 +62,10 @@ public enum CodexChatGPTLogin {
         return .success(Session(refreshToken: refresh, accountID: account, planType: plan))
     }
 
-    /// The `oauth` source the gateway refreshes from, host-side.
-    public static func source(refreshToken item: SecretKeychainItem) -> OAuthSource {
-        OAuthSource(tokenURL: tokenURL, clientID: clientID, refreshToken: item, scope: "openid profile email")
+    /// The `oauth` source the gateway refreshes from, host-side. Nil only
+    /// if the constant token URL failed to parse, which it never does.
+    public static func source(refreshToken item: SecretKeychainItem) -> OAuthSource? {
+        tokenURL.map { OAuthSource(tokenURL: $0, clientID: clientID, refreshToken: item, scope: "openid profile email") }
     }
 
     /// The box's `~/.codex/auth.json`: both tokens are placeholders, the

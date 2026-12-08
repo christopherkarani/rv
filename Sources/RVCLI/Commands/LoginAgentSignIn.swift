@@ -81,11 +81,19 @@ enum LoginAgentSignIn {
         }
     }
 
+    /// Where to look for the agent's command: the absolute `PATH` entries,
+    /// then the usual install folders. A relative entry (`.`, an empty one,
+    /// `node_modules/.bin`) would resolve against the project folder, so a
+    /// command planted there would run outside the box: it is skipped.
+    static func searchDirectories(path: String) -> [String] {
+        path.split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
+            + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+    }
+
     /// The agent's own command with this terminal's stdio. Nil when it is not on PATH.
     static func runInTerminal(_ executable: String, _ arguments: [String]) -> Int32? {
         let variables = ProcessInfo.processInfo.environment
-        let searched = (variables["PATH"] ?? "").split(separator: ":").map(String.init)
-            + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
+        let searched = searchDirectories(path: variables["PATH"] ?? "")
         guard let path = searched.lazy.map({ ($0 as NSString).appendingPathComponent(executable) })
             .first(where: { access($0, X_OK) == 0 })
         else { return nil }
