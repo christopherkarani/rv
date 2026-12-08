@@ -8,7 +8,7 @@ struct RVMicroVM: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "rv-microvm",
         abstract: "Run one command in a network-less Linux micro-VM (rv contained launch backend).",
-        subcommands: [Prepare.self, Run.self, Status.self]
+        subcommands: [Prepare.self, Run.self, Status.self, Hold.self]
     )
 
     static var defaultRoot: String {
@@ -41,6 +41,9 @@ struct Prepare: AsyncParsableCommand {
     @Option(help: "rv-guest-relay to install (default: next to this executable).")
     var relayBinary: String?
 
+    @Option(help: "OCI image layout directory to load --image from instead of pulling it (a local build of rv's agent image).")
+    var load: String?
+
     func run() async throws {
         var reference: String?
         if let image {
@@ -49,9 +52,12 @@ struct Prepare: AsyncParsableCommand {
             case .success(let value): reference = value
             }
         }
+        if load != nil, reference == nil { throw ValidationError("--load needs --image (the reference to store it under)") }
+        if let load, !load.hasPrefix("/") { throw ValidationError("--load must be an absolute path") }
         let relay = relayBinary.map { URL(fileURLWithPath: $0) } ?? siblingExecutable(MicroVMGuest.relayName)
         do {
-            try await AssetPreparer(layout: root.layout).prepare(image: reference, relayBinary: relay)
+            try await AssetPreparer(layout: root.layout).prepare(
+                image: reference, relayBinary: relay, layoutDirectory: load.map { URL(fileURLWithPath: $0, isDirectory: true) })
         } catch {
             report("prepare failed: \(error)")
             throw ExitCode(1)
@@ -114,6 +120,15 @@ struct Run: AsyncParsableCommand {
     @Option(help: "Descriptor that receives --nonce once the guest command runs.")
     var handshakeFd: Int32?
 
+    @Option(help: "Boxed agent run: the project's VM name (16-64 lowercase hex). The project is --workspace; its private copy, home and build disks persist and the VM stays warm for the next agent.")
+    var boxId: String?
+
+    @Option(help: "Boxed agent run: the agent's launcher name (claude, codex, agy, ...), which picks its seat in the shared VM.")
+    var boxAgent: String?
+
+    @Option(help: "Boxed agent run: guest loopback TCP port the Mac reaches at its own 127.0.0.1 (repeatable).")
+    var publishPort: [Int] = []
+
     @Option(help: "Handshake nonce.")
     var nonce: String?
 
@@ -133,7 +148,10 @@ struct Run: AsyncParsableCommand {
             handshakeDescriptor: handshakeFd,
             nonce: nonce,
             hostCPUs: ProcessInfo.processInfo.activeProcessorCount,
-            hostMemoryMiB: Int(ProcessInfo.processInfo.physicalMemory / 1_048_576)
+            hostMemoryMiB: Int(ProcessInfo.processInfo.physicalMemory / 1_048_576),
+            boxID: boxId,
+            boxAgent: boxAgent,
+            publishPorts: publishPort
         )
         let options: RunOptions
         switch validated {
@@ -143,8 +161,59 @@ struct Run: AsyncParsableCommand {
         case .success(let value):
             options = value
         }
-        let status = await MicroVMRunner(options: options, hostEnvironment: ProcessInfo.processInfo.environment).run()
+        let environment = ProcessInfo.processInfo.environment
+        if let box = options.box {
+            throw ExitCode(await BoxRunClient(options: options, box: box, hostEnvironment: environment).run())
+        }
+        let status = await MicroVMRunner(options: options, hostEnvironment: environment).run()
         throw ExitCode(status)
+    }
+}
+
+/// Internal: the process that holds one project's warm VM. Started by
+/// `run --box-id`; not for direct use.
+struct Hold: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        abstract: "Hold one project's warm box VM (started by `run --box-id`).",
+        shouldDisplay: false
+    )
+
+    @OptionGroup var root: RootOption
+
+    @Option(help: "Prepared agent image.")
+    var image: String
+
+    @Option(help: "The project path.")
+    var workspace: String
+
+    @Option(help: "The project's VM name.")
+    var boxId: String
+
+    @Option(help: "Virtual CPUs.")
+    var cpus: Int = RunOptions.defaultCPUs
+
+    @Option(name: .customLong("memory-mib"), help: "Guest memory in MiB.")
+    var memoryMiB: Int = RunOptions.defaultMemoryMiB
+
+    @Option(help: "Descriptor that receives one line: ready, busy or error: <why>.")
+    var readyFd: Int32?
+
+    func run() async throws {
+        // Same checks as `run`, through the same validator.
+        let validated = RunOptions.validate(
+            root: root.root, image: image, workspace: workspace, cpus: cpus, memoryMiB: memoryMiB,
+            relayPorts: [], forwardedEnvironment: [], command: ["/bin/true"], handshakeDescriptor: nil, nonce: nil,
+            hostCPUs: ProcessInfo.processInfo.activeProcessorCount,
+            hostMemoryMiB: Int(ProcessInfo.processInfo.physicalMemory / 1_048_576),
+            boxID: boxId, boxAgent: "holder")
+        guard case .success(let options) = validated, let box = options.box, readyFd.map({ $0 >= 3 }) ?? true else {
+            if case .failure(let error) = validated { report(error.description) }
+            throw ExitCode(MicroVMExit.usage)
+        }
+        let hold = BoxHoldOptions(
+            layout: options.layout, image: options.image, project: box.project, id: box.id, cpus: options.cpus,
+            memoryMiB: options.memoryMiB)
+        throw ExitCode(await BoxHolderMain(options: hold, readyDescriptor: readyFd).run())
     }
 }
 

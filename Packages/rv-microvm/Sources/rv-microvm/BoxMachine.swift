@@ -1,0 +1,450 @@
+import Containerization
+import ContainerizationEXT4
+import ContainerizationExtras
+import ContainerizationOCI
+import ContainerizationOS
+import Darwin
+import Foundation
+import RVMicroVMCore
+import SystemPackage
+import Synchronization
+
+/// What a holder was started for: one project's VM.
+struct BoxHoldOptions: Sendable {
+    let layout: MicroVMLayout
+    /// Normalized OCI reference of the agent image.
+    let image: String
+    /// Canonical project path; the guest sees its private copy here.
+    let project: String
+    let id: BoxProjectID
+    let cpus: Int
+    let memoryMiB: Int
+
+    var boxLayout: BoxProjectVMLayout { BoxProjectVMLayout(stateRoot: layout.root.path, project: id) }
+}
+
+/// One booted project VM (plan pieces 1.3, 1.4, 1.7, 1.9): the agent image
+/// as root filesystem (a fresh clone each boot), the project copy, home and
+/// build disks attached as virtio block devices, no network card, and only
+/// the relayed loopback ports. `rv-box-init` has run when `boot` returns.
+final class BoxMachine: Sendable {
+    let container: LinuxContainer
+    let imageConfig: ImageConfig?
+    let plan: BoxVMBootPlan
+    let project: String
+    /// Mac ports that were already in use and so are not published.
+    let busyPublishPorts: [Int]
+    private let relay: HostRelay
+    private let publish: PublishRelay
+    private let relayDirectory: String
+    private let containerDirectory: URL
+    private let stopped = Atomic<Bool>(false)
+
+    private static let readyTimeout: Duration = .seconds(20)
+
+    private init(
+        container: LinuxContainer, imageConfig: ImageConfig?, plan: BoxVMBootPlan, project: String,
+        busyPublishPorts: [Int], relay: HostRelay, publish: PublishRelay, relayDirectory: String,
+        containerDirectory: URL
+    ) {
+        self.container = container
+        self.imageConfig = imageConfig
+        self.plan = plan
+        self.project = project
+        self.busyPublishPorts = busyPublishPorts
+        self.relay = relay
+        self.publish = publish
+        self.relayDirectory = relayDirectory
+        self.containerDirectory = containerDirectory
+    }
+
+    /// Boots the project's VM for `request`'s rv services. `note` gets the
+    /// progress lines worth showing (first copy of the project).
+    static func boot(
+        _ options: BoxHoldOptions, request: BoxAttachRequest, note: @Sendable (String) -> Void
+    ) async throws -> BoxMachine {
+        let layout = options.layout
+        let problems = await AssetStatus(layout: layout).problems(image: nil)
+        guard problems.isEmpty else {
+            throw SetupError("\(problems.joined(separator: "; ")); run `rv-microvm prepare`")
+        }
+        let (image, cachedRootfs): (Containerization.Image, URL)
+        do {
+            (image, cachedRootfs) = try await AssetStatus(layout: layout).cachedRootfs(options.image)
+        } catch {
+            throw SetupError(
+                "rv's agent image \(options.image) is not on this Mac yet; "
+                    + "run `rv-microvm prepare --image \(options.image)` (or `--load <oci-dir>` for a local build)")
+        }
+        let imageConfig = try await image.config(for: guestPlatform).config
+        let imageUser: String? = imageConfig?.user
+        let user = (imageUser?.isEmpty ?? true) ? "rv" : (imageUser ?? "rv")
+        let homeEntry: String? = imageConfig?.env?.first(where: { $0.hasPrefix("HOME=") })
+        let home = homeEntry.map { String($0.dropFirst(5)) } ?? "/home/\(user)"
+
+        let boxLayout = options.boxLayout
+        try makePrivateDirectory(boxLayout.directory)
+        let record = BoxVMRecordFile.read(boxLayout)
+        let projectDiskExists = FileManager.default.fileExists(atPath: boxLayout.projectDisk)
+        let seeded = record.skipsSeed(projectDiskExists: projectDiskExists)
+        let treeBytes = projectDiskExists ? 0 : measureTree(options.project)
+        let boxRequest: BoxRunRequest
+        switch BoxRunRequest.validate(
+            project: options.project, id: options.id.rawValue, agent: request.agent, publishPorts: request.publishPorts
+        ) {
+        case .failure(let refusal): throw SetupError(refusal.description)
+        case .success(nil): throw SetupError("invalid box request")
+        case .success(let value?): boxRequest = value
+        }
+        let plan: BoxVMBootPlan
+        switch BoxVMBoot.plan(
+            request: boxRequest, layout: boxLayout, home: home, user: user, seeded: seeded, treeBytes: treeBytes,
+            servicePorts: request.relayPorts, grants: record.grants
+        ) {
+        case .failure(let refusal): throw SetupError("cannot box \(options.project): \(refusal)")
+        case .success(let value): plan = value
+        }
+        if let line = BoxEgressCheck.refusal(environment: request.environment, relayPorts: plan.relayPorts) {
+            throw SetupError(line)
+        }
+        if !seeded {
+            note("first start: copying \(options.project) into its box (once)")
+        }
+        for disk in plan.disks { try createDisk(disk) }
+        try makePrivateDirectory(plan.bootDirectory)
+        try writeAtomically(plan.planText, to: "\(plan.bootDirectory)/\(BoxVMBoot.planFileName)")
+
+        var teardown = Cleanup()
+        do {
+            return try await bootContainer(
+                options: options, image: image, cachedRootfs: cachedRootfs, imageConfig: imageConfig,
+                plan: plan, record: record, teardown: &teardown)
+        } catch {
+            await teardown.run()
+            throw error
+        }
+    }
+
+    private static func bootContainer(
+        options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL, imageConfig: ImageConfig?,
+        plan: BoxVMBootPlan, record: BoxVMRecord, teardown: inout Cleanup
+    ) async throws -> BoxMachine {
+        let layout = options.layout
+        sweepStaleBoxContainers(layout)
+        let relayDirectory = try makeRelayDirectory()
+        teardown.add { try? FileManager.default.removeItem(atPath: relayDirectory) }
+        let relayPlan: RelayPlan
+        switch RelayPlan.make(ports: plan.relayPorts, hostDirectory: relayDirectory) {
+        case .failure(let error): throw SetupError(error.description)
+        case .success(let value): relayPlan = value
+        }
+        let relay: HostRelay
+        switch HostRelay.start(relayPlan) {
+        case .failure(let error): throw SetupError(error.description)
+        case .success(let value): relay = value
+        }
+        teardown.add { relay.stop() }
+        // Mac-to-box: the guest relay listens on a guest unix socket per
+        // port, Containerization relays it out to a host unix socket, and
+        // PublishRelay bridges the Mac's 127.0.0.1:<port> to that.
+        let published = plan.publishPorts.map { port in
+            (port: port, guest: "\(MicroVMGuest.socketDirectory)/pub\(port).sock", host: "\(relayDirectory)/q\(port).sock")
+        }
+        for entry in published where entry.host.utf8.count > RelayPlan.maxSocketPathBytes {
+            throw SetupError("relay socket path is too long: \(entry.host)")
+        }
+        let guestArguments = relayPlan.guestArguments + published.map { "pub:\($0.port)=\($0.guest)" }
+
+        let id = "rvbox-\(getpid())-\(String(UInt32.random(in: 0...UInt32.max), radix: 16))"
+        let containerDirectory = layout.containers.appendingPathComponent(id)
+        try FileManager.default.createDirectory(at: containerDirectory, withIntermediateDirectories: true)
+        teardown.add { try? FileManager.default.removeItem(at: containerDirectory) }
+        let rootfs = containerDirectory.appendingPathComponent("rootfs.ext4")
+        guard clonefile(cachedRootfs.path, rootfs.path, 0) == 0 else {
+            throw SetupError("cannot clone root filesystem: \(String(cString: strerror(errno)))")
+        }
+
+        var manager = try ContainerManager(
+            kernel: Kernel(path: layout.kernel, platform: .linuxArm),
+            initfs: .block(format: "ext4", source: layout.initfs.path, destination: "/", options: ["ro"]),
+            root: layout.store
+        )
+        let ready = ReadyLatch()
+        let relayErrors = CapturedOutput()
+        let container = try await manager.create(
+            id,
+            image: image,
+            rootfs: .block(
+                format: "ext4", source: rootfs.path, destination: "/",
+                runtimeOptions: ["vzDiskImageSynchronizationMode=fsync"]),
+            networking: false,
+            vm: VMResources(cpus: options.cpus, memoryInBytes: UInt64(options.memoryMiB).mib())
+        ) { config in
+            config.process.arguments = guestArguments
+            config.process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
+            config.process.workingDirectory = "/"
+            config.process.user = User()
+            config.process.terminal = false
+            config.process.stdout = ready
+            config.process.stderr = relayErrors
+            config.hostname = "rv-box"
+            // The disks, in BoxGuestDevices.containerization order: block
+            // mounts get vdc, vdd, vde after the init filesystem (vda) and
+            // this root filesystem (vdb). Containerization mounts them at
+            // their guest paths; rv-box-init sees the mountpoints and skips
+            // its own mount steps.
+            for disk in plan.disks {
+                config.mounts.append(.block(
+                    format: "ext4", source: disk.hostPath, destination: disk.guestMount,
+                    options: ["noatime"], runtimeOptions: ["vzDiskImageSynchronizationMode=fsync"]))
+            }
+            config.mounts.append(.share(
+                source: plan.bootDirectory, destination: BoxVMBoot.guestBootDirectory, options: ["ro"]))
+            // The real folder only until the first copy finished, read-only.
+            if let source = plan.sourceShare {
+                config.mounts.append(.share(source: source, destination: BoxGuestPlan.sourceShare, options: ["ro"]))
+            }
+            config.mounts.append(.share(source: layout.guestTools.path, destination: MicroVMGuest.toolsMount, options: ["ro"]))
+            for entry in relayPlan.entries {
+                config.sockets.append(UnixSocketConfiguration(
+                    source: URL(fileURLWithPath: entry.hostSocket),
+                    destination: URL(fileURLWithPath: entry.guestSocket),
+                    direction: .into))
+            }
+            for entry in published {
+                config.sockets.append(UnixSocketConfiguration(
+                    source: URL(fileURLWithPath: entry.guest),
+                    destination: URL(fileURLWithPath: entry.host),
+                    direction: .outOf))
+            }
+        }
+        // The wall is the missing network card: refuse before anything runs.
+        guard container.interfaces.isEmpty else {
+            throw SetupError("the box VM has a network interface; refusing to start")
+        }
+        try await container.create()
+        teardown.addAsync { try? await container.stop() }
+        try await container.start()
+        guard await waitReady(ready) else {
+            let detail = relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
+        }
+        try await runGuestInit(container: container, plan: plan)
+        if !record.seeded || record.image != options.image {
+            var updated = record
+            updated.seeded = true
+            updated.image = options.image
+            BoxVMRecordFile.write(updated, options.boxLayout)
+        }
+        let (publish, busy) = PublishRelay.start(published.map { (port: $0.port, hostSocket: $0.host) })
+        teardown.add { publish.stop() }
+        return BoxMachine(
+            container: container, imageConfig: imageConfig, plan: plan, project: options.project,
+            busyPublishPorts: busy, relay: relay,
+            publish: publish, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
+    }
+
+    /// `rv-box-init` as root, with the capabilities its mounts and chowns
+    /// need. Nothing else ever runs with them.
+    private static func runGuestInit(container: LinuxContainer, plan: BoxVMBootPlan) async throws {
+        let output = CapturedOutput()
+        var process = LinuxProcessConfiguration()
+        process.arguments = plan.initArguments
+        process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)", "RV_BOX_USER=\(plan.user)"]
+        process.workingDirectory = "/"
+        process.user = User()
+        process.capabilities = .allCapabilities
+        process.terminal = false
+        process.stdout = output
+        process.stderr = output
+        let setup = try await container.exec("rv-box-init", configuration: process)
+        try await setup.start()
+        let status = try await setup.wait()
+        try? await setup.delete()
+        guard status.exitCode == 0 else {
+            let detail = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
+        }
+    }
+
+    /// The guest command for one session, as the image's user.
+    func processConfiguration(
+        for request: BoxAttachRequest, workingDirectory: String
+    ) -> LinuxProcessConfiguration {
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = request.terminal
+            ? MicroVMGuest.commandArguments(request.command, terminal: true)
+            : [MicroVMGuest.relayPath, "--exec-group"] + request.command
+        var names: [String] = []
+        var values: [String: String] = [:]
+        for entry in request.environment {
+            guard let equals = entry.firstIndex(of: "=") else { continue }
+            let name = String(entry[..<equals])
+            names.append(name)
+            values[GuestEnvironment.forwardedPrefix + name] = String(entry[entry.index(after: equals)...])
+        }
+        let terminalEntries = request.terminalEnvironment.compactMap { entry -> (String, String)? in
+            guard let equals = entry.firstIndex(of: "=") else { return nil }
+            return (String(entry[..<equals]), String(entry[entry.index(after: equals)...]))
+        }
+        process.environmentVariables = GuestEnvironment.build(
+            image: imageConfig?.env ?? [],
+            forwarded: names.filter(GuestEnvironment.isValidName),
+            host: values,
+            terminal: request.terminal,
+            terminalEntries: terminalEntries.isEmpty ? [("TERM", BoxTerminalEnvironment.fallbackTerm)] : terminalEntries
+        )
+        process.workingDirectory = workingDirectory
+        process.terminal = request.terminal
+        return process
+    }
+
+    /// Makes the worktree a joining agent works in, as the image's user.
+    /// False when it could not (not a git repository, for one).
+    func prepareSeat(_ directory: String) async -> Bool {
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = BoxAgentSeat.worktreeArguments(projectPath: project, directory: directory)
+        process.workingDirectory = "/"
+        process.terminal = false
+        let output = CapturedOutput()
+        process.stdout = output
+        process.stderr = output
+        guard let seat = try? await container.exec("rv-seat-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+        else { return false }
+        var status: Int32 = 1
+        if (try? await seat.start()) != nil, let exit = try? await seat.wait() { status = exit.exitCode }
+        try? await seat.delete()
+        return status == 0
+    }
+
+    func pause() async throws {
+        try await container.withVirtualMachineInstance { try await $0.pause() }
+    }
+
+    func resume() async throws {
+        try await container.withVirtualMachineInstance { try await $0.resume() }
+    }
+
+    /// Stops the VM and removes everything this boot made on the host. The
+    /// disks stay. Safe to call twice.
+    func stop() async {
+        guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
+        publish.stop()
+        try? await container.stop()
+        relay.stop()
+        try? FileManager.default.removeItem(atPath: relayDirectory)
+        try? FileManager.default.removeItem(at: containerDirectory)
+    }
+
+    // MARK: Host files
+
+    /// Creates a missing disk as an empty journalled ext4 file (sparse).
+    /// Containerization mounts it at once; rv-box-init never formats it.
+    private static func createDisk(_ disk: BoxDisk) throws {
+        if FileManager.default.fileExists(atPath: disk.hostPath) { return }
+        let staged = "\(disk.hostPath).\(getpid()).new"
+        try? FileManager.default.removeItem(atPath: staged)
+        do {
+            let formatter = try EXT4.Formatter(FilePath(staged), minDiskSize: disk.bytes, journal: .default)
+            try formatter.close()
+        } catch {
+            try? FileManager.default.removeItem(atPath: staged)
+            throw SetupError("cannot create the \(disk.role.rawValue) disk: \(error)")
+        }
+        guard chmod(staged, 0o600) == 0, rename(staged, disk.hostPath) == 0 else {
+            let reason = String(cString: strerror(errno))
+            try? FileManager.default.removeItem(atPath: staged)
+            throw SetupError("cannot install the \(disk.role.rawValue) disk: \(reason)")
+        }
+    }
+
+    /// Bytes the first copy needs, to size the project disk. Bounded: past
+    /// a million entries the disk is big enough to hold the tree's growth
+    /// for the minimum size anyway, and the walk stops.
+    private static func measureTree(_ root: String) -> UInt64 {
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
+        guard let walker = FileManager.default.enumerator(
+            at: URL(fileURLWithPath: root, isDirectory: true), includingPropertiesForKeys: keys,
+            options: [], errorHandler: { _, _ in true })
+        else { return 0 }
+        var total: UInt64 = 0
+        var entries = 0
+        for case let url as URL in walker {
+            entries += 1
+            if entries > 1_000_000 { break }
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            total &+= UInt64(values.totalFileAllocatedSize ?? 0)
+        }
+        return total
+    }
+
+    private static func makePrivateDirectory(_ path: String) throws {
+        try FileManager.default.createDirectory(
+            atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+
+    private static func makeRelayDirectory() throws -> String {
+        RelayDirectories.sweep(in: RelayDirectories.parent, isAlive: { kill($0, 0) == 0 || errno != ESRCH })
+        var template = Array(RelayDirectories.template(pid: getpid()).utf8CString)
+        guard let created = template.withUnsafeMutableBufferPointer({ mkdtemp($0.baseAddress!) }),
+            String(cString: created).hasPrefix("/")
+        else {
+            throw SetupError("cannot create relay directory: \(String(cString: strerror(errno)))")
+        }
+        return String(cString: created)
+    }
+
+    private static func sweepStaleBoxContainers(_ layout: MicroVMLayout) {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: layout.containers.path) else { return }
+        for name in names {
+            let parts = name.split(separator: "-")
+            guard parts.count == 3, parts[0] == "rvbox", let pid = pid_t(parts[1]) else { continue }
+            if kill(pid, 0) != 0, errno == ESRCH {
+                try? FileManager.default.removeItem(at: layout.containers.appendingPathComponent(name))
+            }
+        }
+    }
+
+    private static func waitReady(_ latch: ReadyLatch) async -> Bool {
+        await withTaskGroup(of: Bool.self) { group in
+            group.addTask { await latch.wait() }
+            group.addTask {
+                try? await Task.sleep(for: BoxMachine.readyTimeout)
+                latch.fail()
+                return false
+            }
+            let first = await group.next() ?? false
+            group.cancelAll()
+            return first
+        }
+    }
+}
+
+/// `vm.json` beside the project's disks. A missing or unreadable record is
+/// a fresh one: the worst case is a second seed, which the guest's own
+/// marker skips.
+enum BoxVMRecordFile {
+    static func read(_ layout: BoxProjectVMLayout) -> BoxVMRecord {
+        guard let data = FileManager.default.contents(atPath: layout.stateFile),
+            let record = try? JSONDecoder().decode(BoxVMRecord.self, from: data)
+        else { return BoxVMRecord() }
+        return record
+    }
+
+    static func write(_ record: BoxVMRecord, _ layout: BoxProjectVMLayout) {
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        try? writeAtomically(String(decoding: data, as: UTF8.self), to: layout.stateFile)
+    }
+}
+
+/// Writes through a temporary name and renames, mode 0600.
+func writeAtomically(_ text: String, to path: String) throws {
+    let staged = "\(path).\(getpid()).tmp"
+    guard FileManager.default.createFile(atPath: staged, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600])
+    else { throw SetupError("cannot write \(path)") }
+    guard rename(staged, path) == 0 else {
+        let reason = String(cString: strerror(errno))
+        try? FileManager.default.removeItem(atPath: staged)
+        throw SetupError("cannot write \(path): \(reason)")
+    }
+}

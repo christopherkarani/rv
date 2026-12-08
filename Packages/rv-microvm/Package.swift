@@ -23,6 +23,10 @@ let package = Package(
         // Same pin as the main package: 1.7.x emits Swift 6.4 borrow runtime
         // calls unavailable on the macOS 26 release runner.
         .package(url: "https://github.com/apple/swift-collections.git", exact: "1.6.0"),
+        // Already in the graph through Containerization (Package.resolved);
+        // named here because box disks are formatted with EXT4.Formatter,
+        // which takes a SystemPackage.FilePath.
+        .package(url: "https://github.com/apple/swift-system.git", from: "1.6.4"),
     ],
     targets: [
         .target(name: "RVMicroVMCore"),
@@ -32,9 +36,11 @@ let package = Package(
                 "RVMicroVMCore",
                 .product(name: "Containerization", package: "containerization"),
                 .product(name: "ContainerizationArchive", package: "containerization"),
+                .product(name: "ContainerizationEXT4", package: "containerization"),
                 .product(name: "ContainerizationExtras", package: "containerization"),
                 .product(name: "ContainerizationOS", package: "containerization"),
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
+                .product(name: "SystemPackage", package: "swift-system"),
             ]
         ),
         .testTarget(name: "RVMicroVMCoreTests", dependencies: ["RVMicroVMCore"]),

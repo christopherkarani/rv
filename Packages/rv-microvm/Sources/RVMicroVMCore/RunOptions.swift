@@ -19,6 +19,8 @@ public enum MicroVMOptionError: Error, Sendable, Equatable, CustomStringConverti
     case invalidNonce
     case invalidHandshakeDescriptor(Int32)
     case socketPathTooLong(String)
+    /// A box flag (`--box-id`, `--box-agent`, `--publish-port`) is wrong.
+    case box(String)
 
     public var description: String {
         switch self {
@@ -40,6 +42,7 @@ public enum MicroVMOptionError: Error, Sendable, Equatable, CustomStringConverti
         case .invalidNonce: "--nonce must be 1...128 ASCII letters or digits"
         case .invalidHandshakeDescriptor(let fd): "--handshake-fd \(fd) must be 3 or greater"
         case .socketPathTooLong(let path): "relay socket path is too long for AF_UNIX: \(path)"
+        case .box(let line): line
         }
     }
 }
@@ -62,6 +65,10 @@ public struct RunOptions: Sendable, Equatable {
     public let forwardedEnvironment: [String]
     public let command: [String]
     public let handshake: Handshake?
+    /// A boxed agent run (plan 1.3-1.6): the project's warm VM, its
+    /// persistent disks and a seat for the agent. Nil for a one-shot run.
+    /// The box's project is `workspace`.
+    package let box: BoxRunRequest?
 
     public struct Handshake: Sendable, Equatable {
         public let descriptor: Int32
@@ -82,9 +89,12 @@ public struct RunOptions: Sendable, Equatable {
         hostCPUs: Int,
         hostMemoryMiB: Int,
         imageNormalizer: (String) -> Result<String, MicroVMOptionError> = ImageReference.normalize,
-        minimumMemoryMiB: Int = RunOptions.minimumMemoryMiB
+        minimumMemoryMiB: Int = RunOptions.minimumMemoryMiB,
+        boxID: String? = nil,
+        boxAgent: String? = nil,
+        publishPorts: [Int] = []
     ) -> Result<RunOptions, MicroVMOptionError> {
-        let all = [root, image, workspace] + command + forwardedEnvironment + [nonce ?? ""]
+        let all = [root, image, workspace] + command + forwardedEnvironment + [nonce ?? "", boxID ?? "", boxAgent ?? ""]
         guard all.allSatisfy({ !$0.contains("\0") }) else { return .failure(.containsNUL) }
         guard root.hasPrefix("/") else { return .failure(.rootMustBeAbsolute) }
         guard workspace.hasPrefix("/") else { return .failure(.workspaceMustBeAbsolute) }
@@ -112,6 +122,14 @@ public struct RunOptions: Sendable, Equatable {
             guard GuestEnvironment.isValidName(name) else { return .failure(.invalidEnvironmentName(name)) }
             guard seenNames.insert(name).inserted else { return .failure(.duplicateEnvironmentName(name)) }
         }
+        let box: BoxRunRequest?
+        let boxed = boxID != nil || boxAgent != nil
+        switch BoxRunRequest.validate(
+            project: boxed ? workspace : nil, id: boxID, agent: boxAgent, publishPorts: publishPorts
+        ) {
+        case .failure(let refusal): return .failure(.box(refusal.description))
+        case .success(let value): box = value
+        }
         let handshake: Handshake?
         switch (handshakeDescriptor, nonce) {
         case (nil, nil):
@@ -135,7 +153,8 @@ public struct RunOptions: Sendable, Equatable {
                 relayPorts: relayPorts,
                 forwardedEnvironment: forwardedEnvironment,
                 command: command,
-                handshake: handshake
+                handshake: handshake,
+                box: box
             )
         )
     }
@@ -165,6 +184,7 @@ public enum GuestEnvironment {
         forwarded names: [String],
         host: [String: String],
         terminal: Bool,
+        terminalEntries: [(String, String)] = [("TERM", "xterm-256color")],
         defaults base: [(String, String)] = [
             ("PATH", MicroVMGuest.defaultPath),
             ("HOME", MicroVMGuest.home),
@@ -184,7 +204,7 @@ public enum GuestEnvironment {
             set(name, String(entry[entry.index(after: equals)...]))
         }
         var defaults = base
-        if terminal { defaults.append(("TERM", "xterm-256color")) }
+        if terminal { defaults += terminalEntries }
         for (name, value) in defaults where values[name] == nil {
             set(name, value)
         }
