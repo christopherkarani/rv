@@ -72,6 +72,9 @@ extension CageImagePlan {
     public static func prepareFolder(configurationDirectory: URL) -> URL? {
         var url = folder(configurationDirectory: configurationDirectory)
         let path = url.path
+        // rv's configuration folder normally exists already; make it
+        // owner-only if this is the first thing rv writes there.
+        if mkdir(configurationDirectory.path, 0o700) != 0, errno != EEXIST { return nil }
         if mkdir(path, 0o700) != 0, errno != EEXIST { return nil }
         var status = stat()
         guard lstat(path, &status) == 0, status.st_mode & S_IFMT == S_IFDIR, status.st_uid == geteuid() else {
