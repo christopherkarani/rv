@@ -1,0 +1,99 @@
+#!/bin/sh
+# rv-box-init: sets up one project's box inside the guest, before any agent
+# runs (plan pieces 1.3, 1.4, 1.7). Runs as root. Shared by the Mac
+# micro-VM (rv-microvm) and the Linux Firecracker guest.
+#
+# It reads a plan file the host wrote (BoxGuestPlan.render in
+# Sources/RVIsolation/BoxProjectVM.swift), one tab-separated step per line:
+#
+#   no-nic                         stop if any network interface but lo exists
+#   mount <device> <dir>           mount an ext4 disk (format it if blank);
+#                                  skipped when dir is already a mountpoint
+#   seed  <src> <dest> <marker>    copy src into dest once, then write marker
+#   bind  <src> <target>           bind-mount src over target
+#   own   <dir>                    give the guest user the directory itself
+#
+# usage: rv-box-init [plan-file]      (default /run/rv/box-plan)
+# env:   RV_BOX_USER        guest user (default rv)
+#        RV_BOX_INIT_DRY_RUN=1   print the commands instead of running them
+#        RV_BOX_INIT_SYSFS  sysfs root for the no-nic check (default /sys)
+set -eu
+
+plan=${1:-/run/rv/box-plan}
+user=${RV_BOX_USER:-rv}
+sysfs=${RV_BOX_INIT_SYSFS:-/sys}
+dry=${RV_BOX_INIT_DRY_RUN:-0}
+tab=$(printf '\t')
+
+fail() { echo "rv-box-init: $*" >&2; exit 1; }
+run() {
+    if [ "$dry" = 1 ]; then echo "$*"; else "$@"; fi
+}
+absolute() {
+    case "$1" in
+        /*) ;;
+        *) fail "not an absolute path: $1" ;;
+    esac
+    case "/$1/" in
+        */../*|*/./*) fail "path has . or .. segments: $1" ;;
+    esac
+}
+
+[ -r "$plan" ] || fail "cannot read plan $plan"
+
+line_number=0
+while IFS="$tab" read -r verb a b c extra || [ -n "${verb:-}" ]; do
+    line_number=$((line_number + 1))
+    [ -n "${extra:-}" ] && fail "line $line_number: too many fields"
+    case "$verb" in
+        no-nic)
+            [ -z "${a:-}" ] || fail "line $line_number: no-nic takes no fields"
+            for interface in "$sysfs"/class/net/*; do
+                [ -e "$interface" ] || continue
+                name=$(basename "$interface")
+                [ "$name" = lo ] || fail "network interface $name present; the box has no network card"
+            done
+            ;;
+        mount)
+            absolute "$a"; absolute "$b"; [ -z "${c:-}" ] || fail "line $line_number: mount takes 2 fields"
+            # A runtime that attached and mounted the disk itself (the Mac
+            # runner does) leaves a mountpoint here: nothing to do.
+            if [ "$dry" != 1 ] && mountpoint -q "$b" 2>/dev/null; then
+                continue
+            fi
+            run mkdir -p "$b"
+            if [ "$dry" = 1 ]; then
+                echo "blkid $a || mkfs.ext4 -q -L rv $a"
+            elif ! blkid "$a" >/dev/null 2>&1; then
+                mkfs.ext4 -q -L rv "$a"
+            fi
+            run mount -t ext4 -o noatime "$a" "$b"
+            ;;
+        seed)
+            absolute "$a"; absolute "$b"; absolute "$c"
+            if [ "$dry" != 1 ] && [ -e "$c" ]; then
+                continue
+            fi
+            [ "$dry" = 1 ] && echo "test -e $c && skip"
+            run mkdir -p "$b"
+            run cp -a --no-preserve=ownership "$a/." "$b/"
+            run chown -R "$user:$user" "$b"
+            run sync
+            run touch "$c"
+            ;;
+        bind)
+            absolute "$a"; absolute "$b"; [ -z "${c:-}" ] || fail "line $line_number: bind takes 2 fields"
+            run mkdir -p "$a" "$b"
+            run mount --bind "$a" "$b"
+            ;;
+        own)
+            absolute "$a"; [ -z "${b:-}" ] || fail "line $line_number: own takes 1 field"
+            run chown "$user:$user" "$a"
+            ;;
+        "")
+            ;;
+        *)
+            fail "line $line_number: unknown step $verb"
+            ;;
+    esac
+done < "$plan"

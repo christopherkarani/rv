@@ -47,6 +47,7 @@ one-shot door used by tests and the executor.
 | Workspace session | `WorkspaceSessionSupervisor`, `WorkspaceCloseState`, `WorkspaceSessionLifecycle`, `WorkspaceLifecycleLog`, `WorkspaceOwnerLock`, `PreparedWorkspaceLaunch`, `WorkspaceTerminalSession` | One open workspace: runtimes in it, close, abandon. |
 | Private copy (macOS) | `WorkspaceInodeBoundary`, `WorkspaceBoundaryEstablish`, `WorkspaceTreeCopy`, `WorkspacePublishPlan`, `DiskImage*`, `WorkspaceDisk*`, `WorkspaceMountFacts`, `WorkspaceFilesystemMetadata` | The disk-image volume the agent writes to, and publishing it back. |
 | Box review (L5) | `BoxHomecoming` (pure: classify, group, plan), `BoxLineDiff`, `BoxHomecomingScan`, `BoxHomecomingApply`, `BoxHomecomingSource`, `BoxTrash.makeEntry` | `rv box done`: the saved tree against the volume, in numbers, and the edits a keep/pick/drop choice makes to the volume before close publishes it. Portable; tested on Linux with plain folders. |
+| Box micro-VM (M1) | `BoxIdentityWall` (pure: which wall an approved launch runs behind), `BoxAgentImage` (the agent image manifest; equals `Packages/rv-microvm/image/agent-image.json`), `BoxProjectVM` (pure, symlinked into `Packages/rv-microvm`: per-project disks, guest mount plan, warm lifecycle, agent seats, port grants), `BoxPreflight` (the one line before the first start) | Running agents in rv's Linux micro-VM. The image recipe and guest init (`rv-box-init`) live in `Packages/rv-microvm/image/`. |
 | Recovery | `WorkspaceRecovery`, `WorkspaceRecoveryPlan`, `WorkspaceAbandon`, `WorkspaceLeftovers` | Finishing a close that a crash interrupted; listing leftover images. |
 | Host process and wire | `WorkspaceHostServer`, `WorkspaceHostClient`, `WorkspaceHost*Handler`, `WorkspaceHostProcess`, `WorkspaceHostEndpoint`, `WorkspaceControl*` | The `rv-workspace-host` daemon and its RPC. |
 | Admission | `RuntimeAdmission`, `RuntimeAdmissionSpawn`, `ExecutableAction`, `ActionApprovalAsk`, `LocalExecutor` | A caged process asking rv to run one command or one HTTPS GET. Pure gate: `RuntimeAdmissionGate` in RVDomain. |
@@ -114,6 +115,8 @@ These pairs have no shared code. Change both sides in one PR.
 |---|---|---|
 | `MicroVMLaunchOptions` bounds, `MicroVMHelper.guestProfileVariable`, the forwarded-environment prefix (`MicroVMLaunch`) | `RunOptions`, `MacVMRunner.profileVariable`, `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm` | The helper is a separate binary; argv and environment are the only contract. |
 | `LandlockAccessFS` bits (`LandlockRuleset`) | `landlock_apply.c` | Swift compiles the ruleset; C applies it. |
+| `BoxAgentImage.current` | `Packages/rv-microvm/image/agent-image.json` (read by `build.sh`) | The host binds what the build installs. `BoxAgentImageTests` compares them. |
+| `BoxGuestStep.line` (`BoxProjectVM`) | `Packages/rv-microvm/image/guest-init/rv-box-init` | The host writes the plan; the guest init runs it. `guest-init/test.sh` pins the verbs. |
 
 ## Testing
 
