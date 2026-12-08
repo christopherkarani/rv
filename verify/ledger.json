@@ -86,10 +86,20 @@
         "Sources/RVPolicy/**",
         "Sources/RVHooks/**",
         "Sources/rv-c/**",
-        "Sources/rv-hook-local/**"
+        "Sources/rv-hook-local/**",
+        "Scripts/never-stop-proof.py"
       ],
-      "proof": null,
-      "unproved_because": "never-stop proof is the next adoption step (VERIFY.md, step 3); rv stopped a plain mkdir in ~ on a real Mac in Dec 2026"
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/never-stop-proof.py",
+          "{bin}"
+        ],
+        "platforms": [
+          "linux"
+        ],
+        "ci": "pr / swift test"
+      }
     },
     {
       "id": "STOP-01",

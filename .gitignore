@@ -36,3 +36,4 @@ sdk/python/dist/
 Scripts/laya/eval/out/
 # Proof transcripts from Scripts/verify.py (attach to PRs, don't commit)
 verify/out/
+.build-linux/

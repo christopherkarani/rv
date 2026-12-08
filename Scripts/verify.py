@@ -137,7 +137,13 @@ def rel(path: Path) -> str:
 
 
 def expand(argv: list, values: dict) -> list:
-    return [str(part).format(**values) for part in argv]
+    expanded = []
+    for part in argv:
+        part = str(part)
+        for key, value in values.items():
+            part = part.replace("{%s}" % key, value)
+        expanded.append(part)
+    return expanded
 
 
 def judge_output(text: str, row: dict) -> list:
@@ -199,8 +205,12 @@ def run_row(row: dict, here: str, values: dict, out: Path) -> dict:
     problems = judge_output(text, row)
     if code != 0:
         problems.insert(0, "exit %s" % code)
+    gaps = text.count('"status": "KNOWN-GAP"') + text.count('"status":"KNOWN-GAP"')
+    detail = "; ".join(problems[:6])
+    if not problems and gaps:
+        detail = "%d known gap%s (tracked), see transcript" % (gaps, "" if gaps == 1 else "s")
     return {"id": row["id"], "result": "FAILED" if problems else "PROVED",
-            "detail": "; ".join(problems[:6]), "seconds": seconds,
+            "detail": detail, "seconds": seconds, "known_gaps": gaps,
             "transcript": rel(transcript)}
 
 

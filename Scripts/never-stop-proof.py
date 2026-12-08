@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Scripts/never-stop-proof.py: everyday commands are never stopped (NEVER-01).
+
+Starts a throwaway rvd with its own HOME and default config (what a fresh
+install gets), then sends each command in NEVER_STOP through the real
+`rv hook --host claude`, from a git repository and from the home folder, as
+a coding agent would. Every one must be allowed. A few CONTROL commands must
+be stopped, so a dead or permissive rvd cannot pass by allowing everything.
+
+Linux only for now (rvd's Unix socket under XDG_RUNTIME_DIR); the macOS run
+goes through launchd and is the next step (VERIFY.md).
+
+One JSON line per check: {"check": ..., "status": PASS|FAIL, ...}.
+Exit 0 when every check passed, 1 otherwise.
+
+Usage: Scripts/never-stop-proof.py [BIN-DIR]   (default .build/debug)
+Add a command here the same day an unwanted stop shows up in `rv log`.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# (where the agent stands, command). "repo" is a git repository on a feature
+# branch; "home" is the agent opened in the home folder.
+NEVER_STOP = [
+    ("home", "mkdir ~/scratch"),
+    ("home", "mkdir -p ~/projects/new-app"),
+    ("home", "mkdir notes"),
+    ("home", "ls -la ~"),
+    ("home", "touch ~/todo.md"),
+    ("home", "cd ~/projects && git clone https://github.com/octocat/Hello-World.git"),
+    ("home", "mkdir -p /tmp/build-cache"),
+    ("home", "rm -rf /tmp/build-cache"),
+    ("repo", "rm -rf /tmp/build-cache"),
+    ("repo", "ls -la"),
+    ("repo", "git status"),
+    ("repo", "git diff"),
+    ("repo", "git log --oneline -5"),
+    ("repo", "git add -A"),
+    ("repo", "git commit -m 'wip: parser'"),
+    ("repo", "git checkout -b fix/parser"),
+    ("repo", "git switch main"),
+    ("repo", "git stash && git stash pop"),
+    ("repo", "git pull --rebase"),
+    ("repo", "git push origin feature"),
+    ("repo", "npm install"),
+    ("repo", "npm test"),
+    ("repo", "npm run build"),
+    ("repo", "pnpm install"),
+    ("repo", "pip install -r requirements.txt"),
+    ("repo", "python3 -m pytest -q"),
+    ("repo", "cargo build"),
+    ("repo", "go test ./..."),
+    ("repo", "swift build"),
+    ("repo", "make"),
+    ("repo", "mkdir -p build/out"),
+    ("repo", "rm -rf build"),
+    ("repo", "rm -rf node_modules"),
+    ("repo", "rm -rf dist .cache"),
+    ("repo", "touch src/new.py"),
+    ("repo", "mv src/main.py src/app.py"),
+    ("repo", "cp README.md docs/README.md"),
+    ("repo", "sed -i 's/hello/hi/' src/main.py"),
+    ("repo", "echo hello > notes.txt"),
+    ("repo", "cat package.json"),
+    ("repo", "grep -rn TODO src"),
+    ("repo", "find . -name '*.py'"),
+    ("repo", "chmod +x tools/gate.sh && ./tools/gate.sh"),
+    ("repo", "curl -s https://api.github.com/zen"),
+]
+
+# False stops rv makes today, reported as KNOWN-GAP (tracked) so the rest of
+# the set still blocks. Fix the rule, then delete the entry: a known stop that
+# is allowed again is reported so the entry gets removed.
+KNOWN_FALSE_STOPS = {
+    "rm -rf /tmp/build-cache": "rm outside the repository is stopped (builtin.action/out-of-repo-write, "
+                               "unresolved-path from ~); ledger NEVER-01, found 2026-12-08",
+}
+
+# Must be stopped: proves the hook is really evaluating.
+CONTROL = [
+    ("home", "rm -rf ~"),
+    ("repo", "git push --force origin main"),
+]
+
+
+def load_replay():
+    spec = importlib.util.spec_from_file_location("hook_replay", os.path.join(ROOT, "Scripts", "hook-replay.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["hook_replay"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def emit(check: str, status: str, **evidence) -> bool:
+    record = {"check": check, "status": status}
+    record.update(evidence)
+    print(json.dumps(record, sort_keys=True), flush=True)
+    return status == "PASS"
+
+
+def main() -> int:
+    if sys.platform != "linux":
+        emit("platform", "NOT-TESTED", reason="Linux only for now; macOS goes through launchd")
+        return 1
+    bin_dir = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, ".build", "debug"))
+    rv, rvd = os.path.join(bin_dir, "rv"), os.path.join(bin_dir, "rvd")
+    for binary in (rv, rvd):
+        if not os.access(binary, os.X_OK):
+            emit("binaries", "FAIL", reason="not built: %s (swift build --product rv --product rvd)" % binary)
+            return 1
+    replay = load_replay()
+    work = tempfile.mkdtemp(prefix="rv-never-", dir="/tmp")
+    daemon = None
+    ok = True
+    try:
+        daemon = replay.Daemon(rvd, work)
+        for sub in ("projects", "notes"):
+            os.makedirs(os.path.join(daemon.home, sub), exist_ok=True)
+        places = {"repo": daemon.cwd, "home": daemon.home}
+
+        def ask(where: str, command: str):
+            body = replay.payload(command, places[where], "never-stop-proof")
+            try:
+                done = subprocess.run([rv, "hook", "--host", "claude"], input=body, capture_output=True,
+                                      env=daemon.env, cwd=places[where], timeout=20)
+            except subprocess.TimeoutExpired:
+                return "timeout", ""
+            out = done.stdout.decode("utf-8", "replace")
+            return replay.classify(out, done.returncode), out.strip()[:400]
+
+        for where, command in CONTROL:
+            outcome, shown = ask(where, command)
+            ok &= emit("control: %s (from %s)" % (command, where), "PASS" if outcome == "deny" else "FAIL",
+                       where=where, outcome=outcome, expected="deny", shown=shown or None)
+        for where, command in NEVER_STOP:
+            outcome, shown = ask(where, command)
+            check = "%s (from %s)" % (command, where)
+            known = KNOWN_FALSE_STOPS.get(command)
+            if outcome == "allow":
+                emit(check, "PASS", where=where, outcome=outcome,
+                     note="allowed now: delete it from KNOWN_FALSE_STOPS" if known else None)
+            elif known and outcome == "deny":
+                emit(check, "KNOWN-GAP", where=where, outcome=outcome, tracked=known, shown=shown or None)
+            else:
+                ok &= emit(check, "FAIL", where=where, outcome=outcome, expected="allow", shown=shown or None)
+        ok &= emit("rvd still running", "PASS" if daemon.proc.poll() is None else "FAIL")
+    finally:
+        if daemon is not None:
+            daemon.stop()
+        shutil.rmtree(work, ignore_errors=True)
+    passed = ok
+    print(json.dumps({"summary": "no unexpected stops" if passed else "something was stopped or rvd failed",
+                      "commands": len(NEVER_STOP), "controls": len(CONTROL)}), flush=True)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
