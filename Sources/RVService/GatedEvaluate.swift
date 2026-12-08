@@ -925,7 +925,9 @@ public struct GatedEvaluate: Sendable {
             // logs it, and only when the observe floor would let it run
             // too (rv's own files, catastrophes, programs rv cannot see).
             if guardMode == .enforce, inputs.stops == .lean,
-               let watched = leanWatched(result, request: request, inputs: inputs, cwd: cwd, home: home, now: now)
+               let watched = leanWatched(
+                   result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek,
+                   effects: &effects)
             {
                 return watched
             }
@@ -950,17 +952,39 @@ public struct GatedEvaluate: Sendable {
 
     /// The watched posture for a deny the lean stop list cuts
     /// (`LeanStops`), or nil when it stops.
+    ///
+    /// The cut stops are only the packs' and semantics' verdicts. With them
+    /// read as allows, the command must still clear the rest of enforce:
+    /// the package-script screen, the packs-only floor over an inline
+    /// program no judge scored, and a live judge. Otherwise a cut first
+    /// segment would carry a program enforce refuses on its own
+    /// (`echo hi > /tmp/x; python3 -c 'import shutil; shutil.rmtree(…)'`).
     private func leanWatched(
         _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
-        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date
+        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, effects: inout [GatedEffect]
     ) -> Posture? {
         let door = Door.shell(request, inputs: inputs, isPeek: false)
         let segments = segmentVerdict(door, cwd: cwd, home: home, now: now)
-        guard LeanStops.demotes(result, command: request.command, cwd: cwd, segmentVerdict: segments),
+        guard LeanStops.demotes(result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments),
               case .observed = ObserveFloor.rule(
                   result, door: door.observeFloor,
                   context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segments))
         else { return nil }
+        var screenEffects: [GatedEffect] = []
+        let screened = scriptScreen(
+            result.observedAllow, request: request, cwd: cwd, home: home, inputs: inputs, now: now,
+            effects: &screenEffects)
+        guard screened.scriptDenied == false else { return nil }
+        let judged = JudgeRuntime.apply(
+            to: screened.result, command: request.command,
+            inputs: inputs, judge: judge, provenance: request.provenance, now: now,
+            cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
+            lateLog: Self.lateJudgeLog(home: home)
+        )
+        if let log = judged.log {
+            effects.append(.judgeLog(log))
+        }
+        guard judged.result.decision == .allow else { return nil }
         return .observed(result.observedAllow, wouldBe: result, floorsWouldBe: false)
     }
 

@@ -26,6 +26,7 @@ struct LeanStopsTests {
             "cp notes.txt /tmp/rv-lean-notes.txt",
             "echo hi > /tmp/rv-lean.log",
             "losetup /dev/loop7 disk.img",
+            "git push --follow-tags -u origin feature",
             "rm -rf src/old && git push origin feature",
             "echo start && git push origin feature",
         ]
@@ -67,6 +68,22 @@ struct LeanStopsTests {
             "dd if=/dev/zero of=/dev/sda",
             "touch ~/.ssh/config",
             "cat ~/.ssh/id_rsa",
+            // A push that sends more than one branch's new commits, or one
+            // whose config rewrites what it sends.
+            "git push --mirror origin",
+            "git push --prune origin",
+            "git push --all origin",
+            "git push --mirr origin",
+            "git -c remote.origin.push=+refs/heads/*:refs/heads/* push origin",
+            "git --config-env=remote.origin.push=RV_SPEC push origin",
+            // The disk rules that destroy, shrink or repair stop.
+            "zfs destroy tank/data",
+            "lvremove -f vg0/data",
+            "lvreduce -L 1G vg0/data",
+            "btrfs subvolume delete /mnt/snap",
+            "btrfs check --repair /dev/sdb1",
+            "dmsetup remove_all",
+            "mdadm --create /dev/md0 --level=1 --raid-devices=2 /dev/sdb /dev/sdc",
         ]
     )
     func coreStops(command: String) async throws {
@@ -98,6 +115,13 @@ struct LeanStopsTests {
             "cd src && cd .. && cd .. && rm -rf src",
             "cd ~/.ssh && echo key > authorized_keys",
             "cd ~/.config/rv && echo {} > config.json",
+            // A delete without -f after a cd reads as in-repo at the first
+            // folder; read in the folder the cd leaves, it is outside.
+            "cd ~ && rm -r Documents",
+            "cd ~/Documents && rm thesis.tex",
+            "mkdir -p /tmp/rv-lean-cd && cd ~ && rm -r Documents",
+            "command cd ~ && echo hi > /tmp/rv-lean-cd.txt && rm -r Documents",
+            "cd ~ && mv Documents /tmp/rv-lean-gone && rm -r Documents",
         ]
     )
     func cdKeepsStops(command: String) async throws {
@@ -138,6 +162,38 @@ struct LeanStopsTests {
             let full = await Self.verdict(command, home: place.full, cwd: cwd)
             #expect(full.result.decision != .allow, "\(command): the full list stops it")
         }
+    }
+
+    @Test(
+        "kept: a cut segment never carries a program enforce refuses on its own",
+        arguments: [
+            #"echo hi > /tmp/rv-lean-x; python3 -c 'import shutil;shutil.rmtree("/tmp/rv-lean-nothing")'"#,
+            #"mkdir -p /tmp/rv-lean-y && node -e 'require("fs").rmSync("/tmp/rv-lean-nothing",{recursive:true})'"#,
+            #"rm -rf src/old && python3 -c 'import shutil;shutil.rmtree("/tmp/rv-lean-nothing")'"#,
+        ]
+    )
+    func cutNeverCarriesInlineProgram(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        // The program alone: enforce refuses it with no judge to score it.
+        let program = String(command[command.range(of: #"(python3|node) "#, options: .regularExpression)!.lowerBound...])
+        let alone = await Self.verdict(program, home: place.lean, cwd: place.cwd)
+        #expect(alone.result.decision != .allow, "\(program) alone must not run")
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    @Test("isPlainPush: only flags that change nothing pushed")
+    func plainPushWords() {
+        #expect(LeanStops.isPlainPush("git push"))
+        #expect(LeanStops.isPlainPush("git push -u origin feature"))
+        #expect(LeanStops.isPlainPush("git -C ../x push --repo origin --set-upstream origin feature"))
+        #expect(LeanStops.isPlainPush("git push -o ci.skip origin feature"))
+        #expect(LeanStops.isPlainPush("git push --mirror") == false)
+        #expect(LeanStops.isPlainPush("git push --pru origin") == false)
+        #expect(LeanStops.isPlainPush("git push -d origin x") == false)
+        #expect(LeanStops.isPlainPush("git -c push.default=matching push") == false)
+        #expect(LeanStops.isPlainPush("GIT_CONFIG_COUNT=1 git push") == false)
     }
 
     @Test("the config key: unset and junk are lean, only full lengthens it")

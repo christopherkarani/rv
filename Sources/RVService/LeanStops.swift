@@ -1,4 +1,5 @@
 import RVDomain
+import RVEngine
 
 /// The launch stop list (`guard.stops: lean`, the default): the denies
 /// enforce lets run and logs as would-stop, because every other safety
@@ -6,7 +7,9 @@ import RVDomain
 /// saved work. Everything not named here stops as before.
 ///
 /// Cut, each only when nothing else in the command stops:
-/// - a plain `git push` (no force, no `+refspec`, no delete);
+/// - a plain `git push` (no force, no `+refspec`, no delete, no `--mirror`,
+///   `--all` or `--prune`, no `-c`/`--config-env`/`GIT_CONFIG_*` that can
+///   rewrite what it pushes);
 /// - a shell write outside the repository that deletes nothing (`cp`,
 ///   `mkdir`, `> /tmp/x`), also when there is no repository to measure
 ///   against (an agent started in `~`); protected paths have their own
@@ -15,8 +18,10 @@ import RVDomain
 ///   `shred`, `dd of=`, `tar --remove-files`) when every target is resolved,
 ///   inside the repository, below the working directory's repository root
 ///   and not `.git`; rv keeps a copy first (`UndoHookPoint`, `.watched`);
-/// - the disk-admin rules that do not wipe a device (`umount -f`,
-///   `losetup`, `btrfs balance`, LVM resizes, `dmsetup create`, ...).
+/// - the disk-admin rules named in `benignDiskRules` (`umount -f`,
+///   `losetup`, `btrfs balance`, `dmsetup create`, `nbd-client`, ...);
+///   every other `system.disk` rule (`zfs destroy`, `lvremove`, `btrfs
+///   subvolume delete`, `mdadm --create`, ...) still stops.
 ///
 /// Kept, on every agent: discarding work, force pushes, `stash clear`,
 /// deletes outside the project or of `/`, `~` and `.git`, disk wipes
@@ -30,13 +35,23 @@ enum LeanStops {
         "dd-overwrite-general",
     ].map { RuleID(pack: .coreFilesystem, pattern: $0) })
 
-    /// Whether `result` alone is on the cut list. `cwd` bounds in-repo
-    /// cleanup: a target at or above it is never cut.
-    static func isCut(_ result: EvaluationResult, cwd: WorkingDirectory?) -> Bool {
+    /// The `system.disk` rules lean cuts: each mounts, attaches, stops,
+    /// rebalances or (re)creates a mapping and loses no data. Every other
+    /// disk rule (destroys, removes, shrinks, repairs, array creates) stops.
+    static let benignDiskRules: Set<RuleID> = Set([
+        "umount-force", "losetup-device", "mdadm-stop", "btrfs-balance", "btrfs-device-add",
+        "btrfs-filesystem-resize", "dmsetup-create", "dmsetup-load", "dmsetup-clear",
+        "nbd-client-connect", "nbd-client-disconnect",
+    ].map { RuleID(pack: .systemDisk, pattern: $0) })
+
+    /// Whether `result`, the verdict for `command`, alone is on the cut
+    /// list. `cwd` bounds in-repo cleanup: a target at or above it is never
+    /// cut.
+    static func isCut(_ result: EvaluationResult, command: String, cwd: WorkingDirectory?) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
         if result.analysis.innermost == .unwrapLimited { return false }
         if deny.ruleID.pack == .systemDisk {
-            return ObserveCatastrophe.diskRules.contains(deny.ruleID) == false
+            return benignDiskRules.contains(deny.ruleID)
         }
         if inRepoCleanupRules.contains(deny.ruleID) {
             guard let action = result.analysis.filesystemAction else { return false }
@@ -45,7 +60,7 @@ enum LeanStops {
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
             guard case .push(_, let refspec, .none)? = result.analysis.gitAction else { return false }
-            return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true
+            return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?:
             guard let action = result.analysis.filesystemAction else { return false }
             return writesWithoutDeleting(action)
@@ -71,20 +86,27 @@ enum LeanStops {
     /// rule must be one lean can cut, and its segments decide, at least one
     /// of them a cut stop.
     static func demotes(
-        _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?,
+        _ result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?,
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
     ) -> Bool {
         guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID) else { return false }
-        if result.analysis != .unknown, isCut(result, cwd: cwd) == false { return false }
+        let wholeCut = isCut(result, command: command.rawValue, cwd: cwd)
+        if result.analysis != .unknown, wholeCut == false { return false }
         guard let segmentVerdict else { return false }
         let segments = ObserveFloor.catastropheSegments(command, inTime: { true }) ?? []
         // A `cd` moves every later segment away from the folder it is read
-        // in, so a segment's in-repo cleanup cut means nothing; only the
-        // whole command's own write rule (which follows the `cd`) can
-        // carry the cut (`mkdir -p ~/x && cd ~/x && echo hi > README.md`).
+        // in, so a segment read on its own means little: a segment's
+        // in-repo cleanup cut means nothing, and `rm -r Documents` after
+        // `cd ~` reads as an in-repo delete. Every filesystem action is then
+        // read again in the folder the `cd` leaves, and each must write
+        // without deleting, to a path rv can place; those writes carry the
+        // cut (`mkdir -p ~/x && cd ~/x && echo hi > README.md`).
         let movesDirectory = segments.contains(where: changesDirectory)
-        var cutSegment = isCut(result, cwd: cwd)
-            || (movesDirectory && result.analysis == .unknown && isWriteRule(deny.ruleID))
+        var cutSegment = wholeCut
+        if movesDirectory {
+            guard let tracked = trackedWritesOnly(command, cwd: cwd, home: home) else { return false }
+            cutSegment = cutSegment || (tracked && result.analysis == .unknown && isWriteRule(deny.ruleID))
+        }
         for segment in segments {
             let read = segmentVerdict(ShellCommand(rawValue: segment))
             switch read.decision {
@@ -93,7 +115,7 @@ enum LeanStops {
             case .indeterminate:
                 return false
             case .deny(let segmentDeny):
-                guard isCut(read, cwd: cwd) else { return false }
+                guard isCut(read, command: segment, cwd: cwd) else { return false }
                 if movesDirectory, inRepoCleanupRules.contains(segmentDeny.ruleID) { return false }
                 cutSegment = true
             }
@@ -101,15 +123,77 @@ enum LeanStops {
         return cutSegment
     }
 
+    /// After a `cd`: whether every filesystem action, each read in the
+    /// folder the `cd`s before it leave (lexically, no facts probed at the
+    /// first folder), reads or writes without deleting, to an absolute path
+    /// that is neither protected nor `.git`. Nil: one deletes or cannot be
+    /// placed (lean does not cut the command). True: at least one writes.
+    private static func trackedWritesOnly(
+        _ command: ShellCommand, cwd: WorkingDirectory?, home: HomePath?
+    ) -> Bool? {
+        guard let cwd else { return nil }
+        let context = FilesystemAnalysisContext(
+            workingDirectory: cwd,
+            repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue),
+            homeDirectory: home)
+        let actions = directoryTrackedFilesystemActions(command, context: context)
+        for action in actions {
+            if case .read = action { continue }
+            guard writesWithoutDeleting(action),
+                  action.targets.allSatisfy({ $0.canonical.hasPrefix("/") && $0.resolution != .uncertain })
+            else { return nil }
+        }
+        return actions.contains { if case .read = $0 { return false } else { return true } }
+    }
+
+    /// A push whose words carry only flags that change nothing it sends:
+    /// no `--mirror`, `--all`, `--prune`, `--delete` (nor an abbreviation
+    /// git would accept for one), and no config that rewrites the push
+    /// (`git -c remote.origin.push=+…`, `--config-env`, `GIT_CONFIG_*`).
+    static func isPlainPush(_ command: String) -> Bool {
+        let words = ShellPipeline.tokenize(command).map(\.lexeme)
+        guard let push = words.firstIndex(of: "push") else { return false }
+        let before = words[..<push]
+        if before.contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") || $0.contains("GIT_CONFIG") }) {
+            return false
+        }
+        var expectsValue = false
+        for word in words[words.index(after: push)...] {
+            if expectsValue { expectsValue = false; continue }
+            if word == "--" { break }
+            if word.hasPrefix("--") {
+                let name = word.dropFirst(2).split(separator: "=", maxSplits: 1).first.map(String.init) ?? ""
+                guard plainPushLongs.contains(name) else { return false }
+                if (name == "repo" || name == "push-option"), word.contains("=") == false { expectsValue = true }
+            } else if word.hasPrefix("-"), word.count > 1 {
+                let letters = word.dropFirst()
+                guard letters.allSatisfy({ "uqvn46o".contains($0) }) else { return false }
+                if letters.last == "o" { expectsValue = true }
+            }
+        }
+        return true
+    }
+
+    private static let plainPushLongs: Set<String> = [
+        "set-upstream", "tags", "follow-tags", "no-follow-tags", "quiet", "verbose", "no-verify", "verify",
+        "atomic", "no-atomic", "progress", "no-progress", "ipv4", "ipv6", "repo", "push-option",
+        "signed", "no-signed", "dry-run", "porcelain", "thin", "no-thin",
+    ]
+
     private static func isWriteRule(_ ruleID: RuleID) -> Bool {
         BuiltinRule(ruleID) == .outOfRepoWrite || BuiltinRule(ruleID) == .unresolvedPath
     }
 
-    private static let directoryVerbs: Set<Substring> = ["cd", "pushd", "popd"]
+    private static let directoryVerbs: Set<String> = ["cd", "pushd", "popd"]
 
+    /// Whether `segment` may move the shell: any word is a directory verb
+    /// (`cd ~`, `command cd ~`, `time pushd x`), or its head is one the
+    /// shell expands first (`$(echo cd)`, `c\d`, `[c]d`). Erring wide only
+    /// reads more commands in the folder the move leaves.
     private static func changesDirectory(_ segment: String) -> Bool {
-        let first = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first
-        return first.map { directoryVerbs.contains($0) } ?? false
+        if ShellPipeline.tokenize(segment).contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
+        guard let head = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first else { return false }
+        return head.contains(where: { "$`\\*?[{'\"".contains($0) })
     }
 
     /// A target rv can name for sure: an absolute path from no variable,
@@ -121,7 +205,7 @@ enum LeanStops {
 
     /// The rule alone is one lean can cut (its targets still decide).
     private static func isCuttableRule(_ ruleID: RuleID) -> Bool {
-        if ruleID.pack == .systemDisk { return ObserveCatastrophe.diskRules.contains(ruleID) == false }
+        if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }
         if inRepoCleanupRules.contains(ruleID) { return true }
         return BuiltinRule(ruleID) == .remoteBranchMutation || isWriteRule(ruleID)
     }
