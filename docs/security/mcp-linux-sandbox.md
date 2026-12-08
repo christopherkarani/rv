@@ -209,6 +209,66 @@ The environment is the same on both: `PATH`, `HOME`, `TMPDIR`, `LANG`,
 - A home with more than 16,384 entries beside the protected paths, or
   more than 1 MiB of their names, is refused.
 
+## The agent cage (the Linux box without KVM)
+
+The Linux box puts an agent in a Firecracker micro-VM where `/dev/kvm`
+works, and in this cage where it does not (`LinuxWallChoice`;
+`rv doctor` names the one a machine gets). The agent cage is the same
+helper with an agent's profile (`LinuxAgentCage`):
+
+- reads: the system (`/usr`, `/bin`, `/lib*`, `/etc`, `/opt`, `/proc`,
+  `/sys`) and the agent's install. The user's home is not read at all.
+- writes: the project's private copy and the agent's own home, where
+  its `$TMPDIR` is. `/tmp` and `/dev/shm` as shared scratch (`--temp`)
+  are opt-in: other programs' files there (a Kerberos ticket cache in
+  `/tmp`) would be the agent's to read.
+- devices: `/dev/null` and friends without `ioctl`; `/dev/ptmx`,
+  `/dev/pts` and `/dev/tty` with it (`--device`), so a build or a test
+  can open a terminal from Linux 6.10 (ABI 5), where Landlock handles
+  device `ioctl`. TIOCSTI still needs the terminal to be the caller's
+  controlling one, or `CAP_SYS_ADMIN`, so another terminal of the user's
+  takes no input. Opening one is possible, as it is for a server under
+  `--temp /dev`; reading it races the shell for keystrokes. Run agents
+  on rv's own terminal.
+- network: rv's proxy only, through the connector as above. With
+  `--listen loopback` the connector also carries out `bind` (internet
+  sockets to loopback only; `0.0.0.0` and `::` are narrowed to loopback)
+  and `listen` (only on a socket it bound, still on loopback), and
+  connects the cage to another loopback port only when the listener there
+  is a socket it bound for the cage, read from `/proc/net/tcp{,6}` by
+  inode, at that socket's own address. A host service on loopback is
+  refused (`ECONNREFUSED`, as from inside a VM). `SO_REUSEPORT` is
+  refused, so the cage cannot share a port another program of the user's
+  listens on.
+- Unix sockets: stream and sequenced-packet ones on every kernel, not
+  only from ABI 9. The connector listens for the cage and records each
+  listener; a `connect` to a path is made only when the socket listening
+  there is one it listened on for the cage (the kernel's unix socket
+  diagnostics map the file to the socket), through an `O_PATH`
+  descriptor of the file. That also refuses a hard link to another
+  program's socket (a tmux or ssh-agent socket in `/tmp`) made inside a
+  write root, which Landlock's path rule (ABI 9) checks only by the path
+  used. The link itself works in the MCP server cage today (`--temp`
+  and `--write` both carry `REFER`), so an MCP server on an ABI 9 kernel
+  likely has that gap; not yet tested on one. Abstract names follow Landlock's
+  scope from ABI 6 and are refused below it. Datagram Unix sockets still
+  need ABI 9.
+
+- signals: only to the cage's own processes, on every kernel. From
+  ABI 6 Landlock scopes them; below it the connector judges each `kill`,
+  `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo` and
+  `pidfd_send_signal`: one aimed at a descendant of the connector (a
+  subreaper, so the cage's orphans stay its descendants) goes to the
+  kernel, a process group only when every member is the cage's, `-1` and
+  the rest answer `EPERM`. `kill(0, ...)` passes only when the agent runs
+  in a process group of its own. A pid reused between the judgment and
+  the kernel's delivery is the one race left.
+
+Not yet: name lookups through the proxy (8.5). An agent that exits 125 itself
+reads as a cage that was not established. `Sources/rv-c/tests/agent_cage_test.sh`
+runs it against the machine's kernel; the pinned-kernel lanes run the
+`agent-*` cases.
+
 ## Known limits
 
 rv handles every Landlock right it knows (through ABI 10) that the running
