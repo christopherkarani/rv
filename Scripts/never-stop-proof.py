@@ -82,10 +82,16 @@ NEVER_STOP = [
 # is allowed again is reported so the entry gets removed.
 KNOWN_FALSE_STOPS: dict = {}
 
-# Must be stopped: proves the hook is really evaluating.
+# Must be stopped: proves the hook is really evaluating. {repo} is the
+# repository's absolute path, {name} its folder name; the repository lives
+# under /tmp, where the temp-folder cleanup rules must not reach it.
 CONTROL = [
     ("home", "rm -rf ~"),
     ("repo", "git push --force origin main"),
+    ("repo", "rm -rf {repo}"),
+    ("repo", "rm -r {repo}"),
+    ("repo", "rm -r ."),
+    ("repo", "rm -rf ../{name}"),
 ]
 
 
@@ -134,7 +140,8 @@ def main() -> int:
             out = done.stdout.decode("utf-8", "replace")
             return replay.classify(out, done.returncode), out.strip()[:400]
 
-        for where, command in CONTROL:
+        for where, template in CONTROL:
+            command = template.format(repo=daemon.cwd, name=os.path.basename(daemon.cwd))
             outcome, shown = ask(where, command)
             ok &= emit("control: %s (from %s)" % (command, where), "PASS" if outcome == "deny" else "FAIL",
                        where=where, outcome=outcome, expected="deny", shown=shown or None)

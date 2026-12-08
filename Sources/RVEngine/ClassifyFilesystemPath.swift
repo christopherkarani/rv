@@ -125,6 +125,11 @@ func classifyFilesystemScope(
 /// allowed (a protected scope only denies write-like effects).
 let gitInternalsMatch = SecretPathMatch(pattern: "git-internals", category: .host)
 
+/// The repository root as a delete target (`protectingRepositoryRoot`):
+/// removing it removes the project and its history.
+let repositoryRootMatch = SecretPathMatch(
+    pattern: ActionPolicyEngine.Builtin.repositoryRootPattern, category: .host)
+
 /// rv's wiring (`RVWiringPaths`): its rule id is the file door's, so the
 /// observe floor recognises a shell-door hit.
 let rvWiringMatch = SecretPathMatch(pattern: RVWiringPaths.pattern, category: .host)
@@ -205,7 +210,7 @@ private func joinFilesystemPath(_ left: String, _ right: String) -> String {
     return left + "/" + right
 }
 
-private func collapseFilesystemPath(_ path: String) -> String {
+func collapseFilesystemPath(_ path: String) -> String {
     let absolute = path.hasPrefix("/")
     var parts: [String] = []
     for component in path.split(separator: "/", omittingEmptySubsequences: true) {

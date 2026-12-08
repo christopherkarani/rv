@@ -56,6 +56,46 @@ struct GitInternalsProtectionTests {
         #expect(result.decision == .allow, "\(command): \(result.decision)")
     }
 
+    @Test(
+        "deleting the repository root is a protected-path deny, however it is spelled",
+        arguments: [
+            "rm -r /repo",
+            "rm -r /repo/",
+            "rm -r /repo/.",
+            "rm -r .",
+            "rm -r ./",
+            "rm -r ../repo",
+            "cd src && rm -r ..",
+            "rm -r /REPO",
+            "rmdir /repo",
+            "rm -r build /repo",
+        ]
+    )
+    func repositoryRootDeleteDenies(_ command: String) throws {
+        let result = try runSemanticsDoor(command, filesystemProbe: { _ in repo })
+        guard case .deny(let deny) = result.decision else {
+            Issue.record("\(command) must deny, got \(result.decision)")
+            return
+        }
+        #expect(deny.ruleID == ActionPolicyEngine.Builtin.protectedPath.ruleID, "\(command)")
+    }
+
+    @Test(
+        "deleting below the root, and non-deletes of the root, are unchanged",
+        arguments: [
+            "rm -r build",
+            "rm -r /repo/build",
+            "rm -r ./src/old",
+            "chmod -R u+w .",
+            "touch /repo",
+            "ls /repo",
+        ]
+    )
+    func belowRootUnchanged(_ command: String) throws {
+        let result = try runSemanticsDoor(command, filesystemProbe: { _ in repo })
+        #expect(result.decision == .allow, "\(command): \(result.decision)")
+    }
+
     @Test func gitInternalPath_matchesComponentOnly() {
         #expect(isGitInternalPath("/repo/.git"))
         #expect(isGitInternalPath("/repo/.git/hooks/pre-commit"))
