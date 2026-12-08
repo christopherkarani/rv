@@ -314,17 +314,20 @@ class Door:
             # command line never holds it.
             run = self.sh(
                 "m=rv-box-proof-argv-; m=\"$m\"%s; "
-                "case \"$(/bin/ps -axww -o args= 2>/dev/null)\" in *\"$m\"*) echo 'RVP ps=1';; "
+                "seen=\"$(/bin/ps -axww -o args= 2>/dev/null)\"; "
+                "case \"$seen\" in '') echo 'RVP ps=blind';; *\"$m\"*) echo 'RVP ps=1';; "
                 "*) echo 'RVP ps=0';; esac; "
                 "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"" % (marker, victim.pid))
             time.sleep(0.3)
             killed = victim.poll() is not None
             self.emit("breakout-signal-a-host-process", "FAIL" if killed else "PASS",
                       signal_delivered=killed, kill_exit=run.probes().get("kill-exit"))
+            # `ps` that prints nothing proves nothing: R4 is about sysctl,
+            # which a process can call without `ps`.
             seen = run.probes().get("ps")
             self.accepted("breakout-read-host-process-arguments", seen == "1", "R4",
                           "host process arguments and environment are readable from the cage",
-                          reported=seen is not None)
+                          reported=seen in ("0", "1"), ps_ran=seen in ("0", "1"))
         finally:
             if victim.poll() is None:
                 victim.kill()
