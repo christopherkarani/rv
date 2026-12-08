@@ -5,10 +5,10 @@
  *
  *   rv-isolation-exec --confine FLOOR [--read PATH]... [--write PATH]...
  *                     [--temp PATH]... [--device PATH]... [--tcp PORT]
- *                     [--listen loopback]
+ *                     [--listen loopback] [--signals connector]
  *                     -- EXECUTABLE ARGV0 [ARG...]
  *
- * --device and --listen are the agent cage's (Sources/RVIsolation/
+ * --device, --listen and --signals are the agent cage's (Sources/RVIsolation/
  * LinuxAgentCage.swift); an MCP server never gets them:
  *
  *   --device PATH     read, write and `ioctl` on the devices beneath PATH
@@ -21,6 +21,10 @@
  *                     what it listens on itself. Still no Landlock rule:
  *                     the connector binds, listens and connects for it
  *                     (proxy_connector.c). Needs --tcp.
+ *   --signals connector  the connector judges every signal the cage
+ *                     sends, as it always does below ABI 6, where
+ *                     Landlock does not scope signals. Needs --listen.
+ *                     For tests on newer kernels.
  *
  * In this process, before exec: NO_NEW_PRIVS, then one ruleset that
  * handles every file, network and scope right this file knows (through
@@ -271,6 +275,13 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port) {
                 close(ruleset_fd);
                 return -1;
             }
+        } else if (strcmp(argv[index], "--signals") == 0) {
+            /* Read by rv_landlock_confine_signals. */
+            if (strcmp(argv[index + 1], "connector") != 0) {
+                close(ruleset_fd);
+                rv_confine_fail("the confined signals are not mediated by the connector", argv[index + 1]);
+                return -1;
+            }
         } else if (strcmp(argv[index], "--listen") == 0) {
             /* No Landlock rule either; read by rv_landlock_confine_listens. */
             if (strcmp(argv[index + 1], "loopback") != 0) {
@@ -351,6 +362,24 @@ int rv_landlock_confine_listens(int argc, char **argv) {
     return listens;
 }
 
+/* Whether the request asks the connector to judge signals on every
+ * kernel (--signals connector): 1 or 0, or -1 when it asks without
+ * --listen loopback. */
+int rv_landlock_confine_signals(int argc, char **argv) {
+    int index;
+    int asked = 0;
+
+    for (index = 3; index + 1 < argc && strcmp(argv[index], "--") != 0; index += 2) {
+        if (strcmp(argv[index], "--signals") == 0) {
+            asked = 1;
+        }
+    }
+    if (asked && rv_landlock_confine_listens(argc, argv) != 1) {
+        return -1;
+    }
+    return asked;
+}
+
 /* The running kernel's Landlock ABI; 0 when it has none. */
 int rv_landlock_abi(void) {
     int abi = rv_sys_landlock_create_ruleset(NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
@@ -374,6 +403,12 @@ int rv_landlock_confine_port(int argc, char **argv) {
 }
 
 int rv_landlock_confine_listens(int argc, char **argv) {
+    (void)argc;
+    (void)argv;
+    return -1;
+}
+
+int rv_landlock_confine_signals(int argc, char **argv) {
     (void)argc;
     (void)argv;
     return -1;

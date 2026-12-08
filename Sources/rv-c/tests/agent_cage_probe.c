@@ -22,6 +22,12 @@
  *   unix-connect PATH   connect to the Unix socket at PATH
  *   unix-outside PATH   (not caged) listen on a Unix socket at PATH, accept
  *                       forever
+ *   signal PID          kill(PID, 0)
+ *   signal-group        kill(0, 0): this process's group
+ *   signal-everyone     kill(-1, 0)
+ *   signal-child        start a child, SIGKILL it, reap it
+ *   signal-orphan       leave a grandchild orphaned, then SIGKILL it
+ *   setpgid-group       move into a group of its own, then kill(0, 0)
  *   outside PORTFILE    (not caged) listen on 127.0.0.1:0, write the port
  *                       to PORTFILE, accept forever
  */
@@ -36,6 +42,8 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <termios.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int fail(void) { return errno == 0 ? 255 : errno; }
@@ -186,6 +194,47 @@ int main(int argc, char **argv) {
         int sock = socket(AF_UNIX, SOCK_STREAM, 0);
         if (sock < 0) return fail();
         return connect(sock, (struct sockaddr *)&address, sizeof(address)) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "signal") == 0) return kill((pid_t)atoi(arg), 0) == 0 ? 0 : fail();
+    if (strcmp(op, "signal-group") == 0) return kill(0, 0) == 0 ? 0 : fail();
+    if (strcmp(op, "signal-everyone") == 0) return kill(-1, 0) == 0 ? 0 : fail();
+    if (strcmp(op, "setpgid-group") == 0) {
+        if (setpgid(0, 0) != 0) return fail();
+        return kill(0, 0) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "signal-child") == 0) {
+        int status;
+        pid_t child = fork();
+        if (child < 0) return fail();
+        if (child == 0) {
+            pause();
+            _exit(0);
+        }
+        if (kill(child, SIGKILL) != 0) return fail();
+        return waitpid(child, &status, 0) == child && WIFSIGNALED(status) ? 0 : 202;
+    }
+    if (strcmp(op, "signal-orphan") == 0) {
+        int pipe_fds[2];
+        pid_t orphan = 0;
+        pid_t child;
+        if (pipe(pipe_fds) != 0) return fail();
+        child = fork();
+        if (child < 0) return fail();
+        if (child == 0) {
+            pid_t grandchild = fork();
+            if (grandchild == 0) {
+                close(pipe_fds[1]);
+                sleep(30);
+                _exit(0);
+            }
+            if (write(pipe_fds[1], &grandchild, sizeof(grandchild)) != sizeof(grandchild)) _exit(1);
+            _exit(0);
+        }
+        close(pipe_fds[1]);
+        if (read(pipe_fds[0], &orphan, sizeof(orphan)) != sizeof(orphan)) return 203;
+        waitpid(child, NULL, 0);
+        /* Now the grandchild's parent is the connector (a subreaper). */
+        return kill(orphan, SIGKILL) == 0 ? 0 : fail();
     }
     if (strcmp(op, "outside") == 0) {
         struct sockaddr_in at = { .sin_family = AF_INET };

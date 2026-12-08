@@ -151,13 +151,20 @@ static int rv_start_confined(int argc, char **argv, int channel) {
     if (executable >= 0 && listens < 0) {
         dprintf(STDERR_FILENO, "rv: the agent was not started: --listen needs a --tcp port\n");
     }
+    if (executable >= 0 && listens >= 0 && rv_landlock_confine_signals(argc, argv) < 0) {
+        dprintf(STDERR_FILENO, "rv: the agent was not started: --signals needs --listen loopback\n");
+        listens = -1;
+    }
     if (executable < 0 || (port > 0) != (channel >= 0) || listens < 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     /* Plain TCP sockets only where a connector will connect them; Unix
      * sockets only where Landlock confines them (ABI 9); bind and listen
      * through the connector only in the agent cage (--listen loopback). */
-    if (rv_socket_filter_install(port > 0, abi >= 9, listens, &listener) != 0) {
+    /* Signals through the connector where Landlock does not scope them
+     * (ABI 6), or where the request asks for it (--signals connector). */
+    if (rv_socket_filter_install(port > 0, abi >= 9, listens,
+            listens && (abi < 6 || rv_landlock_confine_signals(argc, argv) == 1), &listener) != 0) {
         dprintf(STDERR_FILENO, "rv mcp: the server was not started: the socket filter could not be installed: %s\n",
             strerror(errno));
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
@@ -201,6 +208,11 @@ static int rv_run_connected(int argc, char **argv, unsigned short port, int list
      * meant for it are never missed; the server unblocks its own. */
     rv_connector_signals(&relayed);
     if (sigprocmask(SIG_BLOCK, &relayed, NULL) != 0) {
+        return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
+    }
+    /* In the agent cage the connector judges signals by descent from
+     * itself; an orphan of the cage must stay its descendant. */
+    if (listens && prctl(PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0) {
         return RV_ISOLATION_EXEC_ESTABLISH_FAILED;
     }
     server = fork();

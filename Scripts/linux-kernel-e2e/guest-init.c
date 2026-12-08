@@ -775,6 +775,10 @@ static void confine_cases(long abi) {
     check(status == EACCES, "agent-other-unix-in-write-root-refused", "abi %ld exit %d", abi, status);
     status = confined_with("4", port_a, "--listen", "loopback", "unix", TEMP_SOCKET);
     check(status == EACCES, "agent-other-unix-in-temp-root-refused", "abi %ld exit %d", abi, status);
+    /* Signals outside the cage are refused on every ABI: by the
+     * connector below 6, by Landlock's scope from it. */
+    status = confined_with("4", port_a, "--listen", "loopback", "signal", "1");
+    check(status == EPERM, "agent-signal-outside-refused-every-abi", "abi %ld exit %d", abi, status);
     status = confined_with("4", NULL, "--listen", "loopback", "write", SCRATCH "/listen-without-port");
     check(status == ESTABLISH_FAILED && !exists(SCRATCH "/listen-without-port"), "agent-listen-needs-a-port",
         "exit %d", status);

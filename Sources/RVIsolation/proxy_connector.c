@@ -54,6 +54,16 @@
  *   - an abstract address: handed to the kernel from ABI 6, where
  *     Landlock scopes abstract sockets to the cage, refused below it.
  *
+ * Below Landlock ABI 6, which scopes signals to the cage, the agent
+ * cage's signals come here too (`kill`, `tkill`, `tgkill`,
+ * `rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `pidfd_send_signal`). One
+ * aimed at a process descended from this process (a subreaper, so an
+ * orphan of the cage stays one) is handed back to the kernel; one aimed
+ * at a process group passes only when every member is the cage's; `-1`
+ * (everyone) and anything else answer EPERM, as Landlock's scope does.
+ * The target is a number, so what was judged is what the kernel gets,
+ * short of the target exiting and its pid being reused in between.
+ *
  * A `bind` on a socket that is not an internet socket is handed back to
  * the kernel (Landlock decides where a socket file may be made), as an
  * MCP server's Unix `connect` is. A `listen` never is: an unbound
@@ -66,6 +76,7 @@
  */
 #ifdef __linux__
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/netlink.h>
@@ -640,6 +651,132 @@ static int rv_connector_connect_local(const struct rv_connector_state *state, in
     return -ECONNREFUSED;
 }
 
+/* The parent of process `pid`, from /proc; 0 when it cannot be read. */
+static pid_t rv_connector_parent(pid_t pid) {
+    char path[64];
+    char text[1024];
+    char *after;
+    ssize_t count;
+    int fd;
+
+    snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return 0;
+    }
+    count = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    if (count <= 0) {
+        return 0;
+    }
+    text[count] = '\0';
+    /* "pid (comm) state ppid ...": comm may hold spaces and parentheses. */
+    after = strrchr(text, ')');
+    if (after == NULL) {
+        return 0;
+    }
+    return (pid_t)strtol(after + 4, NULL, 10);
+}
+
+/* Whether process `pid` descends from this process (and is not it). */
+static int rv_connector_in_cage(pid_t pid) {
+    const pid_t self = getpid();
+    int steps;
+
+    if (pid <= 1 || pid == self) {
+        return 0;
+    }
+    for (steps = 0; steps < 4096 && pid > 1; steps++) {
+        pid = rv_connector_parent(pid);
+        if (pid == self) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether process group `group` is the cage's alone: 1 when every
+ * member is, 0 when one is not, -ESRCH when it has none. */
+static int rv_connector_group_in_cage(pid_t group) {
+    DIR *processes = opendir("/proc");
+    struct dirent *entry;
+    int members = 0;
+    int result = 1;
+
+    if (processes == NULL) {
+        return 0;
+    }
+    while (result == 1 && (entry = readdir(processes)) != NULL) {
+        char *end;
+        long pid = strtol(entry->d_name, &end, 10);
+        if (*end != '\0' || pid <= 0) {
+            continue;
+        }
+        if (getpgid((pid_t)pid) != group) {
+            continue;
+        }
+        members++;
+        if (!rv_connector_in_cage((pid_t)pid)) {
+            result = 0;
+        }
+    }
+    closedir(processes);
+    return result == 1 && members == 0 ? -ESRCH : result;
+}
+
+/* The answer to a signal the cage sends: 1 to hand it to the kernel, or
+ * a negative errno. */
+static int rv_connector_signal(int listener, const struct seccomp_notif *request, pid_t caller) {
+    const int nr = request->data.nr;
+    const pid_t first = (pid_t)(int)request->data.args[0];
+    pid_t target;
+    int group;
+
+    if (nr == SYS_pidfd_send_signal) {
+        char path[64];
+        char text[512];
+        char *line;
+        ssize_t count;
+        int copy = rv_connector_take(caller, (int)first, listener, &request->id);
+        int fd;
+        if (copy < 0) {
+            return errno == EBADF ? -EBADF : -EPERM;
+        }
+        snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", copy);
+        fd = open(path, O_RDONLY | O_CLOEXEC);
+        close(copy);
+        if (fd < 0) {
+            return -EPERM;
+        }
+        count = read(fd, text, sizeof(text) - 1);
+        close(fd);
+        text[count > 0 ? count : 0] = '\0';
+        line = strstr(text, "\nPid:");
+        if (line == NULL) {
+            /* Not a pidfd: the kernel says so. */
+            return 1;
+        }
+        target = (pid_t)strtol(line + 5, NULL, 10);
+        return target <= 0 ? -ESRCH : (rv_connector_in_cage(target) ? 1 : -EPERM);
+    }
+    if (nr == SYS_tkill) {
+        target = rv_connector_process(first);
+        return target == caller || rv_connector_in_cage(target) ? 1 : -EPERM;
+    }
+    if (nr == SYS_tgkill || nr == SYS_rt_tgsigqueueinfo) {
+        return first == caller || rv_connector_in_cage(first) ? 1 : -EPERM;
+    }
+    /* kill and rt_sigqueueinfo: a process, a group, or everyone. */
+    if (first > 0) {
+        return first == caller || rv_connector_in_cage(first) ? 1 : -EPERM;
+    }
+    if (first == -1) {
+        return -EPERM;
+    }
+    group = rv_connector_group_in_cage(first == 0 ? getpgid(caller) : -first);
+    return group == 1 ? 1 : (group < 0 ? group : -EPERM);
+}
+
 /* The answer to one `connect`, `bind` or `listen` the cage made. */
 static void rv_connector_answer(int listener, const struct seccomp_notif *request,
     struct seccomp_notif_resp *answer, struct rv_connector_state *state) {
@@ -662,6 +799,19 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
     answer->val = 0;
     answer->flags = 0;
     answer->error = -EACCES;
+    if (state->loopback_listen
+        && (nr == SYS_kill || nr == SYS_tkill || nr == SYS_tgkill || nr == SYS_rt_sigqueueinfo
+            || nr == SYS_rt_tgsigqueueinfo || nr == SYS_pidfd_send_signal)) {
+        process = rv_connector_process((pid_t)request->pid);
+        result = process > 0 ? rv_connector_signal(listener, request, process) : -EPERM;
+        if (result == 1) {
+            answer->error = 0;
+            answer->flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE;
+        } else {
+            answer->error = result;
+        }
+        return;
+    }
     if (nr != SYS_connect && !(state->loopback_listen && (nr == SYS_bind || nr == SYS_listen))) {
         return;
     }
@@ -873,8 +1023,17 @@ static int rv_connector_serve(int listener, pid_t server, unsigned short port, i
         }
         if ((watched[1].revents & POLLIN) != 0 && read(signal_fd, &heard, sizeof(heard)) == (ssize_t)sizeof(heard)) {
             if (heard.ssi_signo == SIGCHLD) {
+                pid_t ended;
+                int other;
                 if (waitpid(server, &status, WNOHANG) == server) {
                     return rv_connector_finish(status);
+                }
+                /* Orphans of the cage this process adopted (a subreaper). */
+                do {
+                    ended = waitpid(-1, &other, WNOHANG);
+                } while (ended > 0 && ended != server);
+                if (ended == server) {
+                    return rv_connector_finish(other);
                 }
             } else {
                 kill(server, (int)heard.ssi_signo);

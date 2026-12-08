@@ -119,6 +119,24 @@ if [[ "$ABI" -lt 9 ]]; then
   expect mcp-unix-refused-below-abi-9 "$EACCES" mcp unix-serve "$WORK/project/mcp.sock"
 fi
 
+# Signals: the cage's own processes only. Below ABI 6 the connector
+# judges them; --signals connector makes it judge on this kernel too.
+OUTSIDE_PID="${OUTSIDE_PIDS[0]}"
+judged() { "$HELPER" "${AGENT[@]}" --signals connector -- "$PROBE" agent_cage_probe "$@"; }
+EPERM=1
+expect signal-outside-refused-by-connector "$EPERM" judged signal "$OUTSIDE_PID"
+expect signal-everyone-refused-by-connector "$EPERM" judged signal-everyone
+expect signal-shared-group-refused-by-connector "$EPERM" judged signal-group
+expect signal-own-group-by-connector 0 judged setpgid-group
+expect signal-child-by-connector 0 judged signal-child
+expect signal-orphan-by-connector 0 judged signal-orphan
+expect signal-self-by-connector 0 "$HELPER" "${AGENT[@]}" --signals connector -- /bin/sh sh -c 'kill -0 $$'
+if [[ "$ABI" -ge 6 ]]; then
+  expect signal-outside-refused-by-landlock "$EPERM" agent signal "$OUTSIDE_PID"
+  expect signal-child-under-landlock 0 agent signal-child
+fi
+expect signals-needs-listen 125 "$HELPER" "${BASE[@]}" --tcp "$PROXY_PORT" --signals connector -- "$PROBE" agent_cage_probe write "$WORK/project/no"
+
 # The MCP server cage is unchanged: no listening, no other port.
 expect mcp-serve-refused "$EACCES" mcp serve 127.0.0.1
 expect mcp-connect-host-port-refused "$EACCES" mcp connect "$HOST_PORT"
