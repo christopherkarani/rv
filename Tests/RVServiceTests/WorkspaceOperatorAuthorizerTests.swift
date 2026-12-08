@@ -1116,8 +1116,10 @@ struct WorkspaceOperatorAuthorizerTests {
 
     #if os(macOS)
     @Test func issuedPermitChangesNoLaunchAuthorization() async throws {
-        // Even with a live issued permit in hand, every launch operation stays
-        // denied for every component role: Step 3 wires to no allow path.
+        // A live issued permit changes no authorization: before and after
+        // it is consumed, the identity-launch ops stay denied for every
+        // component role, and the legacy box-session launches stay exactly
+        // where docs/security/box-permits.md puts them (pinned CLI only).
         // The identity-launch ops exist as reserved cases and require a
         // permit; the direct door answers requiresOperatorPermit and never
         // spawns (see HostRedemptionTests).
@@ -1150,8 +1152,10 @@ struct WorkspaceOperatorAuthorizerTests {
                 componentRole: role
             )
             for operation in operations {
+                let identity = operation == .launchAgentRuntime || operation == .launchCustomRuntime
                 #expect(
-                    WorkspaceOperationAuthorization.permits(operation, peer: peer) == false,
+                    WorkspaceOperationAuthorization.permits(operation, peer: peer)
+                        == (identity == false && role == .cli),
                     "role \(String(describing: role)) op \(operation)")
             }
         }
@@ -1173,7 +1177,10 @@ struct WorkspaceOperatorAuthorizerTests {
                 componentRole: role
             )
             for operation in operations {
-                #expect(WorkspaceOperationAuthorization.permits(operation, peer: peer) == false)
+                let identity = operation == .launchAgentRuntime || operation == .launchCustomRuntime
+                #expect(
+                    WorkspaceOperationAuthorization.permits(operation, peer: peer)
+                        == (identity == false && role == .cli))
             }
         }
     }

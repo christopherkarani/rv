@@ -126,8 +126,12 @@ enum BoxStartFailure {
         Entry(prefix: "command exceeds the workspace control limit", refusal: BoxRefusal(
             why: "That command line is too long for a box.", fix: "shorten it, or put it in a script: rv box -- ./script.sh",
             exitCode: 64)),
+        // From a box start this is the host's second fence: the box
+        // already runs an agent that came through an owner review, and
+        // only that review's launch may drive it (docs/security/box-permits.md).
         Entry(prefix: "operator permits not yet available", refusal: BoxRefusal(
-            why: "That kind of start is not available yet.", fix: "rv box --help")),
+            why: "This box already runs an agent that was started with an owner review, and rv box can't attach to it.",
+            fix: "see what runs there: rv box list")),
         Entry(prefix: "runtime teardown failed", refusal: BoxRefusal(
             why: "An earlier agent in this box did not stop cleanly.", fix: "check on it: rv workspace status")),
         Entry(prefix: "runtime not found", refusal: BoxRefusal(

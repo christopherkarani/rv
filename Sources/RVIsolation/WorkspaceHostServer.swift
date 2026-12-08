@@ -479,6 +479,19 @@ final class WorkspaceHostServer: Sendable {
         guard WorkspaceOperationAuthorization.permits(op, peer: connection.peer) else {
             return Reply(message: failure(message, .unauthorizedClient))
         }
+        // Ops that name a runtime: one launched through the permit
+        // ceremony stays closed to every peer (its permit covered the
+        // initial IO mode only). Unknown runtimes fall through to the
+        // handlers, which answer `runtimeNotFound`.
+        if let runtime = message.payload.targetRuntime {
+            let bound = supervisor.agentInstances.instance(
+                forRuntime: RuntimeSessionID(rawValue: runtime)) != nil
+            guard WorkspaceOperationAuthorization.permits(
+                op, peer: connection.peer, runtimeHasAgentInstance: bound)
+            else {
+                return Reply(message: failure(message, .requiresOperatorPermit))
+            }
+        }
         switch message.payload {
         case .hello, .unsupported, .unknown:
             return Reply(message: failure(message, .invalidRequest))
