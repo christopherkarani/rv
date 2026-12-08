@@ -110,6 +110,19 @@ struct WorkspaceOperationAuthorizationTests {
         }
     }
 
+    @Test func comingHomeWaitsForAPermitLaunchedRuntime() {
+        for role in Self.roles {
+            #expect(
+                WorkspaceOperationAuthorization.permits(
+                    .closeWorkspace, peer: Self.peer(role), runtimeHasAgentInstance: true) == false,
+                "close for \(String(describing: role))")
+            #expect(
+                WorkspaceOperationAuthorization.permits(
+                    .closeWorkspace, peer: Self.peer(role), runtimeHasAgentInstance: false) == (role == .cli),
+                "close for \(String(describing: role))")
+        }
+    }
+
     @Test func onlyRuntimeOpsNameARuntime() {
         let runtime = UUID()
         let naming: [WorkspaceControlRequestPayload] = [

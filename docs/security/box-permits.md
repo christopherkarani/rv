@@ -53,9 +53,11 @@ that runtime: if it carries an `AgentInstance`, the op is refused for every
 peer, the pinned CLI included, with `requiresOperatorPermit`. The CLI can
 drive only the runtimes it launched through the legacy door.
 
-`closeWorkspace` ends every runtime in the workspace, permit-launched ones
-too. That is an availability effect the owner's uid already has (it can signal
-the host process).
+`closeWorkspace` ends every runtime in the workspace and publishes the volume.
+While a permit-launched runtime still runs, the host refuses it the same way,
+so the CLI cannot end a session the owner reviewed. Once that runtime has
+exited, the CLI can bring the box home as usual. (The owner's uid can still
+signal the host process; that is availability, not a way to publish.)
 
 ## A caller inside a box
 

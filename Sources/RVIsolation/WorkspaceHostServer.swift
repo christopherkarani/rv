@@ -492,6 +492,21 @@ final class WorkspaceHostServer: Sendable {
                 return Reply(message: failure(message, .requiresOperatorPermit))
             }
         }
+        // Coming home ends every runtime in the workspace and publishes
+        // the volume. While a permit-launched runtime still runs, that is
+        // the same fence: the CLI may not end a session the owner reviewed.
+        if op == .closeWorkspace {
+            let bound = supervisor.runtimeFacts().contains { fact in
+                fact.running
+                    && supervisor.agentInstances.instance(
+                        forRuntime: RuntimeSessionID(rawValue: fact.id)) != nil
+            }
+            guard WorkspaceOperationAuthorization.permits(
+                op, peer: connection.peer, runtimeHasAgentInstance: bound)
+            else {
+                return Reply(message: failure(message, .requiresOperatorPermit))
+            }
+        }
         switch message.payload {
         case .hello, .unsupported, .unknown:
             return Reply(message: failure(message, .invalidRequest))

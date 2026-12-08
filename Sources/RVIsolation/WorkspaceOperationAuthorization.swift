@@ -75,6 +75,8 @@ enum WorkspaceOperationAuthorization {
     /// permit authorized only the initial IO mode: attaching to it, typing
     /// into it, resizing it or cancelling it stays denied for every peer.
     /// Legacy runtimes, the ones the CLI launched itself, carry none.
+    /// The host applies the same fence to `closeWorkspace` while such a
+    /// runtime still runs, since coming home would end it.
     static func permits(
         _ operation: WorkspaceControlOp, peer: PlatformPeerEvidence, runtimeHasAgentInstance: Bool
     ) -> Bool {
