@@ -145,7 +145,9 @@ struct LocalHookDeciderTests {
         func stdin(home: HomeDirectory) -> String {
             switch self {
             case .fileGlobal: claudeFile("Write", path: home.rawValue + "/.cursor/mcp.json", cwd: "/tmp")
-            case .shellGlobal, .shellHost: claudeBash("touch /etc/x", cwd: "/tmp")
+            // A delete outside any repository still stops under the lean
+            // list; a plain write such as `touch /etc/x` no longer does.
+            case .shellGlobal, .shellHost: claudeBash("rm -rf /tmp/rv-flip-a /tmp/rv-flip-b", cwd: "/tmp")
             }
         }
 

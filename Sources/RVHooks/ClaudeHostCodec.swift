@@ -39,7 +39,8 @@ public struct ClaudeHostCodec: HostCodec {
                 host: .claude,
                 command: envelope.toolInput?.command,
                 cwd: cwd,
-                session: session
+                session: session,
+                permissionMode: envelope.permissionMode
             )
         }
         if let file = FileToolAction.make(
@@ -72,6 +73,17 @@ public struct ClaudeHostCodec: HostCodec {
         return .foreign
     }
 
+    /// Claude Code's permission prompt: `permissionDecision: ask`, exit 0.
+    /// In `dontAsk` mode Claude Code refuses it itself.
+    public func encodeNativeAsk(reason: String) -> HookWire? {
+        let text = jsonQuoted(reason)
+        return HookWire(
+            stdout: "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\","
+                + "\"permissionDecisionReason\":\(text)},\"systemMessage\":\(text)}\n",
+            exitCode: 0
+        )
+    }
+
     /// Rich JSON (nested `permissionDecision` plus match fields) only
     /// when the presentation carries a matched rule; plain deny JSON
     /// otherwise (REQ-T4).
@@ -98,8 +110,10 @@ private struct ClaudeEnvelope: Decodable {
     var toolInput: ClaudeToolInput?
     var cwd: String?
     var sessionId: String?
+    var permissionMode: String?
 
     enum CodingKeys: String, CodingKey {
+        case permissionMode = "permission_mode"
         case hookEventName = "hook_event_name"
         case toolName = "tool_name"
         case toolInput = "tool_input"

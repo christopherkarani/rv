@@ -62,6 +62,8 @@ public enum UndoKeeper {
             keepUntracked(into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
         case .paths(let paths):
             keepPaths(paths, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
+        case .gitBranch(let name):
+            keepBranch(name, into: &manifest, root: root, git: git, budget: budget, notes: &notes)
         }
         manifest.notes = capped(notes)
         if nothingUnsaved {
@@ -132,6 +134,38 @@ public enum UndoKeeper {
             notes.append(error.note)
         }
         return false
+    }
+
+    /// Records the commit `refs/heads/<name>` points at. Nothing is
+    /// copied: the commit stays in the repository's objects after the
+    /// branch is gone (git prunes unreachable objects only after weeks,
+    /// longer than rv keeps a copy), and `rv undo` puts a branch on it.
+    private static func keepBranch(
+        _ name: String, into manifest: inout UndoManifest, root: String, git: URL?, budget: UndoBudget,
+        notes: inout [String]
+    ) {
+        guard let git else { notes.append(UndoSkip.gitUnavailable.note); return }
+        let runner = UndoGit(executable: git, repository: root, deadline: budget.deadline)
+        if let problem = UndoRepository.problem(root: root, runner: runner) {
+            notes.append(UndoSkip.unsafeRepository(problem).note)
+            return
+        }
+        guard UndoPlan.isPlainBranchName(name),
+              let head = try? runner.text(["rev-parse", "--verify", "-q", "refs/heads/" + name + "^{commit}"]),
+              UndoGit.isObjectID(head)
+        else {
+            notes.append(UndoSkip.missing("branch " + name).note)
+            return
+        }
+        manifest.kind = .git
+        manifest.git = UndoManifest.Git(head: head, stash: nil)
+    }
+
+    /// Whether `manifest` holds a way back: something was kept and nothing
+    /// was left out, or there was nothing unsaved to lose.
+    public static func keptWholly(_ manifest: UndoManifest) -> Bool {
+        if manifest.notes == [nothingUnsavedNote] { return true }
+        return manifest.kind != .skipped && manifest.notes.isEmpty
     }
 
     // MARK: File copies

@@ -400,7 +400,9 @@ struct ObserveWatchedClassesTests {
             at: repo.appendingPathComponent(".git", isDirectory: true), withIntermediateDirectories: true
         )
         return (
-            try guardHome(mode: "observe"), try guardHome(mode: "enforce"),
+            // The full stop list: these characterize every built-in stop
+            // (the lean launch list watches some under enforce: LeanStopsTests).
+            try guardHome(mode: "observe"), try guardHome(mode: "enforce", stops: "full"),
             try #require(WorkingDirectory(validating: repo.path))
         )
     }

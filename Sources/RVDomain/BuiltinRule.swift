@@ -18,6 +18,11 @@ public enum BuiltinRule: String, CaseIterable, Sendable {
     case forbiddenHTTPDestination = "forbidden-http-destination"
     case leftoverAsk = "leftover-ask"
     case typedRulesInvalid = "typed-rules-invalid"
+    /// An agent launching another agent with its permission prompts off
+    /// (`claude --dangerously-skip-permissions`, `codex --yolo`): the
+    /// nested agent would run asks without a person, so the launch itself
+    /// asks (`NestedAgentLaunch`).
+    case nestedAgentBypass = "nested-agent-bypass"
 
     static let pack = PackID(rawValue: "builtin.action")
 

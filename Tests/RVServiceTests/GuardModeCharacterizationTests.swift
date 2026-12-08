@@ -220,7 +220,7 @@ struct GuardModeCharacterizationTests {
 
 // MARK: - Helpers
 
-func guardHome(mode: String?) throws -> HomeDirectory {
+func guardHome(mode: String?, stops: String? = nil) throws -> HomeDirectory {
     let url = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-guard-home-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
@@ -229,10 +229,32 @@ func guardHome(mode: String?) throws -> HomeDirectory {
     // (unset is off, and shadow never decides).
     let config = RVPolicyPaths.configDirectory(home: home)
     try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
-    let guardKey = mode.map { #","guard":{"mode":"\#($0)"}"# } ?? ""
+    let guardFields = [mode.map { #""mode":"\#($0)""# }, stops.map { #""stops":"\#($0)""# }].compactMap { $0 }
+    let guardKey = guardFields.isEmpty ? "" : #","guard":{"# + guardFields.joined(separator: ",") + "}"
     try #"{"judge":{"mode":"live"}\#(guardKey)}"#
         .write(to: config.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
     return home
+}
+
+/// A home whose config sets only `guard.stops` (`full` keeps rv 0.3.0's
+/// whole stop list; unset is the lean launch list).
+func stopsHome(_ stops: String) throws -> HomeDirectory {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rv-stops-home-\(UUID().uuidString)", isDirectory: true)
+    let home = try #require(HomeDirectory(validating: url.path))
+    let config = RVPolicyPaths.configDirectory(home: home)
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+    try #"{"guard":{"stops":"\#(stops)"}}"#
+        .write(to: config.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+    return home
+}
+
+/// Writes `guard.stops` into an existing home's config.
+func writeStops(_ stops: String, home: HomeDirectory) throws {
+    let config = RVPolicyPaths.configDirectory(home: home)
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+    try #"{"guard":{"stops":"\#(stops)"}}"#
+        .write(to: config.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
 }
 
 func remove(_ home: HomeDirectory) {

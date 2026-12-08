@@ -695,6 +695,16 @@ public struct GatedEvaluate: Sendable {
         }
         let finished = decision.result
         let override = decision.override
+        // An ask-tier stop on an agent with no prompt runs, but only once
+        // rv has kept the way back; it is logged as "would ask". With no
+        // way back (a remote delete, a copy that hit a limit) it stops.
+        if verb == .apply, override == .none,
+           let ran = Self.askRanWithWayBack(
+               finished, request: request, cwd: cwd, home: home, host: host, tool: tool, now: now)
+        {
+            effects.append(contentsOf: ran.rows)
+            return (ran.result, effects, nil, guardMode, false)
+        }
         // An unlock lets a stop through: keep a copy first.
         if verb == .apply, override == .allowOnce, let keep = UndoHookPoint.request(
             for: candidate, command: request.command, cwd: cwd, host: host, reason: .unlocked
@@ -720,6 +730,26 @@ public struct GatedEvaluate: Sendable {
             effects.append(row)
         }
         return (finished, effects, nil, guardMode, observeOnlyStop && finished.decision != .allow)
+    }
+
+    /// The run of an ask-tier stop (`AskTier.ask`) on an agent with no
+    /// prompt (`AgentPromptContext.none`): the way back (`UndoPlan`) is kept
+    /// now, and only a whole copy lets it run, as an allow with an
+    /// observed "would ask" row. Nil: it stops as before.
+    private static func askRanWithWayBack(
+        _ finished: EvaluationResult, request: EvaluationRequest, cwd: WorkingDirectory?, home: HomeDirectory?,
+        host: LedgerHost, tool: LedgerTool, now: Date
+    ) -> (result: EvaluationResult, rows: [GatedEffect])? {
+        guard AgentPromptContext.current == AgentPrompt.none, case .deny = finished.decision,
+              HookAuthorization.project(result: finished, cwd: cwd) == .ask, AskTier.of(finished) == .ask,
+              HookDeadline.permitsSideEffects(), let home,
+              let keep = UndoHookPoint.request(
+                  for: finished, command: request.command, cwd: cwd, host: host, reason: .asked),
+              UndoHookPoint.keepWholly(keep, home: home)
+        else { return nil }
+        let row = denialRow(
+            for: finished, path: nil, host: host, tool: tool, now: now, observed: true, wouldBe: .ask)
+        return (finished.observedAllow, row.map { [$0] } ?? [])
     }
 
     /// The Policy gate over a candidate verdict. Fast path: allow and
@@ -885,6 +915,15 @@ public struct GatedEvaluate: Sendable {
             effects.append(.judgeLog(observed.log))
             return .observed(observed.result, wouldBe: observed.wouldBe, floorsWouldBe: observed.floorsWouldBe)
         case (.enforce, .shell(let request, let inputs, let isPeek)):
+            // Lean stop list (the default): a cut deny runs and is logged
+            // as would-stop, with a copy kept first, exactly as watch mode
+            // logs it, and only when the observe floor would let it run
+            // too (rv's own files, catastrophes, programs rv cannot see).
+            if guardMode == .enforce, inputs.stops == .lean,
+               let watched = leanWatched(result, request: request, inputs: inputs, cwd: cwd, home: home, now: now)
+            {
+                return watched
+            }
             let screened = scriptScreen(
                 result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects
             )
@@ -902,6 +941,22 @@ public struct GatedEvaluate: Sendable {
             }
             return .enforced(judged.result, floorRaised: floorRaised)
         }
+    }
+
+    /// The watched posture for a deny the lean stop list cuts
+    /// (`LeanStops`), or nil when it stops.
+    private func leanWatched(
+        _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
+        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date
+    ) -> Posture? {
+        let door = Door.shell(request, inputs: inputs, isPeek: false)
+        let segments = segmentVerdict(door, cwd: cwd, home: home, now: now)
+        guard LeanStops.demotes(result, command: request.command, cwd: cwd, segmentVerdict: segments),
+              case .observed = ObserveFloor.rule(
+                  result, door: door.observeFloor,
+                  context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segments))
+        else { return nil }
+        return .observed(result.observedAllow, wouldBe: result, floorsWouldBe: false)
     }
 
     /// Where a prediction that answered after its caller gave up is logged:
@@ -1179,7 +1234,8 @@ public struct GatedEvaluate: Sendable {
             : stance
         // `git commit --no-verify` or moving core.hooksPath skips rv's
         // commit check, but only in a repository that has it.
-        return SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
+        let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
+        return NestedAgentLaunch.tighten(scanned, command: request.command)
     }
 
     /// After apply stayed deny. Not peek. Not Ask. Nil when the deny is not unlockable.

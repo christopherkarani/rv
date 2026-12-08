@@ -1,0 +1,155 @@
+import Foundation
+import RVDomain
+import RVHooks
+import RVPolicy
+import RVUndo
+import Testing
+@testable import RVService
+
+/// Ask-tier routing: the agent's own prompt where it has one; with no
+/// prompt, a run only after rv kept the way back, else the stop.
+@Suite("Ask routing")
+struct AskRoutingTests {
+    static let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+    @Test("tiers: branch -D, remote deletes, nested agents and turned-on packs ask; the core stops")
+    func tiers() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        func tier(_ command: String) async -> (HookAuthorization, AskTier) {
+            let result = await GatedEvaluate().peek(
+                command: ShellCommand(rawValue: command), cwd: place.cwd, home: place.lean,
+                grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty })
+            return (HookAuthorization.project(result: result, cwd: place.cwd), AskTier.of(result))
+        }
+        #expect(await tier("git branch -D feature") == (.ask, .ask))
+        // Deleting a remote branch from a non-shared branch (from main it is
+        // a pinned stop).
+        try GitFixture.git(["checkout", "-q", "-b", "work"], in: place.repo)
+        #expect(await tier("git push origin --delete feature") == (.ask, .ask))
+        #expect(await tier("claude -p 'fix it' --dangerously-skip-permissions") == (.ask, .ask))
+        #expect(await tier("codex exec --yolo 'fix it'") == (.ask, .ask))
+        #expect(await tier("bash -c 'codex --ask-for-approval never'") == (.ask, .ask))
+        #expect(await tier("git reset --hard").1 == .stop)
+        #expect(await tier("git push --force origin feature").1 == .stop)
+        #expect(await tier("git stash clear").1 == .stop)
+        #expect(await tier("claude -p 'fix it'").0 == .allow)
+    }
+
+    @Test("prompt per agent and mode")
+    func prompts() {
+        #expect(AgentPrompt.of(host: .claude, permissionMode: nil) == .native)
+        #expect(AgentPrompt.of(host: .claude, permissionMode: "default") == .native)
+        #expect(AgentPrompt.of(host: .claude, permissionMode: "auto") == .native)
+        #expect(AgentPrompt.of(host: .claude, permissionMode: "dontAsk") == .refuses)
+        #expect(AgentPrompt.of(host: .claude, permissionMode: "bypassPermissions") == AgentPrompt.none)
+        #expect(AgentPrompt.of(host: .cursor, permissionMode: nil) == .native)
+        #expect(AgentPrompt.of(host: .codex, permissionMode: "default") == AgentPrompt.none)
+    }
+
+    @Test("no prompt: branch -D runs once the commit is kept, and rv undo can bring it back")
+    func noPromptKeepsBranch() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let tip = try GitFixture.git(["rev-parse", "refs/heads/feature"], in: place.repo)
+        let result = await AgentPromptContext.$current.withValue(AgentPrompt.none) {
+            await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: "git branch -D feature"), cwd: place.cwd, home: place.lean,
+                grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty }, host: .hook(.codex))
+        }
+        #expect(result.decision == .allow)
+        let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: place.lean))
+        let kept = store.list().first { $0.reason == .asked }
+        #expect(kept?.kind == .git)
+        #expect(kept?.git?.head == tip)
+    }
+
+    @Test("no prompt and no way back: the remote delete stops")
+    func noPromptNoWayBackStops() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        try GitFixture.git(["checkout", "-q", "-b", "work"], in: place.repo)
+        let result = await AgentPromptContext.$current.withValue(AgentPrompt.none) {
+            await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: "git push origin --delete feature"), cwd: place.cwd,
+                home: place.lean, grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty },
+                host: .hook(.codex))
+        }
+        if case .deny = result.decision {} else { Issue.record("must stop, got \(result.decision)") }
+    }
+
+    @Test("a missing branch has no way back: it stops")
+    func noPromptMissingBranchStops() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let result = await AgentPromptContext.$current.withValue(AgentPrompt.none) {
+            await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: "git branch -D nope"), cwd: place.cwd, home: place.lean,
+                grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty }, host: .hook(.codex))
+        }
+        if case .deny = result.decision {} else { Issue.record("must stop, got \(result.decision)") }
+    }
+
+    @Test("the native prompt is left to the hook door: rvd still denies")
+    func nativeStaysDeny() async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let result = await AgentPromptContext.$current.withValue(AgentPrompt.native) {
+            await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: "git branch -D feature"), cwd: place.cwd, home: place.lean,
+                grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty }, host: .hook(.claude))
+        }
+        if case .deny = result.decision {} else { Issue.record("must deny, got \(result.decision)") }
+        #expect(try GitFixture.git(["rev-parse", "--verify", "-q", "refs/heads/feature"], in: place.repo).isEmpty == false)
+    }
+
+    // MARK: The hook wire
+
+    static func branchDelete() -> EvaluationResult {
+        let deny = Deny(
+            ruleID: RuleID(pack: .coreGit, pattern: "branch-force-delete"),
+            reason: "git branch deletion or forced ref updates require explicit user approval.")
+        return EvaluationResult(outcome: .deny(deny, matched: nil), matchingView: "git branch -D feature")
+    }
+
+    static func world(_ result: EvaluationResult) -> HookEvaluateWorld {
+        HookEvaluateWorld(
+            evaluate: { _, _ in result },
+            evaluateFile: { _, _ in EvaluationResult(outcome: .plain) },
+            mintOnDeny: { _, _ in nil },
+            recordHostAsk: { _, _ in })
+    }
+
+    static func claudeStdin(mode: String) -> String {
+        #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git branch -D feature"},"cwd":"/tmp/ws","session_id":"s1","permission_mode":"\#(mode)"}"#
+    }
+
+    @Test("Claude Code asks in its own prompt; dontAsk gets the ask and refuses it")
+    func claudeNativeAsk() async {
+        for mode in ["default", "acceptEdits", "dontAsk"] {
+            let wire = await hookWire(host: .claude, stdin: Self.claudeStdin(mode: mode), world: Self.world(Self.branchDelete()))
+            #expect(wire.stdout.contains(#""permissionDecision":"ask""#), "\(mode)")
+            #expect(wire.exitCode == 0)
+        }
+    }
+
+    @Test("Claude Code in bypass mode and Codex get no prompt: the stop rvd sent")
+    func noPromptGetsStop() async {
+        let bypass = await hookWire(
+            host: .claude, stdin: Self.claudeStdin(mode: "bypassPermissions"), world: Self.world(Self.branchDelete()))
+        #expect(bypass.stdout.contains(#""permissionDecision":"deny""#))
+        let codexStdin =
+            #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git branch -D feature"},"cwd":"/tmp/ws","session_id":"s1"}"#
+        let codex = await hookWire(host: .codex, stdin: codexStdin, world: Self.world(Self.branchDelete()))
+        #expect(codex.stdout.contains("ask") == false || codex.stdout.contains("block"))
+        #expect(codex.exitCode == 2)
+    }
+
+    @Test("a stop-tier deny never becomes a prompt")
+    func stopTierStaysStop() async {
+        let deny = Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "r")
+        let reset = EvaluationResult(outcome: .deny(deny, matched: nil), matchingView: "git reset --hard")
+        let wire = await hookWire(host: .claude, stdin: Self.claudeStdin(mode: "default"), world: Self.world(reset))
+        #expect(wire.stdout.contains(#""permissionDecision":"deny""#))
+    }
+}

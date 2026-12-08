@@ -55,6 +55,9 @@ public enum HookRequest: Equatable, Sendable {
     /// What a pending approval is keyed by (`HookSessionIDs.approval`).
     public var approvalSession: SessionID? { sessions.approval }
 
+    /// Whether this agent session can put an ask to a person.
+    public var prompt: AgentPrompt { AgentPrompt.of(host: host, permissionMode: sessions.permissionMode) }
+
     public var host: HookHost {
         switch self {
         case .shell(let host, _, _, _),
@@ -80,9 +83,10 @@ public enum HookRequest: Equatable, Sendable {
         cwd: WorkingDirectory?,
         session: SessionID?,
         approvalSession: SessionID? = nil,
-        file: FileToolAction? = nil
+        file: FileToolAction? = nil,
+        permissionMode: String? = nil
     ) -> HookDecodeOutcome {
-        let sessions = HookSessionIDs(attribution: session, approval: approvalSession)
+        let sessions = HookSessionIDs(attribution: session, approval: approvalSession, permissionMode: permissionMode)
         if let file {
             return .request(.file(host: host, file: file, cwd: cwd, sessions: sessions))
         }
@@ -103,13 +107,21 @@ public enum HookRequest: Equatable, Sendable {
 /// keys a pending approval and its action fingerprint, and falls back to a
 /// narrower id (turn, task) when there is no session id, so an ask can
 /// still wait for a human; it is `attribution` whenever that is set.
+///
+/// `permissionMode` is the session's permission mode as the host reported
+/// it (Claude Code's `permission_mode`), nil when the host sends none. It
+/// only decides how an ask-tier stop reaches a person (`AgentPrompt`),
+/// never whether anything is allowed: a forged mode can at most move an
+/// ask between the agent's prompt and "run with a way back, else stop".
 public struct HookSessionIDs: Equatable, Sendable {
     public var attribution: SessionID?
     public var approval: SessionID?
+    public var permissionMode: String?
 
-    public init(attribution: SessionID?, approval: SessionID? = nil) {
+    public init(attribution: SessionID?, approval: SessionID? = nil, permissionMode: String? = nil) {
         self.attribution = attribution
         self.approval = attribution ?? approval
+        self.permissionMode = permissionMode
     }
 }
 
@@ -174,6 +186,9 @@ public protocol HostCodec: Sendable {
     /// Session-start reply carrying rv's house rules (B4). Hosts with no
     /// session-start context wire keep the default, an allow.
     func encodeHouseRules(_ text: String) -> HookWire
+    /// The host's own permission prompt, asking the person about the call
+    /// (`reason` says why). Nil for hosts with no prompt: the default.
+    func encodeNativeAsk(reason: String) -> HookWire?
 }
 
 /// One switch for production codecs. Step 8B: every host is deny/allow
@@ -243,6 +258,11 @@ extension HostCodec {
     /// No session-start context wire: the event passes like a foreign one.
     public func encodeHouseRules(_ text: String) -> HookWire {
         encodeAllow()
+    }
+
+    /// No permission prompt on this host.
+    public func encodeNativeAsk(reason: String) -> HookWire? {
+        nil
     }
 
     /// Grok / Pi / OpenCode / OpenClaw / Hermes / Antigravity honor JSON (`decision` key).

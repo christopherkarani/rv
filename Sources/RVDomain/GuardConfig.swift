@@ -31,6 +31,19 @@ public enum JudgeMode: String, Sendable {
     case live
 }
 
+/// How long rv's stop list is under enforce (`guard.stops`). `lean` (the
+/// default) stops the short list every safety tool agrees on: discarding
+/// work, force-pushing, clearing stashes, deleting outside the project or
+/// the root and home, disk wipes, secrets and rv's own files. Ordinary
+/// cleanup inside the repository, a plain `git push`, shell writes outside
+/// the repository and the rarely used disk-admin rules run and are logged
+/// as would-stop (`LeanStops`). `full` stops everything the day-one packs
+/// and built-in rules deny, as rv 0.3.0 did.
+public enum StopList: String, Sendable, Equatable {
+    case lean
+    case full
+}
+
 /// How rv guards one hook host. `block` enforces, `observe` allows and logs
 /// what enforcement would have blocked, `off` leaves the host unwired. A
 /// host with no stored entry follows the global `guard.mode` (enforce by
@@ -66,6 +79,11 @@ public struct GuardConfig: Sendable, Equatable {
     public var judgeEngine: JudgeEngine?
     /// `judge.mode`; nil when unset or unparseable (off).
     public var judgeMode: JudgeMode?
+    /// `guard.stops`; nil when unset or unparseable (lean).
+    public var stops: StopList?
+
+    /// The stop list in force: only an explicit `full` lengthens it.
+    public var stopList: StopList { stops ?? .lean }
 
     /// Whether the judge runs at all: only an explicit `shadow` or `live`
     /// opts in. Unset and `off` are off.
@@ -89,7 +107,8 @@ public struct GuardConfig: Sendable, Equatable {
         judgeEngine: JudgeEngine? = nil,
         judgeMode: JudgeMode? = nil,
         temporaryBlocks: [HookHost: GuardWindow] = [:],
-        pause: GuardWindow? = nil
+        pause: GuardWindow? = nil,
+        stops: StopList? = nil
     ) {
         self.mode = mode
         self.hosts = hosts
@@ -97,6 +116,7 @@ public struct GuardConfig: Sendable, Equatable {
         self.judgeMode = judgeMode
         self.temporaryBlocks = temporaryBlocks
         self.pause = pause
+        self.stops = stops
     }
 
     /// The agent's block of `host` in force at `now`, if any.
@@ -149,7 +169,8 @@ public struct GuardConfig: Sendable, Equatable {
             judgeEngine: Self.chosenRaw(root, object: "judge", key: "engine").flatMap { JudgeEngine(rawValue: $0.lowercased()) },
             judgeMode: Self.chosenRaw(root, object: "judge", key: "mode").flatMap { JudgeMode(rawValue: $0.lowercased()) },
             temporaryBlocks: Self.temporaryBlocks(root),
-            pause: GuardWindow(json: root["guard"]?["pause"])
+            pause: GuardWindow(json: root["guard"]?["pause"]),
+            stops: Self.chosenRaw(root, object: "guard", key: "stops").flatMap { StopList(rawValue: $0.lowercased()) }
         )
     }
 

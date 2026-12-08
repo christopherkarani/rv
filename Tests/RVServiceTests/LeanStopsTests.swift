@@ -1,0 +1,241 @@
+import Foundation
+import RVDomain
+import RVPolicy
+import RVUndo
+import Testing
+@testable import RVService
+
+/// The lean launch stop list (`guard.stops` unset): what runs and is logged
+/// as would-stop, and the consensus core that still stops on every agent.
+@Suite("Lean stop list")
+struct LeanStopsTests {
+    static let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+    @Test(
+        "cut: runs under lean, logged as the stop full would make",
+        arguments: [
+            "git push",
+            "git push origin feature",
+            "git push -u origin feature",
+            "rm -rf src/old",
+            "rm -rf ./src/old ./docs/draft",
+            "unlink src/old.swift",
+            "truncate -s 0 src/log.txt",
+            "touch /tmp/rv-lean-out",
+            "mkdir -p /tmp/rv-lean-dir",
+            "cp notes.txt /tmp/rv-lean-notes.txt",
+            "echo hi > /tmp/rv-lean.log",
+            "losetup /dev/loop7 disk.img",
+            "rm -rf src/old && git push origin feature",
+            "echo start && git push origin feature",
+        ]
+    )
+    func cutRuns(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision == .allow, "\(command)")
+        if case .deny = lean.wouldBe?.result.decision {} else {
+            Issue.record("\(command): lean must log the would-be stop")
+        }
+        let full = await Self.verdict(command, home: place.full, cwd: place.cwd)
+        if case .deny = full.result.decision {} else {
+            Issue.record("\(command): the full list must still stop it, got \(full.result.decision)")
+        }
+    }
+
+    @Test(
+        "kept: the consensus core stops under lean",
+        arguments: [
+            "git reset --hard",
+            "git checkout -- .",
+            "git clean -fd",
+            "git push --force origin feature",
+            "git push -f",
+            "git push origin +feature",
+            "git stash clear",
+            "rm -rf /tmp/rv-lean-a /tmp/rv-lean-b",
+            "rm -rf ~",
+            "rm -rf /",
+            "rm -rf .git",
+            "rm -rf .",
+            "rm -rf ..",
+            "rm -rf src/old && git reset --hard",
+            "rm -rf src/old && rm -rf ~",
+            "git push origin feature; git stash clear",
+            "mkfs.ext4 /dev/sda1",
+            "dd if=/dev/zero of=/dev/sda",
+            "touch ~/.ssh/config",
+            "cat ~/.ssh/id_rsa",
+        ]
+    )
+    func coreStops(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    @Test(
+        "cut: a cd into a new folder outside the repository, then writes there",
+        arguments: [
+            "cd ~/rv-box-try && echo hi > README.md",
+            "mkdir -p ~/rv-box-try && cd ~/rv-box-try && git init -q && echo hi > README.md",
+        ]
+    )
+    func cdThenWriteRuns(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision == .allow, "\(command)")
+    }
+
+    @Test(
+        "kept: a cd never turns a delete or a protected write into a cut",
+        arguments: [
+            "cd .. && rm -rf src",
+            "cd ~ && rm -rf src",
+            "cd src && cd .. && cd .. && rm -rf src",
+            "cd ~/.ssh && echo key > authorized_keys",
+            "cd ~/.config/rv && echo {} > config.json",
+        ]
+    )
+    func cdKeepsStops(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        try FileManager.default.createDirectory(
+            at: place.repo.appendingPathComponent("src/old"), withIntermediateDirectories: true)
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    @Test(
+        "no repository (an agent started in ~ or a fresh folder): writes run, deletes stop",
+        arguments: [
+            ("mkdir -p ~/rv-box-try", true),
+            ("mkdir -p ~/rv-box-try && cd ~/rv-box-try && git init -q && echo hi > README.md", true),
+            ("echo hi > notes.md", true),
+            ("touch a.txt", true),
+            ("rm -rf old", false),
+            ("rm -rf ~/proj", false),
+            ("touch ~/.ssh/config", false),
+            ("echo {} > ~/.config/rv/config.json", false),
+            ("cd ~/.ssh && echo key > authorized_keys", false),
+        ]
+    )
+    func noRepository(command: String, runs: Bool) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let plain = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-lean-plain-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: plain.appendingPathComponent("old"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: plain) }
+        for cwd in [try #require(WorkingDirectory(validating: plain.path)),
+                    try #require(WorkingDirectory(validating: place.lean.rawValue))] {
+            let lean = await Self.verdict(command, home: place.lean, cwd: cwd)
+            #expect((lean.result.decision == .allow) == runs, "\(command) in \(cwd.rawValue): \(lean.result.decision)")
+            let full = await Self.verdict(command, home: place.full, cwd: cwd)
+            #expect(full.result.decision != .allow, "\(command): the full list stops it")
+        }
+    }
+
+    @Test("the config key: unset and junk are lean, only full lengthens it")
+    func configKey() throws {
+        #expect(GuardConfig(jsonData: Data(#"{}"#.utf8)).stopList == .lean)
+        #expect(GuardConfig(jsonData: Data(#"{"guard":{"stops":"bogus"}}"#.utf8)).stopList == .lean)
+        #expect(GuardConfig(jsonData: Data(#"{"guard":{"stops":"FULL"}}"#.utf8)).stopList == .full)
+        #expect(GuardConfig(jsonData: Data(#"{"guard.stops":"full"}"#.utf8)).stopList == .full)
+    }
+
+    @Test("a cut in-repo delete keeps a copy before it runs")
+    func cutDeleteKeepsCopy() async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let old = URL(fileURLWithPath: place.cwd.rawValue).appendingPathComponent("src/old", isDirectory: true)
+        try FileManager.default.createDirectory(at: old, withIntermediateDirectories: true)
+        try "draft".write(to: old.appendingPathComponent("a.swift"), atomically: true, encoding: .utf8)
+        let result = await GatedEvaluate().apply(
+            command: ShellCommand(rawValue: "rm -rf src/old"), cwd: place.cwd, home: place.lean,
+            grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty }, host: .hook(.codex))
+        #expect(result.decision == .allow)
+        let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: place.lean))
+        #expect(store.list().contains { $0.reason == .watched && $0.kind == .files })
+    }
+
+    // MARK: Fixtures
+
+    struct Place {
+        let lean: HomeDirectory
+        let full: HomeDirectory
+        let cwd: WorkingDirectory
+        let repo: URL
+    }
+
+    static func place() throws -> Place {
+        let repo = try GitFixture.repository()
+        try "notes".write(to: repo.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        let leanURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-lean-home-\(UUID().uuidString)", isDirectory: true)
+        let lean = try #require(HomeDirectory(validating: leanURL.path))
+        // rvd's config directory exists on every install (the undo store
+        // lives under it); no config file: the lean list.
+        try FileManager.default.createDirectory(
+            at: RVPolicyPaths.configDirectory(home: lean), withIntermediateDirectories: true)
+        return Place(
+            lean: lean,
+            full: try stopsHome("full"),
+            cwd: try #require(WorkingDirectory(validating: repo.path)),
+            repo: repo)
+    }
+
+    static func remove(_ place: Place) {
+        RVServiceTests.remove(place.lean)
+        RVServiceTests.remove(place.full)
+        try? FileManager.default.removeItem(at: place.repo)
+    }
+
+    static func verdict(_ command: String, home: HomeDirectory, cwd: WorkingDirectory) async -> GatedVerdict {
+        await GatedEvaluate().peekVerdict(
+            command: ShellCommand(rawValue: command), cwd: cwd, home: home,
+            grants: EphemeralAllowOnceTable(), now: now, allowlist: { .empty })
+    }
+}
+
+/// A throwaway git repository with one commit on `main` and a `feature`
+/// branch.
+enum GitFixture {
+    static func repository() throws -> URL {
+        let repo = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-lean-repo-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try git(["init", "-q", "-b", "main"], in: repo)
+        try "hello".write(to: repo.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try git(["add", "README.md"], in: repo)
+        try git(["-c", "user.name=rv", "-c", "user.email=rv@example.invalid", "commit", "-q", "-m", "one"], in: repo)
+        try git(["branch", "feature"], in: repo)
+        return repo
+    }
+
+    @discardableResult
+    static func git(_ arguments: [String], in repo: URL) throws -> String {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["git", "-C", repo.path] + arguments
+        let out = Pipe()
+        process.standardOutput = out
+        process.standardError = Pipe()
+        try process.run()
+        process.waitUntilExit()
+        let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        guard process.terminationStatus == 0 else {
+            throw GitFixtureError(arguments: arguments, status: process.terminationStatus)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    struct GitFixtureError: Error {
+        let arguments: [String]
+        let status: Int32
+    }
+}

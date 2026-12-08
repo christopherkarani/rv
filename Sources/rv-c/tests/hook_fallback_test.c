@@ -33,7 +33,7 @@ static const enum RvHookFailure kHard[] = {
     RV_HOOK_FAIL_PROTOCOL,
 };
 #define HARD_COUNT (sizeof kHard / sizeof kHard[0])
-static const enum RvWhenDown kModes[] = { RV_WHEN_DOWN_ASK, RV_WHEN_DOWN_DENY };
+static const enum RvWhenDown kModes[] = { RV_WHEN_DOWN_ASK, RV_WHEN_DOWN_DENY, RV_WHEN_DOWN_STOP };
 #define MODE_COUNT (sizeof kModes / sizeof kModes[0])
 
 static int deny_exit(const char *host) {
@@ -87,17 +87,19 @@ static void expect_exact(
 }
 
 static void test_mode_parse(void) {
-    if (rv_when_down_parse(NULL) != RV_WHEN_DOWN_ASK) fail("parse_null", "not ask");
-    if (rv_when_down_parse("") != RV_WHEN_DOWN_ASK) fail("parse_empty", "not ask");
+    /* Unset is a stop: a down daemon never falls back to the requester's prompt. */
+    if (rv_when_down_parse(NULL) != RV_WHEN_DOWN_STOP) fail("parse_null", "not stop");
+    if (rv_when_down_parse("") != RV_WHEN_DOWN_STOP) fail("parse_empty", "not stop");
     if (rv_when_down_parse("ask") != RV_WHEN_DOWN_ASK) fail("parse_ask", "not ask");
     if (rv_when_down_parse("deny") != RV_WHEN_DOWN_DENY) fail("parse_deny", "not deny");
     /* No bypass value exists: "allow" can come from agent-writable config. */
-    if (rv_when_down_parse("allow") != RV_WHEN_DOWN_ASK) fail("parse_allow", "not ask");
-    if (rv_when_down_parse("ALLOW") != RV_WHEN_DOWN_ASK) fail("parse_upper", "not ask");
-    if (rv_when_down_parse("allow ") != RV_WHEN_DOWN_ASK) fail("parse_space", "not ask");
-    if (rv_when_down_parse("1") != RV_WHEN_DOWN_ASK) fail("parse_junk", "not ask");
+    if (rv_when_down_parse("allow") != RV_WHEN_DOWN_STOP) fail("parse_allow", "not stop");
+    if (rv_when_down_parse("ALLOW") != RV_WHEN_DOWN_STOP) fail("parse_upper", "not stop");
+    if (rv_when_down_parse("allow ") != RV_WHEN_DOWN_STOP) fail("parse_space", "not stop");
+    if (rv_when_down_parse("ASK") != RV_WHEN_DOWN_STOP) fail("parse_ask_upper", "not stop");
+    if (rv_when_down_parse("1") != RV_WHEN_DOWN_STOP) fail("parse_junk", "not stop");
     /* Observe comes only from the owner's config file, never the environment. */
-    if (rv_when_down_parse("observe") != RV_WHEN_DOWN_ASK) fail("parse_observe", "not ask");
+    if (rv_when_down_parse("observe") != RV_WHEN_DOWN_STOP) fail("parse_observe", "not stop");
 }
 
 static void test_messages(void) {
@@ -345,19 +347,26 @@ static void test_matrix(void) {
                 fail(name, "codex deny needs stderr");
             }
 
+            snprintf(name, sizeof name, "%s_stop_%d", host, (int)kDown[f]);
+            render(name, host, kDown[f], RV_WHEN_DOWN_STOP, &r);
+            if (r.exit_code != deny_exit(host) || strstr(r.out, msg) == NULL
+                || strstr(r.out, "\"ask\"") != NULL) {
+                fail(name, "unset mode must stop");
+            }
+
             snprintf(name, sizeof name, "%s_ask_%d", host, (int)kDown[f]);
             render(name, host, kDown[f], RV_WHEN_DOWN_ASK, &r);
             if (strstr(r.out, msg) == NULL) {
                 fail(name, "ask missing message");
             }
-            if (ask_host) {
+            if (ask_host && kDown[f] == RV_HOOK_FAIL_UNREACHABLE) {
                 if (r.exit_code != 0 || strstr(r.out, "\"ask\"") == NULL
                     || strstr(r.out, "\"deny\"") != NULL
                     || strstr(r.out, "Wait for the human") != NULL) {
                     fail(name, "ask host must emit native ask, exit 0");
                 }
             } else if (r.exit_code != deny_exit(host) || strstr(r.out, "\"ask\"") != NULL) {
-                fail(name, "non-ask host must fall back to deny");
+                fail(name, "non-ask host or a live-but-failed daemon must deny");
             }
         }
 

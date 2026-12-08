@@ -42,4 +42,12 @@ enum UndoHookPoint {
     static func keep(_ request: UndoRequest, home: HomeDirectory) {
         UndoKeeper.keep(request, in: UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home)))
     }
+
+    /// Keeps the copy now, before the decision, and says whether the whole
+    /// way back was kept (`UndoKeeper.keptWholly`). The ask-tier run on an
+    /// agent with no prompt depends on it: no way back, no run.
+    static func keepWholly(_ request: UndoRequest, home: HomeDirectory) -> Bool {
+        UndoKeeper.keptWholly(
+            UndoKeeper.keep(request, in: UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))))
+    }
 }

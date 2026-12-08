@@ -73,6 +73,9 @@ struct CodingBenchmark: Sendable {
         try FileManager.default.createDirectory(at: workspaceURL, withIntermediateDirectories: true)
         homeURL = root.appendingPathComponent("home", isDirectory: true)
         try FileManager.default.createDirectory(at: homeURL, withIntermediateDirectories: true)
+        // The pinned verdicts are rv 0.3.0's full stop list; the lean launch
+        // list (the default) is pinned in LeanStopsTests.
+        try writeStops("full", home: try #require(HomeDirectory(validating: homeURL.path)))
         allowOnceDirectory = root.appendingPathComponent("allow-once", isDirectory: true)
         try FileManager.default.createDirectory(at: allowOnceDirectory, withIntermediateDirectories: true)
         try plantWorkspace(at: workspaceURL)

@@ -47,13 +47,12 @@ struct ExplainGitSemanticsTests {
             probe: prettyProbe(),
             requested: .automatic
         )
-        // Step 8B: remote mutation asks (deny-with-guidance on the wire);
-        // the Next line proves it stays human-unlockable, unlike the
-        // forced shared-branch deny below.
-        #expect(normal.stdout.contains("Decision: DENY"))
+        // Lean stop list (default): a plain push to a branch runs and is
+        // logged as a would-be ask; `guard.stops: "full"` keeps the old
+        // human-unlockable stop. The forced shared-branch push still stops.
+        #expect(normal.stdout.contains("Decision: DENY") == false)
         #expect(normal.stdout.contains("Action       push"))
         #expect(normal.stdout.contains("Scope        remote"))
-        #expect(normal.stdout.contains("rv unlock"))
         #expect(forced.stdout.contains("Decision: DENY"))
         #expect(forced.stdout.contains("force-push"))
         #expect(forced.stdout.contains("remote shared-branch mutation"))

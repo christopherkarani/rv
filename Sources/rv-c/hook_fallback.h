@@ -15,10 +15,14 @@
  * - UNREACHABLE / TIMEOUT / CONNECTION (daemon absent, slow, or the
  *   connection failed in a way that does not prove rvd is absent):
  *   RV_HOOK_WHEN_DOWN selects the rendering.
- *     ask (default, also any value but "deny"): Claude and Cursor get
- *       their native ask wire (exit 0) so the human decides in the host;
- *       hosts without an ask primitive get their deny shape.
- *     deny: the host's deny shape.
+ *     unset (or any value but "ask" and "deny"): the host's deny shape, a
+ *       stop. The owner's observe mode may still step aside (below).
+ *     ask: for UNREACHABLE only, Claude and Cursor get their native ask
+ *       wire (exit 0) so the human decides in the host; every other class
+ *       and hosts without an ask primitive get their deny shape. A slow,
+ *       dropped or stopped rvd may be mid-decision, so it never falls back
+ *       to a prompt the requester answers.
+ *     deny: the host's deny shape, and observe never steps aside.
  *   There is deliberately no allow/bypass value: the variable can reach
  *   the hook from project-scoped host config an agent can write.
  *   RV_WHEN_DOWN_OBSERVE (the host's allow wire, plus a stderr notice) is
@@ -57,7 +61,9 @@ enum RvHookFailure {
 enum RvWhenDown {
     RV_WHEN_DOWN_ASK = 0,
     RV_WHEN_DOWN_DENY = 1,
-    RV_WHEN_DOWN_OBSERVE = 2
+    RV_WHEN_DOWN_OBSERVE = 2,
+    /* RV_HOOK_WHEN_DOWN unset: stop, unless observe steps aside. */
+    RV_WHEN_DOWN_STOP = 3
 };
 
 #define RV_HOOK_FALLBACK_OUT_MAX 1024
@@ -69,7 +75,8 @@ struct RvHookFallback {
     int exit_code;
 };
 
-/* Exactly "deny" is deny; NULL, empty, or anything else is ask. */
+/* Exactly "deny" is deny, exactly "ask" is ask; NULL, empty, or anything
+ * else is stop. */
 enum RvWhenDown rv_when_down_parse(const char *value);
 
 /* Constant, JSON-safe `why` for the failure class, under ten words
