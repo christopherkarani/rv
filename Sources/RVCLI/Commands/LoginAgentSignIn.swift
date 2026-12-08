@@ -63,6 +63,7 @@ enum LoginAgentSignIn {
         case .imported(let value, let origin):
             return accept(value, recipe: recipe).map { (value: $0, origin: origin) }
         case .prompt:
+            if readStdin == false, case .apiKey = recipe.signIn { say(recipe.signInIntro + "\n") }
             guard let data = prompt() else { return .failure(CommandFailure("no value was entered; nothing was stored")) }
             return accept(data, recipe: recipe).map { (value: $0, origin: "pasted") }
         case .runThenPrompt(let executable, let arguments):

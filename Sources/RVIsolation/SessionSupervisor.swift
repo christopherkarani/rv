@@ -904,6 +904,15 @@ private func seatbeltSpawnSetup(
         case .failure(let staging):
             return .failure(.resourceStagingFailed(staging.detail))
         }
+        // Claude, Codex or Antigravity in the box: their settings, the
+        // login's stand-in files and git, from the lease's placeholders.
+        if let agent = BoxAgentLaunchStaging.agent(
+            executable: request.command.executable, arguments: request.command.arguments)
+        {
+            BoxAgentLaunchStaging.stage(
+                agent: agent, lease: keychain, boxHome: resources.privateHome, workspace: workspace,
+                projectPathInBox: workspace)
+        }
     } else if case .pseudoTerminal = request.io {
         // Profile-less PTY shells point TMPDIR at the workspace-local cage
         // dir. Best-effort like the pre-profile staging: the shell reports

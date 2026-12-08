@@ -1,0 +1,325 @@
+import ArgumentParser
+import Foundation
+import RVDomain
+import RVIsolation
+import RVTheme
+import Synchronization
+import Testing
+@testable import RVCLI
+
+@Suite("rv claude, rv codex, rv agy")
+struct AgentFrontDoorTests {
+    @Test func theFrontDoorsParseAndPassEveryWordThrough() throws {
+        let claude = try #require(try RV.parseAsRoot(["claude", "--resume", "-p", "fix it"]) as? ClaudeCommand)
+        #expect(claude.agentArguments == ["--resume", "-p", "fix it"])
+        let codex = try #require(try RV.parseAsRoot(["codex", "exec", "--json"]) as? CodexCommand)
+        #expect(codex.agentArguments == ["exec", "--json"])
+        let agy = try #require(try RV.parseAsRoot(["agy"]) as? AgyCommand)
+        #expect(agy.agentArguments.isEmpty)
+        #expect(BoxAgentFrontDoor.boxWords(agent: "codex", arguments: ["--", "x"]) == ["codex", "--", "--", "x"])
+        // `rv box claude …` reads back the same target.
+        #expect(BoxPlan.target(BoxAgentFrontDoor.boxWords(agent: "claude", arguments: ["--resume"]))
+            == .success(.agent("claude", arguments: ["--resume"])))
+    }
+
+    @Test func helpIsRvsPageAndTheAgentsHelpIsOneDashDashAway() {
+        #expect(HelpDispatch.topic(arguments: ["claude", "--help"]) == .agents)
+        #expect(HelpDispatch.topic(arguments: ["help", "agy"]) == .agents)
+        #expect(HelpDispatch.topic(arguments: ["codex", "--", "--help"]) == nil)
+        let page = HelpDispatch.text(.agents, palette: colorOffPalette)
+        #expect(page.contains("rv claude [args...]"))
+        #expect(page.contains("--dangerously-bypass-approvals-and-sandbox"))
+    }
+
+    @Test func antigravityIsAgyAndAgentsGetTheirNoPromptFlag() {
+        #expect(BoxAgentFrontDoor.executableName("antigravity") == "agy")
+        #expect(BoxAgentFrontDoor.executableName("claude") == "claude")
+        #expect(BoxAgentFrontDoor.hook("agy") == .antigravity)
+        #expect(BoxAgentFrontDoor.hook("claude") == nil)
+        #expect(BoxAgentFrontDoor.arguments("antigravity", user: []) == ["--dangerously-skip-permissions"])
+        #expect(BoxAgentFrontDoor.arguments("opencode", user: ["run"]) == ["run"])
+    }
+
+    static let ready = BoxAgentPreflightResult(microVM: true, line: "box: Linux micro-VM · needs 8 GB memory, 4 CPUs")
+    static let lean = BoxAgentPreflightResult(microVM: false, line: "box: lean defaults · no /dev/kvm")
+
+    @Test func theMicroVMWhenThePreflightSaysSoElseTheCage() {
+        let vm = BoxAgentFrontDoor.wall(requested: nil, preflight: Self.ready, macOnly: nil)
+        #expect(vm.wall == .linux)
+        #expect(vm.lines == ["  box: Linux micro-VM · needs 8 GB memory, 4 CPUs"])
+        let cage = BoxAgentFrontDoor.wall(requested: nil, preflight: Self.lean, macOnly: nil)
+        #expect(cage.wall == .cage)
+        #expect(cage.lines == ["  box: lean defaults · no /dev/kvm"])
+        // A Mac-only project takes the cage and says why, whatever the preflight says.
+        let xcode = BoxAgentFrontDoor.wall(requested: nil, preflight: Self.ready, macOnly: .xcodeProject("App.xcodeproj"))
+        #expect(xcode.wall == .cage)
+        #expect(xcode.lines.count == 1)
+        #expect(xcode.lines[0].contains("App.xcodeproj"))
+        // A flag wins.
+        #expect(BoxAgentFrontDoor.wall(requested: .linux, preflight: nil, macOnly: nil) == (wall: .linux, lines: []))
+    }
+
+    @Test func anAgentInTheLinuxVMBootsTheAgentImageAndRunsItsOwnBinary() {
+        let agent = BoxAgentFrontDoor.vmLaunch(wall: .linux, executable: "/usr/bin/env", arguments: ["claude", "--resume"])
+        #expect(agent.options?.image == BoxAgentImage.current.reference)
+        // The guest path is what the supervisor reads as a box seat.
+        #expect(agent.executable == "/usr/local/bin/claude")
+        #expect(agent.arguments == ["--resume"])
+        let agy = BoxAgentFrontDoor.vmLaunch(wall: .linux, executable: "/usr/bin/env", arguments: ["agy"])
+        #expect(agy.executable == "/usr/local/bin/agy")
+        #expect(agy.arguments.isEmpty)
+        let npm = BoxAgentFrontDoor.vmLaunch(wall: .linux, executable: "/usr/bin/env", arguments: ["npm", "test"])
+        #expect(npm == .init(options: BoxWall.linux.microVM, executable: "/usr/bin/env", arguments: ["npm", "test"]))
+        let cage = BoxAgentFrontDoor.vmLaunch(wall: .cage, executable: "/opt/homebrew/bin/claude", arguments: [])
+        #expect(cage == .init(options: nil, executable: "/opt/homebrew/bin/claude", arguments: []))
+        let mac = BoxAgentFrontDoor.vmLaunch(wall: .mac, executable: "/usr/bin/env", arguments: ["claude"])
+        #expect(mac == .init(options: BoxWall.mac.microVM, executable: "/usr/bin/env", arguments: ["claude"]))
+    }
+}
+
+@Suite("rv login connect codex (ChatGPT)")
+struct LoginCodexChatGPTTests {
+    static let idToken: String = {
+        let claims: [String: Any] = ["https://api.openai.com/auth": ["chatgpt_account_id": "acct_42", "chatgpt_plan_type": "plus"]]
+        let body = try! JSONSerialization.data(withJSONObject: claims).base64EncodedString()
+            .replacingOccurrences(of: "=", with: "").replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+        return "eyJhbGciOiJSUzI1NiJ9.\(body).c2ln"
+    }()
+
+    @Test func codexSignsInWithChatGPTUnlessAKeyIsAsked() throws {
+        let codex = try #require(LoginProvider.named("codex"))
+        #expect(LoginConnect.signsInToChatGPT(provider: codex, apiKey: false, readStdin: false))
+        #expect(LoginConnect.signsInToChatGPT(provider: codex, apiKey: true, readStdin: false) == false)
+        #expect(LoginConnect.signsInToChatGPT(provider: codex, apiKey: false, readStdin: true) == false)
+        #expect(LoginConnect.signsInToChatGPT(provider: try #require(LoginProvider.named("claude")), apiKey: false, readStdin: false) == false)
+        #expect(LoginConnect.signsInToChatGPT(provider: try #require(LoginProvider.named("codex-chatgpt")), apiKey: false, readStdin: false))
+        #expect(throws: (any Error).self) { _ = try RV.parseAsRoot(["login", "connect", "claude", "--api-key"]) }
+        #expect(throws: Never.self) { _ = try RV.parseAsRoot(["login", "connect", "codex", "--device-code"]) }
+    }
+
+    @Test func theSignInRunsInRvsFolderAndKeepsOnlyWhatRvNeeds() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        var ran: (arguments: [String], extra: [String: String])?
+        var said: [String] = []
+        let text = try LoginCodexChatGPT.connect(
+            environment: environment, deviceCode: false, atTerminal: true, variables: [:],
+            run: { executable, arguments, extra in
+                #expect(executable == "codex")
+                ran = (arguments, extra)
+                let home = extra["CODEX_HOME"]!
+                let auth = #"{"auth_mode":"chatgpt","tokens":{"id_token":"\#(Self.idToken)","access_token":"eyJreal","refresh_token":"rt_REAL_refresh"}}"#
+                try! Data(auth.utf8).write(to: URL(fileURLWithPath: home).appendingPathComponent("auth.json"))
+                return 0
+            },
+            say: { said.append($0) }).get()
+        #expect(text.contains("Connected Codex (ChatGPT sign-in (plus))"))
+        #expect(said.first?.contains("never ~/.codex") == true)
+        let home = CodexChatGPTLogin.signInHome(configDirectory: fixture.directory)
+        #expect(ran?.extra == ["CODEX_HOME": home.path])
+        #expect(ran?.arguments == CodexChatGPTLogin.signInArguments)
+        // The sign-in's file is gone; the refresh token is in the key store only.
+        #expect(FileManager.default.fileExists(atPath: home.appendingPathComponent("auth.json").path) == false)
+        let item = CodexChatGPTLogin.refreshItem
+        #expect(fixture.keychain.items.withLock { $0["\(item.service)/\(item.account)"] } == Data("rt_REAL_refresh".utf8))
+        let account = try #require(FileManager.default.contents(
+            atPath: CodexChatGPTLogin.accountFile(configDirectory: fixture.directory).path))
+        #expect(CodexChatGPTLogin.Account(encoded: account) == CodexChatGPTLogin.Account(accountID: "acct_42", planType: "plus"))
+        let configuration = try SecretsRun.configuration(environment).get()
+        let secret = try #require(configuration.secret(named: CodexChatGPTLogin.secretName))
+        guard case .oauth(let oauth) = secret.source else {
+            Issue.record("expected the refresh grant")
+            return
+        }
+        #expect(oauth.refreshToken == item)
+        #expect(oauth.requireTokenType == false)
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: fixture.directory.path)) ?? []
+        for file in files where file.hasSuffix(".json") {
+            let data = FileManager.default.contents(atPath: fixture.directory.appendingPathComponent(file).path) ?? Data()
+            #expect(String(decoding: data, as: UTF8.self).contains("rt_REAL_refresh") == false, "\(file)")
+        }
+        #expect(LoginFirstRun.offer(agentName: "codex", executable: "codex", configuration: configuration, atTerminal: true) == nil)
+
+        // Logout takes the definition, the refresh token and the record.
+        #expect(try LoginCodexChatGPT.logout(environment: environment).get() != nil)
+        #expect(try SecretsRun.configuration(environment).get().secret(named: CodexChatGPTLogin.secretName) == nil)
+        #expect(fixture.keychain.items.withLock { $0["\(item.service)/\(item.account)"] } == nil)
+        #expect(try LoginCodexChatGPT.logout(environment: environment).get() == nil)
+    }
+
+    @Test func aFailedSignInStoresNothing() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        let failed = LoginCodexChatGPT.connect(
+            environment: environment, deviceCode: true, atTerminal: true, variables: [:],
+            run: { _, arguments, _ in
+                #expect(arguments.contains("--device-auth"))
+                return 1
+            },
+            say: { _ in })
+        guard case .failure(let failure) = failed else {
+            Issue.record("a failed sign-in must not connect")
+            return
+        }
+        #expect(failure.message.contains("did not finish"))
+        #expect(LoginCodexChatGPT.connect(
+            environment: environment, deviceCode: false, atTerminal: false, run: { _, _, _ in 0 }, say: { _ in }).isFailure)
+        #expect(try SecretsRun.configuration(environment).get().secrets.isEmpty)
+        #expect(fixture.keychain.items.withLock { $0.isEmpty })
+    }
+}
+
+private extension Result {
+    var isFailure: Bool {
+        if case .failure = self { return true }
+        return false
+    }
+}
+
+@Suite("rv claude wires the logins rv holds into the project's profile")
+struct BoxAgentProfileWiringTests {
+    static let project = "/Users/chris/code/app"
+
+    static func configuration() throws -> SecretsConfiguration {
+        try SecretsConfiguration.decode(Data("""
+            {"version":1,"secrets":[
+              {"name":"CLAUDE_CODE_OAUTH_TOKEN","source":{"keychain":{"service":"rv.secrets","account":"CLAUDE_CODE_OAUTH_TOKEN"}},
+               "delivery":{"gateway":{"upstream":"https://api.anthropic.com","baseURLEnv":"ANTHROPIC_BASE_URL"}}},
+              {"name":"RV_GIT_GITHUB","source":{"keychain":{"service":"rv.secrets","account":"GITHUB_TOKEN"}},
+               "delivery":{"gateway":{"upstream":"https://github.com","baseURLEnv":"RV_GIT_GITHUB_URL"}}},
+              {"name":"GEMINI_API_KEY","source":{"keychain":{"service":"rv.secrets","account":"GEMINI_API_KEY"}},
+               "delivery":{"environment":{}}}
+            ]}
+            """.utf8)).get()
+    }
+
+    @Test func onlyGatewayLoginsAndGitForAGitHubProjectAreWired() throws {
+        let configuration = try Self.configuration()
+        let remote = GitHubRemote(remoteURL: "git@github.com:acme/app.git")
+        #expect(BoxAgentProfileWiring.heldSecrets(login: .claudeToken, remote: remote, configuration: configuration)
+            == ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB"])
+        #expect(BoxAgentProfileWiring.heldSecrets(login: .claudeToken, remote: nil, configuration: configuration)
+            == ["CLAUDE_CODE_OAUTH_TOKEN"])
+        // A key delivered as a real value never goes into a box profile.
+        #expect(BoxAgentProfileWiring.heldSecrets(login: .geminiAPIKey, remote: nil, configuration: configuration).isEmpty)
+    }
+
+    @Test func noProfileGetsAPlaceholderOnlyOneTheVMCanTake() {
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "antigravity", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(),
+            held: ["GEMINI_API_KEY"])
+        guard case .create(let profile) = wiring else {
+            Issue.record("expected a new profile, got \(wiring)")
+            return
+        }
+        #expect(profile.id == "box-agy")
+        #expect(profile.projects == [Self.project])
+        #expect(profile.agents == ["antigravity", "agy"])
+        #expect(profile.secrets == ["GEMINI_API_KEY"])
+        #expect(profile.grantsHostPaths == false)
+        #expect(wiring.line?.contains("box-agy") == true)
+        // Next time the profile serves the agent and nothing changes.
+        let policy = RuntimeResourcePolicy(profiles: [profile])
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "agy", wall: .linux, project: Self.project, policy: policy, held: ["GEMINI_API_KEY"]) == .none)
+        // A login connected later is added to it; one logged out leaves it.
+        var both = profile
+        both.secrets = ["GEMINI_API_KEY", "RV_GIT_GITHUB"]
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "agy", wall: .cage, project: Self.project, policy: policy, held: ["GEMINI_API_KEY", "RV_GIT_GITHUB"])
+            == .replace(both))
+        var none = profile
+        none.secrets = []
+        #expect(BoxAgentProfileWiring.plan(agent: "agy", wall: .cage, project: Self.project, policy: policy, held: [])
+            == .replace(none))
+        // The user's own profile is only ever added to.
+        let mine = RuntimeResourceProfile(
+            id: "main", projects: [Self.project], agents: ["agy"], readFiles: ["/Users/chris/.npmrc"],
+            secrets: ["GEMINI_API_KEY", "MY_TOKEN"])
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "agy", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
+            held: ["RV_GIT_GITHUB"]) == .attach(profileID: "main", secrets: ["RV_GIT_GITHUB"]))
+    }
+
+    @Test func nothingHeldOrAnAmbiguousChoiceChangesNothing() {
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(), held: []) == .none)
+        let one = RuntimeResourceProfile(id: "a", projects: [Self.project], agents: ["claude"])
+        let two = RuntimeResourceProfile(id: "b", projects: [Self.project], agents: ["claude"])
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [one, two]),
+            held: ["CLAUDE_CODE_OAUTH_TOKEN"]) == .none)
+        // The id never collides with a profile the user has.
+        let taken = RuntimeResourceProfile(id: "box-claude", projects: ["/elsewhere"])
+        guard case .create(let made) = BoxAgentProfileWiring.plan(
+            agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [taken]),
+            held: ["CLAUDE_CODE_OAUTH_TOKEN"])
+        else {
+            Issue.record("expected a new profile")
+            return
+        }
+        #expect(made.id == "box-claude-2")
+    }
+}
+
+@Suite("Git in the box comes from the GitHub login")
+struct BoxGitSecretTests {
+    @Test func theGitSecretSharesTheLoginsItemAndOnlyClones() throws {
+        let configuration = try SecretsConfiguration.decode(Data("""
+            {"version":1,"secrets":[
+              {"name":"GITHUB_TOKEN","source":{"keychain":{"service":"rv.secrets","account":"GITHUB_TOKEN"}},
+               "delivery":{"gateway":{"upstream":"https://api.github.com","baseURLEnv":"GITHUB_API_URL"}}}
+            ]}
+            """.utf8)).get()
+        let git = try #require(BoxGitSecret.missing(configuration))
+        #expect(git.name == BoxGitAccess.secretName)
+        #expect(git.source == .keychain(service: "rv.secrets", account: "GITHUB_TOKEN"))
+        guard case .gateway(let binding) = git.delivery else {
+            Issue.record("expected gateway delivery")
+            return
+        }
+        #expect(binding.upstream.absoluteString == "https://github.com")
+        #expect(binding.allow == [.preset(.githubClone)])
+        // A box lease narrows it to one repository.
+        let remote = try #require(GitHubRemote(remoteURL: "https://github.com/acme/app.git"))
+        let pinned = try #require(BoxAgentLaunchPlan.narrowing(remote: remote)[BoxGitAccess.secretName])
+        #expect(binding.narrowed(to: pinned)?.upstream == pinned)
+        // Defined once; nothing without a login in rv's key store.
+        var defined = configuration
+        defined.secrets.append(git)
+        #expect(BoxGitSecret.missing(defined) == nil)
+        #expect(BoxGitSecret.missing(SecretsConfiguration()) == nil)
+    }
+
+    @Test func ensureWritesTheDefinitionOnce() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        _ = try LoginRun.connect(
+            provider: "github", value: Data("ghp_0123456789abcdefghijklmnopqrstuvwxyzAB".utf8), origin: "pasted",
+            environment: environment).get()
+        let ensured = try BoxGitSecret.ensure(environment: environment).get()
+        #expect(ensured.secret(named: BoxGitAccess.secretName) != nil)
+        let reloaded = try SecretsRun.configuration(environment).get()
+        #expect(reloaded.secret(named: BoxGitAccess.secretName) == ensured.secret(named: BoxGitAccess.secretName))
+        #expect(try BoxGitSecret.ensure(environment: environment).get() == reloaded)
+    }
+}
+
+extension BoxGitSecretTests {
+    @Test func loggingOutOfGitHubTakesGitInBoxesWithIt() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        _ = try LoginRun.connect(
+            provider: "github", value: Data("ghp_0123456789abcdefghijklmnopqrstuvwxyzAB".utf8), origin: "pasted",
+            environment: environment).get()
+        _ = try BoxGitSecret.ensure(environment: environment).get()
+        _ = try LoginRun.logout(provider: "github", environment: environment).get()
+        let after = try SecretsRun.configuration(environment).get()
+        #expect(after.secret(named: "GITHUB_TOKEN") == nil)
+        #expect(after.secret(named: BoxGitAccess.secretName) == nil)
+    }
+}

@@ -32,7 +32,17 @@ struct LoginProvider: Equatable, Sendable {
         LoginProvider(
             id: "github", displayName: "GitHub", secretName: "GITHUB_TOKEN",
             upstream: "https://api.github.com", baseURLEnv: "GITHUB_API_URL"),
-    ] + BoxAgentLogin.allCases.compactMap(agentLogin)
+    ] + BoxAgentLogin.allCases.compactMap(agentLogin) + [codexChatGPT].compactMap { $0 }
+
+    /// Codex's ChatGPT sign-in, held by rv and refreshed by it. Listed and
+    /// checked like the others; `rv login connect codex` signs it in
+    /// (`LoginCodexChatGPT`), never `LoginRun.connect`.
+    static let codexChatGPT: LoginProvider? = CodexChatGPTLogin.definition().flatMap { definition in
+        guard case .gateway(let binding) = definition.delivery else { return nil }
+        return LoginProvider(
+            id: "codex-chatgpt", displayName: "Codex (ChatGPT sign-in)", secretName: definition.name,
+            upstream: binding.upstream.absoluteString, baseURLEnv: binding.baseURLEnv, allow: binding.allow)
+    }
 
     /// An agent's model login, from its recipe and the shipped provider
     /// profile: the swap is pinned to that provider's own host. Nil when
@@ -179,6 +189,13 @@ enum LoginRun {
         }
         return SecretsRun.remove(name: provider.secretName, environment: environment)
             .map { "Disconnected \(provider.displayName).\n" + $0 }
+            .flatMap { text in
+                // Git in boxes shares the GitHub login's item: it goes too.
+                guard provider.id == "github", case .success(let configuration) = SecretsRun.configuration(environment),
+                    configuration.secret(named: BoxGitAccess.secretName) != nil
+                else { return .success(text) }
+                return SecretsRun.remove(name: BoxGitAccess.secretName, environment: environment).map { text + $0 }
+            }
     }
 
     static func unknownProvider(_ raw: String) -> String {
@@ -375,13 +392,27 @@ struct LoginConnect: AsyncParsableCommand {
     @Argument(help: "Provider: vercel, github, claude, codex or agy.") var provider: String
     @Flag(name: .customLong("stdin"), help: "Skip importing; read the token from stdin (hidden prompt on a terminal).")
     var readStdin = false
+    @Flag(name: .customLong("api-key"), help: "Codex: hold an OpenAI API key instead of the ChatGPT sign-in.")
+    var apiKey = false
+    @Flag(name: .customLong("device-code"), help: "Codex: sign in with a device code (automatic over ssh).")
+    var deviceCode = false
     @Option(name: .customLong("resource-profile"), help: "Wire the secret into this runtime profile (see `rv init`).")
     var profile: String?
 
     func validate() throws {
-        guard LoginProvider.named(provider) != nil else {
+        guard let known = LoginProvider.named(provider) else {
             throw ValidationError(LoginRun.unknownProvider(provider))
         }
+        if apiKey || deviceCode, known.agent != .codex, known.id != "codex-chatgpt" {
+            throw ValidationError("--api-key and --device-code are for codex")
+        }
+    }
+
+    /// `rv login connect codex` (or `codex-chatgpt`) signs in to ChatGPT
+    /// unless an API key was asked for, by flag or by piping one in.
+    static func signsInToChatGPT(provider: LoginProvider, apiKey: Bool, readStdin: Bool) -> Bool {
+        if provider.id == "codex-chatgpt" { return true }
+        return provider.agent == .codex && apiKey == false && readStdin == false
     }
 
     func run() throws {
@@ -402,6 +433,29 @@ struct LoginConnect: AsyncParsableCommand {
                         "rv login connect: profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it\n")
                 }
             }
+        }
+        if LoginConnect.signsInToChatGPT(provider: known, apiKey: apiKey, readStdin: readStdin) {
+            let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1
+            switch LoginCodexChatGPT.connect(
+                environment: environment, deviceCode: deviceCode, atTerminal: atTerminal, say: { ctx.writeStderr($0) })
+            {
+            case .failure(let failure): try ctx.fail("rv login connect: \(failure.message)\n")
+            case .success(var text):
+                if let profile {
+                    switch InitRun.attachSecret(
+                        CodexChatGPTLogin.secretName, profileID: profile, configDirectory: environment.configDirectory)
+                    {
+                    case .failure(let failure):
+                        text += "warning: stored but not wired into profile \(DisplayedText.field(profile)): \(failure.message)\n"
+                    case .success(true):
+                        text += "Wired \(CodexChatGPTLogin.secretName) into profile \(DisplayedText.field(profile)).\n"
+                    case .success(false):
+                        break
+                    }
+                }
+                ctx.writeStdout(text)
+            }
+            return
         }
         let acquired: (value: Data, origin: String)?
         if let agent = known.agent {
@@ -462,9 +516,27 @@ struct LoginLogout: AsyncParsableCommand {
 
     func run() throws {
         let ctx = CommandContext.current(command: "login logout", json: false, robot: false, plain: true, noColor: true)
-        switch LoginRun.logout(provider: provider, environment: .live(home: try ctx.requireHome())) {
+        let environment = SecretsEnvironment.live(home: try ctx.requireHome())
+        var text = ""
+        // Codex: both the ChatGPT sign-in and an API key go.
+        let known = LoginProvider.named(provider)
+        if known?.agent == .codex || known?.id == "codex-chatgpt" {
+            switch LoginCodexChatGPT.logout(environment: environment) {
+            case .failure(let failure): try ctx.fail("rv login logout: \(failure.message)\n")
+            case .success(let line): text += line ?? ""
+            }
+            var apiKeyHeld = false
+            if case .success(let configuration) = SecretsRun.configuration(environment) {
+                apiKeyHeld = configuration.secret(named: BoxAgentLogin.codex.recipe.secretName) != nil
+            }
+            if known?.id == "codex-chatgpt" || apiKeyHeld == false {
+                ctx.writeStdout(text.isEmpty ? "No Codex login was connected.\n" : text)
+                return
+            }
+        }
+        switch LoginRun.logout(provider: provider, environment: environment) {
         case .failure(let failure): try ctx.fail("rv login logout: \(failure.message)\n")
-        case .success(let text): ctx.writeStdout(text)
+        case .success(let line): ctx.writeStdout(text + line)
         }
     }
 }
