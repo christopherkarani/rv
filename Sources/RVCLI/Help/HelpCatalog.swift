@@ -1096,6 +1096,9 @@ enum HelpCatalog {
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
+                HelpRow(name: "claude", description: "Claude subscription: runs `claude setup-token`, you paste the token (CLAUDE_CODE_OAUTH_TOKEN, api.anthropic.com)"),
+                HelpRow(name: "codex", description: "Codex with an OpenAI API key (OPENAI_API_KEY, api.openai.com)"),
+                HelpRow(name: "agy", description: "Antigravity with a Gemini API key (GEMINI_API_KEY, generativelanguage.googleapis.com)"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--stdin", description: "Skip importing; read the token from stdin (hidden prompt on a terminal)"),
@@ -1118,6 +1121,7 @@ enum HelpCatalog {
             "rv login",
             "rv login connect vercel",
             "printf %s \"$VERCEL_TOKEN\" | rv login connect vercel --stdin",
+            "rv login connect claude",
             "rv login check github",
         ]
     )
