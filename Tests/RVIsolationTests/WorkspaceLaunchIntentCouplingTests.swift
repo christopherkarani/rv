@@ -89,11 +89,13 @@ struct WorkspaceLaunchIntentCouplingTests {
 
     #if os(macOS)
     @Test func intentAloneCannotAuthorizeLaunchOperations() throws {
-        // The semantic object exists and digests, yet no launch operation
-        // becomes reachable: authorization still denies every launch op for
-        // every component role, including fully trusted ones. The
+        // The semantic object exists and digests, yet no identity launch
+        // becomes reachable: authorization still denies both identity ops
+        // for every component role, including fully trusted ones. The
         // identity-launch door behind the fence answers
         // requiresOperatorPermit and never spawns (see HostRedemptionTests).
+        // The legacy box-session launches mint no AgentInstance and open to
+        // the pinned CLI alone (docs/security/box-permits.md).
         let digest = try custom(arguments: ["hello"]).get().canonicalDigest
         #expect(digest.sha256Hex.utf8.count == 64)
         // Step 8: exhaustive over every representable role.
@@ -118,8 +120,10 @@ struct WorkspaceLaunchIntentCouplingTests {
                 componentRole: role
             )
             for operation in operations {
+                let identity = operation == .launchAgentRuntime || operation == .launchCustomRuntime
                 #expect(
-                    WorkspaceOperationAuthorization.permits(operation, peer: peer) == false,
+                    WorkspaceOperationAuthorization.permits(operation, peer: peer)
+                        == (identity == false && role == .cli),
                     "operation \(operation) with role \(String(describing: role))"
                 )
             }

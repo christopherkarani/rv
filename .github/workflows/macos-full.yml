@@ -554,8 +554,10 @@ jobs:
   # RV_CI_PEER_TRUST=1. Installs development peer trust with the runner's
   # passwordless sudo, runs the 55 TRANSITIONAL-PEER-AUTH tests, and always
   # removes the trust. Non-blocking while the tests still connect from the
-  # unhardened test runner (no component role); the D13 rewrite drives the
-  # installed, pinned rv CLI instead.
+  # unhardened test runner (no component role). The installed, pinned rv
+  # CLI path is proven on every PR by Scripts/box-door-proof.py (pr.yml,
+  # macos essentials); these in-process tests stay a draft until the test
+  # runner can hold a role.
   macos-peer-trust:
     name: macos peer trust (draft)
     needs: gate
