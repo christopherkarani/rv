@@ -750,6 +750,7 @@ public struct GatedEvaluate: Sendable {
               HookDeadline.permitsSideEffects(), let home,
               let keep = UndoHookPoint.request(
                   for: finished, command: request.command, cwd: cwd, host: host, reason: .asked),
+              UndoHookPoint.keepsTheRightRepository(keep, command: request.command),
               UndoHookPoint.keepWholly(keep, home: home)
         else { return nil }
         let row = denialRow(
@@ -882,6 +883,16 @@ public struct GatedEvaluate: Sendable {
             mode = .enforce
             floorRaised = evaluated.decision == .allow && floored.decision != .allow
         }
+        // An ask-tier deny speaks for the whole command only when no other
+        // part of it stops: `git branch -D tmp && git reset --hard` is the
+        // reset's stop, never a prompt about the branch. Watch mode's
+        // would-be is the same stop.
+        if case .shell(let request, let inputs, _) = door, let stop = stopTierSegment(
+            result, request: request, inputs: inputs, cwd: cwd, home: home, now: now)
+        {
+            if mode == .enforce { return .enforced(stop, floorRaised: floorRaised) }
+            result = stop
+        }
         switch (mode, door) {
         case (.observe, .file):
             return .observed(result.observedAllow, wouldBe: result, floorsWouldBe: false)
@@ -948,6 +959,35 @@ public struct GatedEvaluate: Sendable {
             }
             return .enforced(judged.result, floorRaised: floorRaised)
         }
+    }
+
+    /// The first part of `result`'s command that stops on its own, when
+    /// `result` is an ask-tier deny (`AskTier.ask`) of a command made of
+    /// several parts (chained segments, launched commands, shell payloads,
+    /// each read by `segmentVerdict`). A part counts when it allows, is ask
+    /// tier too, or is a stop the lean list cuts. Nil: the ask stands.
+    private func stopTierSegment(
+        _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
+        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date
+    ) -> EvaluationResult? {
+        guard case .deny = result.decision, AskTier.of(result) == .ask,
+              let read = segmentVerdict(.shell(request, inputs: inputs, isPeek: false), cwd: cwd, home: home, now: now)
+        else { return nil }
+        let segments = ObserveFloor.catastropheSegments(request.command, inTime: { true }) ?? []
+        for segment in segments where segment != request.command.rawValue {
+            let verdict = read(ShellCommand(rawValue: segment))
+            switch verdict.decision {
+            case .allow:
+                continue
+            case .indeterminate:
+                return verdict
+            case .deny:
+                if AskTier.of(verdict) == .ask { continue }
+                if inputs.stops == .lean, LeanStops.isCut(verdict, command: segment, cwd: cwd) { continue }
+                return verdict
+            }
+        }
+        return nil
     }
 
     /// The watched posture for a deny the lean stop list cuts

@@ -34,6 +34,29 @@ struct AskRoutingTests {
         #expect(await tier("git push --force origin feature").1 == .stop)
         #expect(await tier("git stash clear").1 == .stop)
         #expect(await tier("claude -p 'fix it'").0 == .allow)
+        // The ask speaks for the whole command only when no part of it stops.
+        #expect(await tier("git branch -D feature && git reset --hard").1 == .stop)
+        #expect(await tier("git branch -D feature; git stash clear").1 == .stop)
+        #expect(await tier("git branch -D feature && echo done") == (.ask, .ask))
+    }
+
+    @Test(
+        "no prompt: a branch delete aimed at another repository has no way back and stops",
+        arguments: ["git -C %@ branch -D feature", "git --git-dir=%@/.git branch -D feature",
+                    "GIT_DIR=%@/.git git branch -D feature", "cd %@ && git branch -D feature"]
+    )
+    func noPromptOtherRepositoryStops(template: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let other = try GitFixture.repository()
+        defer { try? FileManager.default.removeItem(at: other) }
+        let command = template.replacingOccurrences(of: "%@", with: other.path)
+        let result = await AgentPromptContext.$current.withValue(AgentPrompt.none) {
+            await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: command), cwd: place.cwd, home: place.lean,
+                grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty }, host: .hook(.codex))
+        }
+        #expect(result.decision != .allow, "\(command) must not run without its own way back")
     }
 
     @Test("prompt per agent and mode")

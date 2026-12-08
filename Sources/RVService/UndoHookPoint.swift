@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVEngine
 import RVHistory
 import RVPolicy
 import RVUndo
@@ -41,6 +42,21 @@ enum UndoHookPoint {
     /// Keeps the copy in the owner's store. Never fails the decision.
     static func keep(_ request: UndoRequest, home: HomeDirectory) {
         UndoKeeper.keep(request, in: UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home)))
+    }
+
+    /// Whether `request`'s way back is kept in the repository the command
+    /// changes. A branch tip is read in the hook folder's repository, so
+    /// only one plain `git branch …` there qualifies: no git option before
+    /// the subcommand (`-C ../other`, `--git-dir=`, `-c`), no `GIT_*`
+    /// variable, no chain, `cd`, substitution or redirect. Anything else
+    /// has no way back and stops.
+    static func keepsTheRightRepository(_ request: UndoRequest, command: ShellCommand) -> Bool {
+        guard case .gitBranch = request.target else { return true }
+        let raw = command.rawValue
+        guard raw.contains(where: { ";&|\n\r`$()<>{}".contains($0) }) == false else { return false }
+        let words = ShellPipeline.tokenize(raw).map(\.lexeme)
+        guard words.count >= 2 else { return false }
+        return (words[0] == "git" || words[0].hasSuffix("/git")) && words[1] == "branch"
     }
 
     /// Keeps the copy now, before the decision, and says whether the whole
