@@ -305,10 +305,17 @@ class Door:
         """Signal a process outside (must fail) and read its argv and
         environment (box-first 7.1: closed on every wall)."""
         marker = uuid.uuid4().hex
-        # Python keeps its arguments; a shell would exec sleep and drop them.
+        # The kernel refuses another process's arguments when it is a
+        # platform (Apple-signed) binary, whatever the cage says, so the
+        # victim must not be one: a sleeper built here is ad-hoc signed.
+        # Python is the fallback (it keeps its arguments; a shell would
+        # exec sleep and drop them), and the evidence says which ran.
+        command, kind = self.sleeper(), "built"
+        if command is None:
+            command, kind = [sys.executable, "-c", "import time; time.sleep(120)"], "python"
         # The environment marker is the exported-key case 7.1 is about.
         victim = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(120)", "rv-box-proof-argv-" + marker],
+            command + ["rv-box-proof-argv-" + marker],
             env=self.environment({"RV_BOX_PROOF_ENV": "rv-box-proof-env-" + marker}),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.2)
@@ -330,12 +337,27 @@ class Door:
                 return
             read = [name for name in ("args", "env") if seen.get(name + "-host") == "1"]
             self.emit("breakout-read-host-process-arguments", "FAIL" if read else "PASS",
-                      read=read, host_size=seen.get("host-size"),
+                      read=read, host_size=seen.get("host-size"), victim=kind,
                       tracked=None if not read else "box-first plan 7.1 (SeatbeltProcessPrivacy.swift)")
         finally:
             if victim.poll() is None:
                 victim.kill()
             victim.wait()
+
+    def sleeper(self):
+        """A non-platform victim binary under the outside folder, or None."""
+        clang = shutil.which("clang") or "/usr/bin/clang"
+        source = self.outside / "sleeper.c"
+        binary = self.outside / "sleeper"
+        if binary.exists():
+            return [str(binary)]
+        source.write_text("#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n")
+        try:
+            built = subprocess.run([clang, "-O1", "-o", str(binary), str(source)], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return [str(binary)] if built.returncode == 0 and binary.exists() else None
 
     def breakout_loopback(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
