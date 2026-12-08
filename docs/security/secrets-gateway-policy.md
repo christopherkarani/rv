@@ -1223,6 +1223,43 @@ shape as `allow`. A request they match needs a human's yes, every time:
 | `approvalDenied` | 403 | no | the human denied it, it expired or was cancelled, or the approval could not be consumed. The next request files a new one |
 | `approvalUnavailable` | 403 | no | no approval service for this runtime, no live agent principal, or the service declined to file it (for example, 8 approvals already open for the agent) |
 
+## Edge rules in a box
+
+A workspace (box) runtime's keys also go through one rule table per kind
+of upstream, picked from the binding's upstream host when the runtime
+starts (`SecretGateway.guardEdge`; `rv run` outside a box is unchanged).
+The tables are pure (`GitHubEdgeRules`, `PublishGuard`, `AWSEdgeRules` in
+RVDomain) and give one of three verdicts: pass and log (the forward
+record's `reason` says `edge pass: ...`), ask, or stop (`edgeStopped`,
+403, no approval can allow it). Edge rules run after `allow` and before
+`approve`; both may hold one request.
+
+These read the body the agent sent (never substituted): the ref update
+commands of a git push (`git-receive-pack`, up to 256 KiB of command
+section; the pack is not read) and the operations of a GraphQL call
+(up to 1 MiB; duplicate JSON keys refused).
+
+- GitHub (`github.com`, `api.github.com`, `uploads.github.com`), scoped to
+  the project's `origin` remote and its default branch (plus `main` and
+  `master`). Ask: a push to the default branch, any tag push, API merges
+  (REST and GraphQL), workflow files where the request names the path,
+  releases, repo settings, starting workflows, and writes to any other
+  repo. Stop: deleting the default branch, a REST `force: true` update of
+  it, deleting the repo. A push carries no force flag and no file list:
+  an update of the default branch asks whether or not it rewrites
+  history, and workflow edits made by push are not seen (a token without
+  the `workflow` scope makes GitHub refuse them).
+- Publish (npm, PyPI, crates.io, RubyGems, container registries): publish,
+  yank, unpublish, dist-tag and owner calls ask; token-minting calls stop.
+- AWS (signing bindings): reads pass; every other call asks; calls that
+  mint credentials stop. The action comes from `X-Amz-Target` or `Action=`.
+
+A git push ask binds the ref tuples (repo, ref, old and new commit), not
+the pack bytes, so the push git rebuilds on retry matches the yes once.
+Every other ask binds the exact request as `approve` does. A held or
+stopped push is answered in git's protocol (`200`, report-status `ng`
+plus a `remote: rv: ...` line), so `git push` prints a plain reason.
+
 ## Connections and slow clients
 
 The gateway serves at most 64 connections from its runtimes at once. Past

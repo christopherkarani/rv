@@ -307,6 +307,13 @@ final class SecretLaunchBroker: @unchecked Sendable {
         gateway.bind(lease.placeholders, approver: approver)
     }
 
+    /// Box launches read every request through the edge rule tables
+    /// (GitHub, publish, AWS); `projectRoot` names the project whose remote scopes GitHub.
+    func guardEdge(_ lease: SecretLease, projectRoot: String) {
+        guard lease.placeholders.isEmpty == false else { return }
+        gateway.guardEdge(lease.placeholders, scope: GitHubEdgeScope.read(projectRoot: projectRoot))
+    }
+
     func revoke(_ lease: SecretLease) {
         gateway.revoke(lease.placeholders)
     }

@@ -34,6 +34,7 @@ struct SecretGatewayRefusalCodeTests {
         (.awsUnsignedPayload, "awsUnsignedPayload"),
         (.awsCredentialsInResponse, "awsCredentialsInResponse"),
         (.requestTimeout, "requestTimeout"),
+        (.edgeStopped, "edgeStopped"),
     ]
 
     @Test func everyRefusalCodeIsPinned() {

@@ -66,6 +66,7 @@ struct AuditReasonCodeTests {
         (.secretAWSUnsignedPayload, "rv.secret.aws-unsigned-payload"),
         (.secretAWSCredentialsInResponse, "rv.secret.aws-credentials-in-response"),
         (.secretRequestTimeout, "rv.secret.request-timeout"),
+        (.secretEdgeStopped, "rv.secret.edge-stopped"),
         (.secretRefusedOther, "rv.secret.refused-other"),
         (.admissionDenied, "rv.admission.denied"),
         (.admissionRejected, "rv.admission.rejected"),
