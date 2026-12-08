@@ -5,17 +5,26 @@ rv review. Approval happens in RVOperatorUI (or `rv unlock`); the
 agent retries afterwards, so rv's policy `ask` blocks (leftover-ask-as-
 permit: host Allow would run the tool with no RV approval).
 
-The one host ask is rv's infrastructure ask: rv could not check the call
-at all (rvd unreachable, slow or dropped — rv's own native ask, with
-exactly the C hook's text — or the whole rv process past
-RV_HOOK_TIMEOUT_S). There is no rv verdict to bypass, so Claude Code's
-permission prompt lets a person decide. It is forwarded only when all of
-these hold, and blocks otherwise:
-- RV_HOOK_WHEN_DOWN is not "deny";
+Two host asks reach Claude Code's permission prompt.
+
+rv's ask tier: rv itself decided a person should answer in the agent's own
+prompt (`git branch -D`, a nested agent with approvals off). rv writes it
+as a native ask whose reason starts with _RV_ASK_PREFIX, exit 0, with no
+top-level decision; Claude Code's prompt asks (its `dontAsk` mode refuses
+it, as the person told it to). rv routes it there only for the permission
+modes that have a prompt, so it is forwarded as rv wrote it.
+
+rv's infrastructure ask: rv could not check the call at all (rvd absent —
+rv's own native ask, with exactly the C hook's text). There is no rv
+verdict to bypass, so Claude Code's permission prompt lets a person
+decide. It is forwarded only when all of these hold, and blocks otherwise:
+- RV_HOOK_WHEN_DOWN is exactly "ask" (unset stops, as in the C hook);
 - the hook request's permission_mode is one of _HUMAN_PROMPT_MODES;
 - Claude Code says the session is attended (_session_attended);
 - the owner has not pinned "block" in config.json (_owner_pinned_block).
-Install problems, unusable rv output and any other native ask block.
+The whole rv process past RV_HOOK_TIMEOUT_S (a slow rv may be holding a
+decision), install problems, unusable rv output and any other native ask
+block.
 
 Extra hookSpecificOutput keys can fail-open a deny — wrapper-owned JSON
 uses documented fields only. Allow is empty stdout exit 0. Deny and ask
@@ -54,6 +63,10 @@ _INFRA_ASK_TEXT = (
     "overloading rvd. Approve only if you expected it. %s"
 )
 _SUBJECT_MAX = 300
+# rv's ask-tier native ask (Sources/RVHooks/HookDispatch.swift
+# `nativeAskWire`) prefixes rv's reason with this; the C hook's down texts
+# start with "\u2715 Stopped".
+_RV_ASK_PREFIX = "rv: "
 _TOO_LONG_TO_ASK = (
     "The command or path is too long to show in full for approval, so rv "
     "blocked it instead of asking."
@@ -295,6 +308,8 @@ def _guard(raw):
 def _resolve(mapped, envelope, tool):
     if mapped["action"] == "allow":
         return mapped
+    if mapped["action"] == "rv_ask":
+        return {"action": "host_ask", "reason": mapped.get("reason")}
     if mapped["action"] == "unchecked":
         # rv could not check the call: a person decides in Claude Code's
         # prompt when one will reach them; otherwise it blocks.
@@ -319,9 +334,10 @@ def _resolve(mapped, envelope, tool):
 
 
 def _forwards_infra_ask(envelope, environ):
-    # RV_HOOK_WHEN_DOWN may only tighten: "deny" blocks every
-    # infrastructure path, as it does in the C hook.
-    if environ.get("RV_HOOK_WHEN_DOWN") == "deny":
+    # As in the C hook: only an owner's explicit "ask" brings the prompt
+    # back; unset, "deny" or anything else stops, since an agent can stop
+    # rvd to get a prompt it then talks the person through.
+    if environ.get("RV_HOOK_WHEN_DOWN") != "ask":
         return False
     return (
         _host_prompts_human(envelope.get("permission_mode"))
@@ -478,11 +494,8 @@ def _spawn_rv_hook(host, stdin):
     except FileNotFoundError:
         return {"action": "block", "reason": _missing_reason()}
     except subprocess.TimeoutExpired:
-        return {
-            "action": "unchecked",
-            "layer": "rv did not answer within %gs" % RV_HOOK_TIMEOUT_S,
-            "reason": _timeout_reason(),
-        }
+        # A slow rv may be holding a decision: it stops, never prompts.
+        return {"action": "block", "reason": _timeout_reason()}
     except OSError as error:
         return {"action": "block", "reason": _spawn_failed_reason(error)}
     return _map_rv_hook_result(completed.stdout, completed.returncode)
@@ -503,11 +516,10 @@ def _map_rv_hook_result(stdout, exit_code):
                 "reason": parsed.get("reason") if isinstance(parsed.get("reason"), str) else "",
             }
         hook = parsed.get("hookSpecificOutput")
-        # rv's own native ask: rvd was unreachable, slow or dropped, so rv
-        # could not check the call. rvd itself never answers a native ask
-        # (Step 8B), so only the C hook's exact down texts count; any other
-        # native ask blocks with its text. The C hook writes it with exit 0
-        # and no top-level decision; anything else is not that reply.
+        # rv's own native asks, both written with exit 0 and no top-level
+        # decision: the C hook's exact down texts (rvd absent, so rv could
+        # not check the call), and rv's ask tier (reason prefixed with
+        # _RV_ASK_PREFIX). Any other native ask blocks with its text.
         if isinstance(hook, dict) and hook.get("permissionDecision") == "ask":
             reason = hook.get("permissionDecisionReason")
             if (
@@ -517,6 +529,14 @@ def _map_rv_hook_result(stdout, exit_code):
                 and _down_layer(reason) is not None
             ):
                 return {"action": "unchecked", "layer": _down_layer(reason), "reason": reason}
+            if (
+                exit_code == 0
+                and "decision" not in parsed
+                and isinstance(reason, str)
+                and reason.startswith(_RV_ASK_PREFIX)
+                and len(reason) > len(_RV_ASK_PREFIX)
+            ):
+                return {"action": "rv_ask", "reason": reason}
             return {
                 "action": "block",
                 "reason": _blocking_reason(reason or parsed.get("systemMessage")),

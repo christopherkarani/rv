@@ -5,7 +5,7 @@
 /// - `stop`: the deny stops on every agent, with a one-line unlock
 ///   (`rv allow-once`), as every ask did in rv 0.3.0.
 /// - `ask`: risky but often right. Where the agent has a prompt (Claude
-///   Code, Cursor) the agent's own prompt asks. Where it has none (Codex
+///   Code) the agent's own prompt asks. Where it has none (Codex, Cursor
 ///   and the rest, Claude Code in bypass mode) it runs only after rv kept a
 ///   way back (a copy, or the commit a deleted branch pointed at), and is
 ///   logged as "would ask"; with no way back it stops.
@@ -51,14 +51,17 @@ public enum AskTier: Sendable, Equatable {
 /// Whether the agent asking can put a question to a person.
 public enum AgentPrompt: Sendable, Equatable {
     /// The agent shows its own permission prompt (Claude Code in default,
-    /// plan, acceptEdits or auto mode; Cursor).
+    /// plan, acceptEdits or auto mode).
     case native
     /// The agent refuses anything it would ask about (Claude Code
     /// `dontAsk`): an ask is still sent, and the agent turns it into a
     /// refusal, as the person told it to.
     case refuses
     /// Nobody can be asked (Codex and the other hosts, Claude Code in
-    /// `bypassPermissions`).
+    /// `bypassPermissions`). Cursor is here too: its hook `ask` is not
+    /// reliably shown to a person (auto-run, background agents,
+    /// `cursor-agent --force`), and rv's Cursor adapter turns it into a
+    /// deny, so a prompt there would be a stop without its unlock code.
     case none
 
     /// The prompt `host` offers, from the permission mode it reported.
@@ -70,9 +73,7 @@ public enum AgentPrompt: Sendable, Equatable {
             case "dontAsk": return .refuses
             default: return .native
             }
-        case .cursor:
-            return .native
-        case .grok, .pi, .opencode, .openclaw, .hermes, .codex, .antigravity, .muse:
+        case .cursor, .grok, .pi, .opencode, .openclaw, .hermes, .codex, .antigravity, .muse:
             return .none
         }
     }

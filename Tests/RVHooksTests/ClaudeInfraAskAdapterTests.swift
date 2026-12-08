@@ -6,7 +6,7 @@ import Testing
 /// rv's infrastructure ask (rvd unreachable, slow or dropped, or the whole
 /// rv process past the adapter budget) reaches the human as Claude Code's
 /// own permission prompt, but only when every gate holds:
-/// `RV_HOOK_WHEN_DOWN` is not `deny`, the permission mode is one where Claude
+/// `RV_HOOK_WHEN_DOWN` is exactly `ask` (unset stops), the permission mode is one where Claude
 /// Code puts a hook `ask` to a person, and Claude Code marks the session as
 /// attended. Everything else keeps blocking.
 struct ClaudeInfraAskAdapterTests {
@@ -19,8 +19,9 @@ struct ClaudeInfraAskAdapterTests {
     /// same way: no proof a person will be asked.
     static let nonPromptingModes: [String?] = [nil, "bypassPermissions", "dontAsk", "", "Default", "manual", "yolo"]
 
-    /// What Claude Code sets for an interactive session it knows is attended.
-    static let attended = ["CLAUDE_CODE_SESSION_ATTENDED": "1"]
+    /// What Claude Code sets for an interactive session it knows is
+    /// attended, with the owner's opt-in to a prompt for an absent rvd.
+    static let attended = ["CLAUDE_CODE_SESSION_ATTENDED": "1", "RV_HOOK_WHEN_DOWN": "ask"]
 
     static let marker = "rv could not check this call"
 
@@ -303,16 +304,60 @@ struct ClaudeInfraAskAdapterTests {
         #expect(reason == Self.prompt(layer: layer, reason: message))
     }
 
-    /// The rv process running past the adapter budget is infrastructure.
-    @Test func timeout_asksTheHuman() async throws {
+    /// The rv process running past the adapter budget may be holding a
+    /// decision: it stops, even where the owner asked for a prompt.
+    @Test func timeout_blocksEvenWhenAsked() async throws {
         let run = try await runPythonAdapter(
             host: .claude, stub: .sleep(seconds: 5), timeoutSeconds: "0.3",
             eventFields: ["permission_mode": "default"], environment: Self.attended)
+        let reason = try expectFailClosed(host: .claude, run: run)
+        #expect(reason == "rv did not answer within 0.3s; the daemon may be busy or stopped. Run `rv doctor`.")
+    }
+
+    /// `RV_HOOK_WHEN_DOWN` unset (the default) or any value but `ask`: a
+    /// down rvd stops, as in the C hook.
+    @Test(arguments: [nil, "", "Ask", "allow", "deny"] as [String?])
+    func daemonDown_blocksUnlessAskedFor(_ whenDown: String?) async throws {
+        var environment = ["CLAUDE_CODE_SESSION_ATTENDED": "1"]
+        environment["RV_HOOK_WHEN_DOWN"] = whenDown
+        let run = try await runPythonAdapter(
+            host: .claude, stub: daemonDownWire(.claude), eventFields: ["permission_mode": "default"],
+            environment: environment)
+        let reason = try expectFailClosed(host: .claude, run: run)
+        #expect(reason == daemonUnreachableMessage, "\(whenDown ?? "unset")")
+    }
+
+    /// rv's ask tier (`git branch -D`): rv's own native ask, its reason
+    /// prefixed `rv: `, reaches Claude Code's prompt as rv wrote it, with no
+    /// infrastructure gate (rv routed it by permission mode already).
+    @Test(arguments: ["default", "acceptEdits", "dontAsk"])
+    func rvAskTier_reachesThePrompt(_ mode: String) async throws {
+        let text = "rv: git branch deletion or forced ref updates require explicit user approval."
+        // The wire rv's hook door writes (`nativeAskWire`), byte for byte.
+        let wire = try #require(ClaudeHostCodec().encodeNativeAsk(reason: text))
+        let run = try await runPythonAdapter(
+            host: .claude, stub: .stdout(wire.stdout, exit: wire.exitCode), eventFields: ["permission_mode": mode],
+            environment: [:])
         let reason = try expectClaudeAsk(run)
-        #expect(
-            reason == Self.prompt(
-                layer: "rv did not answer within 0.3s",
-                reason: "rv did not answer within 0.3s; the daemon may be busy or stopped. Run `rv doctor`."))
+        #expect(reason == text, "\(mode)")
+    }
+
+    /// Only rv's exact ask-tier shape is forwarded: a non-zero exit, a
+    /// top-level decision beside it, or a bare prefix blocks.
+    @Test func rvAskTier_otherShapesBlock() async throws {
+        let text = "rv: git branch deletion or forced ref updates require explicit user approval."
+        let stubs: [AdapterStub] = [
+            claudeAskWire(reason: text, exit: 2),
+            claudeAskWire(reason: "rv: "),
+            .stdout(
+                "{\"decision\":\"deny\",\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"\(text)\"}}\n",
+                exit: 0),
+        ]
+        for stub in stubs {
+            let run = try await runPythonAdapter(
+                host: .claude, stub: stub, eventFields: ["permission_mode": "default"], environment: Self.attended)
+            _ = try expectFailClosed(host: .claude, run: run)
+        }
     }
 
     @Test func timeout_blocksUnderBypass() async throws {

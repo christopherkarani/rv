@@ -66,7 +66,7 @@ struct AskRoutingTests {
         #expect(AgentPrompt.of(host: .claude, permissionMode: "auto") == .native)
         #expect(AgentPrompt.of(host: .claude, permissionMode: "dontAsk") == .refuses)
         #expect(AgentPrompt.of(host: .claude, permissionMode: "bypassPermissions") == AgentPrompt.none)
-        #expect(AgentPrompt.of(host: .cursor, permissionMode: nil) == .native)
+        #expect(AgentPrompt.of(host: .cursor, permissionMode: nil) == AgentPrompt.none)
         #expect(AgentPrompt.of(host: .codex, permissionMode: "default") == AgentPrompt.none)
     }
 
@@ -152,8 +152,19 @@ struct AskRoutingTests {
         for mode in ["default", "acceptEdits", "dontAsk"] {
             let wire = await hookWire(host: .claude, stdin: Self.claudeStdin(mode: mode), world: Self.world(Self.branchDelete()))
             #expect(wire.stdout.contains(#""permissionDecision":"ask""#), "\(mode)")
+            // The prefix rv's Claude adapter forwards on (`_RV_ASK_PREFIX`).
+            #expect(wire.stdout.contains(#""permissionDecisionReason":"rv: "#), "\(mode)")
             #expect(wire.exitCode == 0)
         }
+    }
+
+    @Test("Cursor gets no prompt: the stop rvd sent, never a permission ask")
+    func cursorGetsStop() async {
+        let stdin =
+            #"{"hook_event_name":"beforeShellExecution","command":"git branch -D feature","cwd":"/tmp/ws","conversation_id":"c1"}"#
+        let wire = await hookWire(host: .cursor, stdin: stdin, world: Self.world(Self.branchDelete()))
+        #expect(wire.stdout.contains(#""permission":"deny""#), "\(wire.stdout)")
+        #expect(wire.stdout.contains(#""permission":"ask""#) == false)
     }
 
     @Test("Claude Code in bypass mode and Codex get no prompt: the stop rvd sent")
