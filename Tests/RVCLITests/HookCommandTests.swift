@@ -143,7 +143,7 @@ private func runHonorHook(
     let client = try isolatedClient(transport: nil)
     var hook = Hook()
     hook.host = host
-    // Pin the default RV_HOOK_WHEN_DOWN posture (ask) regardless of the
+    // Pin the default RV_HOOK_WHEN_DOWN posture (stop) regardless of the
     // developer's own environment.
     let outcome = await CLIProcess.$context.withValue(CLIProcess.Context(environment: [:])) {
         await hook.run(stdin: stdin, client: client)
@@ -325,26 +325,26 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.stdout.contains("core.secrets") == false)
 }
 
-@Test func hookClaudeFileEnv_asksWithoutServiceTransport() async throws {
-    // Daemon down on an ask-capable host: the human decides in Claude
-    // (RV_HOOK_WHEN_DOWN default); never an allow, never file contents.
+@Test func hookClaudeFileEnv_stopsWithoutServiceTransport() async throws {
+    // Daemon down on an ask-capable host: stop by default (an agent can
+    // break rvd to reach a prompt); never an allow, never file contents.
     let wire = try await runHonorHook(
         stdin: try hostFixture("claude", "deny-file-env.json"),
         host: .claude
     )
     #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\""))
+    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
     #expect(wire.stdout.contains(daemonDownReason))
     #expect(wire.stdout.contains("core.secrets") == false)
 }
 
-@Test func hookCursorFileSsh_asksPermissionWhenDaemonDown() async throws {
+@Test func hookCursorFileSsh_stopsWhenDaemonDown() async throws {
     let wire = try await runHonorHook(
         stdin: try hostFixture("cursor", "deny-file-ssh.json"),
         host: .cursor
     )
     #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permission\":\"ask\""))
+    #expect(wire.stdout.contains("\"permission\":\"deny\""))
     #expect(wire.stdout.contains("\"permissionDecision\"") == false)
 }
 
@@ -484,13 +484,13 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == expected.exit)
 }
 
-@Test func hookClaudeOrdinaryFile_asksWithoutServiceTransport() async throws {
+@Test func hookClaudeOrdinaryFile_stopsWithoutServiceTransport() async throws {
     let wire = try await runHonorHook(
         stdin: try hostFixture("claude", "allow-non-shell-read.json"),
         host: .claude
     )
     #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permissionDecision\":\"ask\""))
+    #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
     #expect(wire.stdout.contains(daemonDownReason))
 }
 
@@ -829,13 +829,13 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["permission"] as? String == "allow")
 }
 
-@Test func hookCursorOrdinaryFile_asksWithoutServiceTransport() async throws {
+@Test func hookCursorOrdinaryFile_stopsWithoutServiceTransport() async throws {
     let wire = try await runHonorHook(
         stdin: try hostFixture("cursor", "allow-non-shell-read.json"),
         host: .cursor
     )
     #expect(wire.exitCode == 0)
-    #expect(wire.stdout.contains("\"permission\":\"ask\""))
+    #expect(wire.stdout.contains("\"permission\":\"deny\""))
     #expect(wire.stdout.contains("\"permissionDecision\"") == false)
     #expect(wire.stdout.contains(daemonDownReason))
 }

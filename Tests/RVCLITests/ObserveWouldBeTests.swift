@@ -145,9 +145,10 @@ struct ObserveWouldBeTests {
             "git push --force origin main",
             "git clean -fdx",
             // `dd … of=/dev/disk0` is catastrophic: stopped in every mode
-            // (`observeFloorBlocks`). A disk-level rule that is not watched
-            // stays a would-be.
-            "lvremove vg0/scratch",
+            // (`observeFloorBlocks`). A core stop that is not watched stays
+            // a would-be. (Disk-admin rules such as `lvremove` are off the
+            // lean list, so enforce no longer stops them by default.)
+            "git stash clear",
             // `unwrap-limited`, a hard deny the observe floors leave observed.
             "env env env env env env env env env env ls",
         ]
