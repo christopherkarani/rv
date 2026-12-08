@@ -99,7 +99,8 @@
           "linux"
         ],
         "ci": "pr / swift test"
-      }
+      },
+      "last_run": "2026-12-08 linux: PROVED, 2 known gaps (rm -rf /tmp/... stopped)"
     },
     {
       "id": "STOP-01",
@@ -121,7 +122,8 @@
           "macos"
         ],
         "ci": "pr / swift test"
-      }
+      },
+      "last_run": "2026-12-08 linux container: needs node to play OpenClaw (CI has it)"
     },
     {
       "id": "STOP-02",
@@ -204,7 +206,8 @@
           "macos"
         ],
         "ci": null
-      }
+      },
+      "last_run": "2026-12-08 linux: FAILED, pre-commit.rv-saved not written after rv installs its commit hook; script drift or regression, needs triage"
     },
     {
       "id": "RUN-01",
@@ -271,7 +274,8 @@
           "linux"
         ],
         "ci": null
-      }
+      },
+      "last_run": "2026-12-08 linux: FAILED, rv mcp serve answers tools/list with an error; likely the fixture server now needs a sandbox (72fbabd4); needs triage"
     },
     {
       "id": "INST-01",
