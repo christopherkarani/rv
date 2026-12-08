@@ -45,14 +45,21 @@
  * path used, so a hard link to another program's socket made inside a
  * write root would pass):
  *
- *   - `listen` on one: this process listens on its copy and records it;
- *   - `connect` to a path: made only when the socket bound there is
- *     listening and is one this process listened on for the cage (the
- *     kernel's socket diagnostics map the path's inode to the socket),
- *     through an O_PATH descriptor of that inode, so the path cannot be
- *     swapped in between;
- *   - an abstract address: handed to the kernel from ABI 6, where
- *     Landlock scopes abstract sockets to the cage, refused below it.
+ *   - `listen` on one: this process listens on its copy and records it,
+ *     so the socket carries this process's credentials; an abstract
+ *     name listens only from ABI 6, where Landlock scopes abstract
+ *     sockets to the cage, and is read from the socket itself;
+ *   - `connect` to a path or an abstract name (stream and sequenced-
+ *     packet sockets; a datagram one is refused): made by this process,
+ *     on a socket of its own, with the address it read once, and kept
+ *     only when the socket reached is one this process listened on for
+ *     the cage (its credentials, SO_PEERCRED; and first, where the
+ *     kernel's socket diagnostics can be read, its inode). That socket
+ *     then takes the place of the cage's descriptor
+ *     (SECCOMP_IOCTL_NOTIF_ADDFD). The cage's address is never handed
+ *     back to the kernel, which would read it again from memory the
+ *     cage can rewrite in between;
+ *   - `bind`: handed back to the kernel unread, below.
  *
  * Below Landlock ABI 6, which scopes signals to the cage, the agent
  * cage's signals come here too (`kill`, `tkill`, `tgkill`,
@@ -62,13 +69,17 @@
  * at a process group passes only when every member is the cage's; `-1`
  * (everyone) and anything else answer EPERM, as Landlock's scope does.
  * The target is a number, so what was judged is what the kernel gets,
- * short of the target exiting and its pid being reused in between.
+ * short of the target exiting and its pid being reused in between. A
+ * pidfd is not a number: the cage could point the descriptor at another
+ * process after it was judged, so this process sends that signal itself,
+ * through its own copy of the descriptor it judged.
  *
  * A `bind` on a socket that is not an internet socket is handed back to
- * the kernel (Landlock decides where a socket file may be made), as an
- * MCP server's Unix `connect` is. A `listen` never is: an unbound
- * internet socket swapped in under that number would pick a port on
- * every address.
+ * the kernel unread (Landlock decides where a socket file may be made;
+ * an abstract name is judged at `listen`), as an MCP server's Unix
+ * `connect` is. A `listen` never is: an unbound internet socket swapped
+ * in under that number would pick a port on every address. Nothing the
+ * kernel reads from the cage's memory is checked here first.
  *
  * The gateway holds this process, not the server: it relays the
  * server's exit and the signals sent to it, kills a server that outlives
@@ -106,6 +117,21 @@
 
 #ifndef SECCOMP_GET_NOTIF_SIZES
 #define SECCOMP_GET_NOTIF_SIZES 3
+#endif
+#ifndef SECCOMP_IOCTL_NOTIF_ADDFD
+/* Linux 5.9; a header older than that lacks it. */
+struct seccomp_notif_addfd {
+    __u64 id;
+    __u32 flags;
+    __u32 srcfd;
+    __u32 newfd;
+    __u32 newfd_flags;
+};
+#define SECCOMP_ADDFD_FLAG_SETFD (1UL << 0)
+#define SECCOMP_IOCTL_NOTIF_ADDFD SECCOMP_IOW(3, struct seccomp_notif_addfd)
+#endif
+#ifndef PIDFD_SIGNAL_PROCESS_GROUP
+#define PIDFD_SIGNAL_PROCESS_GROUP (1UL << 2)
 #endif
 
 /* How long a server may outlive a SIGTERM sent to this process. The
@@ -421,9 +447,12 @@ static int rv_connector_read_address(
 
 
 /* The socket inode (sockfs) of the listening Unix socket bound at the
- * file `dev`/`ino`, from the kernel's socket diagnostics; 0 when none is
- * listening there or the diagnostics cannot be read. */
-static unsigned long rv_connector_unix_listener(dev_t dev, ino_t ino) {
+ * file `dev`/`ino`, or, with `name`, at the abstract name `name` of
+ * `name_length` bytes (its leading NUL included), from the kernel's
+ * socket diagnostics: 0 when none listens there, -1 when the
+ * diagnostics cannot be read (a kernel that builds them as a module,
+ * unix_diag, and has not loaded it). */
+static long rv_connector_unix_listener(dev_t dev, ino_t ino, const char *name, size_t name_length) {
     struct {
         struct nlmsghdr header;
         struct unix_diag_req request;
@@ -431,13 +460,14 @@ static unsigned long rv_connector_unix_listener(dev_t dev, ino_t ino) {
     struct sockaddr_nl kernel;
     /* The kernel's own encoding of a device number, as diagnostics print it. */
     const unsigned int wanted_dev = (major(dev) << 20) | minor(dev);
-    unsigned long found = 0;
+    long found = 0;
     long buffer[8192 / sizeof(long)];
     int done = 0;
+    int answered = 0;
     int link = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_SOCK_DIAG);
 
     if (link < 0) {
-        return 0;
+        return -1;
     }
     memset(&ask, 0, sizeof(ask));
     ask.header.nlmsg_len = sizeof(ask);
@@ -445,12 +475,12 @@ static unsigned long rv_connector_unix_listener(dev_t dev, ino_t ino) {
     ask.header.nlmsg_flags = NLM_F_REQUEST | NLM_F_DUMP;
     ask.request.sdiag_family = AF_UNIX;
     ask.request.udiag_states = 1u << 10; /* TCP_LISTEN */
-    ask.request.udiag_show = UDIAG_SHOW_VFS;
+    ask.request.udiag_show = name != NULL ? UDIAG_SHOW_NAME : UDIAG_SHOW_VFS;
     memset(&kernel, 0, sizeof(kernel));
     kernel.nl_family = AF_NETLINK;
     if (sendto(link, &ask, sizeof(ask), 0, (struct sockaddr *)&kernel, sizeof(kernel)) != (ssize_t)sizeof(ask)) {
         close(link);
-        return 0;
+        return -1;
     }
     while (!done) {
         ssize_t count = recv(link, buffer, sizeof(buffer), 0);
@@ -462,7 +492,12 @@ static unsigned long rv_connector_unix_listener(dev_t dev, ino_t ino) {
             struct unix_diag_msg *message;
             struct rtattr *attribute;
             unsigned int left;
-            if (header->nlmsg_type == NLMSG_DONE || header->nlmsg_type == NLMSG_ERROR) {
+            if (header->nlmsg_type == NLMSG_DONE) {
+                answered = 1;
+                done = 1;
+                break;
+            }
+            if (header->nlmsg_type == NLMSG_ERROR) {
                 done = 1;
                 break;
             }
@@ -471,73 +506,210 @@ static unsigned long rv_connector_unix_listener(dev_t dev, ino_t ino) {
             for (attribute = (struct rtattr *)(message + 1); RTA_OK(attribute, left);
                  attribute = RTA_NEXT(attribute, left)) {
                 struct unix_diag_vfs vfs;
+                if (name != NULL) {
+                    if (attribute->rta_type == UNIX_DIAG_NAME && (size_t)RTA_PAYLOAD(attribute) == name_length
+                        && memcmp(RTA_DATA(attribute), name, name_length) == 0 && found == 0) {
+                        found = (long)message->udiag_ino;
+                    }
+                    continue;
+                }
                 if (attribute->rta_type != UNIX_DIAG_VFS || RTA_PAYLOAD(attribute) < (int)sizeof(vfs)) {
                     continue;
                 }
                 memcpy(&vfs, RTA_DATA(attribute), sizeof(vfs));
                 if (vfs.udiag_vfs_ino == (unsigned int)ino && vfs.udiag_vfs_dev == wanted_dev && found == 0) {
-                    found = message->udiag_ino;
+                    found = (long)message->udiag_ino;
                 }
             }
         }
     }
     close(link);
-    return found;
+    return answered ? found : -1;
 }
 
-/* `connect` on the cage's Unix socket `sock` to what it asked for. */
-static int rv_connector_connect_unix(const struct rv_connector_state *state, pid_t process, int sock,
-    const struct sockaddr_storage *asked, size_t length) {
+/* The O_CLOEXEC flag of descriptor `number` of `process`, from its
+ * fdinfo; 0 when it is clear or cannot be read. */
+static unsigned int rv_connector_fd_cloexec(pid_t process, int number) {
+    char path[64];
+    char text[512];
+    char *line;
+    ssize_t count;
+    int fd;
+
+    snprintf(path, sizeof(path), "/proc/%d/fdinfo/%d", (int)process, number);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return 0;
+    }
+    count = read(fd, text, sizeof(text) - 1);
+    close(fd);
+    text[count > 0 ? count : 0] = '\0';
+    line = strstr(text, "flags:");
+    return line != NULL && (strtoul(line + 6, NULL, 8) & O_CLOEXEC) != 0 ? O_CLOEXEC : 0;
+}
+
+/* Carries the settings a program makes on a Unix socket before it
+ * connects from the cage's socket `from` to this process's `to`. */
+static void rv_connector_carry_settings(int from, int to) {
+    static const int options[] = { SO_PASSCRED, SO_SNDTIMEO, SO_RCVTIMEO };
+    char value[64];
+    size_t index;
+
+    for (index = 0; index < sizeof(options) / sizeof(options[0]); index++) {
+        socklen_t size = sizeof(value);
+        if (getsockopt(from, SOL_SOCKET, options[index], value, &size) == 0) {
+            (void)setsockopt(to, SOL_SOCKET, options[index], value, size);
+        }
+    }
+}
+
+/* `connect` on the cage's Unix socket, descriptor `number` of `process`
+ * (`sock` is this process's copy of it), to what it asked for: 0 when
+ * the cage's descriptor is now connected, or a negative errno.
+ *
+ * The connection is made here, on a socket of this process's own, to the
+ * address this process already read: the kernel never reads the cage's
+ * address again, so a thread of the cage that rewrites it in between
+ * (an abstract name into a path) changes nothing. Only a socket that
+ * listens for the cage is reached:
+ *
+ *   - before connecting, where the kernel's socket diagnostics can be
+ *     read, the socket listening at that file or abstract name must be
+ *     one the cage listened on (its inode remembered);
+ *   - after connecting, always, the socket reached must carry this
+ *     process's credentials (SO_PEERCRED): every `listen` of the cage is
+ *     this process's, and no other program's socket carries them. Where
+ *     the diagnostics cannot be read (unix_diag a module not loaded) this
+ *     is the one check, and another program's socket sees a connection
+ *     that closes at once.
+ *
+ * Only then is the socket put in place of the cage's descriptor
+ * (SECCOMP_IOCTL_NOTIF_ADDFD): the cage never holds a connection to
+ * another program's socket, not even for a moment. The connect is
+ * non-blocking, so a listener that never accepts cannot stall this
+ * process; a full backlog answers EAGAIN.
+ *
+ * A datagram socket is refused: it has no listener to check. What the
+ * cage set on its socket is carried over (non-blocking, close-on-exec,
+ * SO_PASSCRED, timeouts); a name it bound its client socket to is not,
+ * and the cage's listener sees this process as its peer. */
+static int rv_connector_connect_unix(const struct rv_connector_state *state, int listener,
+    const struct seccomp_notif *request, pid_t process, int sock, const struct sockaddr_storage *asked, size_t length) {
     const struct sockaddr_un *address = (const struct sockaddr_un *)asked;
     const size_t path_offset = offsetof(struct sockaddr_un, sun_path);
+    const int number = (int)request->data.args[0];
+    struct seccomp_notif_addfd install;
+    struct sockaddr_storage peer;
+    struct sockaddr_un target;
+    struct ucred credentials;
+    socklen_t size;
     char path[sizeof(address->sun_path) + 64];
     char through[64];
-    struct sockaddr_un target;
     struct stat info;
-    size_t size;
-    int handle;
+    size_t name;
+    long listening_inode;
+    int handle = -1;
+    int fresh;
+    int flags;
+    int type = 0;
+    int listening = 0;
     int result;
 
-    if (asked->ss_family != AF_UNIX || length <= path_offset) {
-        return -EINVAL;
-    }
-    size = length - path_offset;
-    if (address->sun_path[0] == '\0') {
-        /* Abstract: Landlock keeps the cage to its own from ABI 6. */
-        return state->abi >= 6 ? 1 : -EACCES;
-    }
-    if (memchr(address->sun_path, '\0', size) != NULL) {
-        size = strlen(address->sun_path);
-    }
-    if (address->sun_path[0] == '/') {
-        memcpy(path, address->sun_path, size);
-        path[size] = '\0';
-    } else {
-        int prefix = snprintf(path, sizeof(path), "/proc/%d/cwd/", (int)process);
-        memcpy(path + prefix, address->sun_path, size);
-        path[prefix + size] = '\0';
-    }
-    /* A link to a socket is followed, as connect follows it; what is
-     * checked is the socket found. */
-    handle = open(path, O_PATH | O_CLOEXEC);
-    if (handle < 0) {
+    size = sizeof(type);
+    if (getsockopt(sock, SOL_SOCKET, SO_TYPE, &type, &size) != 0) {
         return -errno;
     }
-    if (fstat(handle, &info) != 0 || !S_ISSOCK(info.st_mode)) {
-        close(handle);
-        return -ECONNREFUSED;
-    }
-    if (!rv_connector_remembers(state, rv_connector_unix_listener(info.st_dev, info.st_ino))) {
-        close(handle);
+    if (type != SOCK_STREAM && type != SOCK_SEQPACKET) {
         return -EACCES;
     }
+    if (asked->ss_family != AF_UNIX || length <= path_offset || length > sizeof(target)) {
+        return -EINVAL;
+    }
+    size = sizeof(listening);
+    if (getsockopt(sock, SOL_SOCKET, SO_ACCEPTCONN, &listening, &size) == 0 && listening) {
+        return -EINVAL;
+    }
+    size = sizeof(peer);
+    if (getpeername(sock, (struct sockaddr *)&peer, &size) == 0) {
+        return -EISCONN;
+    }
+    name = length - path_offset;
     memset(&target, 0, sizeof(target));
     target.sun_family = AF_UNIX;
-    snprintf(through, sizeof(through), "/proc/self/fd/%d", handle);
-    memcpy(target.sun_path, through, strlen(through));
-    result = connect(sock, (const struct sockaddr *)&target, sizeof(target));
-    result = result == 0 ? 0 : -errno;
-    close(handle);
+    if (address->sun_path[0] == '\0') {
+        /* Abstract: the name as asked, every byte of it. */
+        memcpy(target.sun_path, address->sun_path, name);
+        listening_inode = rv_connector_unix_listener(0, 0, target.sun_path, name);
+    } else {
+        if (memchr(address->sun_path, '\0', name) != NULL) {
+            name = strlen(address->sun_path);
+        }
+        if (address->sun_path[0] == '/') {
+            memcpy(path, address->sun_path, name);
+            path[name] = '\0';
+        } else {
+            int prefix = snprintf(path, sizeof(path), "/proc/%d/cwd/", (int)process);
+            memcpy(path + prefix, address->sun_path, name);
+            path[prefix + name] = '\0';
+        }
+        /* A link to a socket is followed, as connect follows it; what is
+         * checked is the socket reached. */
+        handle = open(path, O_PATH | O_CLOEXEC);
+        if (handle < 0) {
+            return -errno;
+        }
+        if (fstat(handle, &info) != 0 || !S_ISSOCK(info.st_mode)) {
+            close(handle);
+            return -ECONNREFUSED;
+        }
+        listening_inode = rv_connector_unix_listener(info.st_dev, info.st_ino, NULL, 0);
+        snprintf(through, sizeof(through), "/proc/self/fd/%d", handle);
+        memcpy(target.sun_path, through, strlen(through));
+        name = strlen(through) + 1;
+    }
+    if (listening_inode == 0 || (listening_inode > 0 && !rv_connector_remembers(state, (unsigned long)listening_inode))) {
+        if (handle >= 0) {
+            close(handle);
+        }
+        return listening_inode == 0 ? -ECONNREFUSED : -EACCES;
+    }
+    fresh = socket(AF_UNIX, type | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fresh < 0) {
+        result = -errno;
+        if (handle >= 0) {
+            close(handle);
+        }
+        return result;
+    }
+    rv_connector_carry_settings(sock, fresh);
+    result = connect(fresh, (const struct sockaddr *)&target, (socklen_t)(path_offset + name)) == 0 ? 0 : -errno;
+    if (handle >= 0) {
+        close(handle);
+    }
+    if (result == 0) {
+        size = sizeof(credentials);
+        if (getsockopt(fresh, SOL_SOCKET, SO_PEERCRED, &credentials, &size) != 0 || credentials.pid != getpid()) {
+            /* Another program's socket. */
+            result = -EACCES;
+        }
+    }
+    flags = fcntl(sock, F_GETFL);
+    if (result == 0 && flags >= 0 && (flags & O_NONBLOCK) == 0) {
+        /* Blocking, as the cage's socket was. */
+        (void)fcntl(fresh, F_SETFL, fcntl(fresh, F_GETFL) & ~O_NONBLOCK);
+    }
+    if (result == 0) {
+        memset(&install, 0, sizeof(install));
+        install.id = request->id;
+        install.flags = SECCOMP_ADDFD_FLAG_SETFD;
+        install.srcfd = (__u32)fresh;
+        install.newfd = (__u32)number;
+        install.newfd_flags = rv_connector_fd_cloexec(process, number);
+        if (ioctl(listener, SECCOMP_IOCTL_NOTIF_ADDFD, &install) < 0) {
+            result = -errno;
+        }
+    }
+    close(fresh);
     return result;
 }
 
@@ -610,14 +782,28 @@ static int rv_connector_listen(struct rv_connector_state *state, int sock, int d
         } else {
             return -EACCES;
         }
-    } else if (domain != AF_UNIX) {
+    } else if (domain == AF_UNIX) {
+        /* An abstract name is the cage's own only from ABI 6, where
+         * Landlock scopes abstract sockets: below it no abstract socket
+         * of the cage's listens. The name is read from the socket, which
+         * the cage cannot rename. */
+        const struct sockaddr_un *address = (const struct sockaddr_un *)&bound;
+        memset(&bound, 0, sizeof(bound));
+        if (getsockname(sock, (struct sockaddr *)&bound, &size) != 0) {
+            return -errno;
+        }
+        if (state->abi < 6 && size > offsetof(struct sockaddr_un, sun_path) && address->sun_path[0] == '\0') {
+            return -EACCES;
+        }
+    } else {
         return -EACCES;
     }
+    /* Made here, so a socket the cage listens on carries this process's
+     * credentials: how rv_connector_connect_unix knows it. */
     if (listen(sock, backlog) != 0) {
         return -errno;
     }
     if (domain == AF_UNIX) {
-        /* The one a connect from the cage may reach. */
         rv_connector_remember(state, rv_connector_inode(sock));
     }
     return 0;
@@ -724,8 +910,8 @@ static int rv_connector_group_in_cage(pid_t group) {
     return result == 1 && members == 0 ? -ESRCH : result;
 }
 
-/* The answer to a signal the cage sends: 1 to hand it to the kernel, or
- * a negative errno. */
+/* The answer to a signal the cage sends: 1 to hand it to the kernel, 0
+ * when this process sent it, or a negative errno. */
 static int rv_connector_signal(int listener, const struct seccomp_notif *request, pid_t caller) {
     const int nr = request->data.nr;
     const pid_t first = (pid_t)(int)request->data.args[0];
@@ -733,19 +919,30 @@ static int rv_connector_signal(int listener, const struct seccomp_notif *request
     int group;
 
     if (nr == SYS_pidfd_send_signal) {
+        /* pidfd_send_signal(pidfd, signal, info, flags). The pidfd is a
+         * descriptor the cage can point elsewhere after it is checked
+         * (dup2 of a pidfd of a process outside the cage), and `info` is
+         * the cage's memory: so the signal is sent here, through this
+         * process's own copy of the descriptor that was checked, with
+         * the info this process read. */
+        const unsigned int flags = (unsigned int)request->data.args[3];
         char path[64];
         char text[512];
+        siginfo_t info;
+        struct iovec local;
+        struct iovec remote;
         char *line;
         ssize_t count;
         int copy = rv_connector_take(caller, (int)first, listener, &request->id);
         int fd;
+        int result;
         if (copy < 0) {
             return errno == EBADF ? -EBADF : -EPERM;
         }
         snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", copy);
         fd = open(path, O_RDONLY | O_CLOEXEC);
-        close(copy);
         if (fd < 0) {
+            close(copy);
             return -EPERM;
         }
         count = read(fd, text, sizeof(text) - 1);
@@ -753,11 +950,36 @@ static int rv_connector_signal(int listener, const struct seccomp_notif *request
         text[count > 0 ? count : 0] = '\0';
         line = strstr(text, "\nPid:");
         if (line == NULL) {
-            /* Not a pidfd: the kernel says so. */
-            return 1;
+            /* Not a pidfd. */
+            close(copy);
+            return -EBADF;
         }
         target = (pid_t)strtol(line + 5, NULL, 10);
-        return target <= 0 ? -ESRCH : (rv_connector_in_cage(target) ? 1 : -EPERM);
+        if (target <= 0) {
+            close(copy);
+            return -ESRCH;
+        }
+        if (!rv_connector_in_cage(target)
+            || ((flags & PIDFD_SIGNAL_PROCESS_GROUP) != 0 && rv_connector_group_in_cage(getpgid(target)) != 1)) {
+            close(copy);
+            return -EPERM;
+        }
+        if (request->data.args[2] != 0) {
+            memset(&info, 0, sizeof(info));
+            local.iov_base = &info;
+            local.iov_len = sizeof(info);
+            remote.iov_base = (void *)(unsigned long)request->data.args[2];
+            remote.iov_len = sizeof(info);
+            if (process_vm_readv(caller, &local, 1, &remote, 1, 0) != (ssize_t)sizeof(info)) {
+                close(copy);
+                return -EFAULT;
+            }
+        }
+        result = (int)syscall(SYS_pidfd_send_signal, copy, (int)request->data.args[1],
+            request->data.args[2] != 0 ? &info : NULL, flags);
+        result = result == 0 ? 0 : -errno;
+        close(copy);
+        return result;
     }
     if (nr == SYS_tkill) {
         target = rv_connector_process(first);
@@ -805,6 +1027,7 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         process = rv_connector_process((pid_t)request->pid);
         result = process > 0 ? rv_connector_signal(listener, request, process) : -EPERM;
         if (result == 1) {
+            /* A number: what was judged is what the kernel gets. */
             answer->error = 0;
             answer->flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE;
         } else {
@@ -837,23 +1060,17 @@ static void rv_connector_answer(int listener, const struct seccomp_notif *reques
         return;
     }
     if (domain == AF_UNIX && state->loopback_listen) {
-        result = rv_connector_read_address(process, request, &asked, &length);
-        if (result == 0 && nr == SYS_bind) {
-            /* Landlock decides where a socket file is made; an abstract
-             * name is the cage's own only from ABI 6. */
-            const struct sockaddr_un *address = (const struct sockaddr_un *)&asked;
-            result = asked.ss_family == AF_UNIX && length > offsetof(struct sockaddr_un, sun_path)
-                    && address->sun_path[0] == '\0' && state->abi < 6
-                ? -EACCES
-                : 1;
-        } else if (result == 0) {
-            result = rv_connector_connect_unix(state, process, sock, &asked, length);
-        }
-        if (result == 1) {
+        if (nr == SYS_bind) {
+            /* Handed to the kernel unread: Landlock decides where a
+             * socket file is made, and an abstract name is judged at
+             * `listen`, on the socket itself. Nothing here was checked
+             * that the cage could change in between. */
             answer->error = 0;
             answer->flags = SECCOMP_USER_NOTIF_FLAG_CONTINUE;
         } else {
-            answer->error = result;
+            result = rv_connector_read_address(process, request, &asked, &length);
+            answer->error = result == 0 ? rv_connector_connect_unix(state, listener, request, process, sock, &asked, length)
+                                        : result;
         }
         close(sock);
         return;

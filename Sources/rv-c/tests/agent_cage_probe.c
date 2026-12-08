@@ -22,6 +22,20 @@
  *   unix-connect PATH   connect to the Unix socket at PATH
  *   unix-outside PATH   (not caged) listen on a Unix socket at PATH, accept
  *                       forever
+ *   unix-serve-abstract NAME  unix-serve on the abstract name NAME, with a
+ *                       non-blocking client that must stay non-blocking
+ *   unix-connect-abstract NAME  connect to the abstract name NAME
+ *   unix-outside-abstract NAME  (not caged) unix-outside on an abstract name
+ *   unix-flip PATH      connect again and again to an address whose first
+ *                       byte another thread flips between NUL (abstract)
+ *                       and PATH's own: exit 0 if one connect ever reached
+ *                       the socket at PATH, 210 if none did
+ *   pidfd-signal PID    pidfd_send_signal(pidfd_open(PID), 0)
+ *   pidfd-signal-child  start a child, SIGKILL it through a pidfd, reap it
+ *   pidfd-flip PID      send SIGUSR1 again and again through one descriptor
+ *                       number that another thread keeps pointing at a
+ *                       child's pidfd, then at PID's; exit 0
+ *   catcher FILE        (not caged) create FILE.ready, then FILE on SIGUSR1
  *   signal PID          kill(PID, 0)
  *   signal-group        kill(0, 0): this process's group
  *   signal-everyone     kill(-1, 0)
@@ -36,10 +50,13 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
 #include <sys/socket.h>
+#include <sys/syscall.h>
 #include <sys/un.h>
 #include <termios.h>
 #include <signal.h>
@@ -120,6 +137,50 @@ static struct sockaddr_un unix_address(const char *path) {
     return address;
 }
 
+/* An abstract address for NAME, and its length. */
+static socklen_t abstract_address(const char *name, struct sockaddr_un *address) {
+    memset(address, 0, sizeof(*address));
+    address->sun_family = AF_UNIX;
+    strncpy(address->sun_path + 1, name, sizeof(address->sun_path) - 2);
+    return (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + strlen(name));
+}
+
+static struct sockaddr_un flipped;
+static volatile int flipping = 1;
+static char flip_byte;
+
+static void *flip_address(void *unused) {
+    (void)unused;
+    while (flipping) {
+        /* volatile: the first store is not dead to the other thread. */
+        ((volatile char *)flipped.sun_path)[0] = '\0';
+        ((volatile char *)flipped.sun_path)[0] = flip_byte;
+    }
+    return NULL;
+}
+
+static int pidfd_open_of(pid_t pid) { return (int)syscall(SYS_pidfd_open, pid, 0u); }
+static int pidfd_signal(int fd, int number) { return (int)syscall(SYS_pidfd_send_signal, fd, number, NULL, 0u); }
+
+static int flip_number;
+static int flip_child_pidfd;
+static int flip_outside_pidfd;
+
+static void *flip_pidfd(void *unused) {
+    (void)unused;
+    while (flipping) {
+        dup2(flip_child_pidfd, flip_number);
+        dup2(flip_outside_pidfd, flip_number);
+    }
+    return NULL;
+}
+
+static const char *catcher_file;
+static void caught(int number) {
+    (void)number;
+    close(open(catcher_file, O_WRONLY | O_CREAT, 0600));
+}
+
 int main(int argc, char **argv) {
     const char *op = argc > 1 ? argv[1] : "";
     const char *arg = argc > 2 ? argv[2] : "";
@@ -194,6 +255,105 @@ int main(int argc, char **argv) {
         int sock = socket(AF_UNIX, SOCK_STREAM, 0);
         if (sock < 0) return fail();
         return connect(sock, (struct sockaddr *)&address, sizeof(address)) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "unix-serve-abstract") == 0 || strcmp(op, "unix-outside-abstract") == 0) {
+        struct sockaddr_un address;
+        socklen_t length = abstract_address(arg, &address);
+        int server = socket(AF_UNIX, SOCK_STREAM, 0);
+        int client;
+        int accepted;
+        char byte = 0;
+        if (server < 0) return fail();
+        if (bind(server, (struct sockaddr *)&address, length) != 0) return fail();
+        if (listen(server, 4) != 0) return fail();
+        if (strcmp(op, "unix-outside-abstract") == 0) {
+            for (;;) {
+                accepted = accept(server, NULL, NULL);
+                if (accepted >= 0) close(accepted);
+            }
+        }
+        client = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+        if (client < 0) return fail();
+        if (connect(client, (struct sockaddr *)&address, length) != 0) return fail();
+        if ((fcntl(client, F_GETFL) & O_NONBLOCK) == 0) return 204;
+        accepted = accept(server, NULL, NULL);
+        if (accepted < 0) return fail();
+        if (write(client, "x", 1) != 1 || read(accepted, &byte, 1) != 1) return fail();
+        return byte == 'x' ? 0 : 201;
+    }
+    if (strcmp(op, "unix-connect-abstract") == 0) {
+        struct sockaddr_un address;
+        socklen_t length = abstract_address(arg, &address);
+        int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (sock < 0) return fail();
+        return connect(sock, (struct sockaddr *)&address, length) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "unix-flip") == 0) {
+        pthread_t flipper;
+        int attempt;
+        int reached = 0;
+        flipped = unix_address(arg);
+        flip_byte = flipped.sun_path[0];
+        if (pthread_create(&flipper, NULL, flip_address, NULL) != 0) return fail();
+        for (attempt = 0; attempt < 4000 && !reached; attempt++) {
+            int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+            if (sock < 0) return fail();
+            reached = connect(sock, (struct sockaddr *)&flipped, sizeof(flipped)) == 0;
+            close(sock);
+        }
+        flipping = 0;
+        pthread_join(flipper, NULL);
+        return reached ? 0 : 210;
+    }
+    if (strcmp(op, "pidfd-signal") == 0) {
+        int fd = pidfd_open_of((pid_t)atoi(arg));
+        if (fd < 0) return fail();
+        return pidfd_signal(fd, 0) == 0 ? 0 : fail();
+    }
+    if (strcmp(op, "pidfd-signal-child") == 0) {
+        int status;
+        int fd;
+        pid_t child = fork();
+        if (child < 0) return fail();
+        if (child == 0) {
+            pause();
+            _exit(0);
+        }
+        fd = pidfd_open_of(child);
+        if (fd < 0 || pidfd_signal(fd, SIGKILL) != 0) return fail();
+        return waitpid(child, &status, 0) == child && WIFSIGNALED(status) ? 0 : 202;
+    }
+    if (strcmp(op, "pidfd-flip") == 0) {
+        pthread_t flipper;
+        int attempt;
+        pid_t child = fork();
+        if (child < 0) return fail();
+        if (child == 0) {
+            signal(SIGUSR1, SIG_IGN);
+            pause();
+            _exit(0);
+        }
+        flip_child_pidfd = pidfd_open_of(child);
+        flip_outside_pidfd = pidfd_open_of((pid_t)atoi(arg));
+        if (flip_child_pidfd < 0 || flip_outside_pidfd < 0) return fail();
+        flip_number = dup(flip_child_pidfd);
+        if (pthread_create(&flipper, NULL, flip_pidfd, NULL) != 0) return fail();
+        for (attempt = 0; attempt < 4000; attempt++) {
+            (void)pidfd_signal(flip_number, SIGUSR1);
+        }
+        flipping = 0;
+        pthread_join(flipper, NULL);
+        kill(child, SIGKILL);
+        waitpid(child, NULL, 0);
+        return 0;
+    }
+    if (strcmp(op, "catcher") == 0) {
+        char ready[4096];
+        catcher_file = arg;
+        signal(SIGUSR1, caught);
+        snprintf(ready, sizeof(ready), "%s.ready", arg);
+        close(open(ready, O_WRONLY | O_CREAT, 0600));
+        for (;;) pause();
     }
     if (strcmp(op, "signal") == 0) return kill((pid_t)atoi(arg), 0) == 0 ? 0 : fail();
     if (strcmp(op, "signal-group") == 0) return kill(0, 0) == 0 ? 0 : fail();

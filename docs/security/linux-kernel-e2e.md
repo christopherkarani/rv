@@ -91,7 +91,11 @@ outside the cage:
   the cage and is refused inside it. A socket in the inner's own write
   root, one in a write root nested in a shared directory, and one the
   inner makes itself are reached from ABI 9 and refused below it; a
-  stream `socketpair` works on every lane.
+  stream `socketpair` works on every lane. In the agent cage
+  (`agent-*`) the inner's own sockets are reached on every lane and an
+  abstract one from ABI 6; another program's abstract socket is refused
+  (`EACCES`), and a thread flipping the address between an abstract name
+  and another program's socket path never reaches that socket.
 - **What only Landlock mediates** follows the lane's ABI: `ioctl` on a
   device the inner opens (`EACCES` from ABI 5) and a signal to PID 1
   (`EPERM` from ABI 6). So 6.8 shows both open, 6.12 and 7.3 neither.

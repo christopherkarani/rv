@@ -242,17 +242,28 @@ helper with an agent's profile (`LinuxAgentCage`):
   listens on.
 - Unix sockets: stream and sequenced-packet ones on every kernel, not
   only from ABI 9. The connector listens for the cage and records each
-  listener; a `connect` to a path is made only when the socket listening
-  there is one it listened on for the cage (the kernel's unix socket
-  diagnostics map the file to the socket), through an `O_PATH`
-  descriptor of the file. That also refuses a hard link to another
+  listener, so each carries the connector's credentials. It makes every
+  `connect` itself, on a socket of its own, with the address it read
+  once (the kernel never reads the cage's address again, so a thread
+  that rewrites an abstract name into a path in between gains nothing),
+  and keeps the connection only when the socket reached is one it
+  listened on for the cage: first by inode where the kernel's unix
+  socket diagnostics can be read, then always by `SO_PEERCRED`. The
+  connected socket then replaces the cage's descriptor
+  (`SECCOMP_IOCTL_NOTIF_ADDFD`). A path is opened `O_PATH` and connected
+  through that descriptor. That also refuses a hard link to another
   program's socket (a tmux or ssh-agent socket in `/tmp`) made inside a
   write root, which Landlock's path rule (ABI 9) checks only by the path
   used. The link itself works in the MCP server cage today (`--temp`
   and `--write` both carry `REFER`), so an MCP server on an ABI 9 kernel
-  likely has that gap; not yet tested on one. Abstract names follow Landlock's
-  scope from ABI 6 and are refused below it. Datagram Unix sockets still
-  need ABI 9.
+  likely has that gap; not yet tested on one. An abstract name listens
+  only from ABI 6 (judged at `listen`, on the socket); `bind` goes to
+  the kernel unread. Where the diagnostics are missing (`unix_diag` a
+  module not loaded, as in the pinned-kernel guests), another program's
+  socket sees a connection that closes at once. The cage's listener
+  sees the connector as its peer, and a name the cage bound its client
+  socket to is not carried over. Datagram Unix sockets still need ABI 9,
+  and their `connect` is refused.
 
 - signals: only to the cage's own processes, on every kernel. From
   ABI 6 Landlock scopes them; below it the connector judges each `kill`,
@@ -261,8 +272,11 @@ helper with an agent's profile (`LinuxAgentCage`):
   subreaper, so the cage's orphans stay its descendants) goes to the
   kernel, a process group only when every member is the cage's, `-1` and
   the rest answer `EPERM`. `kill(0, ...)` passes only when the agent runs
-  in a process group of its own. A pid reused between the judgment and
-  the kernel's delivery is the one race left.
+  in a process group of its own. A pidfd signal is sent by the connector
+  itself, through its own copy of the descriptor it judged, so a pidfd
+  of another process put under that number in between is never used. A
+  pid reused between the judgment and the kernel's delivery is the one
+  race left.
 
 Not yet: name lookups through the proxy (8.5). An agent that exits 125 itself
 reads as a cage that was not established. `Sources/rv-c/tests/agent_cage_test.sh`

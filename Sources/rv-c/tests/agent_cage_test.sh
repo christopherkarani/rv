@@ -15,7 +15,7 @@ CC="${CC:-cc}"
 
 "$CC" -O2 -std=gnu11 -Wall -Wextra -I "$ROOT/Sources/RVIsolation/include" \
   -o "$OUT/rv-isolation-exec" "$ROOT/Sources/rv-isolation-exec/main.c"
-"$CC" -O2 -std=gnu11 -Wall -o "$OUT/agent_cage_probe" "$ROOT/Sources/rv-c/tests/agent_cage_probe.c"
+"$CC" -O2 -std=gnu11 -Wall -pthread -o "$OUT/agent_cage_probe" "$ROOT/Sources/rv-c/tests/agent_cage_probe.c"
 HELPER="$OUT/rv-isolation-exec"
 PROBE="$OUT/agent_cage_probe"
 
@@ -115,6 +115,21 @@ expect unix-connect-outside-refused "$EACCES" agent unix-connect "$WORK/outside/
 expect unix-connect-hard-link-refused "$EACCES" agent unix-connect "$WORK/project/linked.sock"
 expect unix-connect-symlink-refused "$EACCES" agent unix-connect "$WORK/project/symlinked.sock"
 expect unix-serve-outside-refused "$EACCES" agent unix-serve "$WORK/outside/made.sock"
+# Abstract names: the connector connects for the cage and keeps only a
+# connection to a socket it listened on for the cage; it never hands the
+# address back to the kernel, which would read it again from the cage.
+"$PROBE" unix-outside-abstract "rv-agent-cage-host-$$" </dev/null >/dev/null 2>&1 &
+OUTSIDE_PIDS+=("$!")
+sleep 0.2
+if [[ "$ABI" -ge 6 ]]; then
+  expect unix-serve-abstract 0 agent unix-serve-abstract "rv-agent-cage-own-$$"
+else
+  expect unix-serve-abstract-refused-below-abi-6 "$EACCES" agent unix-serve-abstract "rv-agent-cage-own-$$"
+fi
+expect unix-connect-abstract-outside-refused "$EACCES" agent unix-connect-abstract "rv-agent-cage-host-$$"
+# A second thread flipping the address between abstract and the path of
+# another program's socket while the cage connects: never reached.
+expect unix-flip-never-reaches-outside 210 agent unix-flip "$WORK/outside/host.sock"
 if [[ "$ABI" -lt 9 ]]; then
   expect mcp-unix-refused-below-abi-9 "$EACCES" mcp unix-serve "$WORK/project/mcp.sock"
 fi
@@ -130,6 +145,22 @@ expect signal-shared-group-refused-by-connector "$EPERM" judged signal-group
 expect signal-own-group-by-connector 0 judged setpgid-group
 expect signal-child-by-connector 0 judged signal-child
 expect signal-orphan-by-connector 0 judged signal-orphan
+expect pidfd-signal-outside-refused-by-connector "$EPERM" judged pidfd-signal "$OUTSIDE_PID"
+expect pidfd-signal-child-by-connector 0 judged pidfd-signal-child
+# A second thread pointing the descriptor at a pidfd of a process outside
+# the cage while the cage signals through it: the outside one never hears.
+"$PROBE" catcher "$WORK/caught" </dev/null >/dev/null 2>&1 &
+OUTSIDE_PIDS+=("$!")
+CATCHER_PID="$!"
+for _ in $(seq 1 100); do [[ -e "$WORK/caught.ready" ]] && break; sleep 0.05; done
+expect pidfd-flip 0 judged pidfd-flip "$CATCHER_PID"
+sleep 0.1
+if [[ -e "$WORK/caught" ]]; then
+  printf "FAIL agent cage pidfd-flip-never-reaches-outside: a process outside the cage got the signal\n" >&2
+  failures=$((failures + 1))
+else
+  passes=$((passes + 1))
+fi
 expect signal-self-by-connector 0 "$HELPER" "${AGENT[@]}" --signals connector -- /bin/sh sh -c 'kill -0 $$'
 if [[ "$ABI" -ge 6 ]]; then
   expect signal-outside-refused-by-landlock "$EPERM" agent signal "$OUTSIDE_PID"
