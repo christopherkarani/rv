@@ -76,6 +76,70 @@ struct LeanStopsTests {
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
     }
 
+    @Test(
+        "cut: a cd into a new folder outside the repository, then writes there",
+        arguments: [
+            "cd ~/rv-box-try && echo hi > README.md",
+            "mkdir -p ~/rv-box-try && cd ~/rv-box-try && git init -q && echo hi > README.md",
+        ]
+    )
+    func cdThenWriteRuns(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision == .allow, "\(command)")
+    }
+
+    @Test(
+        "kept: a cd never turns a delete or a protected write into a cut",
+        arguments: [
+            "cd .. && rm -rf src",
+            "cd ~ && rm -rf src",
+            "cd src && cd .. && cd .. && rm -rf src",
+            "cd ~/.ssh && echo key > authorized_keys",
+            "cd ~/.config/rv && echo {} > config.json",
+        ]
+    )
+    func cdKeepsStops(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        try FileManager.default.createDirectory(
+            at: place.repo.appendingPathComponent("src/old"), withIntermediateDirectories: true)
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    @Test(
+        "no repository (an agent started in ~ or a fresh folder): writes run, deletes stop",
+        arguments: [
+            ("mkdir -p ~/rv-box-try", true),
+            ("mkdir -p ~/rv-box-try && cd ~/rv-box-try && git init -q && echo hi > README.md", true),
+            ("echo hi > notes.md", true),
+            ("touch a.txt", true),
+            ("rm -rf old", false),
+            ("rm -rf ~/proj", false),
+            ("touch ~/.ssh/config", false),
+            ("echo {} > ~/.config/rv/config.json", false),
+            ("cd ~/.ssh && echo key > authorized_keys", false),
+        ]
+    )
+    func noRepository(command: String, runs: Bool) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let plain = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-lean-plain-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: plain.appendingPathComponent("old"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: plain) }
+        for cwd in [try #require(WorkingDirectory(validating: plain.path)),
+                    try #require(WorkingDirectory(validating: place.lean.rawValue))] {
+            let lean = await Self.verdict(command, home: place.lean, cwd: cwd)
+            #expect((lean.result.decision == .allow) == runs, "\(command) in \(cwd.rawValue): \(lean.result.decision)")
+            let full = await Self.verdict(command, home: place.full, cwd: cwd)
+            #expect(full.result.decision != .allow, "\(command): the full list stops it")
+        }
+    }
+
     @Test("the config key: unset and junk are lean, only full lengthens it")
     func configKey() throws {
         #expect(GuardConfig(jsonData: Data(#"{}"#.utf8)).stopList == .lean)
