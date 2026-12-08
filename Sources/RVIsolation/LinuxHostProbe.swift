@@ -26,6 +26,9 @@ public enum LinuxHostProbe {
         /// `rv-isolation-exec --landlock-abi`'s output, or nil when the
         /// helper is missing or failed.
         public var landlockReport: @Sendable () -> String?
+        /// Whether a caged `/bin/true` with a connector ran (the
+        /// connector's own check passed).
+        public var connectorRuns: @Sendable () -> Bool
         public var path: String
 
         public init(
@@ -33,12 +36,14 @@ public enum LinuxHostProbe {
             openKVM: @escaping @Sendable () -> LinuxHostFacts.KVM,
             isExecutable: @escaping @Sendable (String) -> Bool,
             landlockReport: @escaping @Sendable () -> String?,
+            connectorRuns: @escaping @Sendable () -> Bool = { true },
             path: String
         ) {
             self.file = file
             self.openKVM = openKVM
             self.isExecutable = isExecutable
             self.landlockReport = landlockReport
+            self.connectorRuns = connectorRuns
             self.path = path
         }
     }
@@ -50,6 +55,9 @@ public enum LinuxHostProbe {
             firecracker: firecracker(path: reads.path, isExecutable: reads.isExecutable),
             landlockABI: report?.abi,
             socketFilter: report?.socketFilter ?? false,
+            // Only asked where the cage could otherwise run.
+            connector: (report.map { $0.abi >= LinuxWallChoice.cageFloorABI && $0.socketFilter } ?? false)
+                ? reads.connectorRuns() : false,
             kernelRelease: reads.file("/proc/sys/kernel/osrelease").map(trimmed).flatMap { $0.isEmpty ? nil : $0 },
             userNamespaces: userNamespaces(
                 maxUserNamespaces: reads.file("/proc/sys/user/max_user_namespaces"),
@@ -128,6 +136,18 @@ extension LinuxHostProbe.Reads {
                     outcome.status == 0
                 else { return nil }
                 return String(decoding: outcome.stdout, as: UTF8.self)
+            },
+            connectorRuns: {
+                guard let helper else { return false }
+                // The smallest agent-shaped cage: a port, so a connector,
+                // and /bin/true. The helper refuses (125) where the
+                // connector cannot read the cage's sockets.
+                var arguments = ["--confine", String(LinuxWallChoice.cageFloorABI)]
+                for root in ["/usr", "/bin", "/lib", "/lib64"] { arguments += ["--read", root] }
+                arguments += ["--tcp", "9", "--", "/bin/true", "true"]
+                let outcome = BoundedProcess.run(
+                    helper, arguments, environment: [:], timeout: 10, workingDirectory: "/")
+                return outcome?.status == 0
             },
             path: environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin"
         )

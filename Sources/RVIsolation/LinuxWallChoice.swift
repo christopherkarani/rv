@@ -47,6 +47,10 @@ public struct LinuxHostFacts: Equatable, Sendable {
     public var landlockABI: Int?
     /// Whether the kernel can install the cage's socket filter.
     public var socketFilter: Bool
+    /// Whether the cage's connector can copy a caged process's sockets
+    /// (`pidfd_getfd`): not in a container without CAP_SYS_PTRACE, nor
+    /// under `kernel.yama.ptrace_scope` 2 or 3.
+    public var connector: Bool
     /// `uname -r`, for the doctor line only: never used to infer an ABI.
     public var kernelRelease: String?
     public var userNamespaces: UserNamespaces
@@ -56,6 +60,7 @@ public struct LinuxHostFacts: Equatable, Sendable {
         firecracker: String?,
         landlockABI: Int?,
         socketFilter: Bool,
+        connector: Bool = true,
         kernelRelease: String?,
         userNamespaces: UserNamespaces
     ) {
@@ -63,6 +68,7 @@ public struct LinuxHostFacts: Equatable, Sendable {
         self.firecracker = firecracker
         self.landlockABI = landlockABI
         self.socketFilter = socketFilter
+        self.connector = connector
         self.kernelRelease = kernelRelease
         self.userNamespaces = userNamespaces
     }
@@ -120,6 +126,8 @@ public struct LinuxWallChoice: Equatable, Sendable {
         case landlockTooOld(abi: Int)
         /// No seccomp filters (CONFIG_SECCOMP_FILTER).
         case noSocketFilter
+        /// The connector cannot copy a caged process's sockets.
+        case connectorBlocked
     }
 
     public enum Outcome: Equatable, Sendable {
@@ -175,6 +183,8 @@ public struct LinuxWallChoice: Equatable, Sendable {
             cage = .landlockTooOld(abi: abi)
         case .some where facts.socketFilter == false:
             cage = .noSocketFilter
+        case .some where facts.connector == false:
+            cage = .connectorBlocked
         case let abi?:
             return LinuxWallChoice(
                 outcome: .wall(.agentCage(landlockABI: abi)), passedOver: passedOver,
@@ -243,6 +253,9 @@ extension LinuxWallChoice.NoWall {
             "no KVM, and Landlock ABI \(abi) has no network rules (it needs Linux 6.7, ABI 4)"
         case .noSocketFilter:
             "no KVM, and this kernel has no seccomp filters"
+        case .connectorBlocked:
+            "no KVM, and this host does not let rv read a caged process's sockets (a container without "
+                + "CAP_SYS_PTRACE, or kernel.yama.ptrace_scope 2 or 3)"
         }
     }
 }

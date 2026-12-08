@@ -72,6 +72,18 @@ struct LinuxWallChoiceTests {
         #expect(choice.doctorLine.contains("agents run on the lean defaults"))
     }
 
+    @Test("a host where the connector cannot work gets no cage")
+    func connectorBlocked() {
+        var blocked = facts(abi: 7)
+        blocked.connector = false
+        let choice = LinuxWallChoice.choose(blocked)
+        #expect(choice.outcome == .none(.connectorBlocked))
+        #expect(choice.doctorLine.contains("CAP_SYS_PTRACE"))
+        blocked.kvm = .usable
+        blocked.firecracker = "/usr/bin/firecracker"
+        #expect(LinuxWallChoice.choose(blocked).outcome == .wall(.firecracker(binary: "/usr/bin/firecracker")))
+    }
+
     @Test("a namespace wall is only mentioned until rv has one")
     func namespaceWall() {
         let old = facts(abi: 3, namespaces: .available)
@@ -88,11 +100,18 @@ struct LinuxWallChoiceTests {
 struct LinuxHostProbeTests {
     private func reads(
         files: [String: String] = [:], kvm: LinuxHostFacts.KVM = .absent, executables: Set<String> = [],
-        report: String? = "7\n", path: String = "/usr/local/bin:/usr/bin"
+        report: String? = "7\n", connector: Bool = true, path: String = "/usr/local/bin:/usr/bin"
     ) -> LinuxHostProbe.Reads {
         LinuxHostProbe.Reads(
             file: { files[$0] }, openKVM: { kvm }, isExecutable: { executables.contains($0) },
-            landlockReport: { report }, path: path)
+            landlockReport: { report }, connectorRuns: { connector }, path: path)
+    }
+
+    @Test("the connector check is read only where the cage could run")
+    func connectorCheck() {
+        #expect(LinuxHostProbe.facts(reads(connector: false)).connector == false)
+        #expect(LinuxHostProbe.facts(reads(connector: true)).connector == true)
+        #expect(LinuxHostProbe.facts(reads(report: "3", connector: true)).connector == false)
     }
 
     @Test("facts from a machine like this container: no KVM, ABI 7")
