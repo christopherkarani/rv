@@ -379,7 +379,7 @@ static void owner_first_name(char *out, size_t cap) {
 /* No CLI replay: neither a transport failure nor malformed input grants
  * authority. Renders the classified fallback (hook_fallback.h): input
  * failures always deny; daemon-unavailable classes follow
- * RV_HOOK_WHEN_DOWN (ask by default), except that an unreachable daemon
+ * RV_HOOK_WHEN_DOWN (stop by default), except that an unreachable daemon
  * steps aside when the owner chose observe mode, RV_HOOK_WHEN_DOWN is not
  * deny, and the rvd state marker allows it. */
 static void fail_hook(const char *host, enum RvHookFailure failure) {
@@ -388,7 +388,7 @@ static void fail_hook(const char *host, enum RvHookFailure failure) {
     enum RvWhenDown mode = rv_when_down_parse(getenv(RV_HOOK_WHEN_DOWN_ENV));
     /* Only an absent daemon (a slow one would still enforce rv's
      * self-protection); an explicit RV_HOOK_WHEN_DOWN=deny is stricter and wins. */
-    if (mode == RV_WHEN_DOWN_ASK && failure == RV_HOOK_FAIL_UNREACHABLE
+    if (mode != RV_WHEN_DOWN_DENY && failure == RV_HOOK_FAIL_UNREACHABLE
         && owner_chose_observe(host)) {
         /* ... and only when rvd never ran here or announced its restart:
          * an rvd that was stopped or crashed keeps the ask/deny fallback,

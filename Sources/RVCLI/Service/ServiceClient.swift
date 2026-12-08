@@ -417,7 +417,7 @@ public struct ServiceClient: Sendable {
     /// Authority-bearing hooks never retry through the local evaluation door,
     /// and the request is never resent. A daemon miss is classified and
     /// rendered per `whenDown` (`HookDaemonFallback`); `ownerObserves` is
-    /// consulted only on an unreachable daemon, and only in `.ask` mode; then
+    /// consulted only on an unreachable daemon, and never in `.deny` mode; then
     /// `rvdStateAllowsObserve` (live: the rvd state marker) decides between
     /// stepping aside and `.stopped`. Its test default (`true`) keeps the
     /// pre-marker behaviour; production always passes the live reader.
@@ -432,7 +432,7 @@ public struct ServiceClient: Sendable {
     ) async -> HookWire {
         func unavailable(_ failure: HookDaemonFailure) -> HookWire {
             // Only an absent daemon; an explicit RV_HOOK_WHEN_DOWN=deny wins.
-            guard whenDown == .ask, failure == .unreachable, ownerObserves(host) else {
+            guard whenDown != .deny, failure == .unreachable, ownerObserves(host) else {
                 return HookDaemonFallback.wire(host: host, failure: failure, mode: whenDown, owner: stopOwner)
             }
             // ... and only when rvd never ran here or announced its restart:

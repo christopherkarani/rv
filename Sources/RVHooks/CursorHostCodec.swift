@@ -105,6 +105,15 @@ public struct CursorHostCodec: HostCodec {
         HookWire(stdout: hookPermissionAllowJSON(), exitCode: 0)
     }
 
+    /// Cursor's prompt: `permission: ask`, exit 0.
+    public func encodeNativeAsk(reason: String) -> HookWire? {
+        let text = jsonQuoted(reason)
+        return HookWire(
+            stdout: "{\"permission\":\"ask\",\"user_message\":\(text),\"agent_message\":\(text)}\n",
+            exitCode: 0
+        )
+    }
+
     /// Official Cursor honor path: `permission: deny` + messages + exit 0.
     /// Claude permission deny and Codex `decision: block` are not this wire.
     /// The presentation's reason renders as `user_message`; its agent text

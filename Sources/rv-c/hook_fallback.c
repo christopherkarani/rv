@@ -47,12 +47,15 @@ static const char kObserveMessage[] =
 
 enum RvWhenDown rv_when_down_parse(const char *value) {
     if (value == NULL) {
-        return RV_WHEN_DOWN_ASK;
+        return RV_WHEN_DOWN_STOP;
     }
     if (strcmp(value, "deny") == 0) {
         return RV_WHEN_DOWN_DENY;
     }
-    return RV_WHEN_DOWN_ASK;
+    if (strcmp(value, "ask") == 0) {
+        return RV_WHEN_DOWN_ASK;
+    }
+    return RV_WHEN_DOWN_STOP;
 }
 
 static const struct RvFailureText *failure_text(enum RvHookFailure failure) {
@@ -312,16 +315,15 @@ int rv_hook_fallback_render_for(
     if (mode == RV_WHEN_DOWN_OBSERVE && failure == RV_HOOK_FAIL_UNREACHABLE) {
         return render_observe(host, out);
     }
-    switch (mode) {
-    case RV_WHEN_DOWN_DENY:
-        return render_deny(host, msg, plain, out);
-    case RV_WHEN_DOWN_ASK:
-    default: {
+    /* The agent's own prompt only when the owner asked for it and rvd is
+     * positively absent. A slow, dropped or stopped rvd may be holding a
+     * decision: falling back to a prompt the requester answers would
+     * launder it, so those stop. */
+    if (mode == RV_WHEN_DOWN_ASK && failure == RV_HOOK_FAIL_UNREACHABLE) {
         int asked = render_ask(host, msg, out);
         if (asked != 0) {
             return asked > 0 ? 0 : -1;
         }
-        return render_deny(host, msg, plain, out);
     }
-    }
+    return render_deny(host, msg, plain, out);
 }

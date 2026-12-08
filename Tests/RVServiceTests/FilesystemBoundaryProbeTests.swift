@@ -206,6 +206,11 @@ private func peek(
     cwd: URL,
     home: HomeDirectory? = nil
 ) async throws -> EvaluationResult {
+    // Probe classification under the full stop list: the lean launch list
+    // lets an out-of-repo write run (LeanStopsTests).
+    let fullStops = try stopsHome("full")
+    defer { remove(fullStops) }
+    let home = home ?? fullStops
     return await GatedEvaluate().peek(
         EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: dayOnePackIDs),
         cwd: WorkingDirectory(validating: cwd.path),

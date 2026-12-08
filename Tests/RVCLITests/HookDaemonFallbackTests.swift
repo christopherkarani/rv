@@ -23,14 +23,18 @@ struct HookDaemonFallbackTests {
         try #require(JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any])
     }
 
-    @Test func whenDownParsesExactValuesAndDefaultsToAsk() {
-        #expect(HookWhenDown(environmentValue: nil) == .ask)
-        #expect(HookWhenDown(environmentValue: "") == .ask)
+    @Test func whenDownParsesExactValuesAndDefaultsToStop() {
+        // Unset is a stop: a down daemon never hands the call to the
+        // requester's own prompt.
+        #expect(HookWhenDown(environmentValue: nil) == .stop)
+        #expect(HookWhenDown(environmentValue: "") == .stop)
+        #expect(HookWhenDown(environmentValue: "ask") == .ask)
         #expect(HookWhenDown(environmentValue: "deny") == .deny)
         // No bypass value: "allow" can come from agent-writable host config.
-        #expect(HookWhenDown(environmentValue: "allow") == .ask)
-        #expect(HookWhenDown(environmentValue: "ALLOW") == .ask)
-        #expect(HookWhenDown(environmentValue: "1") == .ask)
+        #expect(HookWhenDown(environmentValue: "allow") == .stop)
+        #expect(HookWhenDown(environmentValue: "ALLOW") == .stop)
+        #expect(HookWhenDown(environmentValue: "ASK") == .stop)
+        #expect(HookWhenDown(environmentValue: "1") == .stop)
     }
 
     @Test func messagesAreDistinctActionableAndMatchTheCClient() throws {
@@ -72,12 +76,19 @@ struct HookDaemonFallbackTests {
         let output = try #require(claudeJSON["hookSpecificOutput"] as? [String: Any])
         #expect(output["permissionDecision"] as? String == "ask")
 
-        let cursor = HookDaemonFallback.wire(host: .cursor, failure: .timeout, mode: .ask, owner: .unknown)
+        let cursor = HookDaemonFallback.wire(host: .cursor, failure: .unreachable, mode: .ask, owner: .unknown)
         let cursorJSON = try Self.json(cursor)
         #expect(cursor.exitCode == 0)
         #expect(cursorJSON["permission"] as? String == "ask")
-        #expect(cursorJSON["agent_message"] as? String == HookDaemonFallback.message(for: .timeout, owner: .unknown))
+        #expect(cursorJSON["agent_message"] as? String == HookDaemonFallback.message(for: .unreachable, owner: .unknown))
         #expect(cursor.stdout.contains("Wait for the human") == false)
+
+        // A slow, dropped or stopped rvd may be mid-decision: even in ask
+        // mode it stops, never the requester's prompt.
+        for failure in [HookDaemonFailure.timeout, .connection, .stopped] {
+            let stopped = HookDaemonFallback.wire(host: .claude, failure: failure, mode: .ask, owner: .unknown)
+            #expect(stopped.stdout.contains(#""permissionDecision":"deny""#), "\(failure)")
+        }
     }
 
     @Test(arguments: HookHost.allCases)
@@ -87,10 +98,13 @@ struct HookDaemonFallbackTests {
             let codecDeny = productionHostCodec(host).encodeDeny(reason: message, rule: nil, next: .none)
 
             #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .deny, owner: .unknown) == codecDeny)
+            // Unset: a stop on every host and class.
+            #expect(HookDaemonFallback.wire(host: host, failure: failure, mode: .stop, owner: .unknown) == codecDeny)
 
             let ask = HookDaemonFallback.wire(host: host, failure: failure, mode: .ask, owner: .unknown)
-            if failure == .untrusted || failure == .protocol {
-                // Impersonation and malformed replies never soften.
+            if failure != .unreachable {
+                // Impersonation, malformed replies and a live-but-failed
+                // daemon never soften.
                 #expect(ask == codecDeny)
             } else if host == .claude || host == .cursor {
                 #expect(ask.stdout.contains("\"ask\""))
@@ -109,7 +123,7 @@ struct HookDaemonFallbackTests {
         let stepAside = HookWire(
             stdout: allow.stdout, exitCode: allow.exitCode, stderr: HookObserveFallback.message + "\n")
         for failure in HookDaemonFailure.allCases {
-            for mode in [HookWhenDown.ask, .deny] {
+            for mode in [HookWhenDown.ask, .deny, .stop] {
                 let wire = HookDaemonFallback.wire(host: host, failure: failure, mode: mode, ownerObserves: true, owner: .unknown)
                 if failure == .unreachable {
                     #expect(wire == stepAside)

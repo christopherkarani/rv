@@ -1,11 +1,13 @@
 import Foundation
 import RVDomain
 
-/// Why rv kept a copy: the command went through in watch mode, or after
-/// the person unlocked it.
+/// Why rv kept a copy: the command went through in watch mode (or was cut
+/// from the lean stop list), after the person unlocked it, or as an ask on
+/// an agent with no prompt (the copy is what let it run).
 public enum UndoReason: String, Sendable, Equatable, Codable {
     case watched
     case unlocked
+    case asked
 }
 
 /// What a destructive command would throw away, as far as a copy goes.
@@ -18,6 +20,10 @@ public enum UndoTarget: Sendable, Equatable {
     /// Paths a delete removes (`rm`, `find -delete`, `unlink`), absolute
     /// and not resolved past their last component (a symlink is the link).
     case paths([UndoPath])
+    /// The commit a local branch points at (`git branch -D name`): kept
+    /// as a git copy whose HEAD is that commit, so `rv undo` brings the
+    /// work back on a new branch.
+    case gitBranch(String)
 }
 
 /// One path a delete names.
@@ -111,9 +117,20 @@ public enum UndoPlan {
             return .gitWorkingTree
         case .clean(true, false, _):
             return .gitUntracked
+        case .deleteBranch(let name, _) where isPlainBranchName(name):
+            return .gitBranch(name)
         default:
             return nil
         }
+    }
+
+    /// A branch name rv can look up as `refs/heads/<name>` without git
+    /// reading it as an option, a revision expression or another ref.
+    static func isPlainBranchName(_ name: String) -> Bool {
+        guard name.isEmpty == false, name.hasPrefix("-") == false, name.count <= 255 else { return false }
+        let forbidden: Set<Character> = [" ", "~", "^", ":", "?", "*", "[", "\\", "@", "{", "}"]
+        return name.contains(where: { forbidden.contains($0) || $0.isASCII == false || $0.asciiValue! < 0x20 }) == false
+            && name.contains("..") == false
     }
 
     /// The path a delete removes. A target rv resolved through a symlink

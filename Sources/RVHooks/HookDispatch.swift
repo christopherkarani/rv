@@ -38,7 +38,9 @@ private func hookBody(
     switch codec.decode(stdin) {
     case .request(let request):
         return await HookSessionAttribution.$current.withValue(request.session) {
-            await hookRequestBody(request: request, codec: codec, world: world, firstCall: firstCall)
+            await AgentPromptContext.$current.withValue(request.prompt) {
+                await hookRequestBody(request: request, codec: codec, world: world, firstCall: firstCall)
+            }
         }
     case .foreign:
         return codec.encodeAllow()
@@ -76,6 +78,13 @@ private func hookRequestBody(
     case .shell(_, let command, let cwd, _):
         let result = await world.evaluate(command, cwd)
         let auth = HookAuthorization.project(result: result, cwd: cwd)
+        // An ask-tier stop goes to the agent's own prompt where it has one
+        // (the person answers there; no code, no pending row). With no
+        // prompt, rvd already let it run if it kept a way back, and an
+        // allow arrived; otherwise it stops below with its unlock.
+        if let wire = nativeAskWire(result: result, authorization: auth, prompt: request.prompt, codec: codec) {
+            return wire
+        }
         let unlockCode = await mintUnlockCodeIfNeeded(
             result: result,
             authorization: auth,
@@ -101,6 +110,18 @@ private func hookRequestBody(
         let voice = world.voice(countingStopOf: result, authorization: auth, request: request, from: vetted)
         return firstCall(result, command, auth.verdict, unlockCode, askRecorded, voice)
     }
+}
+
+/// The agent's own prompt for an ask-tier stop (`AskTier.ask`), or nil.
+/// `refuses` (Claude Code `dontAsk`) still gets the ask: the agent turns it
+/// into a refusal, as its person told it to.
+func nativeAskWire(
+    result: EvaluationResult, authorization: HookAuthorization, prompt: AgentPrompt, codec: any HostCodec
+) -> HookWire? {
+    guard authorization == .ask, prompt != .none, AskTier.of(result) == .ask,
+          case .deny(let deny) = result.decision
+    else { return nil }
+    return codec.encodeNativeAsk(reason: "rv: " + deny.reason)
 }
 
 private func hookFileBody(

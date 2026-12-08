@@ -78,6 +78,9 @@ struct EvaluationInputs: Sendable {
     let guardMode: GuardMode
     let judge: JudgeSelection
     let store: PolicyStoreInputs
+    /// `guard.stops`: which denies enforce stops (`LeanStops`). Tests that
+    /// build inputs by hand get the full list unless they say otherwise.
+    var stops: StopList = .full
 
     /// `environment` is explicit; the door's public entry points pass
     /// `ProcessInfo.processInfo.environment`. It can only tighten the guard
@@ -96,7 +99,8 @@ struct EvaluationInputs: Sendable {
             guardMode: JudgeRuntime.effectiveGuardMode(
                 home: home, host: host, environment: environment, config: config),
             judge: JudgeRuntime.selection(home: home, config: config),
-            store: .gather(home: home, cwd: cwd)
+            store: .gather(home: home, cwd: cwd),
+            stops: config.stopList
         )
     }
 }

@@ -33,6 +33,12 @@ keystrokes) can answer it too. Choosing "Yes, don't ask again" writes a
 persistent Claude Code allow rule; rv's deny still wins once `rvd`
 answers again.
 
+Since the lean-defaults release this prompt is opt-in. By default a call
+rv cannot check is stopped, because an agent can cause the failure by
+stopping or overloading `rvd`. Set `RV_HOOK_WHEN_DOWN=ask` to get the
+prompt back, and then only when `rvd` is absent (a slow or dropped
+connection still stops).
+
 To never get this prompt, add `"hookAskWhenDown": false` at the top level
 of `~/.config/rv/config.json`, or set `RV_HOOK_WHEN_DOWN=deny`. rv reads
 that file from your passwd home. Only a missing file, or a JSON object
