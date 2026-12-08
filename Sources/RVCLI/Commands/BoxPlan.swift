@@ -743,6 +743,32 @@ enum BoxPlan {
     }
 
     /// `/a/./b/../c/` → `/a/c`. Lexical only; the shell canonicalizes first.
+    /// An open box's project and the saved tree rv hid beside it.
+    struct SavedTree: Equatable, Sendable {
+        var project: String
+        var savedRoot: String
+    }
+
+    /// The same place in the project for a folder in an open box's saved
+    /// tree, or nil when `directory` is in none. While a box is open its
+    /// volume is mounted over the project path and the real folder sits
+    /// beside it as `.rv-saved-<token>`, so a shell that was already in
+    /// the project when the box opened is now in that saved tree. Without
+    /// this, `rv box done` from that shell finds no box, and `rv box`
+    /// would open a second one over the saved tree.
+    static func projectPath(forSavedPath directory: String, openBoxes: [SavedTree]) -> String? {
+        let path = normalized(directory)
+        for box in openBoxes {
+            let saved = normalized(box.savedRoot)
+            guard saved.split(separator: "/").last?.hasPrefix(".rv-saved-") == true else { continue }
+            if path == saved { return normalized(box.project) }
+            if path.hasPrefix(saved + "/") {
+                return normalized(box.project) + String(path.dropFirst(saved.count))
+            }
+        }
+        return nil
+    }
+
     static func normalized(_ path: String) -> String {
         var parts: [Substring] = []
         for part in path.split(separator: "/", omittingEmptySubsequences: true) {

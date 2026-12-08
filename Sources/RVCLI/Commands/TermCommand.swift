@@ -108,9 +108,9 @@ struct TermSources: Sendable {
         GuardConfig.read(home: home).activePause(at: now)?.until
     }
 
-    /// Reads whatever is new since the last call into `state`.
-    mutating func refresh(_ state: inout TermState) {
-        let now = Date()
+    /// Reads whatever is new since the last call into `state`. `now` is
+    /// the clock "today" and the week window are counted from.
+    mutating func refresh(_ state: inout TermState, now: Date = Date()) {
         state.mode = mode(now: now)
         state.pausedUntil = pausedUntil(now: now)
         let ledger = AuditLedger(configDirectory: configDirectory)

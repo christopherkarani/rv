@@ -40,12 +40,19 @@ struct TermCommandTests {
         lines.map { $0.map(\.text).joined() }
     }
 
+    /// Local noon today. The fixture's rows reach 25 minutes back, so a
+    /// test that takes the real clock counts fewer of them as "today"
+    /// when it runs just after midnight.
+    static func noon(calendar: Calendar = .current) -> Date {
+        calendar.startOfDay(for: Date()).addingTimeInterval(12 * 3_600)
+    }
+
     @Test func glanceFromARealFolder() throws {
-        let now = Date()
+        let now = Self.noon()
         let home = try Self.fixture(now: now)
         var sources = TermSources(home: home)
         var state = TermState(now: now)
-        sources.refresh(&state)
+        sources.refresh(&state, now: now)
         let lines = Self.text(TermScreen.render(state, width: 80, height: 24))
         print(lines.joined(separator: "\n"))
         #expect(lines.count == 24)
@@ -56,11 +63,11 @@ struct TermCommandTests {
     }
 
     @Test func streamPairsTheWouldStopWithItsCommand() throws {
-        let now = Date()
+        let now = Self.noon()
         let home = try Self.fixture(now: now)
         var sources = TermSources(home: home)
         var state = TermState(now: now, start: .stream)
-        sources.refresh(&state)
+        sources.refresh(&state, now: now)
         let lines = Self.text(TermScreen.render(state, width: 100, height: 24))
         print(lines.joined(separator: "\n"))
         #expect(lines.contains { $0.contains("◐  claude   rm -rf build") })
@@ -71,15 +78,26 @@ struct TermCommandTests {
     }
 
     @Test func aSecondRefreshReadsOnlyWhatIsNew() throws {
-        let now = Date()
+        let now = Self.noon()
         let home = try Self.fixture(now: now)
         var sources = TermSources(home: home)
         var state = TermState(now: now)
-        sources.refresh(&state)
-        sources.refresh(&state)
+        sources.refresh(&state, now: now)
+        sources.refresh(&state, now: now)
         #expect(state.rows.count == 5)
         #expect(state.checkedToday == 5)
         #expect(state.tally.stoppedToday == 1)
+    }
+
+    /// Seven minutes past midnight, three of the five rows are yesterday's.
+    @Test func rowsFromBeforeMidnightAreNotToday() throws {
+        let now = Calendar.current.startOfDay(for: Date()).addingTimeInterval(420)
+        let home = try Self.fixture(now: now)
+        var sources = TermSources(home: home)
+        var state = TermState(now: now)
+        sources.refresh(&state, now: now)
+        #expect(state.rows.count == 5)
+        #expect(state.checkedToday == 2)
     }
 
     @Test func noDecisionLogShowsNoCountRatherThanZero() throws {

@@ -264,13 +264,25 @@ enum BoxRun {
     /// The machine, as `BoxPlan` reads it; nil when the current folder
     /// can no longer be resolved.
     static func live() -> BoxSurroundings? {
-        guard let workingDirectory = canonical(FileManager.default.currentDirectoryPath) else { return nil }
+        guard var workingDirectory = canonical(FileManager.default.currentDirectoryPath) else { return nil }
         let environment = CLIProcess.environment()
         let pathDirectories = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
             .map(String.init).filter { $0.hasPrefix("/") && $0.contains("\0") == false }
         // The passwd home, as the workspace host reads it: `$HOME` can be
         // unset or point anywhere, and the home checks must not be skipped.
         let home = passwdHome()
+        // A shell that was in the project when its box opened now sits in
+        // the saved tree beside it. Read the open boxes only then.
+        if workingDirectory.contains("/.rv-saved-"), let home {
+            let open = listings(home: home).compactMap { box -> BoxPlan.SavedTree? in
+                guard let source = BoxHomecomingSource.live(workspace: box.workspace) else { return nil }
+                return BoxPlan.SavedTree(
+                    project: source.project, savedRoot: canonical(source.savedRoot) ?? source.savedRoot)
+            }
+            if let project = BoxPlan.projectPath(forSavedPath: workingDirectory, openBoxes: open) {
+                workingDirectory = project
+            }
+        }
         let canonicalHome = home.flatMap { canonical($0.rawValue) }
         let secrets = home.flatMap { home in
             try? SecretsConfiguration.load(configDirectory: RVPolicyPaths.configDirectory(home: home)).get()
