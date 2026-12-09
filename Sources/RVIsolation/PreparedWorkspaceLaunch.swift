@@ -509,13 +509,6 @@ final class PreparedLaunchStore: Sendable {
         }
     }
 
-    /// Accepted-marker count. For tests and debugging.
-    func acceptedCount() -> Int {
-        state.withLock { state in
-            state.accepted.count
-        }
-    }
-
     /// Recorded-result count. For tests and debugging.
     func resultCount() -> Int {
         state.withLock { state in

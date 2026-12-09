@@ -2344,11 +2344,6 @@ final class WorkspaceSessionSupervisor: Sendable {
         terminal(runtime)?.window()
     }
 
-    func terminalMasterOpen(_ runtime: UUID) -> Bool {
-        guard let fd = terminal(runtime)?.masterFD else { return false }
-        return fd >= 0
-    }
-
     private func terminal(_ runtime: UUID) -> RuntimeTerminal? {
         let named = RuntimeSessionID(rawValue: runtime)
         return state.withLock { $0.children[named]?.live.pty }
