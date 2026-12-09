@@ -1415,7 +1415,12 @@ final class WorkspaceSessionSupervisor: Sendable {
                 _ = agentInstances.finishRuntime(session.id, reason: .establishmentFailed)
                 return .failure(error)
             case .success(let running):
-                guard agentDefinition == nil || activateRunningInstance(for: child) else {
+                // The box runtime identity (4.4) names a principal and
+                // grants nothing: a runtime that already ended before it
+                // could be activated (a quick `rv box -- echo`) still ran.
+                // Its asks then have no principal and fail closed.
+                let identityOnly = agentDefinition?.id.rawValue == AgentDefinitionStore.reservedBoxRuntimeID
+                guard agentDefinition == nil || activateRunningInstance(for: child) || identityOnly else {
                     // The runtime established but identity did not. Authority
                     // dies first, then the process is reaped; the launch
                     // reports failure either way.
