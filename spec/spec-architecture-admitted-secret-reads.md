@@ -34,7 +34,7 @@ Audience: implementer and reviewer agents. Assumption: the keep --from ordering 
 
 ## 3. Requirements, Constraints & Guidelines
 
-- **REQ-001**: `SecretRelease` gains `public func scanValues(_ definition: SecretDefinition) -> Result<[SecretValue], SecretRefusal>`. It returns `.failure(.policyInvalid)` when the policy is invalid, and `.failure(.refused(secret:, .organizationPolicy(rule)))` when the source rule (the rule `sourceViolation` applies today, target `.header` source half) refuses. Both refusals happen without calling the resolver. Otherwise:
+- **REQ-001**: `SecretRelease` gains `public func scanValues(_ definition: SecretDefinition) -> Result<HostScan, SecretRefusal>`, where `public struct HostScan { public let values: [SecretValue]; public let unreadable: [SecretRefusal.Reason] }` keeps per-read outcomes (an OAuth refresh token can read while its client secret fails: one value plus one skip line, as `scannableValues` does today). The outer failure is only for refusals before any read (revised 2026-12-10 after T1 found the flat type would drop a value or a skip line). It returns `.failure(.policyInvalid)` when the policy is invalid, and `.failure(.refused(secret:, .organizationPolicy(rule)))` when the source rule (the rule `sourceViolation` applies today, target `.header` source half) refuses. Both refusals happen without calling the resolver. Otherwise:
   - for an `.oauth` source it reads the refresh token and the client secret (when present) as `.keychain` sources and never mints a token;
   - for every other source it reads the source and returns `definition.credentialParts(value)`, or `.refused(secret:, .unusableCredentials)` when that is nil.
 - **REQ-002**: `SecretRelease` gains `public func readSource(_ source: SecretSource, named name: String) -> Result<SecretValue, SecretRefusal>` for `keep --from`. It checks the invalid policy and the source-kind rule for `source` before resolving. The full definition does not exist yet; the existing post-build `SecretOrganizationRules.violation` check in `SecretsFrom` (delivery rule) stays where it is.
@@ -60,7 +60,7 @@ Audience: implementer and reviewer agents. Assumption: the keep --from ordering 
 // Sources/RVIsolation/SecretRelease.swift (additions)
 extension SecretRelease {
     /// Host-side read for scanning: admits the source, never mints OAuth.
-    public func scanValues(_ definition: SecretDefinition) -> Result<[SecretValue], SecretRefusal>
+    public func scanValues(_ definition: SecretDefinition) -> Result<HostScan, SecretRefusal>
     /// Host-side read of a bare source, for `keep --from`, before a definition exists.
     public func readSource(_ source: SecretSource, named name: String) -> Result<SecretValue, SecretRefusal>
 }
