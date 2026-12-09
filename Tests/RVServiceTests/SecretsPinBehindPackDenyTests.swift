@@ -247,6 +247,12 @@ import RVDomain
         #"mysql -e "GRANT ALL ON *.* TO x" --pager="cat *.private""#,
         #"sqlite3 x.db "DROP TABLE t" ".shell cat *.*""#,
         #"sqlite3 *.* "DROP TABLE t""#,
+        // Query text attached to its option, and the other client escapes.
+        #"mysql -e"system cat *.* ; GRANT ALL ON *.* TO x""#,
+        #"mysql --execute="system cat *.*; GRANT ALL ON *.* TO x""#,
+        #"mysql -e "GRANT ALL ON *.* TO x" -e "pager cat *.*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x" -e "tee *.*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x ! cat *.*""#,
     ])
     func databaseClientShellEscape_isPinned(_ command: String) {
         let packs = dayOnePackIDs + Self.databasePacks

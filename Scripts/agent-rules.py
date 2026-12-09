@@ -56,7 +56,10 @@ def write_baseline(name: str, header: str, counts: dict[str, int]) -> None:
 def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int, rebaseline: bool) -> list[str]:
     """counts: per-file measure. Unlisted files must be <= limit_unlisted."""
     if rebaseline:
-        write_baseline(name, header, {k: v for k, v in counts.items() if v > limit_unlisted})
+        old = read_baseline(name)
+        # Never loosen: a listed file keeps the smaller of its old and new count.
+        new = {k: min(v, old.get(k, v)) for k, v in counts.items() if v > limit_unlisted}
+        write_baseline(name, header, new)
         return []
     base = read_baseline(name)
     errors = []
@@ -106,7 +109,7 @@ CORE_IMPORTS = {
     "RVEngine": {"Foundation", "Darwin", "Glibc", "RVDomain"},
     "RVHooks": {"Foundation", "RVDomain"},
 }
-IMPORT = re.compile(r"^\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?([A-Za-z_][A-Za-z0-9_]*)")
+IMPORT = re.compile(r"^\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def check_core_imports(_: bool) -> list[str]:
@@ -122,7 +125,7 @@ def check_core_imports(_: bool) -> list[str]:
 
 # ─── core-purity: no clock, file system or environment in Domain/Packs ──────
 
-IMPURE = re.compile(r"\bDate\(\)|\bFileManager\b|\bProcessInfo\b")
+IMPURE = re.compile(r"\bDate\(\)|\bDate\.now\b|\bDate\(timeIntervalSinceNow|\bFileManager\b|\bProcessInfo\b|\bgetenv\(")
 # Injectable defaults are fine: the caller can pass its own clock.
 INJECTED_DEFAULT = re.compile(r"=\s*Date\(\)|=\s*\{\s*Date\(\)\s*\}")
 
@@ -175,13 +178,13 @@ LANDMINES = [
     "git restore file.txt --staged",
     'echo "git reset --hard"',
     "echo git reset --hard",
-    'rg -n "rm -rf"',
+    'rg -n "rm -rf" README.md',
     "git log --grep='git reset --hard'",
     'git grep -n "rm -rf"',
     "git log -S'git reset --hard'",
     "tldr git reset --hard",
     "find . -name '*rm -rf*'",
-    "git checkout -b",
+    "git checkout -b feature",
 ]
 CORPUS_FLOORS = {"deny.json": 135, "near-miss.json": 65}
 
@@ -190,7 +193,7 @@ def check_corpus_landmines(_: bool) -> list[str]:
     errors = []
     near = json.loads((CORPUS / "near-miss.json").read_text())["cases"]
     for cmd in LANDMINES:
-        rows = [c for c in near if c.get("command", "").startswith(cmd)]
+        rows = [c for c in near if c.get("command", "") == cmd]
         if not rows:
             errors.append(f"near-miss.json lost landmine {cmd!r} — keep it as an allow row; fix the walker, not the corpus")
         elif not any(c.get("expected") == "allow" for c in rows):

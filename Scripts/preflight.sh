@@ -71,7 +71,7 @@ Available checks:
   core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
-  agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, skills) names only real paths/skills
+  agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
 EOF
 }
 

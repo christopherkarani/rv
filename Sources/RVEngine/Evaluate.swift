@@ -378,7 +378,13 @@ private func isPrivilegeScope<S: StringProtocol>(_ token: S) -> Bool {
 private func carriesClientShellEscape(_ text: String) -> Bool {
     let lowered = text.lowercased()
     if lowered.contains("\\!") || lowered.contains(".shell") || lowered.contains(".system") { return true }
-    let tokens = lowered.split(whereSeparator: { $0.isWhitespace || $0 == ";" })
+    // `-e"system …"` and `--execute=system …` attach query text to the
+    // option: also read each option word without its `-x` or `--name=`.
+    let tokens = lowered.split(whereSeparator: { $0.isWhitespace || $0 == ";" }).flatMap { token -> [Substring] in
+        if token.hasPrefix("--"), let equals = token.firstIndex(of: "=") { return [token, token[token.index(after: equals)...]] }
+        if token.hasPrefix("-"), token.hasPrefix("--") == false, token.count > 2 { return [token, token.dropFirst(2)] }
+        return [token]
+    }
     if tokens.contains(where: { clientEscapeWords.contains(String($0)) || $0.hasPrefix("!") }) { return true }
     return lowered.drop(while: \.isWhitespace).hasPrefix("!")
 }
