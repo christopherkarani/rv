@@ -37,6 +37,29 @@ extension BoxAgentLaunchStaging {
     }
 }
 
+extension BoxAgentLaunchStaging {
+    /// The box seat's launch of `agent`: records the VM's first copy of
+    /// the box volume, starts the project's Mac-only MCP bridge when one is
+    /// needed, and stages the guest home. The stage token (nil when nothing
+    /// was staged) and the bridge, whose port the VM must relay.
+    static func stageBoxSeat(
+        agent: BoxAgentLogin, lease: [(name: String, value: String)], layout: BoxProjectVMLayout,
+        workspace: String, hostHome: String
+    ) -> (homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?) {
+        // The VM copies this box volume on its first boot: what it copies
+        // is the baseline its edits come home against.
+        if BoxVMHomecoming.isSeeded(layout: layout) == false {
+            BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
+        }
+        let bridge = agent == .claude ? BoxMCPBridge.ensure(project: workspace, hostHome: hostHome) : nil
+        let token = BoxHomeStage.newToken()
+        let staged = stageGuestHome(
+            agent: agent, lease: lease, stageRoot: layout.homeStage, token: token, workspace: workspace,
+            projectPathInBox: workspace)
+        return (staged == nil ? nil : token, bridge)
+    }
+}
+
 extension BoxHomeStage {
     /// A fresh launch token: 32 lowercase hex digits.
     package static func newToken() -> String {

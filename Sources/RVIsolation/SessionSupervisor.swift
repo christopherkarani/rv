@@ -653,26 +653,17 @@ func spawnSeatbeltProcessBody(
         // cage stages (settings, the login's stand-in, git), staged for the
         // guest home, which takes it when the agent starts.
         var homeStage: String?
+        var mcpBridge: BoxMCPBridge.Endpoint?
         if guestKind == .linux, let seat = microVMBoxSeat(profile: microVM, command: request.command),
             let agent = BoxAgentLaunchStaging.agent(
                 executable: request.command.executable, arguments: request.command.arguments)
         {
             let layout = BoxProjectVMLayout(
                 stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
-            // The VM copies this box volume on its first boot: what it
-            // copies is the baseline its edits come home against.
-            if BoxVMHomecoming.isSeeded(layout: layout) == false {
-                BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
-            }
-            let token = BoxHomeStage.newToken()
-            if BoxAgentLaunchStaging.stageGuestHome(
-                agent: agent, lease: keychain, stageRoot: layout.homeStage, token: token, workspace: workspace,
-                projectPathInBox: workspace) != nil
-            {
-                homeStage = token
-            }
+            (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
+                agent: agent, lease: keychain, layout: layout, workspace: workspace, hostHome: home)
         }
-        let relayPorts = [egressProxyPort, secretGatewayPort].compactMap { $0 }
+        let relayPorts = [egressProxyPort, secretGatewayPort, mcpBridge?.port].compactMap { $0 }
         let command = microVMSpawnCommand(
             helper: helper,
             claim: claim,
@@ -681,7 +672,7 @@ func spawnSeatbeltProcessBody(
             relayPorts: Array(Set(relayPorts)).sorted(),
             forwardedNames: guest.forwardedNames,
             nonce: nonce,
-            command: request.command,
+            command: BoxMCPBridge.command(request.command, bridge: mcpBridge),
             homeStage: homeStage
         )
         spawnPath = command.path
