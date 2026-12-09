@@ -207,6 +207,7 @@ public enum BoxHomeStaging {
                 }
                 object["env"] = env
             }
+            if filter == .claudeSettings { masked += dropMacOnlyCommands(&object) }
             return json(object).map { ($0, masked) }
         case .claudeMCP:
             guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
@@ -214,6 +215,11 @@ public enum BoxHomeStaging {
             var servers: [String: Any] = [:]
             for (name, raw) in (object["mcpServers"] as? [String: Any]) ?? [:] {
                 guard var server = raw as? [String: Any] else { continue }
+                // A server that runs a program on the Mac would only fail to start.
+                if let command = server["command"] as? String, MacOnlyCommand.matches(command) {
+                    masked += 1
+                    continue
+                }
                 for field in ["env", "headers"] {
                     guard var values = server[field] as? [String: Any] else { continue }
                     for key in values.keys where secretName(key) && isReference(values[key]) == false {
@@ -239,6 +245,41 @@ public enum BoxHomeStaging {
             }
             return (Data(kept.joined(separator: "\n").utf8), masked)
         }
+    }
+
+    /// Hooks and the status line that run a program on the Mac (a path in
+    /// the Mac home, Homebrew, `osascript`...) fail in the Linux box, every
+    /// session: they stay on the Mac. Returns how many were left out.
+    static func dropMacOnlyCommands(_ object: inout [String: Any]) -> Int {
+        var dropped = 0
+        if let status = object["statusLine"] as? [String: Any], let command = status["command"] as? String,
+            MacOnlyCommand.matches(command)
+        {
+            object["statusLine"] = nil
+            dropped += 1
+        }
+        guard var events = object["hooks"] as? [String: Any] else { return dropped }
+        for (event, raw) in events {
+            guard let groups = raw as? [[String: Any]] else { continue }
+            var kept: [[String: Any]] = []
+            for var group in groups {
+                guard let hooks = group["hooks"] as? [[String: Any]] else {
+                    kept.append(group)
+                    continue
+                }
+                let runnable = hooks.filter { hook in
+                    guard let command = hook["command"] as? String, MacOnlyCommand.matches(command) else { return true }
+                    dropped += 1
+                    return false
+                }
+                guard runnable.isEmpty == false else { continue }
+                group["hooks"] = runnable
+                kept.append(group)
+            }
+            events[event] = kept.isEmpty ? nil : kept
+        }
+        object["hooks"] = events.isEmpty ? nil : events
+        return dropped
     }
 
     /// `${VAR}` or `$VAR`: the box's own environment fills it, not a copied value.
@@ -374,4 +415,20 @@ public enum BoxHomeStaging {
 /// `write(2)`, named apart from `BoxHomeStaging.write`, which would shadow it.
 private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
     write(fd, buffer, count)
+}
+
+/// A command line that can only run on the Mac: it names a path in the Mac
+/// home or a macOS-only location, or starts a macOS-only program.
+enum MacOnlyCommand {
+    static let macPaths = ["/Users/", "/opt/homebrew", "/Applications/", "/Library/", "/System/", "/private/var/",
+                           "~/", "$HOME", "${HOME}"]
+    static let macPrograms: Set<String> = ["osascript", "afplay", "say", "open", "terminal-notifier", "pbcopy",
+                                           "pbpaste", "launchctl", "defaults"]
+
+    static func matches(_ command: String) -> Bool {
+        let text = command.trimmingCharacters(in: .whitespaces)
+        if macPaths.contains(where: { text.contains($0) }) || text == "~" { return true }
+        let first = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
+        return macPrograms.contains((first as NSString).lastPathComponent)
+    }
 }

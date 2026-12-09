@@ -28,23 +28,38 @@ enum LoginFirstRun {
     }
 
     /// Signs in and stores the login, wired into the launch's profile when
-    /// it has one. Lines for stderr; never fails the launch.
+    /// it has one. Lines for stderr; never fails the launch. True when a
+    /// login was stored just now (the first start's extra words follow).
+    @discardableResult
     static func run(
         agentName: String?, executable: String, profileID: String?, home: HomeDirectory, say: (String) -> Void
-    ) {
+    ) -> Bool {
         let environment = SecretsEnvironment.live(home: home)
         guard case .success(let configuration) = SecretsRun.configuration(environment),
             let agent = offer(
                 agentName: agentName, executable: executable, configuration: configuration,
                 atTerminal: isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1),
             let provider = LoginProvider.agentLogin(agent)
-        else { return }
+        else { return false }
+        let palette = BoxInk.palette(isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
+        let clock = ContinuousClock()
+        let began = clock.now
+        func seconds() -> Double {
+            let elapsed = began.duration(to: clock.now).components
+            return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        }
+        let shownName = switch agent {
+        case .claude: "Claude"
+        case .codex: "Codex"
+        case .agy: "Antigravity"
+        }
         if agent == .codex {
             // Codex signs in with ChatGPT; an API key stays one command away.
             switch LoginCodexChatGPT.connect(environment: environment, deviceCode: false, atTerminal: true, say: say) {
             case .failure(let failure):
-                say("rv: \(failure.message); the box starts without it. Later: rv login connect codex "
-                    + "(or --api-key)\n")
+                say(BoxFrontDoorLines.notSignedInLines(
+                    "Codex", why: failure.message, later: "rv login connect codex (or --api-key)", palette: palette))
+                return false
             case .success(let text):
                 say(text)
                 if let profileID, case .failure(let failure) = InitRun.attachSecret(
@@ -53,23 +68,26 @@ enum LoginFirstRun {
                     say("rv: stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
                 }
             }
-            return
+            return true
         }
         let acquired = LoginAgentSignIn.acquire(
             agent.recipe, readStdin: false, atTerminal: true, variables: ProcessInfo.processInfo.environment,
-            prompt: { SecretsRun.readValue(name: provider.secretName, stdinIsTTY: true) }, say: say)
+            prompt: { SecretsRun.readValue(name: provider.secretName, stdinIsTTY: true, label: "  › ") }, say: say)
         switch acquired.flatMap({ found in
             LoginRun.connect(provider: provider.id, value: found.value, origin: found.origin, environment: environment)
         }) {
         case .failure(let failure):
-            say("rv: \(failure.message); the box starts without it. Later: rv login connect \(agent.rawValue)\n")
+            say(BoxFrontDoorLines.notSignedInLines(
+                shownName, why: failure.message, later: "rv login connect \(agent.rawValue)", palette: palette))
+            return false
         case .success:
-            say("rv: signed in to \(agent.recipe.displayName) for your boxes.\n")
+            say(BoxFrontDoorLines.signedInLine(shownName, seconds: seconds(), palette: palette))
             if let profileID, case .failure(let failure) = InitRun.attachSecret(
                 provider.secretName, profileID: profileID, configDirectory: environment.configDirectory)
             {
                 say("rv: stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
             }
+            return true
         }
     }
 }

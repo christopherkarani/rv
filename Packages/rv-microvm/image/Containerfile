@@ -56,10 +56,10 @@ RUN npm install -g --no-fund --no-audit \
 # user's home; the version it installed is recorded in the image below.
 RUN mkdir -p /opt/agy \
  && curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh \
- && HOME=/opt/agy bash /tmp/agy-install.sh --skip-aliases --skip-path \
- && rm /tmp/agy-install.sh \
+ && HOME=/opt/agy bash /tmp/agy-install.sh --dir /opt/agy/bin \
+ && rm -rf /tmp/agy-install.sh /opt/agy/.cache \
  && chmod -R a+rX /opt/agy \
- && ln -sf /opt/agy/.local/bin/agy /usr/local/bin/agy \
+ && ln -sf /opt/agy/bin/agy /usr/local/bin/agy \
  && agy --version
 
 # The guest user. The node base image ships uid 1000 as `node`; rename it so

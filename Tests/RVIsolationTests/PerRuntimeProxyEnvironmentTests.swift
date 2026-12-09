@@ -31,7 +31,7 @@ struct PerRuntimeProxyEnvironmentTests {
             egressProxyCredential: EgressProxyCredential(rawValue: Self.token),
             hostEnvironment: [:]
         )
-        let url = "http://\(Self.token)@127.0.0.1:39321"
+        let url = "http://\(Self.token):rv@127.0.0.1:39321"
         #expect(values.contains("HTTPS_PROXY=\(url)"))
         #expect(values.contains("HTTP_PROXY=\(url)"))
         #expect(values.contains("https_proxy=\(url)"))
@@ -112,7 +112,7 @@ struct PerRuntimeProxyEnvironmentTests {
         )
         #expect(live.contains("PATH=/usr/bin:/bin"))
         #expect(live.contains("HOME=/tmp/ws"))
-        let url = "http://\(Self.token)@127.0.0.1:42222"
+        let url = "http://\(Self.token):rv@127.0.0.1:42222"
         #expect(live.contains("HTTPS_PROXY=\(url)"))
         #expect(live.contains("HTTP_PROXY=\(url)"))
         #expect(live.contains("https_proxy=\(url)"))

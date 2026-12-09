@@ -165,3 +165,32 @@ struct BoxHomeStagingTests {
         #expect(lstat("\(fixture.box)/.claude/skills", &info) == 0 && info.st_mode & 0o777 == 0o700)
     }
 }
+
+@Suite("Box home: Mac-only hooks and MCP servers stay on the Mac")
+struct BoxHomeMacOnlyTests {
+    @Test func macOnlyHooksStatusLineAndServersAreLeftOutAndTheRestStays() throws {
+        let settings = """
+            {"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"~/.claude/hooks/herdr-agent-state.sh"}]}],
+            "PostToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"jq . >/dev/null"},
+            {"type":"command","command":"osascript -e 'display notification \\"done\\"'"}]}]},
+            "statusLine":{"type":"command","command":"/Users/me/.claude/statusline.sh"},"model":"opus"}
+            """
+        let (data, dropped) = try #require(BoxHomeStaging.apply(.claudeSettings, to: Data(settings.utf8)))
+        #expect(dropped == 3)
+        let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let hooks = try #require(object["hooks"] as? [String: Any])
+        #expect(hooks["SessionStart"] == nil)
+        let post = try #require(hooks["PostToolUse"] as? [[String: Any]])
+        #expect((post.first?["hooks"] as? [[String: Any]])?.count == 1)
+        #expect(object["statusLine"] == nil)
+        #expect(object["model"] as? String == "opus")
+
+        let mcp = """
+            {"mcpServers":{"wax":{"command":"/Users/me/.local/bin/wax-mcp"},"web":{"command":"npx","args":["-y","x"]}}}
+            """
+        let (servers, removed) = try #require(BoxHomeStaging.apply(.claudeMCP, to: Data(mcp.utf8)))
+        #expect(removed == 1)
+        let kept = try #require((try JSONSerialization.jsonObject(with: servers) as? [String: Any])?["mcpServers"] as? [String: Any])
+        #expect(Set(kept.keys) == ["web"])
+    }
+}

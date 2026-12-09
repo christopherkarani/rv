@@ -967,18 +967,18 @@ enum SecretsRun {
 
     /// The secret value: hidden prompt on a terminal, otherwise all of stdin
     /// minus trailing newlines.
-    static func readValue(name: String, stdinIsTTY: Bool) -> Data? {
+    static func readValue(name: String, stdinIsTTY: Bool, label: String? = nil) -> Data? {
         if stdinIsTTY {
             #if canImport(Darwin)
             var buffer = [CChar](repeating: 0, count: SecretValue.maximumBytes + 2)
-            guard readpassphrase("Value for \(name): ", &buffer, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil
+            guard readpassphrase(label ?? "Value for \(name): ", &buffer, buffer.count, RPP_ECHO_OFF | RPP_REQUIRE_TTY) != nil
             else { return nil }
             let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
             for index in buffer.indices { buffer[index] = 0 }
             return Data(bytes)
             #else
             // No readpassphrase off macOS: the same hidden prompt on /dev/tty.
-            switch HiddenLinePrompt.readFromTerminal(prompt: "Value for \(name): ", maximumBytes: SecretValue.maximumBytes) {
+            switch HiddenLinePrompt.readFromTerminal(prompt: label ?? "Value for \(name): ", maximumBytes: SecretValue.maximumBytes) {
             case .line(let data): return data
             case .cancelled, .unavailable: return nil
             }

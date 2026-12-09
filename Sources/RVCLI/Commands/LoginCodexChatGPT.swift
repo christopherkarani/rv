@@ -145,12 +145,6 @@ enum LoginCodexChatGPT {
             .first(where: { access($0, X_OK) == 0 })
         else { return nil }
         variables.merge(extra) { _, new in new }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
-        process.environment = variables
-        guard (try? process.run()) != nil else { return nil }
-        process.waitUntilExit()
-        return process.terminationStatus
+        return LoginForegroundSpawn.run(path: path, arguments: arguments, environment: variables)
     }
 }

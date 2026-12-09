@@ -36,7 +36,7 @@ blkid -p /dev/vdb (2: mkfs.ext4 -q -L rv /dev/vdb)
 mount -t ext4 -o noatime /dev/vdb /rv/project
 test -e /rv/project/.seeded && skip
 mkdir -p /rv/project/tree
-cp -a --no-preserve=ownership --remove-destination /run/rv/source/. /rv/project/tree/
+cp -a --no-preserve=ownership --remove-destination /run/rv/source/* /rv/project/tree/ (each top entry but volume bookkeeping)
 chown -hR rv:rv /rv/project/tree
 sync
 touch /rv/project/.seeded
@@ -138,6 +138,18 @@ printf 'seed\t%s\t%s\t%s\n' "$root/source" "$root/seeded" "$root/seeded.marker" 
 : > "$work/log"
 check "a reseed replaces a planted file link, not its target" sh -c \
     "PATH='$stubs:$PATH' '$init' '$work/reseed' >/dev/null 2>&1 && [ ! -L '$root/seeded/file' ] && grep -q keep '$root/etc/passwd'"
+
+# The Mac box volume's bookkeeping (.fseventsd: listed through the share,
+# not readable) stays out of the copy; every other top entry, dotfiles
+# included, comes along.
+mkdir -p "$root/volume/.fseventsd" "$root/volume/src" "$root/volume-copy"
+echo a > "$root/volume/.env.example"; echo b > "$root/volume/src/main"; echo c > "$root/volume/..odd"
+chmod 000 "$root/volume/.fseventsd"
+printf 'seed\t%s\t%s\t%s\n' "$root/volume" "$root/volume-copy" "$root/volume.marker" > "$work/volume"
+: > "$work/log"
+check "a seed leaves out the volume's .fseventsd and copies the rest" sh -c \
+    "PATH='$stubs:$PATH' '$init' '$work/volume' >/dev/null 2>&1 && [ ! -e '$root/volume-copy/.fseventsd' ] && [ -f '$root/volume-copy/.env.example' ] && [ -f '$root/volume-copy/src/main' ] && [ -f '$root/volume-copy/..odd' ] && [ -e '$root/volume.marker' ]"
+chmod 755 "$root/volume/.fseventsd"
 
 # The seed source is unmounted after the seed (and after a skipped one):
 # mountpoint answers yes until umount ran.

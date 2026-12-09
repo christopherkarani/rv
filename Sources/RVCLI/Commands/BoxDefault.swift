@@ -199,6 +199,10 @@ enum BoxPresentation: Equatable, Sendable {
     case asked
     /// Boxed by default: one line, the only sign (v4b "You never type rv box").
     case byDefault
+    /// `rv claude`, `rv codex`, `rv agy`: the front door printed the header;
+    /// a spinner, then `✓ Box ready` (`BoxFrontDoorLines`). `firstStart`
+    /// adds what a newcomer needs to know.
+    case frontDoor(firstStart: Bool)
 }
 
 extension BoxLaunch {

@@ -641,9 +641,9 @@ func spawnSeatbeltProcessBody(
             egressProxyCredential: egressProxyCredential,
             keychain: keychain
         )
-        // A macOS guest enforces the control rules itself (Seatbelt in the
-        // guest), so missing control paths need no placeholders there.
-        if guestKind == .linux {
+        // No placeholders for a macOS guest (Seatbelt inside) or a box seat
+        // (a copy: stubs would fake a `.git`; the way home guards it).
+        if guestKind == .linux, microVMBoxSeat(profile: microVM, command: request.command) == nil {
             if case .failure(let error) = MicroVMControlPlaceholders.shared.acquire(workspace: workspace) {
                 return .failure(error)
             }
@@ -1170,7 +1170,7 @@ func egressProxyURL(port: Int, credential: EgressProxyCredential?) -> String {
     guard let raw = credential?.rawValue, isEmbeddableProxyCredential(raw) else {
         return "http://127.0.0.1:\(port)"
     }
-    return "http://\(raw)@127.0.0.1:\(port)"
+    return "http://\(raw):\(EgressProxyCredential.urlPassword)@127.0.0.1:\(port)"
 }
 
 /// Tokens safe to embed as proxy-URL userinfo verbatim: non-empty,

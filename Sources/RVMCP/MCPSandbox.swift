@@ -236,7 +236,7 @@ public enum MCPSandbox {
     /// auth. A process that can only dial 127.0.0.1 does not have it.
     public static func proxyEnvironment(_ base: [String: String], port: Int, credential: String) -> [String: String] {
         var environment = base
-        let url = "http://\(credential)@127.0.0.1:\(port)"
+        let url = "http://\(credential):\(EgressProxyCredential.urlPassword)@127.0.0.1:\(port)"
         for key in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
             environment[key] = url
             environment[key.lowercased()] = url

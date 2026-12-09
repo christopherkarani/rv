@@ -237,6 +237,13 @@ enum BoxRun {
             }
             try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
         }
+        let spinner: BoxSpinner? = if case .frontDoor = presentation {
+            BoxSpinner.start(
+                BoxFrontDoorLines.startingText, palette: stderrPalette, isTerminal: isatty(STDERR_FILENO) == 1)
+        } else {
+            nil
+        }
+        defer { spinner?.stop() }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
             // never shows them above its ✕.
@@ -257,22 +264,32 @@ enum BoxRun {
                             wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []))
                     case .byDefault:
                         writeStderr(BoxPlan.boxedLine(launch, home: home))
+                    case .frontDoor(let firstStart):
+                        spinner?.stop()
+                        var next: String?
+                        if case .none(let command) = launch.keys { next = command }
+                        FileHandle.standardError.write(Data(BoxFrontDoorLines.readyLines(
+                            wall: launch.wall, seconds: elapsed(), firstStart: firstStart, next: next,
+                            palette: stderrPalette).utf8))
                     }
                 }
             )
         } catch let exit as ExitCode {
+            spinner?.stop()
             // The runtime ran and exited; its writes are still in the box.
             // The review says why when it can't run; the runtime's own
             // exit status is what this command exits with.
             do { try comeHome() } catch {}
             throw exit
         } catch let error as ValidationError {
+            spinner?.stop()
             // A refused trust pin can look like an unreachable host: ask
             // the installed helper's peer-trust check only then.
             let trust = BoxStartFailure.mayBeTrust(error.message) ? WorkspaceCommandRun.currentHostTrustReason() : nil
             try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
+            spinner?.stop()
             // Anything else the start throws is still one line and one fix.
             try refuse(BoxStartFailure.fallback,
                        detail: verbose ? BoxStartFailure.detail(String(describing: error)) : nil)

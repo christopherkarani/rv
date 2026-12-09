@@ -73,8 +73,8 @@ public struct AgentLoginRecipe: Sendable, Equatable {
         signIn: .printedToken(executable: "claude", arguments: ["setup-token"]),
         valuePrefix: "sk-ant-oat",
         userSessionFiles: [".claude/.credentials.json"],
-        signInIntro: "rv signs in to Claude once, with Claude's own sign-in. Paste the token it prints; "
-            + "rv keeps it and boxes get a placeholder.",
+        signInIntro: "→ Sign in to Claude, once. Your browser opens; rv keeps the token claude prints "
+            + "and boxes only see a stand-in.",
         // Model calls, and the account reads Claude Code makes beside them (spike: verify the list).
         allow: [AgentLoginRecipe.rule(["GET", "POST"], "/v1/**"), AgentLoginRecipe.rule(["GET"], "/api/**")])
 

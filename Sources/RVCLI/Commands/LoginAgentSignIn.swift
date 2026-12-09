@@ -55,7 +55,7 @@ enum LoginAgentSignIn {
     /// Runs the whole sign-in. `prompt` reads the value (hidden on a terminal).
     static func acquire(
         _ recipe: AgentLoginRecipe, readStdin: Bool, atTerminal: Bool, variables: [String: String],
-        run: (String, [String]) -> Int32? = runInTerminal, prompt: () -> Data?, say: (String) -> Void
+        run: (String, [String]) -> SignInRun? = runInTerminal, prompt: () -> Data?, say: (String) -> Void
     ) -> Result<(value: Data, origin: String), CommandFailure> {
         switch step(recipe, readStdin: readStdin, atTerminal: atTerminal, variables: variables) {
         case .refuse(let reason):
@@ -68,17 +68,23 @@ enum LoginAgentSignIn {
             return accept(data, recipe: recipe).map { (value: $0, origin: "pasted") }
         case .runThenPrompt(let executable, let arguments):
             say(recipe.signInIntro + "\n")
-            guard let status = run(executable, arguments) else {
+            guard let ran = run(executable, arguments) else {
                 return .failure(CommandFailure("\(executable) is not on your PATH; install it, then run this again"))
             }
-            guard status == 0 else {
-                return .failure(CommandFailure("`\(executable) \(arguments.joined(separator: " "))` did not finish (exit \(status)); nothing was stored"))
+            guard ran.status == 0 else {
+                return .failure(CommandFailure("`\(executable) \(arguments.joined(separator: " "))` did not finish (exit \(ran.status)); nothing was stored"))
             }
-            say("Paste the token \(executable) printed.\n")
+            let origin = "signed in with \(executable) \(arguments.joined(separator: " "))"
+            // The token read from what the sign-in showed: nothing to paste.
+            if let output = ran.output, let prefix = recipe.valuePrefix,
+                let token = LoginPrintedToken.find(prefix: prefix, in: output),
+                case .success(let value) = accept(Data(token.utf8), recipe: recipe)
+            {
+                return .success((value: value, origin: origin))
+            }
+            say("? Paste the token \(executable) printed.\n")
             guard let data = prompt() else { return .failure(CommandFailure("no token was entered; nothing was stored")) }
-            return accept(data, recipe: recipe).map {
-                (value: $0, origin: "signed in with \(executable) \(arguments.joined(separator: " "))")
-            }
+            return accept(data, recipe: recipe).map { (value: $0, origin: origin) }
         }
     }
 
@@ -91,19 +97,26 @@ enum LoginAgentSignIn {
             + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
     }
 
+    /// What the agent's own sign-in left: its exit status and, where rv
+    /// could keep a copy, what it showed on the terminal.
+    struct SignInRun: Equatable {
+        var status: Int32
+        var output: Data?
+    }
+
     /// The agent's own command with this terminal's stdio. Nil when it is not on PATH.
-    static func runInTerminal(_ executable: String, _ arguments: [String]) -> Int32? {
+    static func runInTerminal(_ executable: String, _ arguments: [String]) -> SignInRun? {
         let variables = ProcessInfo.processInfo.environment
         let searched = searchDirectories(path: variables["PATH"] ?? "")
         guard let path = searched.lazy.map({ ($0 as NSString).appendingPathComponent(executable) })
             .first(where: { access($0, X_OK) == 0 })
         else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
-        process.environment = variables
-        guard (try? process.run()) != nil else { return nil }
-        process.waitUntilExit()
-        return process.terminationStatus
+        #if canImport(Darwin)
+        if let captured = LoginCapturedRun.run(path: path, arguments: arguments, environment: variables) {
+            return SignInRun(status: captured.status, output: captured.output)
+        }
+        #endif
+        return LoginForegroundSpawn.run(path: path, arguments: arguments, environment: variables)
+            .map { SignInRun(status: $0, output: nil) }
     }
 }
