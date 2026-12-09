@@ -188,13 +188,20 @@ public enum SecretOrganizationRules {
         _ definition: SecretDefinition, policy: ManagedPolicy?, target: SecretTarget
     ) -> SecretOrganizationRule? {
         guard let policy else { return nil }
-        if policy.allowsSecretSource(definition.source.kind) == false { return .source(kind: definition.source.kind) }
+        if let rule = sourceRule(definition.source, policy: policy) { return rule }
         guard policy.secrets.allowEnvironmentDelivery == false else { return nil }
         switch target {
         case .cage: return definition.delivery == .environment ? .environmentDelivery : nil
         case .stdioServer: return .environmentDelivery
         case .header: return nil
         }
+    }
+
+    /// The source rule for a source with no definition yet: `rv secrets set
+    /// --from` admits the reference before it reads the vault.
+    public static func sourceRule(_ source: SecretSource, policy: ManagedPolicy?) -> SecretOrganizationRule? {
+        guard let policy, policy.allowsSecretSource(source.kind) == false else { return nil }
+        return .source(kind: source.kind)
     }
 
     /// The rule a resource profile's `keychain` entry breaks, if any. Such an
