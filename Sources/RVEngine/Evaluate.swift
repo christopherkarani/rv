@@ -271,6 +271,9 @@ extension SecretPathDecider {
             EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: literal)), command: literal
         ).outcome { return false }
         // A client can run a shell from its own query text (`system`, `\!`).
+        // Quote removal can eat the backslash of `\!`, `\i` or `\o`, so any
+        // backslash in the raw command ends the exception (it only pins).
+        if command.rawValue.contains("\\") { return false }
         if words.dropFirst().contains(where: { carriesClientShellEscape($0.text) }) { return false }
         var afterRedirect = false
         var afterOption = false
@@ -368,16 +371,26 @@ private func isPrivilegeScope<S: StringProtocol>(_ token: S) -> Bool {
     return database == "*" || database.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "_`$".contains($0)) }
 }
 
-/// A database client's own shell escape in query text: mysql `system` and
-/// `\!`, psql `\!`, sqlite `.shell`/`.system`, or a statement opening with
-/// `!`. Case-insensitive.
+/// A database client's own shell or file escape in query text: mysql
+/// `system`, `source`, `pager`, `tee` and `\!`, psql `\!`, sqlite
+/// `.shell`/`.system`, or any word opening with `!` (a statement, or `\!`
+/// after quote removal). Case-insensitive.
 private func carriesClientShellEscape(_ text: String) -> Bool {
     let lowered = text.lowercased()
     if lowered.contains("\\!") || lowered.contains(".shell") || lowered.contains(".system") { return true }
-    if lowered.split(whereSeparator: { $0.isWhitespace || $0 == ";" }).contains("system") { return true }
-    return lowered.split(separator: ";").contains { $0.drop(while: \.isWhitespace).hasPrefix("!") }
-        || lowered.drop(while: \.isWhitespace).hasPrefix("!")
+    // `-e"system …"` and `--execute=system …` attach query text to the
+    // option: also read each option word without its `-x` or `--name=`.
+    let tokens = lowered.split(whereSeparator: { $0.isWhitespace || $0 == ";" }).flatMap { token -> [Substring] in
+        if token.hasPrefix("--"), let equals = token.firstIndex(of: "=") { return [token, token[token.index(after: equals)...]] }
+        if token.hasPrefix("-"), token.hasPrefix("--") == false, token.count > 2 { return [token, token.dropFirst(2)] }
+        return [token]
+    }
+    if tokens.contains(where: { clientEscapeWords.contains(String($0)) || $0.hasPrefix("!") }) { return true }
+    return lowered.drop(while: \.isWhitespace).hasPrefix("!")
 }
+
+/// Client commands that run a program or read a file (mysql, mariadb).
+private let clientEscapeWords: Set<String> = ["system", "source", "pager", "tee"]
 
 /// One shell word as written: its text with quotes removed, whether a
 /// glob character in it is unquoted (and unescaped), and whether it holds

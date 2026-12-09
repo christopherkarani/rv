@@ -47,6 +47,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- A database query that shells out or reads a file in one segment, with a glob as its only secret hit, now gets the pinned secret stop instead of the unlockable database rule: `mysql -e "GRANT ALL ON *.* TO x \! cat *.*"` (quote removal had dropped the backslash), the same through `psql`, and mysql `source`, `pager` or `tee`.
 - An agent can no longer delete its own project: deleting the repository root stops however the path is spelled (full path, `../name`, `~`, a trailing `/` or `/.`, a symlink followed with `link/`), also for a project under /tmp and for `rm -r` without `-f`, which used to run without a log line. Removing a symlink that points at the project still runs. The lean list also keeps the stop on deleting a nested clone inside the project (a `.git` folder); worktree folders stay cleanup.
 - On macOS, rvd answers its Unix socket at user-initiated priority (accept, the serve loop and the handler task), the class for work someone is waiting on. At the default priority a reply queued behind rvd's other default-priority work: with every core busy, a `Hello` waited 11 s on a 14-core Mac and now takes 1 to 2 ms.
 - `rv box done` finds the box from the shell that opened it. While a box is open the real folder sits beside it as `.rv-saved-<token>`, so a shell that never left the project is in that folder; `rv box done` there answered "No box is open here", and a second `rv box` would have opened a box over the saved folder. Both now act on the open box.

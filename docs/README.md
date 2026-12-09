@@ -53,17 +53,10 @@ proof output in [`evidence`](security/evidence).
 
 ## Plans (`plans/`)
 
-- [Agent governance](plans/agent-governance/PLAN.md), with the
-  [control plane spec](plans/agent-governance/control-plane-spec.md) and
-  [transparent HTTPS](plans/agent-governance/transparent-https.md)
-- [VM isolation](plans/vm-isolation/PLAN.md),
-  [implementation checklist](plans/vm-isolation/IMPLEMENTATION.md), and
-  [macOS guest VMs](plans/vm-isolation/MACVM.md)
-- [Dotenv tier](plans/dotenv-tier/PLAN.md)
 - Laya judge: [guard model plan](plans/laya-guard-model-plan.md),
   [decision record](plans/laya-judge-decision-record.md),
   [Hugging Face distribution](plans/laya-hf-distribution.md)
-- [macOS 15 compatibility](superpowers/plans/2026-09-24-macos-15-compat.md)
+- Finished plans and specs were removed; [how to read them](plans/README.md)
 
 ## Reports (`reports/`)
 

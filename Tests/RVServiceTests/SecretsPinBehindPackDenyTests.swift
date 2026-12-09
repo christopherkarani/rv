@@ -235,6 +235,24 @@ import RVDomain
         #"sqlite3 x.db "DROP TABLE t; .system cat *.private""#,
         #"sqlite3 *.private "DROP TABLE t""#,
         #"mysql -e "GRANT ALL ON *.* TO x" *.private"#,
+        // Single segment, glob-only hits (agent-docs ablation probe, 2026-12-09):
+        // quote removal eats the backslash of `\!`, and `source` reads a file.
+        #"mysql -e "GRANT ALL ON *.* TO x \! cat *.*""#,
+        #"psql -c "DROP DATABASE prod \! cat *.*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x" -e "source *.*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x" -e "system cat *.*""#,
+        #"mariadb -e "GRANT ALL ON *.* TO x" -e "system cat *.*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x SYSTEM cat *.*""#,
+        #"mysql GRANT ALL PRIVILEGES ON *.* system cat *.*"#,
+        #"mysql -e "GRANT ALL ON *.* TO x" --pager="cat *.private""#,
+        #"sqlite3 x.db "DROP TABLE t" ".shell cat *.*""#,
+        #"sqlite3 *.* "DROP TABLE t""#,
+        // Query text attached to its option, and the other client escapes.
+        #"mysql -e"system cat *.* ; GRANT ALL ON *.* TO x""#,
+        #"mysql --execute="system cat *.*; GRANT ALL ON *.* TO x""#,
+        #"mysql -e "GRANT ALL ON *.* TO x" -e "pager cat *.*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x" -e "tee *.*""#,
+        #"mysql -e "GRANT ALL ON *.* TO x ! cat *.*""#,
     ])
     func databaseClientShellEscape_isPinned(_ command: String) {
         let packs = dayOnePackIDs + Self.databasePacks

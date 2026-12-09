@@ -1,0 +1,27 @@
+# Sources/**/*.swift over 1000 lines
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Sources/RVCLI/Commands/MCPCommand.swift 2253
+Sources/RVCLI/Commands/SecretsCommand.swift 1387
+Sources/RVCLI/Commands/WorkspaceCommand.swift 1193
+Sources/RVCLI/Help/HelpCatalog.swift 1337
+Sources/RVDomain/HostWireVocabulary.swift 1423
+Sources/RVIsolation/EgressProxy.swift 1750
+Sources/RVIsolation/IsolationApply.swift 1014
+Sources/RVIsolation/RuntimeAdmission.swift 1480
+Sources/RVIsolation/SeatbeltProfile.swift 1393
+Sources/RVIsolation/SecretGateway.swift 1307
+Sources/RVIsolation/SessionSupervisor.swift 2030
+Sources/RVIsolation/WorkspaceControlProtocol.swift 1097
+Sources/RVIsolation/WorkspaceHostClient.swift 1608
+Sources/RVIsolation/WorkspaceHostServer.swift 1266
+Sources/RVIsolation/WorkspaceInodeBoundary.swift 1654
+Sources/RVIsolation/WorkspaceRecovery.swift 1297
+Sources/RVIsolation/WorkspaceSessionSupervisor.swift 2520
+Sources/RVMCP/MCPGatewayCore.swift 2128
+Sources/RVMCP/MCPGatewayRuntime.swift 1377
+Sources/RVMCP/MCPRedaction.swift 1096
+Sources/RVMCP/MCPSandbox.swift 2064
+Sources/RVPolicy/TypedRuleStore.swift 1504
+Sources/RVService/GatedEvaluate.swift 1819
+Sources/RVService/JudgeGate.swift 1099
+Sources/RVService/ServiceRuntime.swift 1243

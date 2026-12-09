@@ -65,6 +65,13 @@ Available checks:
   corpus-structure      All corpus files have valid schema (cases array)
   test-target-isolation Only RVCorpusTests may list 3+ module deps
   isolation-test-modules RVIsolationTests may depend on RVIsolation, rv-isolation-exec, and rv-pty-claim only
+  file-lines            No Sources Swift file over 1000 lines (ratchet: Scripts/agent-rules/)
+  unsafe-concurrency    @unchecked Sendable/nonisolated(unsafe)/@preconcurrency carry an invariant comment (ratchet)
+  core-imports          RVDomain/RVEngine/RVHooks import only their allowed modules
+  core-purity           No Date()/FileManager/ProcessInfo in RVDomain/RVPacks (ratchet)
+  hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
+  corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
+  agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
 EOF
 }
 
@@ -623,6 +630,18 @@ check_isolation_test_modules() {
   fi
 }
 
+check_agent_rule() {
+  # Rules that used to be skill prose; see Scripts/agent-rules.py.
+  local output
+  if output=$(python3 "$ROOT/Scripts/agent-rules.py" "$1" 2>&1); then
+    if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "$1"; fi
+    return 0
+  fi
+  printf "  %b✗ %s%b\n" "$RED" "$1" "$NC"
+  echo "$output" | tail -n +2 | head -40 | indent
+  return 1
+}
+
 # ─── Check registry ──────────────────────────────────────────────────────────
 
 ALL_CHECKS=(
@@ -648,6 +667,13 @@ ALL_CHECKS=(
   corpus-structure
   test-target-isolation
   isolation-test-modules
+  file-lines
+  unsafe-concurrency
+  core-imports
+  core-purity
+  hook-wire
+  corpus-landmines-full
+  agent-text-refs
 )
 
 run_check() {
@@ -674,6 +700,13 @@ run_check() {
     corpus-structure)       check_corpus_structure ;;
     test-target-isolation)  check_test_target_isolation ;;
     isolation-test-modules) check_isolation_test_modules ;;
+    file-lines) check_agent_rule file-lines ;;
+    unsafe-concurrency) check_agent_rule unsafe-concurrency ;;
+    core-imports) check_agent_rule core-imports ;;
+    core-purity) check_agent_rule core-purity ;;
+    hook-wire) check_agent_rule hook-wire ;;
+    corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
+    agent-text-refs) check_agent_rule agent-text-refs ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
