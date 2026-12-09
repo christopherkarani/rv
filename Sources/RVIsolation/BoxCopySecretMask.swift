@@ -374,7 +374,7 @@ enum BoxMaskMint {
     static func standard(_ file: String, _ name: String, _ value: String, _ prefix: String) -> BoxCopySecretMask.Swap? {
         // Already a placeholder (a second pass): leave it.
         guard SecretPlaceholder.occurrences(in: Array(value.utf8)).isEmpty, value.isEmpty == false else { return nil }
-        let gateway = KnownSecretDefaults.gateway(for: name)
+        let gateway = KnownSecretDefaults.boxGateway(for: name)
         let chosen = gateway.map { $0.placeholderPrefix.isEmpty ? prefix : $0.placeholderPrefix } ?? prefix
         return BoxCopySecretMask.Swap(
             file: file, name: name, placeholder: SecretPlaceholder.mint(prefix: chosen), value: value, gateway: gateway)
@@ -395,7 +395,7 @@ extension BoxMaskMint {
     static func stable(key: [UInt8], project: String) -> BoxCopySecretMask.Mint {
         { file, name, value, prefix in
             guard SecretPlaceholder.occurrences(in: Array(value.utf8)).isEmpty, value.isEmpty == false else { return nil }
-            let gateway = KnownSecretDefaults.gateway(for: name)
+            let gateway = KnownSecretDefaults.boxGateway(for: name)
             let chosen = gateway.map { $0.placeholderPrefix.isEmpty ? prefix : $0.placeholderPrefix } ?? prefix
             let message = Array("rv.box.mask.v1\u{0}\(project)\u{0}\(file)\u{0}\(name)\u{0}\(value)".utf8)
             let token = RVDigest.hmacSHA256(key: key, message: message).prefix(16)
@@ -445,8 +445,9 @@ extension SecretLaunchBroker {
                 fingerprint: nil, runtime: nil, rules: gateway.allow.flatMap(\.rules)))
             placeholders.append(swap.placeholder)
             realValues.append(value)
-            if environment.contains(where: { $0.name == gateway.baseURLEnv }) == false {
-                environment.append((gateway.baseURLEnv, baseURL))
+            for variable in [gateway.baseURLEnv] + gateway.alsoBaseURLEnvs
+            where taken.contains(variable) == false && environment.contains(where: { $0.name == variable }) == false {
+                environment.append((variable, baseURL))
             }
         }
         return SecretLease(placeholders: placeholders, environment: environment, realValues: realValues)

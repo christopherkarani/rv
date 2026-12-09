@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Keys in a project's `.env` for 15 more services (Groq, Together, Cerebras, Fireworks, Perplexity, Cohere, Replicate, Hugging Face Hub, Cloudflare, Resend, Exa, Firecrawl, LangSmith, plus OpenRouter and Gemini/`GOOGLE_API_KEY`) work inside a box with no setup: the box holds a placeholder, the agent gets the SDK's base-URL variable pointing at rv's gateway, and the real key only goes to that service. Services whose SDKs take a base URL only in code keep a placeholder.
+
 - Box: `gh` works inside the micro-VM on the GitHub login rv holds. The box gets a stand-in token and gh's config; each call goes through rv's gateway to api.github.com, where rv's GitHub rules apply: reads pass, merges and changes to main, release tags and writes to other repos ask, deleting main or the repo stops. Your login stays on the Mac. Downloads that redirect off api.github.com (`gh run download`, `gh release download`) are not wired yet.
 - `rv claude` picks up the MCP servers from your own Claude config by itself: a server that only runs on your Mac (such as wax) joins rv's gateway on first run after one confirmation, with no `rv mcp import` or `rv mcp trust`, and its tools don't ask (tool pins still do). Servers from a project's files still go through `rv mcp import`. A declined server isn't offered again.
 - Box: your enabled Claude Code plugins come along. The box's settings declare the marketplaces they come from, and Claude in the box fetches and loads them itself; marketplaces added from a folder on the Mac are left out.
