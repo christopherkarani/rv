@@ -39,7 +39,7 @@ Audience: implementer and reviewer agents. Assumption: the keep --from ordering 
   - for every other source it reads the source and returns `definition.credentialParts(value)`, or `.refused(secret:, .unusableCredentials)` when that is nil.
 - **REQ-002**: `SecretRelease` gains `public func readSource(_ source: SecretSource, named name: String) -> Result<SecretValue, SecretRefusal>` for `keep --from`. It checks the invalid policy and the source-kind rule for `source` before resolving. The full definition does not exist yet; the existing post-build `SecretOrganizationRules.violation` check in `SecretsFrom` (delivery rule) stays where it is.
 - **REQ-003**: `SecretResolver.resolve` and `SecretResolver.prefetch` become `internal` (stored `var`, readable and settable inside `RVIsolation` and by `@testable` RVIsolation tests). `SecretResolver.init` and `SecretResolver.live` stay `public`, so every test target can still construct fakes. `SecretResolver.version` stays `public`.
-- **REQ-004**: `RVIsolation` gains a public reader for owned Keychain items, e.g. `public enum OwnedKeychain { public static func read(service: String, account: String) -> SecretValue? }` (name may vary; spec-named symbols are constraints only where marked). `MCPOAuthTokenStore.live` uses it instead of building a `SecretResolver`.
+- **REQ-004**: `RVIsolation` gains a public reader for owned Keychain items over a CLOSED set of items: `public enum OwnedKeychainItem { case mcpOAuthTokens(server: String) }` (the service string lives in RVIsolation) and `public enum OwnedKeychain { public static func read(_ item: OwnedKeychainItem) -> SecretValue? }`. It must not accept an arbitrary service/account, or it would become the public read-anything path once T4 lands (review finding F2, 2026-12-10). `MCPOAuthTokenStore.live` uses it instead of building a `SecretResolver`; `MCPOAuthTokenStore.keychainService` keeps its value and name, sourced from RVIsolation.
 - **REQ-005**: After T4, no file outside `Sources/RVIsolation` calls `.resolve(` or `.prefetch(` on a `SecretResolver`. Today's callers to migrate:
   - `RVCLI/Keep/SecretsFrom.swift:63`
   - `RVCLI/Commands/SecretsCommand.swift:612, :619` (`scannableValues`)
@@ -75,8 +75,9 @@ public struct SecretResolver: Sendable {
 }
 
 // Sources/RVIsolation/OwnedKeychain.swift (new)
+public enum OwnedKeychainItem: Sendable { case mcpOAuthTokens(server: String) }
 public enum OwnedKeychain {
-    public static func read(service: String, account: String) -> SecretValue?
+    public static func read(_ item: OwnedKeychainItem) -> SecretValue?
 }
 ```
 
@@ -86,7 +87,7 @@ Callers after migration:
 |---|---|---|
 | `SecretsCommand.scannableValues` | own `invalidReason` + `sourceViolation` checks, then `resolver.resolve` | `SecretRelease(resolver:, managed:).scanValues(secret)`; maps `.failure` to the same skip line text |
 | `SecretsFrom.run` | `environment.resolver.resolve(source)` | `SecretRelease(...).readSource(source, named: name)` |
-| `MCPOAuthTokenStore.live` | `SecretResolver.live(...).resolve(.keychain(...))` | `OwnedKeychain.read(service:account:)` |
+| `MCPOAuthTokenStore.live` | `SecretResolver.live(...).resolve(.keychain(...))` | `OwnedKeychain.read(.mcpOAuthTokens(server:))` |
 
 ## 5. Acceptance Criteria
 
