@@ -33,7 +33,8 @@ public struct ReleasedSecret: Sendable {
 public struct HostScan: Sendable, Equatable {
     /// The values the scan looks for.
     public let values: [SecretValue]
-    /// Why each read that produced nothing usable failed.
+    /// Why each read that produced nothing usable failed: `.resolution` for a
+    /// provider failure, `.unusableCredentials` for an AWS profile's output.
     public let unreadable: [SecretRefusal.Reason]
 }
 

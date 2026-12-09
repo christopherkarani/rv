@@ -361,7 +361,7 @@ struct SecretReleaseTests {
         #expect(provider.sources.withLock { $0 } == [.hostEnvironment(variable: "A"), .hostEnvironment(variable: "A")])
     }
 
-    @Test func aProviderFailureNamesItsSecret() throws {
+    @Test func aProviderFailureIsUnreadableToAScanAndRefusesAReadSource() throws {
         let provider = Provider { _ in .failure(.notFound("gone")) }
         #expect(try Self.scan(Self.environment("A"), provider: provider).get()
             == HostScan(values: [], unreadable: [.resolution(.notFound("gone"))]))
