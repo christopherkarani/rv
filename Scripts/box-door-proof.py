@@ -174,7 +174,11 @@ class Door:
             self.emit("bench-cold-small", "BENCH", seconds=round(run.seconds, 2),
                       ready_line_seconds=float(ready.group(1)) if ready else None)
             return True
-        self.emit("door-launch", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
+        # Once more with --verbose: the refusal's own detail line says why.
+        flags = ["--linux"] if self.wall == "linux" else []
+        again = self.rv(["box", "--verbose"] + flags + ["--", "/bin/echo", "rv-box-proof-hi"], self.project)
+        self.emit("door-launch", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail(),
+                  verbose=again.tail())
         return False
 
     def door_exit_status(self):

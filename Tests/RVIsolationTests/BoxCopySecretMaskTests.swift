@@ -209,12 +209,4 @@ struct BoxCopySecretMaskTests {
         #expect(BoxCopySecretMask.unmaskTree(boxRoot: box.path, savedRoot: saved.path))
         #expect(try String(contentsOf: outside.appendingPathComponent(".env"), encoding: .utf8) == files[0].text)
     }
-
-    @Test func onlyTopLevelVolumeBookkeepingIsSkippedWhenUnlistable() {
-        #expect(BoxCopySecretMask.isVolumeMetadata(".fseventsd"))
-        #expect(BoxCopySecretMask.isVolumeMetadata(".Trashes"))
-        #expect(BoxCopySecretMask.isVolumeMetadata("app/.fseventsd") == false)
-        #expect(BoxCopySecretMask.isVolumeMetadata("secrets") == false)
-        #expect(BoxCopySecretMask.isVolumeMetadata("") == false)
-    }
 }

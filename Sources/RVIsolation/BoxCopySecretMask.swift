@@ -217,14 +217,20 @@ enum BoxCopySecretMask {
         while let relative = pending.popLast() {
             let directory = relative.isEmpty ? root : root + "/" + relative
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
-                // macOS keeps its own bookkeeping, owned by root, at the top
-                // of the box's disk-image volume; it holds no project files.
-                if isVolumeMetadata(relative) { continue }
-                return .failure(.unlistable(relative.isEmpty ? "the project folder" : relative))
+                // A folder rv's helper cannot list is one the box's agent,
+                // running as the same user, cannot list either, so there is
+                // nothing in it to mask (macOS keeps root-owned bookkeeping
+                // such as .fseventsd at the top of the box's volume). Only
+                // the project folder itself must be listable.
+                if relative.isEmpty { return .failure(.unlistable("the project folder")) }
+                continue
             }
             seen += names.count
             guard seen <= BoxHomecomingScan.maxEntries else { return .failure(.tooLarge) }
             for name in names.sorted() {
+                // The box volume's own bookkeeping (.fseventsd, .Trashes)
+                // is not project content; homecoming skips it the same way.
+                if relative.isEmpty, WorkspaceFilesystemMetadata.isBookkeepingName(name) { continue }
                 let child = relative.isEmpty ? name : relative + "/" + name
                 switch BoxHomecomingScan.entry(at: root + "/" + child)?.kind {
                 case .file?:
@@ -234,7 +240,7 @@ enum BoxCopySecretMask {
                     guard child.split(separator: "/").count < maximumDepth else { return .failure(.tooLarge) }
                     pending.append(child)
                 case nil:
-                    return .failure(.unlistable(child))
+                    continue  // vanished, or not ours to stat: same reasoning
                 default:
                     continue
                 }
@@ -246,17 +252,6 @@ enum BoxCopySecretMask {
             found.append(".git/config")
         }
         return .success(found.sorted())
-    }
-
-    /// Folders macOS makes at the top of a mounted volume (the box copy is
-    /// one) that rv's helper may not list. Only these, only at the top,
-    /// are skipped when unlistable; any other unlistable folder refuses.
-    static let volumeMetadataFolders: Set<String> = [
-        ".fseventsd", ".Trashes", ".Spotlight-V100", ".DocumentRevisions-V100", ".TemporaryItems",
-    ]
-
-    static func isVolumeMetadata(_ relative: String) -> Bool {
-        relative.contains("/") == false && volumeMetadataFolders.contains(relative)
     }
 
     /// The bytes of the regular file `root/relative`, reached one folder at
