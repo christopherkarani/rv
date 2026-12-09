@@ -47,6 +47,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `rv claude`, `rv codex` and `rv agy` read like one short story: a header (`◆ rv claude  ~/app`), the sign-in once (`✓ Signed in to Claude  [14s]`), a spinner that becomes `✓ Box ready  Linux micro-VM  [2.1s]`. The preflight's memory/disk/byte details and the profile line show with `--verbose` only; when the micro-VM can't run, one dim line names the cage and why (it used to say the agent "runs unboxed", which was wrong: it runs in the cage).
+
 - `rv claude` and `rv codex` sign-ins no longer hang on macOS: rv started `claude setup-token` / `codex login` in a new process group, so the terminal stopped it (SIGTTOU) before the browser opened. The sign-in now runs in the terminal's foreground group, and Ctrl-C reaches it rather than rv.
 - `rv claude` from your home folder says the home folder can't be a box (and to cd into a project) before any sign-in, instead of "rv-microvm is not installed next to rv".
 

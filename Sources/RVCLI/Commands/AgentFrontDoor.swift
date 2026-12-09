@@ -4,6 +4,7 @@ import RVDomain
 import RVIsolation
 import RVPolicy
 import RVPresentation
+import RVTheme
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -53,6 +54,21 @@ enum BoxAgentFrontDoor {
         let choice = BoxPlan.wallChoice(requested: nil, macOnly: macOnly, fallback: fallback)
         if let line = choice.line { return (choice.wall, [line]) }
         return (choice.wall, preflight.map { ["  \($0.line)"] } ?? [])
+    }
+
+    /// The lines under the header before the sign-in: why the micro-VM was
+    /// not taken (one dim line), the Mac-only note, and with `--verbose` the
+    /// preflight's full line. Nothing when the micro-VM was taken.
+    static func frontDoorLines(
+        choice: (wall: BoxWall, lines: [String]), preflight: BoxAgentPreflightResult?, verbose: Bool, palette: Palette
+    ) -> [String] {
+        if verbose { return choice.lines.map { $0 + "\n" } }
+        if let preflight, preflight.microVM == false, choice.wall != .linux, preflight.reason.isEmpty == false,
+            choice.lines.allSatisfy({ $0.hasPrefix("  box:") })
+        {
+            return [BoxFrontDoorLines.fallbackLine(wall: choice.wall, reason: preflight.reason, palette: palette)]
+        }
+        return choice.lines.filter { $0.hasPrefix("  box:") == false }.map { $0 + "\n" }
     }
 
     /// What a VM launch runs: the image, and the command inside it.
@@ -109,6 +125,7 @@ enum BoxAgentFrontDoor {
         #else
         var linux = linux
         var signedIn = false
+        var firstStart = false
         if mac == false, let directory = BoxRun.canonical(FileManager.default.currentDirectoryPath),
             let home = BoxRun.passwdHome()
         {
@@ -120,6 +137,10 @@ enum BoxAgentFrontDoor {
             case .success(let root): project = root
             case .failure(let refusal): try BoxRun.refuse(refusal)
             }
+            let palette = BoxInk.palette(
+                isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
+            FileHandle.standardError.write(Data(BoxFrontDoorLines.header(
+                agent: word, project: project, home: BoxRun.canonical(home.rawValue), palette: palette).utf8))
             let requested: BoxWall? = linux ? .linux : nil
             let preflight = requested == nil
                 ? BoxAgentPreflight.check(
@@ -129,14 +150,18 @@ enum BoxAgentFrontDoor {
             let choice = wall(
                 requested: requested, preflight: preflight,
                 macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
-            for line in choice.lines { FileHandle.standardError.write(Data((line + "\n").utf8)) }
+            for line in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
+                FileHandle.standardError.write(Data(line.utf8))
+            }
             linux = choice.wall == .linux
-            wireLogins(agent: word, wall: choice.wall, project: project, profile: profile, home: home)
+            firstStart = wireLogins(
+                agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             signedIn = true
         }
         try await BoxRun.run(
             linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),
-            verbose: verbose, offerSignIn: signedIn == false)
+            verbose: verbose, presentation: signedIn ? .frontDoor(firstStart: firstStart) : .asked,
+            offerSignIn: signedIn == false)
         #endif
     }
 }
@@ -147,10 +172,23 @@ extension BoxAgentFrontDoor {
     /// agent (at a terminal), then the project's profile made to stage the
     /// login and git as placeholders. Lines for stderr; never fails the
     /// launch, which then starts without what could not be wired.
-    static func wireLogins(agent word: String, wall: BoxWall, project: String, profile: String?, home: HomeDirectory) {
+    /// True when the sign-in stored a login just now.
+    static func wireLogins(
+        agent word: String, wall: BoxWall, project: String, profile: String?, home: HomeDirectory, verbose: Bool
+    ) -> Bool {
         let say: (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }
         let executable = executableName(word)
-        LoginFirstRun.run(agentName: word, executable: executable, profileID: nil, home: home, say: say)
+        let signedIn = LoginFirstRun.run(agentName: word, executable: executable, profileID: nil, home: home, say: say)
+        wireProfile(agent: word, wall: wall, project: project, profile: profile, home: home, verbose: verbose, say: say)
+        return signedIn
+    }
+
+    /// The project's profile made to stage the login and git as
+    /// placeholders. Its line shows with `--verbose` only; a failure always.
+    private static func wireProfile(
+        agent word: String, wall: BoxWall, project: String, profile: String?, home: HomeDirectory, verbose: Bool,
+        say: (String) -> Void
+    ) {
         guard profile == nil, let agent = BoxAgentLogin(agentName: word) else { return }
         let environment = SecretsEnvironment.live(home: home)
         let configuration: SecretsConfiguration
@@ -169,7 +207,7 @@ extension BoxAgentFrontDoor {
             remote: BoxAgentLaunchStaging.remote(workspace: project), configuration: configuration)
         let wiring = BoxAgentProfileWiring.plan(agent: word, wall: wall, project: project, policy: policy, held: held)
         switch wiring.apply(configDirectory: environment.configDirectory) {
-        case .success: if let line = wiring.line { say(line + "\n") }
+        case .success: if verbose, let line = wiring.line { say("  " + line + "\n") }
         case .failure(let failure): say("rv: the box starts without your logins: \(failure.message)\n")
         }
     }

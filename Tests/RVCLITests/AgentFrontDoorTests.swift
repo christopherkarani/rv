@@ -54,6 +54,32 @@ struct AgentFrontDoorTests {
         #expect(inside == .success("/Users/a/app"))
     }
 
+    @Test func theFirstRunReadsLikeOneHeaderAndCheckLines() {
+        let plain = BoxInk.palette(isTerminal: false, environment: [:])
+        #expect(BoxFrontDoorLines.header(agent: "claude", project: "/Users/a/rv_test", home: "/Users/a", palette: plain)
+            == "◆ rv claude  ~/rv_test\n")
+        #expect(BoxFrontDoorLines.readyLines(wall: .linux, seconds: 2.14, firstStart: false, next: nil, palette: plain)
+            == "✓ Box ready  Linux micro-VM  [2.1s]\n")
+        let first = BoxFrontDoorLines.readyLines(wall: .linux, seconds: 3, firstStart: true, next: nil, palette: plain)
+        #expect(first.hasPrefix("✓ Box ready  Linux micro-VM · your folder stays untouched until you keep changes  [3.0s]\n"))
+        #expect(first.contains("Ctrl-] d"))
+        #expect(BoxFrontDoorLines.signedInLine("Claude", seconds: 14.2, palette: plain) == "✓ Signed in to Claude  [14s]\n")
+        #expect(BoxFrontDoorLines.timing(125) == "[2m 05s]")
+    }
+
+    @Test func theMicroVMIsSilentAndAFallbackSaysWhyInOneLine() {
+        let plain = BoxInk.palette(isTerminal: false, environment: [:])
+        let vm = BoxAgentFrontDoor.wall(requested: nil, preflight: Self.ready, macOnly: nil)
+        #expect(BoxAgentFrontDoor.frontDoorLines(choice: vm, preflight: Self.ready, verbose: false, palette: plain).isEmpty)
+        let lean = BoxAgentPreflightResult(
+            microVM: false, line: "box: lean defaults · x", reason: "the micro-VM needs macOS 26 or later")
+        let cage = BoxAgentFrontDoor.wall(requested: nil, preflight: lean, macOnly: nil)
+        #expect(BoxAgentFrontDoor.frontDoorLines(choice: cage, preflight: lean, verbose: false, palette: plain)
+            == ["  Mac cage · the micro-VM needs macOS 26 or later\n"])
+        #expect(BoxAgentFrontDoor.frontDoorLines(choice: vm, preflight: Self.ready, verbose: true, palette: plain)
+            == ["  box: Linux micro-VM · needs 8 GB memory, 4 CPUs\n"])
+    }
+
     @Test func theMicroVMWhenThePreflightSaysSoElseTheCage() {
         let vm = BoxAgentFrontDoor.wall(requested: nil, preflight: Self.ready, macOnly: nil)
         #expect(vm.wall == .linux)

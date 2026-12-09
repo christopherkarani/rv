@@ -12,10 +12,13 @@ package struct BoxAgentPreflightResult: Equatable, Sendable {
     /// The Linux micro-VM can take this launch.
     package var microVM: Bool
     package var line: String
+    /// Why this wall, in plain words (`BoxPreflightVerdict.reason`).
+    package var reason: String
 
-    package init(microVM: Bool, line: String) {
+    package init(microVM: Bool, line: String, reason: String = "") {
         self.microVM = microVM
         self.line = line
+        self.reason = reason
     }
 }
 
@@ -31,7 +34,7 @@ package enum BoxAgentPreflight {
     }
 
     static func result(_ verdict: BoxPreflightVerdict) -> BoxAgentPreflightResult {
-        BoxAgentPreflightResult(microVM: verdict.wall == .linuxVM, line: verdict.line)
+        BoxAgentPreflightResult(microVM: verdict.wall == .linuxVM, line: verdict.line, reason: verdict.reason)
     }
 
     /// Mac-only projects are not judged here: `MacOnlyProject` and the

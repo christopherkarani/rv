@@ -74,7 +74,7 @@ enum LoginAgentSignIn {
             guard status == 0 else {
                 return .failure(CommandFailure("`\(executable) \(arguments.joined(separator: " "))` did not finish (exit \(status)); nothing was stored"))
             }
-            say("Paste the token \(executable) printed.\n")
+            say("? Paste the token \(executable) printed.\n")
             guard let data = prompt() else { return .failure(CommandFailure("no token was entered; nothing was stored")) }
             return accept(data, recipe: recipe).map {
                 (value: $0, origin: "signed in with \(executable) \(arguments.joined(separator: " "))")
