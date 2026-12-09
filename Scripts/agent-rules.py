@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Rules that used to live as prose in .claude/skills, now checked.
+
+Each check prints violations and exits 1 on failure. Run one check:
+
+    python3 Scripts/agent-rules.py <check>     # see --list
+
+Scripts/preflight.sh runs every check here. Ratchet baselines live in
+Scripts/agent-rules/*.baseline: a listed file may shrink, never grow, and an
+unlisted file must meet the rule outright. After making a file comply, run
+`python3 Scripts/agent-rules.py <check> --rebaseline` to tighten the baseline.
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SOURCES = ROOT / "Sources"
+BASELINES = ROOT / "Scripts" / "agent-rules"
+CORPUS = ROOT / "Tests" / "RVEngineTests" / "Fixtures" / "corpus"
+
+
+def swift_files(*dirs: Path):
+    for d in dirs:
+        if d.is_dir():
+            yield from sorted(d.rglob("*.swift"))
+
+
+def rel(p: Path) -> str:
+    return p.relative_to(ROOT).as_posix()
+
+
+def read_baseline(name: str) -> dict[str, int]:
+    path = BASELINES / f"{name}.baseline"
+    out: dict[str, int] = {}
+    if path.exists():
+        for line in path.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            key, _, count = line.rpartition(" ")
+            out[key] = int(count)
+    return out
+
+
+def write_baseline(name: str, header: str, counts: dict[str, int]) -> None:
+    BASELINES.mkdir(parents=True, exist_ok=True)
+    lines = [f"# {header}", "# path count  (may shrink, never grow; regenerate with --rebaseline)"]
+    lines += [f"{k} {v}" for k, v in sorted(counts.items())]
+    (BASELINES / f"{name}.baseline").write_text("\n".join(lines) + "\n")
+
+
+def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int, rebaseline: bool) -> list[str]:
+    """counts: per-file measure. Unlisted files must be <= limit_unlisted."""
+    if rebaseline:
+        write_baseline(name, header, {k: v for k, v in counts.items() if v > limit_unlisted})
+        return []
+    base = read_baseline(name)
+    errors = []
+    for path, n in sorted(counts.items()):
+        allowed = base.get(path, limit_unlisted)
+        if n > allowed:
+            errors.append(f"{path}: {n} (allowed {allowed})")
+    return errors
+
+
+# ─── file-lines: thermo-nuclear rule "no Swift file over 1000 lines" ─────────
+
+def check_file_lines(rebaseline: bool) -> list[str]:
+    counts = {rel(p): sum(1 for _ in p.open(encoding="utf-8", errors="replace")) for p in swift_files(SOURCES)}
+    errs = ratchet("file-lines", "Sources/**/*.swift over 1000 lines", counts, 1000, rebaseline)
+    return [e + " — split the file by responsibility; do not grow a listed file" for e in errs]
+
+
+# ─── unsafe-concurrency: every escape hatch states its invariant ────────────
+
+UNSAFE = re.compile(r"@unchecked\s+Sendable|nonisolated\(unsafe\)|@preconcurrency")
+
+
+def check_unsafe_concurrency(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(SOURCES):
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        n = 0
+        for i, line in enumerate(lines):
+            code = line.split("//", 1)[0]
+            if not UNSAFE.search(code):
+                continue
+            prev = lines[i - 1].strip() if i else ""
+            if "//" in line or prev.startswith("//") or prev.startswith("///") or prev.startswith("*"):
+                continue
+            n += 1
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("unsafe-concurrency", "@unchecked Sendable / nonisolated(unsafe) / @preconcurrency without an invariant comment", counts, 0, rebaseline)
+    return [e + " — add a // comment on the line or the line above saying why it is safe" for e in errs]
+
+
+# ─── core-imports: hexagonal law for the functional core ────────────────────
+
+CORE_IMPORTS = {
+    "RVDomain": {"Foundation", "Darwin", "Glibc"},
+    "RVEngine": {"Foundation", "Darwin", "Glibc", "RVDomain"},
+    "RVHooks": {"Foundation", "RVDomain"},
+}
+IMPORT = re.compile(r"^\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*import\s+(?:(?:struct|class|enum|protocol|func|var|let|typealias)\s+)?([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def check_core_imports(_: bool) -> list[str]:
+    errors = []
+    for module, allowed in CORE_IMPORTS.items():
+        for p in swift_files(SOURCES / module):
+            for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                m = IMPORT.match(line)
+                if m and m.group(1) not in allowed:
+                    errors.append(f"{rel(p)}:{n}: {module} may import only {sorted(allowed)}, not {m.group(1)}")
+    return errors
+
+
+# ─── core-purity: no clock, file system or environment in Domain/Packs ──────
+
+IMPURE = re.compile(r"\bDate\(\)|\bFileManager\b|\bProcessInfo\b")
+# Injectable defaults are fine: the caller can pass its own clock.
+INJECTED_DEFAULT = re.compile(r"=\s*Date\(\)|=\s*\{\s*Date\(\)\s*\}")
+
+
+def check_core_purity(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(SOURCES / "RVDomain", SOURCES / "RVPacks"):
+        n = 0
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            code = line.split("//", 1)[0]
+            if IMPURE.search(INJECTED_DEFAULT.sub("", code)):
+                n += 1
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("core-purity", "Date()/FileManager/ProcessInfo in RVDomain or RVPacks (inject them instead)", counts, 0, rebaseline)
+    return [e + " — take the clock, file system or environment as a parameter" for e in errs]
+
+
+# ─── hook-wire: one deny sentence; never infer allow from nil deny text ─────
+
+INDETERMINATE_SENTENCE = "could not finish evaluating this command"
+NIL_ALLOW = re.compile(r"hostDenyText[^\n]*[!=]=\s*nil|nil\s*[!=]=[^\n]*hostDenyText")
+
+
+def check_hook_wire(_: bool) -> list[str]:
+    errors = []
+    owners = [rel(p) for p in swift_files(SOURCES) if INDETERMINATE_SENTENCE in p.read_text(encoding="utf-8", errors="replace")]
+    if owners != ["Sources/RVDomain/Display.swift"]:
+        errors.append(f"the indeterminate sentence '{INDETERMINATE_SENTENCE}' must live only in Sources/RVDomain/Display.swift; found in {owners}")
+    hook_paths = list(swift_files(SOURCES / "RVHooks")) + [SOURCES / "RVCLI" / "Commands" / "HookCommand.swift"]
+    for p in hook_paths:
+        if not p.exists():
+            continue
+        for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if NIL_ALLOW.search(line.split("//", 1)[0]):
+                errors.append(f"{rel(p)}:{n}: never infer allow from a nil hostDenyText; switch on the Decision")
+    return errors
+
+
+# ─── corpus-landmines: near-misses agents keep breaking stay allow ──────────
+
+LANDMINES = [
+    "git push --force-with-lease",
+    "git push --force-with-lease --force-if-includes",
+    "git push origin feature--force",
+    "git push origin feature-f",
+    "git push origin main && echo done --force",
+    'git commit -m "git push --force"',
+    "git restore . --staged",
+    "git restore file.txt --staged",
+    'echo "git reset --hard"',
+    "echo git reset --hard",
+    'rg -n "rm -rf"',
+    "git log --grep='git reset --hard'",
+    'git grep -n "rm -rf"',
+    "git log -S'git reset --hard'",
+    "tldr git reset --hard",
+    "find . -name '*rm -rf*'",
+    "git checkout -b",
+]
+CORPUS_FLOORS = {"deny.json": 135, "near-miss.json": 65}
+
+
+def check_corpus_landmines(_: bool) -> list[str]:
+    errors = []
+    near = json.loads((CORPUS / "near-miss.json").read_text())["cases"]
+    for cmd in LANDMINES:
+        rows = [c for c in near if c.get("command", "").startswith(cmd)]
+        if not rows:
+            errors.append(f"near-miss.json lost landmine {cmd!r} — keep it as an allow row; fix the walker, not the corpus")
+        elif not any(c.get("expected") == "allow" for c in rows):
+            errors.append(f"near-miss.json landmine {cmd!r} no longer expects allow")
+    for name, floor in CORPUS_FLOORS.items():
+        n = len(json.loads((CORPUS / name).read_text())["cases"])
+        if n < floor:
+            errors.append(f"{name} has {n} cases, floor is {floor} — do not delete corpus rows to go green")
+    return errors
+
+
+# ─── agent-text-refs: agent-facing text may not point at things that don't exist
+
+AGENT_TEXT = ["CLAUDE.md", "AGENTS.md", "CONTEXT.md", "VERIFY.md"]
+PATH_LIKE = re.compile(r"`((?:Sources|Tests|Scripts|docs|spec|verify|\.github|\.claude|Fuzz|sdk|Resources|Packages)/[A-Za-z0-9_./*-]+|[A-Za-z0-9_-]+\.(?:md|swift|py|sh))`")
+SKILL_REF = re.compile(r"`/?((?:swift|principle|codebase)-[a-z0-9-]+)`")
+MD_LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
+
+
+def agent_text_files() -> list[Path]:
+    files = [ROOT / f for f in AGENT_TEXT if (ROOT / f).exists()]
+    skills = ROOT / ".claude" / "skills"
+    if skills.is_dir():
+        files += sorted(skills.rglob("*.md"))
+    return files
+
+
+def ref_exists(target: str, base: Path) -> bool:
+    target = target.rstrip("/.")
+    if "*" in target:
+        return any(ROOT.glob(target))
+    for cand in (ROOT / target, base.parent / target):
+        if cand.exists():
+            return True
+    # A bare file name (`Evaluate.swift`) counts if it exists anywhere tracked.
+    if "/" not in target:
+        if any(True for _ in base.parent.rglob(target)):
+            return True
+        return any(True for _ in ROOT.glob(f"Sources/**/{target}")) or any(True for _ in ROOT.glob(f"Tests/**/{target}")) or any(True for _ in ROOT.glob(f"Scripts/**/{target}"))
+    return False
+
+
+def check_agent_text_refs(_: bool) -> list[str]:
+    skills_dir = ROOT / ".claude" / "skills"
+    skill_names = {p.name for p in skills_dir.iterdir()} if skills_dir.is_dir() else set()
+    errors = []
+    for f in agent_text_files():
+        text = f.read_text(encoding="utf-8", errors="replace")
+        for n, line in enumerate(text.splitlines(), 1):
+            if "must not exist" in line or "never add" in line.lower():
+                continue
+            for m in PATH_LIKE.finditer(line):
+                if m.group(1).startswith(".claude/") and not m.group(1).startswith(".claude/skills"):
+                    continue  # a path inside a protected workspace, not this repo
+                if not ref_exists(m.group(1), f):
+                    errors.append(f"{rel(f)}:{n}: `{m.group(1)}` does not exist")
+            for m in MD_LINK.finditer(line):
+                t = m.group(1)
+                if t.startswith(("http://", "https://", "mailto:")):
+                    continue
+                if not (f.parent / t).exists() and not (ROOT / t).exists():
+                    errors.append(f"{rel(f)}:{n}: link {t} does not exist")
+            for m in SKILL_REF.finditer(line):
+                if m.group(1) not in skill_names and not m.group(1).startswith("swift-6") and "." not in m.group(1):
+                    errors.append(f"{rel(f)}:{n}: skill `{m.group(1)}` does not exist")
+    return errors
+
+
+CHECKS = {
+    "file-lines": check_file_lines,
+    "unsafe-concurrency": check_unsafe_concurrency,
+    "core-imports": check_core_imports,
+    "core-purity": check_core_purity,
+    "hook-wire": check_hook_wire,
+    "corpus-landmines-full": check_corpus_landmines,
+    "agent-text-refs": check_agent_text_refs,
+}
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "--list"):
+        print("checks: " + " ".join(CHECKS))
+        return 0
+    names = list(CHECKS) if argv[0] == "all" else [argv[0]]
+    rebaseline = "--rebaseline" in argv
+    failed = 0
+    for name in names:
+        if name not in CHECKS:
+            print(f"unknown check {name}", file=sys.stderr)
+            return 2
+        errors = CHECKS[name](rebaseline)
+        if errors:
+            failed = 1
+            print(f"✗ {name} ({len(errors)})")
+            for e in errors[:40]:
+                print(f"    {e}")
+            if len(errors) > 40:
+                print(f"    … {len(errors) - 40} more")
+        else:
+            print(f"✓ {name}")
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
