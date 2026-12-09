@@ -47,6 +47,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- `rv claude` and `rv codex` sign-ins no longer hang on macOS: rv started `claude setup-token` / `codex login` in a new process group, so the terminal stopped it (SIGTTOU) before the browser opened. The sign-in now runs in the terminal's foreground group, and Ctrl-C reaches it rather than rv.
+- `rv claude` from your home folder says the home folder can't be a box (and to cd into a project) before any sign-in, instead of "rv-microvm is not installed next to rv".
+
 - A database query that shells out or reads a file in one segment, with a glob as its only secret hit, now gets the pinned secret stop instead of the unlockable database rule: `mysql -e "GRANT ALL ON *.* TO x \! cat *.*"` (quote removal had dropped the backslash), the same through `psql`, and mysql `source`, `pager` or `tee`.
 - An agent can no longer delete its own project: deleting the repository root stops however the path is spelled (full path, `../name`, `~`, a trailing `/` or `/.`, a symlink followed with `link/`), also for a project under /tmp and for `rm -r` without `-f`, which used to run without a log line. Removing a symlink that points at the project still runs. The lean list also keeps the stop on deleting a nested clone inside the project (a `.git` folder); worktree folders stay cleanup.
 - On macOS, rvd answers its Unix socket at user-initiated priority (accept, the serve loop and the handler task), the class for work someone is waiting on. At the default priority a reply queued behind rvd's other default-priority work: with every core busy, a `Hello` waited 11 s on a 14-core Mac and now takes 1 to 2 ms.

@@ -78,6 +78,21 @@ enum BoxAgentFrontDoor {
         return VMLaunch(options: options, executable: binary.guestPath, arguments: rest)
     }
 
+    /// The project an agent's box is for. Home, root and folders above home
+    /// refuse before the sign-in, with the step that names this agent's
+    /// command: preflighting home instead would find rv's own helpers inside
+    /// it and blame a missing `rv-microvm`.
+    static func projectRoot(
+        agent: String, directory: String, home: String?, hasGitEntry: (String) -> Bool
+    ) -> Result<String, BoxRefusal> {
+        BoxPlan.projectRoot(from: directory, home: home, hasGitEntry: hasGitEntry).mapError { refusal in
+            guard refusal.fix == BoxPlan.elsewhere else { return refusal }
+            var named = refusal
+            named.fix = "cd into a project folder, then run rv \(agent) again"
+            return named
+        }
+    }
+
     /// `rv claude …` as the `rv box` words it stands for.
     static func boxWords(agent: String, arguments: [String]) -> [String] {
         [agent, "--"] + arguments
@@ -97,10 +112,14 @@ enum BoxAgentFrontDoor {
         if mac == false, let directory = BoxRun.canonical(FileManager.default.currentDirectoryPath),
             let home = BoxRun.passwdHome()
         {
-            let project = (try? BoxPlan.projectRoot(
-                from: directory, home: BoxRun.canonical(home.rawValue), hasGitEntry: {
-                    FileManager.default.fileExists(atPath: $0 + "/.git")
-                }).get()) ?? directory
+            let found = projectRoot(
+                agent: word, directory: directory, home: BoxRun.canonical(home.rawValue),
+                hasGitEntry: { FileManager.default.fileExists(atPath: $0 + "/.git") })
+            let project: String
+            switch found {
+            case .success(let root): project = root
+            case .failure(let refusal): try BoxRun.refuse(refusal)
+            }
             let requested: BoxWall? = linux ? .linux : nil
             let preflight = requested == nil
                 ? BoxAgentPreflight.check(

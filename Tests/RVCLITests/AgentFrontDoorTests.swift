@@ -44,6 +44,16 @@ struct AgentFrontDoorTests {
     static let ready = BoxAgentPreflightResult(microVM: true, line: "box: Linux micro-VM · needs 8 GB memory, 4 CPUs")
     static let lean = BoxAgentPreflightResult(microVM: false, line: "box: lean defaults · no /dev/kvm")
 
+    @Test func homeRefusesBeforeTheSignInAndNamesTheAgentsCommand() {
+        let home = BoxAgentFrontDoor.projectRoot(
+            agent: "claude", directory: "/Users/a", home: "/Users/a", hasGitEntry: { _ in false })
+        #expect(home == .failure(BoxRefusal(
+            why: "Your home folder can't be a box.", fix: "cd into a project folder, then run rv claude again")))
+        let inside = BoxAgentFrontDoor.projectRoot(
+            agent: "claude", directory: "/Users/a/app/src", home: "/Users/a", hasGitEntry: { $0 == "/Users/a/app" })
+        #expect(inside == .success("/Users/a/app"))
+    }
+
     @Test func theMicroVMWhenThePreflightSaysSoElseTheCage() {
         let vm = BoxAgentFrontDoor.wall(requested: nil, preflight: Self.ready, macOnly: nil)
         #expect(vm.wall == .linux)

@@ -98,12 +98,6 @@ enum LoginAgentSignIn {
         guard let path = searched.lazy.map({ ($0 as NSString).appendingPathComponent(executable) })
             .first(where: { access($0, X_OK) == 0 })
         else { return nil }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: path)
-        process.arguments = arguments
-        process.environment = variables
-        guard (try? process.run()) != nil else { return nil }
-        process.waitUntilExit()
-        return process.terminationStatus
+        return LoginForegroundSpawn.run(path: path, arguments: arguments, environment: variables)
     }
 }
