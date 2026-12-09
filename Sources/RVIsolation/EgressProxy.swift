@@ -62,11 +62,6 @@ public typealias EgressReviewHook = @Sendable (
 /// Equality is constant-time over equal lengths. The token is never written
 /// to the denial log.
 public struct EgressProxyCredential: Hashable, Sendable {
-    /// The fixed password beside the token in a proxy URL; it carries no
-    /// secret. git and pip send Basic proxy auth only for a username with a
-    /// password (and prompt otherwise); the proxy reads the username.
-    public static let urlPassword = "rv"
-
     public var rawValue: String
 
     /// Mints a fresh 256-bit token, lowercase hex.

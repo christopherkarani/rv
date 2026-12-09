@@ -641,12 +641,8 @@ func spawnSeatbeltProcessBody(
             egressProxyCredential: egressProxyCredential,
             keychain: keychain
         )
-        // A macOS guest enforces the control rules itself (Seatbelt in the
-        // guest), so missing control paths need no placeholders there. Nor
-        // does an agent's box seat: its guest works on a copy on its own
-        // disk, never the shared folder, and the way home refuses control
-        // paths. Placeholders there would be copied in as an empty `.git`
-        // and empty agent config, and tell the agent the project is a repo.
+        // No placeholders for a macOS guest (Seatbelt inside) or a box seat
+        // (a copy: stubs would fake a `.git`; the way home guards it).
         if guestKind == .linux, microVMBoxSeat(profile: microVM, command: request.command) == nil {
             if case .failure(let error) = MicroVMControlPlaceholders.shared.acquire(workspace: workspace) {
                 return .failure(error)
@@ -1170,14 +1166,10 @@ func containedRuntimeEnvironment(
 /// credential stamps the port-only shape instead: open-mode proxies keep
 /// working unchanged, while credentialed proxies answer 407
 /// (`denied-credential`, fail closed) rather than admitting.
-
 func egressProxyURL(port: Int, credential: EgressProxyCredential?) -> String {
     guard let raw = credential?.rawValue, isEmbeddableProxyCredential(raw) else {
         return "http://127.0.0.1:\(port)"
     }
-    // A password of its own: git and pip (libcurl, urllib3) send Basic
-    // proxy auth only for a username with a password, and ask for one at
-    // a prompt otherwise. The proxy reads the token from the username.
     return "http://\(raw):\(EgressProxyCredential.urlPassword)@127.0.0.1:\(port)"
 }
 
