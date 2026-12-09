@@ -1,0 +1,278 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+import Synchronization
+
+/// Mac-only MCP servers for an agent in the Linux box (decided 2026-12-09:
+/// through rv's MCP gateway). A server whose program lives on the Mac
+/// (wax at `~/.local/bin/wax-mcp`) cannot start in the box, so Claude in
+/// the box gets a stand-in instead (`--mcp-config`): a small client that
+/// connects to one relayed loopback port and names the server. On the Mac, each connection runs
+/// `rv mcp serve --server <name>`, so rv's gateway (its approvals, pins and
+/// sandbox) stands between the agent and the server, as it does for every
+/// governed server.
+///
+/// Only servers rv's gateway lists (`~/.config/rv/mcp.json`) are bridged;
+/// the rest stay left out (`MacOnlyCommand`). One listener per project for
+/// the host process's life, so its port is stable and the warm VM keeps
+/// its relays. A connection must open with the listener's token and a
+/// bridged name, or it is closed unanswered.
+package enum BoxMCPBridge {
+    /// What the box needs to reach the bridge.
+    package struct Endpoint: Equatable, Sendable {
+        package var port: Int
+        package var token: String
+        package var servers: [String]
+    }
+
+    private static let listeners = Mutex<[String: Endpoint]>([:])
+    static let maximumLineBytes = 512
+
+    /// The bridge for `project`, started once; nil when no Mac-only server
+    /// of the agent's MCP config is one rv's gateway serves, or the
+    /// listener or the rv command is unavailable.
+    package static func ensure(project: String, hostHome: String) -> Endpoint? {
+        let servers = bridgeable(hostHome: hostHome)
+        guard servers.isEmpty == false, let rv = rvCommand() else { return nil }
+        return listeners.withLock { listeners in
+            if var known = listeners[project] {
+                known.servers = servers
+                listeners[project] = known
+                return known
+            }
+            let token = newToken()
+            guard let port = listen(token: token, rv: rv, hostHome: hostHome, project: project) else { return nil }
+            let endpoint = Endpoint(port: port, token: token, servers: servers)
+            listeners[project] = endpoint
+            return endpoint
+        }
+    }
+
+    /// Names in `~/.claude.json` whose command runs a Mac program and that
+    /// rv's gateway config lists, sorted.
+    static func bridgeable(hostHome: String) -> [String] {
+        let claude = readJSON("\(hostHome)/.claude.json")
+        let gateway = readJSON("\(hostHome)/.config/rv/mcp.json")
+        let governed = Set(((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
+        return macOnlyServers(claude: claude).filter { governed.contains($0) }.sorted()
+    }
+
+    static func macOnlyServers(claude: [String: Any]?) -> [String] {
+        ((claude?["mcpServers"] as? [String: Any]) ?? [:]).compactMap { name, raw in
+            guard let server = raw as? [String: Any], let command = server["command"] as? String,
+                MacOnlyCommand.matches(command), isServerName(name)
+            else { return nil }
+            return name
+        }
+    }
+
+    /// The MCP config Claude in the box gets, one stand-in per server.
+    package static func config(_ endpoint: Endpoint) -> String {
+        var servers: [String: Any] = [:]
+        for name in endpoint.servers {
+            servers[name] = ["command": "python3", "args": ["-c", clientScript, String(endpoint.port), endpoint.token, name]]
+        }
+        let data = try? JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys])
+        return data.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    /// Claude's command with `--mcp-config <json>` in front of its own
+    /// words. The guest home's `.claude.json` is the agent's after its first
+    /// launch (rv only seeds it), so the stand-ins travel on the command
+    /// line, fresh every launch, and add to the user's servers. Unchanged
+    /// for another agent, a housekeeping word (`claude mcp list`), or when
+    /// the next word is not a flag (the option takes several values, so a
+    /// prompt right after it would be read as a config).
+    package static func command(_ command: IsolatedCommand, bridge: Endpoint?) -> IsolatedCommand {
+        guard let bridge, bridge.servers.isEmpty == false,
+            BoxAgentLaunchStaging.agent(executable: command.executable, arguments: command.arguments) == .claude
+        else { return command }
+        let start = (command.executable as NSString).lastPathComponent == "env" ? 1 : 0
+        guard command.arguments.count >= start else { return command }
+        let rest = command.arguments[start...]
+        if let first = rest.first, first.hasPrefix("-") == false { return command }
+        let arguments = Array(command.arguments[..<start]) + ["--mcp-config", config(bridge)] + rest
+        return IsolatedCommand(executable: command.executable, arguments: arguments) ?? command
+    }
+
+    /// The guest half: connect, name the server, then copy stdio both ways.
+    static let clientScript = """
+        import os, socket, sys, threading
+        s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+        s.sendall(("rv-mcp %s %s\\n" % (sys.argv[2], sys.argv[3])).encode())
+        def up():
+            while True:
+                data = os.read(0, 65536)
+                if not data:
+                    s.shutdown(socket.SHUT_WR)
+                    return
+                s.sendall(data)
+        threading.Thread(target=up, daemon=True).start()
+        while True:
+            data = s.recv(65536)
+            if not data:
+                break
+            os.write(1, data)
+        """
+
+    // MARK: The Mac half
+
+    private static func newToken() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
+    }
+
+    /// Listens on 127.0.0.1 (an ephemeral port) and serves connections on
+    /// a thread of their own. The port, or nil.
+    private static func listen(token: String, rv: String, hostHome: String, project: String) -> Int? {
+        #if canImport(Darwin)
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        #else
+        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
+        guard fd >= 0 else { return nil }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var address = sockaddr_in()
+        #if canImport(Darwin)
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        #endif
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, startListening(fd) == 0 else {
+            close(fd)
+            return nil
+        }
+        var actual = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &actual) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        guard named == 0 else {
+            close(fd)
+            return nil
+        }
+        let thread = Thread {
+            while true {
+                let client = accept(fd, nil, nil)
+                if client < 0 {
+                    if errno == EINTR { continue }
+                    return
+                }
+                _ = fcntl(client, F_SETFD, FD_CLOEXEC)
+                Thread { serve(client, token: token, rv: rv, hostHome: hostHome, project: project) }.start()
+            }
+        }
+        thread.start()
+        return Int(UInt16(bigEndian: actual.sin_port))
+    }
+
+    /// One connection: the opening line, then `rv mcp serve` on the socket.
+    private static func serve(_ client: Int32, token: String, rv: String, hostHome: String, project: String) {
+        defer { close(client) }
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        _ = setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        guard let line = readLine(client),
+            let server = acceptedServer(line, token: token, servers: listeners.withLock { $0[project]?.servers ?? [] })
+        else { return }
+        timeout = timeval(tv_sec: 0, tv_usec: 0)
+        _ = setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        _ = spawnServe(rv: rv, server: server, socket: client, hostHome: hostHome)
+    }
+
+    /// The bridged server named by `rv-mcp <token> <name>`, or nil.
+    static func acceptedServer(_ line: String, token: String, servers: [String]) -> String? {
+        let parts = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, parts[0] == "rv-mcp", constantTimeEqual(parts[1], token),
+            servers.contains(parts[2])
+        else { return nil }
+        return parts[2]
+    }
+
+    static func constantTimeEqual(_ lhs: String, _ rhs: String) -> Bool {
+        let a = Array(lhs.utf8), b = Array(rhs.utf8)
+        guard a.count == b.count, a.isEmpty == false else { return false }
+        var difference: UInt8 = 0
+        for index in a.indices { difference |= a[index] ^ b[index] }
+        return difference == 0
+    }
+
+    private static func readLine(_ fd: Int32) -> String? {
+        var bytes: [UInt8] = []
+        var byte: UInt8 = 0
+        while bytes.count < maximumLineBytes {
+            let count = read(fd, &byte, 1)
+            if count < 0, errno == EINTR { continue }
+            guard count == 1 else { return nil }
+            if byte == UInt8(ascii: "\n") { return String(decoding: bytes, as: UTF8.self) }
+            bytes.append(byte)
+        }
+        return nil
+    }
+
+    /// `rv mcp serve --server <name>` with the socket as its stdin and
+    /// stdout, stderr to /dev/null, in its own process group; waits for it.
+    private static func spawnServe(rv: String, server: String, socket: Int32, hostHome: String) -> Int32? {
+        #if canImport(Darwin)
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        #else
+        var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        #endif
+        guard posix_spawn_file_actions_init(&actions) == 0 else { return nil }
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawnattr_init(&attributes) == 0 else { return nil }
+        defer { posix_spawnattr_destroy(&attributes) }
+        _ = posix_spawn_file_actions_adddup2(&actions, socket, 0)
+        _ = posix_spawn_file_actions_adddup2(&actions, socket, 1)
+        _ = posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
+        _ = posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
+        _ = posix_spawnattr_setpgroup(&attributes, 0)
+        let arguments = [rv, "mcp", "serve", "--server", server]
+        var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin", "HOME=\(hostHome)"]
+        if let user = ProcessInfo.processInfo.environment["USER"] { environment.append("USER=\(user)") }
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup($0) } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        var pid: pid_t = 0
+        guard posix_spawn(&pid, rv, &actions, &attributes, argv, envp) == 0 else { return nil }
+        var status: Int32 = 0
+        while waitpid(pid, &status, 0) < 0, errno == EINTR {}
+        return status
+    }
+
+    /// rv's own CLI next to this program (`rv-cli`, else `rv`), never one
+    /// found on PATH or in a workspace.
+    private static func rvCommand() -> String? {
+        guard let program = Bundle.main.executableURL?.resolvingSymlinksInPath().path, program.hasPrefix("/")
+        else { return nil }
+        let directory = (program as NSString).deletingLastPathComponent
+        return ["rv-cli", "rv"].map { "\(directory)/\($0)" }.first { access($0, X_OK) == 0 }
+    }
+
+    private static func readJSON(_ path: String) -> [String: Any]? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    /// Server names that travel in the opening line and the guest's argv.
+    static func isServerName(_ name: String) -> Bool {
+        (1...64).contains(name.utf8.count)
+            && name.utf8.allSatisfy { ($0 >= 0x30 && $0 <= 0x39) || ($0 >= 0x41 && $0 <= 0x5A) || ($0 >= 0x61 && $0 <= 0x7A) || $0 == 0x2D || $0 == 0x5F || $0 == 0x2E }
+    }
+}
+
+/// `listen(2)`, named apart from `BoxMCPBridge.listen`.
+private func startListening(_ fd: Int32) -> Int32 { listen(fd, 16) }
