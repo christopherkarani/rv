@@ -1970,10 +1970,6 @@ private func sessionLeaderIsForeground(_ pid: pid_t, slavePath: String) -> Bool 
     return info.e_tdev == UInt32(truncatingIfNeeded: status.st_rdev)
 }
 
-func usablePtyClaimPath(_ path: String, workspacePath: String) -> String? {
-    usableHelperPath(path, named: ptyClaimExecutableName, workspacePath: workspacePath)
-}
-
 func usableHelperPath(_ path: String, named name: String, workspacePath: String) -> String? {
     guard IsolatedCommand.isAbsoluteExecutable(path) else { return nil }
     guard URL(fileURLWithPath: path).lastPathComponent == name else { return nil }

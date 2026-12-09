@@ -74,10 +74,6 @@ func diskImageFoldPrivatePrefix(_ path: String) -> String {
     return path
 }
 
-func diskImageFoldPrivateVar(_ path: String) -> String {
-    diskImageFoldPrivatePrefix(path)
-}
-
 func diskImageSameWorkspaceImageName(_ lhs: String, _ rhs: String) -> Bool {
     let left = diskImagePathTail(diskImageLexicalPath(lhs))
     let right = diskImagePathTail(diskImageLexicalPath(rhs))

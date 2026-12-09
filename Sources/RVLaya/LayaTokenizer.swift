@@ -280,10 +280,6 @@ public struct LayaTokenizer: Sendable {
         return pieces.filter { $0 != "▁" || byteVocab[loneBar] != nil }
     }
 
-    func encodePiece(_ piece: String) -> [Int32] {
-        encodePieceCapped(piece, symbolCap: .max).ids
-    }
-
     func encodePieceCapped(
         _ piece: String, symbolCap: Int
     ) -> (ids: [Int32], capped: Bool) {
