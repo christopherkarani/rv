@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv claude` says when your Mac-only MCP servers are off in boxes because mcp.json was edited outside rv (`rv mcp trust` once), and the secret gateway's audit refusal asks whether the disk is full.
 - `rv claude` allows the tools of Mac-only MCP servers from your own Claude config that mcp.json already listed, with one confirmation, so `rv mcp trust` is no longer a step.
 - A `.mcp.json` placeholder an older build left as `{}` (which Claude Code reports as broken) is replaced with an empty server list before a micro-VM run; any other `.mcp.json` is left alone.
+- `rv claude|codex|agy` takes your existing GitHub login (gh CLI, `GH_TOKEN` or `GITHUB_TOKEN`) when rv holds none, so git and gh in the box work with no `rv login connect github`; `rv login logout github` stops it until you connect again.
 
 ### Added
 

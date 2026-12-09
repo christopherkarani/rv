@@ -205,6 +205,7 @@ extension BoxAgentFrontDoor {
     ) {
         guard profile == nil, let agent = BoxAgentLogin(agentName: word) else { return }
         let environment = SecretsEnvironment.live(home: home)
+        BoxGitHubPickup.run(environment: environment, home: URL(fileURLWithPath: home.rawValue, isDirectory: true), say: say)
         let configuration: SecretsConfiguration
         switch BoxGitSecret.ensure(environment: environment) {
         case .success(let ensured):
