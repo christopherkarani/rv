@@ -673,7 +673,8 @@ func spawnSeatbeltProcessBody(
             forwardedNames: guest.forwardedNames,
             nonce: nonce,
             command: BoxMCPBridge.command(request.command, bridge: mcpBridge),
-            homeStage: homeStage
+            homeStage: homeStage,
+            gatewayPort: secretGatewayPort
         )
         spawnPath = command.path
         arguments = command.arguments
@@ -1967,10 +1968,6 @@ private func sessionLeaderIsForeground(_ pid: pid_t, slavePath: String) -> Bool 
     var status = stat()
     guard slavePath.withCString({ stat($0, &status) == 0 }) else { return false }
     return info.e_tdev == UInt32(truncatingIfNeeded: status.st_rdev)
-}
-
-func usablePtyClaimPath(_ path: String, workspacePath: String) -> String? {
-    usableHelperPath(path, named: ptyClaimExecutableName, workspacePath: workspacePath)
 }
 
 func usableHelperPath(_ path: String, named name: String, workspacePath: String) -> String? {

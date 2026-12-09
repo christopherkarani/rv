@@ -39,9 +39,16 @@ enum BoxMCPPickup {
         }.sorted()
     }
 
-    static func step(candidates: [String], integrity: MCPIntegrityStatus) -> Step {
-        guard candidates.isEmpty == false else { return .nothing }
-        return integrity.isTrusted ? .offer(candidates) : .untrusted
+    /// `bridged`: Mac-only servers of the user's that mcp.json already
+    /// lists. An untrusted mcp.json turns them off too, so it is said.
+    static func step(candidates: [String], bridged: [String] = [], integrity: MCPIntegrityStatus) -> Step {
+        guard integrity.isTrusted else { return candidates.isEmpty && bridged.isEmpty ? .nothing : .untrusted }
+        return candidates.isEmpty ? .nothing : .offer(candidates)
+    }
+
+    /// The user's Mac-only Claude servers that mcp.json already lists.
+    static func bridged(entries: [MCPHostEntry], configured: Set<String>) -> [String] {
+        candidates(entries: entries, configured: [], declined: []).filter { configured.contains($0) }
     }
 
     /// `plan` with every server's tools allowed (pins stay on: they live
@@ -64,13 +71,15 @@ enum BoxMCPPickup {
         let inventory = MCPInventory.discover(home: environment.home, project: nil, environment: environment.processEnvironment)
         let declinedURL = environment.configDirectory.appendingPathComponent(declinedFileName, isDirectory: false)
         let declined = readDeclined(declinedURL)
-        let names = candidates(
-            entries: inventory.entries, configured: Set(base.configuration.servers.map(\.name)), declined: declined)
-        switch step(candidates: names, integrity: integrity) {
+        let configured = Set(base.configuration.servers.map(\.name))
+        let names = candidates(entries: inventory.entries, configured: configured, declined: declined)
+        let listed = bridged(entries: inventory.entries, configured: configured)
+        switch step(candidates: names, bridged: listed, integrity: integrity) {
         case .nothing:
             return
         case .untrusted:
-            say(dim(palette, "  mcp.json was changed outside rv · run rv mcp trust to let boxes use \(names.joined(separator: ", "))") + "\n")
+            let shown = (listed + names).joined(separator: ", ")
+            say("  ◐ \(shown) off in boxes: mcp.json was changed outside rv · run rv mcp trust once\n")
             return
         case .offer(let names):
             guard environment.hasTerminal() else { return }

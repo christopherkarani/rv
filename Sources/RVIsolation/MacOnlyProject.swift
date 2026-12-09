@@ -53,7 +53,7 @@ public enum MacOnlyProject {
         if let name = sorted.first(where: { hasSuffix($0, ".xcodeproj") }) {
             return .xcodeProject(name)
         }
-        if let name = sorted.first(where: { hasSuffix($0, ".swiftpm") || hasSuffix($0, ".playground") }) {
+        if let name = sorted.first(where: { isBundle($0, ".swiftpm") || isBundle($0, ".playground") }) {
             return .playground(name)
         }
         for marker in ["Podfile", "Cartfile"] where sorted.contains(marker) {
@@ -91,6 +91,14 @@ public enum MacOnlyProject {
         }
         if code.contains(".linkedFramework(") { return "links an Apple framework" }
         return nil
+    }
+
+    /// `App.swiftpm`, not the bare `.swiftpm` folder SwiftPM and Xcode
+    /// keep inside every Swift package (workspace settings): a playground
+    /// bundle has a name before its extension.
+    private static func isBundle(_ path: String, _ suffix: String) -> Bool {
+        let last = (path as NSString).lastPathComponent
+        return hasSuffix(last, suffix) && last.utf8.count > suffix.utf8.count
     }
 
     private static func hasSuffix(_ path: String, _ suffix: String) -> Bool {

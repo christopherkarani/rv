@@ -305,6 +305,20 @@
       ],
       "proof": null,
       "unproved_because": "no real-binary proof yet; unit tests only"
+    },
+    {
+      "id": "BOX-04",
+      "tier": "T2",
+      "artifact": "Decision 2026-12-09 (gh in the box through rv's GitHub rules)",
+      "promise": "gh inside the box VM uses the owner's GitHub login through a stand-in: reads work, pushes and merges to main, release tags and writes to other repos ask, deleting main or the repo stops; the login never enters the box",
+      "paths": [
+        "Sources/RVIsolation/BoxGitHubAPI.swift",
+        "Sources/RVIsolation/BoxGitHubRelay.swift",
+        "Packages/rv-microvm/Sources/rv-microvm/HostRelay.swift",
+        "Packages/rv-microvm/Sources/rv-microvm/BoxMachine.swift"
+      ],
+      "proof": null,
+      "unproved_because": "needs `rv claude` in the micro-VM on a real Apple silicon Mac (gh api user, gh pr list, a write to another repo); unit proof: BoxGitHubAPITests and BoxGitHubRelayTests"
     }
   ]
 }

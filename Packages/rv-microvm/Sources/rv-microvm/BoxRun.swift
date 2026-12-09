@@ -82,7 +82,7 @@ struct BoxRunClient {
             project: box.project, image: options.image, agent: box.agent, command: options.command,
             environment: environment,
             terminal: terminal, terminalEnvironment: terminalEnvironment, relayPorts: options.relayPorts,
-            publishPorts: box.publishPorts, homeStage: box.homeStage)
+            publishPorts: box.publishPorts, homeStage: box.homeStage, gatewayPort: options.gatewayPort)
     }
 
     private func removeHomeStage() {

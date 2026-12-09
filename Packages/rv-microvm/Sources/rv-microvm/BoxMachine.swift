@@ -36,6 +36,7 @@ final class BoxMachine: Sendable {
     let busyPublishPorts: [Int]
     private let relay: HostRelay
     private let publish: PublishRelay
+    private let github: GitHubAPIRelay?
     private let relayDirectory: String
     private let containerDirectory: URL
     private let stopped = Atomic<Bool>(false)
@@ -44,8 +45,8 @@ final class BoxMachine: Sendable {
 
     private init(
         container: LinuxContainer, imageConfig: ImageConfig?, plan: BoxVMBootPlan, project: String,
-        busyPublishPorts: [Int], relay: HostRelay, publish: PublishRelay, relayDirectory: String,
-        containerDirectory: URL
+        busyPublishPorts: [Int], relay: HostRelay, publish: PublishRelay, github: GitHubAPIRelay?,
+        relayDirectory: String, containerDirectory: URL
     ) {
         self.container = container
         self.imageConfig = imageConfig
@@ -54,6 +55,7 @@ final class BoxMachine: Sendable {
         self.busyPublishPorts = busyPublishPorts
         self.relay = relay
         self.publish = publish
+        self.github = github
         self.relayDirectory = relayDirectory
         self.containerDirectory = containerDirectory
     }
@@ -119,9 +121,11 @@ final class BoxMachine: Sendable {
 
         var teardown = Cleanup()
         do {
+            // gh's socket only for a gateway the VM relays anyway.
+            let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, imageConfig: imageConfig,
-                plan: plan, record: record, teardown: &teardown)
+                plan: plan, record: record, gatewayPort: gatewayPort, teardown: &teardown)
         } catch {
             await teardown.run()
             throw error
@@ -130,7 +134,7 @@ final class BoxMachine: Sendable {
 
     private static func bootContainer(
         options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL, imageConfig: ImageConfig?,
-        plan: BoxVMBootPlan, record: BoxVMRecord, teardown: inout Cleanup
+        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, teardown: inout Cleanup
     ) async throws -> BoxMachine {
         let layout = options.layout
         sweepStaleBoxContainers(layout)
@@ -157,6 +161,23 @@ final class BoxMachine: Sendable {
             throw SetupError("relay socket path is too long: \(entry.host)")
         }
         let guestArguments = relayPlan.guestArguments + published.map { "pub:\($0.port)=\($0.guest)" }
+        // gh in the box: guest /run/rv/gh.sock -> this socket -> the gateway.
+        var githubRelay: GitHubAPIRelay?
+        var githubSocket: String?
+        if let gatewayPort {
+            let host = "\(relayDirectory)/\(BoxGitHubRelay.hostSocketName)"
+            guard host.utf8.count <= RelayPlan.maxSocketPathBytes else {
+                throw SetupError("relay socket path is too long: \(host)")
+            }
+            switch GitHubAPIRelay.start(hostSocket: host, gatewayPort: gatewayPort) {
+            case .failure(let error): throw SetupError(error.description)
+            case .success(let relay):
+                githubRelay = relay
+                githubSocket = host
+                teardown.add { relay.stop() }
+            }
+        }
+        let githubHostSocket = githubSocket
 
         let id = "rvbox-\(getpid())-\(String(UInt32.random(in: 0...UInt32.max), radix: 16))"
         let containerDirectory = layout.containers.appendingPathComponent(id)
@@ -222,6 +243,15 @@ final class BoxMachine: Sendable {
                     destination: URL(fileURLWithPath: entry.host),
                     direction: .outOf))
             }
+            // The guest user runs gh; the VM is the wall, so any guest
+            // process may connect (the gateway still wants the stand-in).
+            if let githubHostSocket {
+                config.sockets.append(UnixSocketConfiguration(
+                    source: URL(fileURLWithPath: githubHostSocket),
+                    destination: URL(fileURLWithPath: BoxGitHubRelay.guestSocket),
+                    permissions: FilePermissions(rawValue: 0o666),
+                    direction: .into))
+            }
         }
         // The wall is the missing network card: refuse before anything runs.
         guard container.interfaces.isEmpty else {
@@ -246,7 +276,7 @@ final class BoxMachine: Sendable {
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
             busyPublishPorts: busy, relay: relay,
-            publish: publish, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
+            publish: publish, github: githubRelay, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
     }
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
@@ -391,6 +421,7 @@ final class BoxMachine: Sendable {
         publish.stop()
         try? await container.stop()
         relay.stop()
+        github?.stop()
         try? FileManager.default.removeItem(atPath: relayDirectory)
         try? FileManager.default.removeItem(at: containerDirectory)
     }

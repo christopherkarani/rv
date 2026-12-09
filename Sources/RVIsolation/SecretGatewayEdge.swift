@@ -99,6 +99,10 @@ extension SecretGateway {
         {
             return .refuse(.outsideAllowRules)
         }
+        // gh's box key (`RV_GH_GITHUB`) writes only where the edge rules read it.
+        if BoxGitHubAPI.refusesUnguarded(secret: entry.secret, edge: entry.edge, method: method) {
+            return .refuse(.outsideAllowRules)
+        }
         guard let (verdict, push) = Self.edgeVerdict(
             entry, method: method, route: route, basePath: basePath, headers: headers, body: body)
         else { return .proceed(held: false, log: nil) }
