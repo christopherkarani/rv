@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv claude` no longer takes a Swift package for a Swift Playgrounds project because of the hidden `.swiftpm` folder Xcode keeps in every package, so a Linux-buildable package (rv itself) gets the micro-VM again.
 - `rv claude` refuses a `.rv-saved-*` folder (a project another box set aside) instead of boxing it again, which moved the real project a second time and copied all of it, build output included, until the disk filled.
 - `rv claude` says when your Mac-only MCP servers are off in boxes because mcp.json was edited outside rv (`rv mcp trust` once), and the secret gateway's audit refusal asks whether the disk is full.
+- `rv claude` allows the tools of Mac-only MCP servers from your own Claude config that mcp.json already listed, with one confirmation, so `rv mcp trust` is no longer a step.
+- A `.mcp.json` placeholder an older build left as `{}` (which Claude Code reports as broken) is replaced with an empty server list before a micro-VM run; any other `.mcp.json` is left alone.
 
 ### Added
 
