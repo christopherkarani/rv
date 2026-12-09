@@ -206,8 +206,9 @@ enum BoxVMHomecoming {
         var buffer = [UInt8](repeating: 0, count: count)
         var done = 0
         while done < count {
-            let got = buffer.withUnsafeMutableBytes {
-                pread(descriptor, $0.baseAddress! + done, count - done, off_t(offset) + off_t(done))
+            let got = buffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return pread(descriptor, base + done, count - done, off_t(offset) + off_t(done))
             }
             if got < 0, errno == EINTR { continue }
             guard got > 0 else { return nil }
@@ -267,7 +268,10 @@ enum BoxVMHomecoming {
         var done = 0
         var ok = true
         while done < bytes.count {
-            let wrote = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + done, bytes.count - done) }
+            let wrote = bytes.withUnsafeBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return write(fd, base + done, bytes.count - done)
+            }
             if wrote < 0, errno == EINTR { continue }
             guard wrote > 0 else {
                 ok = false
@@ -495,7 +499,10 @@ enum BoxVMHomecoming {
             guard got > 0 else { return false }
             var written = 0
             while written < got {
-                let wrote = buffer.withUnsafeBytes { write(output, $0.baseAddress! + written, got - written) }
+                let wrote = buffer.withUnsafeBytes { raw -> Int in
+                    guard let base = raw.baseAddress else { return -1 }
+                    return write(output, base + written, got - written)
+                }
                 if wrote < 0, errno == EINTR { continue }
                 guard wrote > 0 else { return false }
                 written += wrote
