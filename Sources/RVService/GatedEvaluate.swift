@@ -893,49 +893,50 @@ public struct GatedEvaluate: Sendable {
             if mode == .enforce { return .enforced(stop, floorRaised: floorRaised) }
             result = stop
         }
-        switch (mode, door) {
-        case (.observe, .file):
+        guard case .shell(let request, let inputs, let isPeek) = door else {
+            // A file door routes to a file tier only; anything but `fileObserve` reads as enforce.
+            let route = PostureRoute.of(
+                configured: guardMode, effective: mode, door: .file, judgeEnabled: false, judgeShadow: false, stops: .full)
+            guard route == .fileObserve else { return .enforced(result, floorRaised: floorRaised) }
             return .observed(result.observedAllow, wouldBe: result, floorsWouldBe: false)
-        case (.enforce, .file):
-            return .enforced(result, floorRaised: floorRaised)
-        case (.observe, .shell(let request, let inputs, let isPeek)):
+        }
+        let route = PostureRoute.of(configured: guardMode, effective: mode, door: .shell,
+            judgeEnabled: inputs.judge.enabled, judgeShadow: inputs.judge.shadow, stops: inputs.stops)
+        switch route {
+        case .shellObservePacksOnly:
+            // Judge opted out: the would-be is enforce's packs-only answer; nothing reaches the judge log.
             let screened = scriptScreen(
-                result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects
-            )
-            guard inputs.judge.enabled else {
-                // Judge opted out: the would-be is the packs-only answer
-                // enforce gives, and nothing reaches the judge log.
-                return .observed(screened.result.observedAllow, wouldBe: screened.result, floorsWouldBe: true)
-            }
-            if inputs.judge.shadow {
-                // Shadow judge: the would-be is the packs-only answer
-                // enforce gives (`floorsWouldBe`, as `JudgeRuntime.apply`
-                // returns under shadow), so `rv blocks` never shows a
-                // judge stop enforce would not make; the judge's opinion
-                // only reaches the judge log.
-                let log = JudgeRuntime.shadow(
-                    screened.result, command: request.command,
-                    inputs: inputs, judge: judge, provenance: request.provenance, now: now,
-                    cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
-                    lateLog: Self.lateJudgeLog(home: home)
-                )
-                effects.append(.judgeLog(log))
-                return .observed(screened.result.observedAllow, wouldBe: screened.result, floorsWouldBe: true)
-            }
+                result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
+            return .observed(screened.result.observedAllow, wouldBe: screened.result, floorsWouldBe: true)
+        case .shellObserveShadow:
+            // Shadow judge: the would-be is the packs-only answer enforce gives (`floorsWouldBe`, as
+            // `JudgeRuntime.apply` returns under shadow), so `rv blocks` never shows a judge stop
+            // enforce would not make; the judge's opinion only reaches the judge log.
+            let screened = scriptScreen(
+                result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
+            let log = JudgeRuntime.shadow(
+                screened.result, command: request.command,
+                inputs: inputs, judge: judge, provenance: request.provenance, now: now,
+                cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
+                lateLog: Self.lateJudgeLog(home: home))
+            effects.append(.judgeLog(log))
+            return .observed(screened.result.observedAllow, wouldBe: screened.result, floorsWouldBe: true)
+        case .shellObserveJudge:
+            let screened = scriptScreen(
+                result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
             let observed = JudgeRuntime.observe(
                 wouldBe: screened.result, command: request.command,
                 inputs: inputs, judge: judge, provenance: request.provenance, now: now,
                 cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
-                lateLog: Self.lateJudgeLog(home: home)
-            )
+                lateLog: Self.lateJudgeLog(home: home))
             effects.append(.judgeLog(observed.log))
             return .observed(observed.result, wouldBe: observed.wouldBe, floorsWouldBe: observed.floorsWouldBe)
-        case (.enforce, .shell(let request, let inputs, let isPeek)):
-            // Lean stop list (the default): a cut deny runs and is logged
-            // as would-stop, with a copy kept first, exactly as watch mode
-            // logs it, and only when the observe floor would let it run
-            // too (rv's own files, catastrophes, programs rv cannot see).
-            if guardMode == .enforce, inputs.stops == .lean,
+        case .shellLeanCandidate, .shellEnforce, .fileObserve, .fileEnforce:
+            // Lean stop list (the default): a cut deny runs and is logged as would-stop, with a copy kept
+            // first, exactly as watch mode logs it, and only when the observe floor would let it run too
+            // (rv's own files, catastrophes, programs rv cannot see). Unconfirmed (`leanWatched` nil, judge
+            // log already appended), it runs as enforce, as does a file tier, which a shell door never gets.
+            if route == .shellLeanCandidate,
                let watched = leanWatched(
                    result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek,
                    effects: &effects)
@@ -943,8 +944,7 @@ public struct GatedEvaluate: Sendable {
                 return watched
             }
             let screened = scriptScreen(
-                result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects
-            )
+                result, request: request, cwd: cwd, home: home, inputs: inputs, now: now, effects: &effects)
             if screened.scriptDenied {
                 return .enforced(screened.result, floorRaised: floorRaised)
             }
@@ -952,8 +952,7 @@ public struct GatedEvaluate: Sendable {
                 to: screened.result, command: request.command,
                 inputs: inputs, judge: judge, provenance: request.provenance, now: now,
                 cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
-                lateLog: Self.lateJudgeLog(home: home)
-            )
+                lateLog: Self.lateJudgeLog(home: home))
             if let log = judged.log {
                 effects.append(.judgeLog(log))
             }
