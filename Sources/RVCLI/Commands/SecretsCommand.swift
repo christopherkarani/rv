@@ -590,23 +590,20 @@ enum SecretsRun {
         return .success(ScanReport(findings: report.findings, skipped: skipped, tooLarge: report.tooLarge))
     }
 
-    /// Values a leak scan looks for, read through `SecretRelease`, which
-    /// admits each source before it reads it: a source organization policy
-    /// forbids is never resolved, and an OAuth source is never minted. Only
-    /// the source rule applies: the scan reads on the host and delivers nothing.
-    /// An invalid policy fails the whole scan, even with no secrets defined.
+    /// Values a leak scan looks for. `SecretRelease` (the `managed:` init, so an invalid policy admits nothing)
+    /// admits each source before it reads it and never mints OAuth; only the source rule applies, as the
+    /// scan delivers nothing. An invalid policy fails the whole scan, even with no secrets.
     static func scannableValues(
         _ configuration: SecretsConfiguration, environment: SecretsEnvironment, skippedPrefix: String
     ) -> Result<(values: [(name: String, value: SecretValue)], skipped: [String]), CommandFailure> {
-        if let reason = environment.managed.invalidReason { return .failure(policyInvalid(reason)) }
-        // The `managed:` init: an invalid policy carries no `policy`, so the `policy:` init would admit everything.
+        if let reason = environment.managed.invalidReason { return .failure("organization policy is invalid: \(reason)") }
         let release = SecretRelease(resolver: environment.resolver, managed: environment.managed)
         var values: [(name: String, value: SecretValue)] = []
         var skipped: [String] = []
         for secret in configuration.secrets {
             let reasons: [SecretRefusal.Reason]
             switch release.scanValues(secret) {
-            case .failure(.policyInvalid(let reason)): return .failure(policyInvalid(reason))
+            case .failure(.policyInvalid(let reason)): return .failure("organization policy is invalid: \(reason)")
             case .failure(.refused(_, let reason)): reasons = [reason]
             case .success(let scan):
                 values += scan.values.map { (secret.name, $0) }
@@ -614,8 +611,7 @@ enum SecretsRun {
             }
             for reason in reasons {
                 guard let line = scanSkip(reason, secret) else {
-                    return .failure(CommandFailure(
-                        "could not check \(secret.name): rv could not read it for the scan"))
+                    return .failure("could not check \(secret.name): rv could not read it for the scan")
                 }
                 skipped.append("\(skippedPrefix)\(secret.name): \(line)")
             }
@@ -623,12 +619,7 @@ enum SecretsRun {
         return .success((values, skipped))
     }
 
-    private static func policyInvalid(_ reason: String) -> CommandFailure {
-        CommandFailure("organization policy is invalid: \(reason)")
-    }
-
-    /// Why a scan did not check `secret`, or nil for a refusal a host-side
-    /// read never gives: that fails the scan rather than pass unchecked.
+    /// Why a scan did not check `secret`; nil, for a refusal a host-side read never gives, fails the scan.
     private static func scanSkip(_ reason: SecretRefusal.Reason, _ secret: SecretDefinition) -> String? {
         switch reason {
         case .organizationPolicy(let rule): "organization policy: \(rule.message(secret: secret.name))"
