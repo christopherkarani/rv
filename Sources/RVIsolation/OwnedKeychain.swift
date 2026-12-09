@@ -1,7 +1,8 @@
 /// A Keychain item that rv itself writes and reads. The set is closed: each
-/// case names one rv-owned service, so `OwnedKeychain` cannot be pointed at
-/// an arbitrary service/account and become a read path around organization
-/// policy. User secret definitions are never owned items.
+/// case fixes one rv-owned service (its payload only picks the account under
+/// it), so `OwnedKeychain` cannot be pointed at a service rv does not own and
+/// become a read path around organization policy. User secret definitions
+/// are never owned items.
 public enum OwnedKeychainItem: Sendable {
     /// The tokens `rv mcp connect` stores for one MCP server (service
     /// `mcpOAuthService`, account = server name).
