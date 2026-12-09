@@ -1,3 +1,4 @@
+import Foundation
 import RVDomain
 import RVEngine
 
@@ -18,13 +19,19 @@ import RVEngine
 ///   `shred`, `dd of=`, `tar --remove-files`) when every target is resolved,
 ///   inside the repository, below the working directory's repository root
 ///   and not `.git`; rv keeps a copy first (`UndoHookPoint`, `.watched`);
+/// - deleting a named folder or file inside the system temp folders
+///   (`rm -rf /tmp/build-cache`, `/var/tmp/x`, the macOS per-user
+///   `/var/folders/../T/x`): every target spelled out, resolved, at least
+///   one level below the temp root, followed through no symlink;
+///   `/tmp` itself, globs and variables still stop;
 /// - the disk-admin rules named in `benignDiskRules` (`umount -f`,
 ///   `losetup`, `btrfs balance`, `dmsetup create`, `nbd-client`, ...);
 ///   every other `system.disk` rule (`zfs destroy`, `lvremove`, `btrfs
 ///   subvolume delete`, `mdadm --create`, ...) still stops.
 ///
 /// Kept, on every agent: discarding work, force pushes, `stash clear`,
-/// deletes outside the project or of `/`, `~` and `.git`, disk wipes
+/// deletes outside the project (other than in the temp folders) or of
+/// `/`, `~` and `.git`, disk wipes
 /// (`ObserveCatastrophe.diskRules`), secrets, rv's own files, and anything
 /// rv cannot read.
 enum LeanStops {
@@ -55,7 +62,7 @@ enum LeanStops {
         }
         if inRepoCleanupRules.contains(deny.ruleID) {
             guard let action = result.analysis.filesystemAction else { return false }
-            return cleansInsideRepository(action, cwd: cwd)
+            return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
         }
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
@@ -63,13 +70,14 @@ enum LeanStops {
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?:
             guard let action = result.analysis.filesystemAction else { return false }
-            return writesWithoutDeleting(action)
+            return writesWithoutDeleting(action) || cleansTemporary(action, cwd: cwd)
         case .unresolvedPath?:
             // No repository to measure against (an agent started in `~` or
             // a fresh folder): a write that deletes nothing, to a path rv
             // can spell, is the out-of-repo write above.
             guard let action = result.analysis.filesystemAction else { return false }
-            return writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut)
+            return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
+                || cleansTemporary(action, cwd: cwd)
         default:
             return false
         }
@@ -235,6 +243,43 @@ enum LeanStops {
             let path = LexicalPath.normalized(target.canonical)
             return path.hasPrefix(base + "/") && path.count > base.count + 1
         }
+    }
+
+    /// A delete whose every target is spelled out, resolved, reached
+    /// through no symlink but the system's own `/tmp` → `/private/tmp`,
+    /// unprotected, strictly below a system temp folder
+    /// (`/tmp/x`, never `/tmp`), not the working directory or a folder
+    /// holding it, and not a git repository (`<target>/.git`): a project
+    /// that happens to live in `/tmp` keeps its stop.
+    static func cleansTemporary(_ action: FilesystemAction, cwd: WorkingDirectory?) -> Bool {
+        guard case .delete = action, action.targets.isEmpty == false else { return false }
+        let here = cwd.map { LexicalPath.normalized($0.rawValue) }
+        return action.targets.allSatisfy { target in
+            guard isSpelledOut(target), target.protectedMatch == nil, isGitPath(target) == false
+            else { return false }
+            let path = LexicalPath.normalized(target.canonical)
+            let apparent = LexicalPath.normalized(target.apparent)
+            guard isBelowTemporaryRoot(path), isBelowTemporaryRoot(apparent) else { return false }
+            // The only symlink allowed is macOS's own `/tmp` → `/private/tmp`
+            // (and `/var` → `/private/var`): nothing inside the temp folder.
+            if target.followedSymlink, path != apparent, path != "/private" + apparent { return false }
+            if let here, here == path || here.hasPrefix(path + "/") { return false }
+            return FileManager.default.fileExists(atPath: path + "/.git") == false
+        }
+    }
+
+    private static let temporaryRoots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]
+
+    /// `/tmp/x`, `/var/tmp/x/y`, `/private/var/folders/ab/cdef/T/x`; not the
+    /// roots themselves.
+    static func isBelowTemporaryRoot(_ path: String) -> Bool {
+        if temporaryRoots.contains(where: { path.hasPrefix($0 + "/") && path.count > $0.count + 1 }) {
+            return true
+        }
+        // macOS per-user temp: /var/folders/<2>/<random>/T/<name>
+        var parts = path.split(separator: "/").map(String.init)
+        if parts.first == "private" { parts.removeFirst() }
+        return parts.count >= 6 && parts[0] == "var" && parts[1] == "folders" && parts[4] == "T"
     }
 
     private static func isGitPath(_ target: FilesystemTarget) -> Bool {

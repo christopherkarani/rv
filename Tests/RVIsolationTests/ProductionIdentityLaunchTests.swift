@@ -53,7 +53,11 @@ struct ProductionIdentityLaunchTests {
         #expect(authority.reference(forRuntime: runtime.id) == nil)
     }
 
-    @Test func legacyHookLabelDoesNotMintAPrincipal() throws {
+    /// Plan piece 4.4 (deliberate change): a legacy box launch now carries
+    /// the box runtime identity, so its asks have a principal. It is the
+    /// reserved, authority-free definition, never an operator agent, and it
+    /// dies with the runtime.
+    @Test func legacyLaunchCarriesTheBoxRuntimeIdentityOnly() throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
         let supervisor = try openIdentityWorkspace(tree)
@@ -65,12 +69,17 @@ struct ProductionIdentityLaunchTests {
             sessionStore: .file(tree.rootURL.appendingPathComponent("legacy-runtime.jsonl"))
         ).get()
         #expect(runtime.session.host == .claude)
-        #expect(supervisor.agentInstances.instance(forRuntime: runtime.id) == nil)
+        let instance = try #require(supervisor.agentInstances.instance(forRuntime: runtime.id))
+        #expect(instance.definitionID.rawValue == AgentDefinitionStore.reservedBoxRuntimeID)
+        #expect(instance.effectiveAuthority == .none)
+        #expect(instance.delegableAuthority == .none)
+        #expect(supervisor.agentInstances.validity(ofRuntime: runtime.id) == .active)
         let authority = WorkspacePrincipalAuthority(
             registry: supervisor.agentInstances, workspace: supervisor.id, host: WorkspaceHostID()
         )
-        #expect(authority.reference(forRuntime: runtime.id) == nil)
+        #expect(authority.reference(forRuntime: runtime.id) != nil)
         try supervisor.cancel(runtime.id).get()
+        #expect(authority.reference(forRuntime: runtime.id) == nil)
     }
 
     @Test func realAdmissionPipesResolveTheSelectedChildPrincipal() throws {

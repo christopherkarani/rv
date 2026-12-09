@@ -25,6 +25,9 @@ struct LeanStopsTests {
             "mkdir -p /tmp/rv-lean-dir",
             "cp notes.txt /tmp/rv-lean-notes.txt",
             "echo hi > /tmp/rv-lean.log",
+            "rm -rf /tmp/rv-lean-a /tmp/rv-lean-b",
+            "rm -rf /tmp/rv-lean-cache",
+            "rm -r /var/tmp/rv-lean-old",
             "losetup /dev/loop7 disk.img",
             "git push --follow-tags -u origin feature",
             "rm -rf src/old && git push origin feature",
@@ -55,7 +58,13 @@ struct LeanStopsTests {
             "git push -f",
             "git push origin +feature",
             "git stash clear",
-            "rm -rf /tmp/rv-lean-a /tmp/rv-lean-b",
+            "rm -rf /tmp",
+            "rm -rf /tmp/",
+            "rm -rf /tmp/*",
+            "rm -rf /tmp/../etc/rv-lean",
+            "rm -rf $TMPDIR",
+            "rm -rf /tmp/rv-lean-a /etc/rv-lean",
+            "rm -rf /var/tmp",
             "rm -rf ~",
             "rm -rf /",
             "rm -rf .git",
@@ -181,6 +190,31 @@ struct LeanStopsTests {
         #expect(alone.result.decision != .allow, "\(program) alone must not run")
         let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    @Test("kept: deleting another git repository that lives in a temp folder")
+    func tempProjectStops() async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let other = try GitFixture.repository()
+        defer { try? FileManager.default.removeItem(at: other) }
+        for command in ["rm -rf \(other.path)"] {
+            let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+            if case .deny = lean.result.decision {} else {
+                Issue.record("\(command): must still stop, got \(lean.result.decision)")
+            }
+        }
+    }
+
+    @Test("isBelowTemporaryRoot: below the temp roots, never the roots")
+    func temporaryRoots() {
+        #expect(LeanStops.isBelowTemporaryRoot("/tmp/x"))
+        #expect(LeanStops.isBelowTemporaryRoot("/private/var/tmp/x/y"))
+        #expect(LeanStops.isBelowTemporaryRoot("/private/var/folders/ab/cdef123/T/x"))
+        #expect(LeanStops.isBelowTemporaryRoot("/tmp") == false)
+        #expect(LeanStops.isBelowTemporaryRoot("/private/var/folders/ab/cdef123/T") == false)
+        #expect(LeanStops.isBelowTemporaryRoot("/tmpfoo/x") == false)
+        #expect(LeanStops.isBelowTemporaryRoot("/etc/x") == false)
     }
 
     @Test("isPlainPush: only flags that change nothing pushed")

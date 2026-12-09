@@ -60,6 +60,25 @@ struct SecretGatewayAccessTests {
         #expect(try refusal(clone, "DELETE", "/s/K/o/r.git/info/refs?service=git-upload-pack") == .outsideAllowRules)
     }
 
+    /// The push preset: clone plus receive-pack. The gateway spends the push
+    /// half only under the GitHub edge rules (see SecretGatewayEdgeTests).
+    @Test func githubPushAddsReceivePackToClone() throws {
+        #expect(GatewayAccessPreset.githubPush.rules == GatewayAccessPreset.githubClone.rules + [
+            GatewayAccessRule(methods: ["GET"], path: "/**/info/refs", query: ["service": "git-receive-pack"]),
+            GatewayAccessRule(methods: ["POST"], path: "/**/git-receive-pack", query: [:]),
+        ])
+        #expect(GatewayAllowance("github-push") == .preset(.githubPush))
+        let push: [GatewayAllowance] = [.preset(.githubPush)]
+        #expect(try refusal(push, "GET", "/s/K/o/r.git/info/refs?service=git-upload-pack") == nil)
+        #expect(try refusal(push, "GET", "/s/K/o/r.git/info/refs?service=git-receive-pack") == nil)
+        #expect(try refusal(push, "POST", "/s/K/o/r.git/git-receive-pack") == nil)
+        #expect(try refusal(push, "POST", "/s/K/o/r.git/info/refs") == .outsideAllowRules)
+        #expect(try refusal(push, "DELETE", "/s/K/o/r.git/git-receive-pack") == .outsideAllowRules)
+        #expect(GatewayAccessPreset.githubPush.rules.filter(\.allowsGitPush).count == 2)
+        #expect(GatewayAccessPreset.githubClone.rules.contains(where: \.allowsGitPush) == false)
+        #expect(GatewayAccessPreset.readOnly.rules.contains(where: \.allowsGitPush) == false)
+    }
+
     @Test func globsMatchOneSegmentOrMany() throws {
         let one: [GatewayAllowance] = [.rule(GatewayAccessRule(methods: ["GET"], path: "/repos/*/issues")!)]
         #expect(try refusal(one, "GET", "/s/K/repos/o/issues") == nil)

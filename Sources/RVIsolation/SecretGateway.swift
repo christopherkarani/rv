@@ -121,6 +121,9 @@ public final class SecretGateway: @unchecked Sendable {
         var approvals: [GatewayAccessRule] = []
         /// Set at bind when the runtime has an admission channel that can ask.
         var approver: SecretRequestApprover?
+        /// The rule table that reads this entry's requests (GitHub, publish,
+        /// AWS); nil reads none. Set by `guardEdge` for box launches.
+        var edge: GatewayEdgeTable?
         /// Pinned at lease from the definition's `binaries`; empty allows any process of the runtime.
         var binaries: [GatewayBinaryPin] = []
         /// Bumped each time a refresh swaps the value.
@@ -722,6 +725,22 @@ public final class SecretGateway: @unchecked Sendable {
             deny(reader.timedOut ? .requestTimeout : .tooLarge)
             return
         }
+        var edgeHeld = false
+        var edgeLog: String?
+        switch edge(
+            live, token: token, client: client, method: head.method, route: route,
+            basePath: Self.live(live, token: token).basePath, url: url, target: head.target,
+            headers: forwarded.headers, body: body, started: started)
+        {
+        case .proceed(let held, let log):
+            edgeHeld = held
+            edgeLog = log
+        case .refuse(let refusal):
+            deny(refusal)
+            return
+        case .answered:
+            return
+        }
         if let refusal = approval(
             live, token: token, method: head.method, route: route, basePath: Self.live(live, token: token).basePath,
             url: url, target: head.target, headers: forwarded.headers, body: body)
@@ -732,7 +751,7 @@ public final class SecretGateway: @unchecked Sendable {
         // The hold can last seconds: what the human approved is the request,
         // not the entry as it was then. Revoked, expired or refreshed since
         // is checked again, and a changed value is substituted afresh.
-        if live.approvals.isEmpty == false {
+        if live.approvals.isEmpty == false || edgeHeld {
             if let refusal = prepare(token) {
                 deny(refusal)
                 return
@@ -773,7 +792,7 @@ public final class SecretGateway: @unchecked Sendable {
         }
         var record = SecretUseRecord(
             secret: live.secret, runtime: live.runtime, upstreamHost: url.host, method: head.method, path: path,
-            status: 0, upstreamStatus: nil, activity: .brokered, refusal: nil, reason: nil, surfaces: surfaces,
+            status: 0, upstreamStatus: nil, activity: .brokered, refusal: nil, reason: edgeLog, surfaces: surfaces,
             fingerprint: live.fingerprint, responseBytes: 0, durationMilliseconds: 0, stage: .forward)
         // Fail closed: a request the audit log cannot hold does not leave.
         guard audit(record) else {

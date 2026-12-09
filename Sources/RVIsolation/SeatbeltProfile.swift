@@ -1175,6 +1175,7 @@ func compileFirstSliceProfile(
     ;; processes outside this sandbox.
     (allow signal (target same-sandbox))
     \(SeatbeltSysctlExperiment.sbplRules(policy: sysctlPolicy))
+    \(SeatbeltProcessPrivacy.sbplRules())
     \(SeatbeltMachPolicy.sbplRules())
     (allow file-read-data (literal "/"))
     (allow file-read-metadata (literal "/"))

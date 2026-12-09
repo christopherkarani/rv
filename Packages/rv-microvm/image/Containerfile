@@ -1,0 +1,97 @@
+# rv agent image (plan piece 1.1): the Linux guest rv boots for
+# `rv claude | codex | agy | opencode` inside a micro-VM.
+#
+# Every version below comes from agent-image.json through build.sh; do not
+# edit them here. The host reads the same manifest (BoxAgentImage.current in
+# Sources/RVIsolation, kept equal by BoxAgentImageTests).
+#
+# The image has no network at run time: the VM has no network card and only
+# rv's proxy and gateway are relayed in. Everything an agent needs to start
+# is installed here.
+ARG BASE
+FROM ${BASE}
+
+ARG CLAUDE_CODE_VERSION
+ARG CODEX_VERSION
+ARG OPENCODE_VERSION
+ARG RV_IMAGE_VERSION
+
+# rv ships agent updates as a new image; Claude Code must not replace its
+# own binary inside a box (the change would vanish with the next image).
+ENV DEBIAN_FRONTEND=noninteractive \
+    LANG=C.UTF-8 \
+    DISABLE_AUTOUPDATER=1
+
+# Build basics, git, python. --no-install-recommends keeps the image lean.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates curl e2fsprogs file git gnupg jq \
+      less procps python3 python3-pip python3-venv ripgrep unzip util-linux \
+      xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+
+# GitHub CLI from GitHub's signed apt repository (cli.github.com/packages).
+RUN install -d -m 0755 /etc/apt/keyrings \
+ && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+      -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+ && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
+ && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+      > /etc/apt/sources.list.d/github-cli.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends gh \
+ && rm -rf /var/lib/apt/lists/*
+
+# Claude Code, Codex and OpenCode from npm, pinned. Each package pulls its
+# native linux-arm64 / linux-x64 binary as an optional dependency, so the
+# same line builds both architectures. Global prefix is /usr/local.
+RUN npm install -g --no-fund --no-audit \
+      "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+      "@openai/codex@${CODEX_VERSION}" \
+      "opencode-ai@${OPENCODE_VERSION}" \
+ && npm cache clean --force \
+ && claude --version && codex --version && opencode --version
+
+# Antigravity CLI: Google publishes only an install script, with no version
+# pin. It goes under /opt/agy (its own HOME) so it never lands in the guest
+# user's home; the version it installed is recorded in the image below.
+RUN mkdir -p /opt/agy \
+ && curl -fsSL https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh \
+ && HOME=/opt/agy bash /tmp/agy-install.sh --skip-aliases --skip-path \
+ && rm /tmp/agy-install.sh \
+ && chmod -R a+rX /opt/agy \
+ && ln -sf /opt/agy/.local/bin/agy /usr/local/bin/agy \
+ && agy --version
+
+# The guest user. The node base image ships uid 1000 as `node`; rename it so
+# prompts and paths read `rv`. The VM is the wall, so the user is ordinary.
+RUN groupmod -n rv node \
+ && usermod -l rv -d /home/rv -m -s /bin/bash node \
+ && mkdir -p /home/rv/.cache \
+ && chown -R rv:rv /home/rv
+
+# Box setup that runs as root before any agent: mounts the project copy,
+# home and build disks, and refuses to start if a network card exists.
+COPY guest-init/rv-box-init /usr/local/sbin/rv-box-init
+
+# What this image is, for `rv doctor` and the preflight line. Written last
+# so it records the versions that actually installed.
+RUN mkdir -p /etc/rv \
+ && { \
+      echo "image=rv-agent"; \
+      echo "version=${RV_IMAGE_VERSION}"; \
+      echo "arch=$(dpkg --print-architecture)"; \
+      echo "claude=$(claude --version | head -n1)"; \
+      echo "codex=$(codex --version | head -n1)"; \
+      echo "opencode=$(opencode --version | head -n1)"; \
+      echo "agy=$(agy --version | head -n1)"; \
+      echo "gh=$(gh --version | head -n1)"; \
+      echo "git=$(git --version)"; \
+      echo "node=$(node --version)"; \
+      echo "python=$(python3 --version)"; \
+    } > /etc/rv/agent-image \
+ && cat /etc/rv/agent-image
+
+USER rv
+ENV HOME=/home/rv \
+    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+WORKDIR /home/rv

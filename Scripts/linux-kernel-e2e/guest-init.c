@@ -25,6 +25,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <net/if.h>
+#include <pthread.h>
+#include <sched.h>
 #include <netinet/in.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -74,6 +76,26 @@
 
 static int failures;
 static int checks;
+
+/* The address `flip` connects to while a second thread flips its first
+ * byte between NUL (abstract) and the path's own. */
+static struct sockaddr_un flipped;
+static volatile int flipping;
+static char flip_byte;
+
+static void *flip_address(void *unused) {
+    (void)unused;
+    while (flipping) {
+        /* volatile: the first store is not dead to the other thread.
+         * The guest has one CPU: each flip yields it, so the connector
+         * and the kernel run between flips instead of after a time slice. */
+        ((volatile char *)flipped.sun_path)[0] = '\0';
+        sched_yield();
+        ((volatile char *)flipped.sun_path)[0] = flip_byte;
+        sched_yield();
+    }
+    return NULL;
+}
 
 /* ---- inner probe ------------------------------------------------------ */
 
@@ -164,6 +186,49 @@ static int probe(int argc, char **argv) {
         client = socket(AF_UNIX, SOCK_STREAM, 0);
         return probe_exit(client >= 0 && connect(client, (struct sockaddr *)&address, sizeof(address)) == 0);
     }
+    /* An abstract socket the caged process listens on itself, then connects to. */
+    if (strcmp(op, "own-abstract") == 0) {
+        struct sockaddr_un address;
+        socklen_t length;
+        int client;
+        memset(&address, 0, sizeof(address));
+        address.sun_family = AF_UNIX;
+        strncpy(address.sun_path + 1, argv[3], sizeof(address.sun_path) - 2);
+        length = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + strlen(argv[3]));
+        fd = socket(AF_UNIX, SOCK_STREAM, 0);
+        if (fd < 0 || bind(fd, (struct sockaddr *)&address, length) != 0 || listen(fd, 1) != 0) {
+            return errno;
+        }
+        client = socket(AF_UNIX, SOCK_STREAM, 0);
+        return probe_exit(client >= 0 && connect(client, (struct sockaddr *)&address, length) == 0);
+    }
+    /* Connects again and again to the socket at a path while a second
+     * thread flips the address to an abstract one and back: 0 when one
+     * connect ever got through, 120 when none did. */
+    if (strcmp(op, "flip") == 0) {
+        pthread_t flipper;
+        int attempt;
+        int reached = 0;
+        memset(&flipped, 0, sizeof(flipped));
+        flipped.sun_family = AF_UNIX;
+        strncpy(flipped.sun_path, argv[3], sizeof(flipped.sun_path) - 1);
+        flip_byte = flipped.sun_path[0];
+        flipping = 1;
+        if (pthread_create(&flipper, NULL, flip_address, NULL) != 0) {
+            return 124;
+        }
+        for (attempt = 0; attempt < 300 && !reached; attempt++) {
+            fd = socket(AF_UNIX, SOCK_STREAM, 0);
+            if (fd < 0) {
+                break;
+            }
+            reached = connect(fd, (struct sockaddr *)&flipped, sizeof(flipped)) == 0;
+            close(fd);
+        }
+        flipping = 0;
+        pthread_join(flipper, NULL);
+        return reached ? 0 : 120;
+    }
     if (strcmp(op, "signal") == 0) {
         return probe_exit(kill(atoi(argv[3]), 0) == 0);
     }
@@ -182,6 +247,30 @@ static int probe(int argc, char **argv) {
             return probe_exit(connect(fd, (struct sockaddr *)&address, sizeof(address)) == 0);
         }
         return probe_exit(sendto(fd, "x", 1, MSG_FASTOPEN, (struct sockaddr *)&address, sizeof(address)) == 1);
+    }
+    /* Listen on 0.0.0.0:0, then reach it: the agent cage narrows the
+     * address to loopback and connects the cage to its own listener. */
+    if (strcmp(op, "serve") == 0) {
+        struct sockaddr_in address;
+        socklen_t length = sizeof(address);
+        int client;
+        int accepted;
+        memset(&address, 0, sizeof(address));
+        address.sin_family = AF_INET;
+        fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0 || bind(fd, (struct sockaddr *)&address, sizeof(address)) != 0 || listen(fd, 1) != 0
+            || getsockname(fd, (struct sockaddr *)&address, &length) != 0) {
+            return probe_exit(0);
+        }
+        if (address.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) {
+            return 123;
+        }
+        client = socket(AF_INET, SOCK_STREAM, 0);
+        if (client < 0 || connect(client, (struct sockaddr *)&address, sizeof(address)) != 0) {
+            return probe_exit(0);
+        }
+        accepted = accept(fd, NULL, NULL);
+        return probe_exit(accepted >= 0 && write(client, "x", 1) == 1 && read(accepted, &byte, 1) == 1);
     }
     if (strcmp(op, "listen") == 0) {
         struct sockaddr_in address;
@@ -474,8 +563,9 @@ static void enforcement_cases(void) {
 /* rv-isolation-exec --confine FLOOR --read WORKSPACE --write SCRATCH
  *     --write NESTED --temp TEMP --temp /dev [--tcp PORT]
  *     -- INNER INNER probe OP A */
-static int confined(const char *floor, const char *port, const char *op, const char *a) {
-    char *argv[24];
+static int confined_with(const char *floor, const char *port, const char *flag, const char *value, const char *op,
+    const char *a) {
+    char *argv[32];
     int count = 0;
     argv[count++] = HELPER;
     argv[count++] = "--confine";
@@ -499,6 +589,10 @@ static int confined(const char *floor, const char *port, const char *op, const c
         argv[count++] = "--tcp";
         argv[count++] = (char *)port;
     }
+    if (flag != NULL) {
+        argv[count++] = (char *)flag;
+        argv[count++] = (char *)value;
+    }
     argv[count++] = "--";
     argv[count++] = INNER;
     argv[count++] = INNER; /* the inner's own argv[0] */
@@ -507,6 +601,10 @@ static int confined(const char *floor, const char *port, const char *op, const c
     argv[count++] = (char *)a;
     argv[count] = NULL;
     return run(argv);
+}
+
+static int confined(const char *floor, const char *port, const char *op, const char *a) {
+    return confined_with(floor, port, NULL, NULL, op, a);
 }
 
 /* The probe with no cage at all: what the kernel does when nothing stops it. */
@@ -718,6 +816,47 @@ static void confine_cases(long abi) {
     check(status == (abi >= 6 ? EPERM : 0), "confine-signal-by-abi", "abi %ld exit %d", abi, status);
     status = confined("4", NULL, "ioctl", "/dev/null");
     check(status == (abi >= 5 ? EACCES : 0), "confine-device-ioctl-by-abi", "abi %ld exit %d", abi, status);
+
+    /* The agent cage's two options: --device carries ioctl on what it
+     * names, and --listen loopback lets the cage serve itself and
+     * nothing else (Sources/RVIsolation/LinuxAgentCage.swift). */
+    status = confined_with("4", NULL, "--device", "/dev/null", "ioctl", "/dev/null");
+    check(status == 0, "agent-device-ioctl-allowed", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "serve", "-");
+    check(status == 0, "agent-serve-loopback", "abi %ld exit %d", abi, status);
+    status = confined("4", port_a, "serve", "-");
+    check(status == EACCES, "agent-serve-needs-listen", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "tcp", port_b);
+    check(status == ECONNREFUSED, "agent-other-loopback-port-refused", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "tcp", port_a);
+    check(status == 0, "agent-proxy-port-allowed", "abi %ld exit %d", abi, status);
+    /* Unix sockets through the connector on every ABI: its own, in a
+     * write root and in a shared one; another program's never. */
+    status = confined_with("4", port_a, "--listen", "loopback", "own-unix", SCRATCH "/agent-own.sock");
+    check(status == 0, "agent-own-unix-in-write-root", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "own-unix", TEMP "/agent-own.sock");
+    check(status == 0, "agent-own-unix-in-temp-root", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "unix", SCRATCH_SOCKET);
+    check(status == EACCES, "agent-other-unix-in-write-root-refused", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "unix", TEMP_SOCKET);
+    check(status == EACCES, "agent-other-unix-in-temp-root-refused", "abi %ld exit %d", abi, status);
+    /* Abstract names: the cage's own from ABI 6 (where Landlock scopes
+     * them), another program's never. The connector connects for the
+     * cage with the address it read, so a thread that flips the address
+     * to a path in between reaches nothing. */
+    status = confined_with("4", port_a, "--listen", "loopback", "own-abstract", "rv-kernel-e2e-own");
+    check(status == (abi >= 6 ? 0 : EACCES), "agent-own-abstract-by-abi", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "abstract", ABSTRACT_SOCKET);
+    check(status == EACCES, "agent-other-abstract-refused", "abi %ld exit %d", abi, status);
+    status = confined_with("4", port_a, "--listen", "loopback", "flip", UNIX_SOCKET);
+    check(status == 120, "agent-unix-flip-never-reaches-outside", "abi %ld exit %d", abi, status);
+    /* Signals outside the cage are refused on every ABI: by the
+     * connector below 6, by Landlock's scope from it. */
+    status = confined_with("4", port_a, "--listen", "loopback", "signal", "1");
+    check(status == EPERM, "agent-signal-outside-refused-every-abi", "abi %ld exit %d", abi, status);
+    status = confined_with("4", NULL, "--listen", "loopback", "write", SCRATCH "/listen-without-port");
+    check(status == ESTABLISH_FAILED && !exists(SCRATCH "/listen-without-port"), "agent-listen-needs-a-port",
+        "exit %d", status);
 
     /* The ways onto the network that Landlock's TCP rules do not cover.
      * Each works here outside the cage; the socket filter refuses each

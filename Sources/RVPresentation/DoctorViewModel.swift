@@ -235,6 +235,22 @@ public enum DoctorLeftoversView: Equatable, Sendable {
     case summary(DoctorLeftoversSummary)
 }
 
+/// Which wall a box gets on this machine (`LinuxWallChoice` on Linux).
+/// Informational: never grades health; a machine that cannot box runs
+/// agents on the lean defaults.
+public struct DoctorBoxView: Equatable, Sendable {
+    /// Machine name: `firecracker`, `agent-cage`, `namespace-wall`, `none`.
+    public var wall: String
+    /// One line: the wall, then what it leaves open or what would get a
+    /// stronger one.
+    public var line: String
+
+    public init(wall: String, line: String) {
+        self.wall = wall
+        self.line = line
+    }
+}
+
 /// Complete read-only health model for doctor output.
 public struct DoctorViewModel: Equatable, Sendable {
     /// Service health facts.
@@ -259,6 +275,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var judgeLive: Bool = false
     /// Workspace leftovers, when the caller probed for them.
     public var leftovers: DoctorLeftoversView?
+    /// The box wall this machine gets, when the caller probed for it.
+    public var box: DoctorBoxView? = nil
     /// Install/runtime problems in display order; empty when none were found.
     public var problems: [DoctorProblem]
     /// The machine-wide guard mode in rv's words, `guarding` (enforce) or

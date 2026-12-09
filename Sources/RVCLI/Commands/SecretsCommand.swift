@@ -1093,7 +1093,7 @@ struct SecretsSet: AsyncParsableCommand {
     var surfaces: [String] = []
     @Option(
         name: .customLong("allow"),
-        help: "Allowed method and path: a preset (read-only, github-clone, github-read) or \"GET,HEAD /repos/**\" (repeatable; default any).")
+        help: "Allowed method and path: a preset (read-only, github-clone, github-read, github-push) or \"GET,HEAD /repos/**\" (repeatable; default any).")
     var allow: [String] = []
     @Flag(help: "Put the real value in the cage environment instead (weaker).") var environment = false
     @Option(name: .customLong("agent"), help: "Only stage for this agent tag (repeatable).") var agents: [String] = []

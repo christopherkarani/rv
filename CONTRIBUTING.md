@@ -27,6 +27,14 @@ checks (value types, evaluate purity, corpus) on its own.
 
 Tests must not touch your real `~/.config/rv`. CI checks this.
 
+## Proving it works
+
+Tests passing is not the same as the feature working. Read
+[`VERIFY.md`](VERIFY.md): behaviour changes need a proof that drives the
+real binary (`Scripts/verify.py run --changed`), a row in
+[`verify/ledger.json`](verify/ledger.json), and a verifier who did not
+write the change. A skipped check counts as a failure.
+
 ## Ground rules
 
 - **Fail closed.** On parse failure, unreadable config, a timeout, or
@@ -44,7 +52,8 @@ Tests must not touch your real `~/.config/rv`. CI checks this.
 - Branch from `main`.
 - Title in conventional-commit form: `feat(scope): …`, `fix(scope): …`,
   `refactor: …`, `docs: …`, `test: …`, `chore: …`, `ci: …`.
-- Say what changed and why, and how you tested it.
+- Say what changed and why, and how you tested it. Fill in the Proof
+  section of the PR template (VERIFY.md).
 - Add a line under `## [Unreleased]` in [`CHANGELOG.md`](CHANGELOG.md) for
   user-visible changes.
 - PR CI ([`.github/workflows/pr.yml`](.github/workflows/pr.yml)) runs the

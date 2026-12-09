@@ -15,7 +15,9 @@ import Testing
 /// host procargs errno, self procargs size present.
 @Suite("SeatbeltPerMIBExperiment", .serialized)
 struct SeatbeltPerMIBExperimentTests {
-    /// Flag-off default: byte-stable coarse sysctl shape, no experiment rules.
+    /// Flag-off default: the coarse sysctl allow stays, no exact-name
+    /// allowlist, and the 7.1 process-arguments rules follow it
+    /// (`SeatbeltProcessPrivacy`).
     @Test func defaultProfileKeepsCoarseSysctlRead() throws {
         let fixture = try PerMIBFixture()
         defer { fixture.tearDown() }
@@ -25,8 +27,9 @@ struct SeatbeltPerMIBExperimentTests {
             .components(separatedBy: "\n")
             .filter { $0.trimmingCharacters(in: .whitespaces) == "(allow sysctl-read)" }
         #expect(bare.count == 1)
-        #expect(profile.source.contains("sysctl-name") == false)
-        #expect(profile.source.contains("process-info-pidinfo") == false)
+        #expect(profile.source.contains("(sysctl-name \"") == false)
+        #expect(profile.source.contains("(sysctl-name-prefix \"kern.procargs\")"))
+        #expect(profile.source.contains("(deny process-info-pidinfo (require-not (target same-sandbox)))"))
     }
 
     /// Flag-on text shape: deny-first + allowlist + pidinfo scoping, no bare allow.

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// The bytes the egress proxy writes when it refuses a request: status line,
 /// an RFC 9209 `Proxy-Status` header, and a small `rv.egress.denied.v1`
@@ -32,6 +33,11 @@ struct EgressDenialResponse: Sendable, Equatable {
     let host: String?
     let port: Int?
     let proposalID: String?
+    /// One line when the box tried a place it has no route to: a local
+    /// network address literal or `.local` name, or port 22 (raw ssh).
+    /// Built only from the authority the box itself sent, so it reveals
+    /// nothing about the host's network or resolver (plan piece 4.6).
+    let noRoute: String?
 
     init(reason recorded: EgressDenialReason, host: String, port: Int, proposalID: String? = nil) {
         let reason = Self.wireReason(for: recorded)
@@ -41,6 +47,7 @@ struct EgressDenialResponse: Sendable, Equatable {
         // Gate on the recorded reason: a binary denial wears the
         // denied-policy wire reason but must never carry a proposal.
         self.proposalID = recorded == .deniedPolicy ? proposalID.flatMap(Self.validProposalID) : nil
+        self.noRoute = reason == .deniedPolicy || reason == .dialFailed ? EgressNoRoute.line(host: host, port: port) : nil
     }
 
     /// Recorded reason to wire reason. Exhaustive so a new case must choose.
@@ -182,6 +189,9 @@ struct EgressDenialResponse: Sendable, Equatable {
         }
         if let nextStep {
             fields.append(("next_step", .string(nextStep)))
+        }
+        if let noRoute {
+            fields.append(("no_route", .string(noRoute)))
         }
         return fields
     }

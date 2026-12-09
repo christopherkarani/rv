@@ -461,6 +461,18 @@ final class WorkspaceInodeBoundary: Sendable {
         if cancelClockAllowsTreeCopy() == false {
             return .failure(.workspaceInodeBoundaryFailed)
         }
+        // Plan 5.3: masked keys in the box copy get their real values back
+        // before the walk, so a placeholder never lands on the user's key.
+        // Not finished or not written: publish nothing (the image is kept).
+        if writing {
+            let box = workspacePath
+            let saved = savedPath
+            guard diskImagePerformWithinCopyClock({
+                BoxCopySecretMask.unmaskTree(boxRoot: box, savedRoot: saved)
+            }) == true else {
+                return .failure(.workspaceInodeBoundaryFailed)
+            }
+        }
         let fds = mutable.withLock { ($0.volumeFD, $0.savedFD) }
         guard fds.1 >= 0 else {
             return .failure(.workspaceInodeBoundaryFailed)

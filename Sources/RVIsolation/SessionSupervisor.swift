@@ -649,6 +649,29 @@ func spawnSeatbeltProcessBody(
             }
             placeholdersHeld = true
         }
+        // Claude, Codex or Antigravity in the box VM: the same box home the
+        // cage stages (settings, the login's stand-in, git), staged for the
+        // guest home, which takes it when the agent starts.
+        var homeStage: String?
+        if guestKind == .linux, let seat = microVMBoxSeat(profile: microVM, command: request.command),
+            let agent = BoxAgentLaunchStaging.agent(
+                executable: request.command.executable, arguments: request.command.arguments)
+        {
+            let layout = BoxProjectVMLayout(
+                stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
+            // The VM copies this box volume on its first boot: what it
+            // copies is the baseline its edits come home against.
+            if BoxVMHomecoming.isSeeded(layout: layout) == false {
+                BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
+            }
+            let token = BoxHomeStage.newToken()
+            if BoxAgentLaunchStaging.stageGuestHome(
+                agent: agent, lease: keychain, stageRoot: layout.homeStage, token: token, workspace: workspace,
+                projectPathInBox: workspace) != nil
+            {
+                homeStage = token
+            }
+        }
         let relayPorts = [egressProxyPort, secretGatewayPort].compactMap { $0 }
         let command = microVMSpawnCommand(
             helper: helper,
@@ -658,7 +681,8 @@ func spawnSeatbeltProcessBody(
             relayPorts: Array(Set(relayPorts)).sorted(),
             forwardedNames: guest.forwardedNames,
             nonce: nonce,
-            command: request.command
+            command: request.command,
+            homeStage: homeStage
         )
         spawnPath = command.path
         arguments = command.arguments
@@ -903,6 +927,15 @@ private func seatbeltSpawnSetup(
             break
         case .failure(let staging):
             return .failure(.resourceStagingFailed(staging.detail))
+        }
+        // Claude, Codex or Antigravity in the box: their settings, the
+        // login's stand-in files and git, from the lease's placeholders.
+        if let agent = BoxAgentLaunchStaging.agent(
+            executable: request.command.executable, arguments: request.command.arguments)
+        {
+            BoxAgentLaunchStaging.stage(
+                agent: agent, lease: keychain, boxHome: resources.privateHome, workspace: workspace,
+                projectPathInBox: workspace)
         }
     } else if case .pseudoTerminal = request.io {
         // Profile-less PTY shells point TMPDIR at the workspace-local cage

@@ -23,7 +23,7 @@ let guestPlatform = Platform(arch: "arm64", os: "linux")
 struct AssetPreparer {
     let layout: MicroVMLayout
 
-    func prepare(image reference: String?, relayBinary: URL) async throws {
+    func prepare(image reference: String?, relayBinary: URL, layoutDirectory: URL? = nil) async throws {
         let lock = try FileLock(path: layout.lockFile)
         defer { lock.release() }
         try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
@@ -31,8 +31,25 @@ struct AssetPreparer {
         try await prepareKernel()
         let store = try ImageStore(path: layout.store)
         try await prepareInitfs(store: store)
+        if let reference, let layoutDirectory {
+            try await loadImage(reference, from: layoutDirectory, store: store)
+        }
         if let reference {
             try await prepareImage(reference, store: store)
+        }
+    }
+
+    /// Loads an OCI image layout (`docker buildx build --output
+    /// type=oci,tar=false,dest=<dir>`) and stores it under `reference`, so
+    /// rv's agent image can be tried before it is published.
+    private func loadImage(_ reference: String, from directory: URL, store: ImageStore) async throws {
+        report("loading \(directory.path) as \(reference)")
+        let loaded = try await store.load(from: directory)
+        guard let image = loaded.first(where: { $0.reference == reference }) ?? loaded.first else {
+            throw AssetError("\(directory.path) holds no image")
+        }
+        if image.reference != reference {
+            _ = try await store.tag(existing: image.reference, new: reference)
         }
     }
 

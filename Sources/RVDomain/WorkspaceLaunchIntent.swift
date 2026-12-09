@@ -77,6 +77,10 @@ public struct WorkspaceLaunchIntent: Hashable, Sendable, Equatable {
     public let arguments: [String]
     public let io: WorkspaceLaunchIO
     public let environment: WorkspaceLaunchEnvironmentPolicy
+    /// The wall the launch runs behind. `.cage` keeps the v1 byte layout
+    /// unchanged; a VM wall appends its own tagged section (see
+    /// `canonicalBytes`).
+    public let wall: WorkspaceLaunchWall
 
     /// File-private so only the validated factories in this file can build
     /// an intent. No invalid value can reach `canonicalBytes` from anywhere,
@@ -87,7 +91,8 @@ public struct WorkspaceLaunchIntent: Hashable, Sendable, Equatable {
         workingDirectory: String,
         arguments: [String],
         io: WorkspaceLaunchIO,
-        environment: WorkspaceLaunchEnvironmentPolicy
+        environment: WorkspaceLaunchEnvironmentPolicy,
+        wall: WorkspaceLaunchWall
     ) {
         self.target = target
         self.workspaceSessionID = workspaceSessionID
@@ -95,6 +100,7 @@ public struct WorkspaceLaunchIntent: Hashable, Sendable, Equatable {
         self.arguments = arguments
         self.io = io
         self.environment = environment
+        self.wall = wall
     }
 }
 
@@ -198,6 +204,11 @@ public enum WorkspaceLaunchIO: Hashable, Sendable, Equatable {
 /// rejected at construction.
 public enum WorkspaceLaunchEnvironmentPolicy: Hashable, Sendable, Equatable {
     case containedProjectionV1
+    /// A VM guest: the image's own environment, rv defaults for names it
+    /// leaves unset, then only the values rv forwards by name (the
+    /// runtime's proxy binding and the profile's environment entries). No
+    /// host environment is projected into the guest.
+    case guestProjectionV1
 }
 
 /// Typed construction failure. Invalid intents fail here, before any digest
@@ -255,7 +266,8 @@ extension WorkspaceLaunchIntent {
         workspaceSessionID: WorkspaceSessionID,
         workingDirectory: String,
         arguments: [String],
-        io: WorkspaceLaunchIO
+        io: WorkspaceLaunchIO,
+        wall: WorkspaceLaunchWall = .cage
     ) -> Result<WorkspaceLaunchIntent, WorkspaceLaunchIntentError> {
         guard AgentDefinitionID(validating: definition.id.rawValue) != nil else {
             return .failure(.invalidDefinitionID)
@@ -295,7 +307,8 @@ extension WorkspaceLaunchIntent {
             workspaceSessionID: workspaceSessionID,
             workingDirectory: workingDirectory,
             arguments: arguments,
-            io: io
+            io: io,
+            wall: wall
         )
     }
 
@@ -309,7 +322,8 @@ extension WorkspaceLaunchIntent {
         workspaceSessionID: WorkspaceSessionID,
         workingDirectory: String,
         arguments: [String],
-        io: WorkspaceLaunchIO
+        io: WorkspaceLaunchIO,
+        wall: WorkspaceLaunchWall = .cage
     ) -> Result<WorkspaceLaunchIntent, WorkspaceLaunchIntentError> {
         guard WorkspaceLaunchLimits.isStrictAbsolutePath(executable) else {
             return .failure(.invalidExecutable)
@@ -327,7 +341,8 @@ extension WorkspaceLaunchIntent {
             workspaceSessionID: workspaceSessionID,
             workingDirectory: workingDirectory,
             arguments: arguments,
-            io: io
+            io: io,
+            wall: wall
         )
     }
 
@@ -336,7 +351,8 @@ extension WorkspaceLaunchIntent {
         workspaceSessionID: WorkspaceSessionID,
         workingDirectory: String,
         arguments: [String],
-        io: WorkspaceLaunchIO
+        io: WorkspaceLaunchIO,
+        wall: WorkspaceLaunchWall
     ) -> Result<WorkspaceLaunchIntent, WorkspaceLaunchIntentError> {
         guard WorkspaceLaunchLimits.isStrictAbsolutePath(workingDirectory) else {
             return .failure(.invalidWorkingDirectory)
@@ -359,7 +375,8 @@ extension WorkspaceLaunchIntent {
                 workingDirectory: workingDirectory,
                 arguments: arguments,
                 io: io,
-                environment: .containedProjectionV1
+                environment: wall.environmentPolicy,
+                wall: wall
             )
         )
     }
@@ -452,8 +469,15 @@ extension WorkspaceLaunchIntent {
     /// u32    argc, then argc x str, in order
     /// u8     io                  // 0x00 discard, 0x01 pseudoTerminal
     /// pty:   u32 rows, u32 columns
-    /// u8     environment         // 0x00 containedProjectionV1
+    /// u8     environment         // 0x00 containedProjectionV1, 0x01 guestProjectionV1
+    /// cage:  nothing more (the v1 layout, byte for byte)
+    /// VM:    u8 wall (0x01 linuxVM), str image, str guestExecutable
     /// ```
+    ///
+    /// The wall section is appended only for a VM. Every earlier field is
+    /// self-delimiting, so a cage encoding is never a prefix-equal stand-in
+    /// for a VM encoding: equal bytes would need the cage encoding to end
+    /// where the VM encoding's fields end, which leaves the wall bytes over.
     ///
     /// Audit-relevant distinctions, all preserved:
     /// - argv order, duplicates, and empty arguments: `["a","b"]`,
@@ -498,6 +522,16 @@ extension WorkspaceLaunchIntent {
         switch environment {
         case .containedProjectionV1:
             out.append(WorkspaceLaunchCanonical.environmentContainedProjectionV1)
+        case .guestProjectionV1:
+            out.append(WorkspaceLaunchCanonical.environmentGuestProjectionV1)
+        }
+        switch wall {
+        case .cage:
+            break
+        case .linuxVM(let vm):
+            out.append(WorkspaceLaunchCanonical.wallLinuxVM)
+            WorkspaceLaunchCanonical.appendString(&out, vm.image)
+            WorkspaceLaunchCanonical.appendString(&out, vm.guestExecutable)
         }
         return out
     }
@@ -527,7 +561,8 @@ extension WorkspaceLaunchIntent {
                 workingDirectory: workingDirectory,
                 arguments: arguments,
                 io: io,
-                environment: environment
+                environment: environment,
+                wall: wall
             )
         case .custom(let custom):
             WorkspaceLaunchIntentSummary(
@@ -540,7 +575,8 @@ extension WorkspaceLaunchIntent {
                 workingDirectory: workingDirectory,
                 arguments: arguments,
                 io: io,
-                environment: environment
+                environment: environment,
+                wall: wall
             )
         }
     }
@@ -555,6 +591,8 @@ enum WorkspaceLaunchCanonical {
     static let ioDiscard: UInt8 = 0x00
     static let ioPseudoTerminal: UInt8 = 0x01
     static let environmentContainedProjectionV1: UInt8 = 0x00
+    static let environmentGuestProjectionV1: UInt8 = 0x01
+    static let wallLinuxVM: UInt8 = 0x01
 
     static func appendU32(_ out: inout [UInt8], _ value: UInt32) {
         out.append(UInt8(truncatingIfNeeded: value >> 24))
@@ -603,6 +641,7 @@ public struct WorkspaceLaunchIntentSummary: Hashable, Sendable, Equatable {
     public let arguments: [String]
     public let io: WorkspaceLaunchIO
     public let environment: WorkspaceLaunchEnvironmentPolicy
+    public let wall: WorkspaceLaunchWall
 
     fileprivate init(
         kind: WorkspaceLaunchKind,
@@ -614,7 +653,8 @@ public struct WorkspaceLaunchIntentSummary: Hashable, Sendable, Equatable {
         workingDirectory: String,
         arguments: [String],
         io: WorkspaceLaunchIO,
-        environment: WorkspaceLaunchEnvironmentPolicy
+        environment: WorkspaceLaunchEnvironmentPolicy,
+        wall: WorkspaceLaunchWall
     ) {
         self.kind = kind
         self.definitionID = definitionID
@@ -626,5 +666,6 @@ public struct WorkspaceLaunchIntentSummary: Hashable, Sendable, Equatable {
         self.arguments = arguments
         self.io = io
         self.environment = environment
+        self.wall = wall
     }
 }

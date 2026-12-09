@@ -28,6 +28,9 @@ jobs:
       # Every name on the non-blocking timing list must still exist, or a
       # renamed test would silently drop back into the blocking run.
       - run: Scripts/ci-timing-tests.sh check
+      # The feature ledger must parse, every proof script must exist, and
+      # every unproved row must say why (VERIFY.md).
+      - run: python3 Scripts/verify.py check
 
   # Gate: official Swift 6.4 Linux tarball, then unfiltered `swift test`.
   # Not apt swift. Not Scripts/gate.sh --filter. Not swift test --filter
@@ -230,6 +233,20 @@ jobs:
       - name: Isolated-HOME host attach
         run: Scripts/host-attach-proof.sh
 
+      # Real-binary proofs (VERIFY.md): everyday commands through the real
+      # hook against a throwaway rvd, where any stop fails (NEVER-01), then
+      # rv secrets (KEYS-01) and MCP approvals (MCP-02). Under a minute.
+      - name: Proofs (NEVER-01, KEYS-01, MCP-02)
+        run: python3 Scripts/verify.py run NEVER-01 KEYS-01 MCP-02 --bin .build/debug --out "$RUNNER_TEMP/verify" --summary "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: proofs-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/verify
+          if-no-files-found: ignore
+          retention-days: 30
+
       # Live SDK integration against the debug rvd built above (Python floor).
       - uses: actions/setup-python@v5
         with:
@@ -380,7 +397,7 @@ jobs:
         run: |
           test -d /run/systemd/system
           sudo apt-get install -y --no-install-recommends patchelf
-          sudo env "PATH=$PATH" Scripts/linux-custodian-e2e.sh
+          sudo env "PATH=$PATH" RV_E2E_PROOFS=1 Scripts/linux-custodian-e2e.sh
 
       # Last: ptrace_scope=3 cannot be undone on a running kernel.
       - name: Secrets gateway peer binding under hidepid, pid namespaces, no CAP_SYS_PTRACE, AppArmor, Docker, Yama

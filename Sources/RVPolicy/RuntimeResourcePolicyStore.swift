@@ -92,7 +92,8 @@ public enum RuntimeResourcePolicyStore {
                 profile.environment.count <= 32, profile.keychain.count <= 8,
                 profile.readFiles.allSatisfy(absolutePath),
                 profile.readTrees.allSatisfy(absolutePath),
-                profile.writeTrees.allSatisfy(absolutePath)
+                profile.writeTrees.allSatisfy(absolutePath),
+                profile.managedBy.map(identifier) ?? true
             else { return false }
             // Marks accept any identifier: the launcher derives entries from
             // them, so a closed set here would reintroduce per-agent source

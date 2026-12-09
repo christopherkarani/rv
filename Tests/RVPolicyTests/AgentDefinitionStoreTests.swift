@@ -241,6 +241,7 @@ struct AgentDefinitionStoreTests {
         )
         // Reserved snapshot id is not definable in operator config.
         #expect(Self.result(mutating: { $0["id"] = "adhoc" }) == .failure(.invalidDocument))
+        #expect(Self.result(mutating: { $0["id"] = "rv-box" }) == .failure(.invalidDocument))
         // Malformed executable requirements.
         #expect(
             Self.result(mutating: { $0["executable"] = ["expectedContentDigestSHA256": "abc"] })

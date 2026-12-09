@@ -1073,7 +1073,14 @@ func workspaceControlDetail(_ error: WorkspaceSessionError) -> String? {
     if case .publishRejected(let image, let reason) = error {
         return reason.isEmpty ? image : image + workspacePublishRejectedSeparator + reason
     }
-    return nil
+    // What the host could not do, for `rv box --verbose`: a generic
+    // "invalid request" otherwise hides which step refused.
+    switch error {
+    case .apply, .cleanupFailed, .preparationFailed, .notAcceptingRuntime:
+        return String(String(describing: error).prefix(240))
+    default:
+        return nil
+    }
 }
 
 /// Joins the retained image path and the reason in a `publishRejected`

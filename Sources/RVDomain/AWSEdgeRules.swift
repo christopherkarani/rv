@@ -1,0 +1,182 @@
+import Foundation
+
+/// One AWS call as the signing gateway sees it, before it re-signs.
+public struct AWSEdgeCall: Hashable, Sendable {
+    /// SigV4 signing name: `s3`, `ec2`, `dynamodb`, `bedrock`, ...
+    public var service: String
+    public var method: String
+    /// Path without its query string.
+    public var path: String
+    /// Raw query string, without `?`.
+    public var query: String
+    /// `X-Amz-Target`, for JSON-protocol services: `DynamoDB_20120810.DeleteTable`.
+    public var target: String?
+    public var contentType: String?
+    public var body: [UInt8]
+
+    public init(
+        service: String, method: String, path: String, query: String = "", target: String? = nil,
+        contentType: String? = nil, body: [UInt8] = []
+    ) {
+        self.service = service.lowercased()
+        self.method = method.uppercased()
+        self.path = path
+        self.query = query
+        self.target = target
+        self.contentType = contentType
+        self.body = body
+    }
+
+    /// What the call says its operation is.
+    public enum ActionReading: Hashable, Sendable {
+        /// No operation name: a REST protocol (S3, Lambda, ...), whose
+        /// operation is the method and path.
+        case none
+        case named(String)
+        /// More than one name (the header, the query and the body
+        /// disagree, or one of them repeats `Action`), or a form body too
+        /// large to read: rv can't tell which one the service runs.
+        case ambiguous([String])
+    }
+
+    /// Query-protocol services read only `Action=` and ignore `X-Amz-Target`.
+    static let queryProtocolServices: Set<String> = [
+        "ec2", "iam", "sts", "sns", "rds", "neptune", "docdb", "autoscaling", "elasticloadbalancing",
+        "cloudformation", "elasticache", "redshift", "ses", "email", "monitoring", "elasticbeanstalk", "sdb",
+        "cloudsearch", "importexport",
+    ]
+
+    static let maximumFormBytes = 1024 * 1024
+
+    /// Every place the call names an operation: `X-Amz-Target` (JSON
+    /// protocols; ignored for query-protocol services, as they do), and
+    /// each `Action=` in the query or a form body. One distinct name is
+    /// the operation; more than one is ambiguous, so the rules ask.
+    public var actionReading: ActionReading {
+        var names: [String] = []
+        if let target, Self.queryProtocolServices.contains(service) == false, let dot = target.lastIndex(of: ".") {
+            let name = target[target.index(after: dot)...]
+            if name.isEmpty == false { names.append(String(name)) }
+        }
+        names += Self.formValues("Action", in: query)
+        if contentType?.lowercased().hasPrefix("application/x-www-form-urlencoded") == true {
+            guard body.count <= Self.maximumFormBytes else { return .ambiguous(names + ["(unread form body)"]) }
+            names += Self.formValues("Action", in: String(decoding: body, as: UTF8.self))
+        }
+        var distinct: [String] = []
+        for name in names where distinct.contains(name) == false { distinct.append(name) }
+        switch distinct.count {
+        case 0: return .none
+        case 1: return .named(distinct[0])
+        default: return .ambiguous(distinct)
+        }
+    }
+
+    /// The operation name when the call carries exactly one; nil for REST
+    /// protocols and for ambiguous calls (see ``actionReading``).
+    public var action: String? {
+        if case .named(let name) = actionReading { return name }
+        return nil
+    }
+
+    /// Every value of `name` in `a=b&c=d`, percent-decoded. `+` is a space.
+    static func formValues(_ name: String, in text: String) -> [String] {
+        text.split(separator: "&").compactMap { pair in
+            let parts = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, parts[0] == name else { return nil }
+            let raw = parts[1].replacingOccurrences(of: "+", with: " ")
+            return raw.removingPercentEncoding ?? raw
+        }
+    }
+}
+
+/// Cloud keys are read-only by default (plan piece 5.2, AWS first): a
+/// read passes and is logged; delete, overwrite, terminate and every other
+/// write asks; a call that mints credentials stops, because its answer
+/// would put a real key in the box.
+public enum AWSEdgeRules {
+    public enum Effect: String, Sendable, Hashable {
+        case read
+        /// A read whose answer is a secret (`GetSecretValue`, `Decrypt`).
+        case reveal
+        case write
+        case mint
+    }
+
+    /// Operation-name prefixes that only read.
+    static let readPrefixes = [
+        "Describe", "Get", "List", "Head", "Query", "Scan", "BatchGet", "Search", "Lookup", "Select", "Filter",
+        "Check", "Estimate", "Preview", "Validate", "Test", "Detect", "Simulate",
+    ]
+
+    /// Calls whose answer is a new credential, by `service:Action`. Whole
+    /// services that only mint (STS, SSO, Cognito Identity) are refused
+    /// for signing already (`AWSSigningBinding.credentialMintingServices`);
+    /// they are repeated here so this table stands alone.
+    static let minting: Set<String> = [
+        "iam:CreateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile",
+        "iam:CreateServiceSpecificCredential", "iam:ResetServiceSpecificCredential",
+        "sts:AssumeRole", "sts:AssumeRoleWithSAML", "sts:AssumeRoleWithWebIdentity", "sts:GetSessionToken",
+        "sts:GetFederationToken", "sts:AssumeRoot",
+        "sso:GetRoleCredentials", "cognito-identity:GetCredentialsForIdentity",
+        "cognito-identity:GetOpenIdToken", "cognito-identity:GetOpenIdTokenForDeveloperIdentity",
+        "ecr:GetAuthorizationToken", "ecr-public:GetAuthorizationToken",
+        "codeartifact:GetAuthorizationToken", "redshift:GetClusterCredentials",
+        "redshift:GetClusterCredentialsWithIAM", "redshift-serverless:GetCredentials",
+        "lightsail:GetInstanceAccessDetails", "lightsail:CreateKeyPair", "lightsail:DownloadDefaultKeyPair",
+        "ec2:CreateKeyPair", "iot:CreateKeysAndCertificate", "s3express:CreateSession",
+    ]
+
+    /// Reads whose answer is secret material: they ask like a write.
+    static let revealing: Set<String> = [
+        "secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "ssm:GetParameter",
+        "ssm:GetParameters", "ssm:GetParametersByPath", "kms:Decrypt", "kms:GenerateDataKey",
+        "ec2:GetPasswordData",
+    ]
+
+    /// REST services whose POSTs are model calls, not changes.
+    static let readPostServices: Set<String> = ["bedrock-runtime", "bedrock-agent-runtime"]
+
+    public static func effect(of call: AWSEdgeCall) -> Effect {
+        if case .ambiguous = call.actionReading { return .write }
+        if let action = call.action {
+            let key = "\(call.service):\(action)"
+            if minting.contains(key) { return .mint }
+            // Prefix spellings that always mint, whatever the service.
+            if action.hasPrefix("AssumeRole") || (action.hasPrefix("Create") && action.hasSuffix("AccessKey")) {
+                return .mint
+            }
+            if revealing.contains(key) { return .reveal }
+            return readPrefixes.contains(where: action.hasPrefix) ? .read : .write
+        }
+        if ["GET", "HEAD", "OPTIONS"].contains(call.method) {
+            return .read
+        }
+        if call.method == "POST", readPostServices.contains(call.service) { return .read }
+        // S3 SELECT is a read sent as POST `?select&select-type=2`.
+        if call.service == "s3", call.method == "POST", call.query.split(separator: "&").contains("select") {
+            return .read
+        }
+        return .write
+    }
+
+    public static func verdict(_ call: AWSEdgeCall) -> EdgeVerdict {
+        if case .ambiguous(let names) = call.actionReading {
+            return .ask(EdgeAsk(
+                summary: "AWS \(call.service) call that names more than one operation (\(names.joined(separator: ", "))); "
+                    + "rv can't tell which one runs",
+                binding: .exactRequest))
+        }
+        let name = call.action.map { "\(call.service):\($0)" } ?? "\(call.service) \(call.method) \(call.path)"
+        switch effect(of: call) {
+        case .read:
+            return .pass(log: name)
+        case .reveal:
+            return .ask(EdgeAsk(summary: "AWS \(name), which returns a secret", binding: .exactRequest))
+        case .write:
+            return .ask(EdgeAsk(summary: "AWS \(name), a change (keys are read-only by default)", binding: .exactRequest))
+        case .mint:
+            return .stop(reason: "AWS \(name) would put new credentials in the box")
+        }
+    }
+}
