@@ -155,10 +155,16 @@ regime_container() {
     "$image" sh -c "
       set -e
       export DEBIAN_FRONTEND=noninteractive
-      apt-get update -qq >/dev/null
-      apt-get install -y -qq libsqlite3-0 libcurl4 libxml2 libedit2 libncurses6 libz3-4 libpython3.12 \
-        libc6-dev libgcc-13-dev libstdc++-13-dev \
-        binutils git util-linux ca-certificates >/dev/null
+      # No recommends (they pulled libheif, whose security-mirror files can
+      # lag the index and 404); one retry after a fresh index for that lag.
+      for attempt in 1 2; do
+        apt-get update -qq >/dev/null
+        apt-get install -y -qq --no-install-recommends libsqlite3-0 libcurl4 libxml2 libedit2 libncurses6 \
+          libz3-4 libpython3.12 libc6-dev libgcc-13-dev libstdc++-13-dev \
+          binutils git util-linux ca-certificates >/dev/null && break
+        [ \$attempt = 2 ] && exit 100
+        sleep 30
+      done
       git config --global --add safe.directory '$ROOT'
       timeout 900 swift test --skip-build --only-use-versions-from-resolved-file --filter '$SUITES|GatewayPeerBindingTests'"
 }
