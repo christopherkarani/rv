@@ -206,6 +206,20 @@ else
     if [ -n "$as_user" ]; then
         check "files belong to the guest user" sh -c "[ \"\$(stat -c %U '$home/.codex/auth.json')\" = '$as_user' ]"
     fi
+    # Second launch: the Mac changed theme.json and agents/a.md; the agent
+    # changed a.md in the box. The untouched one follows the Mac.
+    echo '{"theme":"mac2"}' > "$stage/copied/.claude/theme.json"
+    echo 'agent v2' > "$stage/copied/.claude/agents/a.md"
+    echo 'mine' > "$home/.claude/agents/a.md"
+    chmod -R a+rX "$stage"
+    RV_BOX_USER=${as_user:-$(id -un)} "$init" --home "$stage" "$home" 2>> "$work/home-err" || echo "home copy exited $?" >> "$work/home-err"
+    check "a copied file the agent left alone follows the Mac" grep -q mac2 "$home/.claude/theme.json"
+    check "a copied file the agent changed stays the agent's" grep -q mine "$home/.claude/agents/a.md"
+    check "a file rv never copied stays the agent's" grep -q box "$home/.claude/settings.json"
+    check "the manifest is owner-only and names what rv copied" sh -c "grep -q '.claude/theme.json' '$home/.cache/rv/home-manifest' && [ \"\$(stat -c %a '$home/.cache/rv/home-manifest' 2>/dev/null || stat -f %Lp '$home/.cache/rv/home-manifest')\" = 600 ]"
+    # Third launch, nothing changed on the Mac: the agent's edit still wins.
+    RV_BOX_USER=${as_user:-$(id -un)} "$init" --home "$stage" "$home" 2>> "$work/home-err" || true
+    check "the agent's change survives the next launch" grep -q mine "$home/.claude/agents/a.md"
     rm "$home/.gitconfig"
     ln -s "$work/outside" "$home/.config"
     mkdir -p "$stage/owned/.config/gh"

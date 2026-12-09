@@ -212,6 +212,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
         }
+        if input.agent == .claude { home.declarePluginMarketplaces(known: source.readFile(BoxPluginMarketplaces.knownPath)) }
         return BoxAgentLaunchPlan(home: home, notes: notes)
     }
 
