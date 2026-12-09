@@ -50,6 +50,15 @@ enum SecretsFromRun {
         if current.secret(named: name) != nil {
             return refuse("✕ \(field) is already defined; --from defines a new secret · nothing saved\n→ rv secrets remove \(field)\n")
         }
+        // Organization policy admits the reference before anything is read,
+        // checked live or asked of the owner. The delivery rule waits for the
+        // definition, below; the source rule cannot.
+        if let reason = environment.managed.invalidReason {
+            return refuse("✕ organization policy is invalid: \(reason) · nothing saved\n")
+        }
+        if let rule = SecretOrganizationRules.sourceRule(source, policy: environment.managed.policy) {
+            return refuse("✕ organization policy: \(rule.message(secret: field)) · nothing saved\n")
+        }
         let store = VaultReference.storeName(source)
         // The owner, by Touch ID or the login password, before rv reads the
         // vault: an agent past the guard must not bind a value it cannot
