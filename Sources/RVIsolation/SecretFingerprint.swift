@@ -29,8 +29,14 @@ public struct SecretFingerprinter: Sendable {
 
     /// Loads the install key, creating it (32 random bytes, 0600) if absent.
     public static func load(configDirectory: URL) -> SecretFingerprinter? {
-        let url = configDirectory.appendingPathComponent(keyFileName, isDirectory: false)
-        if let key = readKey(url) { return SecretFingerprinter(key: key) }
+        installKey(configDirectory: configDirectory, fileName: keyFileName).map(SecretFingerprinter.init(key:))
+    }
+
+    /// A per-install key in `configDirectory/fileName` (32 random bytes,
+    /// 0600, owned by this user), created if absent.
+    static func installKey(configDirectory: URL, fileName: String) -> [UInt8]? {
+        let url = configDirectory.appendingPathComponent(fileName, isDirectory: false)
+        if let key = readKey(url) { return key }
         try? FileManager.default.createDirectory(
             at: configDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         var key = [UInt8](repeating: 0, count: 32)
@@ -39,12 +45,12 @@ public struct SecretFingerprinter: Sendable {
         let fd = open(url.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         if fd < 0 {
             // Lost a creation race: use the winner's key.
-            return readKey(url).map(SecretFingerprinter.init(key:))
+            return readKey(url)
         }
         defer { close(fd) }
         let written = key.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         guard written == key.count, fsync(fd) == 0 else { return nil }
-        return SecretFingerprinter(key: key)
+        return key
     }
 
     private static func readKey(_ url: URL) -> [UInt8]? {

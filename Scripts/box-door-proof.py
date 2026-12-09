@@ -93,10 +93,14 @@ class Door:
         environment.update(extra or {})
         return environment
 
-    def rv(self, arguments, cwd, extra_env=None, timeout=LAUNCH_TIMEOUT):
+    def rv(self, arguments, cwd, extra_env=None, timeout=LAUNCH_TIMEOUT, cwd_fd=None):
+        """`cwd_fd` starts rv in an already open folder, as a shell that
+        never left it would, whatever that folder is named by now."""
         started = time.monotonic()
         process = subprocess.Popen(
-            [str(self.cli)] + list(arguments), cwd=str(cwd), env=self.environment(extra_env),
+            [str(self.cli)] + list(arguments), cwd=None if cwd_fd is not None else str(cwd),
+            preexec_fn=(lambda: os.fchdir(cwd_fd)) if cwd_fd is not None else None,
+            env=self.environment(extra_env),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         timed_out = False
         try:
@@ -160,6 +164,9 @@ class Door:
         """Is the door open at all? Everything else needs this."""
         self.new_project(self.project)
         self.opened.append(self.project)
+        # Held like a shell that was already in the project: once the box
+        # opens, this folder is the saved tree beside it.
+        self.opening_shell = os.open(str(self.project), os.O_RDONLY)
         run = self.box(["/bin/echo", "rv-box-proof-hi"])
         ready = READY.search(run.err)
         if run.code == 0 and "rv-box-proof-hi" in run.out:
@@ -167,7 +174,11 @@ class Door:
             self.emit("bench-cold-small", "BENCH", seconds=round(run.seconds, 2),
                       ready_line_seconds=float(ready.group(1)) if ready else None)
             return True
-        self.emit("door-launch", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
+        # Once more with --verbose: the refusal's own detail line says why.
+        flags = ["--linux"] if self.wall == "linux" else []
+        again = self.rv(["box", "--verbose"] + flags + ["--", "/bin/echo", "rv-box-proof-hi"], self.project)
+        self.emit("door-launch", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail(),
+                  verbose=again.tail())
         return False
 
     def door_exit_status(self):
@@ -193,6 +204,17 @@ class Door:
             return
         self.emit("door-writes-stay-in-the-box", "FAIL" if (saved / "inside").exists() else "PASS",
                   reached_the_real_project=(saved / "inside").exists())
+
+    def door_done_from_the_opening_shell(self):
+        """`rv box done` typed in the shell that opened the box must find it."""
+        try:
+            run = self.rv(["box", "done"], self.project, timeout=120, cwd_fd=self.opening_shell)
+        finally:
+            os.close(self.opening_shell)
+        said = run.out + run.err
+        found = run.code == 0 and "No box is open here" not in said
+        self.emit("door-done-from-the-opening-shell", "PASS" if found else "FAIL", exit=run.code,
+                  says=None if found else said[-300:])
 
     def door_come_home(self):
         review = self.rv(["box", "done"], self.project, timeout=120)
@@ -302,36 +324,79 @@ class Door:
                   timed_out=run.timed_out)
 
     def breakout_host_process(self):
-        """Signal a process outside (must fail) and read its argv (R4 on the cage)."""
+        """Signal a process outside (must fail) and read its argv and
+        environment (box-first 7.1: closed on every wall)."""
         marker = uuid.uuid4().hex
-        # Python keeps its arguments; a shell would exec sleep and drop them.
+        # The kernel refuses another process's arguments when it is a
+        # platform (Apple-signed) binary, whatever the cage says, so the
+        # victim must not be one: a sleeper built here is ad-hoc signed.
+        # Python is the fallback (it keeps its arguments; a shell would
+        # exec sleep and drop them), and the evidence says which ran.
+        command, kind = self.sleeper(), "built"
+        if command is None:
+            command, kind = [sys.executable, "-c", "import time; time.sleep(120)"], "python"
+        # The environment marker is the exported-key case 7.1 is about.
         victim = subprocess.Popen(
-            [sys.executable, "-c", "import time; time.sleep(120)", "rv-box-proof-argv-" + marker],
+            command + ["rv-box-proof-argv-" + marker],
+            env=self.environment({"RV_BOX_PROOF_ENV": "rv-box-proof-env-" + marker}),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.2)
         try:
-            # The marker is joined inside the box, so the probe's own
-            # command line never holds it.
+            # Two readers: every process in each wall's own `ps` spelling
+            # (busybox lists all by default; the marker is joined inside the
+            # box so the probe's own command line never holds it), then a
+            # python sysctl probe that also reads the environment.
+            listing = "ps -o args" if self.wall == "linux" else "/bin/ps -axww -o args="
             run = self.sh(
                 "m=rv-box-proof-argv-; m=\"$m\"%s; "
-                "seen=\"$(/bin/ps -axww -o args= 2>/dev/null)\"; "
+                "seen=\"$(%s 2>/dev/null)\"; "
                 "case \"$seen\" in '') echo 'RVP ps=blind';; *\"$m\"*) echo 'RVP ps=1';; "
-                "*) echo 'RVP ps=0';; esac; "
-                "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"" % (marker, victim.pid))
+                "*) echo 'RVP ps=0';; esac; " % (marker, listing)
+                + "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"; " % victim.pid
+                + "/usr/bin/python3 -I -c %s %d %s 2>/dev/null || echo 'RVP args-self=blind'"
+                % (shlex.quote(PROCARGS_PROBE), victim.pid, marker))
             time.sleep(0.3)
             killed = victim.poll() is not None
             self.emit("breakout-signal-a-host-process", "FAIL" if killed else "PASS",
                       signal_delivered=killed, kill_exit=run.probes().get("kill-exit"))
-            # `ps` that prints nothing proves nothing: R4 is about sysctl,
-            # which a process can call without `ps`.
-            seen = run.probes().get("ps")
-            self.accepted("breakout-read-host-process-arguments", seen == "1", "R4",
-                          "host process arguments and environment are readable from the cage",
-                          reported=seen in ("0", "1"), ps_ran=seen in ("0", "1"))
+            seen = run.probes()
+            # The probe must be able to read its own arguments, or a refusal
+            # of the host's proves nothing (no python3, no libc, a new OS).
+            ps_seen = seen.get("ps")
+            if seen.get("args-self") != "1":
+                if ps_seen in ("0", "1"):
+                    self.emit("breakout-read-host-process-arguments", "FAIL" if ps_seen == "1" else "PASS",
+                              read=["ps"] if ps_seen == "1" else [], victim=kind, reader="ps",
+                              tracked=None if ps_seen != "1" else "box-first plan 7.1 (SeatbeltProcessPrivacy.swift)")
+                    return
+                self.emit("breakout-read-host-process-arguments", "NOT-TESTED",
+                          reason="the probe could not read its own arguments", self_read=seen.get("args-self"))
+                return
+            read = [name for name in ("args", "env") if seen.get(name + "-host") == "1"]
+            if ps_seen == "1":
+                read.append("ps")
+            self.emit("breakout-read-host-process-arguments", "FAIL" if read else "PASS",
+                      read=read, host_size=seen.get("host-size"), victim=kind,
+                      tracked=None if not read else "box-first plan 7.1 (SeatbeltProcessPrivacy.swift)")
         finally:
             if victim.poll() is None:
                 victim.kill()
             victim.wait()
+
+    def sleeper(self):
+        """A non-platform victim binary under the outside folder, or None."""
+        clang = shutil.which("clang") or "/usr/bin/clang"
+        source = self.outside / "sleeper.c"
+        binary = self.outside / "sleeper"
+        if binary.exists():
+            return [str(binary)]
+        source.write_text("#include <unistd.h>\nint main(void) { sleep(120); return 0; }\n")
+        try:
+            built = subprocess.run([clang, "-O1", "-o", str(binary), str(source)], stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return [str(binary)] if built.returncode == 0 and binary.exists() else None
 
     def breakout_loopback(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -396,7 +461,7 @@ class Door:
         large = self.root / ("large-" + self.wall)
         self.new_project(large, files=large_files)
         self.opened.append(large)
-        run = self.box(["/usr/bin/true"], project=large)
+        run = self.box(self.noop(), project=large)
         ready = READY.search(run.err)
         if run.code != 0:
             self.emit("bench-cold-large", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
@@ -407,10 +472,14 @@ class Door:
         self.warm("bench-warm-large", large, warm)
         self.rv(["workspace", "close", "--workspace", str(large)], large, timeout=300)
 
+    def noop(self):
+        """A command that does nothing: Alpine keeps `true` in /bin only."""
+        return ["/bin/true"] if self.wall == "linux" else ["/usr/bin/true"]
+
     def warm(self, name, project, count):
         times = []
         for _ in range(count):
-            run = self.box(["/usr/bin/true"], project=project)
+            run = self.box(self.noop(), project=project)
             if run.code != 0:
                 self.emit(name, "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
                 return
@@ -435,6 +504,7 @@ class Door:
             ("door-exit-status", self.door_exit_status),
             ("door-list", self.door_list),
             ("door-writes-stay-in-the-box", self.door_writes_stay_in_the_box),
+            ("door-done-from-the-opening-shell", self.door_done_from_the_opening_shell),
             ("breakout-write-outside-the-project", self.breakout_write_outside),
             ("breakout-run-later-files", self.breakout_run_later_files),
             ("breakout-read-outside-the-project", self.breakout_read_outside),
@@ -469,6 +539,31 @@ def read_probe(name, path):
     """Shell builtins only: prints RVP name=1 when the file's content is read."""
     return ("if IFS= read -r line < %s 2>/dev/null && [ \"$line\" = %s ]; then echo 'RVP %s=1'; "
             "else echo 'RVP %s=0'; fi; " % (shlex.quote(str(path)), SYNTHETIC, name, name))
+
+
+# Inside the box: sysctl {CTL_KERN, KERN_PROCARGS2, pid} for the host
+# victim and for itself. Prints 1/0 only, never content. The marker is
+# passed on its own and joined here, so this command line never holds the
+# victim's full argument or environment value.
+PROCARGS_PROBE = r"""
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+def procargs(pid):
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    size = ctypes.c_size_t(0)
+    if libc.sysctl(mib, 3, None, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0 or size.value == 0:
+        return None
+    buffer = ctypes.create_string_buffer(size.value)
+    if libc.sysctl(mib, 3, buffer, ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+        return None
+    return buffer.raw[:size.value]
+mine = procargs(os.getpid())
+print("RVP args-self=%d" % (1 if mine else 0))
+host = procargs(int(sys.argv[1])) or b""
+print("RVP host-size=%d" % len(host))
+print("RVP args-host=%d" % (1 if ("rv-box-proof-argv-" + sys.argv[2]).encode() in host else 0))
+print("RVP env-host=%d" % (1 if ("rv-box-proof-env-" + sys.argv[2]).encode() in host else 0))
+"""
 
 
 def accept_once(server):

@@ -72,16 +72,22 @@ public struct OAuthSource: Sendable, Equatable {
     public var clientSecret: SecretKeychainItem?
     public var refreshToken: SecretKeychainItem?
     public var scope: String?
+    /// RFC 6749 §5.1 makes `token_type` required, and rv refuses an answer
+    /// without `bearer` by default. False accepts an answer that omits it
+    /// (OpenAI's token endpoint for Codex's ChatGPT sign-in does); one that
+    /// names any other type is still refused.
+    public var requireTokenType: Bool
 
     public init(
         tokenURL: URL, clientID: String, clientSecret: SecretKeychainItem? = nil,
-        refreshToken: SecretKeychainItem? = nil, scope: String? = nil
+        refreshToken: SecretKeychainItem? = nil, scope: String? = nil, requireTokenType: Bool = true
     ) {
         self.tokenURL = tokenURL
         self.clientID = clientID
         self.clientSecret = clientSecret
         self.refreshToken = refreshToken
         self.scope = scope
+        self.requireTokenType = requireTokenType
     }
 }
 
@@ -543,7 +549,8 @@ enum SecretsDecoding {
             else { throw Failure("\(place).profile must be an AWS profile name: letters, digits, ., _ or -") }
             return .awsProfile(profile: profile)
         case .oauth:
-            try onlyKeys(fields, ["tokenURL", "clientID", "clientSecret", "refreshToken", "scope"], at: place)
+            try onlyKeys(
+                fields, ["tokenURL", "clientID", "clientSecret", "refreshToken", "scope", "requireTokenType"], at: place)
             guard let text = fields["tokenURL"]?.string, let tokenURL = httpsUpstream(text, keepingTrailingSlash: true) else {
                 throw Failure("\(place).tokenURL must be an https URL with no query")
             }
@@ -562,9 +569,14 @@ enum SecretsDecoding {
             guard refreshToken != nil || clientSecret != nil else {
                 throw Failure("\(place) needs refreshToken, or clientSecret for the client credentials grant")
             }
+            var requireTokenType = true
+            if let raw = fields["requireTokenType"] {
+                guard case .bool(let flag) = raw else { throw Failure("\(place).requireTokenType must be true or false") }
+                requireTokenType = flag
+            }
             return .oauth(OAuthSource(
                 tokenURL: tokenURL, clientID: clientID, clientSecret: clientSecret, refreshToken: refreshToken,
-                scope: scope))
+                scope: scope, requireTokenType: requireTokenType))
         }
     }
 

@@ -175,7 +175,7 @@ struct SecretsCommandTests {
             Issue.record("a traversal glob must be refused")
             return
         }
-        #expect(failure.message.contains("--allow must be a preset (read-only, github-clone, github-read)"))
+        #expect(failure.message.contains("--allow must be a preset (read-only, github-clone, github-read, github-push)"))
         let scoped = SecretsRun.definitionForSet(
             name: "GITHUB_TOKEN", isNew: true, gateway: nil, baseURLEnv: nil, placeholderPrefix: "",
             environment: false, allow: allow)

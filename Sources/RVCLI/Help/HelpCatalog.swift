@@ -57,6 +57,7 @@ enum HelpCatalog {
         case .report: report
         case .run: run
         case .opencode: opencode
+        case .agents: agents
         case .workspace: workspace
         case .box: box
         case .`operator`: operatorHelp
@@ -76,9 +77,9 @@ enum HelpCatalog {
             HelpSection(
                 heading: "Get started",
                 rows: [
+                    HelpRow(name: "claude, codex, agy", description: "An agent in a box, on logins rv holds (macOS)"),
                     HelpRow(name: "setup", description: "Wire your agents' hooks and start rvd"),
-                    HelpRow(name: "try", description: "Watch rv stop a fake agent in a throwaway repo"),
-                    HelpRow(name: "test, check", description: "Would rv stop it? Nothing runs"),
+                    HelpRow(name: "try, test, check", description: "Watch rv stop a fake agent; would rv stop it?"),
                     HelpRow(name: "doctor", description: "Check rvd, packs and agents"),
                 ],
                 accentNames: true
@@ -833,7 +834,7 @@ enum HelpCatalog {
                 HelpRow(name: "--base-url-env", description: "Variable that receives the gateway base URL"),
                 HelpRow(name: "--placeholder-prefix", description: "Prefix kept on the placeholder, e.g. sk-"),
                 HelpRow(name: "--surface", description: "Where the placeholder is swapped: header (default), query, path; repeatable"),
-                HelpRow(name: "--allow", description: "read-only, github-clone, github-read, or \"GET,HEAD /repos/**\"; repeatable"),
+                HelpRow(name: "--allow", description: "read-only, github-clone, github-read, github-push, or \"GET,HEAD /repos/**\"; repeatable"),
                 HelpRow(name: "--environment", description: "Real value in the cage env instead (weaker)"),
                 HelpRow(name: "--agent", description: "Only stage for this agent tag (repeatable)"),
                 HelpRow(name: "--resource-profile", description: "Wire the secret (or every imported name) into this runtime profile (see `rv init`)"),
@@ -1091,15 +1092,22 @@ enum HelpCatalog {
                 HelpRow(name: "rv login [list] [--json] [--robot] [--plain] [--no-color]"),
                 HelpRow(name: "rv login check [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
                 HelpRow(name: "rv login connect <provider> [--stdin] [--resource-profile <id>]"),
+                HelpRow(name: "rv login connect codex [--api-key | --device-code]"),
                 HelpRow(name: "rv login logout <provider>"),
             ]),
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
+                HelpRow(name: "claude", description: "Claude subscription: runs `claude setup-token`, you paste the token (CLAUDE_CODE_OAUTH_TOKEN, api.anthropic.com)"),
+                HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
+                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv login logout codex-chatgpt keeps an API key"),
+                HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--stdin", description: "Skip importing; read the token from stdin (hidden prompt on a terminal)"),
                 HelpRow(name: "--resource-profile", description: "Wire the secret into this runtime profile (see `rv init`)"),
+                HelpRow(name: "--api-key", description: "Codex: hold an OpenAI API key instead of the ChatGPT sign-in"),
+                HelpRow(name: "--device-code", description: "Codex: sign in with a device code (automatic over ssh)"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(
@@ -1118,6 +1126,7 @@ enum HelpCatalog {
             "rv login",
             "rv login connect vercel",
             "printf %s \"$VERCEL_TOKEN\" | rv login connect vercel --stdin",
+            "rv login connect claude",
             "rv login check github",
         ]
     )

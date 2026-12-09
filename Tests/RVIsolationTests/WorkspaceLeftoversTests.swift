@@ -184,6 +184,26 @@ struct WorkspaceLeftoversTests {
         #expect(report.stranded.map(\.imagePath) == ["/var/T/rv-inode-CCCC.sparseimage"])
     }
 
+    /// 7.2: images in rv's own folder are leftovers too, beside any older
+    /// ones still in the temp folder; attached names stay out of both.
+    @Test func boxFolderImagesAreListedBesideTemporaryOnes() throws {
+        let images = try #require(AttachedWorkspaceImage.parse(
+            hdiutilInfo: Self.hdiutilInfo,
+            mounts: ["/dev/disk61s1": "/p/live", "/dev/disk62s1": "/tmp/dead"]
+        ))
+        let report = WorkspaceHosts.diskLeftovers(
+            images: images,
+            temporaryDirectory: "/var/T",
+            temporaryFiles: ["rv-inode-DDDD.sparseimage"],
+            imageFolder: "/Users/u/.config/rv/boxes",
+            imageFolderFiles: ["rv-inode-EEEE.sparseimage", "rv-inode-AAAA.sparseimage", "notes.txt"],
+            inspect: { $0 == "/p/live" ? .starting(UUID()) : .absent }
+        )
+        #expect(report.detachedImageFiles == [
+            "/Users/u/.config/rv/boxes/rv-inode-EEEE.sparseimage", "/var/T/rv-inode-DDDD.sparseimage",
+        ])
+    }
+
     @Test func startingIdentityOwnsAnImageBeforeItIsMounted() throws {
         let images = try #require(AttachedWorkspaceImage.parse(
             hdiutilInfo: Self.hdiutilInfo,

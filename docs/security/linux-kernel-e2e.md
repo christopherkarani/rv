@@ -91,10 +91,25 @@ outside the cage:
   the cage and is refused inside it. A socket in the inner's own write
   root, one in a write root nested in a shared directory, and one the
   inner makes itself are reached from ABI 9 and refused below it; a
-  stream `socketpair` works on every lane.
+  stream `socketpair` works on every lane. In the agent cage
+  (`agent-*`) the inner's own sockets are reached on every lane and an
+  abstract one from ABI 6; another program's abstract socket is refused
+  (`EACCES`), and a thread flipping the address between an abstract name
+  and another program's socket path never reaches that socket.
 - **What only Landlock mediates** follows the lane's ABI: `ioctl` on a
   device the inner opens (`EACCES` from ABI 5) and a signal to PID 1
   (`EPERM` from ABI 6). So 6.8 shows both open, 6.12 and 7.3 neither.
+- **The agent cage's options** (`agent-*`, the Linux box without KVM):
+  `--device` carries `ioctl` on what it names on every lane; with
+  `--listen loopback` the inner listens on `0.0.0.0:0`, finds itself on
+  loopback and reaches its own listener, reaches the proxy port and not
+  another loopback port (`ECONNREFUSED`), and reaches its own Unix
+  sockets (in a write root and in a shared one) but not another
+  program's, and cannot signal PID 1 (`EPERM` from the connector below
+  ABI 6, from Landlock from it), on every lane from ABI 4. `--listen`
+  without a port exits
+  125. The same cases run natively against the runner's own kernel in
+  `Sources/rv-c/tests/agent_cage_test.sh`.
 
 ## Image route
 

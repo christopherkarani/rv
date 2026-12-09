@@ -110,6 +110,7 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
     case secretAWSUnsignedPayload = "rv.secret.aws-unsigned-payload"
     case secretAWSCredentialsInResponse = "rv.secret.aws-credentials-in-response"
     case secretRequestTimeout = "rv.secret.request-timeout"
+    case secretEdgeStopped = "rv.secret.edge-stopped"
     /// Refused with no recorded refusal, or one rv does not know.
     case secretRefusedOther = "rv.secret.refused-other"
 
@@ -244,6 +245,7 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
         "awsUnsignedPayload": .secretAWSUnsignedPayload,
         "awsCredentialsInResponse": .secretAWSCredentialsInResponse,
         "requestTimeout": .secretRequestTimeout,
+        "edgeStopped": .secretEdgeStopped,
     ]
 }
 

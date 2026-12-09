@@ -1,0 +1,223 @@
+import ArgumentParser
+import Foundation
+import RVDomain
+import RVIsolation
+import RVPolicy
+import RVPresentation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+/// `rv claude`, `rv codex`, `rv agy` (plan piece 6.1): the agent in a box
+/// for this project, with rv holding its login. Every word after the name
+/// goes to the agent; `rv box claude` is the same launch spelled long.
+/// The functional core is here; `BoxRun` launches.
+enum BoxAgentFrontDoor {
+    /// The program a box runs for an agent word: `antigravity` is `agy`.
+    static func executableName(_ word: String) -> String {
+        BoxAgentLogin(agentName: word) == .agy ? "agy" : word
+    }
+
+    /// The hook host of an agent word the hook table spells differently:
+    /// `agy` is Antigravity.
+    static func hook(_ word: String) -> HookHost? {
+        BoxAgentLogin(agentName: word) == .agy ? .antigravity : nil
+    }
+
+    /// The agent's argv for a box launch of `name`: the no-prompt flag
+    /// (piece 6.2) for Claude, Codex and Antigravity, else as typed.
+    static func arguments(_ name: String, user: [String]) -> [String] {
+        guard let agent = BoxAgentLogin(agentName: name) else { return user }
+        return BoxAgentMode.arguments(agent, user: user)
+    }
+
+    /// The wall an agent launch gets, and the lines that say why.
+    /// - `requested`: `--linux` / `--mac`, or nil.
+    /// - `preflight`: the micro-VM check, or nil when it was not run.
+    /// - `macOnly`: what makes the project Mac-only, or nil.
+    ///
+    /// The micro-VM when the preflight says it can run here, else the cage
+    /// (lean defaults on the micro-VM's side are rv's cage here, since a
+    /// box with rv's walls is always on offer). A Mac-only project takes
+    /// the cage whatever the preflight says, and the line names why.
+    static func wall(
+        requested: BoxWall?, preflight: BoxAgentPreflightResult?, macOnly: MacOnlyProject.Evidence?
+    ) -> (wall: BoxWall, lines: [String]) {
+        if let requested {
+            let choice = BoxPlan.wallChoice(requested: requested, macOnly: macOnly, fallback: .cage)
+            return (choice.wall, choice.line.map { [$0] } ?? [])
+        }
+        let fallback: BoxWall = preflight?.microVM == true ? .linux : .cage
+        let choice = BoxPlan.wallChoice(requested: nil, macOnly: macOnly, fallback: fallback)
+        if let line = choice.line { return (choice.wall, [line]) }
+        return (choice.wall, preflight.map { ["  \($0.line)"] } ?? [])
+    }
+
+    /// What a VM launch runs: the image, and the command inside it.
+    struct VMLaunch: Equatable {
+        var options: MicroVMLaunchOptions?
+        var executable: String
+        var arguments: [String]
+    }
+
+    /// The VM side of `launch`: an agent in the Linux micro-VM boots rv's
+    /// agent image and runs the image's own binary by its guest path (what
+    /// the supervisor reads as a box seat: the project's warm VM, its home
+    /// and build disks). Anything else boots the wall's own image and runs
+    /// the command as `BoxPlan` resolved it.
+    static func vmLaunch(wall: BoxWall, executable: String, arguments: [String]) -> VMLaunch {
+        let unchanged = VMLaunch(options: wall.microVM, executable: executable, arguments: arguments)
+        guard wall == .linux, let agent = BoxAgentLaunchStaging.agent(executable: executable, arguments: arguments),
+            let options = MicroVMLaunchOptions(image: BoxAgentImage.current.reference),
+            let binary = BoxAgentImage.current.agents.first(where: { BoxAgentLogin(agentName: $0.command) == agent })
+        else { return unchanged }
+        // `/usr/bin/env claude …` becomes `/usr/local/bin/claude …`.
+        let rest = (executable as NSString).lastPathComponent == "env" ? Array(arguments.dropFirst()) : arguments
+        return VMLaunch(options: options, executable: binary.guestPath, arguments: rest)
+    }
+
+    /// `rv claude …` as the `rv box` words it stands for.
+    static func boxWords(agent: String, arguments: [String]) -> [String] {
+        [agent, "--"] + arguments
+    }
+
+    /// Launches `agent` in a box: picks the wall when no flag did, prints
+    /// its line, then runs exactly as `rv box` does.
+    static func run(
+        agent word: String, arguments: [String], linux: Bool = false, mac: Bool = false, profile: String? = nil,
+        verbose: Bool = false
+    ) async throws {
+        #if !os(macOS)
+        try BoxRun.refuse(BoxPlan.linuxHostRefusal)
+        #else
+        var linux = linux
+        var signedIn = false
+        if mac == false, let directory = BoxRun.canonical(FileManager.default.currentDirectoryPath),
+            let home = BoxRun.passwdHome()
+        {
+            let project = (try? BoxPlan.projectRoot(
+                from: directory, home: BoxRun.canonical(home.rawValue), hasGitEntry: {
+                    FileManager.default.fileExists(atPath: $0 + "/.git")
+                }).get()) ?? directory
+            let requested: BoxWall? = linux ? .linux : nil
+            let preflight = requested == nil
+                ? BoxAgentPreflight.check(
+                    project: project, configDirectory: RVPolicyPaths.configDirectory(home: home),
+                    helperInstalled: MicroVMHelper.locate(workspace: project) != nil, agent: word)
+                : nil
+            let choice = wall(
+                requested: requested, preflight: preflight,
+                macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
+            for line in choice.lines { FileHandle.standardError.write(Data((line + "\n").utf8)) }
+            linux = choice.wall == .linux
+            wireLogins(agent: word, wall: choice.wall, project: project, profile: profile, home: home)
+            signedIn = true
+        }
+        try await BoxRun.run(
+            linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),
+            verbose: verbose, offerSignIn: signedIn == false)
+        #endif
+    }
+}
+
+#if os(macOS)
+extension BoxAgentFrontDoor {
+    /// Before the launch: the first sign-in when rv holds no login for the
+    /// agent (at a terminal), then the project's profile made to stage the
+    /// login and git as placeholders. Lines for stderr; never fails the
+    /// launch, which then starts without what could not be wired.
+    static func wireLogins(agent word: String, wall: BoxWall, project: String, profile: String?, home: HomeDirectory) {
+        let say: (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }
+        let executable = executableName(word)
+        LoginFirstRun.run(agentName: word, executable: executable, profileID: nil, home: home, say: say)
+        guard profile == nil, let agent = BoxAgentLogin(agentName: word) else { return }
+        let environment = SecretsEnvironment.live(home: home)
+        let configuration: SecretsConfiguration
+        switch BoxGitSecret.ensure(environment: environment) {
+        case .success(let ensured):
+            configuration = ensured
+        case .failure(let failure):
+            say("rv: git in the box has no token: \(failure.message)\n")
+            guard case .success(let loaded) = SecretsRun.configuration(environment) else { return }
+            configuration = loaded
+        }
+        guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else { return }
+        let account = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory)
+        let held = BoxAgentProfileWiring.heldSecrets(
+            login: BoxAgentHeldLogin.held(agent, configuration: configuration, codexAccount: account),
+            remote: BoxAgentLaunchStaging.remote(workspace: project), configuration: configuration)
+        let wiring = BoxAgentProfileWiring.plan(agent: word, wall: wall, project: project, policy: policy, held: held)
+        switch wiring.apply(configDirectory: environment.configDirectory) {
+        case .success: if let line = wiring.line { say(line + "\n") }
+        case .failure(let failure): say("rv: the box starts without your logins: \(failure.message)\n")
+        }
+    }
+}
+#endif
+
+/// One agent's front door command. The three differ only in their name.
+protocol BoxAgentCommand: AsyncParsableCommand {
+    static var agent: String { get }
+    var agentArguments: [String] { get }
+}
+
+extension BoxAgentCommand {
+    func run() async throws {
+        guard Task.isCancelled == false else { throw ExitCode(130) }
+        let arguments = agentArguments.first == "--" ? Array(agentArguments.dropFirst()) : agentArguments
+        try await BoxAgentFrontDoor.run(agent: Self.agent, arguments: arguments)
+    }
+}
+
+struct ClaudeCommand: BoxAgentCommand {
+    static let agent = "claude"
+    static let configuration = CommandConfiguration(
+        commandName: "claude", abstract: "Run Claude Code in a box for this project, on the login rv holds.")
+
+    @Argument(parsing: .captureForPassthrough, help: "Arguments passed unchanged to Claude Code.")
+    var agentArguments: [String] = []
+}
+
+struct CodexCommand: BoxAgentCommand {
+    static let agent = "codex"
+    static let configuration = CommandConfiguration(
+        commandName: "codex", abstract: "Run Codex in a box for this project, on the login rv holds.")
+
+    @Argument(parsing: .captureForPassthrough, help: "Arguments passed unchanged to Codex.")
+    var agentArguments: [String] = []
+}
+
+struct AgyCommand: BoxAgentCommand {
+    static let agent = "agy"
+    static let configuration = CommandConfiguration(
+        commandName: "agy", abstract: "Run Antigravity CLI in a box for this project, on the Gemini key rv holds.")
+
+    @Argument(parsing: .captureForPassthrough, help: "Arguments passed unchanged to Antigravity CLI.")
+    var agentArguments: [String] = []
+}
+
+extension HelpCatalog {
+    static let agents = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv claude [args...]", description: "Claude Code in a box for this project, signed in with the login rv holds"),
+                HelpRow(name: "rv codex [args...]", description: "Codex in a box, on your ChatGPT sign-in or OpenAI API key held by rv"),
+                HelpRow(name: "rv agy [args...]", description: "Antigravity CLI in a box, on the Gemini API key rv holds"),
+                HelpRow(name: "rv box claude|codex|agy [args...]", description: "The same launch spelled long; rv box takes --linux, --mac and --profile"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
+                HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox). rv's box is the wall. A mode you pass yourself wins"),
+                HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
+                HelpRow(name: "login", description: "rv holds it and the box gets a stand-in; the first run signs you in. Later: rv login connect claude|codex|agy"),
+                HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
+                HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
+            ]),
+        ],
+        examples: ["rv claude", "rv codex", "rv agy", "rv claude --resume", "rv box antigravity"]
+    )
+}

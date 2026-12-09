@@ -142,8 +142,16 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
     public var grade: String
     public var isHealthy: Bool
     public var leftovers: Leftovers?
+    /// The box wall this machine gets (`wall`, `line`), when probed.
+    public var box: Box? = nil
     /// Install problems with repair hints; omitted when there are none.
     public var problems: [Problem]?
+
+    /// `DoctorBoxView`.
+    public struct Box: Equatable, Sendable, Encodable {
+        public var wall: String
+        public var line: String
+    }
 
     /// One install problem (`DoctorProblem`).
     public struct Problem: Equatable, Sendable, Encodable {
@@ -162,6 +170,7 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
         case grade
         case isHealthy = "ok"
         case leftovers
+        case box
         case problems
     }
 }
@@ -308,6 +317,7 @@ public func doctorRobotPayload(from model: DoctorViewModel) -> DoctorRobotPayloa
         grade: model.grade.rawValue,
         isHealthy: model.isHealthy,
         leftovers: model.leftovers.map(doctorRobotLeftovers),
+        box: model.box.map { DoctorRobotPayload.Box(wall: $0.wall, line: $0.line) },
         problems: doctorRobotProblems(model)
     )
 }

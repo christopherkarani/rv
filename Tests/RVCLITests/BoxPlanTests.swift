@@ -17,6 +17,36 @@ struct BoxPlanTests {
         "npm": BoxPathHit(path: "/opt/homebrew/bin/npm", resolved: "/opt/homebrew/lib/node_modules/npm/bin/npm-cli.js"),
     ]
 
+    // MARK: A shell left in the saved tree
+
+    static let openBox = BoxPlan.SavedTree(
+        project: "/Users/chris/code/app", savedRoot: "/Users/chris/code/.rv-saved-BF34759C868C")
+
+    @Test func aShellInTheSavedTreeIsInTheProject() {
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C", openBoxes: [Self.openBox]) == Self.app)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C/Sources/App", openBoxes: [Self.openBox])
+            == "/Users/chris/code/app/Sources/App")
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C/", openBoxes: [Self.openBox]) == Self.app)
+    }
+
+    @Test func onlyAnOpenBoxesSavedTreeMaps() {
+        // Another box's tree, a folder that only shares the prefix, the
+        // project itself, and a saved root that is not rv's name.
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-0000", openBoxes: [Self.openBox]) == nil)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C-copy", openBoxes: [Self.openBox]) == nil)
+        #expect(BoxPlan.projectPath(forSavedPath: Self.app, openBoxes: [Self.openBox]) == nil)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/other/x",
+            openBoxes: [BoxPlan.SavedTree(project: Self.app, savedRoot: "/Users/chris/code/other")]) == nil)
+        #expect(BoxPlan.projectPath(
+            forSavedPath: "/Users/chris/code/.rv-saved-BF34759C868C", openBoxes: []) == nil)
+    }
+
     static func surroundings(
         in directory: String = app,
         policy: RuntimeResourcePolicy = .empty,
@@ -346,7 +376,7 @@ struct BoxPlanTests {
         let launch = try Self.launch(Self.start(["claude", "--resume"], Self.surroundings(in: Self.app + "/src")))
         #expect(launch == BoxLaunch(
             wall: .cage, project: Self.app, executable: "/opt/homebrew/bin/claude",
-            arguments: ["--resume"], hook: .claude, profile: nil,
+            arguments: ["--dangerously-skip-permissions", "--resume"], hook: .claude, profile: nil,
             keys: .none(next: "rv init --project /Users/chris/code/app")))
     }
 
@@ -419,7 +449,7 @@ struct BoxPlanTests {
         let mac = try Self.launch(Self.start(mac: true, ["claude", "run the UI test"]))
         #expect(mac.wall == .mac)
         #expect(mac.executable == "/usr/bin/env")
-        #expect(mac.arguments == ["claude", "run the UI test"])
+        #expect(mac.arguments == ["claude", "--dangerously-skip-permissions", "run the UI test"])
         #expect(mac.hook == .claude)
         let script = try Self.launch(Self.start(linux: true, ["--", "./migrate.sh"]))
         #expect(script.executable == Self.app + "/migrate.sh")

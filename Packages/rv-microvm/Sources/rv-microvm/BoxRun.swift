@@ -1,0 +1,422 @@
+import ContainerizationOS
+import Darwin
+import Foundation
+import RVMicroVMCore
+import Synchronization
+
+/// `rv-microvm run --box-id <id> --box-agent <name>`: one agent session in
+/// the project's warm VM (plan pieces 1.5, 1.6).
+///
+/// Finds the project's holder (``BoxHolder``), starting it when none runs,
+/// and relays this process's terminal to the guest command: raw mode,
+/// window size, input (with the detach keys, Ctrl-] d), output, and
+/// SIGINT/SIGTERM/SIGHUP/SIGQUIT. Ctrl-C itself travels as a byte to the
+/// guest pty, which signals the guest's foreground process group; without
+/// a terminal the guest command runs under `rv-guest-relay --exec-group`,
+/// which forwards signals to its whole group.
+///
+/// Exit status is the guest's; 125 when nothing ran; 0 after a detach.
+struct BoxRunClient {
+    let options: RunOptions
+    let box: BoxRunRequest
+    let hostEnvironment: [String: String]
+
+    private static let connectAttempts = 50
+
+    func run() async -> Int32 {
+        signal(SIGPIPE, SIG_IGN)
+        // The holder copies the staged home before the guest command
+        // starts; after the run it is only a leftover.
+        defer { removeHomeStage() }
+        let terminal = isatty(STDIN_FILENO) == 1
+        let request = makeRequest(terminal: terminal)
+        if let line = BoxEgressCheck.refusal(environment: request.environment, relayPorts: options.relayPorts) {
+            report(line)
+            return MicroVMExit.couldNotEstablish
+        }
+        let fd: Int32
+        switch connectOrStartHolder() {
+        case .failure(let error):
+            report(error.description)
+            return MicroVMExit.couldNotEstablish
+        case .success(let value):
+            fd = value
+        }
+        SocketBridge.suppressSigpipe(fd)
+        guard let body = try? JSONEncoder().encode(request) else {
+            close(fd)
+            return MicroVMExit.couldNotEstablish
+        }
+        let session = BoxClientSession(fd: fd, terminal: terminal, handshake: options.handshake)
+        guard session.send(.request(Array(body))) else {
+            report("the box holder closed the connection")
+            close(fd)
+            return MicroVMExit.couldNotEstablish
+        }
+        if terminal { session.sendSize() }
+
+        let signals = AsyncSignalHandler.create(notify: [SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGWINCH])
+        let stream = signals.signals
+        let forwarder = Task {
+            for await number in stream { session.handle(signal: number) }
+        }
+        defer { forwarder.cancel() }
+        let status = await session.run()
+        session.restoreTerminal()
+        return status
+    }
+
+    private func makeRequest(terminal: Bool) -> BoxAttachRequest {
+        var environment: [String] = []
+        for name in options.forwardedEnvironment {
+            guard let value = hostEnvironment[GuestEnvironment.forwardedPrefix + name], !value.contains("\0") else {
+                continue
+            }
+            environment.append("\(name)=\(value)")
+        }
+        let terminalEnvironment = terminal
+            ? BoxTerminalEnvironment.entries(term: hostEnvironment["TERM"], colorTerm: hostEnvironment["COLORTERM"])
+                .map { "\($0.name)=\($0.value)" }
+            : []
+        return BoxAttachRequest(
+            project: box.project, image: options.image, agent: box.agent, command: options.command,
+            environment: environment,
+            terminal: terminal, terminalEnvironment: terminalEnvironment, relayPorts: options.relayPorts,
+            publishPorts: box.publishPorts, homeStage: box.homeStage)
+    }
+
+    private func removeHomeStage() {
+        guard let token = box.homeStage, BoxHomeStage.isToken(token) else { return }
+        let layout = BoxProjectVMLayout(stateRoot: options.layout.root.path, project: box.id)
+        try? FileManager.default.removeItem(atPath: "\(layout.homeStage)/\(token)")
+    }
+
+    // MARK: Finding the holder
+
+    private func connectOrStartHolder() -> Result<Int32, SetupError> {
+        let uid = getuid()
+        let socketPath = BoxHolderPaths.socket(uid: uid, project: box.id)
+        guard BoxHolderMain.ownPrivateDirectory(BoxHolderPaths.directory(uid: uid)) else {
+            return .failure(SetupError("\(BoxHolderPaths.directory(uid: uid)) is not a private directory of this user"))
+        }
+        if let fd = connectUnix(path: socketPath) { return .success(fd) }
+        if case .failure(let error) = startHolder() { return .failure(error) }
+        for _ in 0..<Self.connectAttempts {
+            if let fd = connectUnix(path: socketPath) { return .success(fd) }
+            usleep(100_000)
+        }
+        return .failure(SetupError("the box holder for \(box.project) did not answer on \(socketPath)"))
+    }
+
+    /// Starts `rv-microvm hold` in its own session with a clean signal
+    /// state and only the descriptors named here, then waits for its first
+    /// line: `ready`, `busy` (another holder won the lock) or `error: ...`.
+    private func startHolder() -> Result<Void, SetupError> {
+        guard let executable = Bundle.main.executablePath else {
+            return .failure(SetupError("cannot find the rv-microvm executable"))
+        }
+        let boxLayout = BoxProjectVMLayout(stateRoot: options.layout.root.path, project: box.id)
+        do {
+            try FileManager.default.createDirectory(
+                atPath: boxLayout.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return .failure(SetupError("cannot create \(boxLayout.directory): \(error)"))
+        }
+        var pipeEnds: [Int32] = [-1, -1]
+        guard pipe(&pipeEnds) == 0 else {
+            return .failure(SetupError("cannot create a pipe: \(String(cString: strerror(errno)))"))
+        }
+        let (readEnd, writeEnd) = (pipeEnds[0], pipeEnds[1])
+        _ = fcntl(readEnd, F_SETFD, FD_CLOEXEC)
+        defer { close(readEnd) }
+
+        var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addopen(&actions, 2, "\(boxLayout.directory)/holder.log", O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        posix_spawn_file_actions_adddup2(&actions, writeEnd, 3)
+        var defaults = sigset_t()
+        sigemptyset(&defaults)
+        for number in [SIGHUP, SIGINT, SIGTERM, SIGQUIT, SIGPIPE, SIGWINCH, SIGCHLD] { sigaddset(&defaults, number) }
+        var mask = sigset_t()
+        sigemptyset(&mask)
+        posix_spawnattr_setsigdefault(&attributes, &defaults)
+        posix_spawnattr_setsigmask(&attributes, &mask)
+        posix_spawnattr_setflags(
+            &attributes,
+            Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+
+        let arguments = [
+            executable, "hold",
+            "--root", options.layout.root.path,
+            "--image", options.image,
+            "--workspace", box.project,
+            "--box-id", box.id.rawValue,
+            "--cpus", String(options.cpus),
+            "--memory-mib", String(options.memoryMiB),
+            "--ready-fd", "3",
+        ]
+        var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
+        if let home = hostEnvironment["HOME"], home.hasPrefix("/"), !home.contains("\0") {
+            environment.append("HOME=\(home)")
+        }
+        let argv = arguments.map { strdup($0) } + [nil]
+        let envp = environment.map { strdup($0) } + [nil]
+        defer {
+            argv.forEach { free($0) }
+            envp.forEach { free($0) }
+        }
+        var pid: pid_t = 0
+        let spawned = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
+        close(writeEnd)
+        guard spawned == 0 else {
+            return .failure(SetupError("cannot start the box holder: \(String(cString: strerror(spawned)))"))
+        }
+        let line = Self.readLine(readEnd, timeoutMilliseconds: 30_000)
+        switch line {
+        case "ready"?, "busy"?:
+            return .success(())
+        case let line? where line.hasPrefix("error: "):
+            return .failure(SetupError(String(line.dropFirst(7))))
+        default:
+            return .failure(SetupError("the box holder did not start; see \(boxLayout.directory)/holder.log"))
+        }
+    }
+
+    private static func readLine(_ fd: Int32, timeoutMilliseconds: Int32) -> String? {
+        var bytes: [UInt8] = []
+        var byte: UInt8 = 0
+        while bytes.count < 4096 {
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&descriptor, 1, timeoutMilliseconds)
+            if ready < 0, errno == EINTR { continue }
+            guard ready > 0 else { return nil }
+            let count = read(fd, &byte, 1)
+            if count < 0, errno == EINTR { continue }
+            guard count == 1 else { break }
+            if byte == 0x0a { return String(decoding: bytes, as: UTF8.self) }
+            bytes.append(byte)
+        }
+        return bytes.isEmpty ? nil : String(decoding: bytes, as: UTF8.self)
+    }
+}
+
+/// The run's side of one attach: frames out, frames in, the terminal.
+final class BoxClientSession: Sendable {
+    private let fd: Int32
+    let terminal: Bool
+    private let handshake: RunOptions.Handshake?
+    private let writer = Mutex(false)
+    private let finished = OneShotStatus()
+
+    private struct State {
+        var started = false
+        var relaying = false
+        var savedTerminal: termios?
+    }
+
+    private let state = Mutex(State())
+
+    init(fd: Int32, terminal: Bool, handshake: RunOptions.Handshake?) {
+        self.fd = fd
+        self.terminal = terminal
+        self.handshake = handshake
+    }
+
+    @discardableResult
+    func send(_ frame: BoxAttachFrame) -> Bool {
+        writer.withLock { closed in
+            guard !closed else { return false }
+            return writeAll(fd, frame.encoded)
+        }
+    }
+
+    func sendSize() {
+        var size = winsize()
+        guard ioctl(STDIN_FILENO, TIOCGWINSZ, &size) == 0, size.ws_col > 0, size.ws_row > 0 else { return }
+        send(.resize(columns: size.ws_col, rows: size.ws_row))
+    }
+
+    func handle(signal number: Int32) {
+        if number == SIGWINCH {
+            if terminal { sendSize() }
+            return
+        }
+        let started = state.withLock { $0.started }
+        guard started else {
+            // Before the guest runs, a terminating signal abandons the
+            // launch: the holder sees the connection end and starts nothing.
+            report("interrupted by signal \(number) before the guest command started")
+            finished.signal(MicroVMExit.couldNotEstablish)
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
+            return
+        }
+        send(.signal(number))
+    }
+
+    /// Reads frames until the session ends; returns the exit status.
+    func run() async -> Int32 {
+        Thread.detachNewThread { [self] in readLoop() }
+        let status = await finished.wait()
+        writer.withLock { closed in
+            if !closed {
+                closed = true
+                _ = Darwin.close(fd)
+            }
+        }
+        return status
+    }
+
+    func restoreTerminal() {
+        guard var saved = state.withLock({ $0.savedTerminal }) else { return }
+        _ = tcsetattr(STDIN_FILENO, TCSANOW, &saved)
+    }
+
+    private func readLoop() {
+        var decoder = BoxAttachFrame.Decoder()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        reading: while true {
+            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { break }
+            decoder.feed(Array(buffer[0..<count]))
+            while true {
+                guard case .success(let decoded) = decoder.next() else { break reading }
+                guard let frame = decoded else { break }
+                switch frame {
+                case .note(let line):
+                    report(String(decoding: line, as: UTF8.self))
+                case .refused(let line):
+                    report(String(decoding: line, as: UTF8.self))
+                    finished.signal(MicroVMExit.couldNotEstablish)
+                    return
+                case .started:
+                    guard writeHandshake() else {
+                        finished.signal(MicroVMExit.couldNotEstablish)
+                        return
+                    }
+                    beginRelaying()
+                    send(.proceed)
+                case .reattached:
+                    guard writeHandshake() else {
+                        finished.signal(MicroVMExit.couldNotEstablish)
+                        return
+                    }
+                    beginRelaying()
+                    if terminal { sendSize() }
+                case .stdout(let bytes):
+                    _ = writeAll(STDOUT_FILENO, bytes)
+                case .stderr(let bytes):
+                    _ = writeAll(STDERR_FILENO, bytes)
+                case .exit(let status):
+                    finished.signal(status)
+                    return
+                case .detached:
+                    restoreTerminal()
+                    report("detached; the agent keeps running in its box. Run the same command in this project to come back.")
+                    finished.signal(0)
+                    return
+                default:
+                    break reading
+                }
+            }
+        }
+        // The holder went away: nothing ran, or the guest died with the VM.
+        let started = state.withLock { $0.started }
+        if !started { report("the box holder closed the connection before the guest command started") }
+        finished.signal(started ? 128 + SIGKILL : MicroVMExit.couldNotEstablish)
+    }
+
+    /// Tells the supervisor the guest command is about to run.
+    private func writeHandshake() -> Bool {
+        let first = state.withLock { state -> Bool in
+            defer { state.started = true }
+            return !state.started
+        }
+        guard first, let handshake else { return true }
+        let ok = writeAll(handshake.descriptor, Array(handshake.nonce.utf8))
+        close(handshake.descriptor)
+        if !ok { report("cannot write handshake: \(String(cString: strerror(errno)))") }
+        return ok
+    }
+
+    /// Raw terminal and the stdin pump, once.
+    private func beginRelaying() {
+        let first = state.withLock { state -> Bool in
+            guard !state.relaying else { return false }
+            state.relaying = true
+            if terminal {
+                var attributes = termios()
+                guard tcgetattr(STDIN_FILENO, &attributes) == 0 else { return true }
+                state.savedTerminal = attributes
+                // Full raw mode, output processing included: the guest pty
+                // already translated newlines.
+                cfmakeraw(&attributes)
+                _ = tcsetattr(STDIN_FILENO, TCSANOW, &attributes)
+            }
+            return true
+        }
+        guard first else { return }
+        Thread.detachNewThread { [self] in pumpInput() }
+    }
+
+    private func pumpInput() {
+        var keys = BoxDetachKeys()
+        var buffer = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            let count = buffer.withUnsafeMutableBytes { read(STDIN_FILENO, $0.baseAddress, $0.count) }
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else {
+                if !terminal { send(.stdinClosed) }
+                return
+            }
+            let chunk = Array(buffer[0..<count])
+            guard terminal else {
+                guard send(.stdin(chunk)) else { return }
+                continue
+            }
+            let (forward, detach) = keys.feed(chunk)
+            if !forward.isEmpty, !send(.stdin(forward)) { return }
+            if detach {
+                send(.detach)
+                return
+            }
+        }
+    }
+}
+
+/// An exit status set once.
+final class OneShotStatus: Sendable {
+    private struct State {
+        var value: Int32?
+        var waiters: [CheckedContinuation<Int32, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    func signal(_ value: Int32) {
+        let waiters = state.withLock { state -> [CheckedContinuation<Int32, Never>] in
+            guard state.value == nil else { return [] }
+            state.value = value
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        waiters.forEach { $0.resume(returning: value) }
+    }
+
+    func wait() async -> Int32 {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state -> Int32? in
+                if let value = state.value { return value }
+                state.waiters.append(continuation)
+                return nil
+            }
+            if let ready { continuation.resume(returning: ready) }
+        }
+    }
+}

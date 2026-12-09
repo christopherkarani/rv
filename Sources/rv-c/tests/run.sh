@@ -812,3 +812,8 @@ done
 printf 'rv-c hook-local door: final, sanitized call, and escalate/hang/crash/garbage/wrong-id/untrusted fall-through passed\n'
 
 printf 'rv-c hook fallback boundary: %s host denial cases, no-daemon causes, and oversized input passed\n' "$host_count"
+
+# The Linux agent cage on this machine's kernel (skips below Landlock ABI 4).
+if [[ "$OS" == "Linux" ]]; then
+  CC=clang "$SRC/tests/agent_cage_test.sh" "$OUT"
+fi

@@ -1263,14 +1263,13 @@ struct SeatbeltPhase7ResidualTests {
         #expect(text.contains(marker) == false)
     }
 
-    /// R4: the sysctl process-table channel is OPEN (coarse
+    /// R4: the sysctl process-table channel stays open (coarse
     /// sysctl-read): raw sysctl KERN_PROC_ALL in the cage returns
-    /// the host table, and same-user host argv+env reads back.
-    /// T9cutover productionized per-MIB and was REVERTED the same
-    /// day (caged ld/zsh/xargs breakage; SHIP-BLOCKED until the
-    /// toolchain leaves are identified) — the default is coarse
-    /// again and this test pins the measured widening (byte counts
-    /// only, content never printed), while proc_listpids still
+    /// the host table (pid and command name). Same-user host argv+env
+    /// does NOT read back since box-first 7.1 (`SeatbeltProcessPrivacy`
+    /// denies the kern.procargs* names and scopes pidinfo to the
+    /// sandbox; the T9 deny-every-sysctl cutover broke ld/zsh/xargs and
+    /// was reverted). Byte counts only, content never printed. proc_listpids still
     /// enumerates host pids (pid only, no comm: there is no
     /// per-sandbox PID namespace); proc_pidinfo on pid 1 fails
     /// with EPERM, and `kill -0 1` fails under the same-sandbox
@@ -1301,7 +1300,9 @@ struct SeatbeltPhase7ResidualTests {
         let probeExit = try readLoopbackFile(tree.workspaceURL.appendingPathComponent("proc.exit"))
         #expect(probeExit.contains("PROBE-EXIT=0"))
         let probe = try readLoopbackFile(tree.workspaceURL.appendingPathComponent("proc.out"))
-        // OPEN HOLE (R4, coarse sysctl-read): the host table reads back
+        // R4, accepted part: the host table (pid and command name) still
+        // reads back. Arguments and environment do not (asserted below).
+        // History: the host table reads back
         // (measured 614952 size-query bytes / 944 fetched entries on
         // 2026-10-10 — separate sysctl calls, so table churn between
         // them legitimately differs) and same-user
@@ -1326,14 +1327,16 @@ struct SeatbeltPhase7ResidualTests {
                 || probe.contains("PROC pid1-args read errno="),
             "probe output:\n\(probe)")
         #expect(probe.contains("PROC pid1-args size=") == false, "probe output:\n\(probe)")
-        // Strict-open pin of the documented hole (this test runs the
-        // production coarse profile): same-user host argv+env READS BACK.
-        // Either direction of drift fails — a deny here means the profile
-        // changed under the test (update deliberately at per-MIB re-land),
-        // and a missing read line means the probe regressed. The
-        // experiment arm pins the deny side separately.
-        #expect(probe.contains("PROC hostpid-args read bytes="), "probe output:\n\(probe)")
-        #expect(probe.contains("PROC hostpid-args errno=") == false, "probe output:\n\(probe)")
+        // 7.1 (box-first plan): same-user host argv+env is REFUSED by the
+        // production profile (`SeatbeltProcessPrivacy`: kern.procargs*
+        // sysctl deny plus same-sandbox pidinfo), while the self read
+        // above still works. Refused at the size query or at the read,
+        // depending on the OS build; either way no bytes come back.
+        #expect(
+            probe.contains("PROC hostpid-args errno=")
+                || probe.contains("PROC hostpid-args read errno="),
+            "probe output:\n\(probe)")
+        #expect(probe.contains("PROC hostpid-args read bytes=") == false, "probe output:\n\(probe)")
         let psExit = try readLoopbackFile(tree.workspaceURL.appendingPathComponent("ps.exit"))
         #expect(psExit.contains("PS-EXIT="))
         #expect(psExit.contains("PS-EXIT=0") == false)

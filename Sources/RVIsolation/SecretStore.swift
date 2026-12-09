@@ -188,6 +188,7 @@ extension SecretsConfiguration {
                 if let item = oauth.clientSecret { fields["clientSecret"] = ["service": item.service, "account": item.account] }
                 if let item = oauth.refreshToken { fields["refreshToken"] = ["service": item.service, "account": item.account] }
                 if let scope = oauth.scope { fields["scope"] = scope }
+                if oauth.requireTokenType == false { fields["requireTokenType"] = false }
                 entry["source"] = [sourceKind: fields]
             }
             func allowList(_ allow: [GatewayAllowance]) -> [Any] {

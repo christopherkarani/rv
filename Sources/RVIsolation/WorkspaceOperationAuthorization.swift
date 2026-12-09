@@ -74,7 +74,9 @@ enum WorkspaceOperationAuthorization {
     /// through the permit ceremony carries an `AgentInstance`, and its
     /// permit authorized only the initial IO mode: attaching to it, typing
     /// into it, resizing it or cancelling it stays denied for every peer.
-    /// Legacy runtimes, the ones the CLI launched itself, carry none.
+    /// Legacy runtimes, the ones the CLI launched itself, carry only the
+    /// box runtime identity (plan piece 4.4), which the host does not count
+    /// here (`AgentInstance.cameThroughPermit`).
     /// The host applies the same fence to `closeWorkspace` while such a
     /// runtime still runs, since coming home would end it.
     static func permits(

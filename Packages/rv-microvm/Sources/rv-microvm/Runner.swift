@@ -174,7 +174,10 @@ struct MicroVMRunner {
             image: imageConfig?.env ?? [],
             forwarded: options.forwardedEnvironment,
             host: hostEnvironment,
-            terminal: terminal != nil
+            terminal: terminal != nil,
+            terminalEntries: BoxTerminalEnvironment.entries(
+                term: hostEnvironment["TERM"], colorTerm: hostEnvironment["COLORTERM"]
+            ).map { ($0.name, $0.value) }
         )
         process.workingDirectory = options.workspace
         if let terminal {
