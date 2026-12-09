@@ -81,7 +81,10 @@ struct BoxLoginCanaryTests {
         defer { broker.stop() }
 
         // The lease a launch takes: placeholders and base URLs only.
-        let lease = try broker.lease(names: ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB"], agent: agent.rawValue).get()
+        // A box agent's lease pins git to the project's repository.
+        let lease = try broker.lease(
+            names: ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB"], agent: agent.rawValue,
+            narrowing: ["RV_GIT_GITHUB": URL(string: "https://github.com/acme/app.git")!]).get()
         let environment = Dictionary(uniqueKeysWithValues: lease.environment.map { ($0.name, $0.value) })
         let claudePlaceholder = try #require(environment["CLAUDE_CODE_OAUTH_TOKEN"])
         let gitPlaceholder = try #require(environment["RV_GIT_GITHUB"])

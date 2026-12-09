@@ -20,8 +20,9 @@ enum BoxAgentProfileWiring: Equatable {
     case attach(profileID: String, secrets: [String])
     /// No profile serves the agent here: add this placeholder-only one.
     case create(RuntimeResourceProfile)
-    /// A profile rv made stages exactly what rv holds now: a login that
-    /// was logged out leaves it, so the lease never names a gone secret.
+    /// A profile rv made keeps what rv holds now: a login that was logged
+    /// out (or git for a project with no GitHub remote) leaves it, so the
+    /// lease never names a gone secret. Anything else in it stays.
     case replace(RuntimeResourceProfile)
 
     /// The secrets a box launch of `agent` should lease, of those rv holds
@@ -34,6 +35,22 @@ enum BoxAgentProfileWiring: Equatable {
             if case .gateway = configuration.secret(named: name)?.delivery { return true }
             return false
         }
+    }
+
+    /// The secret names rv itself puts in a box profile for `word`: the
+    /// agent's possible logins and the git secret. Only these are ever
+    /// taken out of a profile rv made; a secret the user added stays.
+    static func managedSecrets(agent word: String) -> Set<String> {
+        var names: Set<String> = [BoxGitAccess.secretName]
+        switch BoxAgentLogin(agentName: word) {
+        case .claude?: names.insert(BoxAgentHeldLogin.claudeToken.secretName)
+        case .codex?:
+            names.insert(CodexChatGPTLogin.secretName)
+            names.insert(BoxAgentHeldLogin.codexAPIKey.secretName)
+        case .agy?: names.insert(BoxAgentHeldLogin.geminiAPIKey.secretName)
+        case nil: break
+        }
+        return names
     }
 
     /// What to change so the profile `rv box <word>` resolves here names
@@ -49,9 +66,12 @@ enum BoxAgentProfileWiring: Equatable {
         case .failure:
             return .none
         case .success(let profile?) where madeByRV(profile):
-            guard profile.secrets != held else { return .none }
+            let managed = managedSecrets(agent: word)
+            let kept = profile.secrets.filter { managed.contains($0) == false || held.contains($0) }
+            let added = held.filter { kept.contains($0) == false }
+            guard kept != profile.secrets || added.isEmpty == false else { return .none }
             var updated = profile
-            updated.secrets = held
+            updated.secrets = kept + added
             return .replace(updated)
         case .success(let profile?):
             let missing = held.filter { profile.secrets.contains($0) == false }
@@ -63,17 +83,15 @@ enum BoxAgentProfileWiring: Equatable {
             if marks.contains(program) == false { marks.append(program) }
             return .create(RuntimeResourceProfile(
                 id: BoxPlan.freeProfileID("box-\(program)", policy: policy), projects: [project], agents: marks,
-                secrets: held))
+                secrets: held, managedBy: RuntimeResourceProfile.managedByRV))
         }
     }
 
-    /// A profile the front door wrote: a `box-` id, marks and secrets,
-    /// nothing else. Only these are rewritten; the user's own are only
-    /// ever added to.
+    /// A profile the front door wrote, as its own mark says (not its name:
+    /// a `box-` profile the user wrote is theirs). Only these lose a
+    /// secret; the user's own are only ever added to.
     static func madeByRV(_ profile: RuntimeResourceProfile) -> Bool {
-        profile.id.hasPrefix("box-") && profile.agents.isEmpty == false
-            && RuntimeResourceProfile(
-                id: profile.id, projects: profile.projects, agents: profile.agents, secrets: profile.secrets) == profile
+        profile.managedBy == RuntimeResourceProfile.managedByRV
     }
 
     /// The line that tells the user what changed, or nil.
@@ -124,16 +142,20 @@ enum BoxAgentProfileWiring: Equatable {
 /// GitHub login rv holds. Pure `missing`; `ensure` writes secrets.json.
 enum BoxGitSecret {
     /// The definition to add, or nil when it is there already or rv holds
-    /// no GitHub login in its key store.
+    /// no GitHub login in its key store. An earlier rv's clone-only
+    /// definition counts as missing: it is replaced so push works (the
+    /// edge rules decide each push).
     static func missing(_ configuration: SecretsConfiguration) -> SecretDefinition? {
-        guard configuration.secret(named: BoxGitAccess.secretName) == nil,
-            let login = configuration.secret(named: "GITHUB_TOKEN")
-        else { return nil }
+        guard let login = configuration.secret(named: "GITHUB_TOKEN") else { return nil }
+        if let stored = configuration.secret(named: BoxGitAccess.secretName) {
+            guard BoxGitAccess.isEarlierDefinition(stored, sharing: login) else { return nil }
+        }
         return BoxGitAccess.definition(sharing: login)
     }
 
-    /// Adds the definition when it is missing. Nothing is read from the
-    /// key store: the definition only names the login's item.
+    /// Adds the definition when it is missing, or replaces the earlier
+    /// clone-only one. Nothing is read from the key store: the definition
+    /// only names the login's item.
     static func ensure(environment: SecretsEnvironment) -> Result<SecretsConfiguration, CommandFailure> {
         let current: SecretsConfiguration
         switch SecretsRun.configuration(environment) {
@@ -148,7 +170,14 @@ enum BoxGitSecret {
             return .failure(CommandFailure("organization policy: \(reason)"))
         }
         var updated = current
-        updated.secrets.append(definition)
+        if let index = updated.secrets.firstIndex(where: { $0.name == definition.name }) {
+            var replaced = definition
+            replaced.description = updated.secrets[index].description ?? definition.description
+            replaced.expires = updated.secrets[index].expires
+            updated.secrets[index] = replaced
+        } else {
+            updated.secrets.append(definition)
+        }
         switch SecretsConfiguration.decode(updated.encoded()) {
         case .failure(let error): return .failure(CommandFailure(error.message))
         case .success(let normalized): updated = normalized

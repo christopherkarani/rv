@@ -129,6 +129,31 @@ struct ProjectUploadMeterTests {
         #expect(park.backend.snapshot.creates.count == 2)
     }
 
+    /// Uploads spread over many sites, each under its own limit, ask once
+    /// past the project's budget; a yes leaves the per-site asks.
+    @Test func manySmallSitesAskOnceAboutNewHosts() throws {
+        let park = try ParkHarness()
+        defer { park.cleanup() }
+        park.backend.authorizeAll()
+        let lines = Lines()
+        let meter = ProjectUploadMeter(threshold: 1000, budget: 1500, timing: Self.fast, log: { lines.add($0) })
+        let approver = park.session.secretRequestApprover()
+        #expect(meter.admit(host: "a.one.example", bytes: 900, approver: approver))
+        #expect(meter.admit(host: "b.one.example", bytes: 50, approver: approver), "one site, one count")
+        #expect(meter.sent(to: "c.one.example") == 950)
+        #expect(meter.admit(host: "two.example", bytes: 900, approver: approver))
+        let asked = try #require(park.backend.snapshot.creates.first)
+        guard case .secretRequest(let action) = asked.action else {
+            Issue.record("expected the ask in the approval surface's shape")
+            return
+        }
+        #expect(action.operationHeaders.first?.value.contains("in all") == true)
+        #expect(lines.all.contains(.askedAll(host: "two.example", total: 1850)))
+        #expect(lines.all.contains(.allowed(host: UnknownHostUploadMeter.allSites)))
+        #expect(meter.admit(host: "three.example", bytes: 900, approver: approver))
+        #expect(park.backend.snapshot.creates.count == 1)
+    }
+
     // MARK: Through the proxy
 
     @Test func theProxyCountsRelayedBytesAndHoldsTheWriteThatCrosses() throws {

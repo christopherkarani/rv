@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVIsolation
+import RVPolicy
 import RVTheme
 import Synchronization
 import Testing
@@ -218,6 +219,7 @@ struct BoxAgentProfileWiringTests {
         #expect(profile.projects == [Self.project])
         #expect(profile.agents == ["antigravity", "agy"])
         #expect(profile.secrets == ["GEMINI_API_KEY"])
+        #expect(profile.managedBy == RuntimeResourceProfile.managedByRV)
         #expect(profile.grantsHostPaths == false)
         #expect(wiring.line?.contains("box-agy") == true)
         // Next time the profile serves the agent and nothing changes.
@@ -266,7 +268,7 @@ struct BoxAgentProfileWiringTests {
 
 @Suite("Git in the box comes from the GitHub login")
 struct BoxGitSecretTests {
-    @Test func theGitSecretSharesTheLoginsItemAndOnlyClones() throws {
+    @Test func theGitSecretSharesTheLoginsItemAndPushesUnderTheEdgeRules() throws {
         let configuration = try SecretsConfiguration.decode(Data("""
             {"version":1,"secrets":[
               {"name":"GITHUB_TOKEN","source":{"keychain":{"service":"rv.secrets","account":"GITHUB_TOKEN"}},
@@ -281,7 +283,7 @@ struct BoxGitSecretTests {
             return
         }
         #expect(binding.upstream.absoluteString == "https://github.com")
-        #expect(binding.allow == [.preset(.githubClone)])
+        #expect(binding.allow == [.preset(.githubPush)])
         // A box lease narrows it to one repository.
         let remote = try #require(GitHubRemote(remoteURL: "https://github.com/acme/app.git"))
         let pinned = try #require(BoxAgentLaunchPlan.narrowing(remote: remote)[BoxGitAccess.secretName])
@@ -321,5 +323,99 @@ extension BoxGitSecretTests {
         let after = try SecretsRun.configuration(environment).get()
         #expect(after.secret(named: "GITHUB_TOKEN") == nil)
         #expect(after.secret(named: BoxGitAccess.secretName) == nil)
+    }
+}
+
+extension BoxAgentProfileWiringTests {
+    /// rv takes out only the logins and git it put in, and only from a
+    /// profile it marked as its own; whatever the user added stays.
+    @Test func aProfileRVMadeKeepsWhatTheUserAdded() {
+        let made = RuntimeResourceProfile(
+            id: "box-claude", projects: [Self.project], agents: ["claude"],
+            secrets: ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB", "MY_NPM_TOKEN", "GEMINI_API_KEY"],
+            managedBy: RuntimeResourceProfile.managedByRV)
+        let policy = RuntimeResourcePolicy(profiles: [made])
+        // Git left (no GitHub remote now): only it goes.
+        guard case .replace(let updated) = BoxAgentProfileWiring.plan(
+            agent: "claude", wall: .cage, project: Self.project, policy: policy, held: ["CLAUDE_CODE_OAUTH_TOKEN"])
+        else {
+            Issue.record("expected the profile rv made to be updated")
+            return
+        }
+        #expect(updated.secrets == ["CLAUDE_CODE_OAUTH_TOKEN", "MY_NPM_TOKEN", "GEMINI_API_KEY"])
+        #expect(updated.managedBy == RuntimeResourceProfile.managedByRV)
+        // Nothing to change: none.
+        var current = made
+        current.secrets = ["CLAUDE_CODE_OAUTH_TOKEN", "MY_NPM_TOKEN"]
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [current]),
+            held: ["CLAUDE_CODE_OAUTH_TOKEN"]) == .none)
+    }
+
+    /// A `box-` name is not rv's mark: the user's own profile so named is
+    /// only ever added to.
+    @Test func aBoxNamedProfileTheUserWroteIsOnlyAddedTo() {
+        let mine = RuntimeResourceProfile(
+            id: "box-claude", projects: [Self.project], agents: ["claude"], secrets: ["CLAUDE_CODE_OAUTH_TOKEN"])
+        #expect(BoxAgentProfileWiring.madeByRV(mine) == false)
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
+            held: []) == .none)
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
+            held: ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB"]) == .attach(profileID: "box-claude", secrets: ["RV_GIT_GITHUB"]))
+    }
+
+    @Test func theMarkSurvivesTheFile() throws {
+        let made = RuntimeResourceProfile(
+            id: "box-claude", projects: [Self.project], agents: ["claude"], secrets: ["X"],
+            managedBy: RuntimeResourceProfile.managedByRV)
+        let data = try JSONEncoder().encode(RuntimeResourcePolicy(profiles: [made]))
+        let decoded = try RuntimeResourcePolicyStore.decode(data).get()
+        #expect(decoded.profiles == [made])
+    }
+}
+
+extension BoxGitSecretTests {
+    /// An earlier rv's clone-only definition is replaced so push works;
+    /// one the user changed is left alone.
+    @Test func ensureMovesTheEarlierCloneOnlyDefinitionToPush() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        _ = try LoginRun.connect(
+            provider: "github", value: Data("ghp_0123456789abcdefghijklmnopqrstuvwxyzAB".utf8), origin: "pasted",
+            environment: environment).get()
+        var configuration = try SecretsRun.configuration(environment).get()
+        let login = try #require(configuration.secret(named: "GITHUB_TOKEN"))
+        var earlier = try #require(BoxGitAccess.definition(sharing: login))
+        guard case .gateway(var binding) = earlier.delivery else {
+            Issue.record("expected gateway delivery")
+            return
+        }
+        binding.allow = [.preset(.githubClone)]
+        earlier.delivery = .gateway(binding)
+        configuration.secrets.append(earlier)
+        configuration = try SecretsConfiguration.decode(configuration.encoded()).get()
+        _ = configuration.write(configDirectory: environment.configDirectory)
+        #expect(BoxGitSecret.missing(configuration) != nil)
+
+        let ensured = try BoxGitSecret.ensure(environment: environment).get()
+        guard case .gateway(let moved)? = ensured.secret(named: BoxGitAccess.secretName)?.delivery else {
+            Issue.record("expected the git secret")
+            return
+        }
+        #expect(moved.allow == [.preset(.githubPush)])
+        #expect(ensured.secrets.filter { $0.name == BoxGitAccess.secretName }.count == 1)
+        #expect(BoxGitSecret.missing(ensured) == nil)
+
+        // A definition the user narrowed by hand is theirs.
+        var mine = ensured
+        let index = try #require(mine.secrets.firstIndex { $0.name == BoxGitAccess.secretName })
+        guard case .gateway(var custom) = mine.secrets[index].delivery else { return }
+        custom.allow = [.preset(.githubClone)]
+        custom.upstream = URL(string: "https://github.com/acme")!
+        mine.secrets[index].delivery = .gateway(custom)
+        #expect(BoxGitSecret.missing(mine) == nil)
     }
 }

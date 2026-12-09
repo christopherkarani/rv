@@ -425,6 +425,18 @@ package struct BoxDetachKeys: Equatable, Sendable {
 /// sessions live in it, which seats they took, and what the VM does next.
 /// Wraps ``BoxVMLifecycle``; a session that detached still counts as
 /// attached, so the VM never sleeps under a running agent.
+///
+/// The VM's relays to the Mac (rv's proxy and gateway ports of the run
+/// that booted it) are fixed at boot, and those ports belong to that
+/// run's rv runtime. So:
+/// - A detached session is handed back only to a run with the same relay
+///   ports and guest environment, i.e. the same rv services. A run with
+///   other ones ends the stale detached sessions and boots the VM afresh
+///   with its own relays.
+/// - When the last session ends the VM stops: an idle VM keeps no guest
+///   processes and no relays to Mac ports that may soon be someone
+///   else's. (Every run brings its own proxy port, so an idle VM was
+///   never reused by the next run anyway.)
 package struct BoxWarmHolder: Equatable, Sendable {
     package struct Session: Equatable, Sendable {
         package let id: Int
@@ -433,12 +445,16 @@ package struct BoxWarmHolder: Equatable, Sendable {
         package let ordinal: Int
         /// The owner detached; the guest process keeps running.
         package var detached: Bool
+        /// The run's relay ports and guest environment (`NAME=VALUE`).
+        package var relayPorts: [Int] = []
+        package var environment: [String] = []
     }
 
     package enum Admission: Equatable, Sendable {
-        /// Start a new guest process. `stopFirst`: the idle VM was booted
-        /// for other rv services and must be stopped before `action`.
-        case start(session: Int, ordinal: Int, stopFirst: Bool, action: BoxVMAction)
+        /// Start a new guest process. `stopFirst`: the VM was booted for
+        /// other rv services and must be stopped before `action`; `ending`
+        /// lists the stale detached sessions that stop with it.
+        case start(session: Int, ordinal: Int, stopFirst: Bool, action: BoxVMAction, ending: [Int] = [])
         /// Hand the terminal back to a detached session.
         case reattach(session: Int)
         case refuse(String)
@@ -452,19 +468,28 @@ package struct BoxWarmHolder: Equatable, Sendable {
 
     package init() {}
 
-    /// One agent asks to run. A detached session of the same agent is
+    /// One agent asks to run with `relayPorts` and `environment`. A
+    /// detached session of the same agent on the same rv services is
     /// reattached; otherwise it takes the lowest free seat.
-    package mutating func admit(agent: String, relayPorts: [Int], now: Double) -> Admission {
-        if let index = sessions.firstIndex(where: { $0.agent == agent && $0.detached }) {
+    package mutating func admit(agent: String, relayPorts: [Int], environment: [String] = [], now: Double) -> Admission {
+        if let index = sessions.firstIndex(where: {
+            $0.agent == agent && $0.detached && $0.relayPorts == relayPorts && $0.environment == environment
+                && bootedRelayPorts == relayPorts
+        }) {
             sessions[index].detached = false
             return .reattach(session: sessions[index].id)
         }
         var stopFirst = false
+        var ending: [Int] = []
         if let booted = bootedRelayPorts, booted != relayPorts {
-            guard sessions.isEmpty else {
+            guard sessions.allSatisfy(\.detached) else {
                 return .refuse(
                     "another agent in this project runs behind different rv services; finish it first")
             }
+            // Detached sessions behind rv services that ended: they stop
+            // with the VM, which boots again on this run's relays.
+            ending = sessions.map(\.id)
+            sessions = []
             stopFirst = warmth != .cold
             warmth = .cold
         }
@@ -473,10 +498,12 @@ package struct BoxWarmHolder: Equatable, Sendable {
         if action == .boot || action == .wake || stopFirst { bootedRelayPorts = relayPorts }
         let taken = Set(sessions.map(\.ordinal))
         let ordinal = (0...).first { !taken.contains($0) } ?? 0
-        let session = Session(id: nextSessionID, agent: agent, ordinal: ordinal, detached: false)
+        let session = Session(
+            id: nextSessionID, agent: agent, ordinal: ordinal, detached: false, relayPorts: relayPorts,
+            environment: environment)
         nextSessionID += 1
         sessions.append(session)
-        return .start(session: session.id, ordinal: ordinal, stopFirst: stopFirst, action: action)
+        return .start(session: session.id, ordinal: ordinal, stopFirst: stopFirst, action: action, ending: ending)
     }
 
     /// The VM finished booting or resuming.
@@ -490,11 +517,18 @@ package struct BoxWarmHolder: Equatable, Sendable {
         sessions[index].detached = true
     }
 
-    /// The session's guest process ended (or its start failed).
-    package mutating func end(_ session: Int, now: Double) {
-        guard let index = sessions.firstIndex(where: { $0.id == session }) else { return }
+    /// The session's guest process ended (or its start failed). Returns
+    /// `.stop` when it was the last one: the VM stops (its guest processes
+    /// and relays with it) and the next run boots it again.
+    @discardableResult
+    package mutating func end(_ session: Int, now: Double) -> BoxVMAction {
+        guard let index = sessions.firstIndex(where: { $0.id == session }) else { return .nothing }
         sessions.remove(at: index)
         warmth = BoxVMLifecycle.next(warmth, .detach, now: now).state
+        guard sessions.isEmpty, warmth != .cold else { return .nothing }
+        warmth = .cold
+        bootedRelayPorts = nil
+        return .stop
     }
 
     /// The clock moved; returns `.sleep` or `.stop` when the VM should.
@@ -744,5 +778,81 @@ package struct BoxOutputBacklog: Equatable, Sendable {
     package mutating func drain() -> [UInt8] {
         defer { bytes = [] }
         return bytes
+    }
+}
+
+// MARK: - Homecoming from the VM (1.8)
+
+extension BoxProjectVMLayout {
+    /// Where the holder leaves the guest project tree for rv to bring home
+    /// (owner-only), and rv keeps what it last brought home.
+    package var homecoming: String { "\(directory)/homecoming" }
+    /// The guest tree as a GNU tar, written whole and renamed into place
+    /// when an agent session ends.
+    package var homecomingArchive: String { "\(homecoming)/tree.tar" }
+    /// What the guest tree held at the last homecoming (or the first copy).
+    package var homecomingBaseline: String { "\(homecoming)/baseline.json" }
+}
+
+/// The guest half of bringing the VM's edits home: the project tree as a
+/// tar on stdout, links stored as links (never followed), hard links as
+/// plain files, the box-only build folders (``BoxGuestPlan/buildFolders``,
+/// on their own disk, at any depth) and other file systems left out.
+package enum BoxProjectExport {
+    package static func guestArguments(projectPath: String) -> [String] {
+        var tar = [
+            "tar", "--create", "--file=-", "--format=gnu", "--numeric-owner", "--one-file-system",
+            "--hard-dereference", "--no-wildcards",
+        ]
+        tar += BoxGuestPlan.buildFolders.map { "--exclude=\($0)" }
+        tar.append(".")
+        return ["/bin/sh", "-c", "cd -- \"$1\" && shift && exec \"$@\"", "rv-export", projectPath] + tar
+    }
+}
+
+// MARK: - Output to one run (1.6)
+
+/// Frames waiting for one run's socket. The holder never writes a socket
+/// while it holds a lock: frames queue here and a writer per connection
+/// drains them. A run that stops reading (a stopped terminal, a stuck
+/// pipe) fills its queue up to `limit`; past that it is dropped, and the
+/// rest of the holder never waits for it.
+package struct BoxOutboundQueue: Equatable, Sendable {
+    package static let defaultLimit = 8 << 20
+
+    package let limit: Int
+    package private(set) var frames: [[UInt8]] = []
+    package private(set) var bytes = 0
+    /// Went past `limit` once: takes nothing more.
+    package private(set) var overflowed = false
+
+    package init(limit: Int = defaultLimit) {
+        self.limit = limit
+    }
+
+    package var isEmpty: Bool { frames.isEmpty }
+
+    /// False when the frame would take the queue past `limit` (it is then
+    /// emptied and refuses everything: drop the run) or it overflowed before.
+    package mutating func push(_ frame: [UInt8]) -> Bool {
+        guard !overflowed else { return false }
+        guard frame.count <= limit - bytes else {
+            overflowed = true
+            frames = []
+            bytes = 0
+            return false
+        }
+        frames.append(frame)
+        bytes += frame.count
+        return true
+    }
+
+    /// Everything queued, oldest first.
+    package mutating func takeAll() -> [[UInt8]] {
+        defer {
+            frames = []
+            bytes = 0
+        }
+        return frames
     }
 }

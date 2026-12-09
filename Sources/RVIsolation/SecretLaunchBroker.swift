@@ -47,6 +47,9 @@ enum SecretLeaseError: Error, Sendable, Equatable {
     case realValueDelivery(String)
     /// A placeholders-only lease named a secret its agent filter would skip.
     case agentScoped(secret: String, agents: [String])
+    /// A placeholders-only lease named the box git secret, which is only
+    /// ever staged pinned to one repository (`BoxAgentLaunchPlan.narrowing`).
+    case gitNotNarrowed(String)
 
     var message: String {
         switch self {
@@ -72,6 +75,8 @@ enum SecretLeaseError: Error, Sendable, Equatable {
                 + "command's environment; only gateway and awsSigV4 secrets can be staged here"
         case .agentScoped(let name, let agents):
             "secret \(name) stages only for \(agents.joined(separator: ", ")); this launch carries no agent tag"
+        case .gitNotNarrowed(let name):
+            "secret \(name) is staged only for a box agent, pinned to its project's GitHub repository"
         }
     }
 }
@@ -154,7 +159,11 @@ final class SecretLaunchBroker: @unchecked Sendable {
     ///
     /// `narrowing` moves a gateway secret's upstream deeper for this lease
     /// only (a box pins its git secret to the project's repository); one
-    /// that would widen the stored binding is ignored.
+    /// that would widen the stored binding is ignored. The box git secret
+    /// (`RV_GIT_GITHUB`, stored for all of github.com) is never staged
+    /// without a narrowing to one repository: a launch that has none (not
+    /// a box agent, no GitHub remote, an unreadable `.git/config`) leaves
+    /// it out, and a placeholders-only lease that names it is refused.
     func lease(
         names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil,
         command: String? = nil, narrowing: [String: URL] = [:]
@@ -175,6 +184,12 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 }
             }
             guard definition.stages(forAgent: agent) else { continue }
+            if case .gateway(let stored) = definition.delivery,
+                Self.gatewayBinding(name: name, stored: stored, narrowing: narrowing) == nil
+            {
+                if placeholdersOnly { return .failure(.gitNotNarrowed(name)) }
+                continue
+            }
             definitions.append(definition)
         }
         var stagedBy: [String: String] = [:]
@@ -222,7 +237,9 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 guard let text = secret.text else { return fail(.environmentValueUnusable(name)) }
                 environment.append((name, text))
             case .gateway(let stored):
-                let binding = narrowing[name].flatMap { stored.narrowed(to: $0) } ?? stored
+                guard let binding = Self.gatewayBinding(name: name, stored: stored, narrowing: narrowing) else {
+                    return fail(.gitNotNarrowed(name))
+                }
                 guard case .success = gateway.start(), let baseURL = gateway.baseURL(secret: name) else {
                     return fail(.gatewayUnavailable)
                 }
@@ -269,6 +286,20 @@ final class SecretLaunchBroker: @unchecked Sendable {
         return .success(SecretLease(
             placeholders: placeholders, environment: environment, realValues: realValues,
             definitions: released.map(\.definition)))
+    }
+
+    /// The binding a lease registers for a gateway secret: narrowed when
+    /// the launch narrows it, else as stored. The box git secret has no
+    /// stored fallback: nil unless it is pinned to one GitHub repository.
+    static func gatewayBinding(
+        name: String, stored: SecretGatewayBinding, narrowing: [String: URL]
+    ) -> SecretGatewayBinding? {
+        let narrowed = narrowing[name].flatMap { stored.narrowed(to: $0) }
+        guard name == BoxGitAccess.secretName else { return narrowed ?? stored }
+        guard let narrowed, narrowed.upstream.scheme == "https", narrowed.upstream.host == "github.com",
+            GitHubRemote(remoteURL: narrowed.upstream.absoluteString)?.httpsURL == narrowed.upstream.absoluteString
+        else { return nil }
+        return narrowed
     }
 
     /// Organization rules for a resource profile's `keychain` entries, checked

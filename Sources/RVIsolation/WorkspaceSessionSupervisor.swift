@@ -165,6 +165,8 @@ final class WorkspaceSessionSupervisor: Sendable {
     private let denialRecorder: (@Sendable (EgressProxyDenial) -> Void)?
     /// Leases profile `secrets` per launch; the gateway starts on first use.
     private let secretBroker: SecretLaunchBroker?
+    /// rv's config directory: where the box VM leaves its tree to come home.
+    private let boxConfigDirectory: URL?
 
     private init(
         id: WorkspaceSessionID,
@@ -197,6 +199,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         // still feed the review queue beside the production denial log,
         // per proxy (see makeEgressReview).
         self.reviewQueue = reviewConfigDirectory.map(NetworkReviewQueue.init(configDirectory:))
+        self.boxConfigDirectory = reviewConfigDirectory
         self.denialRecorder = denialRecorder
     }
 
@@ -395,9 +398,21 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         // Plan 5.3: keys in the project's files become placeholders in the
         // box copy before any runtime starts; publish puts the real ones back.
-        let masked = BoxCopySecretMask.maskTree(root: URL(fileURLWithPath: directory.rawValue), mint: BoxMaskMint.standard)
-        if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
-        supervisor.boxCopyMask.withLock { $0 = masked }
+        // Fails closed: a copy rv could not mask never reaches a runtime.
+        switch BoxCopySecretMask.maskTree(
+            root: URL(fileURLWithPath: directory.rawValue),
+            mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
+        {
+        case .failure(let refusal):
+            StderrWriter.write(Data(("rv: " + refusal.message + "\n").utf8))
+            switch supervisor.finish(publish: false) {
+            case .failure(let error): return .failure(error)
+            case .success: return .failure(.apply(.resourceStagingFailed(refusal.message)))
+            }
+        case .success(let masked):
+            if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
+            supervisor.boxCopyMask.withLock { $0 = masked }
+        }
         supervisor.beginLiveReview()
         return .success(supervisor)
     }
@@ -1689,9 +1704,11 @@ final class WorkspaceSessionSupervisor: Sendable {
                 keychain += leased.environment
             }
         }
-        // Plan 5.3: the cage runs on the masked box copy, so its masked keys
-        // are swapped back at the gateway (never over a variable already set).
-        if request.microVMProfile == nil, keychainReader.allowsSecrets, let secretBroker {
+        // Plan 5.3: the cage and the box VM run on the masked box copy, so
+        // its masked keys are swapped back at the gateway (never over a
+        // variable already set). The VM's own copy keeps the placeholders
+        // of an earlier session; they are stable per project, so they match.
+        if keychainReader.allowsSecrets, let secretBroker {
             let masked = secretBroker.leaseMasked(boxCopyMask.withLock { $0 }, taken: Set(keychain.map { $0.name }))
             lease = lease.merging(masked)
             keychain += masked.environment
@@ -2168,6 +2185,15 @@ final class WorkspaceSessionSupervisor: Sendable {
         state.withLock { $0.children[session.id]?.egressProxy }?.stop()
         _ = agentInstances.finishRuntime(session.id, reason: reason)
         secretBroker?.revoke(runtime: session.id.rawValue.uuidString)
+        // A box VM session left its tree beside the VM's disks: it comes
+        // into this workspace's box copy (never the real folder, so only
+        // while the box volume is still the one mounted there).
+        if let boxConfigDirectory, boundary.remainsEstablished(),
+            let layout = BoxVMHomecoming.layout(configDirectory: boxConfigDirectory, workspace: original.rawValue),
+            let line = BoxVMHomecoming.bringHome(layout: layout, boxRoot: original.rawValue)
+        {
+            StderrWriter.write(Data((line + "\n").utf8))
+        }
         let recorded = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .runtimeEnded,

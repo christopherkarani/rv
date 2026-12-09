@@ -10,9 +10,11 @@ import Synchronization
 /// `rv-microvm run --box-*` starts it on first use (`rv-microvm hold`, its
 /// own session, outliving the run) and talks to it over a private unix
 /// socket (``BoxHolderPaths``). Every agent in the project runs in this one
-/// VM. The VM boots on the first agent, is reused by the next ones, pauses
-/// after ten idle minutes and stops after a day asleep; the holder exits
-/// with it. The disks persist either way.
+/// VM. The VM boots on the first agent and is shared by the agents that
+/// join while it runs; when the last session ends the project tree is left
+/// for rv to bring home and the VM stops, guest processes and relays to
+/// the Mac with it (``BoxWarmHolder``); the holder exits with it. The
+/// disks persist either way.
 ///
 /// The run keeps the owner's terminal: input, output, size and signals
 /// travel as ``BoxAttachFrame``s, so this process never holds a descriptor
@@ -59,7 +61,9 @@ actor BoxHolder {
             await shutdown()
             return
         }
-        switch core.admit(agent: request.agent, relayPorts: request.relayPorts, now: now) {
+        switch core.admit(
+            agent: request.agent, relayPorts: request.relayPorts, environment: request.environment, now: now)
+        {
         case .refuse(let line):
             connection.refuse(line)
         case .reattach(let id):
@@ -72,7 +76,16 @@ actor BoxHolder {
             session.attach(connection)
             await connection.bind(session)
             await session.redraw()
-        case .start(let id, let ordinal, let stopFirst, let action):
+        case .start(let id, let ordinal, let stopFirst, let action, let ending):
+            // Detached sessions whose rv services ended with their run:
+            // they stop with the VM, which boots on this run's relays.
+            for stale in ending {
+                sessions.removeValue(forKey: stale)?.finishInput()
+                owners = owners.filter { $0.value != stale }
+            }
+            if !ending.isEmpty {
+                connection.note("the detached agent here ran behind rv services that ended with its run; it stopped, and this one starts on a fresh box")
+            }
             let session = BoxSession(id: id, terminal: request.terminal)
             sessions[id] = session
             owners[ObjectIdentifier(connection)] = id
@@ -125,7 +138,10 @@ actor BoxHolder {
                 connection.refuse("\(error)")
                 sessions[id] = nil
                 owners[ObjectIdentifier(connection)] = nil
-                core.end(id, now: now)
+                if core.end(id, now: now) == .stop, let machine {
+                    self.machine = nil
+                    await machine.stop()
+                }
                 await stopIfUnused()
             }
             reschedule()
@@ -163,7 +179,7 @@ actor BoxHolder {
         guard let process = session.process else {
             // Still booting or seating: the admission sees it gone.
             sessions[id] = nil
-            core.end(id, now: now)
+            if core.end(id, now: now) == .stop { await stopIdleMachine() }
             reschedule()
             return
         }
@@ -255,12 +271,32 @@ actor BoxHolder {
         } catch {
             status = 255
         }
-        sessions[id]?.finish(status: status)
         try? await process.delete()
+        // Homecoming (1.8): the tree goes beside the disks before the run
+        // hears the exit, so rv finds it when the runtime ends.
+        if sessions[id] != nil, let machine, await machine.exportProject(to: options.boxLayout) == false {
+            sessions[id]?.note("the box's edits could not be left for rv to bring home; they stay in the box")
+        }
+        sessions[id]?.finish(status: status)
         sessions[id] = nil
         owners = owners.filter { $0.value != id }
-        core.end(id, now: now)
+        if core.end(id, now: now) == .stop {
+            await stopIdleMachine()
+            return
+        }
         reschedule()
+    }
+
+    /// The last session ended: the VM stops, its guest processes and its
+    /// relays to Mac ports with it, and the holder exits.
+    private func stopIdleMachine() async {
+        timer?.cancel()
+        timer = nil
+        if let machine {
+            self.machine = nil
+            await machine.stop()
+        }
+        await stopIfUnused()
     }
 
     private func reschedule() {
@@ -357,6 +393,11 @@ final class BoxSession: Sendable {
         state.withLock { $0.connection = nil }
     }
 
+    /// One line to the attached run, if any.
+    func note(_ line: String) {
+        state.withLock { $0.connection }?.note(line)
+    }
+
     func yieldInput(_ data: Data) { inputContinuation.yield(data) }
 
     func finishInput() { inputContinuation.finish() }
@@ -416,10 +457,27 @@ struct BoxSessionOutput: Writer {
 // MARK: - Connections
 
 /// One `rv-microvm run` on the holder's socket.
+///
+/// Sending never blocks: frames go into a bounded ``BoxOutboundQueue`` and
+/// this connection's own writer thread writes them, so a run that stops
+/// reading stalls only that thread, never a session's lock or the holder.
+/// One that falls ``BoxOutboundQueue/defaultLimit`` behind is dropped (its
+/// socket shut down, as if it went away). The descriptor is closed once
+/// both the reader and the writer are done with it.
 final class BoxConnection: Sendable {
     private let fd: Int32
-    /// Serializes writes; `closed` stops them once the descriptor is gone.
-    private let writer = Mutex(false)
+
+    private struct Outbound {
+        var queue = BoxOutboundQueue()
+        /// Takes no more frames: the connection is ending.
+        var closing = false
+        var shutDown = false
+        /// Reader and writer each end once; the second closes `fd`.
+        var ended = 0
+    }
+
+    private let outbound = Mutex(Outbound())
+    private let wake = DispatchSemaphore(value: 0)
 
     private struct State {
         var session: BoxSession?
@@ -435,15 +493,20 @@ final class BoxConnection: Sendable {
     init(fd: Int32) {
         self.fd = fd
         SocketBridge.suppressSigpipe(fd)
+        Thread.detachNewThread { [self] in self.writeLoop() }
     }
 
-    /// False once the run is gone.
+    /// False once the run is gone, ending, or dropped for falling behind.
     @discardableResult
     func send(_ frame: BoxAttachFrame) -> Bool {
-        writer.withLock { closed in
-            guard !closed else { return false }
-            return writeAll(fd, frame.encoded)
+        let (accepted, overflowed) = outbound.withLock { outbound -> (Bool, Bool) in
+            guard !outbound.closing else { return (false, false) }
+            if outbound.queue.push(frame.encoded) { return (true, false) }
+            return (false, true)
         }
+        if overflowed { abort() }
+        if accepted { wake.signal() }
+        return accepted
     }
 
     func note(_ line: String) { _ = send(.note(Array(line.utf8))) }
@@ -505,16 +568,63 @@ final class BoxConnection: Sendable {
 
     func waitProceed() async -> Bool { await proceeded.wait() }
 
-    /// Ends both directions; the reader sees EOF and closes.
-    func shutdown() { _ = Darwin.shutdown(fd, SHUT_RDWR) }
+    /// Ends both directions once what is queued is written (five seconds
+    /// at most); the reader then sees EOF and closes.
+    func shutdown() {
+        outbound.withLock { $0.closing = true }
+        wake.signal()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [self] in abort() }
+    }
+
+    /// Ends both directions now; what is queued is dropped.
+    private func abort() {
+        outbound.withLock { outbound in
+            outbound.closing = true
+            outbound.queue = BoxOutboundQueue()
+            // `ended == 2`: the descriptor is closed, maybe reused already.
+            guard !outbound.shutDown, outbound.ended < 2 else { return }
+            outbound.shutDown = true
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
+        }
+        wake.signal()
+    }
 
     /// Called once by the reader after EOF.
     func close() {
         proceeded.signal(false)
-        writer.withLock { closed in
-            guard !closed else { return }
-            closed = true
-            _ = Darwin.close(fd)
+        abort()
+        endSide()
+    }
+
+    private func endSide() {
+        outbound.withLock { outbound in
+            outbound.ended += 1
+            if outbound.ended == 2 { _ = Darwin.close(fd) }
+        }
+    }
+
+    /// Writes queued frames, outside every lock, until the connection
+    /// ends; then shuts the socket down (the reader sees EOF) and ends.
+    private func writeLoop() {
+        while true {
+            wake.wait()
+            let batch = outbound.withLock { $0.queue.takeAll() }
+            for frame in batch where !writeAll(fd, frame) {
+                abort()
+                break
+            }
+            let done = outbound.withLock { outbound -> Bool in
+                guard outbound.closing, outbound.queue.isEmpty else { return false }
+                if !outbound.shutDown {
+                    outbound.shutDown = true
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                }
+                return true
+            }
+            if done {
+                endSide()
+                return
+            }
         }
     }
 

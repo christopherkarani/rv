@@ -38,12 +38,18 @@ struct BoxCopySecretMaskTests {
         #expect(manifest.summary?.contains("non-HTTPS") == true)
     }
 
-    @Test func candidatesSkipDependencyFoldersAndTemplates() {
+    /// A `.env` is masked wherever it is; the other kinds skip dependency
+    /// folders and deep paths, and templates are never read.
+    @Test func candidatesReadEveryDotenvAndSkipTemplates() {
         let picked = BoxCopySecretMask.candidates([
             ".env", ".env.example", "api/.env.local", "node_modules/pkg/.env", ".venv/x/.env", ".git/config",
-            "sub/.git/config", ".npmrc", "a/b/c/d/e/f/.env", "src/main.swift",
+            "sub/.git/config", ".npmrc", "a/b/c/d/e/f/.env", "src/main.swift", "node_modules/pkg/.npmrc",
+            "a/b/c/d/e/f/.npmrc", "sub/.git/x/.env",
         ])
-        #expect(picked == [".env", "api/.env.local", ".git/config", ".npmrc"])
+        #expect(picked == [
+            ".env", "api/.env.local", "node_modules/pkg/.env", ".venv/x/.env", ".git/config", ".npmrc",
+            "a/b/c/d/e/f/.env",
+        ])
     }
 
     @Test func theCageCopyIsMaskedInPlace() throws {
@@ -58,7 +64,7 @@ struct BoxCopySecretMaskTests {
         try "TOKEN=sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz".write(
             to: root.appendingPathComponent("node_modules/x/.env"), atomically: true, encoding: .utf8)
 
-        let manifest = BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard)
+        let manifest = try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard).get()
         let env = try String(contentsOf: root.appendingPathComponent(".env"), encoding: .utf8)
         #expect(env.contains("sk-proj-abcdefghijklmnopqrstuvwx") == false)
         let mode = try FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(".env").path)[.posixPermissions]
@@ -67,9 +73,9 @@ struct BoxCopySecretMaskTests {
         #expect(config.contains("ghp_abcdefghijklmnopqrstuvwxyz0123") == false)
         #expect(manifest.swaps.map(\.file).contains(".git/config"))
         let dependency = try String(contentsOf: root.appendingPathComponent("node_modules/x/.env"), encoding: .utf8)
-        #expect(dependency.contains("sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz"), "dependency folders are not read")
+        #expect(dependency.contains("sk-proj-zzzzzzzzzzzzzzzzzzzzzzzz") == false, "a .env is masked even in a dependency folder")
         // A second pass finds only placeholders and changes nothing.
-        #expect(BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard).swaps.isEmpty)
+        #expect(try BoxCopySecretMask.maskTree(root: root, mint: BoxMaskMint.standard).get().swaps.isEmpty)
         let leftovers = try FileManager.default.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix(".rv-mask-") }
         #expect(leftovers.isEmpty)
     }
@@ -159,7 +165,7 @@ struct BoxCopySecretMaskTests {
         }
         let started = Date()
         Thread.sleep(forTimeInterval: 0.02)
-        let manifest = BoxCopySecretMask.maskTree(root: box, mint: BoxMaskMint.standard)
+        let manifest = try BoxCopySecretMask.maskTree(root: box, mint: BoxMaskMint.standard).get()
         #expect(Set(manifest.swaps.map(\.file)) == [".env", "api/.env.local"])
 
         // Untouched apart from the mask: the review lists nothing.

@@ -139,6 +139,13 @@ public struct RuntimeResourceProfile: Codable, Sendable, Equatable {
     /// Names of entries in `~/.config/rv/secrets.json` this profile stages.
     /// Gateway-delivered secrets reach the cage only as placeholders.
     public var secrets: [String]
+    /// Who wrote this profile, when not the user: ``managedByRV`` marks one
+    /// rv's box front door made, whose rv-held secrets rv keeps current.
+    /// Nil (the user's own) is only ever added to.
+    public var managedBy: String?
+
+    /// ``managedBy`` for a profile rv's box front door made.
+    public static let managedByRV = "rv-box"
 
     public init(
         id: String,
@@ -151,7 +158,8 @@ public struct RuntimeResourceProfile: Codable, Sendable, Equatable {
         credentials: [Credential] = [],
         environment: [Environment] = [],
         keychain: [KeychainEntry] = [],
-        secrets: [String] = []
+        secrets: [String] = [],
+        managedBy: String? = nil
     ) {
         self.id = id
         self.projects = projects
@@ -164,11 +172,12 @@ public struct RuntimeResourceProfile: Codable, Sendable, Equatable {
         self.environment = environment
         self.keychain = keychain
         self.secrets = secrets
+        self.managedBy = managedBy
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, projects, agents, executableLinks, readFiles, readTrees
-        case writeTrees, credentials, environment, keychain, secrets
+        case writeTrees, credentials, environment, keychain, secrets, managedBy
     }
 
     /// Backward compatible: documents written before `agents` existed decode
@@ -187,6 +196,7 @@ public struct RuntimeResourceProfile: Codable, Sendable, Equatable {
         environment = try container.decode([Environment].self, forKey: .environment)
         keychain = try container.decodeIfPresent([KeychainEntry].self, forKey: .keychain) ?? []
         secrets = try container.decodeIfPresent([String].self, forKey: .secrets) ?? []
+        managedBy = try container.decodeIfPresent(String.self, forKey: .managedBy)
     }
 }
 

@@ -333,16 +333,34 @@ extension SecretGatewayBinding {
 extension BoxGitAccess {
     /// The stored git secret for boxes, defined from the GitHub login
     /// (`GITHUB_TOKEN`): the same key-store item, delivered only through
-    /// the gateway to `github.com` for clone and fetch (`github-clone`).
-    /// Each box lease narrows it to its project's one repository
-    /// (`BoxAgentLaunchPlan.narrowing`). Nil unless the login is held in
-    /// rv's key store.
+    /// the gateway to `github.com` for fetch, clone and push
+    /// (`github-push`). A push is spent only under the GitHub edge rules
+    /// a box launch turns on (`guardEdge`), which decide what asks or
+    /// stops. Each box lease narrows it to its project's one repository
+    /// (`BoxAgentLaunchPlan.narrowing`), and is never staged without that.
+    /// Nil unless the login is held in rv's key store.
     public static func definition(sharing login: SecretDefinition) -> SecretDefinition? {
         guard case .keychain = login.source, let upstream = URL(string: "https://github.com") else { return nil }
         return SecretDefinition(
             name: secretName, description: "git in boxes, from the GitHub login; each box: its own repository only",
             source: login.source,
             delivery: .gateway(SecretGatewayBinding(
-                upstream: upstream, baseURLEnv: baseURLEnv, surfaces: [.header], allow: [.preset(.githubClone)])))
+                upstream: upstream, baseURLEnv: baseURLEnv, surfaces: [.header], allow: [.preset(.githubPush)])))
+    }
+
+    /// Whether `stored` is the definition an earlier rv wrote from the same
+    /// login (clone only, so push never worked): the one `BoxGitSecret`
+    /// replaces with ``definition(sharing:)``. A definition the user wrote
+    /// or changed is never matched.
+    public static func isEarlierDefinition(_ stored: SecretDefinition, sharing login: SecretDefinition) -> Bool {
+        guard let current = definition(sharing: login), stored.name == secretName, stored.source == current.source,
+            stored.agents == nil, case .gateway(let binding) = stored.delivery,
+            case .gateway(let wanted) = current.delivery
+        else { return false }
+        return binding.allow == [.preset(.githubClone)] && binding.approve.isEmpty
+            && binding.upstream.host?.lowercased() == "github.com" && binding.upstream.scheme?.lowercased() == "https"
+            && ["", "/"].contains(binding.upstream.path) && binding.upstream.port == nil
+            && binding.baseURLEnv == wanted.baseURLEnv && binding.surfaces == wanted.surfaces
+            && binding.placeholderPrefix == wanted.placeholderPrefix && binding.limits == wanted.limits
     }
 }

@@ -341,6 +341,41 @@ final class BoxMachine: Sendable {
         return status == 0
     }
 
+    /// Leaves the project tree as the guest sees it at
+    /// `layout.homecomingArchive` for rv to bring home (plan 1.8,
+    /// ``BoxProjectExport``; rv reads it as untrusted). Runs as the image's
+    /// user, who owns the tree. Written whole beside it and renamed into
+    /// place only when the guest's tar exited 0; false otherwise.
+    func exportProject(to layout: BoxProjectVMLayout) async -> Bool {
+        if mkdir(layout.homecoming, 0o700) != 0, errno != EEXIST { return false }
+        var info = stat()
+        guard lstat(layout.homecoming, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else {
+            return false
+        }
+        let staged = "\(layout.homecoming)/tree.\(getpid()).\(UInt32.random(in: 0...UInt32.max)).new"
+        let fd = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return false }
+        let sink = FileSink(fd: fd)
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = BoxProjectExport.guestArguments(projectPath: project)
+        process.workingDirectory = "/"
+        process.terminal = false
+        process.stdout = sink
+        let errors = CapturedOutput()
+        process.stderr = errors
+        var status: Int32 = 1
+        if let export = try? await container.exec("rv-export-\(UInt32.random(in: 0...UInt32.max))", configuration: process) {
+            if (try? await export.start()) != nil, let exit = try? await export.wait() { status = exit.exitCode }
+            try? await export.delete()
+        }
+        let written = sink.finish()
+        guard status == 0, written, rename(staged, layout.homecomingArchive) == 0 else {
+            unlink(staged)
+            return false
+        }
+        return true
+    }
+
     func pause() async throws {
         try await container.withVirtualMachineInstance { try await $0.pause() }
     }
@@ -480,5 +515,39 @@ func writeAtomically(_ text: String, to path: String) throws {
         let reason = String(cString: strerror(errno))
         try? FileManager.default.removeItem(atPath: staged)
         throw SetupError("cannot write \(path): \(reason)")
+    }
+}
+
+/// Guest output into a host file; remembers a failed write.
+final class FileSink: Writer, Sendable {
+    private struct State {
+        var fd: Int32
+        var failed = false
+    }
+
+    private let state: Mutex<State>
+
+    init(fd: Int32) {
+        state = Mutex(State(fd: fd))
+    }
+
+    func write(_ data: Data) throws {
+        state.withLock { state in
+            guard state.fd >= 0, !state.failed else { return }
+            if !writeAll(state.fd, Array(data)) { state.failed = true }
+        }
+    }
+
+    func close() throws {}
+
+    /// Flushes and closes the file; false when any write failed.
+    func finish() -> Bool {
+        state.withLock { state in
+            guard state.fd >= 0 else { return false }
+            let synced = fsync(state.fd) == 0
+            let closed = Darwin.close(state.fd) == 0
+            state.fd = -1
+            return synced && closed && !state.failed
+        }
     }
 }

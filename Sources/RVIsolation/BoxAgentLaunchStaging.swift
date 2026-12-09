@@ -98,9 +98,22 @@ public enum BoxAgentLaunchStaging {
 }
 
 extension BoxAgentLaunchStaging {
-    /// A gateway placeholder (`…rvph_<hex>`) or rv's loopback gateway URL.
+    /// A gateway placeholder, the whole value (`<prefix>rvph_<32 hex>`, the
+    /// prefix at most 32 of `A-Za-z0-9_-`), or rv's loopback gateway URL.
+    /// A real value that merely contains `rvph_` is neither.
     static func isPlaceholderOrGateway(_ value: String) -> Bool {
-        value.contains("rvph_") || value.hasPrefix("http://127.0.0.1:")
+        isPlaceholder(value) || value.hasPrefix("http://127.0.0.1:")
+    }
+
+    static func isPlaceholder(_ value: String) -> Bool {
+        let bytes = Array(value.utf8)
+        let found = SecretPlaceholder.occurrences(in: bytes)
+        guard found.count == 1, let only = found.first,
+            only.start + SecretPlaceholder.marker.count + SecretPlaceholder.tokenLength == bytes.count, only.start <= 32
+        else { return false }
+        return bytes[..<only.start].allSatisfy {
+            ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95
+        }
     }
 }
 

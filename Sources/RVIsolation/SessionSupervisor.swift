@@ -659,6 +659,11 @@ func spawnSeatbeltProcessBody(
         {
             let layout = BoxProjectVMLayout(
                 stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
+            // The VM copies this box volume on its first boot: what it
+            // copies is the baseline its edits come home against.
+            if BoxVMHomecoming.isSeeded(layout: layout) == false {
+                BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
+            }
             let token = BoxHomeStage.newToken()
             if BoxAgentLaunchStaging.stageGuestHome(
                 agent: agent, lease: keychain, stageRoot: layout.homeStage, token: token, workspace: workspace,

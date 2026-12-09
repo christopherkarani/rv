@@ -239,32 +239,18 @@ struct BoxVMBootTests {
             == .start(session: 4, ordinal: 1, stopFirst: false, action: .reattach))
     }
 
-    @Test func idleSleepsAfterTenMinutesAndWakes() {
+    /// No session, no VM: an idle VM would keep relays to Mac ports that
+    /// belonged to a run that ended, so the last session's end stops it.
+    @Test func theLastSessionEndingStopsTheVMAndTheNextRunBoots() {
         var holder = BoxWarmHolder()
         _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
         holder.ready(now: 1)
-        holder.end(1, now: 100)
-        #expect(holder.warmth == .idle(since: 100))
-        #expect(holder.nextDeadline == 700)
-        #expect(holder.tick(now: 699) == .nothing)
-        #expect(holder.tick(now: 700) == .sleep)
-        #expect(holder.nextDeadline == 87_100.0)
-        #expect(holder.admit(agent: "claude", relayPorts: [1], now: 800)
-            == .start(session: 2, ordinal: 0, stopFirst: false, action: .wake))
-        holder.ready(now: 801)
-        #expect(holder.warmth == .warm(attached: 1))
-        #expect(holder.nextDeadline == nil)
-    }
-
-    @Test func aDayAsleepStops() {
-        var holder = BoxWarmHolder()
-        _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
-        holder.ready(now: 0)
-        holder.end(1, now: 0)
-        _ = holder.tick(now: 600)
-        #expect(holder.tick(now: 600 + 86_400) == .stop)
+        #expect(holder.end(1, now: 100) == .stop)
         #expect(holder.warmth == .cold)
-        #expect(holder.bootedRelayPorts == nil)
+        #expect(holder.nextDeadline == nil)
+        #expect(holder.tick(now: 100_000) == .nothing)
+        #expect(holder.admit(agent: "claude", relayPorts: [2], now: 800)
+            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
     }
 
     @Test func detachedSessionsKeepTheVMAwakeAndReattach() {
@@ -286,9 +272,9 @@ struct BoxVMBootTests {
             Issue.record("a busy VM must not be restarted")
             return
         }
-        holder.end(1, now: 2)
+        #expect(holder.end(1, now: 2) == .stop)
         #expect(holder.admit(agent: "codex", relayPorts: [2], now: 3)
-            == .start(session: 2, ordinal: 0, stopFirst: true, action: .boot))
+            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
         #expect(holder.bootedRelayPorts == [2])
     }
 

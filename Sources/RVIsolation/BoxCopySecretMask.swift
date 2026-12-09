@@ -66,24 +66,54 @@ enum BoxCopySecretMask {
     /// Mints one placeholder. Return nil to leave the value as it is.
     typealias Mint = (_ file: String, _ name: String, _ value: String, _ prefix: String) -> Swap?
 
-    /// The files to read in a tree, as project-relative paths: kinds
-    /// `ProjectSecretMask` reads, at most `depth` folders down, never inside
-    /// dependency or build folders, and `.git/config` and
-    /// `.git-credentials` only at the project root.
+    /// The files to read in a tree, as project-relative paths. A `.env`
+    /// file (any `ProjectSecretMask` dotenv name) is read wherever it is:
+    /// no depth or dependency/build folder exempts it. The other kinds are
+    /// read at most `depth` folders down and never inside dependency or
+    /// build folders; `.git/config` only at the project root, and nothing
+    /// else under a `.git` folder.
     static func candidates(_ relativePaths: [String], depth: Int = 4) -> [String] {
         relativePaths.filter { path in
             let parts = path.split(separator: "/").map(String.init)
-            guard parts.isEmpty == false, parts.count <= depth + 1, ProjectSecretMask.kind(ofPath: path) != nil else {
-                return false
-            }
+            guard parts.isEmpty == false, let kind = ProjectSecretMask.kind(ofPath: path) else { return false }
             if parts.first == ".git" { return path == ".git/config" }
-            return parts.dropLast().contains { skippedFolders.contains($0) } == false
+            if parts.dropLast().contains(".git") { return false }
+            if kind == .dotenv { return true }
+            return parts.count <= depth + 1 && parts.dropLast().contains { skippedFolders.contains($0) } == false
         }
     }
 
     static let skippedFolders: Set<String> = [
         ".git", "node_modules", ".venv", "venv", "target", ".build", "build", "dist", "vendor", "Pods", ".rv",
     ]
+
+    /// Why a box copy could not be masked. The workspace does not open:
+    /// a box copy that may hold a real key is never handed to a runtime.
+    enum Refusal: Error, Equatable, Sendable {
+        /// A folder under the copy could not be listed.
+        case unlistable(String)
+        /// More names than the review reads, or folders nested too deep.
+        case tooLarge
+        /// A file the mask must read is over the size limit, unreadable,
+        /// or not UTF-8 text.
+        case unreadable(String)
+        /// The masked text could not be written over the file.
+        case notWritten(String)
+
+        var message: String {
+            switch self {
+            case .unlistable(let path):
+                "rv could not list \(path) in the box copy to mask its keys; the box does not start"
+            case .tooLarge:
+                "the box copy has too many files or folders nested too deep to mask its keys; the box does not start"
+            case .unreadable(let path):
+                "rv could not read \(path) in the box copy as text under \(BoxCopySecretMask.maximumFileBytes >> 20) MiB "
+                    + "to mask its keys; move it out of the project or shrink it. The box does not start"
+            case .notWritten(let path):
+                "rv could not write the masked \(path) in the box copy; the box does not start"
+            }
+        }
+    }
 
     /// Pure core: masks `files` (project-relative path and text). Returns
     /// the texts to write in the box and the manifest. Unread kinds pass
@@ -109,25 +139,30 @@ enum BoxCopySecretMask {
     /// Masks the copy at `root` in place (the cage's box volume, right
     /// after rv copied the project in and before any runtime starts): each
     /// candidate is rewritten beside itself and renamed over, keeping its
-    /// mode. A file that can't be read as UTF-8 text, or is larger than
-    /// `maximumBytes`, is left alone.
-    static func maskTree(root: URL, mint: Mint, maximumBytes: Int = maximumFileBytes) -> Manifest {
+    /// mode. Fails closed: a candidate that can't be read as UTF-8 text
+    /// under `maximumBytes`, a folder that can't be listed, or a rewrite
+    /// that fails refuses the whole copy, since the box would otherwise
+    /// see a real key.
+    static func maskTree(root: URL, mint: Mint, maximumBytes: Int = maximumFileBytes) -> Result<Manifest, Refusal> {
+        let listed: [String]
+        switch scan(root.path) {
+        case .failure(let refusal): return .failure(refusal)
+        case .success(let paths): listed = paths
+        }
         var files: [(path: String, text: String)] = []
-        for path in candidates(listTree(root.path)) {
+        for path in candidates(listed) {
             guard let data = read(path, in: root.path, limit: maximumBytes),
                 let text = String(data: data, encoding: .utf8)
-            else { continue }
+            else { return .failure(.unreadable(path)) }
             files.append((path, text))
         }
         let (masked, manifest) = mask(files: files, mint: mint)
-        var kept = manifest
         for (original, rewritten) in zip(files, masked) where original.text != rewritten.text {
-            // Not written: the box keeps the real value, so drop its swaps.
-            if rewrite(original.path, in: root.path, text: rewritten.text) == false {
-                kept.swaps.removeAll { $0.file == original.path }
+            guard rewrite(original.path, in: root.path, text: rewritten.text) else {
+                return .failure(.notWritten(original.path))
             }
         }
-        return kept
+        return .success(manifest)
     }
 
     /// The largest file the mask reads, at seed and at homecoming alike.
@@ -142,7 +177,8 @@ enum BoxCopySecretMask {
     /// into the box. False when a file that needed it could not be
     /// rewritten; the caller then publishes nothing.
     static func unmaskTree(boxRoot: String, savedRoot: String, maximumBytes: Int = maximumFileBytes) -> Bool {
-        for path in candidates(listTree(boxRoot)) {
+        guard case .success(let listed) = scan(boxRoot) else { return false }
+        for path in candidates(listed) {
             guard let kind = ProjectSecretMask.kind(ofPath: path),
                 let boxData = read(path, in: boxRoot, limit: maximumBytes),
                 SecretPlaceholder.occurrences(in: Array(boxData)).isEmpty == false,
@@ -169,24 +205,33 @@ enum BoxCopySecretMask {
         return restore(boxText: boxText, savedText: savedText, kind: kind) == savedText
     }
 
-    /// Regular files under `root` the mask may read, as relative paths:
-    /// never through a link, never into a skipped folder, at most five
-    /// names deep, plus `.git/config` at the top.
-    static func listTree(_ root: String) -> [String] {
+    /// Regular files under `root`, as relative paths: never through a
+    /// link, every folder but `.git` ones (a `.env` is read wherever it
+    /// is), plus `.git/config` at the top. Fails closed: a folder that
+    /// can't be listed, more names than the review reads, or folders
+    /// nested past `maximumDepth`.
+    static func scan(_ root: String, maximumDepth: Int = 64) -> Result<[String], Refusal> {
         var found: [String] = []
+        var seen = 0
         var pending = [""]
         while let relative = pending.popLast() {
             let directory = relative.isEmpty ? root : root + "/" + relative
-            guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { continue }
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
+                return .failure(.unlistable(relative.isEmpty ? "the project folder" : relative))
+            }
+            seen += names.count
+            guard seen <= BoxHomecomingScan.maxEntries else { return .failure(.tooLarge) }
             for name in names.sorted() {
                 let child = relative.isEmpty ? name : relative + "/" + name
                 switch BoxHomecomingScan.entry(at: root + "/" + child)?.kind {
                 case .file?:
                     found.append(child)
                 case .directory?:
-                    if skippedFolders.contains(name) == false, child.split(separator: "/").count <= 4 {
-                        pending.append(child)
-                    }
+                    guard name != ".git" else { continue }
+                    guard child.split(separator: "/").count < maximumDepth else { return .failure(.tooLarge) }
+                    pending.append(child)
+                case nil:
+                    return .failure(.unlistable(child))
                 default:
                     continue
                 }
@@ -197,7 +242,7 @@ enum BoxCopySecretMask {
         {
             found.append(".git/config")
         }
-        return found.sorted()
+        return .success(found.sorted())
     }
 
     /// The bytes of the regular file `root/relative`, reached one folder at
@@ -324,6 +369,41 @@ enum BoxMaskMint {
         let chosen = gateway.map { $0.placeholderPrefix.isEmpty ? prefix : $0.placeholderPrefix } ?? prefix
         return BoxCopySecretMask.Swap(
             file: file, name: name, placeholder: SecretPlaceholder.mint(prefix: chosen), value: value, gateway: gateway)
+    }
+}
+
+extension BoxMaskMint {
+    /// The per-install key behind ``stable(key:project:)``: never in a box.
+    static let keyFileName = "box-mask.key"
+
+    /// Like ``standard``, but the placeholder is the same every time rv
+    /// masks the same value in the same file of the same project: the
+    /// first 16 bytes of HMAC-SHA256 under a per-install key. The box VM
+    /// keeps its own copy of the project from one session to the next, so
+    /// the placeholders already in it keep matching what the gateway
+    /// registers for the copy rv masks now. Without the key nothing about
+    /// the value can be learned from the placeholder.
+    static func stable(key: [UInt8], project: String) -> BoxCopySecretMask.Mint {
+        { file, name, value, prefix in
+            guard SecretPlaceholder.occurrences(in: Array(value.utf8)).isEmpty, value.isEmpty == false else { return nil }
+            let gateway = KnownSecretDefaults.gateway(for: name)
+            let chosen = gateway.map { $0.placeholderPrefix.isEmpty ? prefix : $0.placeholderPrefix } ?? prefix
+            let message = Array("rv.box.mask.v1\u{0}\(project)\u{0}\(file)\u{0}\(name)\u{0}\(value)".utf8)
+            let token = RVDigest.hmacSHA256(key: key, message: message).prefix(16)
+                .map { String(format: "%02x", $0) }.joined()
+            return BoxCopySecretMask.Swap(
+                file: file, name: name, placeholder: SecretPlaceholder(token: token, prefix: chosen), value: value,
+                gateway: gateway)
+        }
+    }
+
+    /// The mint for `project`'s box copy: ``stable(key:project:)`` under the
+    /// install key in `configDirectory`, else ``standard`` (fresh each time).
+    static func forProject(_ project: String, configDirectory: URL?) -> BoxCopySecretMask.Mint {
+        guard let configDirectory,
+            let key = SecretFingerprinter.installKey(configDirectory: configDirectory, fileName: keyFileName)
+        else { return standard }
+        return stable(key: key, project: project)
     }
 }
 
