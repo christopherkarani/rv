@@ -934,8 +934,8 @@ public struct GatedEvaluate: Sendable {
         case .shellLeanCandidate, .shellEnforce, .fileObserve, .fileEnforce:
             // Lean stop list (the default): a cut deny runs and is logged as would-stop, with a copy kept
             // first, exactly as watch mode logs it, and only when the observe floor would let it run too
-            // (rv's own files, catastrophes, programs rv cannot see). Unconfirmed (`leanWatched` nil, judge
-            // log already appended), it runs as enforce, as does a file tier, which a shell door never gets.
+            // (rv's own files, catastrophes, programs rv cannot see). Unconfirmed (`leanWatched` nil; any
+            // judge log it wrote stays), it runs as enforce, as does a file tier, which a shell door never gets.
             if route == .shellLeanCandidate,
                let watched = leanWatched(
                    result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek,
