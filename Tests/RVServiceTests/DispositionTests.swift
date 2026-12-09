@@ -1,4 +1,5 @@
 import RVDomain
+import RVPolicy
 import Testing
 @testable import RVService
 
@@ -43,7 +44,7 @@ struct DispositionTests {
         case enforceBranch(FloorEffect)
     }
 
-    enum Expected: Sendable {
+    enum Expected: Sendable, Equatable {
         case enforced
         case observed(previewed: Bool)
         case leanWatched(previewed: Bool)
@@ -152,5 +153,82 @@ struct DispositionTests {
         let verdict = GatedVerdict(result: Self.deny, disposition: .observeFloored(.raised))
         #expect(verdict.guardMode == .observe && verdict.wouldBe == nil && verdict.observeOnlyStop)
         #expect(verdict.stoppedInObserve && !verdict.stoppedInEveryMode)
+    }
+
+    // MARK: The wiring: what `decideVerdict` itself returns
+
+    /// A real command through `decideVerdict` under hand-built inputs: the
+    /// table above proves the helpers, this proves each return site hands
+    /// them the right configured mode, floor and preview.
+    struct Wiring: Sendable, CustomTestStringConvertible {
+        let command: String
+        let configured: GuardMode
+        let stops: StopList
+        let intent: EvaluationIntent
+        let previewsWouldBe: Bool
+        let expected: Expected
+        /// What the door returns: an allow for an observe branch, else a stop.
+        let allows: Bool
+
+        var testDescription: String {
+            "\(command) \(configured) \(stops) \(intent) previews:\(previewsWouldBe) → \(expected)"
+        }
+    }
+
+    static let wiring: [Wiring] = [
+        // Watch mode: the observe branch decided, with a would-be when one was previewed
+        // (a peek only when asked, an apply because its denial row records it).
+        Wiring(command: "touch /etc/rv-watched", configured: .observe, stops: .full, intent: .peek,
+               previewsWouldBe: true, expected: .observed(previewed: true), allows: true),
+        Wiring(command: "touch /etc/rv-watched", configured: .observe, stops: .full, intent: .peek,
+               previewsWouldBe: false, expected: .observed(previewed: false), allows: true),
+        Wiring(command: "touch /etc/rv-watched", configured: .observe, stops: .full, intent: .apply,
+               previewsWouldBe: false, expected: .observed(previewed: true), allows: true),
+        // The observe floor took it: raised for what enforce lets run, plain for what it stops too.
+        Wiring(command: "pkill rvd", configured: .observe, stops: .full, intent: .apply,
+               previewsWouldBe: false, expected: .observeFloored(.raised), allows: false),
+        Wiring(command: "rm -rf /", configured: .observe, stops: .full, intent: .apply,
+               previewsWouldBe: false, expected: .observeFloored(.none), allows: false),
+        // Enforce: the enforce branch decided, whatever the stop list.
+        Wiring(command: "touch /etc/rv-watched", configured: .enforce, stops: .full, intent: .apply,
+               previewsWouldBe: false, expected: .enforced, allows: false),
+        Wiring(command: "git push", configured: .enforce, stops: .full, intent: .peek,
+               previewsWouldBe: true, expected: .enforced, allows: false),
+        Wiring(command: "git push --force origin feature", configured: .enforce, stops: .lean, intent: .apply,
+               previewsWouldBe: false, expected: .enforced, allows: false),
+        // A lean cut under configured enforce runs as the observe branch: leanWatched, not observed.
+        Wiring(command: "git push", configured: .enforce, stops: .lean, intent: .peek,
+               previewsWouldBe: true, expected: .leanWatched(previewed: true), allows: true),
+        Wiring(command: "git push", configured: .enforce, stops: .lean, intent: .peek,
+               previewsWouldBe: false, expected: .leanWatched(previewed: false), allows: true),
+        Wiring(command: "git push", configured: .enforce, stops: .lean, intent: .apply,
+               previewsWouldBe: false, expected: .leanWatched(previewed: true), allows: true),
+        // The same command under configured observe is watch mode, whatever the stop list.
+        Wiring(command: "git push", configured: .observe, stops: .lean, intent: .peek,
+               previewsWouldBe: true, expected: .observed(previewed: true), allows: true),
+    ]
+
+    @Test("decideVerdict returns the disposition of the branch that decided", arguments: wiring)
+    func decideVerdictNamesTheBranch(row: Wiring) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let home = place.lean
+        let inputs = EvaluationInputs(
+            guardMode: row.configured,
+            judge: JudgeSelection(engine: .ft, bundle: nil, shadow: false, enabled: false),
+            store: .gather(home: home, cwd: place.cwd), stops: row.stops)
+        let decided = await GatedEvaluate().decideVerdict(
+            row.intent, GatedEvaluate.makeRequest(command: ShellCommand(rawValue: row.command), home: home),
+            cwd: place.cwd, home: home, grants: EphemeralAllowOnceTable(), now: LeanStopsTests.now,
+            allowlist: { AllowlistSnapshot(entries: []) }, host: .tty, tool: .bash,
+            previewsWouldBe: row.previewsWouldBe, inputs: inputs)
+        let actual: Expected = switch decided.disposition {
+        case .enforced: .enforced
+        case .observed(let wouldBe): .observed(previewed: wouldBe != nil)
+        case .leanWatched(let wouldBe): .leanWatched(previewed: wouldBe != nil)
+        case .observeFloored(let floor): .observeFloored(floor)
+        }
+        #expect(actual == row.expected, "\(row.testDescription): got \(decided.disposition)")
+        #expect((decided.result.decision == .allow) == row.allows, "\(row.testDescription): \(decided.result.decision)")
     }
 }
