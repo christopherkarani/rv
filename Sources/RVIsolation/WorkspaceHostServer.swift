@@ -802,7 +802,7 @@ final class WorkspaceHostServer: Sendable {
         case .failure(.apply(.resourceStagingFailed(let detail))):
             return failure(message, .resourceStagingFailed, detail: detail)
         case .failure(let error):
-            return failure(message, workspaceControlCode(error))
+            return failure(message, workspaceControlCode(error), detail: workspaceControlDetail(error))
         case .success(let running):
             let fact = supervisor.runtimeFacts().first { $0.id == running.id.rawValue }
             supervisor.pruneFinishedRuntimes(limit: WorkspaceControlLimits.maxRuntimes)
