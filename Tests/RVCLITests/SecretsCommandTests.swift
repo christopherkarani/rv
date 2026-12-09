@@ -1186,6 +1186,155 @@ struct SecretsCommandTests {
         #expect(resolved.withLock { $0 } == 0)
     }
 
+    /// AC-006: scan, the `rv secrets scan` pipeline and the hook run print the
+    /// same bytes for every outcome a host-side read can have: a value found,
+    /// an OAuth secret whose client secret is unreadable, an AWS profile with
+    /// unusable credentials, a source the organization forbids, and a missing value.
+    @Test func scanOutputIsGoldenForEveryReadOutcome() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let work = fixture.directory.appendingPathComponent("repo-golden")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try git(work, ["init", "-q"])
+        let plain = "plain-leak-value-1234567"
+        let refreshToken = "rt-leaked-0000111122223333"
+        try Data("a=\(plain)\nb=\(refreshToken)\n".utf8).write(to: work.appendingPathComponent("leak.txt"))
+        try git(work, ["add", "leak.txt"])
+        let oauth = OAuthSource(
+            tokenURL: URL(string: "https://issuer.example.com/token")!, clientID: "client-1",
+            clientSecret: SecretKeychainItem(service: "rv.oauth", account: "cs"),
+            refreshToken: SecretKeychainItem(service: "rv.oauth", account: "rt"))
+        let aws = AWSSigningBinding(
+            upstream: URL(string: "https://s3.us-east-1.amazonaws.com")!, region: "us-east-1", service: "s3",
+            endpointEnv: "AWS_ENDPOINT_URL_S3", allow: [.preset(.readOnly)])
+        let configuration = SecretsConfiguration(secrets: [
+            SecretDefinition(name: "PLAIN", source: .hostEnvironment(variable: "PLAIN"), delivery: .environment),
+            SecretDefinition(name: "GH", source: .oauth(oauth), delivery: .gateway(SecretGatewayBinding(
+                upstream: URL(string: "https://api.example.com")!, baseURLEnv: "GH_API"))),
+            SecretDefinition(name: "AWS_DEV", source: .awsProfile(profile: "dev"), delivery: .awsSigV4(aws)),
+            SecretDefinition(name: "OP_KEY", source: .onePassword(reference: "op://Prod/Op/key"), delivery: .environment),
+            SecretDefinition(name: "MISSING", source: .hostEnvironment(variable: "MISSING"), delivery: .environment),
+        ])
+        _ = try configuration.write(configDirectory: fixture.directory).get()
+        let reads = Mutex<[SecretSource]>([])
+        var environment = fixture.environment()
+        environment.resolver = SecretResolver { source in
+            reads.withLock { $0.append(source) }
+            switch source {
+            case .hostEnvironment("PLAIN"): return .success(SecretValue(plain)!)
+            case .keychain(_, "rt"): return .success(SecretValue(refreshToken)!)
+            case .awsProfile: return .success(SecretValue("not credentials")!)
+            default: return .failure(.notFound(source.locator))
+            }
+        }
+        environment.managed = .active(ManagedPolicyBundle(
+            policy: try ManagedPolicy.decode(Data(
+                #"{"version":1,"secrets":{"allowedSources":["keychain","hostEnvironment","awsProfile","oauth"]}}"#.utf8)).get(),
+            sha256: "abc", isSigned: true, directory: "/managed"))
+
+        let report = try SecretsRun.scan(root: work, configuration: configuration, environment: environment).get()
+        #expect(SecretsRun.scanText(report) == """
+            leak.txt:1  PLAIN
+            leak.txt:2  GH
+            could not check GH: not found: keychain rv.oauth/cs
+            could not check AWS_DEV: the AWS profile did not return usable credentials
+            could not check OP_KEY: organization policy: OP_KEY uses a onePassword source, which is not allowed
+            could not check MISSING: not found: host $MISSING
+
+            """)
+
+        // `rv secrets scan` with no path, as `SecretsScanTargets.run` composes it.
+        let targets = try SecretsScanTargets.resolve([], directory: work.path).get()
+        let values = try SecretsRun.scannableValues(configuration, environment: environment, skippedPrefix: "").get()
+        let scanned = try SecretsScanTargets.scan(
+            targets, values: values.values, skipped: values.skipped, directory: work.path).get()
+        #expect(SecretsScanTargets.text(scanned, defined: Set(configuration.secrets.map(\.name))) == """
+            ✕ leak.txt:1   PLAIN
+            ✕ leak.txt:2   GH
+              could not check GH: not found: keychain rv.oauth/cs
+              could not check AWS_DEV: the AWS profile did not return usable credentials
+              could not check OP_KEY: organization policy: OP_KEY uses a onePassword source, which is not allowed
+              could not check MISSING: not found: host $MISSING
+            → rv run --secret PLAIN -- <command>   uses them without the file
+
+            """)
+        #expect(try RobotJSON.encode(scanned, options: .pretty) == #"""
+            {
+              "findings" : [
+                {
+                  "line" : 1,
+                  "path" : "leak.txt",
+                  "secret" : "PLAIN"
+                },
+                {
+                  "line" : 2,
+                  "path" : "leak.txt",
+                  "secret" : "GH"
+                }
+              ],
+              "skipped" : [
+                "GH: not found: keychain rv.oauth/cs",
+                "AWS_DEV: the AWS profile did not return usable credentials",
+                "OP_KEY: organization policy: OP_KEY uses a onePassword source, which is not allowed",
+                "MISSING: not found: host $MISSING"
+              ],
+              "tooLarge" : [
+
+              ]
+            }
+
+            """#)
+
+        let hook = try SecretsRun.hookRun(workTree: work, environment: environment).get()
+        #expect(hook.failed)
+        #expect(hook.text == """
+            ✕ leak.txt:1  PLAIN
+            ✕ leak.txt:2  GH
+            could not check GH: not found: keychain rv.oauth/cs
+            could not check AWS_DEV: the AWS profile did not return usable credentials
+            could not check OP_KEY: organization policy: OP_KEY uses a onePassword source, which is not allowed
+            could not check MISSING: not found: host $MISSING
+            warning: 4 secrets not checked; the commit is not blocked for these
+            → use it: rv run --secret PLAIN -- <command>
+            → use it: rv run --secret GH -- <command>
+
+            """)
+        #expect(reads.withLock { $0 }.contains { $0.kind == .onePassword } == false, "a forbidden source is never read")
+        #expect(reads.withLock { $0 }.contains { $0.kind == .oauth } == false, "a scan never mints")
+    }
+
+    /// An invalid organization policy fails the whole scan and hook run, even
+    /// with no secrets defined, and reads nothing.
+    @Test func scanAndHookRunFailOnAnInvalidPolicyWithNoSecrets() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let work = fixture.directory.appendingPathComponent("repo-empty")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        try git(work, ["init", "-q"])
+        let configuration = SecretsConfiguration(secrets: [])
+        _ = try configuration.write(configDirectory: fixture.directory).get()
+        let resolved = Mutex(0)
+        var environment = fixture.environment()
+        environment.resolver = SecretResolver { _ in
+            resolved.withLock { $0 += 1 }
+            return .success(SecretValue("value-12345678")!)
+        }
+        environment.managed = .invalid("policy.json.sig does not verify")
+        let invalid = "organization policy is invalid: policy.json.sig does not verify"
+        guard case .failure(let values) = SecretsRun.scannableValues(
+            configuration, environment: environment, skippedPrefix: ""),
+            case .failure(let scan) = SecretsRun.scan(root: work, configuration: configuration, environment: environment),
+            case .failure(let hook) = SecretsRun.hookRun(workTree: work, environment: environment)
+        else {
+            Issue.record("an invalid organization policy must fail the scan even with no secrets")
+            return
+        }
+        #expect(values.message == invalid)
+        #expect(scan.message == invalid)
+        #expect(hook.message == invalid)
+        #expect(resolved.withLock { $0 } == 0)
+    }
+
     @Test func awsProfilesAreCheckedScannedAndDescribedAsCredentialSets() throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
