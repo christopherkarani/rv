@@ -363,3 +363,14 @@ private let doctorRendererFixture = DoctorViewModel(
     // Next names only commands; the problems carry their own fixes.
     #expect(lines.contains { $0.contains("Problems above") } == false)
 }
+
+@Test func doctorRenderer_boxSectionNamesTheWall() throws {
+    var fixture = doctorRendererFixture
+    fixture.hosts = [DoctorHostView(host: .grok, state: .wired)]
+    #expect(DoctorRenderer().render(fixture, palette: colorOffPalette).contains("  Box") == false)
+
+    fixture.box = DoctorBoxView(wall: "agent-cage", line: "agent cage (Landlock ABI 7, seccomp)")
+    let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
+    let heading = try #require(lines.firstIndex(of: "  Box"))
+    #expect(lines[heading + 1] == "    agent cage (Landlock ABI 7, seccomp)")
+}

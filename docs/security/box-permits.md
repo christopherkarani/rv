@@ -59,6 +59,35 @@ so the CLI cannot end a session the owner reviewed. Once that runtime has
 exited, the CLI can bring the box home as usual. (The owner's uid can still
 signal the host process; that is availability, not a way to publish.)
 
+### Which wall an approved launch runs behind
+
+An identity launch names a wall: the cage (the default, and the only shape
+before plan piece 1.2) or `linuxVM`. The wall is part of the
+`WorkspaceLaunchIntent`, so its digest, the description the owner reviews
+and the permit all cover it: the same agent with the same argv in the cage
+and in a VM are two different operations. A VM intent binds the image
+reference and the executable inside the image (`WorkspaceLaunchVM`), both
+resolved by the host from rv's agent image manifest (`BoxAgentImage`),
+never taken from the proposal. rvd refuses a description whose wall is not
+the one the CLI asked for.
+
+`BoxIdentityWall.resolve` decides, before anything is retained:
+
+- A custom executable stays in the cage. Its permit binds a content digest
+  the host measures; the host cannot measure a binary inside the guest.
+- A named agent goes into the VM only if the image carries an agent with
+  the same program name, and only if its profile grants no host paths
+  besides the agent's own executable link (which the guest binary replaces).
+  Refusals answer `wallUnavailable`.
+- A VM launch freezes no host environment (`guestProjectionV1`): the guest
+  starts from the image's environment plus the per-runtime proxy binding and
+  the profile's environment entries, forwarded by name.
+
+The guest has no route to the runtime's admission channel. That is the
+box-first design: inside the box the agent is free, and the checks happen at
+rv's proxy and gateway for what leaves. The second fence above applies to a
+VM runtime exactly as to a caged one.
+
 ## A caller inside a box
 
 A boxed process never reaches this table.
@@ -76,10 +105,12 @@ outside in. It drives the installed, pinned CLI, starts a box, and from inside
 that box runs the same CLI again: `rv box -- ...` must not run its payload and
 `rv workspace close` must leave the box open. It also tries a host Unix
 socket, a write and a read outside the project, the files the Mac runs later
-(`.git/hooks`, `.git/config`, `.envrc`), and a signal to a host process. The
-holes the cage already accepts (R2 loopback, R3 per-user temp, R4 process
-arguments in `runtime-boundary.md`) are reported as known gaps on the cage and
-as failures on a micro-VM. The script runs last in the `macos essentials` job
+(`.git/hooks`, `.git/config`, `.envrc`), a signal to a host process, and a
+read of a host process's arguments and environment (`KERN_PROCARGS2`; refused
+on every wall since box-first 7.1, `SeatbeltProcessPrivacy.swift`, so a read
+is a failure). The holes the cage still accepts (R2 loopback, R3 per-user
+temp in `runtime-boundary.md`) are reported as known gaps on the cage and as
+failures on a micro-VM. The script runs last in the `macos essentials` job
 on every pull request.
 
 ## What did not change
@@ -93,6 +124,43 @@ on every pull request.
   `~/.config/rv/runtime-resources.json`; the values are released by
   `SecretLaunchBroker` through the same path `rv run` uses, as placeholders
   swapped at the gateway. Opening the launch op adds no new way to a secret.
+- **Asks from the box.** Every box runtime launched through the launch op,
+  cage or micro-VM, carries the box runtime identity
+  (`BoxRuntimeIdentity.swift`, plan piece 4.4): a reserved definition id
+  (`rv-box`) with an empty authority ceiling and no credential bindings. It
+  names who asked, so a gateway `approve` rule, an edge-rule ask (push to
+  main, release tag, API merge) or the upload meter files an approval with
+  the owner instead of ending `approvalUnavailable`. It grants nothing the
+  launch op did not already allow, and it dies with the runtime.
+- **git push from the box.** The box's git binding (`BoxGitAccess`) and the
+  `github-push` preset allow `git-receive-pack`, which the gateway spends
+  only under the GitHub edge rules (`GitHubEdgeRules`): a feature branch
+  passes and is logged; a push to the default branch, a release-looking tag
+  (`v*`, `release*`), an API merge or GraphQL `deleteRef` asks; other tags
+  pass and are logged; deleting the default branch stops. A force-push to
+  the default branch stays an ask, not a stop: the push body carries only
+  old and new commit ids, never a force flag, and the gateway holds no
+  object store to prove the new commit doesn't descend from the old one.
+  Stopping on a guess would refuse ordinary fast-forward pushes to main, so
+  the ask says rv can't tell whether it rewrites history.
+- **Uploads to hosts rv hasn't seen.** Each runtime's egress proxy feeds the
+  project's `ProjectUploadMeter` (plan piece 4.5): bytes relayed toward an
+  external host outside `KnownDeveloperHosts` are counted without
+  decryption. Small uploads pass and are logged; past 256 KB per project per
+  host the write is held and asked about once through the same approval
+  surface. Yes holds for the project; no refuses that host from then on.
+- **Keys in the project's files.** When the cage's box copy is made, rv
+  masks the keys `ProjectSecretMask` reads (`.env*`, `.npmrc`, `.netrc`,
+  `.pypirc`, `.git/config` URL passwords) with placeholders
+  (`BoxCopySecretMask.swift`, plan piece 5.3); the real values stay in the
+  workspace host's memory. For names rv knows a provider for, the gateway
+  swaps the placeholder back for one cage runtime at a time, and the
+  provider's base-URL variable points at the gateway unless the launch
+  already sets it. Before the box is published home the saved tree's real
+  values are put back (reached without following links), and the review
+  shows a file that differs only by its masked keys as unchanged. A
+  micro-VM seed has the pure `BoxCopySecretMask.mask` to call (the runner
+  does not call it yet).
 - **Owner mutations.** Loosening policy, allow-once and `rv workspace abandon`
   stay on the owner action route with a presence proof.
 - **Hooks.** `SelfProtectionGuard` still floors `rv box done` and

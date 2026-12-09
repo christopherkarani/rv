@@ -102,6 +102,10 @@ struct BoxCommand: AsyncParsableCommand {
                 return
             }
             try await BoxDefaultFlow.run(request)
+        case .agent(let name, let arguments) where BoxAgentLogin(agentName: name) != nil:
+            // `rv box claude` is `rv claude` spelled long: the same wall choice.
+            try await BoxAgentFrontDoor.run(
+                agent: name, arguments: arguments, linux: linux, mac: mac, profile: profile, verbose: verbose)
         case .shell, .agent, .command:
             try await BoxRun.run(linux: linux, mac: mac, profile: profile, captured: words, verbose: verbose)
         }
@@ -145,7 +149,7 @@ struct BoxListCommand: ParsableCommand {
 enum BoxRun {
     static func run(
         linux: Bool, mac: Bool, profile: String?, captured: [String], verbose: Bool = false,
-        presentation: BoxPresentation = .asked
+        presentation: BoxPresentation = .asked, offerSignIn: Bool = true
     ) async throws {
         #if !os(macOS)
         try refuse(BoxPlan.linuxHostRefusal)
@@ -167,7 +171,10 @@ enum BoxRun {
             }
             try await WorkspaceTUICommand.run(project)
         case .launch(let launch):
-            try runLaunch(launch, surroundings: surroundings, verbose: verbose, presentation: presentation) {
+            try runLaunch(
+                launch, surroundings: surroundings, verbose: verbose, presentation: presentation,
+                offerSignIn: offerSignIn
+            ) {
                 let elapsed = started.duration(to: clock.now).components
                 return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
             }
@@ -196,9 +203,12 @@ enum BoxRun {
     #if os(macOS)
     private static func runLaunch(
         _ launch: BoxLaunch, surroundings: BoxSurroundings, verbose: Bool, presentation: BoxPresentation,
-        elapsed: () -> Double
+        offerSignIn: Bool = true, elapsed: () -> Double
     ) throws {
-        if let microVM = launch.wall.microVM {
+        let vm = BoxAgentFrontDoor.vmLaunch(
+            wall: launch.wall, executable: launch.executable, arguments: launch.arguments)
+        let microVM = vm.options
+        if let microVM {
             do throws(WorkspaceMicroVM.Unready) {
                 try WorkspaceMicroVM.ensureReady(microVM, project: launch.project)
             } catch {
@@ -207,8 +217,16 @@ enum BoxRun {
         }
         let home = surroundings.home
         let workingDirectory = surroundings.workingDirectory
+        // `rv claude` offered it already, before wiring the profile.
+        if offerSignIn, let rvHome = CLIProcess.home() {
+            LoginFirstRun.run(
+                agentName: launch.agentName, executable: launch.executable, profileID: launch.profile?.id,
+                home: rvHome, say: writeStderr)
+        }
         if presentation == .asked { writeStderr(BoxPlan.headerLine(launch, home: home)) }
         let exitLine = BoxPlan.exitLine(project: launch.project, workingDirectory: workingDirectory, home: home)
+        // 7.4: read before the launch, so the box's own servers are not listed.
+        let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
         let comeHome = {
@@ -224,18 +242,19 @@ enum BoxRun {
             // never shows them above its ✕.
             try WorkspaceCommandRun.runInteractive(
                 project: launch.project,
-                executable: launch.executable,
-                arguments: launch.arguments,
+                executable: vm.executable,
+                arguments: vm.arguments,
                 hook: launch.hook,
                 rows: nil,
                 columns: nil,
                 resourceProfileID: launch.profile?.id,
-                microVM: launch.wall.microVM,
+                microVM: microVM,
                 onLaunched: {
                     switch presentation {
                     case .asked:
                         writeStderr(BoxPlan.launchedLines(
-                            launch, seconds: elapsed(), home: home, workingDirectory: workingDirectory))
+                            launch, seconds: elapsed(), home: home, workingDirectory: workingDirectory,
+                            wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []))
                     case .byDefault:
                         writeStderr(BoxPlan.boxedLine(launch, home: home))
                     }
@@ -264,13 +283,25 @@ enum BoxRun {
     /// The machine, as `BoxPlan` reads it; nil when the current folder
     /// can no longer be resolved.
     static func live() -> BoxSurroundings? {
-        guard let workingDirectory = canonical(FileManager.default.currentDirectoryPath) else { return nil }
+        guard var workingDirectory = canonical(FileManager.default.currentDirectoryPath) else { return nil }
         let environment = CLIProcess.environment()
         let pathDirectories = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
             .map(String.init).filter { $0.hasPrefix("/") && $0.contains("\0") == false }
         // The passwd home, as the workspace host reads it: `$HOME` can be
         // unset or point anywhere, and the home checks must not be skipped.
         let home = passwdHome()
+        // A shell that was in the project when its box opened now sits in
+        // the saved tree beside it. Read the open boxes only then.
+        if workingDirectory.contains("/.rv-saved-"), let home {
+            let open = listings(home: home).compactMap { box -> BoxPlan.SavedTree? in
+                guard let source = BoxHomecomingSource.live(workspace: box.workspace) else { return nil }
+                return BoxPlan.SavedTree(
+                    project: source.project, savedRoot: canonical(source.savedRoot) ?? source.savedRoot)
+            }
+            if let project = BoxPlan.projectPath(forSavedPath: workingDirectory, openBoxes: open) {
+                workingDirectory = project
+            }
+        }
         let canonicalHome = home.flatMap { canonical($0.rawValue) }
         let secrets = home.flatMap { home in
             try? SecretsConfiguration.load(configDirectory: RVPolicyPaths.configDirectory(home: home)).get()

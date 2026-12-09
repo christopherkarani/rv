@@ -171,7 +171,19 @@ private func createMountedDisk(
     mountPoint: String,
     token: String
 ) -> Result<MountedDisk, IsolationApplyError> {
-    let first = createMountedDiskBody(byteCount: byteCount, mountPoint: mountPoint, token: token)
+    // 7.2: rv's own folder, never the per-user temp folder the cage can
+    // write (R3). No fallback: a folder that can't be made safe fails the
+    // launch.
+    guard let folder = WorkspaceHostLocation.configurationDirectory()
+        .flatMap(CageImagePlan.prepareFolder(configurationDirectory:))
+    else {
+        return .failure(.workspaceInodeBoundaryFailed)
+    }
+    let image = CageImagePlan.imagePath(folder: folder, token: token)
+    let free = (try? FileManager.default.attributesOfFileSystem(forPath: folder.path))?[.systemFreeSize]
+        as? NSNumber
+    let ceiling = CageImagePlan.ceilingBytes(projectBytes: byteCount, freeBytes: free?.uint64Value)
+    let first = createMountedDiskBody(ceiling: ceiling, image: image, mountPoint: mountPoint, token: token)
     guard case .failure(.workspaceInodeBoundaryFailed) = first.result else { return first.result }
     // A timed-out helper was killed because diskimagesd stopped answering.
     // Retrying it stacks another full deadline onto the shard. A helper
@@ -184,8 +196,6 @@ private func createMountedDisk(
         return first.result
     }
     usleep(100_000)
-    let image = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-inode-\(token).sparseimage").path
     // Process exit plus a detach that exited 0 is not enough. Unlink only
     // when that attempt already proved the disk cannot appear.
     if diskImageMayRemoveImage(detachSucceeded: first.detachSucceeded) {
@@ -193,27 +203,22 @@ private func createMountedDisk(
             return .failure(.workspaceInodeBoundaryFailed)
         }
     }
-    return createMountedDiskBody(byteCount: byteCount, mountPoint: mountPoint, token: token).result
+    return createMountedDiskBody(ceiling: ceiling, image: image, mountPoint: mountPoint, token: token).result
 }
 
 private func createMountedDiskBody(
-    byteCount: UInt64,
+    ceiling: UInt64,
+    image: String,
     mountPoint: String,
     token: String
 ) -> MountedDiskAttempt {
     // Productive builds need headroom the project itself does not predict:
     // `.build`, `node_modules`, and `target` routinely exceed the source
     // tree by orders of magnitude. A sparse image makes the ceiling cheap
-    // (blocks allocate on write), so size for real builds, not for the
-    // source size. Disk-backed always: a build-sized ram disk would pin
-    // gigabytes of RAM per workspace.
-    let gib: UInt64 = 1024 * 1024 * 1024
-    let overhead = byteCount &* 2 &+ gib
-    let minimum: UInt64 = gib
-    let bytes = max(overhead, minimum)
-    let image = FileManager.default.temporaryDirectory
-        .appendingPathComponent("rv-inode-\(token).sparseimage").path
-    let megabytes = max(Int(bytes / (1024 * 1024)) + 1, 32)
+    // (blocks allocate on write), so `CageImagePlan.ceilingBytes` sizes for
+    // real builds, bounded by the free space (7.5). Disk-backed always: a
+    // build-sized ram disk would pin gigabytes of RAM per workspace.
+    let megabytes = CageImagePlan.megabytes(ceiling)
     var timedOut = false
     var publishedDisk = false
     var detachSucceeded = true

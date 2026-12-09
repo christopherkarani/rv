@@ -134,7 +134,8 @@ struct OAuthTokenMinter: Sendable {
             return .failure(.failed("rv could not record the refresh in \(Self.directoryName), so it did not send it"))
         }
         let outcome = Self.classify(
-            send(request(source, refreshToken: refreshToken, clientSecret: clientSecret)), grant: .refreshToken)
+            send(request(source, refreshToken: refreshToken, clientSecret: clientSecret)), grant: .refreshToken,
+            requireTokenType: source.requireTokenType)
         switch outcome {
         case .minted(let token, let expires, let rotated):
             if let rotated, let next = SecretValue(rotated), next != refreshToken, write(item, next) == false {
@@ -165,7 +166,10 @@ struct OAuthTokenMinter: Sendable {
     private func mintClientCredentials(
         _ source: OAuthSource, clientSecret: SecretValue?
     ) -> Result<SecretValue, SecretResolutionError> {
-        switch Self.classify(send(request(source, refreshToken: nil, clientSecret: clientSecret)), grant: .clientCredentials) {
+        switch Self.classify(
+            send(request(source, refreshToken: nil, clientSecret: clientSecret)), grant: .clientCredentials,
+            requireTokenType: source.requireTokenType)
+        {
         case .minted(let token, let expires, _): return encodedResult(token, expires: expires)
         case .failed(let recovery, let detail, _): return .failure(Self.failure(recovery, item: nil, detail: detail))
         }
@@ -183,7 +187,9 @@ struct OAuthTokenMinter: Sendable {
 
     /// RFC 6749 §5.1 / §5.2. A complete error response means the issuer
     /// issued nothing (§5.2), so only a missing or unusable success is ambiguous.
-    static func classify(_ exchange: Exchange, grant: Grant) -> Outcome {
+    /// `requireTokenType` false accepts a success with no `token_type`
+    /// (`OAuthSource.requireTokenType`); a type other than bearer is refused either way.
+    static func classify(_ exchange: Exchange, grant: Grant, requireTokenType: Bool = true) -> Outcome {
         let rotating = grant == .refreshToken
         switch exchange {
         case .notSent:
@@ -197,9 +203,10 @@ struct OAuthTokenMinter: Sendable {
             if status == 200, json?["error"] == nil || json?["access_token"] != nil {
                 let rotated = json?["refresh_token"] as? String
                 let usableRotation = rotated.flatMap { usableToken($0) ? $0 : nil }
-                guard let token = json?["access_token"] as? String, usableToken(token),
-                    (json?["token_type"] as? String)?.lowercased() == "bearer"
-                else {
+                let tokenType = json?["token_type"]
+                let bearer = tokenType == nil && requireTokenType == false
+                    || (tokenType as? String)?.lowercased() == "bearer"
+                guard let token = json?["access_token"] as? String, usableToken(token), bearer else {
                     return .failed(
                         rotating ? .reauthorize : .fixConfiguration,
                         detail: "the token endpoint answered without a usable bearer token", refreshToken: usableRotation)

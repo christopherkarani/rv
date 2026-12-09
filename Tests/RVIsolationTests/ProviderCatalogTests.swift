@@ -43,7 +43,8 @@ struct ProviderCatalogTests {
     @Test func shippedCatalogLoadsWithTheSeededProfiles() throws {
         let catalog = try Self.shipped()
         #expect(catalog.profiles.map(\.id) == [
-            "anthropic", "openai", "openrouter", "github", "vercel", "stripe", "npm", "pypi",
+            "anthropic", "claude-login", "openai", "openrouter", "codex-chatgpt", "gemini", "github", "vercel",
+            "stripe", "npm", "pypi",
         ])
         for profile in catalog.profiles {
             #expect(profile.endpoints.isEmpty == false, "\(profile.id)")

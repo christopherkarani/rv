@@ -76,8 +76,11 @@ enum WorkspaceHostPrepareHandler {
         let prepared: PreparedWorkspaceLaunch
         switch supervisor.prepareIdentityLaunch(
             selection: selection, arguments: request.arguments, io: io,
+            wall: request.wall ?? .cage,
             host: host, generation: generation, requestID: request.requestID
         ) {
+        case .failure(.wallUnavailable):
+            return refuse(.wallUnavailable)
         case .failure:
             return refuse(.preparationFailed)
         case .success(let retained):
@@ -115,6 +118,13 @@ enum WorkspaceHostPrepareHandler {
         switch summary.environment {
         case .containedProjectionV1:
             environmentPolicy = "containedProjectionV1"
+        case .guestProjectionV1:
+            environmentPolicy = "guestProjectionV1"
+        }
+        let vm: WorkspaceLaunchVM?
+        switch summary.wall {
+        case .cage: vm = nil
+        case .linuxVM(let bound): vm = bound
         }
         return HostPreparedDescriptionDTO(
             workspaceSessionID: description.binding.workspace.rawValue,
@@ -134,7 +144,9 @@ enum WorkspaceHostPrepareHandler {
             intentDigestHex: description.intentDigest.sha256Hex,
             environmentDigestHex: description.environmentDigestHex,
             preparedAt: description.preparedAt,
-            expiresAt: description.expiresAt)
+            expiresAt: description.expiresAt,
+            vmImage: vm?.image,
+            guestExecutable: vm?.guestExecutable)
     }
 }
 #endif

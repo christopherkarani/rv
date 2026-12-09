@@ -96,6 +96,41 @@ rejects_exec_sized() {
 }
 check "exec-sized rejects a missing or relative command" rejects_exec_sized
 
+# --exec-group: the command's status comes back; signals reach the group.
+check "rejects pub port 0" rejects "pub:0=/tmp/x.sock"
+check "rejects pub relative path" rejects "pub:8080=relative.sock"
+check "rejects a port relayed both ways" rejects "18082=/tmp/a.sock" "pub:18082=/tmp/b.sock"
+exec_group_status() {
+  "$RELAY" --exec-group /bin/sh -c 'exit 7' </dev/null
+  [[ $? -eq 7 ]]
+}
+check "exec-group returns the command's status" exec_group_status
+exec_group_rejects() {
+  ! "$RELAY" --exec-group relative </dev/null 2>/dev/null && ! "$RELAY" --exec-group </dev/null 2>/dev/null
+}
+check "exec-group rejects a missing or relative command" exec_group_rejects
+exec_group_forwards() {
+  local pidfile="$WORK/group.pid" wrapper status child state
+  "$RELAY" --exec-group /bin/sh -c 'sleep 30 & echo $! > "$0"; wait' "$pidfile" </dev/null &
+  wrapper=$!
+  for _ in $(seq 1 100); do [[ -s "$pidfile" ]] && break; sleep 0.05; done
+  child="$(cat "$pidfile" 2>/dev/null)"
+  [[ -n "$child" ]] || return 1
+  kill -TERM "$wrapper"
+  wait "$wrapper"; status=$?
+  # The wrapper reports the shell's death by SIGTERM, and the background
+  # sleep in the same group got the signal too (gone, or a zombie until
+  # whatever adopted it reaps it).
+  [[ $status -eq 143 ]] || return 1
+  for _ in $(seq 1 40); do
+    state="$(ps -o stat= -p "$child" 2>/dev/null || true)"
+    [[ -z "$state" || "$state" == Z* ]] && return 0
+    sleep 0.05
+  done
+  return 1
+}
+check "exec-group forwards a signal to the whole group" exec_group_forwards
+
 # Unix echo server, then the relay in front of it.
 SOCK="$WORK/echo.sock"
 python3 -I - "$SOCK" <<'PY' &
@@ -160,6 +195,56 @@ loopback_only() {
   [[ "$listening" == *"127.0.0.1:$PORT"* && "$listening" != *"*:$PORT"* ]]
 }
 check "binds loopback only" loopback_only
+
+# pub: pairs run the other way: unix socket in, guest loopback TCP out.
+TCP_PORT="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
+python3 -I - "$TCP_PORT" <<'PY' &
+import socket, sys, threading
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("127.0.0.1", int(sys.argv[1])))
+server.listen(16)
+def handle(conn):
+    with conn:
+        while True:
+            data = conn.recv(65536)
+            if not data:
+                return
+            conn.sendall(data)
+while True:
+    conn, _ = server.accept()
+    threading.Thread(target=handle, args=(conn,), daemon=True).start()
+PY
+PIDS+=($!)
+disown
+PUB_SOCK="$WORK/pub.sock"
+"$RELAY" "pub:$TCP_PORT=$PUB_SOCK" > "$WORK/pub.out" 2> "$WORK/pub.err" &
+PIDS+=($!)
+disown
+for _ in $(seq 1 100); do grep -q ready "$WORK/pub.out" 2>/dev/null && break; sleep 0.05; done
+publish_roundtrip() {
+  python3 -I - "$PUB_SOCK" <<'PY'
+import socket, sys
+payload = bytes((i * 13 + 1) % 256 for i in range(300000))
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(5)
+s.connect(sys.argv[1])
+s.sendall(payload)
+s.shutdown(socket.SHUT_WR)
+got = b""
+while True:
+    chunk = s.recv(65536)
+    if not chunk:
+        break
+    got += chunk
+sys.exit(0 if got == payload else 1)
+PY
+}
+check "pub pair relays a unix connection to guest loopback" publish_roundtrip
+publish_socket_private() {
+  [[ "$(stat -c %a "$PUB_SOCK" 2>/dev/null || stat -f %Lp "$PUB_SOCK")" == 600 ]]
+}
+check "pub socket is owner-only" publish_socket_private
 
 if [[ "$fails" -ne 0 ]]; then
   printf "rv-guest-relay tests: %d failed\n" "$fails"

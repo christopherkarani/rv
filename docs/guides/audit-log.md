@@ -284,6 +284,7 @@ writer) gets its area's `*-other` code rather than none.
 | `rv.secret.aws-unsigned-payload` | `secret.use`, `secret.misuse` | `awsUnsignedPayload` |
 | `rv.secret.aws-credentials-in-response` | `secret.use`, `secret.misuse` | `awsCredentialsInResponse` |
 | `rv.secret.request-timeout` | `secret.use`, `secret.misuse` | `requestTimeout` |
+| `rv.secret.edge-stopped` | `secret.use`, `secret.misuse` | `edgeStopped`: a box's edge rules stop the request |
 | `rv.secret.refused-other` | `secret.use`, `secret.misuse` | No refusal recorded, or one rv does not know |
 | `rv.admission.denied` | `admission` | The runtime action was denied |
 | `rv.admission.rejected` | `admission` | The runtime action was rejected before review |

@@ -122,9 +122,16 @@ final class WorkspaceSessionSupervisor: Sendable {
     private let boundary: WorkspaceInodeBoundary
     private let lifecycleLog: WorkspaceLifecycleStore
     private let ownerLock: WorkspaceOwnerLock
-    /// Live Agent Instances this workspace host owns. Launches without an
-    /// Agent Definition mint no instance and keep the legacy behavior.
+    /// Live Agent Instances this workspace host owns. A box runtime
+    /// launched without an Agent Definition carries `BoxRuntimeIdentity`
+    /// (plan piece 4.4) and otherwise keeps the legacy behavior.
     let agentInstances: AgentInstanceRegistry
+    /// What this project's boxes upload to hosts rv hasn't seen (plan piece
+    /// 4.5), shared by every runtime's egress proxy.
+    let uploadMeter = ProjectUploadMeter()
+    /// The keys masked in this box copy (plan piece 5.3). Real values in
+    /// memory only; the gateway swaps them back for cage runtimes.
+    let boxCopyMask = Mutex(BoxCopySecretMask.Manifest())
     /// Ephemeral prepared identity launches. In-memory only; every entry
     /// is dropped when close is accepted. Preparation and closure nest
     /// store access inside the lifecycle lock (ordering: lifecycle, then
@@ -158,6 +165,8 @@ final class WorkspaceSessionSupervisor: Sendable {
     private let denialRecorder: (@Sendable (EgressProxyDenial) -> Void)?
     /// Leases profile `secrets` per launch; the gateway starts on first use.
     private let secretBroker: SecretLaunchBroker?
+    /// rv's config directory: where the box VM leaves its tree to come home.
+    private let boxConfigDirectory: URL?
 
     private init(
         id: WorkspaceSessionID,
@@ -190,6 +199,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         // still feed the review queue beside the production denial log,
         // per proxy (see makeEgressReview).
         self.reviewQueue = reviewConfigDirectory.map(NetworkReviewQueue.init(configDirectory:))
+        self.boxConfigDirectory = reviewConfigDirectory
         self.denialRecorder = denialRecorder
     }
 
@@ -386,6 +396,22 @@ final class WorkspaceSessionSupervisor: Sendable {
             releaseAdmission(owner: id.rawValue)
             return .failure(.apply(.workspaceInodeBoundaryFailed))
         }
+        // Plan 5.3: keys in the project's files become placeholders in the
+        // box copy before any runtime starts; publish puts the real ones back.
+        // Fails closed: a copy rv could not mask never reaches a runtime.
+        switch BoxCopySecretMask.maskTree(
+            root: URL(fileURLWithPath: directory.rawValue),
+            mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
+        {
+        case .failure(let refusal):
+            StderrWriter.write(Data(("rv: " + refusal.message + "\n").utf8))
+            // The refusal is the answer, whatever closing the unused box says.
+            _ = supervisor.finish(publish: false)
+            return .failure(.apply(.resourceStagingFailed(refusal.message)))
+        case .success(let masked):
+            if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
+            supervisor.boxCopyMask.withLock { $0 = masked }
+        }
         supervisor.beginLiveReview()
         return .success(supervisor)
     }
@@ -569,6 +595,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         selection: ResolvedAgentLaunch,
         arguments: [String],
         io: IsolatedIO,
+        wall wallKind: WorkspaceLaunchWallKind = .cage,
         host: WorkspaceHostID,
         generation: WorkspaceHostGeneration,
         requestID: UUID? = nil,
@@ -593,9 +620,24 @@ final class WorkspaceSessionSupervisor: Sendable {
         case .success(let profile):
             effectiveProfile = profile
         }
-        guard let command = IsolatedCommand(executable: selection.executable, arguments: arguments) else {
+        // Plan piece 1.2: the wall is resolved here and bound into the
+        // intent below, so the owner reviews (and the permit authorizes)
+        // the agent together with the wall it runs behind.
+        let walled: BoxIdentityWallLaunch
+        switch BoxIdentityWall.resolve(
+            kind: wallKind, named: kind.isNamed,
+            definitionID: selection.resolved.definition.id.rawValue,
+            hostExecutable: selection.executable, arguments: arguments,
+            profile: effectiveProfile
+        ) {
+        case .failure(.invalidCommand):
             return .failure(.invalidCommand)
+        case .failure(let refusal):
+            return .failure(.wallUnavailable(refusal))
+        case .success(let resolved):
+            walled = resolved
         }
+        let command = walled.command
         // M4: measure the custom executable now. The intent below records
         // the expected digest; the spawn commit re-measures adjacent to
         // posix_spawn, so a swap between prepare and spawn still refuses.
@@ -644,7 +686,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 workspaceSessionID: id,
                 workingDirectory: resolved,
                 arguments: arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         case .custom(let digest):
             intentResult = WorkspaceLaunchIntent.makeCustom(
@@ -653,7 +696,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 workspaceSessionID: id,
                 workingDirectory: resolved,
                 arguments: arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         }
         let intent: WorkspaceLaunchIntent
@@ -665,12 +709,20 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         let plan = compileContainedPlan(workspace: policyWorkspace)
         let compiled: IsolatedLaunchRequest
-        switch prepareSeatbelt(
-            plan.isolationPlan(), command,
-            resourceProfile: effectiveProfile,
-            legacyAgentIntegration: false,
-            gitIdentity: { _ in (nil, nil) }
-        ) {
+        let compiledResult: Result<IsolatedLaunchRequest, IsolationApplyError>
+        if let microVM = walled.microVM {
+            compiledResult = prepareMicroVM(
+                plan.isolationPlan(), command, options: microVM, resourceProfile: walled.profile
+            )
+        } else {
+            compiledResult = prepareSeatbelt(
+                plan.isolationPlan(), command,
+                resourceProfile: effectiveProfile,
+                legacyAgentIntegration: false,
+                gitIdentity: { _ in (nil, nil) }
+            )
+        }
+        switch compiledResult {
         case .failure(let error):
             return .failure(.preparationFailed(error))
         case .success(let request):
@@ -679,11 +731,18 @@ final class WorkspaceSessionSupervisor: Sendable {
         guard compiled.containedWorkspacePath == resolved else {
             return .failure(.preparationFailed(.workspacePathUnresolvable))
         }
-        guard let productive = compiled.productive else {
+        // A guest has no host productive facts (no host PATH, home or
+        // grants): the image defines them. The cage must have them.
+        guard let productive = compiled.productive
+            ?? (walled.microVM == nil ? nil : ProductiveWorkspaceResolution())
+        else {
             return .failure(.preparationFailed(.containedGuaranteesUnsupported))
         }
         let frozenHost = hostEnvironment ?? ProcessInfo.processInfo.environment
-        let entries = containedRuntimeEnvironment(
+        // A guest projects no host environment (`guestProjectionV1`): the
+        // spawn builds it from the image, the per-runtime proxy binding and
+        // the profile's forwarded names. The frozen snapshot is empty.
+        let entries: [String] = walled.microVM != nil ? [] : containedRuntimeEnvironment(
             workspace: resolved,
             io: io,
             agentBin: nil,
@@ -811,7 +870,8 @@ final class WorkspaceSessionSupervisor: Sendable {
         let outcome = establishRuntime(
             request: request,
             expectedWorkspacePath: prepared.resolvedWorkspacePath,
-            preparedEnvironment: prepared.environment.entries,
+            preparedEnvironment: prepared.launchRequest.microVMProfile == nil
+                ? prepared.environment.entries : nil,
             host: prepared.hook,
             stagingAgent: prepared.stagingAgent,
             sessionStore: sessionStore,
@@ -960,7 +1020,8 @@ final class WorkspaceSessionSupervisor: Sendable {
         let dispatched = establishRuntime(
             request: request,
             expectedWorkspacePath: prepared.resolvedWorkspacePath,
-            preparedEnvironment: prepared.environment.entries,
+            preparedEnvironment: prepared.launchRequest.microVMProfile == nil
+                ? prepared.environment.entries : nil,
             host: prepared.hook,
             stagingAgent: prepared.stagingAgent,
             sessionStore: sessionStore,
@@ -1114,15 +1175,25 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// correspond to the bound intent instead of having drifted after
     /// preparation.
     private func retainedIntentMatches(_ prepared: PreparedWorkspaceLaunch) -> Bool {
-        guard prepared.command.executable == prepared.selection.executable,
-            prepared.launchRequest.command == prepared.command,
-            prepared.launchRequest.containedWorkspacePath == prepared.resolvedWorkspacePath,
-            prepared.io == prepared.launchRequest.io,
-            case .success(let kind) = verifyPreparedSelection(prepared.selection),
+        guard case .success(let kind) = verifyPreparedSelection(prepared.selection),
             case .success(let effectiveProfile) = committedEffectiveProfile(
                 kind: kind, selection: prepared.selection
             ),
-            prepared.launchRequest.resources?.profile == effectiveProfile,
+            // The wall is re-derived from retained parts too: the bound
+            // wall kind must still yield the retained command, VM and profile.
+            case .success(let walled) = BoxIdentityWall.resolve(
+                kind: prepared.intent.wall.kind, named: kind.isNamed,
+                definitionID: prepared.selection.resolved.definition.id.rawValue,
+                hostExecutable: prepared.selection.executable,
+                arguments: prepared.command.arguments,
+                profile: effectiveProfile
+            ),
+            walled.command == prepared.command,
+            prepared.launchRequest.command == prepared.command,
+            prepared.launchRequest.microVMProfile?.options == walled.microVM,
+            prepared.launchRequest.containedWorkspacePath == prepared.resolvedWorkspacePath,
+            prepared.io == prepared.launchRequest.io,
+            prepared.launchRequest.resources?.profile == walled.profile,
             let intentIO = preparedLaunchIO(from: prepared.io)
         else {
             return false
@@ -1133,11 +1204,12 @@ final class WorkspaceSessionSupervisor: Sendable {
             rebuilt = WorkspaceLaunchIntent.makeNamed(
                 definition: definition,
                 revision: prepared.selection.resolved.revision,
-                resolvedExecutable: prepared.command.executable,
+                resolvedExecutable: prepared.selection.executable,
                 workspaceSessionID: prepared.binding.workspace,
                 workingDirectory: prepared.resolvedWorkspacePath,
                 arguments: prepared.command.arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         case .custom(let digest):
             rebuilt = WorkspaceLaunchIntent.makeCustom(
@@ -1146,7 +1218,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 workspaceSessionID: prepared.binding.workspace,
                 workingDirectory: prepared.resolvedWorkspacePath,
                 arguments: prepared.command.arguments,
-                io: intentIO
+                io: intentIO,
+                wall: walled.wall
             )
         }
         guard case .success(let intent) = rebuilt else {
@@ -1155,7 +1228,9 @@ final class WorkspaceSessionSupervisor: Sendable {
         return intent.canonicalDigest == prepared.intentDigest
     }
 
-    /// Legacy launches do not mint an AgentInstance, regardless of integration name.
+    /// Legacy launches mint no operator-defined AgentInstance. Each runtime
+    /// carries `BoxRuntimeIdentity` instead (plan piece 4.4): no authority,
+    /// only a principal its asks belong to, cage or micro-VM alike.
     ///
     /// Step 8 (F2): this entry takes no staging tag, so wire-selected
     /// credential staging is unrepresentable here. Filtered credentials
@@ -1171,6 +1246,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         launch(host: host, stagingAgent: nil, command: command, plan: plan,
                io: io, resourceProfile: resourceProfile, microVM: microVM, admission: admission,
                sessionStore: sessionStore, runningLimit: runningLimit, agentDefinition: nil,
+               runtimeIdentity: BoxRuntimeIdentity.definition(host: host),
                timeoutSeconds: timeoutSeconds)
     }
 
@@ -1217,13 +1293,16 @@ final class WorkspaceSessionSupervisor: Sendable {
         keychainReader: KeychainReader = .live,
         spawnFault: RuntimeSpawnFault? = nil,
         agentDefinition: AgentDefinition? = nil,
+        runtimeIdentity: AgentDefinition? = nil,
         timeoutSeconds: UInt64? = nil
     ) -> Result<RunningRuntime, WorkspaceSessionError> {
         let request: IsolatedLaunchRequest
         let prepared: Result<IsolatedLaunchRequest, IsolationApplyError>
         if let microVM {
-            // Identity launches mint agent instances whose admission channel
-            // the guest cannot reach; only the legacy entry selects a VM.
+            // An identity launch reaches a VM only through prepare, permit,
+            // redeem (`prepareIdentityLaunch(wall:)`, plan piece 1.2), where
+            // the wall is bound into the intent the owner reviewed. This
+            // direct entry carries no intent, so it still refuses.
             guard agentDefinition == nil else {
                 return .failure(.apply(.backendMismatch))
             }
@@ -1256,7 +1335,10 @@ final class WorkspaceSessionSupervisor: Sendable {
             admission: admission,
             runningLimit: runningLimit,
             keychainReader: keychainReader,
-            agentDefinition: agentDefinition,
+            // `runtimeIdentity` names the principal only: preparation above
+            // still saw no definition, so the cage profile and VM refusal
+            // are unchanged.
+            agentDefinition: agentDefinition ?? runtimeIdentity,
             timeoutSeconds: timeoutSeconds
         )
     }
@@ -1333,7 +1415,12 @@ final class WorkspaceSessionSupervisor: Sendable {
                 _ = agentInstances.finishRuntime(session.id, reason: .establishmentFailed)
                 return .failure(error)
             case .success(let running):
-                guard agentDefinition == nil || activateRunningInstance(for: child) else {
+                // The box runtime identity (4.4) names a principal and
+                // grants nothing: a runtime that already ended before it
+                // could be activated (a quick `rv box -- echo`) still ran.
+                // Its asks then have no principal and fail closed.
+                let identityOnly = agentDefinition?.id.rawValue == AgentDefinitionStore.reservedBoxRuntimeID
+                guard agentDefinition == nil || activateRunningInstance(for: child) || identityOnly else {
                     // The runtime established but identity did not. Authority
                     // dies first, then the process is reaped; the launch
                     // reports failure either way.
@@ -1481,7 +1568,8 @@ final class WorkspaceSessionSupervisor: Sendable {
                 )
             ],
             record: denialRecorder ?? EgressProxy.productionDenialLog(),
-            review: makeEgressReview()
+            review: makeEgressReview(),
+            upload: uploadMeter
         )
         switch proxy.start() {
         case .success(let port):
@@ -1607,13 +1695,27 @@ final class WorkspaceSessionSupervisor: Sendable {
             guard keychainReader.allowsSecrets, let secretBroker else {
                 return .failure(.apply(.resourceStagingFailed("secrets are not available on this launch path")))
             }
-            switch secretBroker.lease(names: secretNames, agent: agentName) {
+            // A box agent's git secret is pinned to this project's remote.
+            let narrowing = BoxAgentLaunchStaging.narrowing(
+                agent: BoxAgentLaunchStaging.agent(
+                    executable: request.command.executable, arguments: request.command.arguments),
+                workspace: workspace)
+            switch secretBroker.lease(names: secretNames, agent: agentName, narrowing: narrowing) {
             case .failure(let error):
                 return .failure(.apply(.resourceStagingFailed(error.message)))
             case .success(let leased):
                 lease = leased
                 keychain += leased.environment
             }
+        }
+        // Plan 5.3: the cage and the box VM run on the masked box copy, so
+        // its masked keys are swapped back at the gateway (never over a
+        // variable already set). The VM's own copy keeps the placeholders
+        // of an earlier session; they are stable per project, so they match.
+        if keychainReader.allowsSecrets, let secretBroker {
+            let masked = secretBroker.leaseMasked(boxCopyMask.withLock { $0 }, taken: Set(keychain.map { $0.name }))
+            lease = lease.merging(masked)
+            keychain += masked.environment
         }
         // Per-runtime egress, minted before the commit lock: the port must
         // be known to freeze into the child's environment, and a socket bind
@@ -1849,7 +1951,11 @@ final class WorkspaceSessionSupervisor: Sendable {
         // `approve` rules ask through this runtime's admission channel.
         if let approver = child.live.admission.secretRequestApprover() {
             secretBroker?.bind(lease, approver: approver)
+            // Upload asks (4.5) go to the same surface.
+            child.egressProxy.bindUploadApprover(approver)
         }
+        // Box edge rules (GitHub, publish, AWS) read what leaves on rv's keys.
+        secretBroker?.guardEdge(lease, projectRoot: original.rawValue)
         let recorded = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .runtimeStarted,
@@ -2083,6 +2189,15 @@ final class WorkspaceSessionSupervisor: Sendable {
         state.withLock { $0.children[session.id]?.egressProxy }?.stop()
         _ = agentInstances.finishRuntime(session.id, reason: reason)
         secretBroker?.revoke(runtime: session.id.rawValue.uuidString)
+        // A box VM session left its tree beside the VM's disks: it comes
+        // into this workspace's box copy (never the real folder, so only
+        // while the box volume is still the one mounted there).
+        if let boxConfigDirectory, boundary.remainsEstablished(),
+            let layout = BoxVMHomecoming.layout(configDirectory: boxConfigDirectory, workspace: original.rawValue),
+            let line = BoxVMHomecoming.bringHome(layout: layout, boxRoot: original.rawValue)
+        {
+            StderrWriter.write(Data((line + "\n").utf8))
+        }
         let recorded = lifecycleLog.append(
             WorkspaceLifecycleRecord(
                 kind: .runtimeEnded,

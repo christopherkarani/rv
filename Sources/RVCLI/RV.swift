@@ -9,6 +9,9 @@ public struct RV: AsyncParsableCommand {
         subcommands: [
             Run.self,
             OpenCode.self,
+            ClaudeCommand.self,
+            CodexCommand.self,
+            AgyCommand.self,
             Workspace.self,
             BoxCommand.self,
             Test.self,

@@ -1,0 +1,106 @@
+name: agent-image
+
+# Builds rv's agent image (plan piece 1.1) from Packages/rv-microvm/image
+# for linux/arm64 and linux/amd64 and pushes it to the repository named in
+# agent-image.json (ghcr.io/christopherkarani/rv-agent:<version>). The run
+# prints the manifest-list digest; pin it in agent-image.json ("digest")
+# and BoxAgentImage.current in one commit, and `rv claude|codex|agy` boot
+# that exact image.
+#
+# One click from the Actions tab. Never runs on push or pull requests: a
+# published image is a release decision.
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Push to ghcr.io (off: build both platforms only)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: agent-image
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: build and push rv-agent
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      reference: ${{ steps.manifest.outputs.repository }}:${{ steps.manifest.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # build.sh stamps SOURCE_DATE_EPOCH from agent-image.json's last commit.
+          fetch-depth: 0
+
+      - name: Read the manifest
+        id: manifest
+        run: |
+          set -euo pipefail
+          manifest=Packages/rv-microvm/image/agent-image.json
+          echo "repository=$(jq -r .repository "$manifest")" >> "$GITHUB_OUTPUT"
+          echo "version=$(jq -r .version "$manifest")" >> "$GITHUB_OUTPUT"
+          Packages/rv-microvm/image/build.sh --print-args
+
+      - name: Set up QEMU (arm64 on an x86-64 runner)
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to ghcr.io
+        if: ${{ inputs.push }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build both platforms (no push)
+        if: ${{ !inputs.push }}
+        run: Packages/rv-microvm/image/build.sh
+
+      - name: Build and push both platforms
+        id: push
+        if: ${{ inputs.push }}
+        run: |
+          set -euo pipefail
+          out=$(Packages/rv-microvm/image/build.sh --push | tee /dev/stderr | tail -n 1)
+          digest=$(printf '%s' "$out" | tr -d '"[:space:]')
+          case "$digest" in
+            sha256:[0-9a-f]*) ;;
+            *) echo "no manifest-list digest in build.sh output: $out" >&2; exit 1 ;;
+          esac
+          [ "${#digest}" -eq 71 ] || { echo "malformed digest: $digest" >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Summary
+        if: ${{ inputs.push }}
+        env:
+          REPOSITORY: ${{ steps.manifest.outputs.repository }}
+          VERSION: ${{ steps.manifest.outputs.version }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            echo "### rv-agent ${VERSION}"
+            echo
+            echo "Pushed \`${REPOSITORY}:${VERSION}\` for linux/arm64 and linux/amd64."
+            echo
+            echo "Manifest-list digest: \`${DIGEST}\`"
+            echo
+            echo "Pin it in one commit:"
+            echo
+            echo "- \`Packages/rv-microvm/image/agent-image.json\`: \`\"digest\": \"${DIGEST}\"\`"
+            echo "- \`Sources/RVIsolation/BoxAgentImage.swift\` (\`BoxAgentImage.current\`): \`digest: \"${DIGEST}\"\`"
+            echo
+            echo "On the Mac: \`rv-microvm prepare --image ${REPOSITORY}@${DIGEST}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

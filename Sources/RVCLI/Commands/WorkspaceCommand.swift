@@ -1143,6 +1143,7 @@ enum WorkspaceCommandRun {
         case .workspaceClosed: "workspace is closed"
         case .runtimeNotFound: "runtime not found"
         case .invalidRequest: "invalid workspace request"
+        case .invalidRequestBecause(let why): "invalid workspace request: \(why)"
         case .requiresOperatorPermit: "operator permits not yet available"
         case .resourceProfileUnavailable: "runtime resource profile is unavailable"
         case .resourceStagingFailed(let detail): "runtime resource staging failed: \(detail) is unusable"

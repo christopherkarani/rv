@@ -24,6 +24,11 @@ public struct DoctorRenderer: FrameRenderer {
             lines.append("")
             lines.append(contentsOf: leftoversSection(leftovers, palette: palette))
         }
+        if let box = model.box {
+            lines.append("")
+            let ink = box.wall == "none" ? palette.mark : palette.fact
+            lines.append(contentsOf: [heading("Box", palette: palette), "  \(paint(box.line, slot: ink, reset: palette.reset))"])
+        }
         if let next = nextSection(model, palette: palette) {
             lines.append("")
             lines.append(contentsOf: next)

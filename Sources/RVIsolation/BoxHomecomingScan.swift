@@ -117,6 +117,10 @@ public enum BoxHomecomingScan {
                 if saved.changedAt <= startedAt, box.changedAt <= startedAt { return (true, nil) }
                 if BoxFileRead.sameBytes(savedPath, boxPath) == true { return (true, nil) }
             }
+            // Only the box copy's masked keys differ (plan 5.3): unchanged.
+            if BoxCopySecretMask.differsOnlyByMask(relative, savedPath: savedPath, boxPath: boxPath) {
+                return (true, nil)
+            }
             return (false, counted(old: saved.size, savedPath, new: box.size, boxPath))
         case (.file?, nil):
             return (false, counted(old: saved?.size ?? 0, savedPath, new: nil, nil))

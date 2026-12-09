@@ -140,7 +140,8 @@ actor WorkspaceOperatorCeremonyService {
             executable: params.executable,
             expectedDigest: params.expectedDigest,
             arguments: params.arguments,
-            io: params.io)
+            io: params.io,
+            wall: params.wall)
         emit(.hostPrepareRequested, operationID: nil, description: nil,
             outcome: "host \(binding.host.rawValue)")
         let prepared: HostPreparedLaunch
@@ -157,7 +158,8 @@ actor WorkspaceOperatorCeremonyService {
         let verified: VerifiedDescriptionBindings
         do {
             verified = try Self.verifiedBindings(
-                prepared.description, requestID: request.requestID, binding: current)
+                prepared.description, requestID: request.requestID, binding: current,
+                requestedWall: params.wall ?? .cage)
         } catch {
             throw WorkspaceOperatorCeremonyError.descriptionMismatch
         }
@@ -584,8 +586,21 @@ actor WorkspaceOperatorCeremonyService {
     static func verifiedBindings(
         _ description: HostPreparedDescriptionDTO,
         requestID: UUID,
-        binding: LiveHostBinding
+        binding: LiveHostBinding,
+        requestedWall: WorkspaceLaunchWallKind = .cage
     ) throws -> VerifiedDescriptionBindings {
+        // The wall the owner reviews must be the wall the CLI asked for, and
+        // a VM description must name a well-formed image and guest path.
+        guard let describedWall = description.wall, describedWall == requestedWall else {
+            throw WorkspaceOperatorCeremonyError.descriptionMismatch
+        }
+        if let image = description.vmImage, let guest = description.guestExecutable {
+            guard WorkspaceLaunchVM(image: image, guestExecutable: guest) != nil,
+                description.target == .named
+            else {
+                throw WorkspaceOperatorCeremonyError.descriptionMismatch
+            }
+        }
         guard description.requestID == requestID,
             description.workspaceSessionID == binding.workspace.rawValue,
             description.hostID == binding.host.rawValue,
@@ -818,7 +833,9 @@ actor WorkspaceOperatorCeremonyService {
             intentDigestHex: description.intentDigestHex,
             status: Self.status(status),
             advisoryExpiresWall: retained.createdWall
-                .addingTimeInterval(WorkspaceOperatorAuthorizationLimits.operationLifetime))
+                .addingTimeInterval(WorkspaceOperatorAuthorizationLimits.operationLifetime),
+            vmImage: description.vmImage,
+            guestExecutable: description.guestExecutable)
     }
 
     private func challengeDTO(_ challenge: OperatorAuthorizationChallenge) -> UIChallengeDTO {
