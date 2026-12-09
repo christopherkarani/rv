@@ -267,4 +267,47 @@ struct SecretsFromTests {
             || SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty
         #expect(nothingSaved)
     }
+
+    /// AC-006: a vault that cannot be read says so in the same words, after
+    /// the owner check and one read, and saves nothing.
+    @Test func anUnreadableVaultIsReportedWordForWord() async throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let reads = Mutex<[SecretSource]>([])
+        var environment = fixture.environment()
+        environment.resolver = SecretResolver { source in
+            reads.withLock { $0.append(source) }
+            return .failure(.notFound(source.locator))
+        }
+        let outcome = await SecretsFromRun.run(
+            name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
+            environment: environment, checker: .fixed(.works(200)), owner: .approves)
+        #expect(outcome == KeepRun.Outcome(
+            text: "✕ 1Password could not read op://Prod/Stripe/secret: not found: op://Prod/Stripe/secret · nothing saved\n",
+            code: 1))
+        #expect(reads.withLock { $0 } == [.onePassword(reference: "op://Prod/Stripe/secret")])
+    }
+
+    /// Every refusal the read can give saves nothing; the policy lines are
+    /// the ones the admission checks before the owner prompt print.
+    @Test func everyReadRefusalSavesNothing() {
+        let source = SecretSource.onePassword(reference: "op://Prod/Stripe/secret")
+        func text(_ refusal: SecretRefusal) -> String {
+            SecretsFromRun.readRefusal(refusal, field: "STRIPE_KEY", store: "1Password", source: source)
+        }
+        #expect(text(.policyInvalid("policy.json.sig does not verify"))
+            == "✕ organization policy is invalid: policy.json.sig does not verify · nothing saved\n")
+        #expect(text(.refused(secret: "STRIPE_KEY", .organizationPolicy(.source(kind: .onePassword))))
+            == "✕ organization policy: STRIPE_KEY uses a onePassword source, which is not allowed · nothing saved\n")
+        #expect(text(.refused(secret: "STRIPE_KEY", .resolution(.timedOut("op"))))
+            == "✕ 1Password could not read op://Prod/Stripe/secret: timed out: op · nothing saved\n")
+        let others: [SecretRefusal.Reason] = [
+            .gatewayOnly, .expired(at: Date(timeIntervalSince1970: 0)), .unusableToken, .unusableCredentials,
+            .unusableEnvironmentValue, .notText, .lineBreak,
+        ]
+        for reason in others {
+            #expect(text(.refused(secret: "STRIPE_KEY", reason))
+                == "✕ 1Password could not read op://Prod/Stripe/secret: the value could not be used · nothing saved\n")
+        }
+    }
 }

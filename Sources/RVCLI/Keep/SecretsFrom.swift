@@ -68,10 +68,12 @@ enum SecretsFromRun {
         {
             return KeepRun.Outcome(text: "✕ \(refused) · nothing saved\n", code: OwnerConfirmation.refusalExitCode)
         }
+        // Admits again as it reads; the `managed:` init, so an invalid policy admits nothing.
         let value: FoundKeyValue
-        switch environment.resolver.resolve(source) {
-        case .failure(let error):
-            return refuse("✕ \(store) could not read \(source.locator): \(error.message) · nothing saved\n")
+        switch SecretRelease(resolver: environment.resolver, managed: environment.managed)
+            .readSource(source, named: field)
+        {
+        case .failure(let refusal): return refuse(readRefusal(refusal, field: field, store: store, source: source))
         case .success(let resolved): value = FoundKeyValue(bytes: Data(resolved.revealed()))
         }
 
@@ -121,6 +123,24 @@ enum SecretsFromRun {
             return KeepRun.Outcome(text: "✕ \(failure.message) · nothing saved\n", code: failure.exitCode)
         }
         return KeepRun.Outcome(text: saved(secret, store: store, check: check), code: 0)
+    }
+
+    /// Why `--from` read nothing, or nothing usable. Every refusal saves nothing.
+    /// The policy lines match the admission checks before the owner prompt.
+    static func readRefusal(_ refusal: SecretRefusal, field: String, store: String, source: SecretSource) -> String {
+        switch refusal {
+        case .policyInvalid(let reason): return "✕ organization policy is invalid: \(reason) · nothing saved\n"
+        case .refused(_, let reason):
+            switch reason {
+            case .organizationPolicy(let rule):
+                return "✕ organization policy: \(rule.message(secret: field)) · nothing saved\n"
+            case .resolution(let error):
+                return "✕ \(store) could not read \(source.locator): \(error.message) · nothing saved\n"
+            case .gatewayOnly, .expired, .unusableToken, .unusableCredentials, .unusableEnvironmentValue, .notText,
+                .lineBreak:
+                return "✕ \(store) could not read \(source.locator): the value could not be used · nothing saved\n"
+            }
+        }
     }
 
     /// The three lines of v6's frame:
