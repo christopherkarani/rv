@@ -28,6 +28,15 @@ public struct ReleasedSecret: Sendable {
     public let version: String?
 }
 
+/// What a host-side scan read for one definition. Each read lands in one
+/// list, in read order, so one unreadable credential does not hide another.
+public struct HostScan: Sendable, Equatable {
+    /// The values the scan looks for.
+    public let values: [SecretValue]
+    /// Why each read that produced nothing usable failed.
+    public let unreadable: [SecretRefusal.Reason]
+}
+
 /// Why a release did not happen. A refused release resolves nothing after
 /// the refusal, and nothing at all when the refusal is found at admission.
 public enum SecretRefusal: Error, Sendable, Equatable {
@@ -116,26 +125,30 @@ public struct SecretRelease: Sendable {
     /// what the scan looks for. Delivers nothing, so only the source rule
     /// applies, and expiry and gateway-only do not.
     ///
-    /// The outer failure is a refusal found before any read. Each inner result
-    /// is one read, in order: an OAuth source reads its refresh token and
+    /// The failure is a refusal found before any read; a read that fails
+    /// lands in `unreadable`. An OAuth source reads its refresh token and
     /// client secret from the Keychain and never mints (minting would rotate
-    /// the token), so one unreadable credential does not hide the other. Any
-    /// other source is read once and split into its credential parts.
-    public func scanValues(
-        _ definition: SecretDefinition
-    ) -> Result<[Result<SecretValue, SecretRefusal.Reason>], SecretRefusal> {
+    /// the token). Any other source is read once and split into its credential parts.
+    public func scanValues(_ definition: SecretDefinition) -> Result<HostScan, SecretRefusal> {
         if let refusal = hostAdmission(definition.source, named: definition.name) { return .failure(refusal) }
         if case .oauth(let oauth) = definition.source {
-            return .success([oauth.refreshToken, oauth.clientSecret].compactMap { $0 }.map { item in
-                resolver.resolve(.keychain(service: item.service, account: item.account))
-                    .mapError(SecretRefusal.Reason.resolution)
-            })
+            var values: [SecretValue] = []
+            var unreadable: [SecretRefusal.Reason] = []
+            for item in [oauth.refreshToken, oauth.clientSecret].compactMap({ $0 }) {
+                switch resolver.resolve(.keychain(service: item.service, account: item.account)) {
+                case .success(let value): values.append(value)
+                case .failure(let error): unreadable.append(.resolution(error))
+                }
+            }
+            return .success(HostScan(values: values, unreadable: unreadable))
         }
         switch resolver.resolve(definition.source) {
-        case .failure(let error): return .success([.failure(.resolution(error))])
+        case .failure(let error): return .success(HostScan(values: [], unreadable: [.resolution(error)]))
         case .success(let value):
-            guard let parts = definition.credentialParts(value) else { return .success([.failure(.unusableCredentials)]) }
-            return .success(parts.map { .success($0) })
+            guard let parts = definition.credentialParts(value) else {
+                return .success(HostScan(values: [], unreadable: [.unusableCredentials]))
+            }
+            return .success(HostScan(values: parts, unreadable: []))
         }
     }
 

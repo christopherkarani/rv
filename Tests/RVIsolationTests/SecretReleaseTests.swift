@@ -36,6 +36,7 @@ struct SecretReleaseTests {
         let reads = Mutex(0)
         let sources = Mutex<[SecretSource]>([])
         let versions = Mutex(0)
+        let prefetches = Mutex(0)
         let value: @Sendable (SecretSource) -> Result<SecretValue, SecretResolutionError>
 
         init(_ value: @escaping @Sendable (SecretSource) -> Result<SecretValue, SecretResolutionError>) {
@@ -56,6 +57,10 @@ struct SecretReleaseTests {
                 version: { _ in
                     self.versions.withLock { $0 += 1 }
                     return "v1"
+                },
+                prefetch: { _ in
+                    self.prefetches.withLock { $0 += 1 }
+                    return [:]
                 })
         }
     }
@@ -233,11 +238,12 @@ struct SecretReleaseTests {
         #expect(result.failure == .refused(secret: "B", .resolution(.notFound("gone"))))
         #expect(provider.reads.withLock { $0 } == 1)
     }
+
     // MARK: Host-side reads (scan, keep --from)
 
     static func scan(
         _ definition: SecretDefinition, provider: Provider, managed: ManagedPolicyState = .none
-    ) -> Result<[Result<SecretValue, SecretRefusal.Reason>], SecretRefusal> {
+    ) -> Result<HostScan, SecretRefusal> {
         SecretRelease(resolver: provider.resolver, managed: managed, now: { start }).scanValues(definition)
     }
 
@@ -263,6 +269,7 @@ struct SecretReleaseTests {
             == .policyInvalid("x"))
         #expect(provider.reads.withLock { $0 } == 0)
         #expect(provider.versions.withLock { $0 } == 0)
+        #expect(provider.prefetches.withLock { $0 } == 0)
     }
 
     @Test func aForbiddenSourceIsRefusedBeforeAnyHostSideRead() throws {
@@ -276,6 +283,8 @@ struct SecretReleaseTests {
         #expect(Self.read(.hostEnvironment(variable: "A"), named: "A", provider: provider, managed: keychainOnly).failure
             == .refused(secret: "A", .organizationPolicy(.source(kind: .hostEnvironment))))
         #expect(provider.reads.withLock { $0 } == 0)
+        #expect(provider.versions.withLock { $0 } == 0)
+        #expect(provider.prefetches.withLock { $0 } == 0)
     }
 
     /// A host-side read delivers nothing, so only the source rule applies:
@@ -310,8 +319,9 @@ struct SecretReleaseTests {
             guard case .keychain(_, let account) = source else { return .failure(.failed("minted")) }
             return .success(SecretValue("value-\(account)")!)
         }
-        let reads = try Self.scan(Self.clientCredentials, provider: provider).get()
-        #expect(reads == [.success(SecretValue("value-cc-refresh")!), .success(SecretValue("value-cc-secret")!)])
+        let scan = try Self.scan(Self.clientCredentials, provider: provider).get()
+        #expect(scan == HostScan(
+            values: [SecretValue("value-cc-refresh")!, SecretValue("value-cc-secret")!], unreadable: []))
         #expect(provider.sources.withLock { $0 } == [
             .keychain(service: "rv.oauth", account: "cc-refresh"), .keychain(service: "rv.oauth", account: "cc-secret"),
         ])
@@ -319,7 +329,8 @@ struct SecretReleaseTests {
 
     @Test func scanningAnOAuthSecretWithoutAClientSecretReadsOnlyTheRefreshToken() throws {
         let provider = Provider(text: "rt")
-        #expect(try Self.scan(Self.oauth, provider: provider).get() == [.success(SecretValue("rt")!)])
+        #expect(try Self.scan(Self.oauth, provider: provider).get()
+            == HostScan(values: [SecretValue("rt")!], unreadable: []))
         #expect(provider.sources.withLock { $0 } == [.keychain(service: "rv.oauth", account: "api")])
     }
 
@@ -330,27 +341,30 @@ struct SecretReleaseTests {
                 ? .failure(.notFound("cc-secret")) : .success(SecretValue("rt")!)
         }
         #expect(try Self.scan(Self.clientCredentials, provider: provider).get()
-            == [.success(SecretValue("rt")!), .failure(.resolution(.notFound("cc-secret")))])
+            == HostScan(values: [SecretValue("rt")!], unreadable: [.resolution(.notFound("cc-secret"))]))
         #expect(provider.reads.withLock { $0 } == 2)
     }
 
     @Test func scanningAnAWSProfileLooksForEachCredential() throws {
         let set = #"{"Version":1,"AccessKeyId":"AKIAEXAMPLE","SecretAccessKey":"s3cr3t","SessionToken":"tok"}"#
-        #expect(try Self.scan(Self.aws, provider: Provider(text: set)).get()
-            == [.success(SecretValue("AKIAEXAMPLE")!), .success(SecretValue("s3cr3t")!), .success(SecretValue("tok")!)])
-        #expect(try Self.scan(Self.aws, provider: Provider(text: "{}")).get() == [.failure(.unusableCredentials)])
+        #expect(try Self.scan(Self.aws, provider: Provider(text: set)).get() == HostScan(
+            values: [SecretValue("AKIAEXAMPLE")!, SecretValue("s3cr3t")!, SecretValue("tok")!], unreadable: []))
+        #expect(try Self.scan(Self.aws, provider: Provider(text: "{}")).get()
+            == HostScan(values: [], unreadable: [.unusableCredentials]))
     }
 
     @Test func aPlainSecretScansAndReadsItsValue() throws {
         let provider = Provider(text: "plain")
-        #expect(try Self.scan(Self.environment("A"), provider: provider).get() == [.success(SecretValue("plain")!)])
+        #expect(try Self.scan(Self.environment("A"), provider: provider).get()
+            == HostScan(values: [SecretValue("plain")!], unreadable: []))
         #expect(try Self.read(.hostEnvironment(variable: "A"), named: "A", provider: provider).get() == SecretValue("plain"))
         #expect(provider.sources.withLock { $0 } == [.hostEnvironment(variable: "A"), .hostEnvironment(variable: "A")])
     }
 
     @Test func aProviderFailureNamesItsSecret() throws {
         let provider = Provider { _ in .failure(.notFound("gone")) }
-        #expect(try Self.scan(Self.environment("A"), provider: provider).get() == [.failure(.resolution(.notFound("gone")))])
+        #expect(try Self.scan(Self.environment("A"), provider: provider).get()
+            == HostScan(values: [], unreadable: [.resolution(.notFound("gone"))]))
         #expect(Self.read(.hostEnvironment(variable: "A"), named: "A", provider: provider).failure
             == .refused(secret: "A", .resolution(.notFound("gone"))))
     }
