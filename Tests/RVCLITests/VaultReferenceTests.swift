@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVPolicy
 import Synchronization
 import Testing
 @testable import RVCLI
@@ -216,6 +217,52 @@ struct SecretsFromTests {
             text: "✕ rv: owner check refused · nothing saved\n", code: OwnerConfirmation.refusalExitCode))
         #expect(asked.withLock { $0 } == ["keep DB_PASSWORD in rv, read from 1Password"])
         #expect(resolved.withLock { $0 } == 0)
+        let nothingSaved = try FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false
+            || SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty
+        #expect(nothingSaved)
+    }
+
+    /// Review: under an organization policy that forbids the reference's
+    /// source, or an invalid one, rv read the vault and probed the key live
+    /// before it refused. Admission comes before any read: no vault read, no
+    /// live check, and no owner prompt for a save the policy refuses anyway.
+    @Test func organizationPolicyIsAdmittedBeforeTheVaultIsRead() async throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let resolved = Mutex<Int>(0)
+        let probed = Mutex<Int>(0)
+        let asked = Mutex<Int>(0)
+        var environment = fixture.environment()
+        environment.resolver = SecretResolver { _ in
+            resolved.withLock { $0 += 1 }
+            return .success(SecretValue(FakeKeys.stripeTest)!)
+        }
+        let checker = KeyChecker { _, _ in
+            probed.withLock { $0 += 1 }
+            return .works(200)
+        }
+        let owner = KeepOwnerCheck { _ in
+            asked.withLock { $0 += 1 }
+            return nil
+        }
+        let forbidding = ManagedPolicyState.active(ManagedPolicyBundle(
+            policy: try ManagedPolicy.decode(Data(#"{"version":1,"secrets":{"allowedSources":["keychain"]}}"#.utf8)).get(),
+            sha256: "abc", isSigned: true, directory: "/managed"))
+        let cases: [(ManagedPolicyState, String)] = [
+            (forbidding, "✕ organization policy: STRIPE_KEY uses a onePassword source, which is not allowed · nothing saved\n"),
+            (.invalid("policy.json.sig does not verify"),
+             "✕ organization policy is invalid: policy.json.sig does not verify · nothing saved\n"),
+        ]
+        for (managed, text) in cases {
+            environment.managed = managed
+            let outcome = await SecretsFromRun.run(
+                name: "STRIPE_KEY", reference: "op://Prod/Stripe/secret", definition: nil, description: nil,
+                environment: environment, checker: checker, owner: owner)
+            #expect(outcome == KeepRun.Outcome(text: text, code: 1))
+        }
+        #expect(resolved.withLock { $0 } == 0, "a refused source must not be read")
+        #expect(probed.withLock { $0 } == 0, "a refused source must not be checked live")
+        #expect(asked.withLock { $0 } == 0, "a policy refusal needs no owner check")
         let nothingSaved = try FileManager.default.fileExists(atPath: fixture.secretsFile.path) == false
             || SecretsRun.configuration(fixture.environment()).get().secrets.isEmpty
         #expect(nothingSaved)
