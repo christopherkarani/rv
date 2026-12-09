@@ -62,6 +62,7 @@ Audience: implementer and reviewer agents.
   - `.enforced`: the configured mode was enforce.
   - `.observed(wouldBe: GatedVerdict.WouldBe?)`: the configured mode was observe, and the observe branch decided. `wouldBe` is nil when no preview ran.
   - `.observeFloored(FloorEffect)`: the configured mode was observe, but the enforce branch decided. `.raised` maps today's `observeOnlyStop == true`.
+  - `.leanWatched(wouldBe: GatedVerdict.WouldBe?)`: the configured mode was enforce, but a confirmed lean cut (`leanWatched`) returned the observe-shaped posture. It reads back as `guardMode .enforce`, `wouldBe` = payload, `observeOnlyStop` false. Added 2026-12-10 during T2: the three cases above cannot carry `(enforce, wouldBe, false)`, which `decideVerdict` produces today (LeanStopsTests.cutRuns pins it). `FloorEffect` is `package` because `Disposition` carries it. Types may live in a new `Sources/RVService/Disposition.swift` (file-lines ratchet).
 - **REQ-006**: `decideVerdict` returns a struct `Decided { result, effects, disposition }` in place of the 5-field tuple. Every early return maps to the disposition the old tuple meant:
   - The observe returns at G:672 and G:688 become `.observed`.
   - The ask-ran return becomes `.observeFloored(.none)` under configured observe, otherwise `.enforced`.
@@ -102,7 +103,7 @@ enum PostureRoute: Sendable, Equatable {
 
 // Sources/RVService/GatedEvaluate.swift
 enum WouldBeBasis: Sendable { case judged, packsOnly }
-enum FloorEffect: Sendable { case none, raised }
+package enum FloorEffect: Sendable { case none, raised }
 
 private enum Posture {
     case observed(EvaluationResult, wouldBe: EvaluationResult, basis: WouldBeBasis)
@@ -112,6 +113,7 @@ private enum Posture {
 package enum Disposition: Sendable, Equatable {
     case enforced
     case observed(wouldBe: GatedVerdict.WouldBe?)
+    case leanWatched(wouldBe: GatedVerdict.WouldBe?)
     case observeFloored(FloorEffect)
 }
 
