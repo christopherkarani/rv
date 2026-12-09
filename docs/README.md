@@ -49,7 +49,8 @@ Agent identity phase records (plan, request, review, and result per phase):
 [`phase2a3`](security/phase2a3), plus the
 [owner authentication status](security/phase-2-owner-authentication-status.md),
 [peer platform proof](security/phase-2-peer-platform-proof.md), and raw
-proof output in [`evidence`](security/evidence).
+proof output in [`evidence`](security/evidence). Raw phase logs were
+removed; [how to read them](security/PHASE-LOGS.md).
 
 ## Plans (`plans/`)
 

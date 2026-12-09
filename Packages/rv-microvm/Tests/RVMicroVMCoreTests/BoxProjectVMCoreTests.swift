@@ -45,6 +45,26 @@ struct BoxProjectVMCoreTests {
         #expect(classic.box == nil)
     }
 
+    /// gh in the box: `--gateway-port` names a relayed port of a box run.
+    @Test func theGatewayPortIsARelayedPortOfABoxRun() throws {
+        let id = String(repeating: "ab", count: 16)
+        func validate(relay: [Int], gateway: Int?, box: Bool = true) -> Result<RunOptions, MicroVMOptionError> {
+            RunOptions.validate(
+                root: "/state", image: "ghcr.io/christopherkarani/rv-agent:2026.12.0", workspace: "/Users/dev/app",
+                cpus: 2, memoryMiB: 2048, relayPorts: relay, forwardedEnvironment: [],
+                command: ["/usr/local/bin/claude"], handshakeDescriptor: nil, nonce: nil, hostCPUs: 8,
+                hostMemoryMiB: 16384, boxID: box ? id : nil, boxAgent: box ? "claude" : nil, gatewayPort: gateway)
+        }
+        #expect(try validate(relay: [41000, 41001], gateway: 41001).get().gatewayPort == 41001)
+        #expect(try validate(relay: [41000], gateway: nil).get().gatewayPort == nil)
+        guard case .failure(.box) = validate(relay: [41000], gateway: 41001),
+            case .failure(.box) = validate(relay: [41001], gateway: 41001, box: false)
+        else {
+            Issue.record("expected an unrelayed or one-shot gateway port to be refused")
+            return
+        }
+    }
+
     @Test func layoutLivesUnderTheRunnersStateRoot() throws {
         let id = try #require(BoxProjectID(String(repeating: "0", count: 32)))
         let layout = BoxProjectVMLayout(stateRoot: "/state", project: id)

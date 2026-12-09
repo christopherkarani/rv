@@ -74,7 +74,7 @@ final class HostRelay: Sendable {
         SocketBridge.bridge(client: client, upstream: upstream)
     }
 
-    private static func bindListener(path: String) -> Result<Int32, RelayError> {
+    static func bindListener(path: String) -> Result<Int32, RelayError> {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { return .failure(.socket(errno)) }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
@@ -102,6 +102,106 @@ final class HostRelay: Sendable {
             return .failure(.bind(path, code))
         }
         return .success(fd)
+    }
+}
+
+/// gh in the box (``BoxGitHubRelay``): the Mac end of the guest's
+/// `/run/rv/gh.sock`. Each connection's request head is read and checked
+/// (api.github.com only), the gateway's `/s/<secret>` route is put in front
+/// of its path, and the request goes to rv's gateway on `gatewayPort`; the
+/// rest is copied both ways. A head that does not arrive, or that the
+/// rewrite refuses, never reaches the gateway.
+final class GitHubAPIRelay: Sendable {
+    private let listener: Int32
+    private let path: String
+    private let gatewayPort: Int
+    private let stopped = Atomic<Bool>(false)
+    private let budget = BridgeBudget(limit: 32)
+
+    /// How long a client may take to send its request head.
+    static let headTimeoutMilliseconds: Int32 = 10_000
+
+    private init(listener: Int32, path: String, gatewayPort: Int) {
+        self.listener = listener
+        self.path = path
+        self.gatewayPort = gatewayPort
+    }
+
+    static func start(hostSocket: String, gatewayPort: Int) -> Result<GitHubAPIRelay, RelayError> {
+        switch HostRelay.bindListener(path: hostSocket) {
+        case .failure(let error):
+            return .failure(error)
+        case .success(let fd):
+            let relay = GitHubAPIRelay(listener: fd, path: hostSocket, gatewayPort: gatewayPort)
+            Thread.detachNewThread { [relay] in relay.acceptLoop() }
+            return .success(relay)
+        }
+    }
+
+    func stop() {
+        guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
+        unlink(path)
+    }
+
+    private func acceptLoop() {
+        defer { close(listener) }
+        while stopped.load(ordering: .acquiring) == false {
+            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+            if poll(&descriptor, 1, 250) <= 0 { continue }
+            let client = accept(listener, nil, nil)
+            if client < 0 { continue }
+            SocketBridge.suppressSigpipe(client)
+            guard budget.tryAcquire() else {
+                close(client)
+                continue
+            }
+            let port = gatewayPort
+            Thread.detachNewThread { [budget] in
+                Self.serve(client: client, gatewayPort: port)
+                budget.release()
+            }
+        }
+    }
+
+    private static func serve(client: Int32, gatewayPort: Int) {
+        var buffered: [UInt8] = []
+        var chunk = [UInt8](repeating: 0, count: 16_384)
+        while true {
+            switch BoxGitHubRelay.rewrite(buffered) {
+            case .incomplete:
+                var descriptor = pollfd(fd: client, events: Int16(POLLIN), revents: 0)
+                let count: Int
+                if poll(&descriptor, 1, headTimeoutMilliseconds) > 0 {
+                    count = chunk.withUnsafeMutableBytes { read(client, $0.baseAddress, $0.count) }
+                } else {
+                    count = 0
+                }
+                if count < 0, errno == EINTR { continue }
+                guard count > 0 else {
+                    close(client)
+                    return
+                }
+                buffered += chunk[..<count]
+            case .refuse(let answer):
+                _ = writeAll(client, answer)
+                close(client)
+                return
+            case .forward(let head):
+                guard let upstream = connectLoopback(port: gatewayPort) else {
+                    _ = writeAll(client, BoxGitHubRelay.response(502, "Bad Gateway", "rv: the gateway is not running"))
+                    close(client)
+                    return
+                }
+                SocketBridge.suppressSigpipe(upstream)
+                guard writeAll(upstream, head) else {
+                    close(upstream)
+                    close(client)
+                    return
+                }
+                SocketBridge.bridge(client: client, upstream: upstream)
+                return
+            }
+        }
     }
 }
 

@@ -336,18 +336,6 @@ public struct PendingApproval: Sendable, Equatable, Codable {
         return at
     }
 
-    /// Describes a resolved row; callers must separately prove live principal validity.
-    package func describesResolution(for subject: ApprovalSubject) -> Bool {
-        guard self.subject == subject, self.fingerprint == subject.fingerprint,
-            self.continuation == subject.continuation else { return false }
-        let fingerprint = subject.fingerprint
-        if case .retry(let retryFingerprint) = continuation, retryFingerprint != fingerprint {
-            return false
-        }
-        guard case .resolved(let resolution) = state else { return false }
-        return resolution.decision.authorizesExactAction
-    }
-
     private enum CodingKeys: String, CodingKey {
         case id
         case subject

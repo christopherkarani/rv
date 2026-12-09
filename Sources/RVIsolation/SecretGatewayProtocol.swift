@@ -318,7 +318,7 @@ public enum GatewayRefusal: String, Error, Equatable, Sendable, CaseIterable {
         case .repeatedPlaceholder: "placeholder may appear once per surface (header, query, path)"
         case .outsideAllowRules: "method and path are outside this secret's allow rules"
         case .ambiguousPath: "path has encoded separators, dot segments, or ;; send it plainly"
-        case .auditUnavailable: "the audit log could not record this request, so it was not forwarded"
+        case .auditUnavailable: "the audit log could not record this request (is the disk full?), so it was not forwarded"
         case .runtimeMismatch: "placeholder was presented from outside the runtime it was issued to"
         case .runtimeUnverified: "the gateway could not confirm this connection comes from the placeholder's runtime"
         case .expired: "the secret has expired; store a new value with `\(CommandVocabulary.Alias.secretsAdd.invocation)` and a later --expires"

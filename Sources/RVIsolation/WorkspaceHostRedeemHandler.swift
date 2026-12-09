@@ -98,13 +98,6 @@ struct HostRedemptionCommit: Sendable, Equatable {
     }
 }
 
-/// Fresh runtime identity established by one accepted redemption.
-/// Identifiers for audit attribution only.
-struct RedeemedIdentityLaunch: Sendable, Equatable {
-    let runtime: RuntimeSessionID
-    let instance: AgentInstanceID
-}
-
 /// Terminal outcome of one redemption attempt.
 ///
 /// `accepted` reports whether the prepared→accepted transition committed

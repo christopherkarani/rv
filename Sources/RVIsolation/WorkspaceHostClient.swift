@@ -770,12 +770,6 @@ public final class WorkspaceClient: Sendable {
         io.withLock { $0.supportsEnsureTerminalRuntime = value }
     }
 
-    /// Forces the resource-profile gate for tests. Production sets this once
-    /// from the capabilities negotiation in `connect`.
-    func testingSetSupportsResourceProfiles(_ value: Bool) {
-        io.withLock { $0.supportsResourceProfiles = value }
-    }
-
     private func ensureTerminalRuntimeOnLegacyHost(
         executable: String,
         arguments: [String],

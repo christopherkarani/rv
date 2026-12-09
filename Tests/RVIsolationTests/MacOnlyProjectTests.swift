@@ -24,6 +24,14 @@ struct MacOnlyProjectTests {
         #expect(evidence == .xcodeProject("ios/Runner.xcworkspace"))
     }
 
+    @Test func swiftPMsOwnHiddenFolderIsNotAPlayground() {
+        // Xcode and SwiftPM keep `.swiftpm/` in every package (rv's own
+        // repo has one): a Linux-buildable package must stay in the VM.
+        let names = [".swiftpm", ".swiftpm/xcode", "Package.swift", "Sources", "tools/.playground"]
+        #expect(MacOnlyProject.evidence(names: names, packageManifest: "platforms: [.macOS(.v14)]") == nil)
+        #expect(MacOnlyProject.evidence(names: ["demo/Sketch.swiftpm"], packageManifest: nil) == .playground("demo/Sketch.swiftpm"))
+    }
+
     @Test func playgroundsPodsAndGeneratorsCount() {
         #expect(MacOnlyProject.evidence(names: ["Sketch.swiftpm"], packageManifest: nil) == .playground("Sketch.swiftpm"))
         #expect(MacOnlyProject.evidence(names: ["Podfile", "src"], packageManifest: nil) == .appleDependencies("Podfile"))

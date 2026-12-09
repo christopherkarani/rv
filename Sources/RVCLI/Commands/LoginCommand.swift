@@ -190,11 +190,15 @@ enum LoginRun {
         return SecretsRun.remove(name: provider.secretName, environment: environment)
             .map { "Disconnected \(provider.displayName).\n" + $0 }
             .flatMap { text in
-                // Git in boxes shares the GitHub login's item: it goes too.
-                guard provider.id == "github", case .success(let configuration) = SecretsRun.configuration(environment),
-                    configuration.secret(named: BoxGitAccess.secretName) != nil
+                // Git and gh in boxes share the GitHub login's item: they go too.
+                guard provider.id == "github", case .success(let configuration) = SecretsRun.configuration(environment)
                 else { return .success(text) }
-                return SecretsRun.remove(name: BoxGitAccess.secretName, environment: environment).map { text + $0 }
+                var result: Result<String, CommandFailure> = .success(text)
+                for name in [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
+                where configuration.secret(named: name) != nil {
+                    result = result.flatMap { text in SecretsRun.remove(name: name, environment: environment).map { text + $0 } }
+                }
+                return result
             }
     }
 
