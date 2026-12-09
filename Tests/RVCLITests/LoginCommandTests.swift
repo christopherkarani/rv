@@ -208,6 +208,37 @@ struct LoginCommandTests {
             provider: codex, home: home, variables: ["OPENAI_API_KEY": "sk-rvph_" + String(repeating: "0", count: 32)]) == nil)
     }
 
+    @Test func claudeSignInReadsTheTokenItPrintedSoNothingIsPasted() throws {
+        let recipe = BoxAgentLogin.claude.recipe
+        let token = "sk-ant-oat01-" + String(repeating: "Qw3_", count: 20) + "AA"
+        let shown = "\u{1B}[2K\u{1B}[1m✓ Long-lived authentication token created\u{1B}[22m\r\n"
+            + "Your OAuth token (valid for 1 year):\r\n\r\n\u{1B}[33m\(token)\u{1B}[39m\r\n\r\n"
+            + "Store this token securely. You won't be able to see it again.\r\n"
+        var said = ""
+        let found = try LoginAgentSignIn.acquire(
+            recipe, readStdin: false, atTerminal: true, variables: [:],
+            run: { _, _ in .init(status: 0, output: Data(shown.utf8)) },
+            prompt: { Issue.record("no paste when the token was read"); return nil }, say: { said += $0 }).get()
+        #expect(found.value == Data(token.utf8))
+        #expect(said.contains("Paste") == false)
+        #expect(said.contains(token) == false)
+    }
+
+    @Test func aWrappedTokenIsJoinedAndAnUnclearOneFallsBackToThePaste() {
+        let head = "sk-ant-oat01-" + String(repeating: "a", count: 60)
+        let tail = String(repeating: "b", count: 37) + "AA"
+        let wrapped = "Your OAuth token:\n  \(head)\n  \(tail)\nStore this token securely.\n"
+        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(wrapped.utf8)) == head + tail)
+        let other = "sk-ant-oat01-" + String(repeating: "z", count: 90)
+        let two = "\(head)\(tail)\n\(other)\n"
+        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(two.utf8)) == nil)
+        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data("no token here\n".utf8)) == nil)
+        let cut = "│ sk-ant-oat01-" + String(repeating: "c", count: 40) + " │\n"
+        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(cut.utf8)) == nil)
+        let twice = "\(head)\(tail)\nexport CLAUDE_CODE_OAUTH_TOKEN=\(head)\(tail)\n"
+        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(twice.utf8)) == head + tail)
+    }
+
     @Test func claudeSignInRunsItsOwnCommandThenTakesThePastedToken() throws {
         let recipe = BoxAgentLogin.claude.recipe
         let token = "sk-ant-oat01-" + String(repeating: "Qw3_", count: 20)
@@ -215,7 +246,7 @@ struct LoginCommandTests {
         var said = ""
         let found = try LoginAgentSignIn.acquire(
             recipe, readStdin: false, atTerminal: true, variables: [:],
-            run: { executable, arguments in ran = [executable] + arguments; return 0 },
+            run: { executable, arguments in ran = [executable] + arguments; return .init(status: 0, output: nil) },
             prompt: { Data("\(token)\n".utf8) }, say: { said += $0 }).get()
         #expect(ran == ["claude", "setup-token"])
         #expect(found.value == Data(token.utf8))
@@ -224,7 +255,7 @@ struct LoginCommandTests {
         #expect(said.contains(token) == false)
 
         let failed = LoginAgentSignIn.acquire(
-            recipe, readStdin: false, atTerminal: true, variables: [:], run: { _, _ in 130 },
+            recipe, readStdin: false, atTerminal: true, variables: [:], run: { _, _ in .init(status: 130, output: nil) },
             prompt: { Issue.record("no prompt after a failed sign-in"); return nil }, say: { _ in })
         #expect((try? failed.get()) == nil)
         let missing = LoginAgentSignIn.acquire(
