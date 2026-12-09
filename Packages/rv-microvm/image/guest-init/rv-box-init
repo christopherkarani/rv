@@ -57,6 +57,31 @@ fail() { echo "rv-box-init: $*" >&2; exit 1; }
 run() {
     if [ "$dry" = 1 ]; then echo "$*"; else "$@"; fi
 }
+# The Mac volume's own bookkeeping at the top of a box copy (macOS makes
+# .fseventsd and friends on the box volume, root-owned and unreadable
+# through the share). Same list as WorkspaceFilesystemMetadata.
+is_volume_bookkeeping() {
+    case "$1" in
+        .fseventsd|.Trashes|.Spotlight-V100|.TemporaryItems|.DocumentRevisions-V100|.vol|'.HFS+ Private Directory Data'|.apdisk|.metadata_never_index) return 0 ;;
+    esac
+    return 1
+}
+# Copies the tree at $1 into $2, entry by entry, leaving out the volume's
+# bookkeeping at the top. --remove-destination: a link left in an earlier
+# copy is replaced, not written through (a link to a directory fails).
+seed_copy() {
+    if [ "$dry" = 1 ]; then
+        echo "cp -a --no-preserve=ownership --remove-destination $1/* $2/ (each top entry but volume bookkeeping)"
+        return 0
+    fi
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        name=${entry##*/}
+        # An unmatched glob stays as its own pattern.
+        [ -e "$entry" ] || [ -L "$entry" ] || continue
+        is_volume_bookkeeping "$name" && continue
+        cp -a --no-preserve=ownership --remove-destination "$entry" "$2/"
+    done
+}
 absolute() {
     case "$1" in
         /*) ;;
@@ -214,9 +239,7 @@ while IFS="$tab" read -r verb a b c extra || [ -n "${verb:-}" ]; do
             no_links "$b" "$c"
             run mkdir -p "$b"
             no_links "$b" "$c"
-            # --remove-destination: a link left in an earlier copy is
-            # replaced, not written through (a link to a directory fails).
-            run cp -a --no-preserve=ownership --remove-destination "$a/." "$b/"
+            seed_copy "$a" "$b"
             run chown -hR "$user:$user" "$b"
             run sync
             run touch "$c"
