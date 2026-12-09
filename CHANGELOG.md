@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Box: `gh` works inside the micro-VM on the GitHub login rv holds. The box gets a stand-in token and gh's config; each call goes through rv's gateway to api.github.com, where rv's GitHub rules apply: reads pass, merges and changes to main, release tags and writes to other repos ask, deleting main or the repo stops. Your login stays on the Mac. Downloads that redirect off api.github.com (`gh run download`, `gh release download`) are not wired yet.
 - `rv claude` picks up the MCP servers from your own Claude config by itself: a server that only runs on your Mac (such as wax) joins rv's gateway on first run after one confirmation, with no `rv mcp import` or `rv mcp trust`, and its tools don't ask (tool pins still do). Servers from a project's files still go through `rv mcp import`. A declined server isn't offered again.
 - Box: your enabled Claude Code plugins come along. The box's settings declare the marketplaces they come from, and Claude in the box fetches and loads them itself; marketplaces added from a folder on the Mac are left out.
 - Box home: a copied file (a skill, agent or command) you change on the Mac reaches the box on the next launch, unless the agent changed it inside the box. Needs the agent image rebuilt.
