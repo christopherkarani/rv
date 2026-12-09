@@ -918,13 +918,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvAskDoesNotAllow() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1)
     )
     #expect(result.threw == resetHardAskReason)
@@ -933,13 +927,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialConfirmIgnoredAskBlocks() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "once",
         secondStub: .stdout("", exit: 0)
@@ -953,13 +941,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialConfirmRejectDoesNotAllow() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "reject",
         secondStub: .stdout("", exit: 0)
@@ -971,13 +953,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialFetchConfirmIgnoredAskBlocks() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "fetch-once",
         secondStub: .stdout("", exit: 0)
@@ -991,13 +967,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialCreateAllowIsNotAPermit() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "allow",
         secondStub: .stdout("", exit: 0)
@@ -1009,13 +979,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialCreateNeverHappensWhenSubscribeThrows() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "once-204",
         permissionSubscribe: "throw",
@@ -1032,13 +996,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialCreateNeverHappensWhenSubscribeMissing() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "once-204",
         permissionSubscribe: "missing",
@@ -1054,13 +1012,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialMissingConfirmStillThrowsWhenSubscribeThrows() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "absent",
         permissionSubscribe: "throw",
@@ -1075,13 +1027,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialOnce204IgnoredWhenGet404s() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "once-204-404",
         permissionSubscribe: "throw",
@@ -1099,13 +1045,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialOnce204IgnoredWhenGetStaysPending() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "once-204-pending",
         permissionSubscribe: "missing",
@@ -1122,13 +1062,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialReject204StillThrows() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "reject-204",
         permissionSubscribe: "throw",
@@ -1144,13 +1078,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvOfficialOnce204IgnoredWhenSubscribeThrows() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         permissionReply: "once-204",
         permissionSubscribe: "throw",
@@ -1169,13 +1097,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvLegacyAskBlocks() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         confirmYes: true,
         secondStub: .stdout("", exit: 0)
@@ -1187,13 +1109,7 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 
 @Test func openCodeAdapter_sessionShellEnvLegacyAskBlocksOnce() async throws {
     let result = try await runOpenCodeAdapter(
-        event: [
-            "hook": "shell.env",
-            "cwd": "/tmp/ws",
-            "sessionID": "ses_1",
-            "callID": "call_1",
-            "command": "git reset --hard",
-        ],
+        event: openCodeResetHardEvent,
         stub: .stdout(askResetHardJSON, exit: 1),
         confirmYes: true,
         secondStub: .stdout(resetHardJSON, exit: 1)
@@ -1683,6 +1599,17 @@ private let missingShellCommandReason =
     "rv received a shell hook with no command text and blocked the command. Run it in Terminal."
 private let resetHardJSON =
     "{\"decision\":\"deny\",\"reason\":\"RV · Blocked. Destroys uncommitted changes. Use 'git stash' first.\",\"rule\":\"core.git/reset-hard\"}\n"
+/// OpenCode's `shell.env` hook for `git reset --hard` in /tmp/ws.
+/// Computed: `[String: Any]` is not Sendable, so it cannot be a global `let`.
+private var openCodeResetHardEvent: [String: Any] {
+    [
+        "hook": "shell.env",
+        "cwd": "/tmp/ws",
+        "sessionID": "ses_1",
+        "callID": "call_1",
+        "command": "git reset --hard",
+    ]
+}
 private let askResetHardJSON =
     "{\"decision\":\"ask\",\"reason\":\"Blocked git reset --hard (core.git/reset-hard). Run it in Terminal, or rv unlock.\",\"continuation\":\"hostNative\",\"rule\":\"core.git/reset-hard\",\"next\":\"Run it in Terminal, or rv unlock.\"}\n"
 private let wrapperResetHardCommand = "echo \"$(git reset --hard)\""
