@@ -194,6 +194,8 @@ package enum BoxGuestPlan {
         ]
         for folder in buildFolders {
             steps.append(.bind(source: "\(buildMount)/\(folder)", target: "\(projectPath)/\(folder)"))
+            // The bind made the folder as root; the agent installs into it.
+            steps.append(.own(path: "\(buildMount)/\(folder)"))
         }
         return .success(steps)
     }

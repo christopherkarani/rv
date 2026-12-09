@@ -47,6 +47,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- In the box: git and pip reach the internet (the proxy URL now carries a password beside its token; both refused a username-only proxy and prompted), `node_modules`, `.venv`, `target` and `.build` are owned by the agent, an agent's warm box no longer copies in empty `.git`/agent-config guard stubs (the copy is guarded on its way home instead), the `.mcp.json` guard reads `{"mcpServers":{}}` so Claude Code accepts it, and hooks, the status line and MCP servers that run a Mac program (`~/…`, `/Users/…`, Homebrew, `osascript`) stay on the Mac instead of failing in the box.
+
 - The micro-VM's first-start copy no longer fails on the box volume's `.fseventsd` (macOS makes it root-owned on the volume, and it shows through the share but can't be read): `rv-box-init` copies each top entry except the volume's bookkeeping, as the host side already skips it. Needs the agent image rebuilt.
 
 - `rv claude`, `rv codex` and `rv agy` read like one short story: a header (`◆ rv claude  ~/app`), the sign-in once (`✓ Signed in to Claude  [14s]`), a spinner that becomes `✓ Box ready  Linux micro-VM  [2.1s]`. The preflight's memory/disk/byte details and the profile line show with `--verbose` only; when the micro-VM can't run, one dim line names the cage and why (it used to say the agent "runs unboxed", which was wrong: it runs in the cage).

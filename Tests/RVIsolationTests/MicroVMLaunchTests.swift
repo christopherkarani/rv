@@ -177,7 +177,7 @@ struct MicroVMLaunchTests {
         })
         #expect(entries["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin")
         #expect(entries["HOME"] == "/Users/dev")
-        #expect(entries["RV_GUEST_HTTPS_PROXY"] == "http://cafe01@127.0.0.1:41000")
+        #expect(entries["RV_GUEST_HTTPS_PROXY"] == "http://cafe01:rv@127.0.0.1:41000")
         #expect(entries["RV_GUEST_MODE"] == "ci")
         #expect(entries["RV_GUEST_REGION"] == "eu-west-1")
         #expect(entries["RV_GUEST_API_TOKEN"] == "tok")
@@ -354,7 +354,8 @@ struct MicroVMControlPlaceholderTests {
                     "an empty \(dir) is mounted read-only whole")
         }
         let mcp = try String(contentsOf: ws.appendingPathComponent(".mcp.json"), encoding: .utf8)
-        #expect(mcp == "{}\n")
+        // Claude Code rejects an .mcp.json without mcpServers.
+        #expect(mcp == "{\"mcpServers\":{}}\n")
         #expect(try Data(contentsOf: ws.appendingPathComponent(".envrc")).isEmpty)
         #expect(exists(ws, "opencode.json") && exists(ws, "opencode.jsonc"))
         registry.release(workspace: ws.path)
@@ -404,7 +405,7 @@ struct MicroVMControlPlaceholderTests {
         defer { try? FileManager.default.removeItem(at: ws) }
         let registry = MicroVMControlPlaceholders()
         try registry.acquire(workspace: ws.path).get()
-        try "{\"mcpServers\":{}}\n".write(to: ws.appendingPathComponent(".mcp.json"), atomically: false, encoding: .utf8)
+        try "{\"mcpServers\":{\"x\":{}}}\n".write(to: ws.appendingPathComponent(".mcp.json"), atomically: false, encoding: .utf8)
         registry.release(workspace: ws.path)
         #expect(exists(ws, ".mcp.json"))
         #expect(exists(ws, "opencode.json") == false)

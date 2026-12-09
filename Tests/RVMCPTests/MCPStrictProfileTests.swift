@@ -157,7 +157,7 @@ struct MCPStrictProfileTests {
         let environment = MCPSandbox.proxyEnvironment(
             ["NO_PROXY": "*", "no_proxy": "*", "PATH": "/bin"], port: 4321, credential: "abc")
         for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"] {
-            #expect(environment[key] == "http://abc@127.0.0.1:4321", "\(key)")
+            #expect(environment[key] == "http://abc:rv@127.0.0.1:4321", "\(key)")
         }
         #expect(environment["NODE_USE_ENV_PROXY"] == "1")
         #expect(environment["NO_PROXY"] == nil && environment["no_proxy"] == nil)
@@ -400,7 +400,7 @@ struct MCPStrictProfileTests {
         let both = MCPSandbox.cageNetwork(base, proxy: (4321, "abc"), reach: .secretsGateway(port: 5151))
         #expect(both.loopbackPorts == [4321, 5151])
         #expect(both.environment["NO_PROXY"] == "127.0.0.1" && both.environment["no_proxy"] == "127.0.0.1")
-        #expect(both.environment["HTTPS_PROXY"] == "http://abc@127.0.0.1:4321")
+        #expect(both.environment["HTTPS_PROXY"] == "http://abc:rv@127.0.0.1:4321")
         let gatewayOnly = MCPSandbox.cageNetwork(base, proxy: nil, reach: .secretsGateway(port: 5151))
         #expect(gatewayOnly.loopbackPorts == [5151])
         #expect(gatewayOnly.environment == base)

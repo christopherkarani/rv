@@ -71,7 +71,10 @@ struct BoxProjectVMTests {
         #expect(steps.contains(.mountDisk(device: "/dev/vdc", at: "/home/rv")))
         #expect(steps.contains(.mountDisk(device: "/dev/vdd", at: "/rv/build")))
         for folder in ["node_modules", ".venv", "target", ".build"] {
-            #expect(steps.contains(.bind(source: "/rv/build/\(folder)", target: "/Users/me/app/\(folder)")))
+            let bind = try #require(steps.firstIndex(of: .bind(source: "/rv/build/\(folder)", target: "/Users/me/app/\(folder)")))
+            // The agent installs into it: owned by the guest user once made.
+            let own = try #require(steps.firstIndex(of: .own(path: "/rv/build/\(folder)")))
+            #expect(own > bind)
         }
     }
 

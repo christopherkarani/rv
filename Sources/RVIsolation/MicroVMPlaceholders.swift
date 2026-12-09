@@ -194,9 +194,13 @@ enum MicroVMControlLayout {
 
     static let roots: [Node] = ProtectedWorkspacePaths.roots
 
-    /// `{}` for JSON config, so a guest tool reads an empty object; empty
-    /// otherwise (`.git/config`, `config.toml` and `.envrc` accept that).
+    /// `{}` for JSON config, so a guest tool reads an empty object, and an
+    /// empty server list for MCP config (Claude Code rejects `.mcp.json`
+    /// without `mcpServers`); empty otherwise (`.git/config`, `config.toml`
+    /// and `.envrc` accept that).
     static func placeholderContents(_ name: String) -> [UInt8] {
-        name.hasSuffix(".json") || name.hasSuffix(".jsonc") ? Array("{}\n".utf8) : []
+        let file = (name as NSString).lastPathComponent
+        if file == ".mcp.json" || file == "mcp.json" { return Array("{\"mcpServers\":{}}\n".utf8) }
+        return name.hasSuffix(".json") || name.hasSuffix(".jsonc") ? Array("{}\n".utf8) : []
     }
 }
