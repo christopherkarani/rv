@@ -25,6 +25,14 @@ private func fixtureTemporaryDirectory() -> URL {
     return URL(fileURLWithPath: resolved, isDirectory: true)
 }
 
+/// Creates `path` when it is absent. Returns whether this call created it,
+/// so the test removes only what it made.
+private func createDirectoryIfMissing(_ path: String) throws -> Bool {
+    guard FileManager.default.fileExists(atPath: path) == false else { return false }
+    try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+    return true
+}
+
 @Suite("MCP sandbox directory creation")
 struct MCPSandboxCreateTests {
     /// These tests create and remove `/private/tmp/future-keys` and
@@ -979,14 +987,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         defer {
             if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
             if createdAnchor { try? FileManager.default.removeItem(atPath: anchor) }
@@ -1034,14 +1036,8 @@ struct MCPSandboxCreateTests {
         }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         defer {
             if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
             if createdAnchor { try? FileManager.default.removeItem(atPath: anchor) }
@@ -1078,14 +1074,8 @@ struct MCPSandboxCreateTests {
         defer { Self.hostPrivateTmpLock.unlock() }
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         defer {
             if createdOpened { try? FileManager.default.removeItem(atPath: opened) }
             if createdAnchor { try? FileManager.default.removeItem(atPath: anchor) }
@@ -1115,14 +1105,8 @@ struct MCPSandboxCreateTests {
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
         let hostFoo = anchor + "/foo"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
         if fooExisted {
             try FileManager.default.removeItem(atPath: hostFoo)
@@ -1166,14 +1150,8 @@ struct MCPSandboxCreateTests {
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
         let hostFoo = anchor + "/foo"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
         if fooExisted {
             try FileManager.default.removeItem(atPath: hostFoo)
@@ -1214,14 +1192,8 @@ struct MCPSandboxCreateTests {
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
         let hostFoo = anchor + "/foo"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
         if fooExisted {
             try FileManager.default.removeItem(atPath: hostFoo)
@@ -1264,14 +1236,8 @@ struct MCPSandboxCreateTests {
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
         let hostFoo = anchor + "/foo"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
         if fooExisted {
             try FileManager.default.removeItem(atPath: hostFoo)
@@ -1313,14 +1279,8 @@ struct MCPSandboxCreateTests {
         let opened = "/private/tmp/future-keys"
         let anchor = "/private/tmp/anchor"
         let hostFoo = anchor + "/foo"
-        let createdOpened = FileManager.default.fileExists(atPath: opened) == false
-        let createdAnchor = FileManager.default.fileExists(atPath: anchor) == false
-        if createdOpened {
-            try FileManager.default.createDirectory(atPath: opened, withIntermediateDirectories: true)
-        }
-        if createdAnchor {
-            try FileManager.default.createDirectory(atPath: anchor, withIntermediateDirectories: true)
-        }
+        let createdOpened = try createDirectoryIfMissing(opened)
+        let createdAnchor = try createDirectoryIfMissing(anchor)
         let fooExisted = FileManager.default.fileExists(atPath: hostFoo)
         if fooExisted {
             try FileManager.default.removeItem(atPath: hostFoo)
