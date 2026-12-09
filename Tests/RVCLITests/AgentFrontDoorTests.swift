@@ -340,6 +340,10 @@ struct BoxGitSecretTests {
             environment: environment).get()
         let ensured = try BoxGitSecret.ensure(environment: environment).get()
         #expect(ensured.secret(named: BoxGitAccess.secretName) != nil)
+        // gh in boxes gets its key from the same login, once.
+        let gh = try #require(ensured.secret(named: BoxGitHubAPI.secretName))
+        #expect(gh.source == ensured.secret(named: "GITHUB_TOKEN")?.source)
+        #expect(BoxGitSecret.missingGitHubAPI(ensured) == nil)
         let reloaded = try SecretsRun.configuration(environment).get()
         #expect(reloaded.secret(named: BoxGitAccess.secretName) == ensured.secret(named: BoxGitAccess.secretName))
         #expect(try BoxGitSecret.ensure(environment: environment).get() == reloaded)
@@ -359,6 +363,7 @@ extension BoxGitSecretTests {
         let after = try SecretsRun.configuration(environment).get()
         #expect(after.secret(named: "GITHUB_TOKEN") == nil)
         #expect(after.secret(named: BoxGitAccess.secretName) == nil)
+        #expect(after.secret(named: BoxGitHubAPI.secretName) == nil)
     }
 }
 

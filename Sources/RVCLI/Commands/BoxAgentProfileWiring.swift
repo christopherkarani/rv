@@ -38,10 +38,10 @@ enum BoxAgentProfileWiring: Equatable {
     }
 
     /// The secret names rv itself puts in a box profile for `word`: the
-    /// agent's possible logins and the git secret. Only these are ever
+    /// agent's possible logins, the git secret and gh's key. Only these are ever
     /// taken out of a profile rv made; a secret the user added stays.
     static func managedSecrets(agent word: String) -> Set<String> {
-        var names: Set<String> = [BoxGitAccess.secretName]
+        var names: Set<String> = [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
         switch BoxAgentLogin(agentName: word) {
         case .claude?: names.insert(BoxAgentHeldLogin.claudeToken.secretName)
         case .codex?:
@@ -153,30 +153,45 @@ enum BoxGitSecret {
         return BoxGitAccess.definition(sharing: login)
     }
 
-    /// Adds the definition when it is missing, or replaces the earlier
-    /// clone-only one. Nothing is read from the key store: the definition
-    /// only names the login's item.
+    /// gh's key for boxes (`RV_GH_GITHUB`), or nil when it is there
+    /// already (as rv or the user wrote it) or rv holds no GitHub login in
+    /// its key store.
+    static func missingGitHubAPI(_ configuration: SecretsConfiguration) -> SecretDefinition? {
+        guard let login = configuration.secret(named: "GITHUB_TOKEN"),
+            configuration.secret(named: BoxGitHubAPI.secretName) == nil
+        else { return nil }
+        return BoxGitHubAPI.definition(sharing: login)
+    }
+
+    /// Adds the git and gh definitions when they are missing, or replaces
+    /// the earlier clone-only git one. Nothing is read from the key store:
+    /// the definitions only name the login's item.
     static func ensure(environment: SecretsEnvironment) -> Result<SecretsConfiguration, CommandFailure> {
         let current: SecretsConfiguration
         switch SecretsRun.configuration(environment) {
         case .failure(let failure): return .failure(failure)
         case .success(let loaded): current = loaded
         }
-        guard let definition = missing(current) else { return .success(current) }
+        let definitions = [missing(current), missingGitHubAPI(current)].compactMap { $0 }
+        guard definitions.isEmpty == false else { return .success(current) }
         if let reason = environment.managed.invalidReason {
             return .failure(CommandFailure("organization policy is invalid: \(reason)"))
         }
-        if let reason = SecretOrganizationRules.violation(definition, policy: environment.managed.policy) {
-            return .failure(CommandFailure("organization policy: \(reason)"))
+        for definition in definitions {
+            if let reason = SecretOrganizationRules.violation(definition, policy: environment.managed.policy) {
+                return .failure(CommandFailure("organization policy: \(reason)"))
+            }
         }
         var updated = current
-        if let index = updated.secrets.firstIndex(where: { $0.name == definition.name }) {
-            var replaced = definition
-            replaced.description = updated.secrets[index].description ?? definition.description
-            replaced.expires = updated.secrets[index].expires
-            updated.secrets[index] = replaced
-        } else {
-            updated.secrets.append(definition)
+        for definition in definitions {
+            if let index = updated.secrets.firstIndex(where: { $0.name == definition.name }) {
+                var replaced = definition
+                replaced.description = updated.secrets[index].description ?? definition.description
+                replaced.expires = updated.secrets[index].expires
+                updated.secrets[index] = replaced
+            } else {
+                updated.secrets.append(definition)
+            }
         }
         switch SecretsConfiguration.decode(updated.encoded()) {
         case .failure(let error): return .failure(CommandFailure(error.message))

@@ -57,4 +57,25 @@ struct BoxMicroVMSeatTests {
         let mac = MicroVMProfile(workspacePath: "/w", options: try #require(MicroVMLaunchOptions(image: "dev", guest: .macOS)))
         #expect(microVMBoxSeat(profile: mac, command: claude) == nil)
     }
+
+    /// gh in the box reaches the gateway through the VM's relay: the seat
+    /// names the gateway port, only when it is relayed too.
+    @Test func aBoxSeatNamesTheGatewayPortForGh() throws {
+        let profile = MicroVMProfile(workspacePath: "/Users/ada/app", options: try #require(MicroVMLaunchOptions(image: Self.agentImage)))
+        let claude = try #require(IsolatedCommand(executable: "/usr/local/bin/claude", arguments: []))
+        let spawn = microVMSpawnCommand(
+            helper: "/opt/rv/rv-microvm", claim: nil, profile: profile, stateRoot: "/s", relayPorts: [41000, 41001],
+            forwardedNames: [], nonce: "n", command: claude, gatewayPort: 41001)
+        let flag = try #require(spawn.arguments.firstIndex(of: "--gateway-port"))
+        #expect(spawn.arguments[flag + 1] == "41001")
+        let unrelayed = microVMSpawnCommand(
+            helper: "/opt/rv/rv-microvm", claim: nil, profile: profile, stateRoot: "/s", relayPorts: [41000],
+            forwardedNames: [], nonce: "n", command: claude, gatewayPort: 41001)
+        #expect(unrelayed.arguments.contains("--gateway-port") == false)
+        let alpine = MicroVMProfile(workspacePath: "/w", options: try #require(MicroVMLaunchOptions(image: "alpine:3.20")))
+        let oneShot = microVMSpawnCommand(
+            helper: "/opt/rv/rv-microvm", claim: nil, profile: alpine, stateRoot: "/s", relayPorts: [41001],
+            forwardedNames: [], nonce: "n", command: claude, gatewayPort: 41001)
+        #expect(oneShot.arguments.contains("--gateway-port") == false)
+    }
 }
