@@ -123,12 +123,22 @@ public final class UnixSocketListener: Sendable {
     /// socket options are set.
     private let afterAccept: @Sendable () -> Void
     private let state = Mutex<ListenerState>(ListenerState())
-    private let queue = DispatchQueue(label: "rv.unix-socket")
+    /// A caller of this socket is waiting on the reply (a hook holds its
+    /// agent's tool call), so accept, the serve loop and the handler task
+    /// all run at user-initiated QoS, like the judge offload they hand to.
+    /// At the default QoS they queue behind every other default-QoS task
+    /// in the process: with one busy task per core, each yielding every
+    /// 20 ms, a `Hello` waited 11 s on a 14-core Mac (1-2 ms at
+    /// user-initiated), and missed its 5 s window on a 3-core CI runner.
+    static let serveQoS: DispatchQoS = .userInitiated
+    static let servePriority: TaskPriority = .userInitiated
+    private let queue = DispatchQueue(label: "rv.unix-socket", qos: UnixSocketListener.serveQoS)
     /// Connections serve here, never on `queue`: each `serve` loop blocks in
     /// `recv` for the life of its connection, so serving on the serial accept
     /// queue would starve every later accept behind the first connection.
     private let connections = DispatchQueue(
         label: "rv.unix-socket-connections",
+        qos: UnixSocketListener.serveQoS,
         attributes: .concurrent
     )
 
@@ -312,7 +322,7 @@ public final class UnixSocketListener: Sendable {
             let accepted = handshakeOK
             // Detached so a caller blocked on this reply cannot pin the
             // cooperative pool that has to run the actor.
-            Task.detached {
+            Task.detached(priority: Self.servePriority) {
                 // acceptOne already dropped every peer whose uid is not ours.
                 let incoming = await runtime.handleIncoming(
                     body, handshakeOK: accepted, sameUIDSocket: true, receivedAt: receivedAt)
