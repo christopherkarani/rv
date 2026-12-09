@@ -1,6 +1,9 @@
 complete -c rv -f
 complete -c rv -n "__fish_use_subcommand" -a "run" -d "Run a command with secrets as placeholders"
 complete -c rv -n "__fish_use_subcommand" -a "opencode" -d "Launch OpenCode with workspace write containment"
+complete -c rv -n "__fish_use_subcommand" -a "claude" -d "Run Claude Code in a box on the login rv holds"
+complete -c rv -n "__fish_use_subcommand" -a "codex" -d "Run Codex in a box on the login rv holds"
+complete -c rv -n "__fish_use_subcommand" -a "agy" -d "Run Antigravity CLI in a box on the Gemini key rv holds"
 complete -c rv -n "__fish_use_subcommand" -a "box" -d "Run an agent in a box for this repo"
 complete -c rv -n "__fish_use_subcommand" -a "workspace" -d "Attach to the persistent workspace host"
 complete -c rv -n "__fish_use_subcommand" -a "test" -d "Evaluate a command"

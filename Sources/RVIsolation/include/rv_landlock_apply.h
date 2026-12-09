@@ -37,6 +37,14 @@ int rv_landlock_confine(int argc, char **argv, int *kernel_abi, int *tcp_port);
 /* The port the request names: the port, 0 for none, -1 when malformed. */
 int rv_landlock_confine_port(int argc, char **argv);
 
+/* Whether the request asks for loopback listening (--listen loopback):
+ * 1, 0, or -1 when malformed or asked without a --tcp port. */
+int rv_landlock_confine_listens(int argc, char **argv);
+
+/* Whether the request asks the connector to judge signals on every
+ * kernel (--signals connector): 1, 0, or -1 when asked without --listen. */
+int rv_landlock_confine_signals(int argc, char **argv);
+
 /* The running kernel's Landlock ABI; 0 when it has none. */
 int rv_landlock_abi(void);
 

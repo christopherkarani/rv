@@ -103,6 +103,14 @@ private struct ReviewDetailView: View {
                     // not imply the bytes were verified.
                     row("Content digest (unverified)", short(digest))
                 }
+                // The wall is part of what this approval authorizes.
+                if let image = bundle.item.vmImage, let guest = bundle.item.guestExecutable {
+                    row("Wall", "Linux micro-VM")
+                    row("Image", image)
+                    row("Runs in the VM", guest)
+                } else {
+                    row("Wall", "Cage on this Mac")
+                }
                 row("Working directory", bundle.item.workingDirectory)
                 row("Arguments", bundle.item.arguments.joined(separator: " "))
                 row("IO", ioText(bundle.item.io))

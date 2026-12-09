@@ -67,6 +67,8 @@ public enum WorkspaceClientFailure: Error, Sendable, Equatable {
     case workspaceClosed
     case runtimeNotFound
     case invalidRequest
+    /// `invalidRequest` with the host's reason (`rv box --verbose`).
+    case invalidRequestBecause(String)
     /// The host reserves the operation for the prepare→permit→redeem
     /// ceremony and refused to execute it directly.
     case requiresOperatorPermit
@@ -1051,7 +1053,7 @@ private func clientFailure(_ code: WorkspaceControlCode, detail: String?) -> Wor
     case .workspaceClosing: .workspaceClosing
     case .workspaceClosed: .workspaceClosed
     case .runtimeNotFound: .runtimeNotFound
-    case .invalidRequest: .invalidRequest
+    case .invalidRequest: detail.map { .invalidRequestBecause($0) } ?? .invalidRequest
     case .requiresOperatorPermit: .requiresOperatorPermit
     case .resourceProfileUnavailable: .resourceProfileUnavailable
     case .resourceStagingFailed: .resourceStagingFailed(detail ?? "unknown grant")

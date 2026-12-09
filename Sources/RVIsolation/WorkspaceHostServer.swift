@@ -485,7 +485,7 @@ final class WorkspaceHostServer: Sendable {
         // handlers, which answer `runtimeNotFound`.
         if let runtime = message.payload.targetRuntime {
             let bound = supervisor.agentInstances.instance(
-                forRuntime: RuntimeSessionID(rawValue: runtime)) != nil
+                forRuntime: RuntimeSessionID(rawValue: runtime))?.cameThroughPermit ?? false
             guard WorkspaceOperationAuthorization.permits(
                 op, peer: connection.peer, runtimeHasAgentInstance: bound)
             else {
@@ -499,7 +499,7 @@ final class WorkspaceHostServer: Sendable {
             let bound = supervisor.runtimeFacts().contains { fact in
                 fact.running
                     && supervisor.agentInstances.instance(
-                        forRuntime: RuntimeSessionID(rawValue: fact.id)) != nil
+                        forRuntime: RuntimeSessionID(rawValue: fact.id))?.cameThroughPermit ?? false
             }
             guard WorkspaceOperationAuthorization.permits(
                 op, peer: connection.peer, runtimeHasAgentInstance: bound)
@@ -802,7 +802,7 @@ final class WorkspaceHostServer: Sendable {
         case .failure(.apply(.resourceStagingFailed(let detail))):
             return failure(message, .resourceStagingFailed, detail: detail)
         case .failure(let error):
-            return failure(message, workspaceControlCode(error))
+            return failure(message, workspaceControlCode(error), detail: workspaceControlDetail(error))
         case .success(let running):
             let fact = supervisor.runtimeFacts().first { $0.id == running.id.rawValue }
             supervisor.pruneFinishedRuntimes(limit: WorkspaceControlLimits.maxRuntimes)

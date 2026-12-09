@@ -88,4 +88,24 @@ struct OperatorCommandTests {
             "--definition", "d", "--", "--flag", "value"])
         #expect(params.arguments == ["--flag", "value"])
     }
+
+    @Test func wallDefaultsToTheCageAndKeepsCageBytes() throws {
+        let params = try propose(["--workspace", "/tmp/p", "--definition", "claude"])
+        #expect(params.wall == nil)
+    }
+
+    @Test func linuxVMWallForNamedAgents() throws {
+        let params = try propose(["--workspace", "/tmp/p", "--definition", "claude", "--wall", "linuxVM"])
+        #expect(params.wall == .linuxVM)
+    }
+
+    @Test func linuxVMWallRefusesCustomAndUnknownWalls() {
+        #expect(throws: ValidationError.self) {
+            try propose(["--workspace", "/tmp/p", "--kind", "custom", "--executable", "/bin/x",
+                "--digest", String(repeating: "a", count: 64), "--wall", "linuxVM"])
+        }
+        #expect(throws: ValidationError.self) {
+            try propose(["--workspace", "/tmp/p", "--definition", "claude", "--wall", "macVM"])
+        }
+    }
 }

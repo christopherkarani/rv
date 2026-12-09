@@ -1,0 +1,858 @@
+import Containerization
+import ContainerizationOS
+import Darwin
+import Foundation
+import RVMicroVMCore
+import Synchronization
+
+/// The process that holds one project's warm VM (plan piece 1.6).
+///
+/// `rv-microvm run --box-*` starts it on first use (`rv-microvm hold`, its
+/// own session, outliving the run) and talks to it over a private unix
+/// socket (``BoxHolderPaths``). Every agent in the project runs in this one
+/// VM. The VM boots on the first agent and is shared by the agents that
+/// join while it runs; when the last session ends the project tree is left
+/// for rv to bring home and the VM stops, guest processes and relays to
+/// the Mac with it (``BoxWarmHolder``); the holder exits with it. The
+/// disks persist either way.
+///
+/// The run keeps the owner's terminal: input, output, size and signals
+/// travel as ``BoxAttachFrame``s, so this process never holds a descriptor
+/// of the terminal. A run that vanishes ends its guest command; only the
+/// detach keys leave one running.
+actor BoxHolder {
+    private let options: BoxHoldOptions
+    private var core = BoxWarmHolder()
+    private var machine: BoxMachine?
+    private var booting: Task<BoxMachine, Error>?
+    private var sessions: [Int: BoxSession] = [:]
+    private var owners: [ObjectIdentifier: Int] = [:]
+    private var timer: Task<Void, Never>?
+    private let origin = ContinuousClock.now
+    private let done: OneShot
+
+    init(options: BoxHoldOptions, done: OneShot) {
+        self.options = options
+        self.done = done
+    }
+
+    private var now: Double {
+        let elapsed = ContinuousClock.now - origin
+        return Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
+    }
+
+    // MARK: Requests
+
+    func admit(_ request: BoxAttachRequest, from connection: BoxConnection) async {
+        guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
+            let executable = request.command.first, executable.hasPrefix("/"),
+            request.command.allSatisfy({ !$0.contains("\0") }),
+            request.homeStage.map(BoxHomeStage.isToken) ?? true
+        else {
+            connection.refuse("the request does not match this project's box")
+            return
+        }
+        guard request.image == options.image else {
+            guard sessions.isEmpty else {
+                connection.refuse("this project's box runs \(options.image); finish its agents to switch to \(request.image)")
+                return
+            }
+            connection.refuse("the box was on \(options.image); it stopped for \(request.image). Run the command again.")
+            await shutdown()
+            return
+        }
+        switch core.admit(
+            agent: request.agent, relayPorts: request.relayPorts, environment: request.environment, now: now)
+        {
+        case .refuse(let line):
+            connection.refuse(line)
+        case .reattach(let id):
+            guard let session = sessions[id] else {
+                connection.refuse("the detached session is gone")
+                return
+            }
+            owners[ObjectIdentifier(connection)] = id
+            _ = connection.send(.reattached)
+            session.attach(connection)
+            await connection.bind(session)
+            await session.redraw()
+        case .start(let id, let ordinal, let stopFirst, let action, let ending):
+            // Detached sessions whose rv services ended with their run:
+            // they stop with the VM, which boots on this run's relays.
+            for stale in ending {
+                sessions.removeValue(forKey: stale)?.finishInput()
+                owners = owners.filter { $0.value != stale }
+            }
+            if !ending.isEmpty {
+                connection.note("the detached agent here ran behind rv services that ended with its run; it stopped, and this one starts on a fresh box")
+            }
+            let session = BoxSession(id: id, terminal: request.terminal)
+            sessions[id] = session
+            owners[ObjectIdentifier(connection)] = id
+            session.attach(connection)
+            await connection.bind(session)
+            do {
+                if stopFirst, let old = machine {
+                    machine = nil
+                    await old.stop()
+                }
+                let booted = try await ensureMachine(action, request: request, connection: connection)
+                if let line = BoxEgressCheck.refusal(environment: request.environment, relayPorts: booted.plan.relayPorts) {
+                    throw SetupError(line)
+                }
+                guard sessions[id] != nil else { return }
+                let directory = await seat(ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
+                if let token = request.homeStage, await booted.stageHome(token: token) == false {
+                    connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
+                }
+                var configuration = booted.processConfiguration(for: request, workingDirectory: directory)
+                configuration.stdin = BoxSessionInput(session: session)
+                configuration.stdout = BoxSessionOutput(session: session, stderr: false)
+                if !request.terminal { configuration.stderr = BoxSessionOutput(session: session, stderr: true) }
+                let process = try await booted.container.exec(
+                    "rv-\(request.agent)-\(id)-\(UInt32.random(in: 0...UInt32.max))", configuration: configuration)
+                // The run writes its handshake on `started` and answers
+                // `proceed`: the handshake precedes any guest activity.
+                guard connection.send(.started), await connection.waitProceed(), sessions[id] != nil else {
+                    try? await process.delete()
+                    throw SetupError("the run went away before the guest command started")
+                }
+                do {
+                    try await process.start()
+                } catch {
+                    try? await process.delete()
+                    throw SetupError("guest command \(executable) did not start: \(error)")
+                }
+                await session.started(process)
+                Task { await self.watch(id, process) }
+                // The run vanished while the command started: it ends too.
+                guard sessions[id] != nil else {
+                    try? await process.kill(Signal(rawValue: SIGKILL))
+                    return
+                }
+                if !booted.busyPublishPorts.isEmpty {
+                    let ports = booted.busyPublishPorts.map(String.init).joined(separator: ", ")
+                    connection.note("Mac ports already in use, not published: \(ports)")
+                }
+            } catch {
+                connection.refuse("\(error)")
+                sessions[id] = nil
+                owners[ObjectIdentifier(connection)] = nil
+                if core.end(id, now: now) == .stop, let machine {
+                    self.machine = nil
+                    await machine.stop()
+                }
+                await stopIfUnused()
+            }
+            reschedule()
+        }
+    }
+
+    func signal(_ number: Int32, from connection: BoxConnection) async {
+        guard [SIGINT, SIGTERM, SIGHUP, SIGQUIT].contains(number),
+            let id = owners[ObjectIdentifier(connection)], let process = sessions[id]?.process
+        else { return }
+        let signal = Signal(rawValue: number)
+        try? await process.kill(signal.linuxSignal() ?? signal)
+    }
+
+    /// The owner pressed the detach keys: the guest command keeps running,
+    /// its output is kept for the reattach.
+    func detach(_ connection: BoxConnection) {
+        guard let id = owners[ObjectIdentifier(connection)], let session = sessions[id], session.terminal,
+            session.process != nil
+        else { return }
+        owners[ObjectIdentifier(connection)] = nil
+        session.detach()
+        connection.unbind()
+        core.detach(id)
+        _ = connection.send(.detached)
+        connection.shutdown()
+    }
+
+    /// The run's connection ended. Without a detach first, its guest
+    /// command ends too: SIGHUP, then SIGKILL three seconds later.
+    func connectionClosed(_ connection: BoxConnection) async {
+        guard let id = owners.removeValue(forKey: ObjectIdentifier(connection)), let session = sessions[id] else { return }
+        session.detach()
+        session.finishInput()
+        guard let process = session.process else {
+            // Still booting or seating: the admission sees it gone.
+            sessions[id] = nil
+            if core.end(id, now: now) == .stop { await stopIdleMachine() }
+            reschedule()
+            return
+        }
+        try? await process.kill(Signal(rawValue: SIGHUP))
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            try? await process.kill(Signal(rawValue: SIGKILL))
+        }
+    }
+
+    /// Stops everything and lets the holder exit.
+    func shutdown() async {
+        timer?.cancel()
+        timer = nil
+        for session in sessions.values { session.finishInput() }
+        sessions = [:]
+        owners = [:]
+        booting?.cancel()
+        if let machine {
+            self.machine = nil
+            await machine.stop()
+        }
+        core.lost()
+        done.signal(true)
+    }
+
+    // MARK: Internals
+
+    private func ensureMachine(
+        _ action: BoxVMAction, request: BoxAttachRequest, connection: BoxConnection
+    ) async throws -> BoxMachine {
+        switch action {
+        case .boot:
+            let options = self.options
+            let task = Task {
+                try await BoxMachine.boot(options, request: request, note: { connection.note($0) })
+            }
+            booting = task
+            do {
+                let booted = try await task.value
+                booting = nil
+                machine = booted
+                core.ready(now: now)
+                return booted
+            } catch {
+                booting = nil
+                core.lost()
+                throw error
+            }
+        case .wake:
+            guard let machine else { throw SetupError("the box VM is gone") }
+            do {
+                try await machine.resume()
+            } catch {
+                self.machine = nil
+                await machine.stop()
+                core.lost()
+                throw SetupError("the box VM did not wake: \(error)")
+            }
+            core.ready(now: now)
+            return machine
+        case .reattach:
+            guard let machine else { throw SetupError("the box VM is gone") }
+            return machine
+        case .nothing:
+            if let booting { return try await booting.value }
+            if let machine { return machine }
+            throw SetupError("the box VM is not running")
+        case .sleep, .stop:
+            throw SetupError("the box VM is stopping")
+        }
+    }
+
+    /// The working directory: the project for the first agent, a git
+    /// worktree beside it for each one that joins while others run.
+    private func seat(ordinal: Int, agent: String, machine: BoxMachine, connection: BoxConnection) async -> String {
+        guard let directory = BoxAgentSeat.workingDirectory(projectPath: options.project, agent: agent, ordinal: ordinal),
+            directory != options.project
+        else { return options.project }
+        if await machine.prepareSeat(directory) { return directory }
+        connection.note("another agent is working here; this one shares the project tree (no git worktree)")
+        return options.project
+    }
+
+    private func watch(_ id: Int, _ process: LinuxProcess) async {
+        let status: Int32
+        do {
+            status = MicroVMExit.status(fromGuest: try await process.wait().exitCode)
+        } catch {
+            status = 255
+        }
+        try? await process.delete()
+        // Homecoming (1.8): the tree goes beside the disks before the run
+        // hears the exit, so rv finds it when the runtime ends.
+        if sessions[id] != nil, let machine, await machine.exportProject(to: options.boxLayout) == false {
+            sessions[id]?.note("the box's edits could not be left for rv to bring home; they stay in the box")
+        }
+        sessions[id]?.finish(status: status)
+        sessions[id] = nil
+        owners = owners.filter { $0.value != id }
+        if core.end(id, now: now) == .stop {
+            await stopIdleMachine()
+            return
+        }
+        reschedule()
+    }
+
+    /// The last session ended: the VM stops, its guest processes and its
+    /// relays to Mac ports with it, and the holder exits.
+    private func stopIdleMachine() async {
+        timer?.cancel()
+        timer = nil
+        if let machine {
+            self.machine = nil
+            await machine.stop()
+        }
+        await stopIfUnused()
+    }
+
+    private func reschedule() {
+        timer?.cancel()
+        timer = nil
+        guard let deadline = core.nextDeadline else { return }
+        let delay = max(0, deadline - now)
+        timer = Task {
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            await self.tick()
+        }
+    }
+
+    private func tick() async {
+        switch core.tick(now: now) {
+        case .sleep:
+            do {
+                try await machine?.pause()
+            } catch {
+                report("cannot pause the idle box VM (\(error)); stopping it")
+                await shutdown()
+                return
+            }
+        case .stop:
+            await shutdown()
+            return
+        default:
+            break
+        }
+        reschedule()
+    }
+
+    /// A failed first boot leaves nothing to hold: exit, and the next run
+    /// starts a fresh holder.
+    private func stopIfUnused() async {
+        if machine == nil, booting == nil, sessions.isEmpty { await shutdown() }
+    }
+}
+
+// MARK: - Sessions
+
+/// One agent's guest command and where its output goes.
+final class BoxSession: Sendable {
+    let id: Int
+    let terminal: Bool
+    let input: AsyncStream<Data>
+    private let inputContinuation: AsyncStream<Data>.Continuation
+
+    private struct State {
+        var connection: BoxConnection?
+        var backlog = BoxOutputBacklog()
+        var process: LinuxProcess?
+        var size: (columns: UInt16, rows: UInt16)?
+    }
+
+    private let state = Mutex(State())
+
+    init(id: Int, terminal: Bool) {
+        self.id = id
+        self.terminal = terminal
+        let (stream, continuation) = AsyncStream.makeStream(of: Data.self, bufferingPolicy: .unbounded)
+        input = stream
+        inputContinuation = continuation
+    }
+
+    var process: LinuxProcess? { state.withLock { $0.process } }
+
+    /// Guest output: to the attached run, else into the backlog. Sent
+    /// under the lock, so a reattach's backlog always precedes new output.
+    func emit(_ data: Data, stderr: Bool) {
+        state.withLock { state in
+            guard let connection = state.connection else {
+                state.backlog.append(Array(data))
+                return
+            }
+            for frame in BoxAttachFrame.chunked(Array(data), stderr ? BoxAttachFrame.stderr : BoxAttachFrame.stdout) {
+                guard connection.send(frame) else { break }
+            }
+        }
+    }
+
+    func attach(_ connection: BoxConnection) {
+        state.withLock { state in
+            state.connection = connection
+            let replay = state.backlog.drain()
+            for frame in BoxAttachFrame.chunked(replay, BoxAttachFrame.stdout) {
+                guard connection.send(frame) else { break }
+            }
+        }
+    }
+
+    func detach() {
+        state.withLock { $0.connection = nil }
+    }
+
+    /// One line to the attached run, if any.
+    func note(_ line: String) {
+        state.withLock { $0.connection }?.note(line)
+    }
+
+    func yieldInput(_ data: Data) { inputContinuation.yield(data) }
+
+    func finishInput() { inputContinuation.finish() }
+
+    func started(_ process: LinuxProcess) async {
+        let size = state.withLock { state -> (columns: UInt16, rows: UInt16)? in
+            state.process = process
+            return state.size
+        }
+        if terminal, let size {
+            try? await process.resize(to: Terminal.Size(width: size.columns, height: size.rows))
+        }
+    }
+
+    func resize(columns: UInt16, rows: UInt16) async {
+        let process = state.withLock { state -> LinuxProcess? in
+            state.size = (columns, rows)
+            return state.process
+        }
+        guard terminal, let process, columns > 0, rows > 0 else { return }
+        try? await process.resize(to: Terminal.Size(width: columns, height: rows))
+    }
+
+    /// A reattached TUI repaints on SIGWINCH, which only a size change
+    /// sends: step one row down and back.
+    func redraw() async {
+        let (process, size) = state.withLock { ($0.process, $0.size) }
+        guard terminal, let process, let size, size.rows > 1, size.columns > 0 else { return }
+        try? await process.resize(to: Terminal.Size(width: size.columns, height: size.rows - 1))
+        try? await process.resize(to: Terminal.Size(width: size.columns, height: size.rows))
+    }
+
+    func finish(status: Int32) {
+        let connection = state.withLock { state -> BoxConnection? in
+            defer { state.connection = nil }
+            return state.connection
+        }
+        inputContinuation.finish()
+        guard let connection else { return }
+        _ = connection.send(.exit(status))
+        connection.shutdown()
+    }
+}
+
+struct BoxSessionInput: ReaderStream {
+    let session: BoxSession
+    func stream() -> AsyncStream<Data> { session.input }
+}
+
+struct BoxSessionOutput: Writer {
+    let session: BoxSession
+    let stderr: Bool
+    func write(_ data: Data) throws { session.emit(data, stderr: stderr) }
+    func close() throws {}
+}
+
+// MARK: - Connections
+
+/// One `rv-microvm run` on the holder's socket.
+///
+/// Sending never blocks: frames go into a bounded ``BoxOutboundQueue`` and
+/// this connection's own writer thread writes them, so a run that stops
+/// reading stalls only that thread, never a session's lock or the holder.
+/// One that falls ``BoxOutboundQueue/defaultLimit`` behind is dropped (its
+/// socket shut down, as if it went away). The descriptor is closed once
+/// both the reader and the writer are done with it.
+final class BoxConnection: Sendable {
+    private let fd: Int32
+
+    private struct Outbound {
+        var queue = BoxOutboundQueue()
+        /// Takes no more frames: the connection is ending.
+        var closing = false
+        var shutDown = false
+        /// Reader and writer each end once; the second closes `fd`.
+        var ended = 0
+    }
+
+    private let outbound = Mutex(Outbound())
+    private let wake = DispatchSemaphore(value: 0)
+
+    private struct State {
+        var session: BoxSession?
+        var pendingInput: [Data] = []
+        var inputClosed = false
+        var size: (columns: UInt16, rows: UInt16)?
+        var unbound = false
+    }
+
+    private let state = Mutex(State())
+    private let proceeded = OneShot()
+
+    init(fd: Int32) {
+        self.fd = fd
+        SocketBridge.suppressSigpipe(fd)
+        Thread.detachNewThread { [self] in self.writeLoop() }
+    }
+
+    /// False once the run is gone, ending, or dropped for falling behind.
+    @discardableResult
+    func send(_ frame: BoxAttachFrame) -> Bool {
+        let (accepted, overflowed) = outbound.withLock { outbound -> (Bool, Bool) in
+            guard !outbound.closing else { return (false, false) }
+            if outbound.queue.push(frame.encoded) { return (true, false) }
+            return (false, true)
+        }
+        if overflowed { abort() }
+        if accepted { wake.signal() }
+        return accepted
+    }
+
+    func note(_ line: String) { _ = send(.note(Array(line.utf8))) }
+
+    func refuse(_ line: String) {
+        _ = send(.refused(Array(line.utf8)))
+        shutdown()
+    }
+
+    /// Stdin and size frames go to `session` from now on, in arrival order.
+    func bind(_ session: BoxSession) async {
+        let size = state.withLock { state -> (columns: UInt16, rows: UInt16)? in
+            guard !state.unbound else { return nil }
+            state.session = session
+            for chunk in state.pendingInput { session.yieldInput(chunk) }
+            state.pendingInput = []
+            if state.inputClosed, !session.terminal { session.finishInput() }
+            return state.size
+        }
+        if let size { await session.resize(columns: size.columns, rows: size.rows) }
+    }
+
+    /// After a detach: this run's input no longer reaches the session.
+    func unbind() {
+        state.withLock { state in
+            state.session = nil
+            state.unbound = true
+        }
+    }
+
+    func deliverInput(_ data: Data) {
+        state.withLock { state in
+            if let session = state.session {
+                session.yieldInput(data)
+            } else if !state.unbound {
+                state.pendingInput.append(data)
+            }
+        }
+    }
+
+    func deliverInputClosed() {
+        state.withLock { state in
+            state.inputClosed = true
+            // A terminal's end of input is the run going away, handled by
+            // connectionClosed; only a pipe's EOF reaches the guest.
+            if let session = state.session, !session.terminal { session.finishInput() }
+        }
+    }
+
+    func resize(columns: UInt16, rows: UInt16) {
+        let session = state.withLock { state -> BoxSession? in
+            state.size = (columns, rows)
+            return state.session
+        }
+        if let session { Task { await session.resize(columns: columns, rows: rows) } }
+    }
+
+    func proceed() { proceeded.signal(true) }
+
+    func waitProceed() async -> Bool { await proceeded.wait() }
+
+    /// Ends both directions once what is queued is written (five seconds
+    /// at most); the reader then sees EOF and closes.
+    func shutdown() {
+        outbound.withLock { $0.closing = true }
+        wake.signal()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [self] in abort() }
+    }
+
+    /// Ends both directions now; what is queued is dropped.
+    private func abort() {
+        outbound.withLock { outbound in
+            outbound.closing = true
+            outbound.queue = BoxOutboundQueue()
+            // `ended == 2`: the descriptor is closed, maybe reused already.
+            guard !outbound.shutDown, outbound.ended < 2 else { return }
+            outbound.shutDown = true
+            _ = Darwin.shutdown(fd, SHUT_RDWR)
+        }
+        wake.signal()
+    }
+
+    /// Called once by the reader after EOF.
+    func close() {
+        proceeded.signal(false)
+        abort()
+        endSide()
+    }
+
+    private func endSide() {
+        outbound.withLock { outbound in
+            outbound.ended += 1
+            if outbound.ended == 2 { _ = Darwin.close(fd) }
+        }
+    }
+
+    /// Writes queued frames, outside every lock, until the connection
+    /// ends; then shuts the socket down (the reader sees EOF) and ends.
+    private func writeLoop() {
+        while true {
+            wake.wait()
+            let batch = outbound.withLock { $0.queue.takeAll() }
+            for frame in batch where !writeAll(fd, frame) {
+                abort()
+                break
+            }
+            let done = outbound.withLock { outbound -> Bool in
+                guard outbound.closing, outbound.queue.isEmpty else { return false }
+                if !outbound.shutDown {
+                    outbound.shutDown = true
+                    _ = Darwin.shutdown(fd, SHUT_RDWR)
+                }
+                return true
+            }
+            if done {
+                endSide()
+                return
+            }
+        }
+    }
+
+    /// Reads frames until EOF and hands them to `holder`. Runs on its own
+    /// thread for the connection's lifetime.
+    func readLoop(holder: BoxHolder) {
+        var decoder = BoxAttachFrame.Decoder()
+        var buffer = [UInt8](repeating: 0, count: 65_536)
+        var requested = false
+        reading: while true {
+            let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+            if count < 0, errno == EINTR { continue }
+            guard count > 0 else { break }
+            decoder.feed(Array(buffer[0..<count]))
+            while true {
+                guard case .success(let decoded) = decoder.next() else { break reading }
+                guard let frame = decoded else { break }
+                switch frame {
+                case .request(let bytes):
+                    guard !requested,
+                        let request = try? JSONDecoder().decode(BoxAttachRequest.self, from: Data(bytes))
+                    else { break reading }
+                    requested = true
+                    Task { await holder.admit(request, from: self) }
+                case .stdin(let bytes):
+                    deliverInput(Data(bytes))
+                case .stdinClosed:
+                    deliverInputClosed()
+                case .resize(let columns, let rows):
+                    resize(columns: columns, rows: rows)
+                case .signal(let number):
+                    Task { await holder.signal(number, from: self) }
+                case .detach:
+                    Task { await holder.detach(self) }
+                case .proceed:
+                    proceed()
+                default:
+                    break reading
+                }
+            }
+        }
+        close()
+        Task { await holder.connectionClosed(self) }
+    }
+}
+
+final class StopFlag: Sendable {
+    private let value = Atomic<Bool>(false)
+    var isSet: Bool { value.load(ordering: .acquiring) }
+    func set() { value.store(true, ordering: .releasing) }
+}
+
+/// A value set once, awaited by any number of tasks.
+final class OneShot: Sendable {
+    private struct State {
+        var value: Bool?
+        var waiters: [CheckedContinuation<Bool, Never>] = []
+    }
+
+    private let state = Mutex(State())
+
+    func signal(_ value: Bool) {
+        let waiters = state.withLock { state -> [CheckedContinuation<Bool, Never>] in
+            guard state.value == nil else { return [] }
+            state.value = value
+            defer { state.waiters = [] }
+            return state.waiters
+        }
+        waiters.forEach { $0.resume(returning: value) }
+    }
+
+    func wait() async -> Bool {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state -> Bool? in
+                if let value = state.value { return value }
+                state.waiters.append(continuation)
+                return nil
+            }
+            if let ready { continuation.resume(returning: ready) }
+        }
+    }
+}
+
+/// Writes every byte or returns false (EPIPE included: SIGPIPE is ignored
+/// and SO_NOSIGPIPE set).
+func writeAll(_ fd: Int32, _ bytes: [UInt8]) -> Bool {
+    var offset = 0
+    while offset < bytes.count {
+        let written = bytes.withUnsafeBytes { write(fd, $0.baseAddress! + offset, bytes.count - offset) }
+        if written < 0, errno == EINTR { continue }
+        guard written > 0 else { return false }
+        offset += written
+    }
+    return true
+}
+
+// MARK: - The holder process
+
+/// `rv-microvm hold`: binds the project's socket, tells its starter it is
+/// ready on `readyDescriptor`, then serves until the VM stops.
+struct BoxHolderMain {
+    let options: BoxHoldOptions
+    let readyDescriptor: Int32?
+
+    func run() async -> Int32 {
+        signal(SIGPIPE, SIG_IGN)
+        let uid = getuid()
+        let directory = BoxHolderPaths.directory(uid: uid)
+        let socketPath = BoxHolderPaths.socket(uid: uid, project: options.id)
+        guard Self.ownPrivateDirectory(directory) else {
+            tellStarter("error: \(directory) is not a private directory of this user")
+            return 1
+        }
+        // One holder per project: the lock beside the disks decides.
+        let boxLayout = options.boxLayout
+        do {
+            try FileManager.default.createDirectory(
+                atPath: boxLayout.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch {
+            tellStarter("error: cannot create \(boxLayout.directory): \(error)")
+            return 1
+        }
+        let lock = open(boxLayout.lockFile, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard lock >= 0 else {
+            tellStarter("error: cannot open \(boxLayout.lockFile): \(String(cString: strerror(errno)))")
+            return 1
+        }
+        guard flock(lock, LOCK_EX | LOCK_NB) == 0 else {
+            close(lock)
+            tellStarter("busy")
+            return 0
+        }
+        defer { close(lock) }
+        guard let listener = Self.listen(at: socketPath) else {
+            tellStarter("error: cannot listen on \(socketPath): \(String(cString: strerror(errno)))")
+            return 1
+        }
+        defer {
+            unlink(socketPath)
+            close(listener)
+        }
+
+        let done = OneShot()
+        let holder = BoxHolder(options: options, done: done)
+        let signals = AsyncSignalHandler.create(notify: [SIGTERM, SIGINT, SIGHUP])
+        let stream = signals.signals
+        let watcher = Task {
+            for await _ in stream {
+                await holder.shutdown()
+                return
+            }
+        }
+        defer { watcher.cancel() }
+        let stopped = StopFlag()
+        Thread.detachNewThread {
+            Self.acceptLoop(listener: listener, uid: uid, holder: holder, stopped: stopped)
+        }
+        tellStarter("ready")
+        _ = await done.wait()
+        stopped.set()
+        return 0
+    }
+
+    private func tellStarter(_ line: String) {
+        guard let readyDescriptor else {
+            if line != "ready" { report(line) }
+            return
+        }
+        _ = writeAll(readyDescriptor, Array("\(line)\n".utf8))
+        close(readyDescriptor)
+    }
+
+    private static func acceptLoop(listener: Int32, uid: uid_t, holder: BoxHolder, stopped: StopFlag) {
+        while !stopped.isSet {
+            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+            if poll(&descriptor, 1, 250) <= 0 { continue }
+            let client = accept(listener, nil, nil)
+            if client < 0 { continue }
+            _ = fcntl(client, F_SETFD, FD_CLOEXEC)
+            var peerUID: uid_t = 0
+            var peerGID: gid_t = 0
+            guard getpeereid(client, &peerUID, &peerGID) == 0, peerUID == uid else {
+                close(client)
+                continue
+            }
+            let connection = BoxConnection(fd: client)
+            Thread.detachNewThread { connection.readLoop(holder: holder) }
+        }
+    }
+
+    /// `/tmp/rvbox-<uid>`: created 0700 if missing; otherwise it must be a
+    /// real directory (not a link) owned by this user with no group or
+    /// other access.
+    static func ownPrivateDirectory(_ path: String) -> Bool {
+        if mkdir(path, 0o700) != 0, errno != EEXIST { return false }
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { return false }
+        if info.st_mode & 0o077 != 0 { return chmod(path, 0o700) == 0 }
+        return true
+    }
+
+    private static func listen(at path: String) -> Int32? {
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else {
+            close(fd)
+            return nil
+        }
+        withUnsafeMutableBytes(of: &address.sun_path) { raw in
+            raw.copyBytes(from: path.utf8)
+            raw[path.utf8.count] = 0
+        }
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        // The lock is held: a socket file left here is a dead holder's.
+        unlink(path)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard bound == 0, chmod(path, 0o600) == 0, Darwin.listen(fd, 16) == 0 else {
+            close(fd)
+            unlink(path)
+            return nil
+        }
+        return fd
+    }
+}

@@ -236,7 +236,8 @@ struct MicroVMSpawnCommand: Equatable {
 
 /// argv that starts one `rv-microvm run`. A terminal launch goes through
 /// the claim helper exactly like Seatbelt. Guest environment values never
-/// appear here: only their names (`--forward-env`).
+/// appear here: only their names (`--forward-env`). `homeStage` is the
+/// launch's ``BoxHomeStage`` token, passed only with a box seat.
 func microVMSpawnCommand(
     helper: String,
     claim: (path: String, slave: String)?,
@@ -245,7 +246,8 @@ func microVMSpawnCommand(
     relayPorts: [Int],
     forwardedNames: [String],
     nonce: String,
-    command: IsolatedCommand
+    command: IsolatedCommand,
+    homeStage: String? = nil
 ) -> MicroVMSpawnCommand {
     var arguments: [String] = []
     let path: String
@@ -263,11 +265,30 @@ func microVMSpawnCommand(
     ]
     if let cpus = profile.options.cpus { arguments += ["--cpus", String(cpus)] }
     if let memory = profile.options.memoryMiB { arguments += ["--memory-mib", String(memory)] }
+    if let seat = microVMBoxSeat(profile: profile, command: command) {
+        arguments += ["--box-id", seat.id.rawValue, "--box-agent", seat.agent]
+        if let homeStage, BoxHomeStage.isToken(homeStage) { arguments += ["--box-home-stage", homeStage] }
+    }
     for port in relayPorts { arguments += ["--relay-port", String(port)] }
     for name in forwardedNames { arguments += ["--forward-env", name] }
     arguments += ["--handshake-fd", "3", "--nonce", nonce, "--", command.executable]
     arguments += command.arguments
     return MicroVMSpawnCommand(path: path, arguments: arguments)
+}
+
+/// A launch of rv's agent image is a boxed agent run (plan pieces 1.3-1.6):
+/// `rv-microvm` gives the project its warm VM, a private copy of the
+/// project on a persistent disk, a persistent home and build disk, and the
+/// agent a seat in it. Any other image keeps the one-shot VM that shares
+/// the workspace. Nil unless the command is the image's own agent binary.
+func microVMBoxSeat(
+    profile: MicroVMProfile, command: IsolatedCommand, image: BoxAgentImage = .current
+) -> (id: BoxProjectID, agent: String)? {
+    guard profile.options.guest == .linux, profile.options.image == image.reference,
+        let agent = image.agent(forHostExecutable: command.executable), agent.guestPath == command.executable,
+        let id = BoxProjectIdentity.id(forCanonicalProject: profile.workspacePath)
+    else { return nil }
+    return (id, agent.command)
 }
 
 /// Must match `GuestEnvironment.forwardedPrefix` in `Packages/rv-microvm`.

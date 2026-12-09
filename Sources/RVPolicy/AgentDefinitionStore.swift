@@ -102,6 +102,11 @@ public enum AgentDefinitionStore {
     /// share an identity.
     public static let reservedSnapshotID = "adhoc"
 
+    /// Definition id reserved for the identity every box runtime carries
+    /// (`BoxRuntimeIdentity`, plan piece 4.4). Operator config cannot
+    /// define it, so a box runtime is never mistaken for a named agent.
+    public static let reservedBoxRuntimeID = "rv-box"
+
     /// Default trusted file, or nil when the host process configuration
     /// root is unavailable. Derived from `HomeDirectory.process()` only.
     public static func defaultConfigFile() -> URL? {
@@ -207,6 +212,7 @@ public enum AgentDefinitionStore {
     ) -> AgentDefinition? {
         guard let id = AgentDefinitionID(validating: dto.id),
             dto.id != reservedSnapshotID,
+            dto.id != reservedBoxRuntimeID,
             displayText(dto.displayName, maxBytes: 256, allowEmpty: false),
             displayText(dto.blurb, maxBytes: 1024, allowEmpty: true),
             let executable = resolveExecutable(dto.executable),

@@ -23,11 +23,16 @@ public struct ProposeLaunchParams: Sendable, Equatable, Codable {
     public let expectedDigest: String?
     public let arguments: [String]
     public let io: UIIODTO
+    /// The wall the CLI asks for. Absent means the cage (the original
+    /// shape, so older CLIs keep their bytes). The host resolves the VM
+    /// itself; this names only which wall.
+    public let wall: WorkspaceLaunchWallKind?
 
     public init(
         workspace: String, hostID: UUID? = nil, workspaceSessionID: UUID? = nil,
         kind: WorkspaceLaunchKind, definitionID: String? = nil, executable: String? = nil,
-        expectedDigest: String? = nil, arguments: [String] = [], io: UIIODTO = .discard
+        expectedDigest: String? = nil, arguments: [String] = [], io: UIIODTO = .discard,
+        wall: WorkspaceLaunchWallKind? = nil
     ) {
         self.workspace = workspace
         self.hostID = hostID
@@ -38,6 +43,7 @@ public struct ProposeLaunchParams: Sendable, Equatable, Codable {
         self.expectedDigest = expectedDigest
         self.arguments = arguments
         self.io = io
+        self.wall = wall
     }
 }
 

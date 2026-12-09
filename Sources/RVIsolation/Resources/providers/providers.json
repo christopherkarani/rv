@@ -13,6 +13,21 @@
       ]
     },
     {
+      "id": "claude-login",
+      "displayName": "Claude subscription",
+      "description": "Claude Code's one-year token from claude setup-token, sent as a bearer token to api.anthropic.com",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.anthropic.com"}
+      ],
+      "credentials": [
+        {"variable": "CLAUDE_CODE_OAUTH_TOKEN", "baseURLEnv": "ANTHROPIC_BASE_URL", "placeholderPrefix": "sk-ant-oat01-", "endpoint": "api"}
+      ],
+      "notes": [
+        "rv login connect claude runs claude setup-token and keeps the token; Claude Code's own login is never read",
+        "Leave ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN and apiKeyHelper unset in the box: Claude Code ranks them above this token"
+      ]
+    },
+    {
       "id": "openai",
       "displayName": "OpenAI",
       "description": "OpenAI API, bearer key in the Authorization header",
@@ -35,6 +50,34 @@
       ],
       "notes": [
         "OpenAI-compatible clients take $OPENROUTER_BASE_URL as their base URL"
+      ]
+    },
+    {
+      "id": "codex-chatgpt",
+      "displayName": "Codex ChatGPT sign-in",
+      "description": "Codex's ChatGPT sign-in, bearer token to chatgpt.com/backend-api/codex; refreshed by rv outside the box",
+      "endpoints": [
+        {"name": "api", "upstream": "https://chatgpt.com/backend-api/codex"}
+      ],
+      "credentials": [
+        {"variable": "RV_CODEX_ACCESS_TOKEN", "baseURLEnv": "RV_CODEX_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "rv login connect codex runs codex login in rv's own CODEX_HOME and keeps the refresh token; rv is the only refresher, and boxes get a stand-in auth.json"
+      ]
+    },
+    {
+      "id": "gemini",
+      "displayName": "Gemini API",
+      "description": "Gemini API key in the x-goog-api-key header, for Antigravity CLI and Gemini clients",
+      "endpoints": [
+        {"name": "api", "upstream": "https://generativelanguage.googleapis.com"}
+      ],
+      "credentials": [
+        {"variable": "GEMINI_API_KEY", "baseURLEnv": "GOOGLE_GEMINI_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "Antigravity CLI also needs modelProvider gemini in ~/.gemini/antigravity-cli/settings.json; rv writes it in the box"
       ]
     },
     {

@@ -1,0 +1,156 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+import RVDomain
+import RVFileStore
+import RVIsolation
+
+/// `rv login connect codex`: Codex's own ChatGPT sign-in, held by rv
+/// (pieces 3.2, 3.3). rv runs the official `codex login` with `CODEX_HOME`
+/// set to an rv-owned folder, takes the refresh token from the file it
+/// writes there, keeps it in the key store and deletes the file. The
+/// user's `~/.codex` is never read. From then on rv is the only refresher:
+/// the gateway mints access tokens from that refresh token, writes a
+/// rotated one back before using the new access token, and boxes get a
+/// stand-in `auth.json` holding placeholders.
+enum LoginCodexChatGPT {
+    static let intro = "rv signs in to ChatGPT for Codex once, with Codex's own sign-in, in rv's own folder "
+        + "(never ~/.codex). rv keeps the login and refreshes it; boxes get a stand-in."
+
+    /// Runs the sign-in and stores it. `run` runs `codex` with these
+    /// arguments and extra environment in this terminal.
+    static func connect(
+        environment: SecretsEnvironment, deviceCode: Bool, atTerminal: Bool,
+        variables: [String: String] = ProcessInfo.processInfo.environment,
+        run: (String, [String], [String: String]) -> Int32? = runInTerminal, say: (String) -> Void
+    ) -> Result<String, CommandFailure> {
+        guard atTerminal else {
+            return .failure(CommandFailure(
+                "the ChatGPT sign-in needs a terminal; run rv login connect codex at one, "
+                    + "or use an API key: rv login connect codex --api-key --stdin"))
+        }
+        let home = CodexChatGPTLogin.signInHome(configDirectory: environment.configDirectory)
+        guard prepare(home) else {
+            return .failure(CommandFailure("rv could not make its sign-in folder \(DisplayedText.field(home.path))"))
+        }
+        say(intro + "\n")
+        let arguments = CodexChatGPTLogin.signInArguments(
+            deviceCode: CodexChatGPTLogin.wantsDeviceCode(asked: deviceCode, environment: variables))
+        guard let status = run("codex", arguments, ["CODEX_HOME": home.path]) else {
+            return .failure(CommandFailure("codex is not on your PATH; install it, then run this again"))
+        }
+        guard status == 0 else {
+            _ = CodexChatGPTLogin.takeSession(signInHome: home)
+            return .failure(CommandFailure("`codex login` did not finish (exit \(status)); nothing was stored"))
+        }
+        switch CodexChatGPTLogin.takeSession(signInHome: home) {
+        case .failure(let failure):
+            return .failure(CommandFailure("\(failure.message); nothing was stored"))
+        case .success(let session):
+            return store(session, environment: environment)
+        }
+    }
+
+    /// An owner-only folder that is not a link; a stale `auth.json` from an
+    /// earlier sign-in that stopped halfway is removed first.
+    static func prepare(_ home: URL) -> Bool {
+        do {
+            try FileManager.default.createDirectory(
+                at: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        } catch { return false }
+        var info = stat()
+        guard lstat(home.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid() else {
+            return false
+        }
+        _ = chmod(home.path, 0o700)
+        _ = unlink(home.appendingPathComponent("auth.json").path)
+        return true
+    }
+
+    /// The refresh token goes to the key store first, then the account
+    /// record, then the definition: a definition never names an item
+    /// that was not written.
+    static func store(_ session: CodexChatGPTLogin.Session, environment: SecretsEnvironment) -> Result<String, CommandFailure> {
+        guard let account = session.account, let definition = CodexChatGPTLogin.definition() else {
+            return .failure(CommandFailure("Codex's sign-in file has no usable account id; nothing was stored"))
+        }
+        let current: SecretsConfiguration
+        switch SecretsRun.configuration(environment) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let loaded): current = loaded
+        }
+        var updated = current
+        updated.secrets.removeAll { $0.name == definition.name }
+        updated.secrets.append(definition)
+        switch SecretsConfiguration.decode(updated.encoded()) {
+        case .failure(let error): return .failure(CommandFailure(error.message))
+        case .success(let normalized): updated = normalized
+        }
+        if let reason = environment.managed.invalidReason {
+            return .failure(CommandFailure("organization policy is invalid: \(reason)"))
+        }
+        if let stored = updated.secret(named: definition.name),
+            let reason = SecretOrganizationRules.violation(stored, policy: environment.managed.policy)
+        {
+            return .failure(CommandFailure("organization policy: \(reason)"))
+        }
+        let item = CodexChatGPTLogin.refreshItem
+        guard environment.keychain.store(item.service, item.account, Data(session.refreshToken.utf8)) else {
+            return .failure(CommandFailure(
+                "could not store the ChatGPT login \(SecretKeychainWriter.storeFailureSuffix); nothing else was changed"))
+        }
+        guard OwnerOnlyFile.write(account.encoded, to: CodexChatGPTLogin.accountFile(configDirectory: environment.configDirectory))
+        else {
+            return .failure(CommandFailure("stored the login, but rv could not write its account record; run this again"))
+        }
+        if updated != current, case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            return .failure(SecretsRun.failure(error))
+        }
+        // A new refresh token lifts any block recorded against the old one.
+        _ = OAuthRefreshBlock.clear(item, configDirectory: environment.configDirectory)
+        let plan = account.planType.map { " (\($0))" } ?? ""
+        return .success("Connected Codex (ChatGPT sign-in\(plan)). rv refreshes it; boxes get a stand-in.\n")
+    }
+
+    /// Removes the held sign-in: its definition, refresh token and account record.
+    static func logout(environment: SecretsEnvironment) -> Result<String?, CommandFailure> {
+        let current: SecretsConfiguration
+        switch SecretsRun.configuration(environment) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let loaded): current = loaded
+        }
+        let account = CodexChatGPTLogin.accountFile(configDirectory: environment.configDirectory)
+        let had = current.secret(named: CodexChatGPTLogin.secretName) != nil
+            || FileManager.default.fileExists(atPath: account.path)
+        guard had else { return .success(nil) }
+        var updated = current
+        updated.secrets.removeAll { $0.name == CodexChatGPTLogin.secretName }
+        if updated != current, case .failure(let error) = updated.write(configDirectory: environment.configDirectory) {
+            return .failure(SecretsRun.failure(error))
+        }
+        let item = CodexChatGPTLogin.refreshItem
+        _ = environment.keychain.delete(item.service, item.account)
+        _ = unlink(account.path)
+        return .success("Disconnected Codex (ChatGPT sign-in).\n")
+    }
+
+    /// `codex` with this terminal's stdio and `extra` over rv's environment.
+    static func runInTerminal(_ executable: String, _ arguments: [String], _ extra: [String: String]) -> Int32? {
+        var variables = ProcessInfo.processInfo.environment
+        let searched = LoginAgentSignIn.searchDirectories(path: variables["PATH"] ?? "")
+        guard let path = searched.lazy.map({ ($0 as NSString).appendingPathComponent(executable) })
+            .first(where: { access($0, X_OK) == 0 })
+        else { return nil }
+        variables.merge(extra) { _, new in new }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        process.environment = variables
+        guard (try? process.run()) != nil else { return nil }
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+}

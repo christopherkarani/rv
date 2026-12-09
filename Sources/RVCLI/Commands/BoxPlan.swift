@@ -515,7 +515,10 @@ enum BoxPlan {
         case .list, .setupMac, .tidy, .done, .defaultSwitch:
             return .failure(BoxRefusal(why: "Nothing to launch.", fix: "rv box --help", exitCode: 64))
         case .agent(let agent, let rest):
-            (name, arguments, hook) = (agent, rest, HookHost(rawValue: agent))
+            // Claude, Codex and Antigravity start in their no-prompt mode (6.2).
+            (name, arguments, hook) = (
+                BoxAgentFrontDoor.executableName(agent), BoxAgentFrontDoor.arguments(agent, user: rest),
+                HookHost(rawValue: agent) ?? BoxAgentFrontDoor.hook(agent))
         case .command(let command, let rest):
             (name, arguments, hook) = (command, rest, nil)
         }
@@ -659,7 +662,7 @@ enum BoxPlan {
     /// The lines once the host has launched it: the walls, the time, and
     /// the step that stages keys when none are, last.
     static func launchedLines(
-        _ launch: BoxLaunch, seconds: Double, home: String?, workingDirectory: String
+        _ launch: BoxLaunch, seconds: Double, home: String?, workingDirectory: String, wallLines: [String] = []
     ) -> String {
         let network = launch.wall == .cage
             ? "public HTTPS through rv · LAN closed"
@@ -679,6 +682,7 @@ enum BoxPlan {
             next = command
         }
         lines.append("  \(Glyph.done.rawValue) network   \(network)")
+        lines.append(contentsOf: wallLines)
         var ready = "  ready in \(String(format: "%.1f", max(0, seconds))) s"
         if normalized(workingDirectory) != launch.project {
             ready += " · starts in \(DisplayedText.field(displayPath(launch.project, home: home)))"

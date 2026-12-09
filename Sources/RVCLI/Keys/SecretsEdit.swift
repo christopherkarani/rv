@@ -272,7 +272,7 @@ struct SecretsEdit: AsyncParsableCommand {
     @Argument(help: "The key's name.") var name: String
     @Option(
         name: .customLong("allow"),
-        help: "Add a rule: a preset (read-only, github-clone, github-read) or \"METHODS PATH\" (repeatable).")
+        help: "Add a rule: a preset (read-only, github-clone, github-read, github-push) or \"METHODS PATH\" (repeatable).")
     var allow: [String] = []
     @Option(name: .customLong("remove-allow"), help: "Take a rule away, written as it is listed (repeatable).")
     var removeAllow: [String] = []

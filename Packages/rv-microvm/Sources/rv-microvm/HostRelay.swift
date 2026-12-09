@@ -118,3 +118,118 @@ enum RelayError: Error, CustomStringConvertible {
         }
     }
 }
+
+/// Mac-to-box ports (plan 1.9): the Mac's 127.0.0.1:<port> is bridged to a
+/// host unix socket Containerization relays out of the guest (`.outOf`),
+/// where the guest relay's `pub:` pair connects to guest 127.0.0.1:<port>.
+/// Loopback only: nothing off the Mac reaches the box.
+final class PublishRelay: Sendable {
+    private let listeners: [Int32]
+    private let stopped = Atomic<Bool>(false)
+    private let budget = BridgeBudget()
+
+    private init(listeners: [Int32]) {
+        self.listeners = listeners
+    }
+
+    /// `ports` pairs each Mac port with its host unix socket. A port the
+    /// Mac already uses is skipped and named in `busy`, never fatal: the
+    /// box still starts and the agent's server is reachable from inside.
+    static func start(_ ports: [(port: Int, hostSocket: String)]) -> (relay: PublishRelay, busy: [Int]) {
+        var listeners: [Int32] = []
+        var bound: [(Int32, String)] = []
+        var busy: [Int] = []
+        for entry in ports {
+            guard let fd = bindLoopback(port: entry.port) else {
+                busy.append(entry.port)
+                continue
+            }
+            listeners.append(fd)
+            bound.append((fd, entry.hostSocket))
+        }
+        let relay = PublishRelay(listeners: listeners)
+        for (fd, socket) in bound {
+            Thread.detachNewThread { [relay] in relay.acceptLoop(listener: fd, hostSocket: socket) }
+        }
+        return (relay, busy)
+    }
+
+    func stop() {
+        _ = stopped.exchange(true, ordering: .acquiringAndReleasing)
+    }
+
+    private func acceptLoop(listener: Int32, hostSocket: String) {
+        defer { close(listener) }
+        while stopped.load(ordering: .acquiring) == false {
+            var descriptor = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+            if poll(&descriptor, 1, 250) <= 0 { continue }
+            let client = accept(listener, nil, nil)
+            if client < 0 { continue }
+            SocketBridge.suppressSigpipe(client)
+            guard budget.tryAcquire() else {
+                close(client)
+                continue
+            }
+            Thread.detachNewThread { [budget] in
+                if let upstream = connectUnix(path: hostSocket) {
+                    SocketBridge.bridge(client: client, upstream: upstream)
+                } else {
+                    close(client)
+                }
+                budget.release()
+            }
+        }
+    }
+
+    private static func bindLoopback(port: Int) -> Int32? {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return nil }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        var one: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
+        address.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bound == 0, listen(fd, 64) == 0 else {
+            close(fd)
+            return nil
+        }
+        return fd
+    }
+}
+
+/// Connects to a host unix socket, nil when nobody listens.
+func connectUnix(path: String) -> Int32? {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return nil }
+    _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    let capacity = MemoryLayout.size(ofValue: address.sun_path)
+    guard path.utf8.count < capacity else {
+        close(fd)
+        return nil
+    }
+    withUnsafeMutableBytes(of: &address.sun_path) { raw in
+        raw.copyBytes(from: path.utf8)
+        raw[path.utf8.count] = 0
+    }
+    address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+    let connected = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+        }
+    }
+    guard connected == 0 else {
+        close(fd)
+        return nil
+    }
+    return fd
+}

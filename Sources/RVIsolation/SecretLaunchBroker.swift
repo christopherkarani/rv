@@ -47,6 +47,9 @@ enum SecretLeaseError: Error, Sendable, Equatable {
     case realValueDelivery(String)
     /// A placeholders-only lease named a secret its agent filter would skip.
     case agentScoped(secret: String, agents: [String])
+    /// A placeholders-only lease named the box git secret, which is only
+    /// ever staged pinned to one repository (`BoxAgentLaunchPlan.narrowing`).
+    case gitNotNarrowed(String)
 
     var message: String {
         switch self {
@@ -72,6 +75,8 @@ enum SecretLeaseError: Error, Sendable, Equatable {
                 + "command's environment; only gateway and awsSigV4 secrets can be staged here"
         case .agentScoped(let name, let agents):
             "secret \(name) stages only for \(agents.joined(separator: ", ")); this launch carries no agent tag"
+        case .gitNotNarrowed(let name):
+            "secret \(name) is staged only for a box agent, pinned to its project's GitHub repository"
         }
     }
 }
@@ -151,9 +156,17 @@ final class SecretLaunchBroker: @unchecked Sendable {
     /// start, in every gateway record for these placeholders. `command`
     /// (`rv run`'s `SecretRunCommand.label`) names what the launch runs in
     /// the staged records, so `rv keys` can say which command used a key.
+    ///
+    /// `narrowing` moves a gateway secret's upstream deeper for this lease
+    /// only (a box pins its git secret to the project's repository); one
+    /// that would widen the stored binding is ignored. The box git secret
+    /// (`RV_GIT_GITHUB`, stored for all of github.com) is never staged
+    /// without a narrowing to one repository: a launch that has none (not
+    /// a box agent, no GitHub remote, an unreadable `.git/config`) leaves
+    /// it out, and a placeholders-only lease that names it is refused.
     func lease(
         names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil,
-        command: String? = nil
+        command: String? = nil, narrowing: [String: URL] = [:]
     ) -> Result<SecretLease, SecretLeaseError> {
         guard names.isEmpty == false else { return .success(.empty) }
         let configuration: SecretsConfiguration
@@ -171,6 +184,12 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 }
             }
             guard definition.stages(forAgent: agent) else { continue }
+            if case .gateway(let stored) = definition.delivery,
+                Self.gatewayBinding(name: name, stored: stored, narrowing: narrowing) == nil
+            {
+                if placeholdersOnly { return .failure(.gitNotNarrowed(name)) }
+                continue
+            }
             definitions.append(definition)
         }
         var stagedBy: [String: String] = [:]
@@ -217,7 +236,10 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 // Release guarantees text within the environment limit for this delivery.
                 guard let text = secret.text else { return fail(.environmentValueUnusable(name)) }
                 environment.append((name, text))
-            case .gateway(let binding):
+            case .gateway(let stored):
+                guard let binding = Self.gatewayBinding(name: name, stored: stored, narrowing: narrowing) else {
+                    return fail(.gitNotNarrowed(name))
+                }
                 guard case .success = gateway.start(), let baseURL = gateway.baseURL(secret: name) else {
                     return fail(.gatewayUnavailable)
                 }
@@ -266,6 +288,20 @@ final class SecretLaunchBroker: @unchecked Sendable {
             definitions: released.map(\.definition)))
     }
 
+    /// The binding a lease registers for a gateway secret: narrowed when
+    /// the launch narrows it, else as stored. The box git secret has no
+    /// stored fallback: nil unless it is pinned to one GitHub repository.
+    static func gatewayBinding(
+        name: String, stored: SecretGatewayBinding, narrowing: [String: URL]
+    ) -> SecretGatewayBinding? {
+        let narrowed = narrowing[name].flatMap { stored.narrowed(to: $0) }
+        guard name == BoxGitAccess.secretName else { return narrowed ?? stored }
+        guard let narrowed, narrowed.upstream.scheme == "https", narrowed.upstream.host == "github.com",
+            GitHubRemote(remoteURL: narrowed.upstream.absoluteString)?.httpsURL == narrowed.upstream.absoluteString
+        else { return nil }
+        return narrowed
+    }
+
     /// Organization rules for a resource profile's `keychain` entries, checked
     /// before any is read so a refused launch prompts for nothing.
     func profileKeychainRefusal(_ entries: [RuntimeResourceProfile.KeychainEntry]) -> SecretLeaseError? {
@@ -307,8 +343,31 @@ final class SecretLaunchBroker: @unchecked Sendable {
         gateway.bind(lease.placeholders, approver: approver)
     }
 
+    /// Box launches read every request through the edge rule tables
+    /// (GitHub, publish, AWS); `projectRoot` names the project whose remote scopes GitHub.
+    func guardEdge(_ lease: SecretLease, projectRoot: String) {
+        guard lease.placeholders.isEmpty == false else { return }
+        gateway.guardEdge(lease.placeholders, scope: GitHubEdgeScope.read(projectRoot: projectRoot))
+    }
+
     func revoke(_ lease: SecretLease) {
         gateway.revoke(lease.placeholders)
+    }
+
+    /// The gateway's base URL for `secret`, starting the gateway if needed.
+    func startedGatewayBaseURL(secret: String) -> String? {
+        guard case .success = gateway.start() else { return nil }
+        return gateway.baseURL(secret: secret)
+    }
+
+    /// Registers a placeholder minted outside a lease (the box copy's masked keys).
+    func registerWithGateway(_ placeholder: SecretPlaceholder, entry: SecretGateway.Entry) {
+        gateway.register(placeholder, entry: entry)
+    }
+
+    /// Whether the gateway holds an entry for `placeholder` right now.
+    func isRegisteredWithGateway(_ placeholder: SecretPlaceholder) -> Bool {
+        gateway.entry(placeholder.token) != nil
     }
 
     func revoke(runtime: String) {

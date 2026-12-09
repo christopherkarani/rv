@@ -232,3 +232,21 @@ private let readyService = DoctorServiceView(
     model.problems = [DoctorProblem(id: "config-dir", severity: .warn, summary: "s", fix: "f")]
     #expect(try ids() == ["service-down", "config-dir"])
 }
+
+@Test func doctorRobotPayload_boxIsOptional() throws {
+    var model = DoctorViewModel(
+        service: readyService,
+        packs: DoctorPacksView(enabled: dayOnePackIDs, registry: .ready),
+        hosts: [],
+        config: .readable
+    )
+    #expect(try object(from: doctorRobotPayload(from: model))["box"] == nil)
+
+    model.box = DoctorBoxView(wall: "none", line: "can't box here: no KVM and no Landlock")
+    let box = try #require(try object(from: doctorRobotPayload(from: model))["box"] as? [String: Any])
+    #expect(box["wall"] as? String == "none")
+    #expect(box["line"] as? String == "can't box here: no KVM and no Landlock")
+    #expect(model.isHealthy == DoctorViewModel(
+        service: readyService, packs: DoctorPacksView(enabled: dayOnePackIDs, registry: .ready), hosts: [],
+        config: .readable).isHealthy)
+}
