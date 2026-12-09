@@ -40,6 +40,12 @@ struct BoxMCPPickupTests {
         #expect(BoxMCPPickup.step(candidates: ["wax"], integrity: .unsupportedPlatform) == .untrusted)
         #expect(BoxMCPPickup.step(candidates: ["wax"], integrity: .trusted) == .offer(["wax"]))
         #expect(BoxMCPPickup.step(candidates: ["wax"], integrity: .noConfiguration) == .offer(["wax"]))
+        // Already in mcp.json but the file was hand-edited: still said.
+        #expect(BoxMCPPickup.step(candidates: [], bridged: ["wax"], integrity: .untrusted("x")) == .untrusted)
+        #expect(BoxMCPPickup.step(candidates: [], bridged: ["wax"], integrity: .trusted) == .nothing)
+        let listed = BoxMCPPickup.bridged(
+            entries: [entry("wax", "/Users/me/.local/bin/wax-mcp"), entry("fetch", "npx")], configured: ["wax", "fetch"])
+        #expect(listed == ["wax"])
     }
 
     @Test("picked-up servers have their tools allowed instead of asking")

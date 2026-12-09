@@ -102,7 +102,15 @@ enum BoxAgentFrontDoor {
     static func projectRoot(
         agent: String, directory: String, home: String?, hasGitEntry: (String) -> Bool
     ) -> Result<String, BoxRefusal> {
-        BoxPlan.projectRoot(from: directory, home: home, hasGitEntry: hasGitEntry).mapError { refusal in
+        // A `.rv-saved-*` folder is the real project an open (or orphaned)
+        // box moved aside. Boxing it again moves it once more and copies
+        // all of it, build output included, into a second box.
+        if directory.split(separator: "/").contains(where: { $0.hasPrefix(".rv-saved-") }) {
+            return .failure(BoxRefusal(
+                why: "This folder is a project another box set aside, so it can't be a box itself.",
+                fix: "run rv \(agent) in the project folder itself; rv box list shows the box that holds it"))
+        }
+        return BoxPlan.projectRoot(from: directory, home: home, hasGitEntry: hasGitEntry).mapError { refusal in
             guard refusal.fix == BoxPlan.elsewhere else { return refusal }
             var named = refusal
             named.fix = "cd into a project folder, then run rv \(agent) again"

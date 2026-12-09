@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- `rv claude` no longer takes a Swift package for a Swift Playgrounds project because of the hidden `.swiftpm` folder Xcode keeps in every package, so a Linux-buildable package (rv itself) gets the micro-VM again.
+- `rv claude` refuses a `.rv-saved-*` folder (a project another box set aside) instead of boxing it again, which moved the real project a second time and copied all of it, build output included, until the disk filled.
+- `rv claude` says when your Mac-only MCP servers are off in boxes because mcp.json was edited outside rv (`rv mcp trust` once), and the secret gateway's audit refusal asks whether the disk is full.
+
 ### Added
 
 - Box: `gh` works inside the micro-VM on the GitHub login rv holds. The box gets a stand-in token and gh's config; each call goes through rv's gateway to api.github.com, where rv's GitHub rules apply: reads pass, merges and changes to main, release tags and writes to other repos ask, deleting main or the repo stops. Your login stays on the Mac. Downloads that redirect off api.github.com (`gh run download`, `gh release download`) are not wired yet.

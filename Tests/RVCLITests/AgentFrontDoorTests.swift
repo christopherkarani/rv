@@ -54,6 +54,23 @@ struct AgentFrontDoorTests {
         #expect(inside == .success("/Users/a/app"))
     }
 
+    @Test func aFolderAnotherBoxSetAsideIsNeverBoxedAgain() {
+        // 2026-12-09: boxing ~/.rv-saved-X moved it again and copied 27 GB
+        // (build output included) into a second box until the disk filled.
+        for directory in ["/Users/a/code/.rv-saved-3C39187FCE56", "/Users/a/code/.rv-saved-3C39187FCE56/Sources"] {
+            let saved = BoxAgentFrontDoor.projectRoot(
+                agent: "claude", directory: directory, home: "/Users/a", hasGitEntry: { _ in true })
+            guard case .failure(let refusal) = saved else {
+                Issue.record("\(directory) was boxed")
+                continue
+            }
+            #expect(refusal.fix?.contains("project folder itself") == true)
+        }
+        let lookalike = BoxAgentFrontDoor.projectRoot(
+            agent: "claude", directory: "/Users/a/code/rv-saved-notes", home: "/Users/a", hasGitEntry: { $0 == "/Users/a/code/rv-saved-notes" })
+        #expect(lookalike == .success("/Users/a/code/rv-saved-notes"))
+    }
+
     @Test func theFirstRunReadsLikeOneHeaderAndCheckLines() {
         let plain = BoxInk.palette(isTerminal: false, environment: [:])
         #expect(BoxFrontDoorLines.header(agent: "claude", project: "/Users/a/rv_test", home: "/Users/a", palette: plain)
