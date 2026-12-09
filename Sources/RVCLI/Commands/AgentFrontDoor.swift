@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVIsolation
+import RVMCP
 import RVPolicy
 import RVPresentation
 import RVTheme
@@ -157,6 +158,11 @@ enum BoxAgentFrontDoor {
             firstStart = wireLogins(
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             signedIn = true
+            if choice.wall == .linux, BoxAgentLogin(agentName: word) == .claude {
+                await BoxMCPPickup.run(
+                    environment: MCPEnvironment.live(home: home), palette: palette,
+                    say: { FileHandle.standardError.write(Data($0.utf8)) })
+            }
         }
         try await BoxRun.run(
             linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),

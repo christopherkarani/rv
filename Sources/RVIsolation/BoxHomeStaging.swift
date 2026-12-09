@@ -419,13 +419,13 @@ private func posixWrite(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -
 
 /// A command line that can only run on the Mac: it names a path in the Mac
 /// home or a macOS-only location, or starts a macOS-only program.
-enum MacOnlyCommand {
+package enum MacOnlyCommand {
     static let macPaths = ["/Users/", "/opt/homebrew", "/Applications/", "/Library/", "/System/", "/private/var/",
                            "~/", "$HOME", "${HOME}"]
     static let macPrograms: Set<String> = ["osascript", "afplay", "say", "open", "terminal-notifier", "pbcopy",
                                            "pbpaste", "launchctl", "defaults"]
 
-    static func matches(_ command: String) -> Bool {
+    package static func matches(_ command: String) -> Bool {
         let text = command.trimmingCharacters(in: .whitespaces)
         if macPaths.contains(where: { text.contains($0) }) || text == "~" { return true }
         let first = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
