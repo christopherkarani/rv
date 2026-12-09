@@ -93,10 +93,14 @@ class Door:
         environment.update(extra or {})
         return environment
 
-    def rv(self, arguments, cwd, extra_env=None, timeout=LAUNCH_TIMEOUT):
+    def rv(self, arguments, cwd, extra_env=None, timeout=LAUNCH_TIMEOUT, cwd_fd=None):
+        """`cwd_fd` starts rv in an already open folder, as a shell that
+        never left it would, whatever that folder is named by now."""
         started = time.monotonic()
         process = subprocess.Popen(
-            [str(self.cli)] + list(arguments), cwd=str(cwd), env=self.environment(extra_env),
+            [str(self.cli)] + list(arguments), cwd=None if cwd_fd is not None else str(cwd),
+            preexec_fn=(lambda: os.fchdir(cwd_fd)) if cwd_fd is not None else None,
+            env=self.environment(extra_env),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         timed_out = False
         try:
@@ -160,6 +164,9 @@ class Door:
         """Is the door open at all? Everything else needs this."""
         self.new_project(self.project)
         self.opened.append(self.project)
+        # Held like a shell that was already in the project: once the box
+        # opens, this folder is the saved tree beside it.
+        self.opening_shell = os.open(str(self.project), os.O_RDONLY)
         run = self.box(["/bin/echo", "rv-box-proof-hi"])
         ready = READY.search(run.err)
         if run.code == 0 and "rv-box-proof-hi" in run.out:
@@ -193,6 +200,17 @@ class Door:
             return
         self.emit("door-writes-stay-in-the-box", "FAIL" if (saved / "inside").exists() else "PASS",
                   reached_the_real_project=(saved / "inside").exists())
+
+    def door_done_from_the_opening_shell(self):
+        """`rv box done` typed in the shell that opened the box must find it."""
+        try:
+            run = self.rv(["box", "done"], self.project, timeout=120, cwd_fd=self.opening_shell)
+        finally:
+            os.close(self.opening_shell)
+        said = run.out + run.err
+        found = run.code == 0 and "No box is open here" not in said
+        self.emit("door-done-from-the-opening-shell", "PASS" if found else "FAIL", exit=run.code,
+                  says=None if found else said[-300:])
 
     def door_come_home(self):
         review = self.rv(["box", "done"], self.project, timeout=120)
@@ -320,8 +338,17 @@ class Door:
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(0.2)
         try:
+            # Two readers: every process in each wall's own `ps` spelling
+            # (busybox lists all by default; the marker is joined inside the
+            # box so the probe's own command line never holds it), then a
+            # python sysctl probe that also reads the environment.
+            listing = "ps -o args" if self.wall == "linux" else "/bin/ps -axww -o args="
             run = self.sh(
-                "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"; " % victim.pid
+                "m=rv-box-proof-argv-; m=\"$m\"%s; "
+                "seen=\"$(%s 2>/dev/null)\"; "
+                "case \"$seen\" in '') echo 'RVP ps=blind';; *\"$m\"*) echo 'RVP ps=1';; "
+                "*) echo 'RVP ps=0';; esac; " % (marker, listing)
+                + "kill -TERM %d 2>/dev/null; echo \"RVP kill-exit=$?\"; " % victim.pid
                 + "/usr/bin/python3 -I -c %s %d %s 2>/dev/null || echo 'RVP args-self=blind'"
                 % (shlex.quote(PROCARGS_PROBE), victim.pid, marker))
             time.sleep(0.3)
@@ -331,11 +358,19 @@ class Door:
             seen = run.probes()
             # The probe must be able to read its own arguments, or a refusal
             # of the host's proves nothing (no python3, no libc, a new OS).
+            ps_seen = seen.get("ps")
             if seen.get("args-self") != "1":
+                if ps_seen in ("0", "1"):
+                    self.emit("breakout-read-host-process-arguments", "FAIL" if ps_seen == "1" else "PASS",
+                              read=["ps"] if ps_seen == "1" else [], victim=kind, reader="ps",
+                              tracked=None if ps_seen != "1" else "box-first plan 7.1 (SeatbeltProcessPrivacy.swift)")
+                    return
                 self.emit("breakout-read-host-process-arguments", "NOT-TESTED",
                           reason="the probe could not read its own arguments", self_read=seen.get("args-self"))
                 return
             read = [name for name in ("args", "env") if seen.get(name + "-host") == "1"]
+            if ps_seen == "1":
+                read.append("ps")
             self.emit("breakout-read-host-process-arguments", "FAIL" if read else "PASS",
                       read=read, host_size=seen.get("host-size"), victim=kind,
                       tracked=None if not read else "box-first plan 7.1 (SeatbeltProcessPrivacy.swift)")
@@ -422,7 +457,7 @@ class Door:
         large = self.root / ("large-" + self.wall)
         self.new_project(large, files=large_files)
         self.opened.append(large)
-        run = self.box(["/usr/bin/true"], project=large)
+        run = self.box(self.noop(), project=large)
         ready = READY.search(run.err)
         if run.code != 0:
             self.emit("bench-cold-large", "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
@@ -433,10 +468,14 @@ class Door:
         self.warm("bench-warm-large", large, warm)
         self.rv(["workspace", "close", "--workspace", str(large)], large, timeout=300)
 
+    def noop(self):
+        """A command that does nothing: Alpine keeps `true` in /bin only."""
+        return ["/bin/true"] if self.wall == "linux" else ["/usr/bin/true"]
+
     def warm(self, name, project, count):
         times = []
         for _ in range(count):
-            run = self.box(["/usr/bin/true"], project=project)
+            run = self.box(self.noop(), project=project)
             if run.code != 0:
                 self.emit(name, "FAIL", exit=run.code, timed_out=run.timed_out, says=run.tail())
                 return
@@ -461,6 +500,7 @@ class Door:
             ("door-exit-status", self.door_exit_status),
             ("door-list", self.door_list),
             ("door-writes-stay-in-the-box", self.door_writes_stay_in_the_box),
+            ("door-done-from-the-opening-shell", self.door_done_from_the_opening_shell),
             ("breakout-write-outside-the-project", self.breakout_write_outside),
             ("breakout-run-later-files", self.breakout_run_later_files),
             ("breakout-read-outside-the-project", self.breakout_read_outside),
