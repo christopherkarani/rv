@@ -112,6 +112,47 @@ public struct SecretRelease: Sendable {
         return .success(released)
     }
 
+    /// Host-side read for a leak scan: admits `definition`'s source, then reads
+    /// what the scan looks for. Delivers nothing, so only the source rule
+    /// applies, and expiry and gateway-only do not.
+    ///
+    /// The outer failure is a refusal found before any read. Each inner result
+    /// is one read, in order: an OAuth source reads its refresh token and
+    /// client secret from the Keychain and never mints (minting would rotate
+    /// the token), so one unreadable credential does not hide the other. Any
+    /// other source is read once and split into its credential parts.
+    public func scanValues(
+        _ definition: SecretDefinition
+    ) -> Result<[Result<SecretValue, SecretRefusal.Reason>], SecretRefusal> {
+        if let refusal = hostAdmission(definition.source, named: definition.name) { return .failure(refusal) }
+        if case .oauth(let oauth) = definition.source {
+            return .success([oauth.refreshToken, oauth.clientSecret].compactMap { $0 }.map { item in
+                resolver.resolve(.keychain(service: item.service, account: item.account))
+                    .mapError(SecretRefusal.Reason.resolution)
+            })
+        }
+        switch resolver.resolve(definition.source) {
+        case .failure(let error): return .success([.failure(.resolution(error))])
+        case .success(let value):
+            guard let parts = definition.credentialParts(value) else { return .success([.failure(.unusableCredentials)]) }
+            return .success(parts.map { .success($0) })
+        }
+    }
+
+    /// Host-side read of a bare source before any definition exists
+    /// (`rv secrets set --from`). Admits the source, then reads it once.
+    public func readSource(_ source: SecretSource, named name: String) -> Result<SecretValue, SecretRefusal> {
+        if let refusal = hostAdmission(source, named: name) { return .failure(refusal) }
+        return resolver.resolve(source).mapError { .refused(secret: name, .resolution($0)) }
+    }
+
+    /// Admission for a host-side read: an invalid policy, then the source rule.
+    private func hostAdmission(_ source: SecretSource, named name: String) -> SecretRefusal? {
+        if let reason = invalidPolicy { return .policyInvalid(reason) }
+        guard let rule = SecretOrganizationRules.sourceRule(source, policy: policy) else { return nil }
+        return .refused(secret: name, .organizationPolicy(rule))
+    }
+
     private func admission(_ definition: SecretDefinition, to target: SecretTarget) -> SecretRefusal.Reason? {
         if let rule = SecretOrganizationRules.rule(definition, policy: policy, target: target) {
             return .organizationPolicy(rule)
