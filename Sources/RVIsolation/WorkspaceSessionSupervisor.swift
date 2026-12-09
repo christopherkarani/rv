@@ -405,10 +405,9 @@ final class WorkspaceSessionSupervisor: Sendable {
         {
         case .failure(let refusal):
             StderrWriter.write(Data(("rv: " + refusal.message + "\n").utf8))
-            switch supervisor.finish(publish: false) {
-            case .failure(let error): return .failure(error)
-            case .success: return .failure(.apply(.resourceStagingFailed(refusal.message)))
-            }
+            // The refusal is the answer, whatever closing the unused box says.
+            _ = supervisor.finish(publish: false)
+            return .failure(.apply(.resourceStagingFailed(refusal.message)))
         case .success(let masked):
             if let line = masked.summary { StderrWriter.write(Data((line + "\n").utf8)) }
             supervisor.boxCopyMask.withLock { $0 = masked }
