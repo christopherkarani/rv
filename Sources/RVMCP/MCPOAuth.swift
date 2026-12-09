@@ -730,13 +730,10 @@ public struct MCPOAuthTokenStore: Sendable {
 
     public static func live(configDirectory: URL, home: String) -> MCPOAuthTokenStore {
         #if os(macOS)
-        let resolver = SecretResolver.live(environment: [:], home: home)
         let writer = SecretKeychainWriter.live
         return MCPOAuthTokenStore(
             load: { server in
-                guard case .success(let value) = resolver.resolve(.keychain(service: keychainService, account: server)) else {
-                    return nil
-                }
+                guard let value = OwnedKeychain.read(service: keychainService, account: server) else { return nil }
                 return MCPOAuthTokens.decode(Data(value.revealed()))
             },
             save: { server, tokens in writer.store(keychainService, server, tokens.encoded()) },
