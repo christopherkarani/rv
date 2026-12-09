@@ -206,6 +206,74 @@ struct LeanStopsTests {
         }
     }
 
+    @Test("kept: deleting the project itself, however the path is spelled")
+    func projectRootStops() async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let repo = place.repo.path
+        let name = place.repo.lastPathComponent
+        let src = place.repo.appendingPathComponent("src", isDirectory: true)
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        let link = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-lean-link-\(UUID().uuidString)")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: repo)
+        defer { try? FileManager.default.removeItem(at: link) }
+        let srcCwd = try #require(WorkingDirectory(validating: src.path))
+        let cases: [(String, WorkingDirectory)] = [
+            ("rm -rf \(repo)", place.cwd),
+            ("rm -rf \(repo)/", place.cwd),
+            ("rm -rf \(repo)/.", place.cwd),
+            ("rm -r \(repo)", place.cwd),
+            ("rm -r .", place.cwd),
+            ("rm -r ../\(name)", place.cwd),
+            ("rm -rf \(link.path)/", place.cwd),
+            ("rm -rf \(repo)", srcCwd),
+            ("rm -r ..", srcCwd),
+        ]
+        for (command, cwd) in cases {
+            let lean = await Self.verdict(command, home: place.lean, cwd: cwd)
+            if case .deny = lean.result.decision {} else {
+                Issue.record("\(command) in \(cwd.rawValue): must stop, got \(lean.result.decision)")
+            }
+        }
+        // `rm -r` has no pack rule: only the repository-root rule stops it.
+        let plain = await Self.verdict("rm -r \(repo)", home: place.lean, cwd: place.cwd)
+        guard case .deny(let deny) = plain.result.decision else {
+            Issue.record("rm -r of the project must stop, got \(plain.result.decision)")
+            return
+        }
+        #expect(deny.ruleID == ActionPolicyEngine.Builtin.repositoryRootDelete.ruleID)
+        #expect(deny.reason == ActionPolicyEngine.Builtin.repositoryRootDelete.reason)
+        // Removing a symlink that points at the project removes only the link.
+        let unlinkOnly = await Self.verdict("rm \(link.path)", home: place.lean, cwd: place.cwd)
+        if case .deny(let deny) = unlinkOnly.result.decision,
+           deny.reason == ActionPolicyEngine.Builtin.repositoryRootDelete.reason {
+            Issue.record("rm of a symlink to the project is not a delete of the project")
+        }
+    }
+
+    @Test("kept: deleting a nested git repository inside the project")
+    func nestedRepositoryStops() async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        try FileManager.default.createDirectory(
+            at: place.repo.appendingPathComponent("vendor/lib/.git"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: place.repo.appendingPathComponent("vendor/plain"), withIntermediateDirectories: true)
+        let nested = await Self.verdict("rm -rf vendor/lib", home: place.lean, cwd: place.cwd)
+        #expect(nested.result.decision != .allow, "a nested repository keeps its stop")
+        let plain = await Self.verdict("rm -rf vendor/plain", home: place.lean, cwd: place.cwd)
+        #expect(plain.result.decision == .allow, "a plain folder below the root is still cleanup")
+        // A worktree or absorbed submodule has a `.git` file: its history is
+        // in the parent repository, so deleting it is still cleanup.
+        let worktree = place.repo.appendingPathComponent(".worktrees/x", isDirectory: true)
+        try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
+        try "gitdir: ../../.git/worktrees/x".write(
+            to: worktree.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+        let cleanup = await Self.verdict("rm -rf .worktrees/x", home: place.lean, cwd: place.cwd)
+        #expect(cleanup.result.decision == .allow, "a worktree folder is still cleanup")
+    }
+
     @Test("isBelowTemporaryRoot: below the temp roots, never the roots")
     func temporaryRoots() {
         #expect(LeanStops.isBelowTemporaryRoot("/tmp/x"))
