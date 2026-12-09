@@ -673,7 +673,8 @@ func spawnSeatbeltProcessBody(
             forwardedNames: guest.forwardedNames,
             nonce: nonce,
             command: BoxMCPBridge.command(request.command, bridge: mcpBridge),
-            homeStage: homeStage
+            homeStage: homeStage,
+            gatewayPort: secretGatewayPort
         )
         spawnPath = command.path
         arguments = command.arguments

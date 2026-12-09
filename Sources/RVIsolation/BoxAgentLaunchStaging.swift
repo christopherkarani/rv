@@ -75,7 +75,7 @@ public enum BoxAgentLaunchStaging {
     /// home; nil when there is no host home to read from.
     static func launchPlan(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], workspace: String, projectPathInBox: String?,
-        hostHome: String?, now: Date
+        hostHome: String?, now: Date, githubAPISocket: String? = nil
     ) -> BoxAgentLaunchPlan? {
         guard let hostHome = hostHome ?? passwdHome() else { return nil }
         // Only placeholders and gateway URLs: a profile's keychain entry
@@ -91,7 +91,7 @@ public enum BoxAgentLaunchStaging {
             BoxAgentLaunchPlan.Input(
                 agent: agent, login: BoxAgentHeldLogin.leased(agent, lease: environment, codexAccount: account),
                 lease: environment, remote: remote(workspace: workspace), identity: identity(hostHome: hostHome),
-                projectPathInBox: projectPathInBox, now: now),
+                projectPathInBox: projectPathInBox, now: now, githubAPISocket: githubAPISocket),
             source: BoxHomeStaging.liveSource(hostHome: hostHome))
         return plan
     }

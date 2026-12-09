@@ -592,10 +592,15 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     package var publishPorts: [Int]
     /// The launch's ``BoxHomeStage`` token; nil when rv staged nothing.
     package var homeStage: String?
+    /// rv's secret gateway port, one of `relayPorts`: gh in the box reaches
+    /// it through ``BoxGitHubRelay``. Nil (an older rv, or no gateway): no
+    /// gh socket in the guest.
+    package var gatewayPort: Int?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,
-        terminalEnvironment: [String] = [], relayPorts: [Int], publishPorts: [Int], homeStage: String? = nil
+        terminalEnvironment: [String] = [], relayPorts: [Int], publishPorts: [Int], homeStage: String? = nil,
+        gatewayPort: Int? = nil
     ) {
         self.project = project
         self.image = image
@@ -607,6 +612,7 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
         self.relayPorts = relayPorts
         self.publishPorts = publishPorts
         self.homeStage = homeStage
+        self.gatewayPort = gatewayPort
     }
 }
 

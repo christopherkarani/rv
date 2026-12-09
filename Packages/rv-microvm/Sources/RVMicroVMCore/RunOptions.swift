@@ -69,6 +69,9 @@ public struct RunOptions: Sendable, Equatable {
     /// persistent disks and a seat for the agent. Nil for a one-shot run.
     /// The box's project is `workspace`.
     package let box: BoxRunRequest?
+    /// Boxed runs only: rv's secret gateway, one of `relayPorts`, which gh
+    /// in the guest reaches through ``BoxGitHubRelay``.
+    public let gatewayPort: Int?
 
     public struct Handshake: Sendable, Equatable {
         public let descriptor: Int32
@@ -93,7 +96,8 @@ public struct RunOptions: Sendable, Equatable {
         boxID: String? = nil,
         boxAgent: String? = nil,
         publishPorts: [Int] = [],
-        boxHomeStage: String? = nil
+        boxHomeStage: String? = nil,
+        gatewayPort: Int? = nil
     ) -> Result<RunOptions, MicroVMOptionError> {
         let all = [root, image, workspace] + command + forwardedEnvironment
             + [nonce ?? "", boxID ?? "", boxAgent ?? "", boxHomeStage ?? ""]
@@ -133,6 +137,12 @@ public struct RunOptions: Sendable, Equatable {
         case .failure(let refusal): return .failure(.box(refusal.description))
         case .success(let value): box = value
         }
+        if let gatewayPort {
+            guard box != nil else { return .failure(.box("--gateway-port is for boxed agent runs (--box-id)")) }
+            guard relayPorts.contains(gatewayPort) else {
+                return .failure(.box("--gateway-port \(gatewayPort) must also be a --relay-port"))
+            }
+        }
         let handshake: Handshake?
         switch (handshakeDescriptor, nonce) {
         case (nil, nil):
@@ -157,7 +167,8 @@ public struct RunOptions: Sendable, Equatable {
                 forwardedEnvironment: forwardedEnvironment,
                 command: command,
                 handshake: handshake,
-                box: box
+                box: box,
+                gatewayPort: gatewayPort
             )
         )
     }

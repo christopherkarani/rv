@@ -141,6 +141,10 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         public var identity: (name: String?, email: String?)
         /// The project's path as the agent sees it, for its trust prompt.
         public var projectPathInBox: String?
+        /// Where gh reaches rv's gateway in the box (the VM's
+        /// ``BoxGitHubRelay/guestSocket``); nil where nothing relays it (the
+        /// cage), and gh then gets no config from rv.
+        public var githubAPISocket: String?
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -148,6 +152,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         public init(
             agent: BoxAgentLogin, login: BoxAgentHeldLogin?, lease: [String: String], remote: GitHubRemote?,
             identity: (name: String?, email: String?), projectPathInBox: String?, now: Date,
+            githubAPISocket: String? = nil,
             refreshPlaceholder: @escaping @Sendable () -> String = { SecretPlaceholder.mint(prefix: "").text }
         ) {
             self.agent = agent
@@ -156,13 +161,15 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             self.remote = remote
             self.identity = identity
             self.projectPathInBox = projectPathInBox
+            self.githubAPISocket = githubAPISocket
             self.now = now
             self.refreshPlaceholder = refreshPlaceholder
         }
     }
 
-    /// The secrets a box launch of `agent` leases: its login, and git when
-    /// the project has a GitHub remote and rv holds the git secret.
+    /// The secrets a box launch of `agent` leases: its login, git when
+    /// the project has a GitHub remote and rv holds the git secret, and gh's
+    /// key when rv holds it (with no remote, every write gh makes asks).
     public static func leaseNames(
         login: BoxAgentHeldLogin?, remote: GitHubRemote?, configuration: SecretsConfiguration
     ) -> [String] {
@@ -171,6 +178,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         if remote != nil, configuration.secret(named: BoxGitAccess.secretName) != nil {
             names.append(BoxGitAccess.secretName)
         }
+        if configuration.secret(named: BoxGitHubAPI.secretName) != nil { names.append(BoxGitHubAPI.secretName) }
         return names
     }
 
@@ -213,6 +221,12 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             home.files.append(file)
         }
         if input.agent == .claude { home.declarePluginMarketplaces(known: source.readFile(BoxPluginMarketplaces.knownPath)) }
+        if let socket = input.githubAPISocket, let placeholder = input.lease[BoxGitHubAPI.secretName] {
+            for file in BoxGitHubAPI.files(placeholder: placeholder, socket: socket) {
+                home.files.removeAll { $0.path == file.path }
+                home.files.append(file)
+            }
+        }
         return BoxAgentLaunchPlan(home: home, notes: notes)
     }
 

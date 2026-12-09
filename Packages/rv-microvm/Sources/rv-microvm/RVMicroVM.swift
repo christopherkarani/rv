@@ -132,6 +132,9 @@ struct Run: AsyncParsableCommand {
     @Option(help: "Boxed agent run: the launch's folder under the project's home-stage (16-64 lowercase hex), whose files the guest home takes before the agent starts. Removed when the run ends.")
     var boxHomeStage: String?
 
+    @Option(help: "Boxed agent run: rv's secret gateway port (also a --relay-port); gh in the guest reaches GitHub's API through it.")
+    var gatewayPort: Int?
+
     @Option(help: "Handshake nonce.")
     var nonce: String?
 
@@ -155,7 +158,8 @@ struct Run: AsyncParsableCommand {
             boxID: boxId,
             boxAgent: boxAgent,
             publishPorts: publishPort,
-            boxHomeStage: boxHomeStage
+            boxHomeStage: boxHomeStage,
+            gatewayPort: gatewayPort
         )
         let options: RunOptions
         switch validated {
