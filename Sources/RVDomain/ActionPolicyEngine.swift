@@ -101,6 +101,15 @@ public enum ActionPolicyEngine: Sendable {
             reason: "Mutating a protected host path is a built-in hard deny."
         )
 
+        /// Same rule as `protectedPath`, worded for the agent when the
+        /// protected target is the repository root itself.
+        public static let repositoryRootPattern = "repository-root"
+
+        public static let repositoryRootDelete = Deny(
+            ruleID: BuiltinRule.protectedPathMutation.ruleID,
+            reason: "Deleting the repository root removes the whole project and its history."
+        )
+
         public static let inRepository = BuiltinRule.inRepoWrite.ruleID
 
         public static let inRepositoryReason =
@@ -338,7 +347,7 @@ public enum ActionPolicyEngine: Sendable {
         let kinds = shell.effects.kinds
         if kinds.contains(.protectedPathMutation) {
             return CoreHit(
-                hardDeny: Builtin.protectedPath,
+                hardDeny: protectedDeny(shell.resources),
                 semanticallyCovered: true
             )
         }
@@ -392,6 +401,15 @@ public enum ActionPolicyEngine: Sendable {
         )
     }
 
+    /// The protected-path deny, worded for a repository-root delete.
+    private static func protectedDeny(_ resources: ResourceScope) -> Deny {
+        if case .filesystem(_, let scope, _) = resources,
+           scope.protectedMatch?.pattern == Builtin.repositoryRootPattern {
+            return Builtin.repositoryRootDelete
+        }
+        return Builtin.protectedPath
+    }
+
     private static func filesystemHit(_ shell: ShellAction) -> CoreHit {
         let kinds = shell.effects.kinds
         let scope: FilesystemScope?
@@ -416,7 +434,7 @@ public enum ActionPolicyEngine: Sendable {
             || (isWriteLike(kinds) && scope?.protectedMatch != nil)
         {
             return CoreHit(
-                hardDeny: Builtin.protectedPath,
+                hardDeny: protectedDeny(shell.resources),
                 semanticallyCovered: true
             )
         }

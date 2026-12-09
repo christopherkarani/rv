@@ -17,8 +17,8 @@ import RVEngine
 ///   rule and stop;
 /// - cleanup inside the repository (`rm -rf ./build`, `unlink`, `truncate`,
 ///   `shred`, `dd of=`, `tar --remove-files`) when every target is resolved,
-///   inside the repository, below the working directory's repository root
-///   and not `.git`; rv keeps a copy first (`UndoHookPoint`, `.watched`);
+///   inside the repository, below the working directory's repository root,
+///   not `.git` and not a nested clone; rv keeps a copy first (`UndoHookPoint`, `.watched`);
 /// - deleting a named folder or file inside the system temp folders
 ///   (`rm -rf /tmp/build-cache`, `/var/tmp/x`, the macOS per-user
 ///   `/var/folders/../T/x`): every target spelled out, resolved, at least
@@ -230,7 +230,8 @@ enum LeanStops {
     }
 
     /// Every target is resolved, inside the repository, strictly below the
-    /// working directory and not `.git` or inside it.
+    /// working directory, not `.git` or inside it, and not a git repository
+    /// of its own (a nested clone: a `<target>/.git` directory).
     private static func cleansInsideRepository(_ action: FilesystemAction, cwd: WorkingDirectory?) -> Bool {
         guard let cwd else { return false }
         let targets = action.targets
@@ -242,6 +243,7 @@ enum LeanStops {
             else { return false }
             let path = LexicalPath.normalized(target.canonical)
             return path.hasPrefix(base + "/") && path.count > base.count + 1
+                && holdsGitDirectory(path) == false
         }
     }
 
@@ -266,6 +268,14 @@ enum LeanStops {
             if let here, here == path || here.hasPrefix(path + "/") { return false }
             return FileManager.default.fileExists(atPath: path + "/.git") == false
         }
+    }
+
+    /// `<path>/.git` is a directory: a repository with its own history.
+    /// A `.git` file (a worktree, an absorbed submodule) keeps its history
+    /// in the parent repository, so deleting it is still cleanup.
+    private static func holdsGitDirectory(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path + "/.git", isDirectory: &isDirectory) && isDirectory.boolValue
     }
 
     private static let temporaryRoots = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"]

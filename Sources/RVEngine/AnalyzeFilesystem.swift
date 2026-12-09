@@ -19,6 +19,52 @@ private func protectingWiringAncestor(
     return protected
 }
 
+/// Deleting the repository root throws away the whole project, `.git`
+/// included, however it is spelled: `rm -rf .` from the root, the full
+/// absolute path, `~/code/app`, `../app` or a symlink that resolves to it.
+/// The delete classifies as a protected mutation (`repository-root`), like
+/// a delete inside `.git`. Deletes below the root keep their scope.
+private func protectingRepositoryRoot(
+    _ target: FilesystemTarget,
+    context: FilesystemAnalysisContext
+) -> FilesystemTarget {
+    guard target.protectedMatch == nil, let root = context.repositoryRoot?.rawValue else { return target }
+    let lexical = lexicalFilesystemPath(
+        target.apparent, workingDirectory: context.workingDirectory, homeDirectory: context.homeDirectory
+    )
+    let rootPath = withoutPrivatePrefix(collapseFilesystemPath(root).lowercased())
+    let isRoot: (String) -> Bool = { withoutPrivatePrefix(collapseFilesystemPath($0).lowercased()) == rootPath }
+    // `rm link` removes the link, not the folder it points at: a last
+    // component that is a symlink to the root is the root only when the
+    // operand goes through it (`link/`, `link/.`). A symlink earlier in the
+    // path (`~/code -> /Volumes/x/code`, macOS `/tmp`) keeps the last name,
+    // so a changed last name is read as the link itself.
+    let lastName: (String) -> String = { $0.split(separator: "/").last.map { $0.lowercased() } ?? "" }
+    let namesLinkItself = target.followedSymlink
+        && operandGoesThroughLastComponent(target.apparent) == false
+        && lastName(target.canonical) != lastName(lexical)
+    guard isRoot(lexical) || (namesLinkItself == false && isRoot(target.canonical)) else { return target }
+    var protected = target
+    protected.scope = .protectedPath(repositoryRootMatch)
+    return protected
+}
+
+/// `/private/tmp/x` → `/tmp/x`, `/private/var/x` → `/var/x`.
+private func withoutPrivatePrefix(_ path: String) -> String {
+    for prefix in ["/private/tmp", "/private/var"] where path == prefix || path.hasPrefix(prefix + "/") {
+        return String(path.dropFirst("/private".count))
+    }
+    return path
+}
+
+/// Whether the operand's last component is followed by the command (a
+/// trailing `/`, `.` or `..`) rather than acted on as a name.
+private func operandGoesThroughLastComponent(_ apparent: String) -> Bool {
+    if apparent.hasSuffix("/") { return true }
+    let last = apparent.split(separator: "/").last.map(String.init) ?? apparent
+    return last == "." || last == ".."
+}
+
 public func analyzeFilesystem(
     _ command: ExecutingCommand,
     context: FilesystemAnalysisContext = .empty
@@ -136,6 +182,9 @@ private func filesystemAction(
     }
     if [.delete, .move, .chmod].contains(parsed.operation) {
         targets = targets.map { protectingWiringAncestor($0, context: context) }
+    }
+    if parsed.operation == .delete {
+        targets = targets.map { protectingRepositoryRoot($0, context: context) }
     }
     switch parsed.operation {
     case .delete:
