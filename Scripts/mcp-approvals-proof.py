@@ -7,25 +7,54 @@ Runs rv under a throwaway HOME in a temp dir, never the real ~/.config/rv.
 Import and trust must refuse on a pseudo-terminal (device-owner authentication
 is the gate). An untrusted mcp.json must not launch its command. Grant binding,
 elicitation booleans, and forged grants are locked in the Swift tests.
-Linux keeps the approvals key in a file. On macOS the key is in the
+On Linux the device owner is the approvals custodian checking the login
+password; without a custodian rv's key is a file any process of this
+account can read, so rv never trusts mcp.json at all and every step below
+expects that refusal instead. With one (`sudo RV_E2E_PROOFS=1
+Scripts/linux-custodian-e2e.sh` runs this as a throwaway account), the
+pseudo-terminal types a wrong password. On macOS the key is in the
 data-protection keychain and a read prompts, so the script refuses there
 unless RV_LIVE_KEYCHAIN=1.
 Exit 0 when every step passes.
 """
-import json, os, pty, re, select, shutil, subprocess, sys, tempfile, time
+import json, os, pty, re, select, shutil, subprocess, sys, time
 
 if len(sys.argv) != 2:
     sys.exit(__doc__)
 if sys.platform == "darwin" and os.environ.get("RV_LIVE_KEYCHAIN") != "1":
     sys.exit("refusing on macOS: rv would write the login Keychain (set RV_LIVE_KEYCHAIN=1 to accept)")
 RV = os.path.abspath(sys.argv[1])
-ROOT = tempfile.mkdtemp(prefix="rv-mcp-approvals-", dir="/tmp")
+
+
+def scratch_root(prefix):
+    """A new private directory under /tmp. rv refuses a server argument that
+    looks like a secret, and paths under a mkdtemp name (or a pid) can have
+    that shape: a long run of letters and digits mixed, or one that spells a
+    token prefix. So the name spells the pid in the letters a to j only."""
+    letters = lambda n: "".join("abcdefghij"[int(d)] for d in str(n))
+    for n in range(1000):
+        path = f"/tmp/{prefix}{letters(os.getpid())}-{letters(n)}"
+        try:
+            os.mkdir(path, 0o700)
+            return path
+        except FileExistsError:
+            continue
+    sys.exit("could not make a scratch directory under /tmp")
+
+
+ROOT = scratch_root("rv-approvals-")
 HOME = f"{ROOT}/home"
 CONFIG = f"{HOME}/.config/rv"
 os.makedirs(f"{HOME}/.cursor", exist_ok=True)
 ENV = {"HOME": HOME, "PATH": "/usr/bin:/bin", "USER": os.environ.get("USER", "ubuntu"), "LANG": "C.UTF-8"}
 FIXTURE = f"{ROOT}/fixture.py"
 STEPS = []
+# Linux without the approvals custodian: no mcp.json is ever trusted, and
+# every command that would sign one says so before asking for anyone.
+NO_CUSTODIAN = sys.platform != "darwin" and "installed and answering" not in subprocess.run(
+    [RV, "mcp", "custodian", "status"], env=ENV, capture_output=True, text=True, timeout=60).stdout
+UNTRUSTED = "without a key custodian" if NO_CUSTODIAN else "edited outside rv"
+print("mode:", "Linux without the approvals custodian" if NO_CUSTODIAN else "device owner available to rv", flush=True)
 
 
 def step(name, ok, detail=""):
@@ -60,6 +89,8 @@ def pty_run(args, answer):
             if line is not None:
                 os.write(fd, (line + "\n").encode())
                 sent = True
+    else:
+        os.kill(pid, 9)
     _, status = os.waitpid(pid, 0)
     return os.waitstatus_to_exitcode(status), out.decode(errors="replace")
 
@@ -132,10 +163,13 @@ def text_of(reply):
 r = rv("mcp", "import", "--host", "cursor", "--dry-run")
 step("dry run shows the host command and writes nothing",
      r.returncode == 0 and "touch" in r.stdout and "dry run" in r.stdout
-     and not os.path.exists(f"{CONFIG}/mcp.json"), r.stdout.strip().splitlines()[-1] if r.stdout else r.stderr)
-r = rv("mcp", "import", "--host", "cursor")
+     and not os.path.exists(f"{CONFIG}/mcp.json"), (r.stdout + r.stderr).strip().replace("\n", " | "))
+r = rv("mcp", "import", "--host", "cursor", setsid=True)
+# Without a custodian, import asks for the owner (rvd's password check)
+# before it finds it cannot sign, so the reason varies with the account.
 step("import refuses without device owner",
-     r.returncode != 0 and "nothing imported" in r.stderr and "device owner" in r.stderr, r.stderr.strip())
+     r.returncode != 0 and "nothing imported" in r.stderr
+     and (NO_CUSTODIAN or any(why in r.stderr for why in ("device owner", "has no terminal"))), r.stderr.strip())
 step("import did not sign mcp.json", not os.path.exists(f"{CONFIG}/mcp.json") and not os.path.exists(f"{CONFIG}/mcp-integrity.json"))
 
 # 2. a hand-written mcp.json is untrusted and does not launch
@@ -146,9 +180,9 @@ with open(f"{CONFIG}/mcp.json", "w") as f:
 os.chmod(f"{CONFIG}/mcp.json", 0o600)
 r = rv("mcp", "check")
 step("hand edit: check exits 1", r.returncode == 1, f"exit {r.returncode}")
-step("hand edit: check says edited outside rv", "mcp.json was edited outside rv" in r.stdout, r.stdout.strip().splitlines()[0])
+step(f"hand edit: check says {UNTRUSTED}", UNTRUSTED in r.stdout, r.stdout.strip().splitlines()[0])
 rep = json.loads(rv("report", "--json").stdout)
-step("hand edit: report json mcp not ok", rep["mcp"]["ok"] is False and "edited outside rv" in (rep["mcp"]["error"] or ""))
+step("hand edit: report json mcp not ok", rep["mcp"]["ok"] is False and UNTRUSTED in (rep["mcp"]["error"] or ""))
 r = rv("report", "--strict")
 step("hand edit: report --strict exits 1, NOT compliant", r.returncode == 1 and "NOT compliant" in r.stdout, r.stdout.splitlines()[0])
 before = open(f"{CONFIG}/mcp.json").read()
@@ -156,25 +190,36 @@ with open(f"{HOME}/.cursor/mcp.json", "w") as f:
     json.dump({"mcpServers": {"fx": {"command": "/usr/bin/touch", "args": [MARKER]},
                               "fx2": {"command": "/bin/true", "args": []}}}, f)
 r = rv("mcp", "import", "--host", "cursor", "--server", "fx2")
-step("hand edit: import refuses", r.returncode != 0 and "edited outside rv" in r.stderr, r.stderr.strip())
+step("hand edit: import refuses", r.returncode != 0 and UNTRUSTED in r.stderr, r.stderr.strip())
 step("hand edit: import left mcp.json alone", open(f"{CONFIG}/mcp.json").read() == before)
 
 r = rv("mcp", "serve")
 step("untrusted serve refuses to launch", r.returncode != 0 and "not launching MCP servers" in r.stderr, r.stderr.strip())
 step("untrusted serve did not run the command", not os.path.exists(MARKER))
 
-# 3. trust on a pty does not echo a code and does not sign
+# 3. trust without a person does not sign: no terminal, or a pseudo-terminal
+# that does not know the owner's password
 r = rv("mcp", "trust", setsid=True)
-step("trust without a terminal fails fast with one fix (setsid)",
-     r.returncode != 0 and "has no terminal" in r.stderr and "→ rv mcp trust" in r.stderr
-     and "trusted mcp.json" not in r.stdout, r.stderr.strip())
-code, out = pty_run(["mcp", "trust"], lambda o: "AAAAAA" if "confirm" in o else None)
+if NO_CUSTODIAN:
+    step("trust without a terminal refuses: no key custodian (setsid)",
+         r.returncode != 0 and "without a key custodian" in r.stderr and "trusted mcp.json" not in r.stdout, r.stderr.strip())
+else:
+    step("trust without a terminal fails fast with one fix (setsid)",
+         r.returncode != 0 and "has no terminal" in r.stderr and "→ rv mcp trust" in r.stderr
+         and "trusted mcp.json" not in r.stdout, r.stderr.strip())
+code, out = pty_run(["mcp", "trust"], lambda o: "not-the-password" if "assword" in o else None)
+refused = "without a key custodian" if NO_CUSTODIAN else "authentication failed" if sys.platform != "darwin" else "device owner"
 step("trust on a pseudo-terminal does not sign",
-     code != 0 and "device owner" in out and "Type " not in out and not os.path.exists(f"{CONFIG}/mcp-integrity.json"),
+     code != 0 and refused in out and "trusted mcp.json" not in out and not os.path.exists(f"{CONFIG}/mcp-integrity.json"),
      out.strip().splitlines()[-1] if out.strip() else "no output")
-step("trust showed the review before refusing", "fx: /usr/bin/touch" in out and "sha256" in out)
+if NO_CUSTODIAN:
+    step("trust refused before asking for anyone", "assword" not in out and 'fx: "/usr/bin/touch"' not in out, repr(out[:200]))
+else:
+    review = out.find('fx: "/usr/bin/touch"')
+    step("trust showed the review before refusing", review >= 0 and "sha256" in out
+         and (sys.platform == "darwin" or review < out.find("assword")), repr(out[:300]))
 r = rv("mcp", "check")
-step("mcp.json stays untrusted", "edited outside rv" in r.stdout, r.stdout.strip().splitlines()[0] if r.stdout else r.stderr)
+step("mcp.json stays untrusted", UNTRUSTED in r.stdout, r.stdout.strip().splitlines()[0] if r.stdout else r.stderr)
 step("command still has not run", not os.path.exists(MARKER))
 
 failed = [n for n, ok in STEPS if not ok]
