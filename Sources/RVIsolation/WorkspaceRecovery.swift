@@ -80,8 +80,7 @@ public struct WorkspaceAbandonReport: Equatable, Sendable {
     /// moved to a name nothing sweeps. Nil when no image was left to keep
     /// (for example the publish had already completed).
     public var retainedImage: String?
-    /// Build folders the box made (`node_modules`...), which no copy holds:
-    /// gone with the volume. Relative paths, capped.
+    /// Build folders the box made, which no copy holds: gone with the volume. Capped.
     public var buildOutput: [String] = []
 
     public init(
@@ -94,11 +93,9 @@ public struct WorkspaceAbandonReport: Equatable, Sendable {
         retainedCount: Int,
         uncomparedCount: Int,
         truncated: Bool,
-        retainedImage: String? = nil,
-        buildOutput: [String] = []
+        retainedImage: String? = nil
     ) {
         self.retainedImage = retainedImage
-        self.buildOutput = buildOutput
         self.workspace = workspace
         self.originalPath = originalPath
         self.volumePresent = volumePresent
@@ -369,24 +366,21 @@ extension WorkspaceRecovery {
             return .failed(nil)
         }
         guard cleanupOwnedFiles(identity) else { return .failed(nil) }
-        guard mark(.closed, workspace, log: lifecycleLog, progress: &progress) else {
-            return .failed(nil)
-        }
-        return .abandoned(
-            WorkspaceAbandonReport(
-                workspace: workspace.id,
-                originalPath: workspace.originalPath,
-                volumePresent: volumePresent,
-                discarded: diff.discarded,
-                discardedCount: diff.discardedCount,
-                retained: diff.retained,
-                retainedCount: diff.retainedCount,
-                uncomparedCount: diff.uncomparedCount,
-                truncated: diff.truncated,
-                retainedImage: retainedImage,
-                buildOutput: diff.buildOutput
-            )
+        guard mark(.closed, workspace, log: lifecycleLog, progress: &progress) else { return .failed(nil) }
+        var report = WorkspaceAbandonReport(
+            workspace: workspace.id,
+            originalPath: workspace.originalPath,
+            volumePresent: volumePresent,
+            discarded: diff.discarded,
+            discardedCount: diff.discardedCount,
+            retained: diff.retained,
+            retainedCount: diff.retainedCount,
+            uncomparedCount: diff.uncomparedCount,
+            truncated: diff.truncated,
+            retainedImage: retainedImage
         )
+        report.buildOutput = diff.buildOutput
+        return .abandoned(report)
     }
 
     private enum UnpublishedImage {
