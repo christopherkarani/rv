@@ -112,7 +112,7 @@ actor BoxHolder {
                     guard let relay = await booted.openLane(lane, ports: lanePorts) else {
                         throw SetupError("this box could not relay this agent's rv services; finish the other agents and run it again")
                     }
-                    seats[id, default: Seat()].lane = (lane, relay)
+                    seats[id, default: Seat()].lane = (number: lane, relay: relay)
                 }
                 let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
                 let home = seats[id]?.home
@@ -278,19 +278,20 @@ actor BoxHolder {
     /// one that joins while others run, a git worktree beside it on its
     /// own branch, `rv/<agent>-<n>`, with its own home. A project that is
     /// not a git repository has no worktrees: the agent shares the tree
-    /// (rv asked the owner before it started) and the home.
+    /// (rv asked the owner before it started), still with its own home.
     private func seat(_ id: Int, ordinal: Int, agent: String, machine: BoxMachine, connection: BoxConnection) async -> String {
         guard let directory = BoxAgentSeat.workingDirectory(projectPath: options.project, agent: agent, ordinal: ordinal),
             directory != options.project, let name = BoxAgentSeat.seatName(agent: agent, ordinal: ordinal),
             let branch = BoxAgentSeat.branch(agent: agent, ordinal: ordinal)
         else { return options.project }
         let home = BoxAgentSeat.homeDirectory(home: machine.plan.home, seat: name)
+        // Its own home either way: the staged files name its own rv services.
+        seats[id, default: Seat()].home = home
         guard await machine.prepareSeat(directory, branch: branch, home: home) else {
             connection.note(BoxSeatLines.sharedTree)
             return options.project
         }
-        seats[id, default: Seat()].worktree = (directory, name, branch)
-        seats[id, default: Seat()].home = home
+        seats[id, default: Seat()].worktree = (directory: directory, name: name, branch: branch)
         connection.note(BoxSeatLines.joined(branch: branch))
         return directory
     }
@@ -405,7 +406,7 @@ struct Seat {
     var worktree: (directory: String, name: String, branch: String)?
     var home: String?
     /// Its relay lane and the guest relay listening for it.
-    var lane: (number: Int, relay: LinuxProcess?)?
+    var lane: (number: Int, relay: LinuxProcess)?
 }
 
 /// One agent's guest command and where its output goes.
