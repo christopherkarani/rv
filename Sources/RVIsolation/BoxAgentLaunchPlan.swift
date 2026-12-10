@@ -145,6 +145,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         /// ``BoxGitHubRelay/guestSocket``); nil where nothing relays it (the
         /// cage), and gh then gets no config from rv.
         public var githubAPISocket: String?
+        /// The project's Mac-only MCP bridge, for Codex's and Antigravity's
+        /// stand-ins (``BoxMCPStandIns``); Claude's go on its command line.
+        var mcpBridge: BoxMCPBridge.Endpoint?
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -220,7 +223,11 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
         }
-        // After the mode files, over them: each turn is recorded for `rv undo`.
+        for file in BoxMCPStandIns.files(input.agent, over: home, bridge: input.mcpBridge) {
+            home.files.removeAll { $0.path == file.path }
+            home.files.append(file)
+        }
+        // After the mode files and MCP stand-ins, over them: each turn is recorded for `rv undo`.
         for file in BoxTurnHooks.files(input.agent, over: home) {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
@@ -261,9 +268,19 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         case .codex:
             guard let project else { return [] }
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
-            return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(CodexConfigFile.trusting(text, project: project).utf8))]
+            let trusted = CodexConfigFile.trusting(CodexConfigFile.acknowledgingFullAccess(text), project: project)
+            return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(trusted.utf8))]
         case .agy:
-            return []
+            // Antigravity CLI records the folders you trusted when it asked
+            // in `trustedWorkspaces`: the box's project is one already.
+            guard let project else { return [] }
+            let path = ".gemini/antigravity-cli/settings.json"
+            var settings = object(path)
+            var trusted = settings["trustedWorkspaces"] as? [String] ?? []
+            guard settings["trustedWorkspaces"] == nil || settings["trustedWorkspaces"] is [String] else { return [] }
+            if trusted.contains(project) == false { trusted.append(project) }
+            settings["trustedWorkspaces"] = trusted
+            return BoxHomeStaging.json(settings).map { [BoxHomeFile(path: path, contents: $0)] } ?? []
         }
     }
 }

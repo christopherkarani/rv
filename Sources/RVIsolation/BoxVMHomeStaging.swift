@@ -21,14 +21,15 @@ extension BoxAgentLaunchStaging {
     /// `<stageRoot>/<token>`. Nil, with nothing left behind, when there is
     /// no host home or the folder could not be written.
     @discardableResult
-    public static func stageGuestHome(
+    package static func stageGuestHome(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], stageRoot: String, token: String,
-        workspace: String, projectPathInBox: String?, hostHome: String? = nil, now: Date = Date()
+        workspace: String, projectPathInBox: String?, hostHome: String? = nil, now: Date = Date(),
+        mcpBridge: BoxMCPBridge.Endpoint? = nil
     ) -> BoxAgentLaunchPlan? {
         guard BoxHomeStage.isToken(token),
             let plan = launchPlan(
                 agent: agent, lease: lease, workspace: workspace, projectPathInBox: projectPathInBox,
-                hostHome: hostHome, now: now, githubAPISocket: BoxGitHubRelay.guestSocket)
+                hostHome: hostHome, now: now, githubAPISocket: BoxGitHubRelay.guestSocket, mcpBridge: mcpBridge)
         else { return nil }
         guard BoxHomeStaging.writeStage(plan.home, stageRoot: stageRoot, folder: "\(stageRoot)/\(token)") else {
             return nil
@@ -44,18 +45,24 @@ extension BoxAgentLaunchStaging {
     /// was staged) and the bridge, whose port the VM must relay.
     static func stageBoxSeat(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], layout: BoxProjectVMLayout,
-        workspace: String, hostHome: String
+        workspace: String, hostHome: String, egressPort: Int? = nil, gatewayPort: Int? = nil
     ) -> (homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?) {
         // The VM copies this box volume on its first boot: what it copies
         // is the baseline its edits come home against.
         if BoxVMHomecoming.isSeeded(layout: layout) == false {
             BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
         }
-        let bridge = agent == .claude ? BoxMCPBridge.ensure(project: workspace, hostHome: hostHome) : nil
+        // Every agent's Mac-only servers: Claude's stand-ins go on its
+        // command line, Codex's and Antigravity's into the staged home.
+        let bridge = BoxMCPBridge.ensure(
+            project: workspace, hostHome: hostHome, agent: agent, preferredPort: BoxWarmPorts.read(layout: layout)?.mcp)
         let token = BoxHomeStage.newToken()
         let staged = stageGuestHome(
             agent: agent, lease: lease, stageRoot: layout.homeStage, token: token, workspace: workspace,
-            projectPathInBox: workspace)
+            projectPathInBox: workspace, mcpBridge: bridge)
+        // The next run asks for these ports first, so the warm VM's relays
+        // still reach rv and the holder can hand it over (``BoxWarmPorts``).
+        BoxWarmPorts.write(BoxWarmPorts(egress: egressPort, gateway: gatewayPort, mcp: bridge?.port), layout: layout)
         return (staged == nil ? nil : token, bridge)
     }
 }

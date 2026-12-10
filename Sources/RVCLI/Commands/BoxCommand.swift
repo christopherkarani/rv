@@ -182,6 +182,11 @@ enum BoxRun {
         #endif
     }
 
+    static func seconds(since start: ContinuousClock.Instant) -> Double {
+        let elapsed = start.duration(to: ContinuousClock.now).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
     /// `rv box setup mac`: the Mac image's one-time build, in the foreground.
     static func setupMac() throws {
         #if !os(macOS)
@@ -264,13 +269,21 @@ enum BoxRun {
                             wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []))
                     case .byDefault:
                         writeStderr(BoxPlan.boxedLine(launch, home: home))
-                    case .frontDoor(let firstStart):
+                    case .frontDoor(let firstStart, let summary):
                         spinner?.stop()
                         var next: String?
                         if case .none(let command) = launch.keys { next = command }
-                        FileHandle.standardError.write(Data(BoxFrontDoorLines.readyLines(
-                            wall: launch.wall, seconds: elapsed(), firstStart: firstStart, next: next,
-                            palette: stderrPalette).utf8))
+                        if let summary, verbose == false {
+                            FileHandle.standardError.write(Data(BoxStartLine.text(
+                                summary, wall: launch.wall,
+                                keys: summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0),
+                                seconds: Self.seconds(since: summary.started), firstStart: firstStart, next: next,
+                                palette: stderrPalette).utf8))
+                        } else {
+                            FileHandle.standardError.write(Data(BoxFrontDoorLines.readyLines(
+                                wall: launch.wall, seconds: elapsed(), firstStart: firstStart, next: next,
+                                palette: stderrPalette).utf8))
+                        }
                     }
                 }
             )

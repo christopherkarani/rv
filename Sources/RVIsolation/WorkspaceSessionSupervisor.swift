@@ -1556,7 +1556,7 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// A bind failure returns a nil port and the contained spawn omits proxy
     /// variables (fail closed: without a proxy the cage has no route out
     /// at all).
-    private func makeRuntimeEgress(session: RuntimeSessionID) -> RuntimeEgress {
+    private func makeRuntimeEgress(session: RuntimeSessionID, preferring port: Int? = nil) -> RuntimeEgress {
         let credential = EgressProxyCredential()
         let proxy = EgressProxy(
             grants: [
@@ -1571,7 +1571,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             review: makeEgressReview(),
             upload: uploadMeter
         )
-        switch proxy.start() {
+        switch proxy.start(preferring: port) {
         case .success(let port):
             return RuntimeEgress(proxy: proxy, credential: credential, port: port)
         case .failure(let error):
@@ -1689,7 +1689,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         // Secret providers (Keychain, 1Password, Vault, AWS) can prompt or
         // block, so the lease is also taken before the state lock.
-        let secretNames = request.resources?.profile.secrets ?? []
+        let secretNames = request.resources?.profile.secrets ?? [], warm = BoxWarmPorts.recorded(request.microVMProfile, request.command)
         var lease = SecretLease.empty
         if secretNames.isEmpty == false {
             guard keychainReader.allowsSecrets, let secretBroker else {
@@ -1700,7 +1700,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                 agent: BoxAgentLaunchStaging.agent(
                     executable: request.command.executable, arguments: request.command.arguments),
                 workspace: workspace)
-            switch secretBroker.lease(names: secretNames, agent: agentName, narrowing: narrowing) {
+            switch secretBroker.lease(names: secretNames, agent: agentName, narrowing: narrowing, gatewayPort: warm?.gateway) {
             case .failure(let error):
                 return .failure(.apply(.resourceStagingFailed(error.message)))
             case .success(let leased):
@@ -1733,7 +1733,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             limits = vm
         }
         let sessionID = RuntimeSessionID()
-        let runtimeEgress = makeRuntimeEgress(session: sessionID)
+        let runtimeEgress = makeRuntimeEgress(session: sessionID, preferring: warm?.egress)
         if let hook = egressConstructionHookBox.withLock({ $0 }) {
             hook(runtimeEgress.proxy)
         }

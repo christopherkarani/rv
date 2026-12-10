@@ -93,7 +93,15 @@ enum WorkspaceMicroVM {
             throw .helperMissing(options.guest)
         }
         let warns = options.guest == .macOS
-        if try run(helper, statusArguments(image: options.image), output: false, errors: warns) == 0 { return }
+        // A Linux image the last launch found ready with this same helper
+        // skips the probe's process launch (`MicroVMReadyStamp`).
+        let stamp = readyStamp(options, helper: helper)
+        if let stamp, MicroVMReadyStamp.isFresh(stamp.key, stateRoot: stamp.stateRoot) { return }
+        if try run(helper, statusArguments(image: options.image), output: false, errors: warns) == 0 {
+            if let stamp { MicroVMReadyStamp.record(stamp.key, stateRoot: stamp.stateRoot) }
+            return
+        }
+        if let stamp { MicroVMReadyStamp.clear(stateRoot: stamp.stateRoot) }
         guard preparesImplicitly(options) else {
             throw .notPrepared(options)
         }
@@ -101,6 +109,15 @@ enum WorkspaceMicroVM {
         guard status == 0 else {
             throw .prepareFailed(options, status: status)
         }
+        if let stamp { MicroVMReadyStamp.record(stamp.key, stateRoot: stamp.stateRoot) }
+    }
+
+    /// The ready stamp's key and folder for a Linux launch, else nil.
+    private static func readyStamp(_ options: MicroVMLaunchOptions, helper: String) -> (key: String, stateRoot: String)? {
+        guard options.guest == .linux, let home = ProcessInfo.processInfo.environment["HOME"], home.hasPrefix("/"),
+            let key = MicroVMReadyStamp.key(image: options.image, helper: helper)
+        else { return nil }
+        return (key, MicroVMHelper.stateRoot(home: home, guest: .linux))
     }
 
     /// What `prepare` found or did.

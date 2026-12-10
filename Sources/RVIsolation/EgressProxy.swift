@@ -246,7 +246,7 @@ public final class EgressProxy: @unchecked Sendable {
     /// runtime) so one runtime's hung lookups cannot starve another's;
     /// only `EgressResolverBudget.processCeiling` is shared.
     let resolverBudget: EgressResolverBudget
-    private let lock = NSLock()
+    let lock = NSLock()
     /// Phase 4 live supplement: human-approved exact host/port rules loaded
     /// without restart. Additive to the startup policy; every admission
     /// still dials through the public-unicast filter, so a supplement
@@ -400,7 +400,7 @@ public final class EgressProxy: @unchecked Sendable {
         defer { lock.unlock() }
         return boundPort
     }
-
+    var requestedPort = 0  // what `start` binds (0: any); `start(preferring:)` sets it under `lock`
     private var boundPort: Int = 0
 
     /// Generation the proxy currently enforces (0 until the first push).
@@ -459,7 +459,7 @@ public final class EgressProxy: @unchecked Sendable {
         #endif
         hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
         var info: UnsafeMutablePointer<addrinfo>?
-        let gai = getaddrinfo("127.0.0.1", "0", &hints, &info)
+        let gai = getaddrinfo("127.0.0.1", String(requestedPort), &hints, &info)
         guard gai == 0, let first = info else {
             return .failure(.resolveLoopbackFailed(code: gai))
         }
