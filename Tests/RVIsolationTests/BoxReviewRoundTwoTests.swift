@@ -66,6 +66,40 @@ struct BoxReviewRoundTwoTests {
         #expect(LoopbackProbe.isServed(port: 0), "an impossible port fails closed")
     }
 
+    // MARK: Seat refs stay in the box
+
+    @Test func seatRefsNeverComeHomeWithTheTree() throws {
+        #expect(BoxVMHomecoming.isExcluded(".git/refs/heads/rv/codex-1"))
+        #expect(BoxVMHomecoming.isExcluded(".git/refs/rv/base/codex-1"))
+        #expect(BoxVMHomecoming.isExcluded(".git/logs/refs/heads/rv"))
+        #expect(BoxVMHomecoming.isExcluded(".git/refs/heads/main") == false)
+        #expect(BoxVMHomecoming.isExcluded(".git/refs/heads/rvx") == false)
+        let packed = "# pack-refs with: peeled fully-peeled sorted\naa refs/heads/main\nbb refs/heads/rv/codex-1\n"
+            + "cc refs/rv/base/codex-1\n^dd\nee refs/tags/v1\n^ff\n"
+        #expect(String(decoding: BoxGuestPlan.packedRefsWithoutSeatRefs(Array(packed.utf8)), as: UTF8.self)
+            == "# pack-refs with: peeled fully-peeled sorted\naa refs/heads/main\nee refs/tags/v1\n^ff\n")
+
+        let base = try BoxReviewFixesTests.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let guest = base.appendingPathComponent("guest")
+        let box = base.appendingPathComponent("box")
+        try BoxReviewFixesTests.put(guest, "a.txt", "one\n")
+        try BoxReviewFixesTests.put(guest, ".git/refs/heads/main", "aa\n")
+        try BoxReviewFixesTests.put(guest, ".git/refs/heads/rv/codex-1", "bb\n")
+        try BoxReviewFixesTests.put(guest, ".git/refs/rv/home/codex-1", "bb\n")
+        try BoxReviewFixesTests.put(guest, ".git/logs/refs/heads/rv/codex-1", "log\n")
+        try BoxReviewFixesTests.put(guest, ".git/packed-refs", "aa refs/tags/v1\nbb refs/heads/rv/codex-2\n")
+        try FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
+        let archive = try BoxReviewFixesTests.guestTar(guest)
+        #expect(BoxReviewFixesTests.apply(archive, box) == nil)
+        #expect(try BoxReviewFixesTests.text(box, "a.txt") == "one\n")
+        #expect(try BoxReviewFixesTests.text(box, ".git/refs/heads/main") == "aa\n")
+        #expect(try BoxReviewFixesTests.text(box, ".git/packed-refs") == "aa refs/tags/v1\n")
+        for gone in [".git/refs/heads/rv", ".git/refs/rv", ".git/logs/refs/heads/rv"] {
+            #expect(FileManager.default.fileExists(atPath: box.appendingPathComponent(gone).path) == false, "\(gone)")
+        }
+    }
+
     // MARK: Refresh vs the homecoming baseline
 
     /// A boot's refresh brought a Mac edit into the guest: once the holder

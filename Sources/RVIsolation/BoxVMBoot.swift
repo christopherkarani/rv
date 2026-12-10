@@ -679,6 +679,9 @@ package enum BoxProjectExport {
             "--hard-dereference", "--no-wildcards",
         ]
         tar += BoxGuestPlan.copySkippedFolders.map { "--exclude=\($0)" }
+        // rv's own seat refs stay in the box (packed ones are dropped on
+        // the Mac, BoxVMHomecoming).
+        tar += BoxGuestPlan.seatRefFolders.map { "--exclude=\($0)" }
         tar.append(".")
         return ["/bin/sh", "-c", "cd -- \"$1\" && shift && exec \"$@\"", "rv-export", projectPath] + tar
     }

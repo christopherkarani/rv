@@ -174,6 +174,38 @@ package enum BoxGuestPlan {
     /// Whether a folder entry named `name` stays out of every box copy.
     package static func skipsInCopy(_ name: String) -> Bool { copySkippedFolders.contains(name) }
 
+    /// rv's own refs in the project's `.git` (joining seats' branches
+    /// `refs/heads/rv/<seat>`, and `refs/rv/...`) and their logs: the box
+    /// keeps them; they never come home with the tree.
+    package static let seatRefFolders = [".git/refs/heads/rv", ".git/refs/rv", ".git/logs/refs/heads/rv", ".git/logs/refs/rv"]
+
+    /// Whether a tree-relative path is one of ``seatRefFolders`` or inside one.
+    package static func isSeatRefPath(_ path: String) -> Bool {
+        seatRefFolders.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    /// `.git/packed-refs` without rv's own refs (and the peeled line that
+    /// follows one), as it comes home.
+    package static func packedRefsWithoutSeatRefs(_ bytes: [UInt8]) -> [UInt8] {
+        var out: [UInt8] = []
+        var droppedLast = false
+        for line in bytes.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            if line.first == UInt8(ascii: "^"), droppedLast { continue }
+            droppedLast = false
+            if let space = line.firstIndex(of: UInt8(ascii: " ")), line.first != UInt8(ascii: "#") {
+                let ref = line[line.index(after: space)...]
+                if ref.starts(with: Array("refs/heads/rv/".utf8)) || ref.starts(with: Array("refs/rv/".utf8)) {
+                    droppedLast = true
+                    continue
+                }
+            }
+            out += line
+            out.append(UInt8(ascii: "\n"))
+        }
+        if bytes.last != UInt8(ascii: "\n"), out.last == UInt8(ascii: "\n") { out.removeLast() }
+        return out
+    }
+
     package enum Refusal: Error, Equatable, Sendable {
         case projectPathNotAbsolute
         case projectPathUnusable

@@ -91,12 +91,20 @@ enum BoxVMHomecoming {
 
     /// Names never brought home or removed: the box-only build folders and
     /// caches no box copy holds (``BoxGuestPlan/copySkippedFolders``) at
-    /// any depth, and git's per-checkout worktree records.
+    /// any depth, git's per-checkout worktree records, and rv's own seat
+    /// refs and their logs (``BoxGuestPlan/seatRefFolders``; their lines
+    /// in `.git/packed-refs` are dropped as it comes home).
     static func isExcluded(_ path: String) -> Bool {
         let parts = path.split(separator: "/")
         if parts.contains(where: { BoxGuestPlan.skipsInCopy(String($0)) }) { return true }
+        if BoxGuestPlan.isSeatRefPath(path) { return true }
         return path == ".git/worktrees" || path.hasPrefix(".git/worktrees/")
     }
+
+    /// The one file that comes home rewritten: rv's seat refs leave it.
+    static let packedRefs = ".git/packed-refs"
+    /// The largest `.git/packed-refs` rewritten on the way home.
+    static let maximumPackedRefsBytes: UInt64 = 64 << 20
 
     /// `members` against `baseline`: names that differ from it are written,
     /// names it has that the archive lacks are removed.
@@ -442,6 +450,11 @@ enum BoxVMHomecoming {
                     return false
                 }
                 return true
+            case .file where member.path == packedRefs:
+                guard member.stamp.size <= maximumPackedRefsBytes,
+                    let raw = member.stamp.size == 0 ? [] : readBlock(archive, at: member.offset, count: Int(member.stamp.size))
+                else { return false }
+                return placeBytes(BoxGuestPlan.packedRefsWithoutSeatRefs(raw), mode: member.stamp.mode, name: name, in: folder)
             case .file:
                 if exists, existingKind == S_IFREG, UInt16(info.st_mode & 0o777) == member.stamp.mode,
                     UInt64(info.st_size) == member.stamp.size,
@@ -463,6 +476,47 @@ enum BoxVMHomecoming {
                 return true
             }
         }
+    }
+
+    /// `bytes` as the file `name` in `folder` (a file with the same bytes
+    /// and mode is left as it is), through a temporary name.
+    private static func placeBytes(_ bytes: [UInt8], mode: UInt16, name: String, in folder: Int32) -> Bool {
+        var info = stat()
+        let exists = fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0
+        let existingKind = exists ? info.st_mode & S_IFMT : 0
+        if exists, existingKind == S_IFREG, UInt16(info.st_mode & 0o777) == mode, UInt64(info.st_size) == UInt64(bytes.count) {
+            let file = openat(folder, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+            if file >= 0 {
+                let same = bytes.isEmpty || readBlock(file, at: 0, count: bytes.count) == bytes
+                close(file)
+                if same { return true }
+            }
+        }
+        let temporary = BoxHomecomingApply.unfinishedPrefix + UUID().uuidString
+        let output = openat(folder, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard output >= 0 else { return false }
+        var ok = true
+        var done = 0
+        while done < bytes.count {
+            let wrote = bytes.withUnsafeBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -1 }
+                return write(output, base + done, bytes.count - done)
+            }
+            if wrote < 0, errno == EINTR { continue }
+            guard wrote > 0 else {
+                ok = false
+                break
+            }
+            done += wrote
+        }
+        if fchmod(output, mode_t(mode)) != 0 { ok = false }
+        if close(output) != 0 { ok = false }
+        if ok, exists, existingKind == S_IFDIR, removeEntry(name, in: folder) == false { ok = false }
+        guard ok, renameat(folder, temporary, folder, name) == 0 else {
+            unlinkat(folder, temporary, 0)
+            return false
+        }
+        return true
     }
 
     /// Removes `boxRoot/path` and everything under it; gone already is fine.
