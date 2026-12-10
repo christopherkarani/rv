@@ -679,7 +679,7 @@ struct MCPLoopbackRedirect: ~Copyable {
 /// (`rv.mcp.oauth`, account = server name), an owner-only file per server
 /// under `mcp-oauth/` in the rv config directory elsewhere.
 public struct MCPOAuthTokenStore: Sendable {
-    public static let keychainService = "rv.mcp.oauth"
+    public static let keychainService = OwnedKeychainItem.mcpOAuthService
     public static let directoryName = "mcp-oauth"
 
     public var load: @Sendable (String) -> MCPOAuthTokens?
@@ -728,15 +728,12 @@ public struct MCPOAuthTokenStore: Sendable {
 
     public static let none = MCPOAuthTokenStore(load: { _ in nil }, save: { _, _ in false }, remove: { _ in true })
 
-    public static func live(configDirectory: URL, home: String) -> MCPOAuthTokenStore {
+    public static func live(configDirectory: URL) -> MCPOAuthTokenStore {
         #if os(macOS)
-        let resolver = SecretResolver.live(environment: [:], home: home)
         let writer = SecretKeychainWriter.live
         return MCPOAuthTokenStore(
             load: { server in
-                guard case .success(let value) = resolver.resolve(.keychain(service: keychainService, account: server)) else {
-                    return nil
-                }
+                guard let value = OwnedKeychain.read(.mcpOAuthTokens(server: server)) else { return nil }
                 return MCPOAuthTokens.decode(Data(value.revealed()))
             },
             save: { server, tokens in writer.store(keychainService, server, tokens.encoded()) },

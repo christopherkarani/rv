@@ -93,7 +93,7 @@ extension GatedEvaluate {
                 inputs: inputs ?? Self.liveInputs(home: home, cwd: cwd)
             )
         }
-        let wouldBe = decided.wouldBe?.result.decision ?? decided.result.decision
+        let wouldBe = decided.disposition.wouldBe?.result.decision ?? decided.result.decision
         return decided.result.decision == .allow && wouldBe == .allow
     }
 }
