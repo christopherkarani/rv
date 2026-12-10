@@ -51,6 +51,17 @@ final class BoxPortForwarder: Sendable {
         state.withLock { $0.note = note }
     }
 
+    /// A relay lane opened on `ports` (``BoxPortWatch/reserveLane(_:)``).
+    func reserveLane(_ ports: [Int]) {
+        let actions = state.withLock { $0.watch.reserveLane(ports) }
+        perform(actions)
+    }
+
+    /// The lane on `ports` closed.
+    func releaseLane(_ ports: [Int]) {
+        state.withLock { $0.watch.releaseLane(ports) }
+    }
+
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         // Each accept loop sees its port gone and closes its listener.

@@ -28,6 +28,8 @@ struct BoxListing: Equatable, Sendable {
     var lastActive: Date
     /// `cage` and/or `vm`, from the runtimes started in this workspace.
     var walls: [String] = []
+    /// The agents in its shared VM now (``BoxSeatRoster``), seat by seat.
+    var agents: [BoxSeatRoster.Seat] = []
 }
 
 /// `rv box list`: every box, any strength. Pure; `BoxListCommand` reads
@@ -70,6 +72,7 @@ enum BoxListRender {
             facts.append(formatter.string(from: box.lastActive))
             if let next = next(box, home: home) { facts.append(next) }
             lines.append("  \(mark(box.state)) \(padded)   \(facts.joined(separator: " · "))")
+            lines += BoxSeatText.agentRows(box.agents)
         }
         return lines.joined(separator: "\n") + "\n"
     }
@@ -109,10 +112,22 @@ enum BoxListRender {
         let state: BoxListing.State
         let walls: [String]
         let lastActive: Date
+        let agents: [BoxSeatRoster.Seat]
 
         enum CodingKeys: String, CodingKey {
-            case project, state, walls
+            case project, state, walls, agents
             case lastActive = "last_active"
+        }
+
+        /// `agents` only for a box with agents in it: rv.boxes.v1 rows
+        /// without one read as before.
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(project, forKey: .project)
+            try container.encode(state, forKey: .state)
+            try container.encode(walls, forKey: .walls)
+            try container.encode(lastActive, forKey: .lastActive)
+            if !agents.isEmpty { try container.encode(agents, forKey: .agents) }
         }
     }
 
@@ -123,7 +138,7 @@ enum BoxListRender {
 
     static func document(_ boxes: [BoxListing]) -> Document {
         Document(boxes: boxes.sorted { $0.lastActive > $1.lastActive }.map {
-            Row(project: $0.project, state: $0.state, walls: $0.walls, lastActive: $0.lastActive)
+            Row(project: $0.project, state: $0.state, walls: $0.walls, lastActive: $0.lastActive, agents: $0.agents)
         })
     }
 }

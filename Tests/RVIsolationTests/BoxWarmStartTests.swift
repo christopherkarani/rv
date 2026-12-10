@@ -63,6 +63,30 @@ struct BoxWarmStartTests {
         #expect(holder.end(1, now: 2) == .stop)
     }
 
+    /// Warm start with a shared box: other rv ports take a spare relay lane
+    /// only while agents run; once the warm VM is idle they boot it afresh,
+    /// and no relay (lanes included) carries anything in between.
+    @Test func aLingeringHolderTakesALaneOnlyWhileAgentsRun() {
+        var holder = BoxWarmHolder(lingers: true)
+        _ = holder.admit(agent: "claude", relayPorts: [1, 2], now: 0)
+        holder.ready(now: 1)
+        #expect(holder.admit(agent: "codex", relayPorts: [3, 2], now: 2)
+            == .start(session: 2, ordinal: 1, stopFirst: false, action: .reattach, lane: 0, lanePorts: [3]))
+        #expect(holder.end(2, now: 3) == .nothing)
+        #expect(holder.relaysOpen)
+        #expect(holder.end(1, now: 4) == .nothing)
+        #expect(holder.relaysOpen == false)
+        #expect(holder.warmth == .idle(since: 4))
+        // The same ports as the boot: the main seat, no lane, no boot.
+        #expect(holder.admit(agent: "claude", relayPorts: [1, 2], now: 5)
+            == .start(session: 3, ordinal: 0, stopFirst: false, action: .reattach))
+        #expect(holder.end(3, now: 6) == .nothing)
+        // Other ports on the idle VM: a fresh boot on their own relays.
+        #expect(holder.admit(agent: "codex", relayPorts: [3, 2], now: 7)
+            == .start(session: 4, ordinal: 0, stopFirst: true, action: .boot))
+        #expect(holder.bootedRelayPorts == [3, 2])
+    }
+
     // MARK: Ports
 
     @Test func warmPortsRoundTripAndDropUnusablePorts() throws {

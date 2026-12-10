@@ -111,6 +111,20 @@ struct BoxPortForwardTests {
         #expect(next.observe([6006], grants: grants) == [.note(BoxPortForward.refusedLine(port: 6006))])
     }
 
+    /// A joining run's relay lane listens on its own rv ports in the guest:
+    /// rv's while the lane is open, never offered, and closed on the Mac.
+    @Test func laneListenPortsAreRvsWhileTheLaneIsOpen() {
+        var watch = BoxPortWatch(reserved: [41000])
+        let grants = BoxPortGrants(allowed: [52000])
+        #expect(watch.observe([52000], grants: grants) == [.open(52000, first: false)])
+        #expect(watch.reserveLane([52000, 52001]) == [.close(52000)])
+        #expect(watch.observe([52000, 52001], grants: BoxPortGrants()) == [])
+        #expect(watch.answered(52001, yes: true) == [])
+        watch.releaseLane([52000, 52001, 41000])
+        #expect(watch.laneReserved.isEmpty && watch.reserved == [41000])
+        #expect(watch.observe([52001], grants: BoxPortGrants()) == [.ask(52001)])
+    }
+
     @Test func rememberedYesOpensWithoutAsking() {
         var watch = BoxPortWatch(reserved: [])
         let grants = BoxPortGrants(allowed: [3000])

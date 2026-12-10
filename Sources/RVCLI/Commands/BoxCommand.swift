@@ -229,6 +229,18 @@ enum BoxRun {
         }
         let home = surroundings.home
         let workingDirectory = surroundings.workingDirectory
+        // A shared box: a second agent without git is asked first.
+        let seatHome = launch.wall == .linux ? passwdHome() : nil
+        let seatConfig = seatHome.map { RVPolicyPaths.configDirectory(home: $0) }
+        if let seatConfig {
+            do {
+                try BoxSeatFlow.beforeLaunch(
+                    project: launch.project, hasGit: surroundings.hasGitEntry(launch.project),
+                    configDirectory: seatConfig)
+            } catch let refusal as BoxRefusal {
+                try refuse(refusal)
+            }
+        }
         // `rv claude` offered it already, before wiring the profile.
         if offerSignIn, let rvHome = CLIProcess.home() {
             LoginFirstRun.run(
@@ -242,6 +254,12 @@ enum BoxRun {
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
         let comeHome = {
+            // Joining agents' work: their branches, into your repository.
+            if let seatHome, let seatConfig {
+                for line in BoxSeatFlow.afterRun(project: launch.project, home: seatHome, configDirectory: seatConfig) {
+                    writeStderr(line + "\n")
+                }
+            }
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
             guard atTerminal, BoxDefaultSetting.isOn(home: CLIProcess.home()) else {
                 writeStderr(exitLine)
@@ -389,7 +407,9 @@ enum BoxRun {
             }
             return BoxListing(
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
-                walls: BoxListRender.walls(for: workspace, runtimes: runtimes))
+                walls: BoxListRender.walls(for: workspace, runtimes: runtimes),
+                agents: BoxSharedBox.roster(
+                    configDirectory: RVPolicyPaths.configDirectory(home: home), project: found.project)?.seats ?? [])
         }
     }
     #endif

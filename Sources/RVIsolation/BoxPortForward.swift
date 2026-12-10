@@ -222,7 +222,11 @@ package struct BoxPortWatch: Equatable, Sendable {
         case note(String)
     }
 
+    /// rv's relayed and published ports at boot.
     package let reserved: Set<Int>
+    /// The ports joining runs' relay lanes listen on (``BoxSeatLanes``),
+    /// rv's own as long as their lane is open.
+    package private(set) var laneReserved: Set<Int> = []
     package private(set) var open: Set<Int> = []
     package private(set) var asked: Set<Int> = []
     package private(set) var pending: Int?
@@ -235,6 +239,25 @@ package struct BoxPortWatch: Equatable, Sendable {
 
     package init(reserved: Set<Int>) {
         self.reserved = reserved
+    }
+
+    private var rvPorts: Set<Int> { reserved.union(laneReserved) }
+
+    /// A relay lane opened on `ports`: they are rv's, never offered, and
+    /// one already opened on the Mac closes.
+    package mutating func reserveLane(_ ports: [Int]) -> [Action] {
+        laneReserved.formUnion(ports)
+        var actions: [Action] = []
+        for port in ports.sorted() where open.remove(port) != nil {
+            misses[port] = nil
+            actions.append(.close(port))
+        }
+        return actions
+    }
+
+    /// The lane on `ports` closed; they may be offered again.
+    package mutating func releaseLane(_ ports: [Int]) {
+        laneReserved.subtract(ports.filter { !reserved.contains($0) })
     }
 
     /// A fresh `list` answer.
@@ -254,7 +277,7 @@ package struct BoxPortWatch: Equatable, Sendable {
         busy.formIntersection(ports)
         listening = ports
         for port in ports.sorted() where !open.contains(port) && !busy.contains(port) {
-            switch BoxPortForward.decide(port, grants: grants, reserved: reserved) {
+            switch BoxPortForward.decide(port, grants: grants, reserved: rvPorts) {
             case .skip(.refused):
                 if noted.insert(port).inserted { actions.append(.note(BoxPortForward.refusedLine(port: port))) }
             case .skip:
@@ -281,7 +304,7 @@ package struct BoxPortWatch: Equatable, Sendable {
         guard pending == port else { return [] }
         pending = nil
         guard yes == true, listening.contains(port), !open.contains(port), open.count < Self.maxOpen,
-            BoxPortForward.decide(port, grants: BoxPortGrants(allowed: [port]), reserved: reserved) == .open
+            BoxPortForward.decide(port, grants: BoxPortGrants(allowed: [port]), reserved: rvPorts) == .open
         else { return [] }
         open.insert(port)
         return [.open(port, first: true)]
