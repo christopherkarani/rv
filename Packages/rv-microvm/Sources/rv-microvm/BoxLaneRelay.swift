@@ -49,7 +49,7 @@ final class BoxLaneRelay: Sendable {
         for entry in all {
             switch HostRelay.bindListener(path: entry.host) {
             case .failure(let error):
-                listeners.forEach { close($0) }
+                listeners.forEach { Darwin.close($0) }
                 paths.forEach { unlink($0) }
                 return .failure(error)
             case .success(let fd):
