@@ -464,13 +464,7 @@ struct MCPCommandTests {
         for url in urls {
             let fixture = Fixture()
             try fixture.write(".cursor/mcp.json", #"{"mcpServers":{"api":{"url":"\#(url)"}}}"#)
-            let shown = Mutex("")
-            let result = try await MCPRun.importServers(
-                host: .cursor, names: [], project: nil, dryRun: false,
-                environment: fixture.environment(presence: Self.present),
-                show: { text in shown.withLock { $0 += text } }
-            ).get()
-            let review = shown.withLock { $0 }
+            let (review, result) = try await importCursor(fixture)
             #expect(review.contains(password) == false)
             #expect(review.contains(token) == false)
             #expect(review.isEmpty)
@@ -523,13 +517,8 @@ struct MCPCommandTests {
             try home.write(".cursor/mcp.json", """
                 {"mcpServers":{"db":{"command":"db-mcp","args":["\(encoded)"]}}}
                 """)
-            let review = Mutex("")
-            let result = try await MCPRun.importServers(
-                host: .cursor, names: [], project: nil, dryRun: false,
-                environment: home.environment(presence: Self.present),
-                show: { text in review.withLock { $0 += text } }
-            ).get()
-            let text = review.withLock { $0 } + result
+            let (review, result) = try await importCursor(home)
+            let text = review + result
             #expect(text.contains(password) == false, "\(arg)")
             #expect(text.contains(token) == false, "\(arg)")
             #expect(result.contains("nothing to import"), "\(arg)")
@@ -882,13 +871,8 @@ struct MCPCommandTests {
         for args in hidden {
             let home = Fixture()
             try home.write(".cursor/mcp.json", #"{"mcpServers":{"db":{"command":"db-mcp","args":\#(args)}}}"#)
-            let review = Mutex("")
-            let result = try await MCPRun.importServers(
-                host: .cursor, names: [], project: nil, dryRun: false,
-                environment: home.environment(presence: Self.present),
-                show: { text in review.withLock { $0 += text } }
-            ).get()
-            let text = review.withLock { $0 } + result
+            let (review, result) = try await importCursor(home)
+            let text = review + result
             #expect(text.contains(token) == false, "\(args)")
             #expect(text.contains("ghp_") == false, "\(args)")
             #expect(text.contains("${secret:") == false, "\(args)")
@@ -979,13 +963,8 @@ struct MCPCommandTests {
                 try home.write(
                     ".cursor/mcp.json",
                     #"{"mcpServers":{"db":{"command":"db-mcp","env":{"\#(variable)":"\#(encoded)"}}}}"#)
-                let review = Mutex("")
-                let result = try await MCPRun.importServers(
-                    host: .cursor, names: [], project: nil, dryRun: false,
-                    environment: home.environment(presence: Self.present),
-                    show: { text in review.withLock { $0 += text } }
-                ).get()
-                let text = review.withLock { $0 } + result
+                let (review, result) = try await importCursor(home)
+                let text = review + result
                 #expect(text.contains(token) == false, "\(variable)")
                 #expect(text.contains("ghp_") == false, "\(variable)")
                 #expect(text.contains("${secret:") == false, "\(variable) \(text)")
@@ -1094,13 +1073,8 @@ struct MCPCommandTests {
             try home.write(
                 ".cursor/mcp.json",
                 #"{"mcpServers":{"api":{"url":"https://mcp.example/mcp","headers":{"\#(header)":"\#(encoded)"}}}}"#)
-            let review = Mutex("")
-            let result = try await MCPRun.importServers(
-                host: .cursor, names: [], project: nil, dryRun: false,
-                environment: home.environment(presence: Self.present),
-                show: { text in review.withLock { $0 += text } }
-            ).get()
-            let text = review.withLock { $0 } + result
+            let (review, result) = try await importCursor(home)
+            let text = review + result
             #expect(text.contains(token) == false, "\(header)")
             #expect(text.contains("ghp_") == false, "\(header) \(text)")
             #expect(text.contains("${secret:") == false, "\(header) \(text)")
@@ -1144,16 +1118,32 @@ struct MCPCommandTests {
         return String(decoding: data, as: UTF8.self)
     }
 
-    private func expectImportRefused(_ document: String, absent: [String], label: String) async throws {
-        let home = Fixture()
-        try home.write(".cursor/mcp.json", document)
+    /// An `api` server whose every listed header carries `value`.
+    private func headersJSON(
+        _ value: String, keys: [String] = ["Authorization", "X-API-Key", "Cookie", "X-Trace"]
+    ) throws -> String {
+        try hostJSON("api", [
+            "url": "https://mcp.example/mcp",
+            "headers": Dictionary(uniqueKeysWithValues: keys.map { ($0, value) }),
+        ])
+    }
+
+    /// Runs `rv mcp import` for Cursor; returns what it showed and its result.
+    private func importCursor(_ home: Fixture) async throws -> (review: String, result: String) {
         let review = Mutex("")
         let result = try await MCPRun.importServers(
             host: .cursor, names: [], project: nil, dryRun: false,
             environment: home.environment(presence: Self.present),
             show: { text in review.withLock { $0 += text } }
         ).get()
-        let text = review.withLock { $0 } + result
+        return (review.withLock { $0 }, result)
+    }
+
+    private func expectImportRefused(_ document: String, absent: [String], label: String) async throws {
+        let home = Fixture()
+        try home.write(".cursor/mcp.json", document)
+        let (review, result) = try await importCursor(home)
+        let text = review + result
         let written = home.text(".config/rv/mcp.json")
         let storedReference = text.replacingOccurrences(of: "${secret:NAME}", with: "")
         #expect(result.contains("nothing to import"), "\(label) \(text)")
@@ -1304,13 +1294,8 @@ struct MCPCommandTests {
         let named = "postgres://user:\(password)@\u{FE0F}db.example/app"
         let home = Fixture()
         try home.write(".cursor/mcp.json", try hostJSON("db", ["command": named, "args": ["--cwd=\(named)"]]))
-        let review = Mutex("")
-        let result = try await MCPRun.importServers(
-            host: .cursor, names: [], project: nil, dryRun: false,
-            environment: home.environment(presence: Self.present),
-            show: { text in review.withLock { $0 += text } }
-        ).get()
-        let text = review.withLock { $0 }
+        let (review, result) = try await importCursor(home)
+        let text = review
         #expect(text.contains(password))
         #expect(result.contains("wrote mcp.json"))
         #expect(home.text(".config/rv/mcp.json").contains(named))
@@ -2936,13 +2921,8 @@ struct MCPCommandTests {
         func expectWritten(_ fields: [String: Any], url: String) async throws {
             let home = Fixture()
             try home.write(".cursor/mcp.json", try hostJSON("db", fields))
-            let review = Mutex("")
-            let result = try await MCPRun.importServers(
-                host: .cursor, names: [], project: nil, dryRun: false,
-                environment: home.environment(presence: Self.present),
-                show: { text in review.withLock { $0 += text } }
-            ).get()
-            #expect(review.withLock { $0 }.contains(password), "\(url)")
+            let (review, result) = try await importCursor(home)
+            #expect(review.contains(password), "\(url)")
             #expect(result.contains("wrote mcp.json"), "\(url)")
             #expect(home.text(".config/rv/mcp.json").contains(url), "\(url)")
             #expect(home.keychain.items.withLock { $0 }.isEmpty, "\(url)")
@@ -3052,12 +3032,7 @@ struct MCPCommandTests {
             ] {
                 let home = Fixture()
                 try home.write(".cursor/mcp.json", try hostJSON("db", fields))
-                let review = Mutex("")
-                let result = try await MCPRun.importServers(
-                    host: .cursor, names: [], project: nil, dryRun: false,
-                    environment: home.environment(presence: Self.present),
-                    show: { text in review.withLock { $0 += text } }
-                ).get()
+                let (_, result) = try await importCursor(home)
                 #expect(result.contains("wrote mcp.json"), "\(url)")
                 #expect(home.text(".config/rv/mcp.json").contains(url), "\(url)")
                 #expect(home.keychain.items.withLock { $0 }.isEmpty, "\(url)")
@@ -3084,15 +3059,7 @@ struct MCPCommandTests {
                     try hostJSON("db", ["command": "db-mcp", "env": ["LOG_LEVEL": value]]),
                     absent: [password], label: "prepend port env")
                 try await expectImportRefused(
-                    try hostJSON("api", [
-                        "url": "https://mcp.example/mcp",
-                        "headers": [
-                            "X-Trace": value,
-                            "Authorization": value,
-                            "X-API-Key": value,
-                            "Cookie": value,
-                        ],
-                    ]),
+                    try headersJSON(value),
                     absent: [password], label: "prepend port header")
             }
         }
@@ -3111,15 +3078,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["LOG_LEVEL": value]]),
                 absent: [password], label: "repha port env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "X-Trace": value,
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: [password], label: "repha port header")
         }
     }
@@ -3143,15 +3102,7 @@ struct MCPCommandTests {
                     try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                     absent: [password], label: "prepend at env")
                 try await expectImportRefused(
-                    try hostJSON("api", [
-                        "url": "https://mcp.example/mcp",
-                        "headers": [
-                            "Authorization": value,
-                            "X-API-Key": value,
-                            "Cookie": value,
-                            "X-Trace": value,
-                        ],
-                    ]),
+                    try headersJSON(value),
                     absent: [password], label: "prepend at header")
             }
         }
@@ -3180,15 +3131,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: [password], label: "split scheme env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: [password], label: "split scheme header")
         }
     }
@@ -3212,15 +3155,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: [password], label: "crlf scheme env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: [password], label: "crlf scheme header")
         }
     }
@@ -3246,15 +3181,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "args": ["--cwd=\(value)"]]),
                 absent: [password], label: "crlf password cwd")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: [password], label: "crlf password header")
         }
     }
@@ -3273,15 +3200,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: [password], label: "hidden nested env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: [password], label: "hidden nested header")
         }
     }
@@ -3310,15 +3229,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "args": [value, "--cwd=\(value)", "--api-key=\(value)"]]),
                 absent: absent + [value], label: "second strip argument")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: absent + [value], label: "second strip header")
         }
     }
@@ -3351,15 +3262,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: [password], label: "revealed user env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: [password], label: "revealed user header")
             guard case .failure(let failure) = AuditForwardRun.destination(value) else {
                 Issue.record("to accepted \(value)")
@@ -3384,13 +3287,8 @@ struct MCPCommandTests {
         for value in [visible] {
             let home = Fixture()
             try home.write(".cursor/mcp.json", try hostJSON("db", ["command": value, "args": ["--cwd=\(value)"]]))
-            let review = Mutex("")
-            let result = try await MCPRun.importServers(
-                host: .cursor, names: [], project: nil, dryRun: false,
-                environment: home.environment(presence: Self.present),
-                show: { text in review.withLock { $0 += text } }
-            ).get()
-            let text = review.withLock { $0 }
+            let (review, result) = try await importCursor(home)
+            let text = review
             #expect(text.contains(password), "named user \(value)")
             #expect(result.contains("wrote mcp.json"))
             #expect(home.keychain.items.withLock { $0 }.isEmpty)
@@ -3407,15 +3305,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: [password, "supersecret"], label: "nested or slash env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: [password, "supersecret"], label: "nested or slash header")
         }
         for value in [nested, query, slash] {
@@ -3448,15 +3338,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: absent, label: "strip join env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: absent, label: "strip join header")
         }
     }
@@ -3479,15 +3361,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: absent, label: "joined prefix env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: absent, label: "joined prefix header")
         }
         for code in [UInt32(0x0085), 0x2008, 0xE0001, 0xFFF9, 0x1D17A] {
@@ -3497,15 +3371,7 @@ struct MCPCommandTests {
                     try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                     absent: absent, label: "joined disguised env")
                 try await expectImportRefused(
-                    try hostJSON("api", [
-                        "url": "https://mcp.example/mcp",
-                        "headers": [
-                            "Authorization": value,
-                            "X-API-Key": value,
-                            "Cookie": value,
-                            "X-Trace": value,
-                        ],
-                    ]),
+                    try headersJSON(value),
                     absent: absent, label: "joined disguised header")
             }
         }
@@ -3529,15 +3395,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: absent, label: "spacing mark env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: absent, label: "spacing mark header")
         }
         for code in [UInt32(0x00A8), 0x02D8, 0xFC5E, 0xFFE3] {
@@ -3547,15 +3405,7 @@ struct MCPCommandTests {
                     try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                     absent: absent, label: "spacing mark disguised env")
                 try await expectImportRefused(
-                    try hostJSON("api", [
-                        "url": "https://mcp.example/mcp",
-                        "headers": [
-                            "Authorization": value,
-                            "X-API-Key": value,
-                            "Cookie": value,
-                            "X-Trace": value,
-                        ],
-                    ]),
+                    try headersJSON(value),
                     absent: absent, label: "spacing mark disguised header")
             }
         }
@@ -3597,15 +3447,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "args": [value, "--cwd=\(value)", "--api-key=\(value)"]]),
                 absent: absent + [value], label: "stripped argument")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: absent + [value], label: "stripped header")
         }
     }
@@ -3631,15 +3473,7 @@ struct MCPCommandTests {
                 try hostJSON("db", ["command": "db-mcp", "env": ["GITHUB_TOKEN": value, "LOG_LEVEL": value]]),
                 absent: absent + [value], label: "encoded env")
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                        "X-Trace": value,
-                    ],
-                ]),
+                try headersJSON(value),
                 absent: absent + [value], label: "encoded header")
         }
         let bare = Fixture()
@@ -3650,13 +3484,8 @@ struct MCPCommandTests {
             "env": ["LOG_LEVEL": token, "GITHUB_TOKEN": other],
             "args": [token, "--api-key", other],
         ]))
-        let review = Mutex("")
-        let result = try await MCPRun.importServers(
-            host: .cursor, names: [], project: nil, dryRun: false,
-            environment: bare.environment(presence: Self.present),
-            show: { text in review.withLock { $0 += text } }
-        ).get()
-        let text = review.withLock { $0 } + result
+        let (review, result) = try await importCursor(bare)
+        let text = review + result
         // E4: a credential in the args would be shown by ps, so the server is
         // skipped whole: nothing is written and none of its values are stored.
         #expect(result.contains("nothing to import"))
@@ -3761,15 +3590,7 @@ struct MCPCommandTests {
             absent: absent + [longTail], label: "variation key")
         for value in [bearerChain, "Bearer " + finishedValue, variationChain, "Bearer%20" + variationChain] {
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "Proxy-Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                    ],
-                ]),
+                try headersJSON(value, keys: ["Authorization", "Proxy-Authorization", "X-API-Key", "Cookie"]),
                 absent: absent + [longTail, "Bearer%20"], label: "bearer chain")
         }
     }
@@ -3876,15 +3697,7 @@ struct MCPCommandTests {
         let bearerPrefixed = "Bearer%20ctx7sk-12345678^" + chain
         for value in [bearer, bearerPrefixed, chain] {
             try await expectImportRefused(
-                try hostJSON("api", [
-                    "url": "https://mcp.example/mcp",
-                    "headers": [
-                        "Authorization": value,
-                        "Proxy-Authorization": value,
-                        "X-API-Key": value,
-                        "Cookie": value,
-                    ],
-                ]),
+                try headersJSON(value, keys: ["Authorization", "Proxy-Authorization", "X-API-Key", "Cookie"]),
                 absent: absent + ["67hp_", "Bearer%20"], label: "stoppedEarly header")
         }
     }
@@ -3919,13 +3732,8 @@ struct MCPCommandTests {
         for url in remotes {
             let home = Fixture()
             try home.write(".cursor/mcp.json", #"{"mcpServers":{"api":{"url":"\#(url)"}}}"#)
-            let review = Mutex("")
-            let result = try await MCPRun.importServers(
-                host: .cursor, names: [], project: nil, dryRun: false,
-                environment: home.environment(presence: Self.present),
-                show: { text in review.withLock { $0 += text } }
-            ).get()
-            let text = review.withLock { $0 } + result
+            let (review, result) = try await importCursor(home)
+            let text = review + result
             #expect(text.contains(password) == false, "\(url) \(text)")
             #expect(result.contains("nothing to import"), "\(url) \(text)")
             #expect(home.keychain.items.withLock { $0 }.isEmpty)
