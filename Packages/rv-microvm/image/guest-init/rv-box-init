@@ -28,7 +28,12 @@
 #     copied in; a name deleted in the folder is deleted in the box;
 #   - changed on both sides: the box's version stays, and one line names
 #     it (once per change in the folder);
-#   - only in the box (never from the folder): never touched.
+#   - only in the box (never from the folder): never touched;
+#   - .git moves as a whole: while a ref the box changed differs from the
+#     folder's (rv's own seat refs, refs/heads/rv/* and refs/rv/*, never
+#     count), the box keeps its git history and every other change from
+#     the folder waits, in one line; once the refs match, both follow the
+#     folder again.
 # A folder deleted on the Mac goes only once empty, so what the box made
 # inside it stays. Names with a tab, newline or backslash are left as they
 # are. Folders in skipped_folders (BoxGuestPlan.copySkippedFolders) are
@@ -130,8 +135,11 @@ list_tree() {
         '.HFS+ Private Directory Data' .apdisk .metadata_never_index; do
         set -- "$@" -o -path "./$top"
     done
-    # Each checkout's own worktree records, as homecoming leaves them out.
-    set -- "$@" -o -path ./.git/worktrees
+    # Each checkout's own worktree records, and rv's own seat refs (the
+    # branches of agents that joined), as homecoming leaves them out.
+    for own in .git/worktrees .git/refs/heads/rv .git/refs/rv .git/logs/refs/heads/rv .git/logs/refs/rv; do
+        set -- "$@" -o -path "./$own"
+    done
     root=$1; shift
     (cd "$root" && LC_ALL=C find . -xdev -mindepth 1 "$@" \) -prune -o \
         \( -type f -o -type d -o -type l \) -printf '%P\t%y\t%m %s %T@\t%l\n')
@@ -143,6 +151,23 @@ hash_files() {
     awk -F '\t' '$2 == "f" { print $1 }' "$listing" \
         | (cd "$root" && LC_ALL=C xargs -r -d '\n' sha256sum --) \
         | awk '{ print "H\t" substr($0, 67) "\t" substr($0, 1, 64) }'
+}
+
+# "<tag> TAB path TAB sha256" for the refs a list_tree listing names
+# (.git/HEAD and .git/refs/*; $3 = all) and for .git/packed-refs without
+# rv's own seat refs (refs/heads/rv/*, refs/rv/*), which the box packs
+# and the Mac never has: the git decision compares the two sides by these.
+ref_hashes() {
+    root=$1 listing=$2 tag=$3 which=$4
+    if [ "$which" = all ]; then
+        awk -F '\t' '$2 == "f" && ($1 == ".git/HEAD" || substr($1, 1, 10) == ".git/refs/") { print $1 }' "$listing" \
+            | (cd "$root" && LC_ALL=C xargs -r -d '\n' sha256sum --) \
+            | awk -v tag="$tag" '{ print tag "\t" substr($0, 67) "\t" substr($0, 1, 64) }'
+    fi
+    if grep -q "^\.git/packed-refs${tab}f${tab}" "$listing"; then
+        packed=$(grep -v -E '^[0-9a-f]+ refs/(heads/)?rv/' "$root/.git/packed-refs" | sha256sum | cut -c 1-64)
+        printf '%s\t.git/packed-refs\t%s\n' "$tag" "$packed"
+    fi
 }
 
 # The state entry's box stamp for a list_tree line's fields: folders
@@ -194,6 +219,8 @@ write_state() {
 #   M path kind stamp target           the Mac's tree now (the share)
 #   G path kind stamp target           the box's tree now
 #   H path sha256                      the Mac's file hashes
+#   A path sha256                      the Mac's packed-refs, seat refs out
+#   B path sha256                      the box's refs (packed: seat refs out)
 # Prints one action per name that needs one:
 #   K path kind id stamp   keep this state entry
 #   W path kind id         copy the Mac's version in
@@ -202,36 +229,69 @@ write_state() {
 #   C path id oldstamp     both changed a file: same bytes or not
 #   X path kind id stamp   both changed: the box's stays (id - : forget it)
 #   Y path kind id stamp   like X, inside a .git the box keeps whole
+#   Q path id oldstamp     like C, inside a .git the box keeps whole
+#   P path [kind id stamp] held: the box keeps its own git history, so the
+#                          folder's change waits (the state entry, if any)
 decide() {
     awk -F '\t' "$stamp_program"'
+    # A state stamp "Y<stamp>": a .git name the box kept as its own while
+    # it had its own history; <stamp> is the box stamp before.
+    function heldgit(p) { return substr(sstamp[p], 1, 1) == "Y" }
+    function sbox(p) { return heldgit(p) ? substr(sstamp[p], 2) : sstamp[p] }
     function inbox(p) {
-        if (p in sid) return (p in gkind) ? (boxstamp(gkind[p], gstamp[p], glink[p]) != sstamp[p]) : 1
+        if (p in sid) return (p in gkind) ? (boxstamp(gkind[p], gstamp[p], glink[p]) != sbox(p)) : 1
         return (p in gkind)
     }
     function ingit(p) { return p == ".git" || substr(p, 1, 5) == ".git/" }
     function isref(p) { return p == ".git/HEAD" || p == ".git/packed-refs" || substr(p, 1, 10) == ".git/refs/" }
+    # Both sides hold the same ref (or neither has it).
+    function refsame(p) {
+        if (!(p in mkind) && !(p in gkind)) return 1
+        if (!(p in mkind) || !(p in gkind) || mkind[p] != gkind[p]) return 0
+        if (mkind[p] != "f") return contentid(mkind[p], mstamp[p], mlink[p], "") == contentid(gkind[p], gstamp[p], glink[p], "")
+        if (p == ".git/packed-refs") return (p in mpack) && (p in bhash) && mpack[p] == bhash[p]
+        return (p in mhash) && (p in bhash) && mhash[p] == bhash[p]
+    }
     $1 == "S" { skind[$2] = $3; sid[$2] = $4; sstamp[$2] = $5; all[$2] = 1; next }
     $1 == "M" { mkind[$2] = $3; mstamp[$2] = $4; mlink[$2] = $5; all[$2] = 1; next }
     $1 == "G" { gkind[$2] = $3; gstamp[$2] = $4; glink[$2] = $5; all[$2] = 1; next }
     $1 == "H" { mhash[$2] = $3; next }
+    $1 == "A" { mpack[$2] = $3; next }
+    $1 == "B" { bhash[$2] = $3; next }
     END {
         # Git history moves as a whole: the box committed or switched
-        # branches (a ref changed in the box), so it keeps its .git; else
-        # the Mac'"'"'s commits come in, index and all.
+        # branches (a ref changed in the box and differs from the Mac'"'"'s),
+        # so it keeps its .git, and the folder'"'"'s other changes wait with
+        # it; else the Mac'"'"'s commits come in, index and all. Once every
+        # ref matches the Mac'"'"'s again, the box follows the Mac again.
         boxgit = 0
-        for (p in all) if (isref(p) && inbox(p)) boxgit = 1
+        for (p in all) if (isref(p) && inbox(p) && !refsame(p)) boxgit = 1
         for (p in all) {
             s = (p in sid); m = (p in mkind); g = (p in gkind)
             id = m ? contentid(mkind[p], mstamp[p], mlink[p], mhash[p]) : ""
             boxChanged = inbox(p)
             macChanged = s ? (m ? (id != sid[p]) : 1) : m
-            old = s ? sstamp[p] : "-"
+            # The box follows the Mac'"'"'s git again: what it kept comes in.
+            if (s && heldgit(p) && !boxgit) macChanged = 1
+            old = s ? sbox(p) : "-"
             if (macChanged && ingit(p)) {
+                if (isref(p) && refsame(p)) {
+                    if (m) print "R\t" p "\t" mkind[p] "\t" id
+                    continue
+                }
                 if (boxgit) {
+                    if (m && g && mkind[p] == gkind[p]) {
+                        if (mkind[p] == "f") { print "Q\t" p "\t" id "\t" old; continue }
+                        if (id == contentid(gkind[p], gstamp[p], glink[p], "")) { print "R\t" p "\t" mkind[p] "\t" id; continue }
+                    }
                     print "Y\t" p "\t" (m ? mkind[p] : gkind[p]) "\t" (m ? id : "-") "\t" old
                     continue
                 }
                 boxChanged = 0
+            }
+            if (macChanged && boxgit) {
+                print "P\t" p (s ? "\t" skind[p] "\t" sid[p] "\t" sstamp[p] : "")
+                continue
             }
             if (!macChanged) {
                 if (s) print "K\t" p "\t" skind[p] "\t" sid[p] "\t" sstamp[p]
@@ -321,15 +381,17 @@ refresh_tree() {
     scratch=$(mktemp -d "${TMPDIR:-/tmp}/rv-refresh.XXXXXX")
     list_tree "$src" > "$scratch/mac"
     list_tree "$dest" > "$scratch/guest"
-    hash_files "$src" "$scratch/mac" > "$scratch/mac-hash"
+    hash_files "$src" "$scratch/mac" > "$scratch/hashes"
+    ref_hashes "$src" "$scratch/mac" A packed >> "$scratch/hashes"
+    ref_hashes "$dest" "$scratch/guest" B all >> "$scratch/hashes"
     : > "$scratch/known"
     if [ -f "$state" ] && ! has_link "$state"; then
         awk -F '\t' -v OFS='\t' 'NF == 4 { print "S", $0 }' "$state" > "$scratch/known"
     fi
     { cat "$scratch/known"; sed "s/^/M$tab/" "$scratch/mac"; sed "s/^/G$tab/" "$scratch/guest"
-      cat "$scratch/mac-hash"; } | decide > "$scratch/actions"
+      cat "$scratch/hashes"; } | decide > "$scratch/actions"
     # Files changed on both sides: equal bytes are no conflict.
-    awk -F '\t' '$1 == "C" { print $2 "\tf" }' "$scratch/actions" > "$scratch/both"
+    awk -F '\t' '$1 == "C" || $1 == "Q" { print $2 "\tf" }' "$scratch/actions" > "$scratch/both"
     hash_files "$dest" "$scratch/both" > "$scratch/both-hash"
     : > "$scratch/record"
     : > "$scratch/kept"
@@ -356,10 +418,26 @@ refresh_tree() {
             else print $2 "\tf\t" $3 "\t-"
             next
         }
-        $1 == "X" || $1 == "Y" {
-            if ($1 == "X") print $2 >> kept
-            else gitkept = 1
+        $1 == "Q" {
+            split($3, parts, ":")
+            if (($2 in boxhash) && parts[3] == boxhash[$2]) { took[$2] = "f\t" $3; next }
+            gitkept = 1
+            print $2 "\tf\t" $3 "\tY" $4
+            next
+        }
+        $1 == "P" {
+            held++
+            if (NF == 5) print $2 "\t" $3 "\t" $4 "\t" $5
+            next
+        }
+        $1 == "X" {
+            print $2 >> kept
             if ($4 != "-") print $2 "\t" $3 "\t" $4 "\t" $5
+            next
+        }
+        $1 == "Y" {
+            gitkept = 1
+            if ($4 != "-") print $2 "\t" $3 "\t" $4 "\tY" $5
             next
         }
         END {
@@ -368,6 +446,7 @@ refresh_tree() {
                 print p "\t" took[p] "\t" boxstamp(gkind[p], gstamp[p], glink[p])
             }
             if (gitkept) print "" > (kept ".git")
+            if (held) print held > (kept ".held")
         }' > "$scratch/state"
     write_state "$scratch/state" "$state"
     if [ "$changed" -gt 0 ] || [ "$removed" -gt 0 ]; then
@@ -380,7 +459,10 @@ refresh_tree() {
         [ "$count" -gt 3 ] && more=" and $((count - 3)) more"
         echo "rv: kept the box's own version of $names$more, changed in the box and in your folder"
     fi
-    if [ -e "$scratch/kept.git" ]; then
+    if [ -e "$scratch/kept.held" ]; then
+        held=$(cat "$scratch/kept.held")
+        echo "rv: kept the box's own git history (it has commits of its own); your folder's new commits and $held other changes wait until the box's history matches yours"
+    elif [ -e "$scratch/kept.git" ]; then
         echo "rv: kept the box's own git history (it has commits of its own); new commits in your folder are not in the box"
     fi
     rm -rf -- "${scratch:?}"

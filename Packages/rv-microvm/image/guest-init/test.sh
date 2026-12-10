@@ -240,6 +240,30 @@ if find "$work" -maxdepth 0 -printf '' >/dev/null 2>&1 && command -v sha256sum >
     PATH="$stubs:$PATH" "$init" "$work/git-refresh" > "$work/git-out" 2>&1
     check "a box with its own commits keeps its .git whole" sh -c \
         "grep -q box-c '$gbox/.git/refs/heads/main' && [ ! -e '$gbox/.git/objects/o3' ] && grep -q '^rv: kept the box.s own git history' '$work/git-out'"
+    # While the box keeps its own history, the folder's other changes wait
+    # with it; a git name both sides hold alike is recorded, not kept.
+    echo w2 > "$gmac/work.txt"
+    echo same > "$gmac/.git/objects/o4"; echo same > "$gbox/.git/objects/o4"
+    PATH="$stubs:$PATH" "$init" "$work/git-refresh" > "$work/git-out" 2>&1
+    check "a box with its own history holds the folder's file changes too" sh -c \
+        "[ ! -e '$gbox/work.txt' ] && [ \$(grep -c . '$work/git-out') = 1 ] && grep -q 'kept the box.s own git history.*1 other changes wait' '$work/git-out'"
+    check "a git name the same on both sides is recorded, not kept" \
+        awk -F "$t" '$1 == ".git/objects/o4" && $4 != "-" { found = 1 } END { exit !found }' "$live/.rv-synced"
+    # The Mac caught up with the box: the refs match, so git follows the
+    # Mac again and what waited comes in. rv's seat refs never count.
+    echo box-c > "$gmac/.git/refs/heads/main"
+    mkdir -p "$gbox/.git/refs/heads/rv"; echo s1 > "$gbox/.git/refs/heads/rv/codex-1"
+    echo 'aa refs/tags/v1' > "$gmac/.git/packed-refs"
+    printf 'aa refs/tags/v1\nab refs/heads/rv/codex-1\n' > "$gbox/.git/packed-refs"
+    PATH="$stubs:$PATH" "$init" "$work/git-refresh" > "$work/git-out" 2>&1
+    check "matching refs clear the box's own history and bring what waited" sh -c \
+        "grep -q w2 '$gbox/work.txt' && [ -f '$gbox/.git/objects/o3' ] && ! grep -q 'git history' '$work/git-out'"
+    check "rv's seat refs stay in the box and do not count" sh -c \
+        "grep -q s1 '$gbox/.git/refs/heads/rv/codex-1' && grep -q 'refs/heads/rv/codex-1' '$gbox/.git/packed-refs'"
+    echo c5 > "$gmac/.git/refs/heads/main"
+    PATH="$stubs:$PATH" "$init" "$work/git-refresh" > "$work/git-out" 2>&1
+    check "after the refs matched, the Mac's next commit comes in" sh -c \
+        "grep -q c5 '$gbox/.git/refs/heads/main' && ! grep -q 'git history' '$work/git-out'"
     check "a dry run names the refresh" sh -c "RV_BOX_INIT_DRY_RUN=1 '$init' '$work/live-refresh' | grep -q '^refresh $box from $mac'"
 else
     echo "skip live folder real runs (no GNU find or sha256sum)"
