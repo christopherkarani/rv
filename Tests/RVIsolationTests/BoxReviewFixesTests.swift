@@ -312,7 +312,9 @@ extension BoxReviewFixesTests {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: arguments[0])
         process.arguments = Array(arguments.dropFirst())
+        #if os(macOS)
         process.environment = ["COPYFILE_DISABLE": "1", "PATH": "/usr/bin:/bin"]
+        #endif
         process.standardOutput = handle
         try process.run()
         process.waitUntilExit()
@@ -325,13 +327,17 @@ extension BoxReviewFixesTests {
     /// format, so the Mac stand-in writes ustar (same headers for the
     /// short names these trees use) and no AppleDouble entries.
     static func macTar(_ arguments: [String]) -> [String] {
-        arguments.flatMap { argument -> [String] in
+        #if !os(macOS)
+        return arguments
+        #else
+        return arguments.flatMap { argument -> [String] in
             switch argument {
             case "--hard-dereference", "--no-wildcards": []
             case "--format=gnu": ["--format=ustar", "--no-mac-metadata"]
             default: [argument]
             }
         }
+        #endif
     }
 
     enum Member {
