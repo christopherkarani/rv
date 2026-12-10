@@ -294,8 +294,12 @@ final class PublishRelay: Sendable {
     }
 
     /// 127.0.0.1:<port>, nil when the Mac already uses it. Shared with
-    /// ``BoxPortForwarder``.
+    /// ``BoxPortForwarder``. A port a Mac program serves on the wildcard
+    /// address counts as used: SO_REUSEADDR would let this bind succeed
+    /// over it and quietly take its loopback connections, so it is probed
+    /// first.
     static func bindLoopback(port: Int) -> Int32? {
+        guard isServedOnLoopback(port: port) == false else { return nil }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
@@ -316,6 +320,40 @@ final class PublishRelay: Sendable {
             return nil
         }
         return fd
+    }
+}
+
+extension PublishRelay {
+    /// Whether a program answers on 127.0.0.1:<port> (the wildcard address
+    /// included). Fails closed: no answer within 200 ms, or an error other
+    /// than a refusal, counts as served.
+    static func isServedOnLoopback(port: Int) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return true }
+        defer { Darwin.close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        SocketBridge.suppressSigpipe(fd)
+        let flags = fcntl(fd, F_GETFL, 0)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return true }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
+        address.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if connected == 0 { return true }
+        if errno == ECONNREFUSED { return false }
+        guard errno == EINPROGRESS else { return true }
+        var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard poll(&descriptor, 1, 200) > 0 else { return true }
+        var failure: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &length) == 0 else { return true }
+        return failure != ECONNREFUSED
     }
 }
 

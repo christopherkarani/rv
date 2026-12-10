@@ -32,6 +32,40 @@ struct BoxReviewRoundTwoTests {
         #expect(BoxGuestInitOutput.printable("◆ joined · 👩‍💻") == "◆ joined · 👩‍💻")
     }
 
+    // MARK: Preferred ports another program serves
+
+    /// A listener on the wildcard address, as a Mac dev server binds; its port.
+    static func wildcardListener() throws -> (fd: Int32, port: Int) {
+        #if canImport(Darwin)
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        #else
+        let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        #endif
+        try #require(fd >= 0)
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = 0
+        address.sin_addr.s_addr = INADDR_ANY
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        try #require(bound == 0 && listen(fd, 4) == 0)
+        var actual = sockaddr_in()
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &actual) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+        }
+        return (fd, Int(UInt16(bigEndian: actual.sin_port)))
+    }
+
+    @Test func aPortServedOnTheWildcardAddressIsBusy() throws {
+        let (fd, port) = try Self.wildcardListener()
+        #expect(LoopbackProbe.isServed(port: port))
+        close(fd)
+        #expect(LoopbackProbe.isServed(port: port) == false)
+        #expect(LoopbackProbe.isServed(port: 0), "an impossible port fails closed")
+    }
+
     // MARK: Refresh vs the homecoming baseline
 
     /// A boot's refresh brought a Mac edit into the guest: once the holder

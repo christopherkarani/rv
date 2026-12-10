@@ -2,11 +2,13 @@ import Foundation
 
 /// `start` on a port the project's warm VM already relays to
 /// (``BoxWarmPorts``), else on any free port as before. A port another
-/// process listens on is never taken: its bind fails and the fresh port
-/// is used. A listener already running keeps its port.
+/// process listens on is never taken: one it serves on the wildcard
+/// address is probed first (``LoopbackProbe``), as SO_REUSEADDR would let
+/// the loopback bind succeed over it; otherwise its bind fails and the
+/// fresh port is used. A listener already running keeps its port.
 extension EgressProxy {
     public func start(preferring port: Int?) -> Result<Int, EgressStartError> {
-        if let port, BoxWarmPorts.isUsable(port) {
+        if let port, BoxWarmPorts.isUsable(port), LoopbackProbe.isServed(port: port) == false {
             lock.lock()
             requestedPort = port
             lock.unlock()
@@ -22,7 +24,7 @@ extension EgressProxy {
 
 extension SecretGateway {
     public func start(preferring port: Int?) -> Result<Int, EgressStartError> {
-        if let port, BoxWarmPorts.isUsable(port) {
+        if let port, BoxWarmPorts.isUsable(port), LoopbackProbe.isServed(port: port) == false {
             lock.lock()
             requestedPort = port
             lock.unlock()

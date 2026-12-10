@@ -153,7 +153,9 @@ package enum BoxMCPBridge {
     /// Listens on 127.0.0.1 (an ephemeral port) and serves connections on
     /// a thread of their own. The port, or nil.
     private static func listen(token: String, rv: String, hostHome: String, project: String, preferredPort: Int?) -> Int? {
-        if let preferredPort, BoxWarmPorts.isUsable(preferredPort),
+        // A port another program serves (on the wildcard address too) is
+        // never taken over: SO_REUSEADDR below would let the bind succeed.
+        if let preferredPort, BoxWarmPorts.isUsable(preferredPort), LoopbackProbe.isServed(port: preferredPort) == false,
             let port = listen(token: token, rv: rv, hostHome: hostHome, project: project, port: preferredPort)
         {
             return port
@@ -170,7 +172,8 @@ package enum BoxMCPBridge {
         guard fd >= 0 else { return nil }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         // The warm VM's port again after the last run's connections linger
-        // in TIME_WAIT; a port another process listens on still fails.
+        // in TIME_WAIT. A port another process listens on on 127.0.0.1
+        // still fails; one served on the wildcard address is probed first.
         var reuse: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()
