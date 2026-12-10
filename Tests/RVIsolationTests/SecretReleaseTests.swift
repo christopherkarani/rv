@@ -34,7 +34,9 @@ struct SecretReleaseTests {
     /// Counts every read, so a test can prove admission happened first.
     final class Provider: Sendable {
         let reads = Mutex(0)
+        let sources = Mutex<[SecretSource]>([])
         let versions = Mutex(0)
+        let prefetches = Mutex(0)
         let value: @Sendable (SecretSource) -> Result<SecretValue, SecretResolutionError>
 
         init(_ value: @escaping @Sendable (SecretSource) -> Result<SecretValue, SecretResolutionError>) {
@@ -49,11 +51,16 @@ struct SecretReleaseTests {
             SecretResolver(
                 resolve: { source in
                     self.reads.withLock { $0 += 1 }
+                    self.sources.withLock { $0.append(source) }
                     return self.value(source)
                 },
                 version: { _ in
                     self.versions.withLock { $0 += 1 }
                     return "v1"
+                },
+                prefetch: { _ in
+                    self.prefetches.withLock { $0 += 1 }
+                    return [:]
                 })
         }
     }
@@ -230,6 +237,137 @@ struct SecretReleaseTests {
             .release([Self.environment("A"), Self.environment("B")], to: .cage)
         #expect(result.failure == .refused(secret: "B", .resolution(.notFound("gone"))))
         #expect(provider.reads.withLock { $0 } == 1)
+    }
+
+    // MARK: Host-side reads (scan, keep --from)
+
+    static func scan(
+        _ definition: SecretDefinition, provider: Provider, managed: ManagedPolicyState = .none
+    ) -> Result<HostScan, SecretRefusal> {
+        SecretRelease(resolver: provider.resolver, managed: managed, now: { start }).scanValues(definition)
+    }
+
+    static func read(
+        _ source: SecretSource, named name: String, provider: Provider, managed: ManagedPolicyState = .none
+    ) -> Result<SecretValue, SecretRefusal> {
+        SecretRelease(resolver: provider.resolver, managed: managed, now: { start }).readSource(source, named: name)
+    }
+
+    static let clientCredentials = gateway(
+        "CC", source: .oauth(OAuthSource(
+            tokenURL: URL(string: "https://issuer.example.com/token")!, clientID: "c",
+            clientSecret: SecretKeychainItem(service: "rv.oauth", account: "cc-secret"),
+            refreshToken: SecretKeychainItem(service: "rv.oauth", account: "cc-refresh"))))
+
+    @Test func anInvalidPolicyReadsNothingOnTheHost() {
+        let provider = Provider(text: "v")
+        for definition in [Self.environment("A"), Self.oauth, Self.aws] {
+            #expect(Self.scan(definition, provider: provider, managed: .invalid("bad signature")).failure
+                == .policyInvalid("bad signature"))
+        }
+        #expect(Self.read(.hostEnvironment(variable: "A"), named: "A", provider: provider, managed: .invalid("x")).failure
+            == .policyInvalid("x"))
+        #expect(provider.reads.withLock { $0 } == 0)
+        #expect(provider.versions.withLock { $0 } == 0)
+        #expect(provider.prefetches.withLock { $0 } == 0)
+    }
+
+    @Test func aForbiddenSourceIsRefusedBeforeAnyHostSideRead() throws {
+        let provider = Provider(text: "v")
+        let keychainOnly = try Self.policy(#"{"version":1,"secrets":{"allowedSources":["keychain"]}}"#)
+        #expect(Self.scan(Self.environment("A"), provider: provider, managed: keychainOnly).failure
+            == .refused(secret: "A", .organizationPolicy(.source(kind: .hostEnvironment))))
+        // The rule is the definition's source kind, not the Keychain items scan reads for it.
+        #expect(Self.scan(Self.oauth, provider: provider, managed: keychainOnly).failure
+            == .refused(secret: "API", .organizationPolicy(.source(kind: .oauth))))
+        #expect(Self.read(.hostEnvironment(variable: "A"), named: "A", provider: provider, managed: keychainOnly).failure
+            == .refused(secret: "A", .organizationPolicy(.source(kind: .hostEnvironment))))
+        #expect(provider.reads.withLock { $0 } == 0)
+        #expect(provider.versions.withLock { $0 } == 0)
+        #expect(provider.prefetches.withLock { $0 } == 0)
+    }
+
+    /// A host-side read delivers nothing, so only the source rule applies:
+    /// exactly what `sourceRule` reports for the definition's source.
+    @Test func hostSideReadsAnswerOnlyToTheSourceRule() throws {
+        let policies = [
+            try Self.policy(#"{"version":1,"secrets":{"allowEnvironmentDelivery":false}}"#),
+            try Self.policy(#"{"version":1,"secrets":{"allowedSources":["keychain"]}}"#),
+            try Self.policy(#"{"version":1,"secrets":{"allowedSources":["oauth","awsProfile"],"allowEnvironmentDelivery":false}}"#),
+            ManagedPolicyState.none,
+        ]
+        for managed in policies {
+            for definition in [Self.environment("A"), Self.gateway("B"), Self.oauth, Self.aws] {
+                let provider = Provider(text: "v")
+                let expected = SecretOrganizationRules.sourceRule(definition.source, policy: managed.policy)?
+                    .message(secret: definition.name)
+                var refused: String?
+                if case .failure(.refused(let name, .organizationPolicy(let rule))) =
+                    Self.scan(definition, provider: provider, managed: managed)
+                { refused = rule.message(secret: name) }
+                #expect(refused == expected, "scan of \(definition.name)")
+                var readRefused: String?
+                if case .failure(.refused(let name, .organizationPolicy(let rule))) =
+                    Self.read(definition.source, named: definition.name, provider: provider, managed: managed)
+                { readRefused = rule.message(secret: name) }
+                #expect(readRefused == expected, "read of \(definition.name)")
+            }
+        }
+    }
+
+    @Test func scanningAnOAuthSecretReadsItsKeychainCredentialsAndNeverMints() throws {
+        let provider = Provider { source in
+            guard case .keychain(_, let account) = source else { return .failure(.failed("minted")) }
+            return .success(SecretValue("value-\(account)")!)
+        }
+        let scan = try Self.scan(Self.clientCredentials, provider: provider).get()
+        #expect(scan == HostScan(
+            values: [SecretValue("value-cc-refresh")!, SecretValue("value-cc-secret")!], unreadable: []))
+        #expect(provider.sources.withLock { $0 } == [
+            .keychain(service: "rv.oauth", account: "cc-refresh"), .keychain(service: "rv.oauth", account: "cc-secret"),
+        ])
+    }
+
+    @Test func scanningAnOAuthSecretWithoutAClientSecretReadsOnlyTheRefreshToken() throws {
+        let provider = Provider(text: "rt")
+        #expect(try Self.scan(Self.oauth, provider: provider).get()
+            == HostScan(values: [SecretValue("rt")!], unreadable: []))
+        #expect(provider.sources.withLock { $0 } == [.keychain(service: "rv.oauth", account: "api")])
+    }
+
+    /// One unreadable credential does not hide the other from the scan.
+    @Test func anUnreadableOAuthCredentialStillScansTheOther() throws {
+        let provider = Provider { source in
+            source == .keychain(service: "rv.oauth", account: "cc-secret")
+                ? .failure(.notFound("cc-secret")) : .success(SecretValue("rt")!)
+        }
+        #expect(try Self.scan(Self.clientCredentials, provider: provider).get()
+            == HostScan(values: [SecretValue("rt")!], unreadable: [.resolution(.notFound("cc-secret"))]))
+        #expect(provider.reads.withLock { $0 } == 2)
+    }
+
+    @Test func scanningAnAWSProfileLooksForEachCredential() throws {
+        let set = #"{"Version":1,"AccessKeyId":"AKIAEXAMPLE","SecretAccessKey":"s3cr3t","SessionToken":"tok"}"#
+        #expect(try Self.scan(Self.aws, provider: Provider(text: set)).get() == HostScan(
+            values: [SecretValue("AKIAEXAMPLE")!, SecretValue("s3cr3t")!, SecretValue("tok")!], unreadable: []))
+        #expect(try Self.scan(Self.aws, provider: Provider(text: "{}")).get()
+            == HostScan(values: [], unreadable: [.unusableCredentials]))
+    }
+
+    @Test func aPlainSecretScansAndReadsItsValue() throws {
+        let provider = Provider(text: "plain")
+        #expect(try Self.scan(Self.environment("A"), provider: provider).get()
+            == HostScan(values: [SecretValue("plain")!], unreadable: []))
+        #expect(try Self.read(.hostEnvironment(variable: "A"), named: "A", provider: provider).get() == SecretValue("plain"))
+        #expect(provider.sources.withLock { $0 } == [.hostEnvironment(variable: "A"), .hostEnvironment(variable: "A")])
+    }
+
+    @Test func aProviderFailureIsUnreadableToAScanAndRefusesAReadSource() throws {
+        let provider = Provider { _ in .failure(.notFound("gone")) }
+        #expect(try Self.scan(Self.environment("A"), provider: provider).get()
+            == HostScan(values: [], unreadable: [.resolution(.notFound("gone"))]))
+        #expect(Self.read(.hostEnvironment(variable: "A"), named: "A", provider: provider).failure
+            == .refused(secret: "A", .resolution(.notFound("gone"))))
     }
 }
 
