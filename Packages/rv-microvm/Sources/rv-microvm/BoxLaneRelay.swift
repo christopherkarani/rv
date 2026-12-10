@@ -21,7 +21,8 @@ final class BoxLaneRelay: Sendable {
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget()
     /// Shut with the boot relays while no session runs in a VM the holder
-    /// keeps warm (``BoxWarmHolder/relaysOpen``).
+    /// keeps warm (``BoxWarmHolder/relaysOpen``). Each slot leads only to
+    /// a live session's port: a lane closes with its session.
     private let isOpen = Atomic<Bool>(true)
 
     private init(listeners: [Int32], paths: [String]) {

@@ -480,13 +480,14 @@ final class BoxMachine: Sendable {
         return true
     }
 
-    /// Opens or shuts the VM's relays to rv's ports on the Mac (the
-    /// proxy, gateway and MCP bridge relays, every relay lane, and gh's
-    /// socket).
-    func setRelaysOpen(_ open: Bool) {
-        relay.setOpen(open)
-        lanes.setOpen(open)
-        github?.setOpen(open)
+    /// Opens the VM's relays to rv's ports on the Mac that a live session
+    /// relays (`ports`: the proxy, gateway and MCP bridge relays, and gh's
+    /// socket, which leads to the gateway) and shuts the rest; the relay
+    /// lanes open or shut together (`lanesOpen`).
+    func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) {
+        relay.setOpen(ports: ports)
+        lanes.setOpen(lanesOpen)
+        if let github { github.setOpen(ports.contains(github.gatewayPort)) }
     }
 
     /// Opens relay lane `lane` for a joining session: the lane's host side

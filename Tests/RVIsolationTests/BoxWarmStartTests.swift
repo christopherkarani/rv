@@ -36,6 +36,31 @@ struct BoxWarmStartTests {
         #expect(holder.relaysOpen)
     }
 
+    /// The boot run leaves while a lane session runs: the boot relays to
+    /// the departed run's Mac ports shut, a port both runs relay stays open
+    /// until the last of them ends.
+    @Test func bootRelaysShutPerPortOnceNoLiveSessionRelaysThem() {
+        var holder = BoxWarmHolder(lingers: true)
+        _ = holder.admit(agent: "claude", relayPorts: [1, 2], now: 0)
+        holder.ready(now: 1)
+        _ = holder.admit(agent: "codex", relayPorts: [3, 2], now: 2)
+        #expect(holder.openRelayPorts == [1, 2, 3])
+        #expect(holder.relayReferences[2] == 2)
+        #expect(holder.end(1, now: 3) == .nothing)
+        #expect(holder.relaysOpen)
+        #expect(holder.openRelayPorts == [2, 3])
+        #expect(holder.end(2, now: 4) == .nothing)
+        #expect(holder.openRelayPorts.isEmpty)
+    }
+
+    @Test func aDetachedSessionKeepsItsRelayPortsOpen() {
+        var holder = BoxWarmHolder(lingers: true)
+        _ = holder.admit(agent: "claude", relayPorts: [1, 2], now: 0)
+        holder.ready(now: 1)
+        holder.detach(1)
+        #expect(holder.openRelayPorts == [1, 2])
+    }
+
     @Test func otherPortsStopTheIdleVMAndBootAfresh() {
         var holder = BoxWarmHolder(lingers: true)
         _ = holder.admit(agent: "claude", relayPorts: [1, 2], now: 0)

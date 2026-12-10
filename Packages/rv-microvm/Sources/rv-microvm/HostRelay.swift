@@ -11,13 +11,15 @@ final class HostRelay: Sendable {
     private let paths: [String]
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget()
-    /// Shut while no session runs in a VM the holder keeps warm
-    /// (``BoxWarmHolder/relaysOpen``): its Mac ports may have changed hands.
-    private let open = Atomic<Bool>(true)
+    /// The ports whose relay carries connections. A port no live session
+    /// relays is shut (``BoxWarmHolder/openRelayPorts``): it may have
+    /// changed hands since the run that brought it left.
+    private let openPorts: Mutex<Set<Int>>
 
-    private init(listeners: [Int32], paths: [String]) {
+    private init(listeners: [Int32], paths: [String], ports: [Int]) {
         self.listeners = listeners
         self.paths = paths
+        self.openPorts = Mutex(Set(ports))
     }
 
     /// Binds every listener before returning. On failure nothing is left bound.
@@ -35,7 +37,7 @@ final class HostRelay: Sendable {
                 paths.append(entry.hostSocket)
             }
         }
-        let relay = HostRelay(listeners: listeners, paths: paths)
+        let relay = HostRelay(listeners: listeners, paths: paths, ports: plan.entries.map(\.port))
         for (fd, entry) in zip(listeners, plan.entries) {
             let port = entry.port
             Thread.detachNewThread { [relay] in relay.acceptLoop(listener: fd, port: port) }
@@ -48,7 +50,8 @@ final class HostRelay: Sendable {
         paths.forEach { unlink($0) }
     }
 
-    func setOpen(_ value: Bool) { open.store(value, ordering: .releasing) }
+    /// Opens the relays of `ports` and shuts every other one.
+    func setOpen(ports: Set<Int>) { openPorts.withLock { $0 = ports } }
 
     private func acceptLoop(listener: Int32, port: Int) {
         defer { close(listener) }
@@ -59,8 +62,9 @@ final class HostRelay: Sendable {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
-            // Over budget, or shut while the VM idles: the guest sees a reset.
-            guard open.load(ordering: .acquiring), budget.tryAcquire() else {
+            // Over budget, or shut (no live session relays this port): the
+            // guest sees a reset.
+            guard openPorts.withLock({ $0.contains(port) }), budget.tryAcquire() else {
                 close(client)
                 continue
             }
@@ -119,7 +123,7 @@ final class HostRelay: Sendable {
 final class GitHubAPIRelay: Sendable {
     private let listener: Int32
     private let path: String
-    private let gatewayPort: Int
+    let gatewayPort: Int
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget(limit: 32)
     private let open = Atomic<Bool>(true)

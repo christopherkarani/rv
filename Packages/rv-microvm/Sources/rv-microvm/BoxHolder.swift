@@ -111,7 +111,7 @@ actor BoxHolder {
                     await old.stop()
                 }
                 let booted = try await ensureMachine(action, request: request, connection: connection)
-                booted.setRelaysOpen(core.relaysOpen)
+                booted.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
                 if let line = BoxEgressCheck.refusal(
                     environment: request.environment, relayPorts: booted.plan.relayPorts + lanePorts)
                 {
@@ -387,13 +387,14 @@ actor BoxHolder {
     }
 
     /// Ends `id` everywhere: its lane closes and its seat goes, the
-    /// bookkeeping drops it, and the roster follows. With no session left,
-    /// a VM kept warm shuts its relays to the Mac (boot relays and lanes)
-    /// until the next run brings its ports.
+    /// bookkeeping drops it, and the roster follows. A boot relay whose
+    /// port no live session relays any more shuts (the run that brought it
+    /// left; its Mac port may change hands); with no session left, a VM
+    /// kept warm shuts every relay and lane until the next run.
     private func endSession(_ id: Int) async -> BoxVMAction {
         await releaseSeat(id)
         let action = core.end(id, now: now)
-        if core.relaysOpen == false { machine?.setRelaysOpen(false) }
+        machine?.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
         writeRoster()
         return action
     }

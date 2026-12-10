@@ -300,8 +300,9 @@ package enum BoxSeatLines {
 ///   old relays, and a fresh boot leaves no relay to a Mac port that may
 ///   have changed hands.
 /// - Without ``lingers``, the VM stops when the last session ends.
-/// - The relays (boot relays and lanes) carry connections only while
-///   ``relaysOpen``; a lane is the session's and closes with it.
+/// - A boot relay carries connections only while a live session relays
+///   its port (``openRelayPorts``); the lanes only while ``relaysOpen``,
+///   and a lane is the session's and closes with it.
 package struct BoxWarmHolder: Equatable, Sendable {
     package struct Session: Equatable, Sendable {
         package let id: Int
@@ -352,6 +353,21 @@ package struct BoxWarmHolder: Equatable, Sendable {
     /// Whether the VM's relays to the Mac may carry connections: only
     /// while a session (attached or detached) runs behind its rv services.
     package var relaysOpen: Bool { sessions.isEmpty == false }
+
+    /// How many live sessions (attached or detached) relay each Mac port,
+    /// on the boot relays or a lane. A port a departed run brought has no
+    /// count: its relay stays shut, as that port may have changed hands.
+    package var relayReferences: [Int: Int] {
+        var counts: [Int: Int] = [:]
+        for session in sessions {
+            for port in Set(session.relayPorts) { counts[port, default: 0] += 1 }
+        }
+        return counts
+    }
+
+    /// The Mac ports the VM's relays may reach now: those some live
+    /// session relays (``relayReferences``). Every other relay is shut.
+    package var openRelayPorts: Set<Int> { Set(relayReferences.keys) }
 
     /// One agent asks to run with `relayPorts` and `environment`. A
     /// detached session of the same agent on the same rv services is
