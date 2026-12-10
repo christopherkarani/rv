@@ -74,13 +74,16 @@ enum BoxAgentFrontDoor {
 
     /// The facts the start line names. `held`: the secrets the profile
     /// stages (the agent's login, git's and gh's keys).
+    /// `project` is shown on the line only when it is not `directory`, the
+    /// folder the command started in (`~/mono` for a run in `~/mono/app`).
     static func startSummary(
         agent: String, wall: BoxWall, held: [String], servers: [String], keys: BoxKeyCount?,
-        started: ContinuousClock.Instant
+        started: ContinuousClock.Instant, project: String? = nil, directory: String? = nil, home: String? = nil
     ) -> BoxStartSummary {
         let github: Set<String> = [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
+        let place = project.flatMap { project in project == directory ? nil : BoxPlan.displayPath(project, home: home) }
         return BoxStartSummary(
-            agent: agent, servers: wall == .linux ? servers : [], github: held.contains { github.contains($0) },
+            agent: agent, place: place, servers: wall == .linux ? servers : [], github: held.contains { github.contains($0) },
             logins: held.filter { github.contains($0) == false }.count, maskedKeys: keys, started: started)
     }
 
@@ -197,7 +200,8 @@ enum BoxAgentFrontDoor {
             summary = startSummary(
                 agent: word, wall: choice.wall, held: wired.held,
                 servers: choice.wall == .linux ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : [],
-                keys: keys, started: started)
+                keys: keys, started: started, project: project, directory: directory,
+                home: BoxRun.canonical(home.rawValue))
         }
         try await BoxRun.run(
             linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),

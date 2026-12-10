@@ -34,6 +34,19 @@ struct BoxStartLineTests {
         #expect(text.hasSuffix("→ rv login connect claude\n"))
     }
 
+    /// Started below the project, the line names the folder it boxed.
+    @Test func theLineNamesTheBoxedFolderWhenItIsNotTheCwd() {
+        let below = BoxAgentFrontDoor.startSummary(
+            agent: "claude", wall: .linux, held: [], servers: [], keys: nil, started: ContinuousClock.now,
+            project: "/Users/me/mono", directory: "/Users/me/mono/app", home: "/Users/me")
+        #expect(BoxStartLine.text(below, wall: .linux, keys: 0, seconds: 0.5, firstStart: false, next: nil, palette: plain)
+            == "◆ rv claude · ~/mono · boxed · micro-VM · ready · 0.5 s\n")
+        let same = BoxAgentFrontDoor.startSummary(
+            agent: "claude", wall: .linux, held: [], servers: [], keys: nil, started: ContinuousClock.now,
+            project: "/Users/me/mono", directory: "/Users/me/mono", home: "/Users/me")
+        #expect(same.place == nil)
+    }
+
     @Test func theSummaryCountsLoginsApartFromGitHub() {
         let summary = BoxAgentFrontDoor.startSummary(
             agent: "codex", wall: .linux, held: ["OPENAI_API_KEY", "RV_GIT_GITHUB", "RV_GH_GITHUB"],

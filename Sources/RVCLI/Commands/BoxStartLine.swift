@@ -8,10 +8,17 @@ import RVTheme
 ///
 ///     ◆ rv claude · boxed · micro-VM · wax, gh, 2 keys ready · 0.8 s
 ///
+/// Started in a folder below the project, it names the folder it boxed:
+///
+///     ◆ rv claude · ~/mono · boxed · micro-VM · ready · 0.8 s
+///
 /// `--verbose` keeps the header and the `✓ Box ready` step instead. Pure;
 /// the front door gathers the facts, `BoxRun` prints once the host launched.
 struct BoxStartSummary: Equatable, Sendable {
     var agent: String
+    /// The boxed project as shown (`~/mono`), when it is not the folder
+    /// the command started in; nil when it is.
+    var place: String? = nil
     /// Mac-only MCP servers the box reaches through rv (`BoxMCPBridge`).
     var servers: [String] = []
     /// gh and git in the box work through rv (the GitHub login is wired).
@@ -64,7 +71,9 @@ enum BoxStartLine {
         let detail = [
             "boxed", wallWord(wall), readiness(servers: servers, github: summary.github, keys: keys), seconds(elapsed),
         ].joined(separator: " · ")
-        var text = "\(palette.heading)\(Glyph.rv.rawValue)\(palette.reset) rv \(summary.agent) · " + dim(detail, palette) + "\n"
+        let place = summary.place.map { DisplayedText.field($0) + " · " } ?? ""
+        var text = "\(palette.heading)\(Glyph.rv.rawValue)\(palette.reset) rv \(summary.agent) · \(place)" + dim(detail, palette)
+            + "\n"
         if firstStart, wall == .linux {
             text += "  " + dim("Ctrl-] d steps away and leaves it running", palette) + "\n"
         }
