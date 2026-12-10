@@ -89,11 +89,12 @@ enum BoxVMHomecoming {
 
     // MARK: Pure
 
-    /// Names never brought home or removed: the box-only build folders at
+    /// Names never brought home or removed: the box-only build folders and
+    /// caches no box copy holds (``BoxGuestPlan/copySkippedFolders``) at
     /// any depth, and git's per-checkout worktree records.
     static func isExcluded(_ path: String) -> Bool {
         let parts = path.split(separator: "/")
-        if parts.contains(where: { BoxGuestPlan.buildFolders.contains(String($0)) }) { return true }
+        if parts.contains(where: { BoxGuestPlan.skipsInCopy(String($0)) }) { return true }
         return path == ".git/worktrees" || path.hasPrefix(".git/worktrees/")
     }
 

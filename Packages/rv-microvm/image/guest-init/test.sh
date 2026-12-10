@@ -36,8 +36,9 @@ blkid -p /dev/vdb (2: mkfs.ext4 -q -L rv /dev/vdb)
 mount -t ext4 -o noatime /dev/vdb /rv/project
 test -e /rv/project/.seeded && skip
 mkdir -p /rv/project/tree
-cp -a --no-preserve=ownership --remove-destination /run/rv/source/* /rv/project/tree/ (each top entry but volume bookkeeping)
+cp -a --no-preserve=ownership --remove-destination /run/rv/source/* /rv/project/tree/ (each top entry but volume bookkeeping and skipped folders)
 chown -hR rv:rv /rv/project/tree
+record the sync state /rv/project/.rv-synced
 sync
 touch /rv/project/.seeded
 umount /run/rv/source (while mountpoint)
@@ -167,6 +168,82 @@ check "a share that will not unmount stops the box" sh -c \
 rm -f "$work/mounted"
 printf 'unmount\t%s\t/x\n' "$root/source" > "$work/bad6"
 check "unmount takes one field" sh -c "! RV_BOX_INIT_DRY_RUN=1 '$init' '$work/bad6' >/dev/null 2>&1"
+
+# Live folder: every boot after the first brings what changed in the
+# folder (the share) into the box's tree. Needs GNU find and sha256sum,
+# as the guest has.
+if find "$work" -maxdepth 0 -printf '' >/dev/null 2>&1 && command -v sha256sum >/dev/null 2>&1; then
+    live="$work/live"
+    mac="$live/mac"; box="$live/tree"; outside="$live/outside"
+    mkdir -p "$mac/src" "$mac/olddir" "$mac/ld" "$mac/node_modules/pkg" "$outside"
+    echo one > "$mac/a.txt"; echo m > "$mac/src/main"; echo 'KEY=old' > "$mac/.env"
+    echo g > "$mac/gone.txt"; echo x > "$mac/olddir/x"; echo f > "$mac/ld/f"; echo p > "$mac/node_modules/pkg/i"
+    ln -s a.txt "$mac/link"
+    printf 'seed\t%s\t%s\t%s\n' "$mac" "$box" "$live/.seeded" > "$work/live-seed"
+    printf 'refresh\t%s\t%s\t%s\n' "$mac" "$box" "$live/.rv-synced" > "$work/live-refresh"
+    PATH="$stubs:$PATH" "$init" "$work/live-seed" > "$work/live-out" 2>&1
+    check "a seed records the sync state" sh -c "grep -q '^a.txt${t}f${t}f:' '$live/.rv-synced' && [ -e '$live/.seeded' ]"
+    check "a seed leaves the skipped folders out" sh -c "[ ! -e '$box/node_modules' ] && [ -L '$box/link' ]"
+    # Changes on the Mac, in the box, and on both sides.
+    echo 'KEY=new' > "$mac/.env"; echo new > "$mac/new.txt"; rm "$mac/gone.txt"
+    mkdir -p "$mac/sub/node_modules"; echo q > "$mac/sub/node_modules/q"; echo s > "$mac/sub/kept"
+    echo mac-two > "$mac/a.txt"; echo box-two > "$box/a.txt"
+    echo m2 > "$mac/src/main"; echo m2 > "$box/src/main"
+    echo mine > "$box/mine.txt"
+    rm -r "$mac/olddir"; echo boxfile > "$box/olddir/boxfile"
+    rm -r "$box/ld"; ln -s "$outside" "$box/ld"; echo f2 > "$mac/ld/f"
+    : > "$work/log"
+    PATH="$stubs:$PATH" "$init" "$work/live-refresh" > "$work/live-out" 2> "$work/live-err"
+    check "a refresh brings a changed .env" grep -q 'KEY=new' "$box/.env"
+    check "a refresh brings a new file and its new folder" sh -c "grep -q new '$box/new.txt' && grep -q s '$box/sub/kept'"
+    check "a refresh never copies a skipped folder" sh -c "[ ! -e '$box/sub/node_modules' ]"
+    check "a name deleted on the Mac goes from the box" sh -c "[ ! -e '$box/gone.txt' ]"
+    check "a name changed on both sides stays the box's" grep -q box-two "$box/a.txt"
+    check "the box's version is named in one line" grep -q "^rv: kept the box's own version of a.txt" "$work/live-out"
+    check "the same bytes on both sides are no conflict" sh -c "! grep -q 'src/main' '$work/live-out' && grep -q m2 '$box/src/main'"
+    check "a file only the box has stays" grep -q mine "$box/mine.txt"
+    check "a folder deleted on the Mac keeps what the box made in it" sh -c "[ -f '$box/olddir/boxfile' ] && [ ! -e '$box/olddir/x' ]"
+    check "nothing is written behind a link the box planted" sh -c "[ -z \"\$(ls -A '$outside')\" ] && [ -L '$box/ld' ]"
+    check "a refresh says what it brought" grep -q "^rv: brought your folder's changes into the box (4 updated, 2 removed)" "$work/live-out"
+    check "written names go to the guest user" grep -q "^chown -h rv:rv $box/.env" "$work/log"
+    PATH="$stubs:$PATH" "$init" "$work/live-refresh" > "$work/live-out" 2>&1
+    check "a refresh with nothing new says nothing" sh -c "[ ! -s '$work/live-out' ]"
+    echo new2 > "$mac/new.txt"; echo mac-three > "$mac/a.txt"
+    PATH="$stubs:$PATH" "$init" "$work/live-refresh" > "$work/live-out" 2>&1
+    check "a file taken from the Mac follows its next change" grep -q new2 "$box/new.txt"
+    check "a both-changed file stays the box's at the Mac's next change" sh -c "grep -q box-two '$box/a.txt' && grep -q 'a.txt' '$work/live-out'"
+    # A box seeded by an older guest init has no state: only what the
+    # box lacks comes in, and what differs stays the box's.
+    rm "$live/.rv-synced"; echo stale > "$box/.env"; rm "$box/new.txt"
+    PATH="$stubs:$PATH" "$init" "$work/live-refresh" > "$work/live-out" 2>&1
+    check "without a state, a missing file comes in" grep -q new2 "$box/new.txt"
+    check "without a state, a differing file stays the box's" sh -c "grep -q stale '$box/.env' && grep -q '.env' '$work/live-out'"
+    check "a refresh refuses a linked state file" sh -c "ln -s '$outside/x' '$live/linked-state' && printf 'refresh\t%s\t%s\t%s\n' '$mac' '$box' '$live/linked-state' > '$work/live-bad' && ! PATH='$stubs:$PATH' '$init' '$work/live-bad' >/dev/null 2>&1 && [ ! -e '$outside/x' ]"
+    # Git history moves as a whole.
+    gmac="$live/gmac"; gbox="$live/gbox"
+    mkdir -p "$gmac/.git/refs/heads" "$gmac/.git/objects" "$gmac/.git/worktrees/mac-wt"
+    echo 'ref: refs/heads/main' > "$gmac/.git/HEAD"; echo c1 > "$gmac/.git/refs/heads/main"
+    echo i1 > "$gmac/.git/index"; echo o1 > "$gmac/.git/objects/o1"; echo wt > "$gmac/.git/worktrees/mac-wt/gitdir"
+    printf 'seed\t%s\t%s\t%s\n' "$gmac" "$gbox" "$live/g.seeded" > "$work/git-seed"
+    printf 'refresh\t%s\t%s\t%s\n' "$gmac" "$gbox" "$live/.rv-synced" > "$work/git-refresh"
+    rm -f "$live/.rv-synced"
+    PATH="$stubs:$PATH" "$init" "$work/git-seed" >/dev/null 2>&1
+    rm -r "$gbox/.git/worktrees"
+    echo c2 > "$gmac/.git/refs/heads/main"; echo o2 > "$gmac/.git/objects/o2"; echo i2 > "$gmac/.git/index"
+    echo box-index > "$gbox/.git/index"
+    PATH="$stubs:$PATH" "$init" "$work/git-refresh" > "$work/git-out" 2>&1
+    check "the Mac's commits come in when the box made none" sh -c \
+        "grep -q c2 '$gbox/.git/refs/heads/main' && [ -f '$gbox/.git/objects/o2' ] && grep -q i2 '$gbox/.git/index' && ! grep -q 'git history' '$work/git-out'"
+    check "a refresh leaves .git/worktrees out" sh -c "[ ! -e '$gbox/.git/worktrees' ]"
+    echo c3 > "$gmac/.git/refs/heads/main"; echo o3 > "$gmac/.git/objects/o3"
+    echo box-c > "$gbox/.git/refs/heads/main"
+    PATH="$stubs:$PATH" "$init" "$work/git-refresh" > "$work/git-out" 2>&1
+    check "a box with its own commits keeps its .git whole" sh -c \
+        "grep -q box-c '$gbox/.git/refs/heads/main' && [ ! -e '$gbox/.git/objects/o3' ] && grep -q '^rv: kept the box.s own git history' '$work/git-out'"
+    check "a dry run names the refresh" sh -c "RV_BOX_INIT_DRY_RUN=1 '$init' '$work/live-refresh' | grep -q '^refresh $box from $mac'"
+else
+    echo "skip live folder real runs (no GNU find or sha256sum)"
+fi
 
 # --home: the box home files rv staged for one launch. Run as the guest
 # user; as root here, drop to nobody exactly as the guest drops to rv.

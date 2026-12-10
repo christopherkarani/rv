@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Fixed
 
+- Live folder: a box picks up your folder's changes on every start instead of reusing the copy from its first start, so a `.env` (or any file) added or changed on the Mac reaches the agent. What changed only on the Mac comes in, names deleted on the Mac go, files the agent made stay, and a file changed on both sides keeps the box's version with one line naming it. Git history comes in whole unless the box made commits of its own. Needs the agent image rebuilt (`rv-box-init` has a new `refresh` step).
+- Box copies leave out `node_modules`, `.venv`, `target`, `.build` and tool caches (`.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.gradle`, `.tox`, `__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `DerivedData`) at any depth, in the cage's copy, the micro-VM's copy and refresh, the review and homecoming; your folder's copies are never touched. `rv claude|codex|agy` warns before copying a project over 2 GB (after those skips) and asks once at a terminal (default yes).
 - `rv claude` no longer takes a Swift package for a Swift Playgrounds project because of the hidden `.swiftpm` folder Xcode keeps in every package, so a Linux-buildable package (rv itself) gets the micro-VM again.
 - `rv claude` refuses a `.rv-saved-*` folder (a project another box set aside) instead of boxing it again, which moved the real project a second time and copied all of it, build output included, until the disk filled.
 - `rv claude` says when your Mac-only MCP servers are off in boxes because mcp.json was edited outside rv (`rv mcp trust` once), and the secret gateway's audit refusal asks whether the disk is full.

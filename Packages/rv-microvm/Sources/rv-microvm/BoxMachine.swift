@@ -125,7 +125,7 @@ final class BoxMachine: Sendable {
             let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, imageConfig: imageConfig,
-                plan: plan, record: record, gatewayPort: gatewayPort, teardown: &teardown)
+                plan: plan, record: record, gatewayPort: gatewayPort, teardown: &teardown, note: note)
         } catch {
             await teardown.run()
             throw error
@@ -134,7 +134,8 @@ final class BoxMachine: Sendable {
 
     private static func bootContainer(
         options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL, imageConfig: ImageConfig?,
-        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, teardown: inout Cleanup
+        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, teardown: inout Cleanup,
+        note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
         sweepStaleBoxContainers(layout)
@@ -264,7 +265,8 @@ final class BoxMachine: Sendable {
             let detail = relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines)
             throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
         }
-        try await runGuestInit(container: container, plan: plan)
+        // Live folder: what the refresh brought in, and what the box kept.
+        for line in try await runGuestInit(container: container, plan: plan) { note(line) }
         if !record.seeded || record.image != options.image {
             var updated = record
             updated.seeded = true
@@ -281,7 +283,7 @@ final class BoxMachine: Sendable {
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
     /// need. Nothing else ever runs with them.
-    private static func runGuestInit(container: LinuxContainer, plan: BoxVMBootPlan) async throws {
+    private static func runGuestInit(container: LinuxContainer, plan: BoxVMBootPlan) async throws -> [String] {
         let output = CapturedOutput()
         var process = LinuxProcessConfiguration()
         process.arguments = plan.initArguments
@@ -298,8 +300,10 @@ final class BoxMachine: Sendable {
         try? await setup.delete()
         guard status.exitCode == 0 else {
             let detail = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let line = BoxGuestInitOutput.outdatedImage(detail) { throw SetupError(line) }
             throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
         }
+        return BoxGuestInitOutput.ownerLines(output.text)
     }
 
     /// The guest command for one session, as the image's user.

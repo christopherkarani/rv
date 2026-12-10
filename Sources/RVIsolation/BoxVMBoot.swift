@@ -151,8 +151,9 @@ package struct BoxDisk: Equatable, Sendable {
 package struct BoxVMBootPlan: Equatable, Sendable {
     /// In attach order (``BoxGuestDevices``).
     package let disks: [BoxDisk]
-    /// The real project folder, shared read-only at
-    /// ``BoxGuestPlan/sourceShare``; nil once the copy exists.
+    /// rv's masked copy of the project folder, shared read-only at
+    /// ``BoxGuestPlan/sourceShare`` for the seed or the refresh of this
+    /// boot (``BoxGuestPlan/needsSourceShare(seeded:)``).
     package let sourceShare: String?
     /// Host directory holding the plan file, shared read-only at
     /// ``BoxVMBoot/guestBootDirectory``.
@@ -802,15 +803,16 @@ extension BoxProjectVMLayout {
 
 /// The guest half of bringing the VM's edits home: the project tree as a
 /// tar on stdout, links stored as links (never followed), hard links as
-/// plain files, the box-only build folders (``BoxGuestPlan/buildFolders``,
-/// on their own disk, at any depth) and other file systems left out.
+/// plain files, the box-only build folders and caches
+/// (``BoxGuestPlan/copySkippedFolders``, at any depth) and other file
+/// systems left out.
 package enum BoxProjectExport {
     package static func guestArguments(projectPath: String) -> [String] {
         var tar = [
             "tar", "--create", "--file=-", "--format=gnu", "--numeric-owner", "--one-file-system",
             "--hard-dereference", "--no-wildcards",
         ]
-        tar += BoxGuestPlan.buildFolders.map { "--exclude=\($0)" }
+        tar += BoxGuestPlan.copySkippedFolders.map { "--exclude=\($0)" }
         tar.append(".")
         return ["/bin/sh", "-c", "cd -- \"$1\" && shift && exec \"$@\"", "rv-export", projectPath] + tar
     }

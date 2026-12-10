@@ -93,6 +93,11 @@ package enum BoxGuestStep: Equatable, Sendable {
     /// Copy `source` into `destination` once; `marker` records that the
     /// copy finished, so a reattach or reboot never copies again.
     case seedOnce(source: String, destination: String, marker: String)
+    /// Bring what changed in `source` (your folder, as rv's masked box
+    /// copy) since the last copy or refresh into `destination`, the box's
+    /// own tree. `state` records what the Mac gave the box last time; a
+    /// name the box changed since stays the box's (``BoxGuestPlan/syncState``).
+    case refresh(source: String, destination: String, state: String)
     /// Bind `source` over `target` (creating both directories).
     case bind(source: String, target: String)
     /// Give the guest user ownership of a directory.
@@ -109,6 +114,7 @@ package enum BoxGuestStep: Equatable, Sendable {
         switch self {
         case .mountDisk(let device, let at): "mount\t\(device)\t\(at)"
         case .seedOnce(let source, let destination, let marker): "seed\t\(source)\t\(destination)\t\(marker)"
+        case .refresh(let source, let destination, let state): "refresh\t\(source)\t\(destination)\t\(state)"
         case .bind(let source, let target): "bind\t\(source)\t\(target)"
         case .own(let path): "own\t\(path)"
         case .unmount(let path): "unmount\t\(path)"
@@ -143,12 +149,30 @@ package enum BoxGuestPlan {
     package static let projectDiskMount = "/rv/project"
     package static let projectTree = "/rv/project/tree"
     package static let seedMarker = "/rv/project/.seeded"
+    /// What the Mac last gave the box, name by name (the Mac's content and
+    /// the box's stamp right after), written by the seed and each refresh.
+    /// Beside the tree, so the agent's own files never collide with it.
+    package static let syncState = "/rv/project/.rv-synced"
     package static let worktrees = "/rv/project/worktrees"
     package static let buildMount = "/rv/build"
-    /// The real project folder, shared read-only, only until the first seed.
+    /// rv's masked copy of the project folder, shared read-only at every
+    /// boot (the first seed, then each refresh) and unmounted right after.
     package static let sourceShare = "/run/rv/source"
     /// Build folders kept on the box-only build volume (1.7).
     package static let buildFolders = ["node_modules", ".venv", "target", ".build"]
+    /// Folder names never copied into a box, at any depth: the build
+    /// folders, plus caches that tools rebuild and that only weigh. Kept
+    /// to names no project uses for its own sources: `dist`, `build` and
+    /// `out` are often checked in, so they are copied. The cage's box copy
+    /// (`WorkspaceTreeCopy`), the review, the VM's seed and refresh
+    /// (`rv-box-init`, `skipped_folders`) and homecoming all read this list.
+    package static let copySkippedFolders = buildFolders + [
+        ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".gradle", ".tox",
+        "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "DerivedData",
+    ]
+
+    /// Whether a folder entry named `name` stays out of every box copy.
+    package static func skipsInCopy(_ name: String) -> Bool { copySkippedFolders.contains(name) }
 
     package enum Refusal: Error, Equatable, Sendable {
         case projectPathNotAbsolute
@@ -159,8 +183,10 @@ package enum BoxGuestPlan {
     }
 
     /// The steps for `projectPath` (the same absolute path as on the Mac).
-    /// `seeded` is the host's record that the first copy finished: once it
-    /// is true the plan needs no source share and has no seed step.
+    /// `seeded` is the host's record that the first copy finished: before
+    /// it the box copies the whole folder, after it every boot refreshes
+    /// the box's tree from the folder (live folder: an edit on the Mac,
+    /// such as a new `.env`, reaches the next start).
     package static func steps(
         projectPath: String, home: String, seeded: Bool, devices: BoxGuestDevices = .firecracker
     ) -> Result<[BoxGuestStep], Refusal> {
@@ -176,14 +202,16 @@ package enum BoxGuestPlan {
             .requireNoNetworkInterface,
             .mountDisk(device: devices.project, at: projectDiskMount),
         ]
-        if !seeded {
-            // The share is the workspace volume rv masked (`.env` keys are
-            // placeholders) before any runtime started. It goes as soon as
-            // the copy is made, seeded now or by an earlier boot: once the
-            // session closes, the real folder is back at that path.
+        // The share is the workspace volume rv masked (`.env` keys are
+        // placeholders) before any runtime started. It goes as soon as the
+        // copy or refresh is made: once the session closes, the real
+        // folder is back at that path.
+        if seeded {
+            steps.append(.refresh(source: sourceShare, destination: projectTree, state: syncState))
+        } else {
             steps.append(.seedOnce(source: sourceShare, destination: projectTree, marker: seedMarker))
-            steps.append(.unmount(path: sourceShare))
         }
+        steps.append(.unmount(path: sourceShare))
         steps += [
             .bind(source: projectTree, target: projectPath),
             .own(path: projectDiskMount),
@@ -200,8 +228,9 @@ package enum BoxGuestPlan {
         return .success(steps)
     }
 
-    /// Whether the runner must share the real folder (read-only) this boot.
-    package static func needsSourceShare(seeded: Bool) -> Bool { !seeded }
+    /// Whether the runner must share the folder (read-only) this boot:
+    /// always, since every boot seeds or refreshes from it.
+    package static func needsSourceShare(seeded: Bool) -> Bool { true }
 
     /// The plan file the guest init reads: one step per line.
     package static func render(_ steps: [BoxGuestStep]) -> String {
@@ -213,6 +242,24 @@ package enum BoxGuestPlan {
             && !path.contains("\t") && !path.contains("\n") && !path.contains("\r") && !path.contains("\0")
             && path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
                 .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+}
+
+/// What the guest init printed, read by the runner after it ran.
+package enum BoxGuestInitOutput {
+    /// Lines for the owner (the refresh's summary and the names the box
+    /// kept): the ones starting `rv: `, without it (the runner says whose
+    /// line it is), at most `limit`.
+    package static func ownerLines(_ text: String, limit: Int = 4) -> [String] {
+        Array(text.split(separator: "\n").filter { $0.hasPrefix("rv: ") }.map { String($0.dropFirst(4)) }.prefix(limit))
+    }
+
+    /// A failure that means the image's guest init predates the step
+    /// rv asked for (an agent image older than this rv): the line to say.
+    package static func outdatedImage(_ text: String) -> String? {
+        guard text.contains("unknown step refresh") else { return nil }
+        return "rv's agent image on this Mac is older than this rv (no live folder refresh); "
+            + "run `rv-microvm prepare` for the current image"
     }
 }
 

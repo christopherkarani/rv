@@ -163,6 +163,7 @@ enum BoxAgentFrontDoor {
                 FileHandle.standardError.write(Data(line.utf8))
             }
             linux = choice.wall == .linux
+            try confirmLargeCopy(project: project, agent: word, home: home)
             firstStart = wireLogins(
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             signedIn = true
