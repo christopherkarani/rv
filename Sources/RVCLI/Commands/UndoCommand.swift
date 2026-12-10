@@ -1,30 +1,40 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVIsolation
 import RVPolicy
 import RVTheme
 import RVUndo
 
-/// `rv undo`: put back what a reset or delete threw away, from the copy
+/// `rv undo`: in a folder whose box has an agent running, rewind that
+/// agent's last turn (`UndoTurns`). Elsewhere, put back what a reset or
+/// delete threw away, from the copy
 /// rv kept before the command went through (watch mode, or after an
 /// unlock). Restoring never overwrites anything, and it is the person's
 /// call: it needs a terminal. Listing does not.
 struct Undo: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "undo",
-        abstract: "Restore what a reset or delete removed, from rv's copy."
+        abstract: "Rewind a box agent's last turn, or restore what a reset or delete removed."
     )
 
     @Argument(help: "Which copy (from --list). Default: the newest one for this repository.")
     var id: String?
 
-    @Flag(name: .long, help: "List the copies rv kept for this repository.")
+    @Flag(name: .long, help: "List the box's turns, or the copies rv kept for this repository.")
     var list = false
 
     func run() async throws {
         let probe = ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)
         let palette = Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
         guard let home = CLIProcess.home() else { try CommandContext.failHomeMissing(command: "undo") }
+        // An agent works in a box here: undo rewinds its turns, in the box.
+        if id == nil, let target = UndoTurns.target(cwd: FileManager.default.currentDirectoryPath) {
+            let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
+            let screen = UndoTurnScreen(base: UndoScreen(palette: palette, home: home.rawValue))
+            try UndoTurns.run(target, list: list, screen: screen, terminal: allowsInteractiveAllowOnce(tty))
+            return
+        }
         let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))
         let now = Date()
         UndoKeeper.prune(store, now: now)

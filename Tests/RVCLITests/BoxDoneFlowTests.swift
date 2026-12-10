@@ -171,7 +171,7 @@ struct BoxDoneFlowTests {
               README.md               removed · −1
               test/checkout.spec.ts   +1 −0
               ◐ notes.md · you changed it outside the box · yours stays
-              Bring it home? y yes  p pick  d drop  n keep in box y
+              Bring it home? Y yes  p pick  d drop  n keep in box y
               ✓ Home. 3 files · nothing left behind
 
             """)
@@ -189,7 +189,7 @@ struct BoxDoneFlowTests {
         let run = try Self.agentWork()
         let outcome = BoxDoneFlow.run(run.machine(answers: ["p", "y", "n", "n"]))
         #expect(run.output.hasSuffix("""
-              Bring it home? y yes  p pick  d drop  n keep in box p
+              Bring it home? Y yes  p pick  d drop  n keep in box p
               keep src/checkout/clock.ts  +38 −1? y/n y
               keep README.md  removed · −1? y/n n
               keep test/checkout.spec.ts  +1 −0? y/n n
@@ -211,10 +211,22 @@ struct BoxDoneFlowTests {
         #expect(run.closed == 1)
     }
 
-    /// Unsaved work is never lost: no, an empty line, or the end of input
-    /// leave everything in the box, and nothing closes.
-    @Test(arguments: [["n"], [""], []])
-    func anythingButAYesKeepsItInTheBox(answers: [String]) throws {
+    /// Enter is yes: undo is the safety net now, while the agent runs.
+    @Test func anEmptyLineBringsItHome() throws {
+        let run = try Self.agentWork()
+        guard case .home(let plan) = BoxDoneFlow.run(run.machine(answers: [""])) else {
+            Issue.record("Enter must bring it home")
+            return
+        }
+        #expect(plan.keptFiles == 3)
+        #expect(run.closed == 1)
+        #expect(run.text("notes.md") == "mine, edited while the box ran\n")
+    }
+
+    /// Unsaved work is never lost: no, or the end of input, leave
+    /// everything in the box, and nothing closes.
+    @Test(arguments: [["n"], []])
+    func noOrNoAnswerKeepsItInTheBox(answers: [String]) throws {
         let run = try Self.agentWork()
         #expect(BoxDoneFlow.run(run.machine(answers: answers)) == .keptInBox)
         #expect(run.output.hasSuffix("  Kept in the box.\n  → bring it home later: rv box done\n"))
@@ -322,7 +334,7 @@ struct BoxDoneFlowTests {
             return
         }
         #expect(run.output.contains("""
-              Bring it home? y yes  p pick  d drop  n keep in box y
+              Bring it home? Y yes  p pick  d drop  n keep in box y
               ◐ Something changed while you chose, so here it is again.
             ◆ rv claude changed 2 files · 4 min in the box
             """))

@@ -273,9 +273,9 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv undo"),
+                HelpRow(name: "rv undo", description: "In a box whose agent runs: rewind its last turn there; again goes one more back"),
                 HelpRow(name: "rv undo <id>"),
-                HelpRow(name: "rv undo --list"),
+                HelpRow(name: "rv undo --list", description: "The box's turns, newest first, or rv's copies here"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "when rv keeps a copy", description: "Before a reset, discard, clean or delete goes through in watch mode, or after you unlock it"),
@@ -286,7 +286,7 @@ enum HelpCatalog {
             HelpSection(heading: "Exit codes", rows: [
                 HelpRow(name: "0", description: "Restored, or listed"),
                 HelpRow(name: "1", description: "Not restored (no copy kept, declined, no terminal, or it would overwrite)"),
-                HelpRow(name: "2", description: "No copy here from the last 7 days"),
+                HelpRow(name: "2", description: "No copy here from the last 7 days, or no turn to rewind"),
             ]),
         ]
     )

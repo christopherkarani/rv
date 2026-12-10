@@ -220,6 +220,11 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
         }
+        // After the mode files, over them: each turn is recorded for `rv undo`.
+        for file in BoxTurnHooks.files(input.agent, over: home) {
+            home.files.removeAll { $0.path == file.path }
+            home.files.append(file)
+        }
         if input.agent == .claude { home.declarePluginMarketplaces(known: source.readFile(BoxPluginMarketplaces.knownPath)) }
         if let socket = input.githubAPISocket, let placeholder = input.lease[BoxGitHubAPI.secretName] {
             for file in BoxGitHubAPI.files(placeholder: placeholder, socket: socket) {
