@@ -27,6 +27,9 @@ struct Undo: AsyncParsableCommand {
     @Option(name: .long, help: "The box seat whose turns to rewind: main (the default) or a joining agent's branch, such as rv/codex-1.")
     var seat: String?
 
+    @Flag(name: .long, help: "The copies rv kept for this repository, even in a box whose agent runs.")
+    var copies = false
+
     func run() async throws {
         let probe = ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)
         let palette = Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
@@ -39,13 +42,19 @@ struct Undo: AsyncParsableCommand {
             print("  --seat takes main or a joining agent's branch, such as rv/codex-1 (not \(UndoText.plain(refusal.raw)))")
             throw ExitCode(1)
         }
-        if id == nil, let target = UndoTurns.target(cwd: FileManager.default.currentDirectoryPath) {
+        if copies, seat != nil {
+            print("  --copies and --seat don't go together: --seat picks a box seat's turns, --copies rv's copies.")
+            throw ExitCode(1)
+        }
+        // A holder socket left behind with no agent running answers "not
+        // running": then, as with --copies, this is about rv's copies.
+        if id == nil, copies == false, let target = UndoTurns.target(cwd: FileManager.default.currentDirectoryPath) {
             let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
             let screen = UndoTurnScreen(base: UndoScreen(palette: palette, home: home.rawValue))
-            try UndoTurns.run(target, seat: chosenSeat, list: list, screen: screen, terminal: allowsInteractiveAllowOnce(tty))
-            return
-        }
-        if seat != nil {
+            if try UndoTurns.run(target, seat: chosenSeat, list: list, screen: screen, terminal: allowsInteractiveAllowOnce(tty)) {
+                return
+            }
+        } else if seat != nil {
             print("  --seat picks a seat in a running box; no agent runs in a box here.")
             throw ExitCode(1)
         }

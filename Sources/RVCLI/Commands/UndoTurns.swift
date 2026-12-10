@@ -35,12 +35,21 @@ enum UndoTurns {
         #endif
     }
 
+    /// Whether `rv undo` turns to rv's copies after asking the box: no agent
+    /// runs there (a holder socket left behind), and no seat was named.
+    static func fallsBackToCopies(_ outcome: BoxTurnOutcome, seat: String?) -> Bool {
+        outcome == .notRunning && seat == nil
+    }
+
     /// `seat`: a joining agent's seat (`codex-1`), nil for the main seat;
-    /// each seat keeps its own turns.
+    /// each seat keeps its own turns. False, with nothing printed, when no
+    /// agent runs in the box after all (the holder is gone): `rv undo` is
+    /// then about rv's copies, as anywhere else.
+    @discardableResult
     static func run(
         _ target: (project: String, id: BoxProjectID), seat: String? = nil, list: Bool, screen: UndoTurnScreen,
         terminal: Bool
-    ) throws {
+    ) throws -> Bool {
         let verb: BoxTurnVerb = list ? .list : .undo
         guard verb == .list || terminal else {
             screen.needsTerminal().forEach { print($0) }
@@ -55,9 +64,11 @@ enum UndoTurns {
         } else {
             outcome = .failed("\(MicroVMHelper.executableName) is not installed next to rv")
         }
+        if fallsBackToCopies(outcome, seat: seat) { return false }
         screen.lines(outcome).forEach { print($0) }
         let status = UndoTurnScreen.exitStatus(outcome)
         if status != 0 { throw ExitCode(status) }
+        return true
     }
 }
 

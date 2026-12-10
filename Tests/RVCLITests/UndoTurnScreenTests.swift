@@ -51,4 +51,13 @@ struct UndoTurnScreenTests {
         #expect(UndoTurnScreen.exitStatus(.failed("x")) == 1)
         #expect(screen.lines(.failed("boom")) == ["  ✕ Not rewound: boom."])
     }
+
+    /// A holder socket with no agent behind it: rv undo shows rv's copies
+    /// rather than hide them behind "no agent runs".
+    @Test func noAgentRunningFallsBackToTheCopies() {
+        #expect(UndoTurns.fallsBackToCopies(.notRunning, seat: nil))
+        #expect(UndoTurns.fallsBackToCopies(.notRunning, seat: "codex-1") == false)
+        #expect(UndoTurns.fallsBackToCopies(.nothing, seat: nil) == false)
+        #expect(UndoTurns.fallsBackToCopies(.failed("x"), seat: nil) == false)
+    }
 }
