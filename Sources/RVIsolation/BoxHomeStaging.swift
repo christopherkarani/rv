@@ -231,7 +231,10 @@ public enum BoxHomeStaging {
                     }
                     server[field] = values
                 }
-                servers[name] = server
+                // Secrets in values: `--api-key X` in args, `?token=` in a URL.
+                let (scrubbed, hidden) = BoxHomeSecretMask.server(server)
+                masked += hidden
+                servers[name] = scrubbed
             }
             return json(["mcpServers": servers]).map { ($0, masked) }
         case .codexConfig:
@@ -242,14 +245,24 @@ public enum BoxHomeStaging {
             let macOnly = CodexMCPTables.macOnly(text)
             var masked = macOnly.count
             let lines = CodexMCPTables.dropping(macOnly, from: text).split(separator: "\n", omittingEmptySubsequences: false)
-            let kept = lines.filter { line in
+            var kept: [String] = []
+            for line in lines {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
-                guard let key = CodexConfigFile.tomlKey(trimmed), secretName(key) || CodexConfigFile.ownedKeys.contains(key)
-                else { return true }
                 // `env_key = "OPENAI_API_KEY"` names a variable; it holds no value.
-                if key == "env_key" { return true }
-                masked += 1
-                return false
+                if let key = CodexConfigFile.tomlKey(trimmed), secretName(key) || CodexConfigFile.ownedKeys.contains(key),
+                    key != "env_key"
+                {
+                    masked += 1
+                    continue
+                }
+                // Secrets inside a value: inline tables (`env = { … }`,
+                // `http_headers = { … }`), args after a secret flag, URLs.
+                if let scrubbed = BoxHomeSecretMask.tomlLine(String(line)) {
+                    kept.append(scrubbed.0)
+                    masked += scrubbed.1
+                } else {
+                    kept.append(String(line))
+                }
             }
             return (Data(kept.joined(separator: "\n").utf8), masked)
         }

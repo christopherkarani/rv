@@ -100,6 +100,51 @@ struct BoxReviewRoundTwoTests {
         }
     }
 
+    // MARK: Secrets inside staged values
+
+    @Test func codexInlineTablesArgsAndURLsLoseTheirSecrets() throws {
+        let toml = """
+            model = "o3"
+            [mcp_servers.api]
+            command = "npx"
+            args = ["-y", "server", "--api-key", "sk-live-123", "--token=tok-456", "--port", "8080"]
+            env = { API_TOKEN = "tok-789", REGION = "eu", REF = "${HOME}", NESTED = { SECRET_X = 'x' } }
+            [mcp_servers.web]
+            url = "https://mcp.example/sse?token=abc123&team=core"
+            http_headers = { Authorization = "Bearer real-token", "X-Trace" = "1" }
+            env_vars = ["OPENAI_API_KEY"]
+            """
+        let (data, masked) = try #require(BoxHomeStaging.apply(.codexConfig, to: Data(toml.utf8)))
+        let text = String(decoding: data, as: UTF8.self)
+        for secret in ["sk-live-123", "tok-456", "tok-789", "real-token", "abc123", "'x'"] {
+            #expect(text.contains(secret) == false, "\(secret)")
+        }
+        #expect(text.contains(#""--api-key", "rv-masked""#))
+        #expect(text.contains(#""--token=rv-masked""#))
+        #expect(text.contains(#""--port", "8080""#))
+        #expect(text.contains(#"REGION = "eu""#) && text.contains(#"REF = "${HOME}""#))
+        #expect(text.contains(#""X-Trace" = "1""#))
+        #expect(text.contains("token=rv-masked&team=core"))
+        #expect(text.contains(#"env_vars = ["OPENAI_API_KEY"]"#))
+        #expect(masked == 6)
+    }
+
+    @Test func mcpJSONArgsHeadersAndURLsLoseTheirSecrets() throws {
+        let json = """
+            {"mcpServers": {
+              "remote": {"command": "npx", "args": ["mcp-remote", "https://x.example/mcp?api_key=k1", "--header",
+                "Authorization: Bearer t1", "--client-secret", "s1", "--header", "Authorization: Bearer ${TOKEN}"]},
+              "web": {"serverUrl": "https://y.example/sse?token=t2#frag"}
+            }}
+            """
+        let (data, masked) = try #require(BoxHomeStaging.apply(.claudeMCP, to: Data(json.utf8)))
+        let text = String(decoding: data, as: UTF8.self)
+        for secret in ["k1", "t1", "s1", "t2"] { #expect(text.contains(secret) == false, "\(secret)") }
+        #expect(text.contains("${TOKEN}"))
+        #expect(text.contains("#frag"))
+        #expect(masked == 4)
+    }
+
     // MARK: rv box sent
 
     @Test func uploadRowsNameTheMetersWorkspace() {
