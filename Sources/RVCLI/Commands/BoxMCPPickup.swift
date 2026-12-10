@@ -5,8 +5,8 @@ import RVIsolation
 import RVMCP
 import RVTheme
 
-/// `rv claude`'s first run picks up the MCP servers from the user's own
-/// Claude config (decided 2026-12-09: no `rv mcp import`, no `rv mcp
+/// `rv claude`'s first run (and `rv codex`'s and `rv agy`'s) picks up the
+/// MCP servers from the user's own agent config (decided 2026-12-09: no `rv mcp import`, no `rv mcp
 /// trust`). A user-scope server whose program lives on the Mac (wax) can
 /// only reach the Linux box through rv's gateway (`BoxMCPBridge`), so it
 /// goes into mcp.json here, with one device-owner confirmation the first
@@ -25,12 +25,36 @@ enum BoxMCPPickup {
         case offer([String])
     }
 
-    /// User-scope Claude Code servers that run a Mac program, are not in
+    /// Where an agent's own user-scope servers live: Claude Code's
+    /// `~/.claude.json`, Codex's `config.toml`, Antigravity CLI's
+    /// `~/.gemini/config/mcp_config.json` (not the Antigravity app's file,
+    /// which the box never reads).
+    struct Source: Equatable, Sendable {
+        var host: MCPHost
+        var pathSuffix: String?
+        var name: String
+
+        static func of(_ agent: BoxAgentLogin) -> Source {
+            switch agent {
+            case .claude: Source(host: .claudeCode, pathSuffix: nil, name: "Claude")
+            case .codex: Source(host: .codex, pathSuffix: "/config.toml", name: "Codex")
+            case .agy: Source(host: .antigravity, pathSuffix: "/" + BoxMCPStandIns.agyConfigPath, name: "Antigravity")
+            }
+        }
+
+        func owns(_ entry: MCPHostEntry) -> Bool {
+            entry.host == host && entry.scope == .user && (pathSuffix.map { entry.configPath.hasSuffix($0) } ?? true)
+        }
+    }
+
+    /// The agent's user-scope servers that run a Mac program, are not in
     /// mcp.json yet, and were not declined before.
-    static func candidates(entries: [MCPHostEntry], configured: Set<String>, declined: Set<String>) -> [String] {
+    static func candidates(
+        entries: [MCPHostEntry], configured: Set<String>, declined: Set<String>, source: Source = .of(.claude)
+    ) -> [String] {
         var seen = Set<String>()
         return entries.compactMap { entry in
-            guard entry.host == .claudeCode, entry.scope == .user, entry.isDisabled == false,
+            guard source.owns(entry), entry.isDisabled == false,
                 entry.governedServer == nil, case .stdio(let command, _) = entry.transport,
                 MacOnlyCommand.matches(command), configured.contains(entry.name) == false,
                 declined.contains(entry.name) == false, seen.insert(entry.name).inserted
@@ -46,9 +70,9 @@ enum BoxMCPPickup {
         return candidates.isEmpty ? .nothing : .offer(candidates)
     }
 
-    /// The user's Mac-only Claude servers that mcp.json already lists.
-    static func bridged(entries: [MCPHostEntry], configured: Set<String>) -> [String] {
-        candidates(entries: entries, configured: [], declined: []).filter { configured.contains($0) }
+    /// The user's Mac-only servers of `source` that mcp.json already lists.
+    static func bridged(entries: [MCPHostEntry], configured: Set<String>, source: Source = .of(.claude)) -> [String] {
+        candidates(entries: entries, configured: [], declined: [], source: source).filter { configured.contains($0) }
     }
 
     /// `plan` with every server's tools allowed (pins stay on: they live
@@ -64,7 +88,11 @@ enum BoxMCPPickup {
 
     /// Runs the pickup at a terminal. Lines go to `say`; never fails the
     /// launch: a server not picked up stays out of the box.
-    static func run(environment: MCPEnvironment, palette: Palette, say: @escaping @Sendable (String) -> Void) async {
+    static func run(
+        environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
+        say: @escaping @Sendable (String) -> Void
+    ) async {
+        let source = Source.of(agent)
         guard case .success(let base) = MCPRun.readSnapshot(environment) else { return }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
@@ -72,11 +100,11 @@ enum BoxMCPPickup {
         let declinedURL = environment.configDirectory.appendingPathComponent(declinedFileName, isDirectory: false)
         let declined = readDeclined(declinedURL)
         let configured = Set(base.configuration.servers.map(\.name))
-        let names = candidates(entries: inventory.entries, configured: configured, declined: declined)
-        let listed = bridged(entries: inventory.entries, configured: configured)
+        let names = candidates(entries: inventory.entries, configured: configured, declined: declined, source: source)
+        let listed = bridged(entries: inventory.entries, configured: configured, source: source)
         switch step(candidates: names, bridged: listed, integrity: integrity) {
         case .nothing:
-            await allowListedTools(listed, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
+            await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             return
         case .untrusted:
             let shown = (listed + names).joined(separator: ", ")
@@ -84,14 +112,14 @@ enum BoxMCPPickup {
             return
         case .offer(let names):
             guard environment.hasTerminal() else { return }
-            say("  → \(names.joined(separator: ", ")) from your Claude config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once\n")
-            switch await importUserServers(names, base: base, environment: environment, say: say) {
+            say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once\n")
+            switch await importUserServers(names, source: source, base: base, environment: environment, say: say) {
             case .success:
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
-                await allowListedTools(listed, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
+                await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             case .failure(let failure):
                 writeDeclined(declined.union(names), to: declinedURL)
-                say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · rv mcp import --host claude-code adds it later") + "\n")
+                say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · rv mcp import --host \(source.host.rawValue) adds it later") + "\n")
             }
         }
     }
@@ -100,7 +128,7 @@ enum BoxMCPPickup {
     /// with one confirmation (`BoxMCPToolTrust`). Re-reads mcp.json: an
     /// import just before may have signed a new one.
     private static func allowListedTools(
-        _ listed: [String], base: MCPRun.MCPStoredConfiguration, declined: Set<String>, declinedURL: URL,
+        _ listed: [String], source: Source, base: MCPRun.MCPStoredConfiguration, declined: Set<String>, declinedURL: URL,
         environment: MCPEnvironment, palette: Palette, say: @escaping @Sendable (String) -> Void
     ) async {
         guard listed.isEmpty == false, environment.hasTerminal(),
@@ -109,7 +137,7 @@ enum BoxMCPPickup {
         let names = BoxMCPToolTrust.pending(listed: listed, configuration: current.configuration, declined: declined)
         guard names.isEmpty == false else { return }
         let shown = names.joined(separator: ", ")
-        say("  → \(shown) from your Claude config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once\n")
+        say("  → \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once\n")
         switch await BoxMCPToolTrust.commit(names, base: current, environment: environment) {
         case .success:
             say("  ✓ \(shown) tools ready for boxes\n")
@@ -120,7 +148,7 @@ enum BoxMCPPickup {
     }
 
     private static func importUserServers(
-        _ names: [String], base: MCPRun.MCPStoredConfiguration, environment: MCPEnvironment,
+        _ names: [String], source: Source, base: MCPRun.MCPStoredConfiguration, environment: MCPEnvironment,
         say: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         let secrets: SecretsConfiguration
@@ -131,7 +159,7 @@ enum BoxMCPPickup {
         let inventory = MCPInventory.discover(home: environment.home, project: nil, environment: environment.processEnvironment)
         var seen = Set<String>()
         let entries = inventory.entries.filter {
-            $0.host == .claudeCode && $0.scope == .user && names.contains($0.name) && seen.insert($0.name).inserted
+            source.owns($0) && names.contains($0.name) && seen.insert($0.name).inserted
         }
         let plan = allowingTools(MCPImport.plan(entries: entries, configuration: base.configuration, secrets: secrets))
         guard plan.servers.isEmpty == false else {

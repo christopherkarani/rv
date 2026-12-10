@@ -406,6 +406,13 @@ final class BoxMachine: Sendable {
         return true
     }
 
+    /// Opens or shuts the VM's relays to rv's ports on the Mac (the
+    /// proxy, gateway and MCP bridge relays, and gh's socket).
+    func setRelaysOpen(_ open: Bool) {
+        relay.setOpen(open)
+        github?.setOpen(open)
+    }
+
     func pause() async throws {
         try await container.withVirtualMachineInstance { try await $0.pause() }
     }

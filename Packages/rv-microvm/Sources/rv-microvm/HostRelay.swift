@@ -11,6 +11,9 @@ final class HostRelay: Sendable {
     private let paths: [String]
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget()
+    /// Shut while no session runs in a VM the holder keeps warm
+    /// (``BoxWarmHolder/relaysOpen``): its Mac ports may have changed hands.
+    private let open = Atomic<Bool>(true)
 
     private init(listeners: [Int32], paths: [String]) {
         self.listeners = listeners
@@ -45,6 +48,8 @@ final class HostRelay: Sendable {
         paths.forEach { unlink($0) }
     }
 
+    func setOpen(_ value: Bool) { open.store(value, ordering: .releasing) }
+
     private func acceptLoop(listener: Int32, port: Int) {
         defer { close(listener) }
         while stopped.load(ordering: .acquiring) == false {
@@ -54,8 +59,8 @@ final class HostRelay: Sendable {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
-            // Over budget: refuse this connection; the guest sees a reset.
-            guard budget.tryAcquire() else {
+            // Over budget, or shut while the VM idles: the guest sees a reset.
+            guard open.load(ordering: .acquiring), budget.tryAcquire() else {
                 close(client)
                 continue
             }
@@ -117,6 +122,7 @@ final class GitHubAPIRelay: Sendable {
     private let gatewayPort: Int
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget(limit: 32)
+    private let open = Atomic<Bool>(true)
 
     /// How long a client may take to send its request head.
     static let headTimeoutMilliseconds: Int32 = 10_000
@@ -143,6 +149,8 @@ final class GitHubAPIRelay: Sendable {
         unlink(path)
     }
 
+    func setOpen(_ value: Bool) { open.store(value, ordering: .releasing) }
+
     private func acceptLoop() {
         defer { close(listener) }
         while stopped.load(ordering: .acquiring) == false {
@@ -151,7 +159,7 @@ final class GitHubAPIRelay: Sendable {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
-            guard budget.tryAcquire() else {
+            guard open.load(ordering: .acquiring), budget.tryAcquire() else {
                 close(client)
                 continue
             }

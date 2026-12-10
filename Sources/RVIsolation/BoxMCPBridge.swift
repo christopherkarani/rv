@@ -34,30 +34,48 @@ package enum BoxMCPBridge {
     /// The bridge for `project`, started once; nil when no Mac-only server
     /// of the agent's MCP config is one rv's gateway serves, or the
     /// listener or the rv command is unavailable.
-    package static func ensure(project: String, hostHome: String) -> Endpoint? {
-        let servers = bridgeable(hostHome: hostHome)
+    /// `agent` picks whose MCP config is read (`macOnlyServers(agent:hostHome:)`).
+    /// The listener serves every name any agent of the project asked for;
+    /// the endpoint returned names only this agent's. `preferredPort`: the
+    /// port the project's warm VM relays (``BoxWarmPorts``), tried first.
+    package static func ensure(
+        project: String, hostHome: String, agent: BoxAgentLogin = .claude, preferredPort: Int? = nil
+    ) -> Endpoint? {
+        let servers = bridgeable(hostHome: hostHome, agent: agent)
         guard servers.isEmpty == false, let rv = rvCommand() else { return nil }
         return listeners.withLock { listeners in
             if var known = listeners[project] {
-                known.servers = servers
+                known.servers = Array(Set(known.servers).union(servers)).sorted()
                 listeners[project] = known
-                return known
+                return Endpoint(port: known.port, token: known.token, servers: servers)
             }
             let token = newToken()
-            guard let port = listen(token: token, rv: rv, hostHome: hostHome, project: project) else { return nil }
-            let endpoint = Endpoint(port: port, token: token, servers: servers)
-            listeners[project] = endpoint
-            return endpoint
+            guard let port = listen(token: token, rv: rv, hostHome: hostHome, project: project, preferredPort: preferredPort)
+            else { return nil }
+            listeners[project] = Endpoint(port: port, token: token, servers: servers)
+            return Endpoint(port: port, token: token, servers: servers)
         }
     }
 
-    /// Names in `~/.claude.json` whose command runs a Mac program and that
-    /// rv's gateway config lists, sorted.
-    static func bridgeable(hostHome: String) -> [String] {
-        let claude = readJSON("\(hostHome)/.claude.json")
+    /// Names in the agent's MCP config whose command runs a Mac program
+    /// and that rv's gateway config lists, sorted.
+    package static func bridgeable(hostHome: String, agent: BoxAgentLogin = .claude) -> [String] {
         let gateway = readJSON("\(hostHome)/.config/rv/mcp.json")
         let governed = Set(((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
-        return macOnlyServers(claude: claude).filter { governed.contains($0) }.sorted()
+        return macOnlyServers(agent: agent, hostHome: hostHome).filter { governed.contains($0) }.sorted()
+    }
+
+    /// The Mac-only servers of `agent`'s own MCP config: `~/.claude.json`,
+    /// `~/.codex/config.toml` (`[mcp_servers.<name>]`) or Antigravity CLI's
+    /// `~/.gemini/config/mcp_config.json`.
+    static func macOnlyServers(agent: BoxAgentLogin, hostHome: String) -> [String] {
+        switch agent {
+        case .claude: return macOnlyServers(claude: readJSON("\(hostHome)/.claude.json"))
+        case .agy: return macOnlyServers(claude: readJSON("\(hostHome)/\(BoxMCPStandIns.agyConfigPath)"))
+        case .codex:
+            guard let data = FileManager.default.contents(atPath: "\(hostHome)/\(CodexConfigFile.path)") else { return [] }
+            return CodexMCPTables.macOnly(String(decoding: data, as: UTF8.self)).filter(isServerName).sorted()
+        }
     }
 
     static func macOnlyServers(claude: [String: Any]?) -> [String] {
@@ -72,11 +90,18 @@ package enum BoxMCPBridge {
     /// The MCP config Claude in the box gets, one stand-in per server.
     package static func config(_ endpoint: Endpoint) -> String {
         var servers: [String: Any] = [:]
-        for name in endpoint.servers {
-            servers[name] = ["command": "python3", "args": ["-c", clientScript, String(endpoint.port), endpoint.token, name]]
-        }
+        for name in endpoint.servers { servers[name] = standIn(name, endpoint) }
         let data = try? JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys])
         return data.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    /// One stand-in server entry (`command` and `args`), any agent's shape.
+    static func standIn(_ name: String, _ endpoint: Endpoint) -> [String: Any] {
+        ["command": "python3", "args": standInArguments(name, endpoint)]
+    }
+
+    static func standInArguments(_ name: String, _ endpoint: Endpoint) -> [String] {
+        ["-c", clientScript, String(endpoint.port), endpoint.token, name]
     }
 
     /// Claude's command with `--mcp-config <json>` in front of its own
@@ -127,7 +152,16 @@ package enum BoxMCPBridge {
 
     /// Listens on 127.0.0.1 (an ephemeral port) and serves connections on
     /// a thread of their own. The port, or nil.
-    private static func listen(token: String, rv: String, hostHome: String, project: String) -> Int? {
+    private static func listen(token: String, rv: String, hostHome: String, project: String, preferredPort: Int?) -> Int? {
+        if let preferredPort, BoxWarmPorts.isUsable(preferredPort),
+            let port = listen(token: token, rv: rv, hostHome: hostHome, project: project, port: preferredPort)
+        {
+            return port
+        }
+        return listen(token: token, rv: rv, hostHome: hostHome, project: project, port: 0)
+    }
+
+    private static func listen(token: String, rv: String, hostHome: String, project: String, port: Int) -> Int? {
         #if canImport(Darwin)
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         #else
@@ -135,12 +169,16 @@ package enum BoxMCPBridge {
         #endif
         guard fd >= 0 else { return nil }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        // The warm VM's port again after the last run's connections linger
+        // in TIME_WAIT; a port another process listens on still fails.
+        var reuse: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
         var address = sockaddr_in()
         #if canImport(Darwin)
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         #endif
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
+        address.sin_port = UInt16(port).bigEndian
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {

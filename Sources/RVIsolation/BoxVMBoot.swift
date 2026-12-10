@@ -465,8 +465,20 @@ package struct BoxWarmHolder: Equatable, Sendable {
     /// The relay ports the running VM was booted with.
     package private(set) var bootedRelayPorts: [Int]?
     private var nextSessionID = 1
+    /// Fast warm start: the last session's end leaves the VM idle (then
+    /// asleep, ``BoxVMLifecycle``) instead of stopping it, and the next run
+    /// that brings the same relay ports (``BoxWarmPorts``) gets it with no
+    /// boot. The holder keeps the VM's relays shut while ``relaysOpen`` is
+    /// false, so an idle VM never reaches a Mac port that changed hands.
+    package let lingers: Bool
 
-    package init() {}
+    package init(lingers: Bool = false) {
+        self.lingers = lingers
+    }
+
+    /// Whether the VM's relays to the Mac may carry connections: only
+    /// while a session (attached or detached) runs behind its rv services.
+    package var relaysOpen: Bool { sessions.isEmpty == false }
 
     /// One agent asks to run with `relayPorts` and `environment`. A
     /// detached session of the same agent on the same rv services is
@@ -525,7 +537,7 @@ package struct BoxWarmHolder: Equatable, Sendable {
         guard let index = sessions.firstIndex(where: { $0.id == session }) else { return .nothing }
         sessions.remove(at: index)
         warmth = BoxVMLifecycle.next(warmth, .detach, now: now).state
-        guard sessions.isEmpty, warmth != .cold else { return .nothing }
+        guard sessions.isEmpty, warmth != .cold, lingers == false else { return .nothing }
         warmth = .cold
         bootedRelayPorts = nil
         return .stop

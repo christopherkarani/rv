@@ -12,9 +12,11 @@ import Synchronization
 /// socket (``BoxHolderPaths``). Every agent in the project runs in this one
 /// VM. The VM boots on the first agent and is shared by the agents that
 /// join while it runs; when the last session ends the project tree is left
-/// for rv to bring home and the VM stops, guest processes and relays to
-/// the Mac with it (``BoxWarmHolder``); the holder exits with it. The
-/// disks persist either way.
+/// for rv to bring home and the VM stays warm with its relays to the Mac
+/// shut (``BoxWarmHolder/lingers``), so the next run with the same rv ports
+/// (``BoxWarmPorts``) starts with no boot. It sleeps when idle, and stops
+/// (the holder exits with it) after a day asleep or when a run brings other
+/// ports. The disks persist either way.
 ///
 /// The run keeps the owner's terminal: input, output, size and signals
 /// travel as ``BoxAttachFrame``s, so this process never holds a descriptor
@@ -22,7 +24,7 @@ import Synchronization
 /// detach keys leave one running.
 actor BoxHolder {
     private let options: BoxHoldOptions
-    private var core = BoxWarmHolder()
+    private var core = BoxWarmHolder(lingers: true)
     private var machine: BoxMachine?
     private var booting: Task<BoxMachine, Error>?
     private var sessions: [Int: BoxSession] = [:]
@@ -97,6 +99,7 @@ actor BoxHolder {
                     await old.stop()
                 }
                 let booted = try await ensureMachine(action, request: request, connection: connection)
+                booted.setRelaysOpen(core.relaysOpen)
                 if let line = BoxEgressCheck.refusal(environment: request.environment, relayPorts: booted.plan.relayPorts) {
                     throw SetupError(line)
                 }
@@ -138,7 +141,7 @@ actor BoxHolder {
                 connection.refuse("\(error)")
                 sessions[id] = nil
                 owners[ObjectIdentifier(connection)] = nil
-                if core.end(id, now: now) == .stop, let machine {
+                if endSession(id) == .stop, let machine {
                     self.machine = nil
                     await machine.stop()
                 }
@@ -179,7 +182,7 @@ actor BoxHolder {
         guard let process = session.process else {
             // Still booting or seating: the admission sees it gone.
             sessions[id] = nil
-            if core.end(id, now: now) == .stop { await stopIdleMachine() }
+            if endSession(id) == .stop { await stopIdleMachine() }
             reschedule()
             return
         }
@@ -280,11 +283,19 @@ actor BoxHolder {
         sessions[id]?.finish(status: status)
         sessions[id] = nil
         owners = owners.filter { $0.value != id }
-        if core.end(id, now: now) == .stop {
+        if endSession(id) == .stop {
             await stopIdleMachine()
             return
         }
         reschedule()
+    }
+
+    /// Ends `id` in the bookkeeping; with no session left, a VM kept warm
+    /// shuts its relays to the Mac until the next run brings its ports.
+    private func endSession(_ id: Int) -> BoxVMAction {
+        let action = core.end(id, now: now)
+        if core.relaysOpen == false { machine?.setRelaysOpen(false) }
+        return action
     }
 
     /// The last session ended: the VM stops, its guest processes and its

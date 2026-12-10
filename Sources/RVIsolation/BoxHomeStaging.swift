@@ -87,7 +87,10 @@ public enum BoxHomeStaging {
             [.file(".codex/config.toml", .codexConfig), .file(".codex/AGENTS.md", .asIs), .tree(".codex/prompts"),
              .tree(".codex/skills")]
         case .agy:
-            [.file(".gemini/GEMINI.md", .asIs), .file(".gemini/antigravity-cli/settings.json", .jsonSettings)]
+            // The MCP file has `.mcp.json`'s shape: the same filter drops
+            // Mac-only servers and masks keys.
+            [.file(".gemini/GEMINI.md", .asIs), .file(".gemini/antigravity-cli/settings.json", .jsonSettings),
+             .file(BoxMCPStandIns.agyConfigPath, .claudeMCP)]
         }
     }
 
@@ -232,8 +235,13 @@ public enum BoxHomeStaging {
             }
             return json(["mcpServers": servers]).map { ($0, masked) }
         case .codexConfig:
-            var masked = 0
-            let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
+            // `[mcp_servers.<name>]` tables that run a Mac program would only
+            // fail to start; Mac-only servers rv's gateway serves come back
+            // as stand-ins (`BoxMCPStandIns`).
+            let text = String(decoding: data, as: UTF8.self)
+            let macOnly = CodexMCPTables.macOnly(text)
+            var masked = macOnly.count
+            let lines = CodexMCPTables.dropping(macOnly, from: text).split(separator: "\n", omittingEmptySubsequences: false)
             let kept = lines.filter { line in
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard let key = CodexConfigFile.tomlKey(trimmed), secretName(key) || CodexConfigFile.ownedKeys.contains(key)
