@@ -175,6 +175,9 @@ public enum AgentSession {
     /// the guest user's processes are all this command's.
     private static func stopLeftovers(_ group: CommandGroup, configuration: AgentConfiguration) {
         group.signal(SIGKILL)
+        // SPIKE: the guest user's other processes (the logged-in session,
+        // Simulator, a detached build) outlive a session.
+        guard !MacVMSpike.keepsUserProcesses else { return }
         guard let user = configuration.user else { return }
         // kill(-1) as the guest user signals all of that user's processes
         // except the sender.

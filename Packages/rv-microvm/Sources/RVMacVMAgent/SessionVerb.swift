@@ -35,8 +35,10 @@ public enum SessionVerb {
         }
         leadProcessGroup()
 
-        let arguments = [GuestChild.sandboxExec, "-p", MacVMSession.guardedProfile(request.sandboxProfile)]
-            + request.arguments
+        // SPIKE: the sentinel profile runs the command with no Seatbelt at all.
+        let arguments = request.sandboxProfile == MacVMSpike.noSandboxProfile
+            ? request.arguments
+            : [GuestChild.sandboxExec, "-p", MacVMSession.guardedProfile(request.sandboxProfile)] + request.arguments
         let pid: pid_t
         switch spawn(arguments, environment: request.environment) {
         case .failure(let message): fail(message.description)
@@ -48,7 +50,7 @@ public enum SessionVerb {
         // ECHILD or any other failure leaves `status` meaningless: not success.
         if reaped < 0 { status = CommandGroup.unknownStatus }
         stopGroup()
-        if isGuestUser { sweepUser() }
+        if isGuestUser, !MacVMSpike.keepsUserProcesses { sweepUser() }
         exit(GuestChild.shellStatus(status))
     }
 

@@ -75,6 +75,7 @@ public enum MacVMSetup {
         install -o root -g wheel -m 644 \(mountPoint)/\(plistName) \(plist)
         umount \(mountPoint)
         \(sessionSetup)
+        \(spikeSetup)
         launchctl bootstrap system \(plist)
         mdutil -a -i off >/dev/null 2>&1 || true
         pmset -a sleep 0 displaysleep 0 disksleep 0 >/dev/null 2>&1 || true
@@ -84,6 +85,16 @@ public enum MacVMSetup {
         # this session has reported.
         nohup /bin/sh -c 'sleep 3; /sbin/shutdown -h now' </dev/null >/dev/null 2>&1 &
 
+        """
+    }
+
+    /// SPIKE: with RV_SPIKE=1 the image's user gets passwordless sudo, so a
+    /// spike session can install Xcode and change the guest. Never for a
+    /// product image.
+    static var spikeSetup: String {
+        guard ProcessInfo.processInfo.environment["RV_SPIKE"] == "1" else { return "" }
+        return """
+        (umask 337; echo '\(MacVMAgent.user) ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/rv-spike; /usr/sbin/visudo -cf /etc/sudoers.d/rv-spike >/dev/null) || rm -f /etc/sudoers.d/rv-spike
         """
     }
 

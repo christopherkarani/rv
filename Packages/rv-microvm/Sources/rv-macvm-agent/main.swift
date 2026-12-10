@@ -14,6 +14,10 @@ if arguments.count >= 2, arguments[1] == ExecAs.verb {
 if arguments.count == 2, arguments[1] == MacVMSession.verb {
     SessionVerb.run()
 }
+// SPIKE: the second agent, started by a LaunchAgent in the logged-in session (S4).
+if arguments.count == 2, arguments[1] == MacVMSpike.guiAgentVerb {
+    SpikeGUIAgent.run(trampoline: URL(fileURLWithPath: arguments[0]).resolvingSymlinksInPath().path)
+}
 
 signal(SIGPIPE, SIG_IGN)
 let trampoline = URL(fileURLWithPath: arguments[0]).resolvingSymlinksInPath().path
@@ -49,23 +53,14 @@ case .success(let fd):
     listener = fd
 }
 
-// One session per boot, ever: the run boots a fresh clone for one command,
-// so a second session could only be a leftover from that command (the
-// end-of-run sweep would also kill it with the first), and in the same
-// boot it would start a login shell in a home the command could write to.
-var served = false
+// SPIKE: many sessions per boot. The spike VM is a lasting one, and the
+// end-of-session sweep is off (see MacVMSpike).
 while true {
     guard let client = Vsock.acceptHost(listener) else {
         FileHandle.standardError.write(Data("rv-macvm-agent: accept: \(String(cString: strerror(errno)))\n".utf8))
         exit(1)
     }
     _ = fcntl(client, F_SETFD, FD_CLOEXEC)
-    guard !served else {
-        MacVMChannel(descriptor: client).send(.failure("this guest already ran its one session"))
-        close(client)
-        continue
-    }
-    served = true
     Thread.detachNewThread {
         AgentSession.serve(MacVMChannel(descriptor: client), configuration: configuration)
         close(client)

@@ -13,6 +13,12 @@ func report(_ message: String) {
     FileHandle.standardError.write(Data("rv-macvm: \(message)\n".utf8))
 }
 
+/// SPIKE: an extra disk image for a spike boot.
+struct SpikeDisk {
+    let path: String
+    let readOnly: Bool
+}
+
 /// What one macOS guest boots with.
 struct MachineSpec {
     struct Share {
@@ -29,12 +35,21 @@ struct MachineSpec {
     let shares: [Share]
     /// Only the setup boot has a network device (NAT, for one SSH session).
     let networkMAC: VZMACAddress?
+    // SPIKE (Scripts/spikes/macbox): everything below exists for the spikes only.
+    /// One identity kept across boots: a saved state restores only into the same machine.
+    var machineIdentifier: VZMacMachineIdentifier? = nil
+    /// Mac keyboard and trackpad in place of the USB pair.
+    var macInput = false
+    /// The entropy device.
+    var entropy = true
+    /// Extra disk images, after the boot disk.
+    var extraDisks: [SpikeDisk] = []
 
     func configuration() throws -> VZVirtualMachineConfiguration {
         let platform = VZMacPlatformConfiguration()
         platform.hardwareModel = hardwareModel
         // A fresh identity per boot: concurrent clones must not share one.
-        platform.machineIdentifier = VZMacMachineIdentifier()
+        platform.machineIdentifier = machineIdentifier ?? VZMacMachineIdentifier()
         platform.auxiliaryStorage = VZMacAuxiliaryStorage(url: auxiliaryStorage)
 
         let configuration = VZVirtualMachineConfiguration()
@@ -45,13 +60,23 @@ struct MachineSpec {
         let attachment = try VZDiskImageStorageDeviceAttachment(
             url: disk, readOnly: false, cachingMode: .automatic, synchronizationMode: .full
         )
-        configuration.storageDevices = [VZVirtioBlockDeviceConfiguration(attachment: attachment)]
+        var storage: [VZStorageDeviceConfiguration] = [VZVirtioBlockDeviceConfiguration(attachment: attachment)]
+        for extra in extraDisks {
+            let extraAttachment = try VZDiskImageStorageDeviceAttachment(
+                url: URL(fileURLWithPath: extra.path), readOnly: extra.readOnly
+            )
+            storage.append(VZVirtioBlockDeviceConfiguration(attachment: extraAttachment))
+        }
+        configuration.storageDevices = storage
         let graphics = VZMacGraphicsDeviceConfiguration()
         graphics.displays = [VZMacGraphicsDisplayConfiguration(widthInPixels: 1920, heightInPixels: 1200, pixelsPerInch: 80)]
         configuration.graphicsDevices = [graphics]
-        configuration.keyboards = [VZUSBKeyboardConfiguration()]
-        configuration.pointingDevices = [VZUSBScreenCoordinatePointingDeviceConfiguration()]
-        configuration.entropyDevices = [VZVirtioEntropyDeviceConfiguration()]
+        let keyboards: [VZKeyboardConfiguration] = macInput ? [VZMacKeyboardConfiguration()] : [VZUSBKeyboardConfiguration()]
+        let pointers: [VZPointingDeviceConfiguration] =
+            macInput ? [VZMacTrackpadConfiguration()] : [VZUSBScreenCoordinatePointingDeviceConfiguration()]
+        configuration.keyboards = keyboards
+        configuration.pointingDevices = pointers
+        configuration.entropyDevices = entropy ? [VZVirtioEntropyDeviceConfiguration()] : []
         configuration.socketDevices = [VZVirtioSocketDeviceConfiguration()]
         configuration.directorySharingDevices = shares.map { share in
             let device = VZVirtioFileSystemDeviceConfiguration(tag: share.tag)
@@ -110,6 +135,41 @@ final class Machine: NSObject, VZVirtualMachineDelegate, VZVirtioSocketListenerD
             queue.async {
                 guard self.machine.canStop else { return continuation.resume() }
                 self.machine.stop { _ in continuation.resume() }
+            }
+        }
+    }
+
+    // SPIKE: pause, resume, save and restore (S3).
+    func pause() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { self.machine.pause { continuation.resume(with: $0) } }
+        }
+    }
+
+    func resume() async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async { self.machine.resume { continuation.resume(with: $0) } }
+        }
+    }
+
+    /// The machine must be paused.
+    func saveState(to url: URL) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                self.machine.saveMachineStateTo(url: url) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
+            }
+        }
+    }
+
+    /// In place of `start`; leaves the machine paused.
+    func restoreState(from url: URL) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                self.machine.restoreMachineStateFrom(url: url) { error in
+                    if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                }
             }
         }
     }

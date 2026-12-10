@@ -265,6 +265,13 @@ struct MacVMPreparer {
     /// First boot. Returns the agent hash the guest reported.
     private func provision(spec: MachineSpec) async throws -> String {
         let password = randomPassword()
+        // SPIKE: the spike image keeps its account password (keychain and
+        // auto-login tests). Never for a product image.
+        if let kept = ProcessInfo.processInfo.environment["RV_SPIKE_PASSWORD_FILE"], !kept.isEmpty {
+            guard FileManager.default.createFile(
+                atPath: kept, contents: Data(password.utf8), attributes: [.posixPermissions: 0o600]
+            ) else { throw SetupError("cannot write \(kept)") }
+        }
         let options = VZMacOSVirtualMachineStartOptions()
         try applyProvisioning(options, password: password)
         let machine = try await startWhenStorageIsFree(spec: spec, options: options)
@@ -296,7 +303,8 @@ struct MacVMPreparer {
             provisioning.fullName = "rv"
             provisioning.username = MacVMAgent.user
             provisioning.password = password
-            provisioning.logsInAutomatically = false
+            // SPIKE: RV_SPIKE_AUTOLOGIN=1 gives the spike image a logged-in session (S2, S4).
+            provisioning.logsInAutomatically = ProcessInfo.processInfo.environment["RV_SPIKE_AUTOLOGIN"] == "1"
             provisioning.enablesRemoteLogin = true
             try options.setGuestProvisioning(provisioning)
             return

@@ -9,7 +9,7 @@ struct RVMacVM: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "rv-macvm",
         abstract: "Run one command in a network-less macOS VM (rv contained launch backend).",
-        subcommands: [Prepare.self, Status.self, Run.self]
+        subcommands: [Prepare.self, Status.self, Run.self, Spike.self]
     )
 
     /// `prepare` runs this binary as ssh's `SSH_ASKPASS`, which passes only
