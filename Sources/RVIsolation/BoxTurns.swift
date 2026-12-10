@@ -73,11 +73,13 @@ package enum BoxTurns {
         return nil
     }
 
-    /// argv for the helper: `rv-microvm turn --box-id <id> --workspace <project> <verb>`.
+    /// argv for the helper: `rv-microvm turn --box-id <id> --workspace
+    /// <project> [--seat <seat>] <verb>`; no `--seat` for the main seat.
     package static func helperArguments(
-        helper: String, id: BoxProjectID, project: String, verb: BoxTurnVerb
+        helper: String, id: BoxProjectID, project: String, verb: BoxTurnVerb, seat: String? = nil
     ) -> [String] {
-        [helper, "turn", "--box-id", id.rawValue, "--workspace", project, verb.rawValue]
+        [helper, "turn", "--box-id", id.rawValue, "--workspace", project] + (seat.map { ["--seat", $0] } ?? [])
+            + [verb.rawValue]
     }
 
     /// The helper's exit and output, read as untrusted.

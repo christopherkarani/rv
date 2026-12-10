@@ -15,6 +15,7 @@ for tool in git flock; do
     command -v "$tool" >/dev/null 2>&1 || { echo "skip: $tool is missing"; exit 0; }
 done
 export RV_TURNS_DIR="$work/project/.rv-turns" RV_TURNS_TREE="$work/project/tree"
+export RV_TURNS_WORKTREES="$work/project/worktrees" RV_TURNS_SEATS="$work/project/.rv-turns-seats"
 tree=$RV_TURNS_TREE
 mkdir -p "$tree/src" "$tree/node_modules/pkg" "$tree/.git"
 echo one > "$tree/src/a.txt"
@@ -25,6 +26,8 @@ echo 'secret.log' > "$tree/.gitignore"
 printf 'a\r\nb\r\n' > "$tree/crlf.txt"
 echo '* text=auto eol=lf' > "$tree/.gitattributes"
 
+# Hooks run in the agent's working directory: the seat's tree.
+cd "$tree"
 check "nothing to undo before any checkpoint" sh -c "'$turns' undo >/dev/null; [ \$? -eq 3 ]"
 "$turns" checkpoint start
 check "the start checkpoint lists nothing to undo" sh -c "[ -z \"\$('$turns' list)\" ]"
@@ -78,6 +81,30 @@ check "checkpoint never fails a hook" sh -c "RV_TURNS_TREE='$work/none' '$turns'
 check "checkpoint refuses an unknown kind quietly" sh -c "'$turns' checkpoint bogus 2>/dev/null"
 check "undo with no tree fails closed" sh -c "RV_TURNS_TREE='$work/none' '$turns' undo 2>/dev/null; [ \$? -eq 1 ]"
 check "an unknown verb fails" sh -c "! '$turns' redo 2>/dev/null"
+
+# One record per seat. A checkpoint from outside every tree records
+# nothing; one from a subfolder records the seat it is in.
+before=$("$turns" list | wc -l)
+echo outside-change > "$tree/src/d.txt"
+(cd "$work" && "$turns" checkpoint turn)
+check "a checkpoint outside every seat's tree records nothing" sh -c "[ \$('$turns' list | wc -l) -eq $before ]"
+(cd "$tree/src" && "$turns" checkpoint turn)
+check "a checkpoint from a subfolder records its seat" sh -c "[ \$('$turns' list | wc -l) -eq $((before + 1)) ]"
+seat="$RV_TURNS_WORKTREES/codex-1"
+mkdir -p "$seat"
+echo 'gitdir: /elsewhere' > "$seat/.git"
+echo s1 > "$seat/s.txt"
+(cd "$seat" && "$turns" checkpoint start)
+echo s2 > "$seat/s.txt"
+(cd "$seat" && "$turns" checkpoint turn)
+check "a joining seat's turns go to its own record" sh -c \
+    "[ \$('$turns' --seat codex-1 list | wc -l) -eq 1 ] && [ \$('$turns' list | wc -l) -eq $((before + 1)) ] && [ -d '$RV_TURNS_SEATS/codex-1/objects' ]"
+"$turns" --seat codex-1 undo >/dev/null
+check "undo of a seat rewinds that seat only" sh -c "grep -q s1 '$seat/s.txt' && grep -q outside-change '$tree/src/d.txt' && grep -q gitdir '$seat/.git'"
+check "the main seat's record is untouched by a seat's undo" sh -c "[ \$('$turns' list | wc -l) -eq $((before + 1)) ]"
+check "a seat name that is not rv's is refused" sh -c "! '$turns' --seat ../x list 2>/dev/null && ! '$turns' --seat codex-0 undo 2>/dev/null"
+check "a folder in the worktrees that is no seat records nothing" sh -c \
+    "mkdir -p '$RV_TURNS_WORKTREES/odd' && cd '$RV_TURNS_WORKTREES/odd' && '$turns' checkpoint turn && [ ! -e '$RV_TURNS_SEATS/odd' ]"
 
 [ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
 echo "all passed"

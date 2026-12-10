@@ -24,16 +24,30 @@ struct Undo: AsyncParsableCommand {
     @Flag(name: .long, help: "List the box's turns, or the copies rv kept for this repository.")
     var list = false
 
+    @Option(name: .long, help: "The box seat whose turns to rewind: main (the default) or a joining agent's branch, such as rv/codex-1.")
+    var seat: String?
+
     func run() async throws {
         let probe = ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)
         let palette = Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
         guard let home = CLIProcess.home() else { try CommandContext.failHomeMissing(command: "undo") }
         // An agent works in a box here: undo rewinds its turns, in the box.
+        let chosenSeat: String?
+        switch BoxAttachRequest.turnSeat(seat) {
+        case .success(let value): chosenSeat = value
+        case .failure(let refusal):
+            print("  --seat takes main or a joining agent's branch, such as rv/codex-1 (not \(UndoText.plain(refusal.raw)))")
+            throw ExitCode(1)
+        }
         if id == nil, let target = UndoTurns.target(cwd: FileManager.default.currentDirectoryPath) {
             let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
             let screen = UndoTurnScreen(base: UndoScreen(palette: palette, home: home.rawValue))
-            try UndoTurns.run(target, list: list, screen: screen, terminal: allowsInteractiveAllowOnce(tty))
+            try UndoTurns.run(target, seat: chosenSeat, list: list, screen: screen, terminal: allowsInteractiveAllowOnce(tty))
             return
+        }
+        if seat != nil {
+            print("  --seat picks a seat in a running box; no agent runs in a box here.")
+            throw ExitCode(1)
         }
         let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))
         let now = Date()

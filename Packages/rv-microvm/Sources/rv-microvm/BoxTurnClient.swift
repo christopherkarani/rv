@@ -4,7 +4,8 @@ import Darwin
 import Foundation
 import RVMicroVMCore
 
-/// `rv-microvm turn --box-id <id> --workspace <project> list|undo`: asks
+/// `rv-microvm turn --box-id <id> --workspace <project> [--seat <seat>]
+/// list|undo`: asks
 /// the project's running holder to run one ``BoxTurnVerb`` in the guest
 /// (`rv undo` on the Mac calls it). Never starts a holder: with no agent
 /// running there is no box to rewind, and it exits
@@ -22,15 +23,18 @@ struct Turn: ParsableCommand {
     @Option(help: "The project path.")
     var workspace: String
 
+    @Option(help: "A joining agent's seat (<agent>-<n>); the main seat without it.")
+    var seat: String?
+
     @Argument(help: "list or undo.")
     var verb: String
 
     func run() throws {
         signal(SIGPIPE, SIG_IGN)
         guard let id = BoxProjectID(boxId), workspace.hasPrefix("/"), workspace != "/",
-            let verb = BoxTurnVerb.requested(verb)
+            let verb = BoxTurnVerb.requested(verb), seat.map(BoxAgentSeat.isSeatName) ?? true
         else {
-            report("turn takes --box-id <16-64 hex>, an absolute --workspace and list or undo")
+            report("turn takes --box-id <16-64 hex>, an absolute --workspace, an optional --seat <agent>-<n> and list or undo")
             throw ExitCode(MicroVMExit.usage)
         }
         let uid = getuid()
@@ -41,7 +45,7 @@ struct Turn: ParsableCommand {
         }
         defer { close(fd) }
         SocketBridge.suppressSigpipe(fd)
-        guard let body = try? JSONEncoder().encode(BoxAttachRequest.turn(project: workspace, verb: verb)),
+        guard let body = try? JSONEncoder().encode(BoxAttachRequest.turn(project: workspace, verb: verb, seat: seat)),
             writeAll(fd, BoxAttachFrame.request(Array(body)).encoded)
         else {
             report("the box holder closed the connection")
@@ -88,12 +92,14 @@ extension BoxMachine {
     }
 
     /// Runs `rv-box-turns <verb>` in the guest as the image's user, who
-    /// owns the tree and nothing of rv's. Nil when it did not start (an
+    /// owns the tree and nothing of rv's, on `seat`'s record (nil: the
+    /// main seat). The start checkpoint finds its seat from
+    /// `workingDirectory`, the session's own. Nil when it did not start (an
     /// image from before turns has no script).
-    func turn(_ verb: BoxTurnVerb) async -> TurnRun? {
+    func turn(_ verb: BoxTurnVerb, seat: String? = nil, workingDirectory: String = "/") async -> TurnRun? {
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
-        process.arguments = verb.guestArguments
-        process.workingDirectory = "/"
+        process.arguments = verb.guestArguments(seat: seat)
+        process.workingDirectory = workingDirectory
         process.terminal = false
         let output = CapturedOutput()
         let errors = CapturedOutput()

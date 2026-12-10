@@ -130,9 +130,10 @@ actor BoxHolder {
                 if let token = request.homeStage, await booted.stageHome(token: token, home: home) == false {
                     connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
                 }
-                // Where `rv undo` stops: the tree as this session found it.
+                // Where `rv undo` stops: the tree as this session found it,
+                // in its own seat's record (found from its directory).
                 // Not awaited; the agent's first checkpoint waits its turn.
-                Task { _ = await booted.turn(.start) }
+                Task { _ = await booted.turn(.start, workingDirectory: directory) }
                 var configuration = booted.processConfiguration(for: request, workingDirectory: directory, home: home)
                 configuration.stdin = BoxSessionInput(session: session)
                 configuration.stdout = BoxSessionOutput(session: session, stderr: false)
@@ -182,7 +183,7 @@ actor BoxHolder {
     /// no seat and boots nothing: with no agent running there is no turn
     /// to rewind.
     private func turn(_ request: BoxAttachRequest, from connection: BoxConnection) async {
-        guard request.project == options.project, let verb = request.turnVerb else {
+        guard request.project == options.project, let target = request.turnTarget else {
             connection.refuse("the request does not match this project's box")
             return
         }
@@ -190,7 +191,7 @@ actor BoxHolder {
             connection.refuse("no agent runs in this box now")
             return
         }
-        guard let run = await machine.turn(verb) else {
+        guard let run = await machine.turn(target.verb, seat: target.seat) else {
             connection.refuse("this box's image has no turn record yet; a newer rv agent image brings rv undo")
             return
         }

@@ -276,6 +276,7 @@ enum HelpCatalog {
                 HelpRow(name: "rv undo", description: "In a box whose agent runs: rewind its last turn there; again goes one more back"),
                 HelpRow(name: "rv undo <id>"),
                 HelpRow(name: "rv undo --list", description: "The box's turns, newest first, or rv's copies here"),
+                HelpRow(name: "rv undo --seat rv/codex-1", description: "A joining agent's turns in a shared box; the main seat by default"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "when rv keeps a copy", description: "Before a reset, discard, clean or delete goes through in watch mode, or after you unlock it"),

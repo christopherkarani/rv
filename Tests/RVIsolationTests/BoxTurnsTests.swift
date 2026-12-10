@@ -19,6 +19,34 @@ struct BoxTurnsTests {
         #expect(BoxTurnVerb.start.guestArguments == ["/usr/local/bin/rv-box-turns", "checkpoint", "start"])
     }
 
+    /// Each seat keeps its own turns: a joining seat travels as
+    /// `<verb>@<seat>` (a holder from before seats refuses it rather than
+    /// rewind the main seat) and reaches the guest as `--seat`.
+    @Test func aJoiningSeatsTurnsAreItsOwn() throws {
+        let request = BoxAttachRequest.turn(project: "/p", verb: .undo, seat: "codex-1")
+        #expect(request.turn == "undo@codex-1")
+        let decoded = try JSONDecoder().decode(BoxAttachRequest.self, from: JSONEncoder().encode(request))
+        #expect(decoded.turnTarget?.verb == .undo)
+        #expect(decoded.turnTarget?.seat == "codex-1")
+        #expect(BoxAttachRequest.turn(project: "/p", verb: .list).turnTarget?.seat == nil)
+        var bad = request
+        bad.turn = "undo@../x"
+        #expect(bad.turnTarget == nil)
+        bad.turn = "start@codex-1"
+        #expect(bad.turnTarget == nil)
+        #expect(BoxTurnVerb.undo.guestArguments(seat: "codex-1") == ["/usr/local/bin/rv-box-turns", "--seat", "codex-1", "undo"])
+        #expect(BoxTurnVerb.list.guestArguments(seat: nil) == ["/usr/local/bin/rv-box-turns", "list"])
+        #expect(BoxTurnVerb.start.guestArguments(seat: "codex-1") == ["/usr/local/bin/rv-box-turns", "checkpoint", "start"])
+        #expect(BoxAttachRequest.turnSeat("rv/codex-1") == .success("codex-1"))
+        #expect(BoxAttachRequest.turnSeat("codex-1") == .success("codex-1"))
+        #expect(BoxAttachRequest.turnSeat("main") == .success(nil))
+        #expect(BoxAttachRequest.turnSeat(nil) == .success(nil))
+        #expect(BoxAttachRequest.turnSeat("rv/../x") == .failure(.init(raw: "rv/../x")))
+        let id = try #require(BoxProjectIdentity.id(forCanonicalProject: "/Users/ada/app"))
+        #expect(BoxTurns.helperArguments(helper: "/h", id: id, project: "/Users/ada/app", verb: .list, seat: "codex-1")
+            == ["/h", "turn", "--box-id", id.rawValue, "--workspace", "/Users/ada/app", "--seat", "codex-1", "list"])
+    }
+
     @Test func aTurnRequestIsSchemaTwoAndCarriesNoCommand() throws {
         let request = BoxAttachRequest.turn(project: "/Users/ada/app", verb: .undo)
         #expect(request.schema == 2)

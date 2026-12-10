@@ -35,7 +35,12 @@ enum UndoTurns {
         #endif
     }
 
-    static func run(_ target: (project: String, id: BoxProjectID), list: Bool, screen: UndoTurnScreen, terminal: Bool) throws {
+    /// `seat`: a joining agent's seat (`codex-1`), nil for the main seat;
+    /// each seat keeps its own turns.
+    static func run(
+        _ target: (project: String, id: BoxProjectID), seat: String? = nil, list: Bool, screen: UndoTurnScreen,
+        terminal: Bool
+    ) throws {
         let verb: BoxTurnVerb = list ? .list : .undo
         guard verb == .list || terminal else {
             screen.needsTerminal().forEach { print($0) }
@@ -43,7 +48,8 @@ enum UndoTurns {
         }
         let outcome: BoxTurnOutcome
         if let helper = MicroVMHelper.locate(workspace: target.project) {
-            let ran = BoxTurnHelper.run(BoxTurns.helperArguments(helper: helper, id: target.id, project: target.project, verb: verb))
+            let ran = BoxTurnHelper.run(BoxTurns.helperArguments(
+                helper: helper, id: target.id, project: target.project, verb: verb, seat: seat))
             outcome = ran.map { BoxTurns.outcome(verb: verb, status: $0.status, stdout: $0.stdout, stderr: $0.stderr) }
                 ?? .failed("\(MicroVMHelper.executableName) did not start")
         } else {

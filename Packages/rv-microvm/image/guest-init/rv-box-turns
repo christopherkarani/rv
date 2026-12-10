@@ -8,12 +8,20 @@
 # work tree. The project's own .git is never read or written (git skips
 # every entry named .git), and nothing is added to the project.
 #
-#   rv-box-turns checkpoint <kind> [ignored...]
-#       Records the tree when it differs from the last checkpoint. <kind>
-#       is start (the box session began) or turn (an agent turn ended).
-#       Hooks call it: Claude Code's Stop and SessionStart hooks, Codex's
-#       notify (which appends a JSON argument, ignored here). Always exits
-#       0: a hook that fails must never hold the agent up.
+# One record per seat: the main seat (the project tree) and each joining
+# agent's worktree (/rv/project/worktrees/<agent>-<n>, recorded in
+# /rv/project/.rv-turns-seats/<agent>-<n>). `--seat <agent>-<n>` before
+# the verb picks a joining seat; without it, checkpoint finds the seat
+# from its working directory and list and undo take the main seat.
+#
+#   rv-box-turns [--seat <seat>] checkpoint <kind> [ignored...]
+#       Records the seat's tree when it differs from the last checkpoint.
+#       <kind> is start (the box session began) or turn (an agent turn
+#       ended). Hooks call it from the agent's working directory: Claude
+#       Code's Stop and SessionStart hooks, Codex's notify (which appends
+#       a JSON argument, ignored here). A working directory in no seat's
+#       tree records nothing. Always exits 0: a hook that fails must never
+#       hold the agent up.
 #   rv-box-turns list
 #       One line per checkpoint that can be undone, newest first:
 #       turn <TAB> <n> <TAB> <unix time> <TAB> <kind> <TAB> <files> <TAB> <names>
@@ -39,17 +47,67 @@
 # git config are not read, and the project's attributes cannot turn on a
 # filter or line-ending conversion: files come back byte for byte.
 #
-# env: RV_TURNS_DIR   the shadow repository (default /rv/project/.rv-turns)
-#      RV_TURNS_TREE  the project tree     (default /rv/project/tree)
+# env: RV_TURNS_DIR        the main seat's shadow repository
+#                           (default /rv/project/.rv-turns)
+#      RV_TURNS_TREE       the project tree (default /rv/project/tree)
+#      RV_TURNS_WORKTREES  joining seats' worktrees (default /rv/project/worktrees)
+#      RV_TURNS_SEATS      their shadow repositories (default /rv/project/.rv-turns-seats)
 set -uf
 
-dir=${RV_TURNS_DIR:-/rv/project/.rv-turns}
-tree=${RV_TURNS_TREE:-/rv/project/tree}
+main_dir=${RV_TURNS_DIR:-/rv/project/.rv-turns}
+main_tree=${RV_TURNS_TREE:-/rv/project/tree}
+worktrees=${RV_TURNS_WORKTREES:-/rv/project/worktrees}
+seats=${RV_TURNS_SEATS:-/rv/project/.rv-turns-seats}
+dir=$main_dir
+tree=$main_tree
 tab=$(printf '\t')
 newline='
 '
 
 fail() { echo "rv-box-turns: $*" >&2; exit 1; }
+
+# A joining seat's name as rv makes it (BoxAgentSeat.seatName): an agent
+# name, a dash, 1 to 99. Nothing else reaches a path.
+is_seat_name() {
+    case "$1" in
+        ''|*[!a-z0-9_-]*|-*|*--*) return 1 ;;
+    esac
+    number=${1##*-}
+    agent=${1%-*}
+    [ -n "$agent" ] && [ "$agent" != "$1" ] || return 1
+    case "$number" in
+        [1-9]|[1-9][0-9]) return 0 ;;
+    esac
+    return 1
+}
+
+# use_seat <seat>: main, or a joining seat's worktree and record.
+use_seat() {
+    if [ "$1" = main ]; then
+        dir=$main_dir tree=$main_tree
+        return 0
+    fi
+    is_seat_name "$1" || return 1
+    dir=$seats/$1 tree=$worktrees/$1
+}
+
+# The seat whose tree holds the working directory (the project tree is
+# often bind-mounted at the Mac path, so folders are compared as files,
+# -ef, not as names); nothing when it is in no seat's tree.
+seat_of_cwd() {
+    here=$(pwd -P 2>/dev/null) || return 1
+    while :; do
+        if [ "$here" -ef "$main_tree" ]; then echo main; return 0; fi
+        parent=${here%/*}
+        [ -n "$parent" ] || parent=/
+        if [ "$parent" -ef "$worktrees" ] && is_seat_name "${here##*/}"; then
+            echo "${here##*/}"
+            return 0
+        fi
+        [ "$here" = / ] && return 1
+        here=$parent
+    done
+}
 
 shadow() {
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
@@ -65,7 +123,7 @@ shadow() {
 prepare() {
     [ -d "$tree" ] && [ ! -L "$tree" ] || fail "no project tree at $tree"
     if [ ! -d "$dir/objects" ]; then
-        mkdir -p "$dir" || fail "cannot make $dir"
+        mkdir -p -m 700 "$dir" || fail "cannot make $dir"
         shadow init -q >/dev/null 2>&1 || fail "cannot make the checkpoint repository"
         shadow symbolic-ref HEAD refs/heads/turns || fail "cannot name the checkpoint branch"
     fi
@@ -130,6 +188,10 @@ checkpoint() {
         start|turn) kind=$1 ;;
         *) echo "rv-box-turns: checkpoint takes start or turn" >&2; return 0 ;;
     esac
+    if [ -z "$seat" ]; then
+        seat=$(seat_of_cwd) || return 0
+    fi
+    use_seat "$seat" || return 0
     (
         prepare
         lock
@@ -177,9 +239,15 @@ undo() {
     printf '%s\n' "$line"
 }
 
+seat=
+if [ "${1:-}" = --seat ]; then
+    seat=${2:-}
+    is_seat_name "$seat" || [ "$seat" = main ] || fail "--seat takes main or <agent>-<n>"
+    shift 2
+fi
 case "${1:-}" in
     checkpoint) shift; checkpoint "$@" ;;
-    list) list ;;
-    undo) undo ;;
-    *) fail "usage: rv-box-turns checkpoint start|turn | list | undo" ;;
+    list) use_seat "${seat:-main}"; list ;;
+    undo) use_seat "${seat:-main}"; undo ;;
+    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | list | undo" ;;
 esac

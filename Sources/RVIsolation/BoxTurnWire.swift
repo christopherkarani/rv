@@ -23,12 +23,25 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     /// `rv-microvm turn`: no holder answers, so the box is not running.
     package static let notRunningStatus: Int32 = 69
 
-    /// Guest argv. Fixed words only: nothing from the request reaches it.
-    package var guestArguments: [String] {
+    /// Guest argv for the main seat. Fixed words only: nothing from the
+    /// request reaches it.
+    package var guestArguments: [String] { guestArguments(seat: nil) }
+
+    /// Guest argv for `seat` (a joining agent's ``BoxAgentSeat/seatName``,
+    /// nil for the main seat). Each seat keeps its own turn record. The
+    /// start checkpoint finds its seat from the working directory the
+    /// holder runs it in. Nil for a seat name rv does not make.
+    package func guestArguments(seat: String?) -> [String] {
+        let chosen: [String]
+        if let seat, self != .start {
+            chosen = BoxAgentSeat.isSeatName(seat) ? ["--seat", seat] : ["--seat", "invalid"]
+        } else {
+            chosen = []
+        }
         switch self {
-        case .list: [Self.guestPath, "list"]
-        case .undo: [Self.guestPath, "undo"]
-        case .start: [Self.guestPath, "checkpoint", "start"]
+        case .list: return [Self.guestPath] + chosen + ["list"]
+        case .undo: return [Self.guestPath] + chosen + ["undo"]
+        case .start: return [Self.guestPath, "checkpoint", "start"]
         }
     }
 
@@ -50,19 +63,44 @@ extension BoxAttachRequest {
     /// and refuses it, rather than start it as an agent.
     package static let turnSchema = 2
 
-    /// The request `rv-microvm turn` sends.
-    package static func turn(project: String, verb: BoxTurnVerb) -> BoxAttachRequest {
+    /// The request `rv-microvm turn` sends: `turn` is the verb, or
+    /// `<verb>@<seat>` for a joining agent's seat, which a holder from
+    /// before seats refuses rather than run on the main seat.
+    package static func turn(project: String, verb: BoxTurnVerb, seat: String? = nil) -> BoxAttachRequest {
         var request = BoxAttachRequest(
             project: project, image: "", agent: "rv-turns", command: [], environment: [], terminal: false,
             relayPorts: [], publishPorts: [])
         request.schema = turnSchema
-        request.turn = verb.rawValue
+        request.turn = seat.map { "\(verb.rawValue)@\($0)" } ?? verb.rawValue
         return request
     }
 
     /// The verb of a well-formed turn request, or nil.
-    package var turnVerb: BoxTurnVerb? {
-        guard schema == Self.turnSchema, command.isEmpty, environment.isEmpty, homeStage == nil else { return nil }
-        return BoxTurnVerb.requested(turn)
+    package var turnVerb: BoxTurnVerb? { turnTarget?.verb }
+
+    /// The verb and seat (nil: the main seat) of a well-formed turn
+    /// request, or nil. A seat must be a name rv makes.
+    package var turnTarget: (verb: BoxTurnVerb, seat: String?)? {
+        guard schema == Self.turnSchema, command.isEmpty, environment.isEmpty, homeStage == nil, let turn else {
+            return nil
+        }
+        let parts = turn.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard let verb = BoxTurnVerb.requested(parts[0]) else { return nil }
+        guard parts.count == 2 else { return (verb, nil) }
+        guard BoxAgentSeat.isSeatName(parts[1]) else { return nil }
+        return (verb, parts[1])
+    }
+
+    /// `--seat` of `rv undo` as a seat name: `rv/codex-1` or `codex-1`;
+    /// nil, `main` or the empty word for the main seat. A failure for
+    /// anything else.
+    package static func turnSeat(_ raw: String?) -> Result<String?, TurnSeatRefusal> {
+        guard let raw, raw.isEmpty == false, raw != "main" else { return .success(nil) }
+        let name = raw.hasPrefix("rv/") ? String(raw.dropFirst(3)) : raw
+        return BoxAgentSeat.isSeatName(name) ? .success(name) : .failure(TurnSeatRefusal(raw: raw))
+    }
+
+    package struct TurnSeatRefusal: Error, Equatable, Sendable {
+        package let raw: String
     }
 }
