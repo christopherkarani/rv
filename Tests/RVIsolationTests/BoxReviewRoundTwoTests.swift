@@ -174,7 +174,9 @@ struct BoxReviewRoundTwoTests {
         try BoxReviewFixesTests.put(box, "node_modules/pkg/index.js", "x\n")
         try BoxReviewFixesTests.put(box, "rust/target/debug/app", "bin\n")
         let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast).get()
-        let paths = Set(review.items.flatMap(\.changes).map(\.relative))
+        // Both sides were written after `startedAt`: the edit is listed as
+        // one of yours kept; what matters is that it is listed at all.
+        let paths = Set((review.items.flatMap(\.changes) + review.yours).map(\.relative))
         #expect(paths.contains("docs/target/plan.md"))
         #expect(paths.contains("notes/node_modules"))
         #expect(paths.contains { $0.hasPrefix("node_modules") || $0.hasPrefix("rust/target") } == false)

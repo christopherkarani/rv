@@ -204,7 +204,7 @@ package enum BoxGuestPlan {
     /// `.git/packed-refs` without rv's own refs (and the peeled line that
     /// follows one), as it comes home.
     package static func packedRefsWithoutSeatRefs(_ bytes: [UInt8]) -> [UInt8] {
-        var out: [UInt8] = []
+        var kept: [ArraySlice<UInt8>] = []
         var droppedLast = false
         for line in bytes.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
             if line.first == UInt8(ascii: "^"), droppedLast { continue }
@@ -216,11 +216,9 @@ package enum BoxGuestPlan {
                     continue
                 }
             }
-            out += line
-            out.append(UInt8(ascii: "\n"))
+            kept.append(line)
         }
-        if bytes.last != UInt8(ascii: "\n"), out.last == UInt8(ascii: "\n") { out.removeLast() }
-        return out
+        return Array(kept.joined(separator: [UInt8(ascii: "\n")]))
     }
 
     package enum Refusal: Error, Equatable, Sendable {
