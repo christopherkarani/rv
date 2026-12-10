@@ -15,6 +15,15 @@
  * and forwards every connection to guest 127.0.0.1:<port>, where the
  * agent's dev server listens. Both kinds share RV_RELAY_MAX_PAIRS.
  *
+ *                  [fwd=<absolute unix socket path>]
+ *
+ * At most one `fwd=` socket, outside RV_RELAY_MAX_PAIRS, for box ports
+ * found while the VM runs (BoxPortForward.swift). The relay listens on the
+ * socket (mode 0600, root's) and reads one line per connection: `list`
+ * answers with /proc/net/tcp and /proc/net/tcp6 as they are, then closes;
+ * a port number joins the connection to guest 127.0.0.1:<port> (::1 when
+ * that refuses). Anything else, or a connect nobody answers, closes.
+ *
  * It is the container's init process. With no pairs it only idles, so a
  * launch without relayed services still has a long-lived init.
  *
@@ -51,6 +60,7 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
 #include <sys/un.h>
 #include <sys/wait.h>
@@ -291,6 +301,102 @@ static void serve_connection(int client, const struct relay_pair *pair) {
     _exit(0);
 }
 
+static int connect_loopback6(int port) {
+    int fd = socket(AF_INET6, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return -1;
+    }
+    struct sockaddr_in6 address;
+    memset(&address, 0, sizeof(address));
+    address.sin6_family = AF_INET6;
+    address.sin6_port = htons((unsigned short)port);
+    address.sin6_addr.s6_addr[15] = 1;
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+/* Reads one line of at most 15 bytes, byte by byte so nothing after the
+ * newline is consumed. Returns its length without the newline, or -1. */
+static int read_request_line(int fd, char *line, size_t capacity) {
+    size_t used = 0;
+    while (used + 1 < capacity) {
+        char c;
+        ssize_t got = read(fd, &c, 1);
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got != 1) {
+            return -1;
+        }
+        if (c == '\n') {
+            line[used] = '\0';
+            return (int)used;
+        }
+        line[used++] = c;
+    }
+    return -1;
+}
+
+static void copy_file_to(const char *path, int to) {
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return;
+    }
+    char buffer[8192];
+    for (;;) {
+        ssize_t got = read(fd, buffer, sizeof(buffer));
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got <= 0 || write_all(to, buffer, got) != 0) {
+            break;
+        }
+    }
+    close(fd);
+}
+
+/* One connection on the fwd= socket (child process). */
+static void serve_forward(int client) {
+    struct timeval wait = {5, 0};
+    (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof(wait));
+    char line[16];
+    int length = read_request_line(client, line, sizeof(line));
+    if (length <= 0) {
+        close(client);
+        _exit(0);
+    }
+    if (strcmp(line, "list") == 0) {
+        copy_file_to("/proc/net/tcp", client);
+        copy_file_to("/proc/net/tcp6", client);
+        close(client);
+        _exit(0);
+    }
+    char *end = NULL;
+    errno = 0;
+    long port = strtol(line, &end, 10);
+    if (errno != 0 || end == line || *end != '\0' || port < 1 || port > 65535) {
+        close(client);
+        _exit(0);
+    }
+    struct timeval forever = {0, 0};
+    (void)setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &forever, sizeof(forever));
+    int upstream = connect_loopback((int)port);
+    if (upstream < 0) {
+        upstream = connect_loopback6((int)port);
+    }
+    if (upstream < 0) {
+        close(client);
+        _exit(0);
+    }
+    splice_pair(client, upstream);
+    close(upstream);
+    close(client);
+    _exit(0);
+}
+
 static int exec_when_sized(int argc, char **argv) {
     if (argc < 1 || argv[0][0] != '/') {
         fprintf(stderr, "usage: rv-guest-relay --exec-sized <absolute path> [args...]\n");
@@ -391,6 +497,23 @@ int main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "--exec-group") == 0) {
         return exec_in_group(argc - 2, argv + 2);
     }
+    /* The one fwd= socket, pulled out before the pairs are counted. */
+    const char *forward_path = NULL;
+    int kept = 1;
+    for (int i = 1; i < argc; i++) {
+        if (strncmp(argv[i], "fwd=", 4) == 0) {
+            const char *path = argv[i] + 4;
+            if (forward_path != NULL || path[0] != '/' ||
+                strlen(path) >= sizeof(((struct sockaddr_un *)0)->sun_path)) {
+                fprintf(stderr, "rv-guest-relay: invalid relay %s\n", argv[i]);
+                return 1;
+            }
+            forward_path = path;
+            continue;
+        }
+        argv[kept++] = argv[i];
+    }
+    argc = kept;
     if (argc < 1 || argc - 1 > RV_RELAY_MAX_PAIRS) {
         fprintf(stderr, "usage: rv-guest-relay [[pub:]<port>=<unix socket path> ...] (at most %d)\n",
                 RV_RELAY_MAX_PAIRS);
@@ -430,21 +553,39 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
+    int forward_listener = -1;
+    if (forward_path != NULL) {
+        for (int i = 0; i < count; i++) {
+            if (strcmp(pairs[i].path, forward_path) == 0) {
+                fprintf(stderr, "rv-guest-relay: duplicate socket %s\n", forward_path);
+                return 1;
+            }
+        }
+        forward_listener = bind_unix(forward_path);
+        if (forward_listener < 0) {
+            fprintf(stderr, "rv-guest-relay: cannot listen on %s: %s\n", forward_path, strerror(errno));
+            return 1;
+        }
+    }
     if (write_all(STDOUT_FILENO, "ready\n", 6) != 0) {
         return 1;
     }
-    if (count == 0) {
+    if (count == 0 && forward_listener < 0) {
         for (;;) {
             pause();
         }
     }
-    struct pollfd fds[RV_RELAY_MAX_PAIRS];
+    struct pollfd fds[RV_RELAY_MAX_PAIRS + 1];
     for (int i = 0; i < count; i++) {
         fds[i].fd = pairs[i].listener;
         fds[i].events = POLLIN;
     }
+    /* A negative fd is ignored by poll. */
+    fds[count].fd = forward_listener;
+    fds[count].events = POLLIN;
+    fds[count].revents = 0;
     for (;;) {
-        if (poll(fds, (nfds_t)count, -1) < 0) {
+        if (poll(fds, (nfds_t)count + 1, -1) < 0) {
             if (errno == EINTR) {
                 continue;
             }
@@ -467,6 +608,20 @@ int main(int argc, char **argv) {
                 serve_connection(client, &pairs[i]);
             }
             close(client);
+        }
+        if (forward_listener >= 0 && (fds[count].revents & POLLIN) != 0) {
+            int client = accept(forward_listener, NULL, NULL);
+            if (client >= 0) {
+                pid_t child = fork();
+                if (child == 0) {
+                    for (int j = 0; j < count; j++) {
+                        close(pairs[j].listener);
+                    }
+                    close(forward_listener);
+                    serve_forward(client);
+                }
+                close(client);
+            }
         }
     }
 }

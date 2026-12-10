@@ -281,7 +281,9 @@ final class PublishRelay: Sendable {
         }
     }
 
-    private static func bindLoopback(port: Int) -> Int32? {
+    /// 127.0.0.1:<port>, nil when the Mac already uses it. Shared with
+    /// ``BoxPortForwarder``.
+    static func bindLoopback(port: Int) -> Int32? {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
