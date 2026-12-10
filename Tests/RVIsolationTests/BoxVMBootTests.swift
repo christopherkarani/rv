@@ -86,15 +86,23 @@ struct BoxVMBootTests {
         #expect(plan.homeStageShare == Self.layout.homeStage)
     }
 
-    @Test func laterBootsNeitherShareNorCopy() throws {
+    @Test func laterBootsShareTheFolderToRefreshNotToCopy() throws {
         let plan = try BoxVMBoot.plan(
             request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: true,
             treeBytes: 0, servicePorts: [41000], grants: BoxPortGrants()
         ).get()
-        #expect(plan.sourceShare == nil)
+        // Live folder: every start reads the folder's changes, then the
+        // share goes before anything else runs.
+        #expect(plan.sourceShare == "/Users/me/app")
         #expect(!plan.planText.contains("seed\t"))
-        #expect(!plan.planText.contains("unmount\t"))
+        #expect(plan.planText.contains(
+            "refresh\t/run/rv/source\t/rv/project/tree\t/rv/project/.rv-synced\nunmount\t/run/rv/source\n"))
         #expect(plan.homeStageShare == Self.layout.homeStage)
+    }
+
+    @Test func exportLeavesEverySkippedFolderOut() {
+        let arguments = BoxProjectExport.guestArguments(projectPath: "/Users/me/app")
+        for folder in BoxGuestPlan.copySkippedFolders { #expect(arguments.contains("--exclude=\(folder)")) }
     }
 
     @Test func disksAttachInContainerizationOrder() throws {

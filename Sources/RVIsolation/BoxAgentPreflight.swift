@@ -64,23 +64,10 @@ package enum BoxAgentPreflight {
             projectSeeded: seeded, imageDownloadBytes: 0, macOnlyMarkers: [])
     }
 
-    /// Bytes of regular files under `project`, links not followed, counted
-    /// up to `treeFileCap` files.
+    /// Bytes the box copies of `project` (``BoxCopySize``: links not
+    /// followed, build folders and caches left out), counted up to
+    /// `treeFileCap` names.
     static func treeBytes(_ project: String) -> UInt64 {
-        guard let walker = FileManager.default.enumerator(
-            at: URL(fileURLWithPath: project, isDirectory: true),
-            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey], options: [])
-        else { return 0 }
-        var total: UInt64 = 0
-        var count = 0
-        for case let url as URL in walker {
-            guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-                values.isRegularFile == true
-            else { continue }
-            total += UInt64(max(values.fileSize ?? 0, 0))
-            count += 1
-            if count >= treeFileCap { break }
-        }
-        return total
+        BoxCopySize.measure(project, maxNames: treeFileCap).bytes
     }
 }

@@ -11,10 +11,29 @@
 #                                  blkid finds no signature on it at all);
 #                                  skipped when dir is already a mountpoint
 #   seed  <src> <dest> <marker>    copy src into dest once, then write marker
+#                                  and the sync state .rv-synced beside it
+#   refresh <src> <dest> <state>   bring what changed in src since the last
+#                                  seed or refresh into dest (live folder);
+#                                  what the box changed itself stays
 #   bind  <src> <target>           bind-mount src over target
 #   own   <dir>                    give the guest user the directory itself
 #   unmount <dir>                  unmount a share (the seed source) so the
 #                                  warm VM cannot read it after the seed
+#
+# Live folder (refresh). The source is rv's masked copy of your folder.
+# <state> holds, per name, what the Mac last gave the box (kind, mode and
+# sha256 or link target) and the box's stamp right after (mode, size,
+# mtime). At each boot after the first:
+#   - changed in the folder, untouched in the box: the folder's version is
+#     copied in; a name deleted in the folder is deleted in the box;
+#   - changed on both sides: the box's version stays, and one line names
+#     it (once per change in the folder);
+#   - only in the box (never from the folder): never touched.
+# A folder deleted on the Mac goes only once empty, so what the box made
+# inside it stays. Names with a tab, newline or backslash are left as they
+# are. Folders in skipped_folders (BoxGuestPlan.copySkippedFolders) are
+# never copied or compared, at any depth. Lines for the owner go to
+# stdout and start with "rv: ".
 #
 # Some of these paths sit on disks the agent writes (/rv/build/<folder>,
 # <project>/node_modules), and they persist from one boot to the next: a
@@ -69,11 +88,12 @@ is_volume_bookkeeping() {
     return 1
 }
 # Copies the tree at $1 into $2, entry by entry, leaving out the volume's
-# bookkeeping at the top. --remove-destination: a link left in an earlier
+# bookkeeping and the skipped folders at the top (rv's box copy already
+# left them out at every depth). --remove-destination: a link left in an earlier
 # copy is replaced, not written through (a link to a directory fails).
 seed_copy() {
     if [ "$dry" = 1 ]; then
-        echo "cp -a --no-preserve=ownership --remove-destination $1/* $2/ (each top entry but volume bookkeeping)"
+        echo "cp -a --no-preserve=ownership --remove-destination $1/* $2/ (each top entry but volume bookkeeping and skipped folders)"
         return 0
     fi
     for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
@@ -81,9 +101,300 @@ seed_copy() {
         # An unmatched glob stays as its own pattern.
         [ -e "$entry" ] || [ -L "$entry" ] || continue
         is_volume_bookkeeping "$name" && continue
+        is_skipped_folder "$name" && continue
         cp -a --no-preserve=ownership --remove-destination "$entry" "$2/"
     done
 }
+# Folder names never copied into the box, at any depth. Same list as
+# BoxGuestPlan.copySkippedFolders (a Swift test compares them).
+skipped_folders="node_modules .venv target .build .next .nuxt .svelte-kit .turbo .parcel-cache .gradle .tox __pycache__ .pytest_cache .mypy_cache .ruff_cache DerivedData"
+is_skipped_folder() {
+    for skipped in $skipped_folders; do
+        [ "$1" = "$skipped" ] && return 0
+    done
+    return 1
+}
+
+# Every name under $1 the live folder compares, one line each:
+#   path TAB kind TAB stamp TAB link-target
+# kind is f, d or l (find %y); stamp is "mode size mtime". Never follows a
+# link, never leaves the file system. Left out: skipped folders at any
+# depth, the volume's bookkeeping at the top, names with a tab, newline or
+# backslash, links whose target has a tab or newline, .git/worktrees,
+# other file types.
+list_tree() {
+    set -- "$1" \( -name "*$newline*" -o -name "*$tab*" -o -name '*\\*' \
+        -o -lname "*$newline*" -o -lname "*$tab*"
+    for skipped in $skipped_folders; do set -- "$@" -o -name "$skipped"; done
+    for top in .fseventsd .Trashes .Spotlight-V100 .TemporaryItems .DocumentRevisions-V100 .vol \
+        '.HFS+ Private Directory Data' .apdisk .metadata_never_index; do
+        set -- "$@" -o -path "./$top"
+    done
+    # Each checkout's own worktree records, as homecoming leaves them out.
+    set -- "$@" -o -path ./.git/worktrees
+    root=$1; shift
+    (cd "$root" && LC_ALL=C find . -xdev -mindepth 1 "$@" \) -prune -o \
+        \( -type f -o -type d -o -type l \) -printf '%P\t%y\t%m %s %T@\t%l\n')
+}
+
+# "H TAB path TAB sha256" for each regular file a list_tree listing names.
+hash_files() {
+    root=$1 listing=$2
+    awk -F '\t' '$2 == "f" { print $1 }' "$listing" \
+        | (cd "$root" && LC_ALL=C xargs -r -d '\n' sha256sum --) \
+        | awk '{ print "H\t" substr($0, 67) "\t" substr($0, 1, 64) }'
+}
+
+# The state entry's box stamp for a list_tree line's fields: folders
+# change mtime with every name in them, so only their mode counts; a link
+# counts by its target.
+stamp_program='
+function boxstamp(kind, stamp, link,   parts) {
+    split(stamp, parts, " ")
+    if (kind == "d") return "d " parts[1]
+    if (kind == "l") return "l " link
+    return "f " stamp
+}
+function contentid(kind, stamp, link, hash,   parts) {
+    split(stamp, parts, " ")
+    if (kind == "f") return "f:" parts[1] ":" hash
+    if (kind == "d") return "d:" parts[1]
+    return "l:" link
+}'
+
+# Writes the sync state for every name in the tree at $1: what the box
+# holds now is what the Mac gave it (right after a seed).
+record_all() {
+    tree=$1 state=$2 scratch=$3
+    list_tree "$tree" > "$scratch/guest"
+    hash_files "$tree" "$scratch/guest" > "$scratch/guest-hash"
+    { sed "s/^/G$tab/" "$scratch/guest"; cat "$scratch/guest-hash"; } | awk -F '\t' "$stamp_program"'
+        $1 == "H" { hash[$2] = $3; next }
+        $1 == "G" { kind[$2] = $3; stamp[$2] = $4; link[$2] = $5; order[++n] = $2 }
+        END {
+            for (i = 1; i <= n; i++) {
+                p = order[i]
+                print p "\t" kind[p] "\t" contentid(kind[p], stamp[p], link[p], hash[p]) "\t" boxstamp(kind[p], stamp[p], link[p])
+            }
+        }' > "$scratch/state"
+    write_state "$scratch/state" "$state"
+}
+
+# Replaces the state file (temp file, then rename), never through a link.
+write_state() {
+    has_link "$2" && fail "sync state $2 goes through a symbolic link"
+    temporary="${2%/*}/.rv-synced.$$.tmp"
+    rm -f "$temporary"
+    cp "$1" "$temporary" && chmod 600 "$temporary" && mv -f "$temporary" "$2" \
+        || fail "cannot write the sync state $2"
+}
+
+# The decision for each name, from tagged lines on stdin:
+#   S path kind content-id box-stamp   the sync state
+#   M path kind stamp target           the Mac's tree now (the share)
+#   G path kind stamp target           the box's tree now
+#   H path sha256                      the Mac's file hashes
+# Prints one action per name that needs one:
+#   K path kind id stamp   keep this state entry
+#   W path kind id         copy the Mac's version in
+#   D path kind            the Mac deleted it: delete it in the box
+#   R path kind id         both sides hold the same: record it
+#   C path id oldstamp     both changed a file: same bytes or not
+#   X path kind id stamp   both changed: the box's stays (id - : forget it)
+#   Y path kind id stamp   like X, inside a .git the box keeps whole
+decide() {
+    awk -F '\t' "$stamp_program"'
+    function inbox(p) {
+        if (p in sid) return (p in gkind) ? (boxstamp(gkind[p], gstamp[p], glink[p]) != sstamp[p]) : 1
+        return (p in gkind)
+    }
+    function ingit(p) { return p == ".git" || substr(p, 1, 5) == ".git/" }
+    function isref(p) { return p == ".git/HEAD" || p == ".git/packed-refs" || substr(p, 1, 10) == ".git/refs/" }
+    $1 == "S" { skind[$2] = $3; sid[$2] = $4; sstamp[$2] = $5; all[$2] = 1; next }
+    $1 == "M" { mkind[$2] = $3; mstamp[$2] = $4; mlink[$2] = $5; all[$2] = 1; next }
+    $1 == "G" { gkind[$2] = $3; gstamp[$2] = $4; glink[$2] = $5; all[$2] = 1; next }
+    $1 == "H" { mhash[$2] = $3; next }
+    END {
+        # Git history moves as a whole: the box committed or switched
+        # branches (a ref changed in the box), so it keeps its .git; else
+        # the Mac'"'"'s commits come in, index and all.
+        boxgit = 0
+        for (p in all) if (isref(p) && inbox(p)) boxgit = 1
+        for (p in all) {
+            s = (p in sid); m = (p in mkind); g = (p in gkind)
+            id = m ? contentid(mkind[p], mstamp[p], mlink[p], mhash[p]) : ""
+            boxChanged = inbox(p)
+            macChanged = s ? (m ? (id != sid[p]) : 1) : m
+            old = s ? sstamp[p] : "-"
+            if (macChanged && ingit(p)) {
+                if (boxgit) {
+                    print "Y\t" p "\t" (m ? mkind[p] : gkind[p]) "\t" (m ? id : "-") "\t" old
+                    continue
+                }
+                boxChanged = 0
+            }
+            if (!macChanged) {
+                if (s) print "K\t" p "\t" skind[p] "\t" sid[p] "\t" sstamp[p]
+            } else if (!boxChanged) {
+                if (m) print "W\t" p "\t" mkind[p] "\t" id
+                else if (g) print "D\t" p "\t" gkind[p]
+            } else if (m && g) {
+                if (mkind[p] == "f" && gkind[p] == "f") print "C\t" p "\t" id "\t" old
+                else if (mkind[p] == gkind[p] && id == contentid(gkind[p], gstamp[p], glink[p], "")) print "R\t" p "\t" mkind[p] "\t" id
+                else print "X\t" p "\t" mkind[p] "\t" id "\t" old
+            } else if (m) {
+                # The box deleted it and the Mac changed it: it stays deleted.
+                print "X\t" p "\t" mkind[p] "\t" id "\t" old
+            } else if (g) {
+                # The Mac deleted it and the box changed it: now the box own.
+                print "X\t" p "\t" gkind[p] "\t-\t-"
+            }
+        }
+    }'
+}
+
+note_link() {
+    echo "rv-box-init: left $1 alone: its path goes through a link" >&2
+}
+
+# Deletes what the Mac deleted (list: path TAB kind, deepest first). A
+# folder goes only once empty. Prints how many went.
+refresh_deletions() {
+    dest=$1 list=$2 gone=0
+    while IFS="$tab" read -r path kind; do
+        [ -n "$path" ] || continue
+        entry="${dest:?}/${path:?}"
+        if has_link "$(dirname "$entry")"; then note_link "$path"; continue; fi
+        if [ "$kind" = d ]; then
+            [ -d "$entry" ] && [ ! -L "$entry" ] || continue
+            rmdir -- "$entry" 2>/dev/null || continue
+        else
+            rm -f -- "$entry" || continue
+        fi
+        gone=$((gone + 1))
+    done < "$list"
+    echo "$gone"
+}
+
+# Copies the Mac's version of each name in (list: path TAB kind TAB id,
+# shallowest first). Records what it took in $4; a name it could not
+# place as the Mac has it goes to $5 as both-changed. Prints the count.
+refresh_writes() {
+    src=$1 dest=$2 list=$3 record=$4 kept=$5 done_count=0
+    while IFS="$tab" read -r path kind id; do
+        [ -n "$path" ] || continue
+        target="${dest:?}/${path:?}"
+        parent=$(dirname "$target")
+        if has_link "$parent"; then note_link "$path"; continue; fi
+        if ! mkdir -p "$parent" 2>/dev/null || has_link "$parent"; then
+            echo "$path" >> "$kept"
+            continue
+        fi
+        if [ -d "$target" ] && [ ! -L "$target" ]; then
+            if [ "$kind" = d ]; then
+                chmod "${id#d:}" "$target" || continue
+                printf '%s\t%s\t%s\n' "$path" "$kind" "$id" >> "$record"
+                done_count=$((done_count + 1))
+                continue
+            fi
+            # A folder the Mac made a file: only an empty one gives way.
+            if ! rmdir -- "$target" 2>/dev/null; then
+                echo "$path" >> "$kept"
+                continue
+            fi
+        fi
+        if [ "$kind" = d ]; then
+            rm -f -- "$target" && mkdir -- "$target" && chmod "${id#d:}" "$target" || continue
+        else
+            cp -a --no-preserve=ownership --remove-destination -- "$src/$path" "$target" || continue
+        fi
+        chown -h "$user:$user" "$target"
+        printf '%s\t%s\t%s\n' "$path" "$kind" "$id" >> "$record"
+        done_count=$((done_count + 1))
+    done < "$list"
+    echo "$done_count"
+}
+
+# Brings what changed in the share $1 into the tree $2 (see "Live folder").
+refresh_tree() {
+    src=$1 dest=$2 state=$3
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/rv-refresh.XXXXXX")
+    list_tree "$src" > "$scratch/mac"
+    list_tree "$dest" > "$scratch/guest"
+    hash_files "$src" "$scratch/mac" > "$scratch/mac-hash"
+    : > "$scratch/known"
+    if [ -f "$state" ] && ! has_link "$state"; then
+        awk -F '\t' -v OFS='\t' 'NF == 4 { print "S", $0 }' "$state" > "$scratch/known"
+    fi
+    { cat "$scratch/known"; sed "s/^/M$tab/" "$scratch/mac"; sed "s/^/G$tab/" "$scratch/guest"
+      cat "$scratch/mac-hash"; } | decide > "$scratch/actions"
+    # Files changed on both sides: equal bytes are no conflict.
+    awk -F '\t' '$1 == "C" { print $2 "\tf" }' "$scratch/actions" > "$scratch/both"
+    hash_files "$dest" "$scratch/both" > "$scratch/both-hash"
+    : > "$scratch/record"
+    : > "$scratch/kept"
+    awk -F '\t' '$1 == "D" { print $2 "\t" $3 }' "$scratch/actions" | LC_ALL=C sort -r > "$scratch/delete"
+    removed=$(refresh_deletions "$dest" "$scratch/delete")
+    awk -F '\t' '$1 == "W" { print $2 "\t" $3 "\t" $4 }' "$scratch/actions" | LC_ALL=C sort > "$scratch/write"
+    changed=$(refresh_writes "$src" "$dest" "$scratch/write" "$scratch/record" "$scratch/kept")
+    # The new state: entries kept as they were; names the box took from
+    # the Mac (or already held as the Mac has them) with the box stamp they
+    # have now; both-changed names with the Mac version seen and the old
+    # stamp, so the box's version stays its own until the Mac changes again.
+    list_tree "$dest" > "$scratch/guest"
+    { cat "$scratch/both-hash"; sed "s/^/G$tab/" "$scratch/guest"; sed "s/^/T$tab/" "$scratch/record"
+      cat "$scratch/actions"; } | awk -F '\t' -v kept="$scratch/kept" "$stamp_program"'
+        $1 == "H" { boxhash[$2] = $3; next }
+        $1 == "G" { gkind[$2] = $3; gstamp[$2] = $4; glink[$2] = $5; next }
+        $1 == "T" || $1 == "R" { took[$2] = $3 "\t" $4; next }
+        $1 == "K" { print $2 "\t" $3 "\t" $4 "\t" $5; next }
+        $1 == "C" {
+            split($3, parts, ":")
+            if (($2 in boxhash) && parts[3] == boxhash[$2]) { took[$2] = "f\t" $3; next }
+            print $2 >> kept
+            if ($4 != "-") print $2 "\tf\t" $3 "\t" $4
+            else print $2 "\tf\t" $3 "\t-"
+            next
+        }
+        $1 == "X" || $1 == "Y" {
+            if ($1 == "X") print $2 >> kept
+            else gitkept = 1
+            if ($4 != "-") print $2 "\t" $3 "\t" $4 "\t" $5
+            next
+        }
+        END {
+            for (p in took) {
+                if (!(p in gkind)) continue
+                print p "\t" took[p] "\t" boxstamp(gkind[p], gstamp[p], glink[p])
+            }
+            if (gitkept) print "" > (kept ".git")
+        }' > "$scratch/state"
+    write_state "$scratch/state" "$state"
+    if [ "$changed" -gt 0 ] || [ "$removed" -gt 0 ]; then
+        echo "rv: brought your folder's changes into the box ($changed updated, $removed removed)"
+    fi
+    if [ -s "$scratch/kept" ]; then
+        count=$(LC_ALL=C sort -u "$scratch/kept" | wc -l | tr -d ' ')
+        names=$(LC_ALL=C sort -u "$scratch/kept" | head -n 3 | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }')
+        more=
+        [ "$count" -gt 3 ] && more=" and $((count - 3)) more"
+        echo "rv: kept the box's own version of $names$more, changed in the box and in your folder"
+    fi
+    if [ -e "$scratch/kept.git" ]; then
+        echo "rv: kept the box's own git history (it has commits of its own); new commits in your folder are not in the box"
+    fi
+    rm -rf -- "${scratch:?}"
+}
+
+# After a seed: the sync state $2 records the whole tree $1.
+seed_state() {
+    [ "$dry" = 1 ] && { echo "record the sync state $2"; return 0; }
+    no_links "$2"
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/rv-seed.XXXXXX")
+    record_all "$1" "$2" "$scratch"
+    rm -rf -- "${scratch:?}"
+}
+
 absolute() {
     case "$1" in
         /*) ;;
@@ -279,8 +590,29 @@ while IFS="$tab" read -r verb a b c extra || [ -n "${verb:-}" ]; do
             no_links "$b" "$c"
             seed_copy "$a" "$b"
             run chown -hR "$user:$user" "$b"
+            # The refresh step reads it: beside the marker, by that name.
+            seed_state "$b" "${c%/*}/.rv-synced"
             run sync
             run touch "$c"
+            ;;
+        refresh)
+            absolute "$a"; absolute "$b"; absolute "$c"
+            if [ "$dry" = 1 ]; then
+                echo "refresh $b from $a (state $c): copy what changed on the Mac, keep what the box changed"
+                continue
+            fi
+            no_links "$b" "$c"
+            if [ -d "$b" ]; then
+                refresh_tree "$a" "$b" "$c"
+            else
+                # A disk that lost its tree: copy the folder whole again.
+                mkdir -p "$b"
+                no_links "$b" "$c"
+                seed_copy "$a" "$b"
+                chown -hR "$user:$user" "$b"
+                seed_state "$b" "$c"
+            fi
+            sync
             ;;
         bind)
             absolute "$a"; absolute "$b"; [ -z "${c:-}" ] || fail "line $line_number: bind takes 2 fields"

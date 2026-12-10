@@ -496,6 +496,11 @@ func directoryNames(_ dirfd: Int32, isWorkspaceRoot: Bool) -> [String]? {
     }
     var names: [String] = []
     for name in listed {
+        // Build folders and caches (`BoxGuestPlan.copySkippedFolders`) stay
+        // out of the box copy at any depth. Every walk reads names here (the
+        // snapshot, the copy, the publish walk, the saved-tree checks,
+        // abandonment), so publish never sees, writes or removes them.
+        if BoxGuestPlan.skipsInCopy(name) { continue }
         // Volume bookkeeping is never workspace content. On filesystems
         // that ignore ownership (workspace volumes) the owner gate cannot
         // distinguish the daemon's copy, so root-level daemon names skip

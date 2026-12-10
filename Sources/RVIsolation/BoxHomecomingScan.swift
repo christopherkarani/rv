@@ -147,7 +147,8 @@ public enum BoxHomecomingScan {
         return BoxLineDiff.count(old: before, new: after)
     }
 
-    /// Every name under `root`, keyed by its path relative to `root`.
+    /// Every name under `root`, keyed by its path relative to `root`;
+    /// the folders no box copy holds are left out at any depth.
     static func walk(
         _ root: String, budget: Int, skipAtRoot: (String) -> Bool
     ) -> Result<[String: BoxTreeEntry], Failure> {
@@ -161,6 +162,9 @@ public enum BoxHomecomingScan {
             }
             for name in names.sorted() {
                 if relative.isEmpty, skipAtRoot(name) { continue }
+                // No box copy holds these (BoxGuestPlan.copySkippedFolders),
+                // so the review neither lists nor touches them on either side.
+                if BoxGuestPlan.skipsInCopy(name) { continue }
                 let child = relative.isEmpty ? name : relative + "/" + name
                 guard let found = entry(at: root + "/" + child) else {
                     return .failure(.unreadable(root + "/" + child))
@@ -180,7 +184,8 @@ public enum BoxHomecomingScan {
         walk(root, budget: maxEntries, skipAtRoot: { _ in false }).map(BoxTreeState.init)
     }
 
-    /// The device, inode and link count of every name under `root`.
+    /// The device, inode and link count of every name under `root` but
+    /// the folders no box copy holds (the snapshot leaves them out too).
     static func stamps(_ root: String) -> Result<[String: BoxInodeStamp], Failure> {
         var stamps: [String: BoxInodeStamp] = [:]
         var pending = [""]
@@ -189,7 +194,7 @@ public enum BoxHomecomingScan {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
                 return .failure(.unreadable(directory))
             }
-            for name in names {
+            for name in names where BoxGuestPlan.skipsInCopy(name) == false {
                 let child = relative.isEmpty ? name : relative + "/" + name
                 var info = stat()
                 guard (root + "/" + child).contains("\0") == false, lstat(root + "/" + child, &info) == 0 else {
