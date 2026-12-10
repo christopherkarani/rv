@@ -13,6 +13,8 @@ public enum MCPHostConfigLocation: String, CaseIterable, Sendable {
     case opencodeUserJSONC
     case geminiUser
     case antigravityUser
+    /// Antigravity CLI's global MCP file (`agy mcp add` writes it).
+    case antigravityCLIUser
     case vscodeUser
     case windsurfUser
     case museUser
@@ -42,7 +44,7 @@ public enum MCPHostConfigLocation: String, CaseIterable, Sendable {
         case .codexUser: "codex"
         case .opencodeUser, .opencodeUserJSONC, .opencodeProject: "opencode"
         case .geminiUser, .geminiProject: "gemini"
-        case .antigravityUser: "antigravity"
+        case .antigravityUser, .antigravityCLIUser: "antigravity"
         case .vscodeUser, .vscodeProject: "vscode"
         case .windsurfUser: "windsurf"
         case .museUser: "muse"
@@ -59,6 +61,7 @@ public enum MCPHostConfigLocation: String, CaseIterable, Sendable {
         case .opencodeUserJSONC: .home([".config", "opencode", "opencode.jsonc"])
         case .geminiUser: .home([".gemini", "settings.json"])
         case .antigravityUser: .home([".gemini", "antigravity", "mcp_config.json"])
+        case .antigravityCLIUser: .home([".gemini", "config", "mcp_config.json"])
         case .vscodeUser: .home(MCPHostConfigPaths.vscodeUserComponents)
         case .windsurfUser: .home([".codeium", "windsurf", "mcp_config.json"])
         case .museUser: .home([".config", "muse", "settings.json"])

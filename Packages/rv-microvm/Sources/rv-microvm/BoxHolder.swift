@@ -12,9 +12,12 @@ import Synchronization
 /// socket (``BoxHolderPaths``). Every agent in the project runs in this one
 /// VM. The VM boots on the first agent and is shared by the agents that
 /// join while it runs; when the last session ends the project tree is left
-/// for rv to bring home and the VM stops, guest processes and relays to
-/// the Mac with it (``BoxWarmHolder``); the holder exits with it. The
-/// disks persist either way.
+/// for rv to bring home and the VM stays warm with its relays to the Mac
+/// shut (``BoxWarmHolder/lingers``), so the next run with the same rv ports
+/// (``BoxWarmPorts``) starts with no boot. It sleeps when idle, and stops
+/// (the holder exits with it) after a day asleep. A run that brings other
+/// ports joins a busy VM on a spare relay lane (``BoxSeatLanes``); an idle
+/// one boots again on that run's relays. The disks persist either way.
 ///
 /// The run keeps the owner's terminal: input, output, size and signals
 /// travel as ``BoxAttachFrame``s, so this process never holds a descriptor
@@ -22,11 +25,14 @@ import Synchronization
 /// detach keys leave one running.
 actor BoxHolder {
     private let options: BoxHoldOptions
-    private var core = BoxWarmHolder()
+    private var core = BoxWarmHolder(lingers: true)
     private var machine: BoxMachine?
     private var booting: Task<BoxMachine, Error>?
     private var sessions: [Int: BoxSession] = [:]
     private var owners: [ObjectIdentifier: Int] = [:]
+    /// Joining sessions' seats: worktree, branch, home, and the guest relay
+    /// of the lane they took.
+    private var seats: [Int: Seat] = [:]
     private var timer: Task<Void, Never>?
     private let origin = ContinuousClock.now
     private let done: OneShot
@@ -44,6 +50,10 @@ actor BoxHolder {
     // MARK: Requests
 
     func admit(_ request: BoxAttachRequest, from connection: BoxConnection) async {
+        if request.schema == BoxAttachRequest.turnSchema {
+            await turn(request, from: connection)
+            return
+        }
         guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
             let executable = request.command.first, executable.hasPrefix("/"),
             request.command.allSatisfy({ !$0.contains("\0") }),
@@ -76,12 +86,16 @@ actor BoxHolder {
             session.attach(connection)
             await connection.bind(session)
             await session.redraw()
-        case .start(let id, let ordinal, let stopFirst, let action, let ending):
+            writeRoster()
+        case .start(let id, let ordinal, let stopFirst, let action, let ending, let lane, let lanePorts):
             // Detached sessions whose rv services ended with their run:
             // they stop with the VM, which boots on this run's relays.
             for stale in ending {
                 sessions.removeValue(forKey: stale)?.finishInput()
                 owners = owners.filter { $0.value != stale }
+                // Its lane goes with the old VM; never close a lane number
+                // the next VM hands out again.
+                seats[stale] = nil
             }
             if !ending.isEmpty {
                 connection.note("the detached agent here ran behind rv services that ended with its run; it stopped, and this one starts on a fresh box")
@@ -97,15 +111,30 @@ actor BoxHolder {
                     await old.stop()
                 }
                 let booted = try await ensureMachine(action, request: request, connection: connection)
-                if let line = BoxEgressCheck.refusal(environment: request.environment, relayPorts: booted.plan.relayPorts) {
+                booted.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
+                if let line = BoxEgressCheck.refusal(
+                    environment: request.environment, relayPorts: booted.plan.relayPorts + lanePorts)
+                {
                     throw SetupError(line)
                 }
                 guard sessions[id] != nil else { return }
-                let directory = await seat(ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
-                if let token = request.homeStage, await booted.stageHome(token: token) == false {
+                // A run with other rv services: its own ports on a spare lane.
+                if let lane {
+                    guard let relay = await booted.openLane(lane, ports: lanePorts) else {
+                        throw SetupError("this box could not relay this agent's rv services; finish the other agents and run it again")
+                    }
+                    seats[id, default: Seat()].lane = (number: lane, relay: relay)
+                }
+                let directory = await seat(id, ordinal: ordinal, agent: request.agent, machine: booted, connection: connection)
+                let home = seats[id]?.home
+                if let token = request.homeStage, await booted.stageHome(token: token, home: home) == false {
                     connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
                 }
-                var configuration = booted.processConfiguration(for: request, workingDirectory: directory)
+                // Where `rv undo` stops: the tree as this session found it,
+                // in its own seat's record (found from its directory).
+                // Not awaited; the agent's first checkpoint waits its turn.
+                Task { _ = await booted.turn(.start, workingDirectory: directory) }
+                var configuration = booted.processConfiguration(for: request, workingDirectory: directory, home: home)
                 configuration.stdin = BoxSessionInput(session: session)
                 configuration.stdout = BoxSessionOutput(session: session, stderr: false)
                 if !request.terminal { configuration.stderr = BoxSessionOutput(session: session, stderr: true) }
@@ -138,14 +167,38 @@ actor BoxHolder {
                 connection.refuse("\(error)")
                 sessions[id] = nil
                 owners[ObjectIdentifier(connection)] = nil
-                if core.end(id, now: now) == .stop, let machine {
+                if await endSession(id) == .stop, let machine {
                     self.machine = nil
                     await machine.stop()
                 }
                 await stopIfUnused()
             }
+            writeRoster()
             reschedule()
         }
+    }
+
+    /// `rv undo` from the Mac (``BoxTurnVerb``): one fixed verb in the
+    /// guest while agents run here, its output and status back. It takes
+    /// no seat and boots nothing: with no agent running there is no turn
+    /// to rewind.
+    private func turn(_ request: BoxAttachRequest, from connection: BoxConnection) async {
+        guard request.project == options.project, let target = request.turnTarget else {
+            connection.refuse("the request does not match this project's box")
+            return
+        }
+        guard case .warm(_) = core.warmth, let machine else {
+            connection.refuse("no agent runs in this box now")
+            return
+        }
+        guard let run = await machine.turn(target.verb, seat: target.seat) else {
+            connection.refuse("this box's image has no turn record yet; a newer rv agent image brings rv undo")
+            return
+        }
+        for frame in BoxAttachFrame.chunked(Array(run.stdout.utf8), BoxAttachFrame.stdout) { _ = connection.send(frame) }
+        for frame in BoxAttachFrame.chunked(Array(run.stderr.utf8), BoxAttachFrame.stderr) { _ = connection.send(frame) }
+        _ = connection.send(.exit(run.status))
+        connection.shutdown()
     }
 
     func signal(_ number: Int32, from connection: BoxConnection) async {
@@ -166,6 +219,7 @@ actor BoxHolder {
         session.detach()
         connection.unbind()
         core.detach(id)
+        writeRoster()
         _ = connection.send(.detached)
         connection.shutdown()
     }
@@ -179,7 +233,7 @@ actor BoxHolder {
         guard let process = session.process else {
             // Still booting or seating: the admission sees it gone.
             sessions[id] = nil
-            if core.end(id, now: now) == .stop { await stopIdleMachine() }
+            if await endSession(id) == .stop { await stopIdleMachine() }
             reschedule()
             return
         }
@@ -197,6 +251,8 @@ actor BoxHolder {
         for session in sessions.values { session.finishInput() }
         sessions = [:]
         owners = [:]
+        seats = [:]
+        unlink(options.boxLayout.seatRoster)
         booting?.cancel()
         if let machine {
             self.machine = nil
@@ -204,6 +260,11 @@ actor BoxHolder {
         }
         core.lost()
         done.signal(true)
+    }
+
+    /// A line for every attached session (box ports opened on the Mac).
+    private func noteAll(_ line: String) {
+        for session in sessions.values { session.note(line) }
     }
 
     // MARK: Internals
@@ -222,6 +283,12 @@ actor BoxHolder {
                 let booted = try await task.value
                 booting = nil
                 machine = booted
+                // The boot copied or refreshed the guest tree from the box
+                // volume: the launch's record of that volume is now what
+                // the guest holds, the baseline its edits come home against.
+                let layout = options.boxLayout
+                _ = rename(layout.homecomingNextBaseline, layout.homecomingBaseline)
+                booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
                 core.ready(now: now)
                 return booted
             } catch {
@@ -253,15 +320,45 @@ actor BoxHolder {
         }
     }
 
-    /// The working directory: the project for the first agent, a git
-    /// worktree beside it for each one that joins while others run.
-    private func seat(ordinal: Int, agent: String, machine: BoxMachine, connection: BoxConnection) async -> String {
+    /// The working directory: the project for the first agent; for each
+    /// one that joins while others run, a git worktree beside it on its
+    /// own branch, `rv/<agent>-<n>`, with its own home. A project that is
+    /// not a git repository has no worktrees: the agent shares the tree
+    /// (rv asked the owner before it started), still with its own home.
+    private func seat(_ id: Int, ordinal: Int, agent: String, machine: BoxMachine, connection: BoxConnection) async -> String {
         guard let directory = BoxAgentSeat.workingDirectory(projectPath: options.project, agent: agent, ordinal: ordinal),
-            directory != options.project
+            directory != options.project, let name = BoxAgentSeat.seatName(agent: agent, ordinal: ordinal),
+            let branch = BoxAgentSeat.branch(agent: agent, ordinal: ordinal)
         else { return options.project }
-        if await machine.prepareSeat(directory) { return directory }
-        connection.note("another agent is working here; this one shares the project tree (no git worktree)")
-        return options.project
+        let home = BoxAgentSeat.homeDirectory(home: machine.plan.home, seat: name)
+        // Its own home either way: the staged files name its own rv services.
+        seats[id, default: Seat()].home = home
+        guard await machine.prepareSeat(directory, branch: branch, home: home) else {
+            connection.note(BoxSeatLines.sharedTree)
+            return options.project
+        }
+        seats[id, default: Seat()].worktree = (directory: directory, name: name, branch: branch)
+        connection.note(BoxSeatLines.joined(branch: branch))
+        return directory
+    }
+
+    /// Closes the session's lane, if it had one, and forgets its seat.
+    private func releaseSeat(_ id: Int) async {
+        guard let seat = seats.removeValue(forKey: id) else { return }
+        if let lane = seat.lane { await machine?.closeLane(lane.number, relay: lane.relay) }
+    }
+
+    /// The seats as `rv box list` reads them (``BoxSeatRoster``).
+    private func writeRoster() {
+        let layout = options.boxLayout
+        guard !core.sessions.isEmpty else {
+            unlink(layout.seatRoster)
+            return
+        }
+        let roster = BoxSeatRoster.of(
+            core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid())
+        guard let data = try? JSONEncoder().encode(roster) else { return }
+        try? writeAtomically(String(decoding: data, as: UTF8.self), to: layout.seatRoster)
     }
 
     private func watch(_ id: Int, _ process: LinuxProcess) async {
@@ -273,18 +370,39 @@ actor BoxHolder {
         }
         try? await process.delete()
         // Homecoming (1.8): the tree goes beside the disks before the run
-        // hears the exit, so rv finds it when the runtime ends.
-        if sessions[id] != nil, let machine, await machine.exportProject(to: options.boxLayout) == false {
-            sessions[id]?.note("the box's edits could not be left for rv to bring home; they stay in the box")
+        // hears the exit, so rv finds it when the runtime ends. A joining
+        // agent's worktree goes as a bundle of its branch instead: the
+        // tree is still the other agents' to finish.
+        if sessions[id] != nil, let machine {
+            if let worktree = seats[id]?.worktree {
+                if await machine.exportSeat(worktree: worktree.directory, seat: worktree.name, to: options.boxLayout) == false {
+                    sessions[id]?.note("\(worktree.branch) could not be left for rv to bring home; it stays in the box")
+                }
+            } else if await machine.exportProject(to: options.boxLayout) == false {
+                sessions[id]?.note("the box's edits could not be left for rv to bring home; they stay in the box")
+            }
         }
         sessions[id]?.finish(status: status)
         sessions[id] = nil
         owners = owners.filter { $0.value != id }
-        if core.end(id, now: now) == .stop {
+        if await endSession(id) == .stop {
             await stopIdleMachine()
             return
         }
         reschedule()
+    }
+
+    /// Ends `id` everywhere: its lane closes and its seat goes, the
+    /// bookkeeping drops it, and the roster follows. A boot relay whose
+    /// port no live session relays any more shuts (the run that brought it
+    /// left; its Mac port may change hands); with no session left, a VM
+    /// kept warm shuts every relay and lane until the next run.
+    private func endSession(_ id: Int) async -> BoxVMAction {
+        await releaseSeat(id)
+        let action = core.end(id, now: now)
+        machine?.setRelays(openPorts: core.openRelayPorts, lanesOpen: core.relaysOpen)
+        writeRoster()
+        return action
     }
 
     /// The last session ended: the VM stops, its guest processes and its
@@ -338,6 +456,15 @@ actor BoxHolder {
 }
 
 // MARK: - Sessions
+
+/// What a joining session took beyond the project tree.
+struct Seat {
+    /// Its worktree, seat name and branch; nil in the shared tree.
+    var worktree: (directory: String, name: String, branch: String)?
+    var home: String?
+    /// Its relay lane and the guest relay listening for it.
+    var lane: (number: Int, relay: LinuxProcess)?
+}
 
 /// One agent's guest command and where its output goes.
 final class BoxSession: Sendable {

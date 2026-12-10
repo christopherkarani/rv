@@ -10,7 +10,7 @@ and `rv audit forward` emit, exported by the OCSF schema server for OCSF
 | File | Class | rv kinds |
 | --- | --- | --- |
 | `api_activity@host.json` | 6003 API Activity | `mcp.call`, `mcp.approval`, `secret.use` |
-| `application_lifecycle@host.json` | 6002 Application Lifecycle | `runtime.*`, `admission`, `workspace.*`, `agent.*`, `mcp.tool.changed`, `mcp.hosts.ungoverned`, `command.override`, `owner.action` |
+| `application_lifecycle@host.json` | 6002 Application Lifecycle | `runtime.*`, `admission`, `workspace.*`, `agent.*`, `mcp.tool.changed`, `mcp.hosts.ungoverned`, `egress.upload`, `command.override`, `owner.action` |
 | `detection_finding@host+security_control.json` | 2004 Detection Finding | `secret.misuse` |
 | `device_config_state_change@host.json` | 5019 Device Config State Change | `policy.changed`, `policy.managed`, `config.changed` |
 | `network_activity@host+security_control.json` | 4001 Network Activity | `egress.denied`, `egress.observed` |

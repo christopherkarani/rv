@@ -207,7 +207,7 @@ public struct MCPHostFile: Sendable, Equatable {
     static func setupFormat(_ location: MCPHostConfigLocation) -> Format? {
         let standard = Format.json(keyPath: ["mcpServers"], lenient: false, opencode: false)
         switch location {
-        case .claudeCodeUser, .claudeDesktopUser, .cursorUser, .geminiUser, .antigravityUser, .windsurfUser,
+        case .claudeCodeUser, .claudeDesktopUser, .cursorUser, .geminiUser, .antigravityUser, .antigravityCLIUser, .windsurfUser,
              .museUser, .claudeCodeProject, .cursorProject, .geminiProject:
             return standard
         case .codexUser:

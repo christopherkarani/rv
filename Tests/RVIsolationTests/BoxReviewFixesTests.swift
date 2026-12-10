@@ -308,15 +308,36 @@ extension BoxReviewFixesTests {
         FileManager.default.createFile(atPath: output.path, contents: nil)
         let handle = try FileHandle(forWritingTo: output)
         defer { try? handle.close() }
-        let arguments = BoxProjectExport.guestArguments(projectPath: root.path)
+        let arguments = macTar(BoxProjectExport.guestArguments(projectPath: root.path))
         let process = Process()
         process.executableURL = URL(fileURLWithPath: arguments[0])
         process.arguments = Array(arguments.dropFirst())
+        #if os(macOS)
+        process.environment = ["COPYFILE_DISABLE": "1", "PATH": "/usr/bin:/bin"]
+        #endif
         process.standardOutput = handle
         try process.run()
         process.waitUntilExit()
         #expect(process.terminationStatus == 0)
         return output
+    }
+
+    /// The guest argv is for GNU tar in the Linux guest. macOS bsdtar
+    /// refuses `--hard-dereference`/`--no-wildcards` and cannot write GNU
+    /// format, so the Mac stand-in writes ustar (same headers for the
+    /// short names these trees use) and no AppleDouble entries.
+    static func macTar(_ arguments: [String]) -> [String] {
+        #if !os(macOS)
+        return arguments
+        #else
+        return arguments.flatMap { argument -> [String] in
+            switch argument {
+            case "--hard-dereference", "--no-wildcards": []
+            case "--format=gnu": ["--format=ustar", "--no-mac-metadata"]
+            default: [argument]
+            }
+        }
+        #endif
     }
 
     enum Member {

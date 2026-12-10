@@ -159,6 +159,9 @@ public struct BoxReview: Equatable, Sendable {
     /// renaming it over the old one). Publish refuses to write over them,
     /// so while there are any, nothing comes home.
     public var replaced: [String] = []
+    /// Build folders the box made (`node_modules`, a Rust `target`...):
+    /// no copy holds them, so they never come home and stay in the box.
+    public var buildOutput: [String] = []
 
     public var isEmpty: Bool {
         items.isEmpty && yours.isEmpty && refused.isEmpty && blocked.isEmpty && replaced.isEmpty

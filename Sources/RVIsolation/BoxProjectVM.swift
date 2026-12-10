@@ -93,6 +93,11 @@ package enum BoxGuestStep: Equatable, Sendable {
     /// Copy `source` into `destination` once; `marker` records that the
     /// copy finished, so a reattach or reboot never copies again.
     case seedOnce(source: String, destination: String, marker: String)
+    /// Bring what changed in `source` (your folder, as rv's masked box
+    /// copy) since the last copy or refresh into `destination`, the box's
+    /// own tree. `state` records what the Mac gave the box last time; a
+    /// name the box changed since stays the box's (``BoxGuestPlan/syncState``).
+    case refresh(source: String, destination: String, state: String)
     /// Bind `source` over `target` (creating both directories).
     case bind(source: String, target: String)
     /// Give the guest user ownership of a directory.
@@ -109,6 +114,7 @@ package enum BoxGuestStep: Equatable, Sendable {
         switch self {
         case .mountDisk(let device, let at): "mount\t\(device)\t\(at)"
         case .seedOnce(let source, let destination, let marker): "seed\t\(source)\t\(destination)\t\(marker)"
+        case .refresh(let source, let destination, let state): "refresh\t\(source)\t\(destination)\t\(state)"
         case .bind(let source, let target): "bind\t\(source)\t\(target)"
         case .own(let path): "own\t\(path)"
         case .unmount(let path): "unmount\t\(path)"
@@ -143,12 +149,77 @@ package enum BoxGuestPlan {
     package static let projectDiskMount = "/rv/project"
     package static let projectTree = "/rv/project/tree"
     package static let seedMarker = "/rv/project/.seeded"
+    /// What the Mac last gave the box, name by name (the Mac's content and
+    /// the box's stamp right after), written by the seed and each refresh.
+    /// Beside the tree, so the agent's own files never collide with it.
+    package static let syncState = "/rv/project/.rv-synced"
     package static let worktrees = "/rv/project/worktrees"
     package static let buildMount = "/rv/build"
-    /// The real project folder, shared read-only, only until the first seed.
+    /// rv's masked copy of the project folder, shared read-only at every
+    /// boot (the first seed, then each refresh) and unmounted right after.
     package static let sourceShare = "/run/rv/source"
     /// Build folders kept on the box-only build volume (1.7).
     package static let buildFolders = ["node_modules", ".venv", "target", ".build"]
+    /// Folder names never copied into a box, at any depth: the build
+    /// folders, plus caches that tools rebuild and that only weigh. Kept
+    /// to names no project uses for its own sources: `dist`, `build` and
+    /// `out` are often checked in, so they are copied. The cage's box copy
+    /// (`WorkspaceTreeCopy`), the review, the VM's seed and refresh
+    /// (`rv-box-init`, `skipped_folders`) and homecoming all read this list.
+    package static let copySkippedFolders = buildFolders + [
+        ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", ".gradle", ".tox",
+        "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "DerivedData",
+    ]
+
+    /// Whether a folder entry named `name` stays out of every box copy.
+    /// The VM side (guest init, export, homecoming) goes by the name
+    /// alone; a copy made on the Mac asks
+    /// ``skipsInCopy(_:isDirectory:hasSibling:)``.
+    package static func skipsInCopy(_ name: String) -> Bool { copySkippedFolders.contains(name) }
+
+    /// The build files `target` is build output beside (Rust, Maven, sbt).
+    package static let targetBuildFiles = ["Cargo.toml", "pom.xml", "build.sbt"]
+
+    /// Whether the entry `name`, in a folder where `hasSibling` answers
+    /// for the other names, stays out of a box copy made on the Mac: only
+    /// a folder (never a file or a link) with a skipped name, and `target`
+    /// only beside Cargo.toml, pom.xml or build.sbt (elsewhere it may be
+    /// source). `isDirectory` is asked only for a skipped name.
+    package static func skipsInCopy(_ name: String, isDirectory: () -> Bool, hasSibling: (String) -> Bool) -> Bool {
+        guard copySkippedFolders.contains(name) else { return false }
+        if name == "target", targetBuildFiles.contains(where: hasSibling) == false { return false }
+        return isDirectory()
+    }
+
+    /// rv's own refs in the project's `.git` (joining seats' branches
+    /// `refs/heads/rv/<seat>`, and `refs/rv/...`) and their logs: the box
+    /// keeps them; they never come home with the tree.
+    package static let seatRefFolders = [".git/refs/heads/rv", ".git/refs/rv", ".git/logs/refs/heads/rv", ".git/logs/refs/rv"]
+
+    /// Whether a tree-relative path is one of ``seatRefFolders`` or inside one.
+    package static func isSeatRefPath(_ path: String) -> Bool {
+        seatRefFolders.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    /// `.git/packed-refs` without rv's own refs (and the peeled line that
+    /// follows one), as it comes home.
+    package static func packedRefsWithoutSeatRefs(_ bytes: [UInt8]) -> [UInt8] {
+        var kept: [ArraySlice<UInt8>] = []
+        var droppedLast = false
+        for line in bytes.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) {
+            if line.first == UInt8(ascii: "^"), droppedLast { continue }
+            droppedLast = false
+            if let space = line.firstIndex(of: UInt8(ascii: " ")), line.first != UInt8(ascii: "#") {
+                let ref = line[line.index(after: space)...]
+                if ref.starts(with: Array("refs/heads/rv/".utf8)) || ref.starts(with: Array("refs/rv/".utf8)) {
+                    droppedLast = true
+                    continue
+                }
+            }
+            kept.append(line)
+        }
+        return Array(kept.joined(separator: [UInt8(ascii: "\n")]))
+    }
 
     package enum Refusal: Error, Equatable, Sendable {
         case projectPathNotAbsolute
@@ -159,8 +230,10 @@ package enum BoxGuestPlan {
     }
 
     /// The steps for `projectPath` (the same absolute path as on the Mac).
-    /// `seeded` is the host's record that the first copy finished: once it
-    /// is true the plan needs no source share and has no seed step.
+    /// `seeded` is the host's record that the first copy finished: before
+    /// it the box copies the whole folder, after it every boot refreshes
+    /// the box's tree from the folder (live folder: an edit on the Mac,
+    /// such as a new `.env`, reaches the next start).
     package static func steps(
         projectPath: String, home: String, seeded: Bool, devices: BoxGuestDevices = .firecracker
     ) -> Result<[BoxGuestStep], Refusal> {
@@ -176,14 +249,16 @@ package enum BoxGuestPlan {
             .requireNoNetworkInterface,
             .mountDisk(device: devices.project, at: projectDiskMount),
         ]
-        if !seeded {
-            // The share is the workspace volume rv masked (`.env` keys are
-            // placeholders) before any runtime started. It goes as soon as
-            // the copy is made, seeded now or by an earlier boot: once the
-            // session closes, the real folder is back at that path.
+        // The share is the workspace volume rv masked (`.env` keys are
+        // placeholders) before any runtime started. It goes as soon as the
+        // copy or refresh is made: once the session closes, the real
+        // folder is back at that path.
+        if seeded {
+            steps.append(.refresh(source: sourceShare, destination: projectTree, state: syncState))
+        } else {
             steps.append(.seedOnce(source: sourceShare, destination: projectTree, marker: seedMarker))
-            steps.append(.unmount(path: sourceShare))
         }
+        steps.append(.unmount(path: sourceShare))
         steps += [
             .bind(source: projectTree, target: projectPath),
             .own(path: projectDiskMount),
@@ -200,8 +275,9 @@ package enum BoxGuestPlan {
         return .success(steps)
     }
 
-    /// Whether the runner must share the real folder (read-only) this boot.
-    package static func needsSourceShare(seeded: Bool) -> Bool { !seeded }
+    /// Whether the runner must share the folder (read-only) this boot:
+    /// always, since every boot seeds or refreshes from it.
+    package static func needsSourceShare(seeded: Bool) -> Bool { true }
 
     /// The plan file the guest init reads: one step per line.
     package static func render(_ steps: [BoxGuestStep]) -> String {
@@ -213,6 +289,56 @@ package enum BoxGuestPlan {
             && !path.contains("\t") && !path.contains("\n") && !path.contains("\r") && !path.contains("\0")
             && path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
                 .allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+}
+
+/// What the guest init printed, read by the runner after it ran.
+package enum BoxGuestInitOutput {
+    /// Lines for the owner (the refresh's summary and the names the box
+    /// kept): the ones starting `rv: `, without it (the runner says whose
+    /// line it is), at most `limit`.
+    package static func ownerLines(_ text: String, limit: Int = 4) -> [String] {
+        Array(
+            text.split(separator: "\n").filter { $0.hasPrefix("rv: ") }.map { printable(String($0.dropFirst(4))) }
+                .prefix(limit))
+    }
+
+    /// Guest text made safe for the Mac terminal: every control character
+    /// (C0, DEL, C1), line or paragraph separator and format character
+    /// (bidi overrides, zero-width marks) becomes `?`, so a name or line
+    /// from the VM cannot move the cursor, recolor or retitle the
+    /// terminal. Newlines stay only `keepingNewlines`. The joiners and the
+    /// soft hyphen stay, as in `DisplayedText`.
+    package static func printable(_ text: String, keepingNewlines: Bool = false) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if keepingNewlines, scalar == "\n" {
+                out.append(scalar)
+            } else {
+                out.append(isUnsafe(scalar) ? "?" : scalar)
+            }
+        }
+        return String(out)
+    }
+
+    private static func isUnsafe(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00AD, 0x200C, 0x200D: return false
+        case 0..<0x20, 0x7F...0x9F: return true
+        default: break
+        }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: return true
+        default: return false
+        }
+    }
+
+    /// A failure that means the image's guest init predates the step
+    /// rv asked for (an agent image older than this rv): the line to say.
+    package static func outdatedImage(_ text: String) -> String? {
+        guard text.contains("unknown step refresh") else { return nil }
+        return "rv's agent image on this Mac is older than this rv (no live folder refresh); "
+            + "run `rv-microvm prepare` for the current image"
     }
 }
 

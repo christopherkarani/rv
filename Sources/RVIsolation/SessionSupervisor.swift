@@ -661,7 +661,8 @@ func spawnSeatbeltProcessBody(
             let layout = BoxProjectVMLayout(
                 stateRoot: MicroVMHelper.stateRoot(home: home, guest: guestKind), project: seat.id)
             (homeStage, mcpBridge) = BoxAgentLaunchStaging.stageBoxSeat(
-                agent: agent, lease: keychain, layout: layout, workspace: workspace, hostHome: home)
+                agent: agent, lease: keychain, layout: layout, workspace: workspace, hostHome: home,
+                egressPort: egressProxyPort, gatewayPort: secretGatewayPort)
         }
         let relayPorts = [egressProxyPort, secretGatewayPort, mcpBridge?.port].compactMap { $0 }
         let command = microVMSpawnCommand(

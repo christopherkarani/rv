@@ -11,10 +11,15 @@ final class HostRelay: Sendable {
     private let paths: [String]
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget()
+    /// The ports whose relay carries connections. A port no live session
+    /// relays is shut (``BoxWarmHolder/openRelayPorts``): it may have
+    /// changed hands since the run that brought it left.
+    private let openPorts: Mutex<Set<Int>>
 
-    private init(listeners: [Int32], paths: [String]) {
+    private init(listeners: [Int32], paths: [String], ports: [Int]) {
         self.listeners = listeners
         self.paths = paths
+        self.openPorts = Mutex(Set(ports))
     }
 
     /// Binds every listener before returning. On failure nothing is left bound.
@@ -32,7 +37,7 @@ final class HostRelay: Sendable {
                 paths.append(entry.hostSocket)
             }
         }
-        let relay = HostRelay(listeners: listeners, paths: paths)
+        let relay = HostRelay(listeners: listeners, paths: paths, ports: plan.entries.map(\.port))
         for (fd, entry) in zip(listeners, plan.entries) {
             let port = entry.port
             Thread.detachNewThread { [relay] in relay.acceptLoop(listener: fd, port: port) }
@@ -45,6 +50,9 @@ final class HostRelay: Sendable {
         paths.forEach { unlink($0) }
     }
 
+    /// Opens the relays of `ports` and shuts every other one.
+    func setOpen(ports: Set<Int>) { openPorts.withLock { $0 = ports } }
+
     private func acceptLoop(listener: Int32, port: Int) {
         defer { close(listener) }
         while stopped.load(ordering: .acquiring) == false {
@@ -54,8 +62,9 @@ final class HostRelay: Sendable {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
-            // Over budget: refuse this connection; the guest sees a reset.
-            guard budget.tryAcquire() else {
+            // Over budget, or shut (no live session relays this port): the
+            // guest sees a reset.
+            guard openPorts.withLock({ $0.contains(port) }), budget.tryAcquire() else {
                 close(client)
                 continue
             }
@@ -114,9 +123,10 @@ final class HostRelay: Sendable {
 final class GitHubAPIRelay: Sendable {
     private let listener: Int32
     private let path: String
-    private let gatewayPort: Int
+    let gatewayPort: Int
     private let stopped = Atomic<Bool>(false)
     private let budget = BridgeBudget(limit: 32)
+    private let open = Atomic<Bool>(true)
 
     /// How long a client may take to send its request head.
     static let headTimeoutMilliseconds: Int32 = 10_000
@@ -143,6 +153,8 @@ final class GitHubAPIRelay: Sendable {
         unlink(path)
     }
 
+    func setOpen(_ value: Bool) { open.store(value, ordering: .releasing) }
+
     private func acceptLoop() {
         defer { close(listener) }
         while stopped.load(ordering: .acquiring) == false {
@@ -151,7 +163,7 @@ final class GitHubAPIRelay: Sendable {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
-            guard budget.tryAcquire() else {
+            guard open.load(ordering: .acquiring), budget.tryAcquire() else {
                 close(client)
                 continue
             }
@@ -281,7 +293,13 @@ final class PublishRelay: Sendable {
         }
     }
 
-    private static func bindLoopback(port: Int) -> Int32? {
+    /// 127.0.0.1:<port>, nil when the Mac already uses it. Shared with
+    /// ``BoxPortForwarder``. A port a Mac program serves on the wildcard
+    /// address counts as used: SO_REUSEADDR would let this bind succeed
+    /// over it and quietly take its loopback connections, so it is probed
+    /// first.
+    static func bindLoopback(port: Int) -> Int32? {
+        guard isServedOnLoopback(port: port) == false else { return nil }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
@@ -302,6 +320,40 @@ final class PublishRelay: Sendable {
             return nil
         }
         return fd
+    }
+}
+
+extension PublishRelay {
+    /// Whether a program answers on 127.0.0.1:<port> (the wildcard address
+    /// included). Fails closed: no answer within 200 ms, or an error other
+    /// than a refusal, counts as served.
+    static func isServedOnLoopback(port: Int) -> Bool {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        guard fd >= 0 else { return true }
+        defer { Darwin.close(fd) }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
+        SocketBridge.suppressSigpipe(fd)
+        let flags = fcntl(fd, F_GETFL, 0)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return true }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = in_port_t(UInt16(port).bigEndian)
+        address.sin_addr = in_addr(s_addr: UInt32(0x7f00_0001).bigEndian)
+        let connected = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        if connected == 0 { return true }
+        if errno == ECONNREFUSED { return false }
+        guard errno == EINPROGRESS else { return true }
+        var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        guard poll(&descriptor, 1, 200) > 0 else { return true }
+        var failure: Int32 = 0
+        var length = socklen_t(MemoryLayout<Int32>.size)
+        guard getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &length) == 0 else { return true }
+        return failure != ECONNREFUSED
     }
 }
 

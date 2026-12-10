@@ -13,6 +13,9 @@ struct WorkspaceVolumeDiff: Equatable, Sendable {
     var retainedCount: Int
     var uncomparedCount: Int
     var truncated: Bool
+    /// Build folders the box made (no copy holds them), discarded with the
+    /// volume: relative paths, capped like the lists.
+    var buildOutput: [String] = []
 
     static let empty = WorkspaceVolumeDiff(
         discarded: [],
@@ -124,7 +127,8 @@ enum WorkspaceVolumeDiffer {
             retained: retained,
             retainedCount: retainedCount,
             uncomparedCount: uncompared,
-            truncated: discardedCount > discarded.count || retainedCount > retained.count || uncompared > 0
+            truncated: discardedCount > discarded.count || retainedCount > retained.count || uncompared > 0,
+            buildOutput: Array(volume.skipped.subtracting(saved.skipped).sorted().prefix(listedLimit))
         )
     }
 
@@ -424,6 +428,8 @@ enum WorkspaceVolumeDiffer {
         var entries: [String: Entry]
         var vanished: Set<String>
         var unreadable: Set<String>
+        /// Build folders the walk left out, as relative paths.
+        var skipped: Set<String> = []
     }
 
     private static func collect(
@@ -456,8 +462,9 @@ enum WorkspaceVolumeDiffer {
         tolerant: Bool,
         into collected: inout Collected
     ) -> Bool {
-        guard let names = directoryNames(fd, isWorkspaceRoot: prefix.isEmpty) else { return false }
-        for name in names {
+        guard let listing = directoryNamesAndSkipped(fd, isWorkspaceRoot: prefix.isEmpty) else { return false }
+        for name in listing.skipped { collected.skipped.insert(prefix.isEmpty ? name : prefix + "/" + name) }
+        for name in listing.names {
             let relative = prefix.isEmpty ? name : prefix + "/" + name
             let status: stat
             switch fstatatOnClock(fd, name) {

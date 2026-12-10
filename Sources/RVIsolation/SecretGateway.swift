@@ -167,8 +167,8 @@ public final class SecretGateway: @unchecked Sendable {
     /// can close it after Darwin would otherwise keep the port accepting.
     private var acceptExited: [Int32: DispatchSemaphore] = [:]
     private var boundPort: Int?
-    /// Bumped by `stop`. A `start` that was binding while `stop` ran must
-    /// not publish its listener afterwards.
+    var requestedPort = 0  // what `start` binds (0: any); `start(preferring:)` sets it under `lock`
+    /// Bumped by `stop`: a `start` still binding when `stop` ran must not publish its listener.
     private var lifecycleGeneration = 0
     private let slots = DispatchSemaphore(value: SecretGateway.maximumConnections)
     private let outsiderSlots = DispatchSemaphore(value: SecretGateway.outsiderConnections)
@@ -327,7 +327,7 @@ public final class SecretGateway: @unchecked Sendable {
             lock.unlock()
             return .success(boundPort)
         }
-        let generation = lifecycleGeneration
+        let generation = lifecycleGeneration, requested = requestedPort
         let overlap = beforeListenerPublish
         lock.unlock()
         overlap?()
@@ -350,7 +350,7 @@ public final class SecretGateway: @unchecked Sendable {
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         #endif
         address.sin_family = sa_family_t(AF_INET)
-        address.sin_port = 0
+        address.sin_port = UInt16(clamping: requested).bigEndian
         address.sin_addr.s_addr = inet_addr("127.0.0.1")
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { pointer -> Int32 in
