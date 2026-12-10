@@ -336,6 +336,26 @@ refresh_deletions() {
     echo "$gone"
 }
 
+# make_user_folders <dest> <relative>: the folders of <relative> under
+# <dest> that are missing, made one at a time and given to the guest
+# user (a bare mkdir -p as root leaves them root's, which the agent then
+# cannot write in). Never through a link.
+make_user_folders() {
+    made=$1
+    rest=$2
+    while [ -n "$rest" ]; do
+        made="$made/${rest%%/*}"
+        case "$rest" in
+            */*) rest=${rest#*/} ;;
+            *) rest= ;;
+        esac
+        [ -L "$made" ] && return 1
+        [ -d "$made" ] && continue
+        mkdir -- "$made" 2>/dev/null || return 1
+        chown -h "$user:$user" "$made"
+    done
+}
+
 # Copies the Mac's version of each name in (list: path TAB kind TAB id,
 # shallowest first). Records what it took in $4; a name it could not
 # place as the Mac has it goes to $5 as both-changed. Prints the count.
@@ -346,7 +366,9 @@ refresh_writes() {
         target="${dest:?}/${path:?}"
         parent=$(dirname "$target")
         if has_link "$parent"; then note_link "$path"; continue; fi
-        if ! mkdir -p "$parent" 2>/dev/null || has_link "$parent"; then
+        folders=
+        case "$path" in */*) folders=${path%/*} ;; esac
+        if ! make_user_folders "$dest" "$folders" || has_link "$parent"; then
             echo "$path" >> "$kept"
             continue
         fi

@@ -219,6 +219,13 @@ if find "$work" -maxdepth 0 -printf '' >/dev/null 2>&1 && command -v sha256sum >
     check "without a state, a missing file comes in" grep -q new2 "$box/new.txt"
     check "without a state, a differing file stays the box's" sh -c "grep -q stale '$box/.env' && grep -q '.env' '$work/live-out'"
     check "a refresh refuses a linked state file" sh -c "ln -s '$outside/x' '$live/linked-state' && printf 'refresh\t%s\t%s\t%s\n' '$mac' '$box' '$live/linked-state' > '$work/live-bad' && ! PATH='$stubs:$PATH' '$init' '$work/live-bad' >/dev/null 2>&1 && [ ! -e '$outside/x' ]"
+    # A new file in a folder the box deleted: the folder is made again,
+    # the guest user's (not root's).
+    rm -r "$box/src"; echo n > "$mac/src/n.txt"
+    : > "$work/log"
+    PATH="$stubs:$PATH" "$init" "$work/live-refresh" > "$work/live-out" 2>&1
+    check "a folder made for a new file goes to the guest user" sh -c \
+        "grep -q n '$box/src/n.txt' && grep -qx 'chown -h rv:rv $box/src' '$work/log'"
     # Git history moves as a whole.
     gmac="$live/gmac"; gbox="$live/gbox"
     mkdir -p "$gmac/.git/refs/heads" "$gmac/.git/objects" "$gmac/.git/worktrees/mac-wt"
