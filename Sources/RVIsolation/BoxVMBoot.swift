@@ -596,6 +596,8 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     /// it through ``BoxGitHubRelay``. Nil (an older rv, or no gateway): no
     /// gh socket in the guest.
     package var gatewayPort: Int?
+    /// Schema 2 only: the ``BoxTurnVerb`` `rv undo` asks for. Nil for an agent run.
+    package var turn: String?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,

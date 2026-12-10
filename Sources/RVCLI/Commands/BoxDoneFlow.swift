@@ -202,10 +202,11 @@ enum BoxDoneFlow {
         }
     }
 
-    /// The answer to the one question; nil keeps everything in the box.
+    /// The answer to the one question (Enter is yes); nil keeps everything
+    /// in the box.
     static func choice(_ review: BoxReview, ask: (String) -> String?) -> BoxHomeChoice? {
         switch normalized(ask(BoxDoneRender.question)) {
-        case "y", "yes":
+        case "", "y", "yes":
             return .keepAll
         case "d", "drop":
             return .dropAll

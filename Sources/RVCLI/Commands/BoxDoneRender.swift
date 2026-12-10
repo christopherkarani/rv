@@ -14,7 +14,7 @@ private typealias Glyph = CommandVocabulary.Glyph
 ///   test/checkout.spec.ts    +22 −17
 ///   … 3 more
 ///   ◐ notes.md · you changed it outside the box · yours stays
-///   Bring it home? y yes  p pick  d drop  n keep in box
+///   Bring it home? Y yes  p pick  d drop  n keep in box
 ///   ✓ Home. 5 files · nothing left behind
 /// ```
 enum BoxDoneRender {
@@ -106,7 +106,10 @@ enum BoxDoneRender {
         }
     }
 
-    static let question = "  Bring it home? y yes  p pick  d drop  n keep in box "
+    /// Enter is yes: the agent's work comes home, your newer edits stay,
+    /// and a turn you didn't want is rewound with `rv undo` while the
+    /// agent runs. Only a typed n, or no answer at all, keeps it in the box.
+    static let question = "  Bring it home? Y yes  p pick  d drop  n keep in box "
 
     static func pickQuestion(_ item: BoxReviewItem) -> String {
         "  keep \(DisplayedText.field(item.id))  \(numbers(item))? y/n "

@@ -44,6 +44,10 @@ actor BoxHolder {
     // MARK: Requests
 
     func admit(_ request: BoxAttachRequest, from connection: BoxConnection) async {
+        if request.schema == BoxAttachRequest.turnSchema {
+            await turn(request, from: connection)
+            return
+        }
         guard request.schema == 1, request.project == options.project, BoxAgentSeat.isAgentName(request.agent),
             let executable = request.command.first, executable.hasPrefix("/"),
             request.command.allSatisfy({ !$0.contains("\0") }),
@@ -105,6 +109,9 @@ actor BoxHolder {
                 if let token = request.homeStage, await booted.stageHome(token: token) == false {
                     connection.note("rv's box home files (settings, login stand-in, git) did not reach the box; the agent starts without them")
                 }
+                // Where `rv undo` stops: the tree as this session found it.
+                // Not awaited; the agent's first checkpoint waits its turn.
+                Task { _ = await booted.turn(.start) }
                 var configuration = booted.processConfiguration(for: request, workingDirectory: directory)
                 configuration.stdin = BoxSessionInput(session: session)
                 configuration.stdout = BoxSessionOutput(session: session, stderr: false)
@@ -146,6 +153,29 @@ actor BoxHolder {
             }
             reschedule()
         }
+    }
+
+    /// `rv undo` from the Mac (``BoxTurnVerb``): one fixed verb in the
+    /// guest while agents run here, its output and status back. It takes
+    /// no seat and boots nothing: with no agent running there is no turn
+    /// to rewind.
+    private func turn(_ request: BoxAttachRequest, from connection: BoxConnection) async {
+        guard request.project == options.project, let verb = request.turnVerb else {
+            connection.refuse("the request does not match this project's box")
+            return
+        }
+        guard case .warm(_) = core.warmth, let machine else {
+            connection.refuse("no agent runs in this box now")
+            return
+        }
+        guard let run = await machine.turn(verb) else {
+            connection.refuse("this box's image has no turn record yet; a newer rv agent image brings rv undo")
+            return
+        }
+        for frame in BoxAttachFrame.chunked(Array(run.stdout.utf8), BoxAttachFrame.stdout) { _ = connection.send(frame) }
+        for frame in BoxAttachFrame.chunked(Array(run.stderr.utf8), BoxAttachFrame.stderr) { _ = connection.send(frame) }
+        _ = connection.send(.exit(run.status))
+        connection.shutdown()
     }
 
     func signal(_ number: Int32, from connection: BoxConnection) async {
