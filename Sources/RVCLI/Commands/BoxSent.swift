@@ -70,6 +70,9 @@ enum BoxSentGlance {
         var calls: [Calls]
         var pushes: [Push]
         var blocked: [Blocked]
+        /// Connections rv blocked while the session ran whose rows name no
+        /// workspace (rv's denial log has none): they may be another box's.
+        var blockedUntagged: [Blocked] = []
     }
 
     // MARK: Which rows
@@ -96,14 +99,28 @@ enum BoxSentGlance {
         return out.sorted { $0.start < $1.start }
     }
 
-    /// Rows of `sessions`: tagged with one of their ids, or untagged
-    /// (egress rows carry no workspace) and inside one of their windows.
-    static func rows(_ events: [AuditEvent], sessions: [Session], now: Date) -> [AuditEvent] {
+    /// Rows of `sessions`: those tagged with one of their ids. A row with
+    /// no workspace is never credited to a session by its time, as another
+    /// box may have run then: untagged egress denials (rv's denial log
+    /// names no workspace) inside one of the windows come back apart, as
+    /// `untagged`; other untagged rows (uploads and gateway calls from an
+    /// older rv) are left out.
+    static func rows(
+        _ events: [AuditEvent], sessions: [Session], now: Date
+    ) -> (tagged: [AuditEvent], untagged: [AuditEvent]) {
         let ids = Set(sessions.map(\.id))
-        return events.filter { event in
-            if let workspace = event.workspace { return ids.contains(workspace.lowercased()) }
-            return sessions.contains { event.time >= $0.start && event.time <= ($0.end ?? now) }
+        var tagged: [AuditEvent] = []
+        var untagged: [AuditEvent] = []
+        for event in events {
+            if let workspace = event.workspace {
+                if ids.contains(workspace.lowercased()) { tagged.append(event) }
+            } else if event.kind == .egressDenied,
+                sessions.contains(where: { event.time >= $0.start && event.time <= ($0.end ?? now) })
+            {
+                untagged.append(event)
+            }
         }
+        return (tagged, untagged)
     }
 
     // MARK: The report
@@ -115,12 +132,12 @@ enum BoxSentGlance {
         case .lastSession: chosen = all.last.map { [$0] } ?? []
         case .all: chosen = all.filter { ($0.end ?? now) >= now.addingTimeInterval(-window) }
         }
-        let picked = rows(events, sessions: chosen, now: now)
+        let (picked, untagged) = rows(events, sessions: chosen, now: now)
         let since: Date? = scope == .all ? now.addingTimeInterval(-window) : chosen.first?.start
         return Report(
             project: project, scope: scope, since: since, until: scope == .all ? nil : chosen.first?.end,
             sessions: chosen.count, uploads: uploads(picked), calls: calls(picked), pushes: pushes(picked),
-            blocked: blocked(picked))
+            blocked: blocked(picked), blockedUntagged: blocked(untagged))
     }
 
     static func uploads(_ events: [AuditEvent]) -> [Upload] {
@@ -258,6 +275,7 @@ enum BoxSentGlance {
             return lines.joined(separator: "\n") + "\n"
         }
         let empty = report.uploads.isEmpty && report.calls.isEmpty && report.pushes.isEmpty && report.blocked.isEmpty
+            && report.blockedUntagged.isEmpty
         if empty {
             lines.append("")
             lines.append("Nothing went out through rv's gateway or upload meter, and nothing was blocked.")
@@ -302,6 +320,15 @@ enum BoxSentGlance {
             lines.append("Blocked by rv")
             let width = report.blocked.map { field($0.host).count }.max() ?? 0
             for row in report.blocked {
+                let times = "\(row.times) time\(row.times == 1 ? "" : "s")"
+                lines.append("  " + pad(field(row.host), width) + pad(times, 8) + when(row.last))
+            }
+        }
+        if !report.blockedUntagged.isEmpty {
+            lines.append("")
+            lines.append("Blocked by rv while it ran (may be another box: these rows name none)")
+            let width = report.blockedUntagged.map { field($0.host).count }.max() ?? 0
+            for row in report.blockedUntagged {
                 let times = "\(row.times) time\(row.times == 1 ? "" : "s")"
                 lines.append("  " + pad(field(row.host), width) + pad(times, 8) + when(row.last))
             }

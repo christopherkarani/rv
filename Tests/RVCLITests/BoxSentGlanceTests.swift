@@ -34,14 +34,15 @@ struct BoxSentGlanceTests {
             workspace: workspace.lowercased(), runtime: "R1", source: "secret-gateway", detail: detail)
     }
 
-    static func upload(_ site: String, stage: String, bytes: Int?, decision: AuditDecision, minutesAgo: Double)
-        -> AuditEvent
-    {
+    static func upload(
+        _ site: String, stage: String, bytes: Int?, decision: AuditDecision, workspace: String? = session,
+        minutesAgo: Double
+    ) -> AuditEvent {
         var detail = ["stage": stage]
         if let bytes { detail["bytes"] = String(bytes) }
         return AuditEvent(
-            time: at(minutesAgo), kind: .egressUpload, decision: decision, subject: site, source: "upload-meter",
-            detail: detail)
+            time: at(minutesAgo), kind: .egressUpload, decision: decision, subject: site, workspace: workspace,
+            source: "upload-meter", detail: detail)
     }
 
     static func denied(_ host: String, minutesAgo: Double) -> AuditEvent {
@@ -105,15 +106,17 @@ struct BoxSentGlanceTests {
                 reason: "rv stops this: the push rewrites main in acme/app (force-push)", time: Self.at(20)),
             .init(repository: "acme/app", ref: "refs/heads/feature", outcome: "pushed", reason: nil, time: Self.at(30)),
         ])
-        // Untagged denials inside the session's window only.
-        #expect(report.blocked == [.init(host: "evil.example:443", times: 2, last: Self.at(5))])
+        // Untagged denials inside the session's window only, apart: they
+        // may be another box's.
+        #expect(report.blocked.isEmpty)
+        #expect(report.blockedUntagged == [.init(host: "evil.example:443", times: 2, last: Self.at(5))])
     }
 
     @Test func allCoversEverySessionOfTheProject() {
         let report = BoxSentGlance.report(project: Self.project, events: Self.events, scope: .all, now: Self.now)
         #expect(report.sessions == 2)
         #expect(report.calls.first { $0.service == "api.openai.com" }?.calls == 3)
-        #expect(report.blocked.map(\.host) == ["evil.example:443", "old.example:443"])
+        #expect(report.blockedUntagged.map(\.host) == ["evil.example:443", "old.example:443"])
     }
 
     @Test func noSessionSaysSo() {
@@ -125,7 +128,7 @@ struct BoxSentGlanceTests {
     @Test func textShowsEachGroupAndNoValues() {
         let report = BoxSentGlance.report(project: Self.project, events: Self.events, scope: .lastSession, now: Self.now)
         let text = BoxSentGlance.text(report, timeZone: TimeZone(identifier: "UTC")!)
-        for heading in ["Uploads to new sites", "API calls", "Pushes", "Blocked by rv"] {
+        for heading in ["Uploads to new sites", "API calls", "Pushes", "may be another box"] {
             #expect(text.contains(heading))
         }
         #expect(text.contains("≥ 292 KB"))
@@ -133,6 +136,23 @@ struct BoxSentGlanceTests {
         #expect(text.contains("feature") && text.contains("pushed"))
         #expect(text.contains("evil.example:443") && text.contains("2 times"))
         #expect(text.contains("/s/RV_GIT_GITHUB") == false)
+    }
+
+    /// Rows that name no workspace are never credited to this session by
+    /// their time: another box may have run then.
+    @Test func untaggedUploadsAndCallsAreNotCreditedByTime() {
+        let events = [
+            Self.lifecycle("created", Self.session, minutesAgo: 30),
+            Self.upload("other-box.example", stage: "counting", bytes: 10, decision: .info, workspace: nil, minutesAgo: 20),
+            AuditEvent(
+                time: Self.at(15), kind: .secretUse, decision: .allowed, subject: "OPENAI_API_KEY", source: "secret-gateway",
+                detail: ["event": "request", "upstream": "api.openai.com"]),
+            Self.upload("mine.example", stage: "counting", bytes: 10, decision: .info, workspace: Self.session.lowercased(),
+                minutesAgo: 10),
+        ]
+        let report = BoxSentGlance.report(project: Self.project, events: events, scope: .lastSession, now: Self.now)
+        #expect(report.uploads.map(\.site) == ["mine.example"])
+        #expect(report.calls.isEmpty)
     }
 
     @Test func quietSessionSaysNothingWentOut() {

@@ -100,6 +100,14 @@ struct BoxReviewRoundTwoTests {
         }
     }
 
+    // MARK: rv box sent
+
+    @Test func uploadRowsNameTheMetersWorkspace() {
+        let line = ProjectUploadMeter.Line.counting(host: "paste.example", total: 10)
+        #expect(line.auditEvent(time: Date(timeIntervalSince1970: 0), workspace: "W1").workspace == "W1")
+        #expect(line.auditEvent(time: Date(timeIntervalSince1970: 0)).workspace == nil)
+    }
+
     // MARK: Refresh vs the homecoming baseline
 
     /// A boot's refresh brought a Mac edit into the guest: once the holder
