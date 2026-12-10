@@ -192,9 +192,26 @@ extension BoxAgentFrontDoor {
     ) -> Bool {
         let say: (String) -> Void = { FileHandle.standardError.write(Data($0.utf8)) }
         let executable = executableName(word)
+        if BoxAgentLogin(agentName: word) == .claude { forgetHeldClaudeToken(home: home, say: say) }
         let signedIn = LoginFirstRun.run(agentName: word, executable: executable, profileID: nil, home: home, say: say)
         wireProfile(agent: word, wall: wall, project: project, profile: profile, home: home, verbose: verbose, say: say)
         return signedIn
+    }
+
+    /// The setup-token an earlier rv kept for Claude goes, with one line:
+    /// Claude signs in inside the box now and rv holds no Claude login.
+    private static func forgetHeldClaudeToken(home: HomeDirectory, say: (String) -> Void) {
+        let palette = BoxInk.palette(isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
+        switch BoxClaudeLoginHost.forgetHeldToken(environment: SecretsEnvironment.live(home: home)) {
+        case .success(true):
+            let detail = "Claude now signs in inside the box"
+            say("\(palette.allow)\(CommandVocabulary.Glyph.done.rawValue)\(palette.reset) Removed the Claude token rv kept  "
+                + (palette.colorsEnabled ? "\(palette.muted)\(detail)\(palette.reset)" : detail) + "\n")
+        case .success(false):
+            break
+        case .failure(let failure):
+            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv login logout claude\n")
+        }
     }
 
     /// The project's profile made to stage the login and git as
@@ -245,7 +262,7 @@ extension BoxAgentCommand {
 struct ClaudeCommand: BoxAgentCommand {
     static let agent = "claude"
     static let configuration = CommandConfiguration(
-        commandName: "claude", abstract: "Run Claude Code in a box for this project, on the login rv holds.")
+        commandName: "claude", abstract: "Run Claude Code in a box for this project; Claude signs in inside the box.")
 
     @Argument(parsing: .captureForPassthrough, help: "Arguments passed unchanged to Claude Code.")
     var agentArguments: [String] = []
@@ -275,7 +292,7 @@ extension HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv claude [args...]", description: "Claude Code in a box for this project, signed in with the login rv holds"),
+                HelpRow(name: "rv claude [args...]", description: "Claude Code in a box for this project; Claude signs in inside the box, once for every box"),
                 HelpRow(name: "rv codex [args...]", description: "Codex in a box, on your ChatGPT sign-in or OpenAI API key held by rv"),
                 HelpRow(name: "rv agy [args...]", description: "Antigravity CLI in a box, on the Gemini API key rv holds"),
                 HelpRow(name: "rv box claude|codex|agy [args...]", description: "The same launch spelled long; rv box takes --linux, --mac and --profile"),
@@ -284,7 +301,7 @@ extension HelpCatalog {
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
                 HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox). rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
-                HelpRow(name: "login", description: "rv holds it and the box gets a stand-in; the first run signs you in. Later: rv login connect claude|codex|agy"),
+                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv login connect codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv login logout claude signs out every box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
                 HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),

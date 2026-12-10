@@ -167,10 +167,11 @@ public enum BoxHomeStaging {
     // MARK: Filters
 
     /// Environment names that carry or redirect a model credential. rv
-    /// sets the ones the box needs itself, as placeholders.
+    /// sets the ones the box needs itself, as placeholders (and Claude's
+    /// login folder, `BoxClaudeLogin`).
     static let credentialVariables: Set<String> = [
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
-        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY",
         "OPENAI_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL",
     ]
 

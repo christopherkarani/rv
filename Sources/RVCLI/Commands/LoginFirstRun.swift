@@ -11,7 +11,7 @@ import RVPolicy
 /// The first `rv box <agent>` signs the agent in, in place (piece 3.1):
 /// no separate command to learn. Runs only at a terminal and only while rv
 /// holds no login for that agent; a script or a refused sign-in launches
-/// as before.
+/// as before. Claude is never offered: it signs itself in inside the box.
 enum LoginFirstRun {
     /// The login to offer before this launch, or nil: none while rv holds
     /// any login for the agent (Codex: its ChatGPT sign-in or an API key).
@@ -21,7 +21,7 @@ enum LoginFirstRun {
     ) -> BoxAgentLogin? {
         guard atTerminal else { return nil }
         let name = agentName ?? (executable as NSString).lastPathComponent
-        guard let agent = BoxAgentLogin(agentName: name) else { return nil }
+        guard let agent = BoxAgentLogin(agentName: name), agent.recipe.holdsLogin else { return nil }
         let codexSignIn = agent == .codex && configuration.secret(named: CodexChatGPTLogin.secretName) != nil
         let held = BoxAgentHeldLogin.held(agent, configuration: configuration, codexAccount: codexAccount) != nil
         return held || codexSignIn ? nil : agent

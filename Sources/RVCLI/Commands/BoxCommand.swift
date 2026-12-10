@@ -268,6 +268,12 @@ enum BoxRun {
                         spinner?.stop()
                         var next: String?
                         if case .none(let command) = launch.keys { next = command }
+                        next = next ?? CLIProcess.home().flatMap { rvHome in
+                            BoxClaudeLoginHost.hint(
+                                agent: launch.agentName.flatMap(BoxAgentLogin.init(agentName:))
+                                    ?? BoxAgentLaunchStaging.agent(executable: launch.executable, arguments: launch.arguments),
+                                wall: launch.wall, configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
+                        }
                         FileHandle.standardError.write(Data(BoxFrontDoorLines.readyLines(
                             wall: launch.wall, seconds: elapsed(), firstStart: firstStart, next: next,
                             palette: stderrPalette).utf8))

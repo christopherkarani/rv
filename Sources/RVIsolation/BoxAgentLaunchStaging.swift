@@ -136,7 +136,7 @@ extension BoxAgentHeldLogin {
     ) -> BoxAgentHeldLogin? {
         let candidates: [BoxAgentHeldLogin]
         switch agent {
-        case .claude: candidates = [.claudeToken]
+        case .claude: candidates = []
         case .codex: candidates = (codexAccount.map { [.codexChatGPT($0)] } ?? []) + [.codexAPIKey]
         case .agy: candidates = [.geminiAPIKey]
         }

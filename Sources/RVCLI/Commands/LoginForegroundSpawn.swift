@@ -5,7 +5,7 @@ import Glibc
 #endif
 import Foundation
 
-/// Runs an agent's own sign-in (`claude setup-token`, `codex login`) in
+/// Runs an agent's own sign-in (`codex login`) in
 /// this terminal, in rv's own process group. Foundation's `Process` puts the
 /// child in a new group on macOS: the terminal then treats it as a
 /// background job, and the first read or raw-mode switch stops it with

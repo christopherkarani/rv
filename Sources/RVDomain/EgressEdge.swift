@@ -14,7 +14,7 @@ public enum KnownDeveloperHosts {
         "pub.dev", "cocoapods.org", "swift.org", "docker.io", "docker.com", "quay.io",
         // Agent model APIs and their sign-in hosts. Google's: the Gemini
         // API, Antigravity's code-assist API and the token endpoint only.
-        "anthropic.com", "claude.ai", "openai.com", "chatgpt.com",
+        "anthropic.com", "claude.ai", "claude.com", "openai.com", "chatgpt.com",
         "generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com",
         // OS packages and toolchains.
         "debian.org", "ubuntu.com", "alpinelinux.org", "fedoraproject.org", "rust-lang.org", "nodejs.org",

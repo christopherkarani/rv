@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- `rv claude`: Claude signs itself in inside the box, with its own `/login`, and rv no longer reads, keeps or swaps a Claude login. One sign-in serves every box on this Mac: Claude keeps its login in one folder rv shares into each micro-VM (`~/.config/rv/microvm/claude-login`), which rv never opens. `rv login connect claude` now says to sign in inside the box; `rv login logout claude` signs every box out by deleting that login unopened. A Claude token an earlier rv kept is removed on the next `rv claude`. Codex and Antigravity are unchanged. In the cage (Mac-only projects) Claude asks to sign in per box.
+
 ### Fixed
 
 - `rv claude` no longer takes a Swift package for a Swift Playgrounds project because of the hidden `.swiftpm` folder Xcode keeps in every package, so a Linux-buildable package (rv itself) gets the micro-VM again.

@@ -145,7 +145,7 @@ struct LoginCodexChatGPTTests {
         #expect(LoginConnect.signsInToChatGPT(provider: codex, apiKey: false, readStdin: false))
         #expect(LoginConnect.signsInToChatGPT(provider: codex, apiKey: true, readStdin: false) == false)
         #expect(LoginConnect.signsInToChatGPT(provider: codex, apiKey: false, readStdin: true) == false)
-        #expect(LoginConnect.signsInToChatGPT(provider: try #require(LoginProvider.named("claude")), apiKey: false, readStdin: false) == false)
+        #expect(LoginConnect.signsInToChatGPT(provider: try #require(LoginProvider.named("agy")), apiKey: false, readStdin: false) == false)
         #expect(LoginConnect.signsInToChatGPT(provider: try #require(LoginProvider.named("codex-chatgpt")), apiKey: false, readStdin: false))
         #expect(throws: (any Error).self) { _ = try RV.parseAsRoot(["login", "connect", "claude", "--api-key"]) }
         #expect(throws: Never.self) { _ = try RV.parseAsRoot(["login", "connect", "codex", "--device-code"]) }
@@ -252,10 +252,13 @@ struct BoxAgentProfileWiringTests {
     @Test func onlyGatewayLoginsAndGitForAGitHubProjectAreWired() throws {
         let configuration = try Self.configuration()
         let remote = GitHubRemote(remoteURL: "git@github.com:acme/app.git")
-        #expect(BoxAgentProfileWiring.heldSecrets(login: .claudeToken, remote: remote, configuration: configuration)
-            == ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB"])
-        #expect(BoxAgentProfileWiring.heldSecrets(login: .claudeToken, remote: nil, configuration: configuration)
-            == ["CLAUDE_CODE_OAUTH_TOKEN"])
+        // Claude signs in inside the box: even a token an earlier rv kept
+        // is never leased, only git.
+        let claude = BoxAgentHeldLogin.held(.claude, configuration: configuration, codexAccount: nil)
+        #expect(claude == nil)
+        #expect(BoxAgentProfileWiring.heldSecrets(login: claude, remote: remote, configuration: configuration)
+            == ["RV_GIT_GITHUB"])
+        #expect(BoxAgentProfileWiring.heldSecrets(login: claude, remote: nil, configuration: configuration).isEmpty)
         // A key delivered as a real value never goes into a box profile.
         #expect(BoxAgentProfileWiring.heldSecrets(login: .geminiAPIKey, remote: nil, configuration: configuration).isEmpty)
     }
@@ -393,21 +396,22 @@ extension BoxAgentProfileWiringTests {
             secrets: ["CLAUDE_CODE_OAUTH_TOKEN", "RV_GIT_GITHUB", "MY_NPM_TOKEN", "GEMINI_API_KEY"],
             managedBy: RuntimeResourceProfile.managedByRV)
         let policy = RuntimeResourcePolicy(profiles: [made])
-        // Git left (no GitHub remote now): only it goes.
+        // Git left (no GitHub remote now), and the Claude token an earlier
+        // rv kept is never held now: both go, nothing else.
         guard case .replace(let updated) = BoxAgentProfileWiring.plan(
-            agent: "claude", wall: .cage, project: Self.project, policy: policy, held: ["CLAUDE_CODE_OAUTH_TOKEN"])
+            agent: "claude", wall: .cage, project: Self.project, policy: policy, held: [])
         else {
             Issue.record("expected the profile rv made to be updated")
             return
         }
-        #expect(updated.secrets == ["CLAUDE_CODE_OAUTH_TOKEN", "MY_NPM_TOKEN", "GEMINI_API_KEY"])
+        #expect(updated.secrets == ["MY_NPM_TOKEN", "GEMINI_API_KEY"])
         #expect(updated.managedBy == RuntimeResourceProfile.managedByRV)
         // Nothing to change: none.
         var current = made
-        current.secrets = ["CLAUDE_CODE_OAUTH_TOKEN", "MY_NPM_TOKEN"]
+        current.secrets = ["MY_NPM_TOKEN"]
         #expect(BoxAgentProfileWiring.plan(
             agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(profiles: [current]),
-            held: ["CLAUDE_CODE_OAUTH_TOKEN"]) == .none)
+            held: []) == .none)
     }
 
     /// A `box-` name is not rv's mark: the user's own profile so named is

@@ -340,7 +340,7 @@ struct LoginCheck: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "check", abstract: "Resolve app logins and show fingerprints, never values.")
 
-    @Argument(help: "Providers (vercel, github, claude, codex, agy). Default: all connected.") var providers: [String] = []
+    @Argument(help: "Providers (vercel, github, codex, agy). Default: all connected.") var providers: [String] = []
     @OptionGroup var format: FormatFlags
 
     func run() throws {
@@ -379,9 +379,10 @@ struct LoginConnect: AsyncParsableCommand {
         discussion: """
             rv first looks for a login you already have (the provider's CLI
             auth file, its token environment variable, or `gh auth token`).
-            Agent logins are rv's own: `rv login connect claude` runs
-            `claude setup-token` and you paste the token it prints; rv
-            never reads Claude Code's or Codex's own login files.
+            Agent logins are rv's own: `rv login connect codex` signs in to
+            ChatGPT in rv's own folder; rv never reads Codex's own login
+            files. Claude is not connected here: it signs in inside the
+            box when you run `rv claude`, and rv never holds that login.
             If none is found, the token is read from a hidden prompt, or
             from stdin when piped:
               rv login connect vercel
@@ -393,7 +394,7 @@ struct LoginConnect: AsyncParsableCommand {
             """
     )
 
-    @Argument(help: "Provider: vercel, github, claude, codex or agy.") var provider: String
+    @Argument(help: "Provider: vercel, github, codex or agy.") var provider: String
     @Flag(name: .customLong("stdin"), help: "Skip importing; read the token from stdin (hidden prompt on a terminal).")
     var readStdin = false
     @Flag(name: .customLong("api-key"), help: "Codex: hold an OpenAI API key instead of the ChatGPT sign-in.")
@@ -404,6 +405,9 @@ struct LoginConnect: AsyncParsableCommand {
     var profile: String?
 
     func validate() throws {
+        if let agent = BoxAgentLogin(agentName: provider), agent.recipe.holdsLogin == false {
+            throw ValidationError(BoxClaudeLoginHost.connectRefusal)
+        }
         guard let known = LoginProvider.named(provider) else {
             throw ValidationError(LoginRun.unknownProvider(provider))
         }
@@ -514,7 +518,7 @@ struct LoginConnect: AsyncParsableCommand {
 
 struct LoginLogout: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "logout", abstract: "Remove an app login: its definition and rv-stored Keychain value.")
+        commandName: "logout", abstract: "Remove an app login: its definition and rv-stored Keychain value. Claude: signs out every box.")
 
     @Argument(help: "Provider: vercel, github, claude, codex or agy.") var provider: String
 
@@ -522,6 +526,15 @@ struct LoginLogout: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "login logout", json: false, robot: false, plain: true, noColor: true)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         var text = ""
+        // Claude: its own login in the boxes' shared folder, and any token
+        // an earlier rv kept.
+        if BoxAgentLogin(agentName: provider) == .claude {
+            switch BoxClaudeLoginHost.logout(environment: environment) {
+            case .failure(let failure): try ctx.fail("rv login logout: \(failure.message)\n")
+            case .success(let line): ctx.writeStdout(line)
+            }
+            return
+        }
         // Codex: both the ChatGPT sign-in and an API key go.
         let known = LoginProvider.named(provider)
         if known?.agent == .codex || known?.id == "codex-chatgpt" {
