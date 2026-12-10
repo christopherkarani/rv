@@ -47,7 +47,7 @@ public enum UnknownCommand {
         if let match = suggestion(for: first, among: suggestible) {
             text += " Did you mean '\(program) \(match)'?"
         }
-        return text + " Run \(program) --help to see every command.\n"
+        return text + " Run \(program) help all to see every command.\n"
     }
 
     /// The closest name within an edit distance that scales with length

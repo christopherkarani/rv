@@ -428,8 +428,8 @@ extension HelpCatalog {
             HelpSection(heading: "Usage", rows: BoxCommand.usage),
             HelpSection(heading: "Flags", rows: BoxCommand.flags),
             HelpSection(heading: "Walls", rows: [
-                HelpRow(name: "cage", description: "Default. Seatbelt on the workspace host: starts at once, public HTTPS through rv, LAN closed"),
-                HelpRow(name: "linux", description: "--linux: its own Linux kernel and no network card; public HTTPS through rv"),
+                HelpRow(name: "cage", description: "rv box's default with no flag. Seatbelt on the workspace host: starts at once, public HTTPS through rv, LAN closed"),
+                HelpRow(name: "linux", description: "--linux: its own Linux kernel and no network card; public HTTPS through rv. rv claude, codex and agy pick it when this Mac can run it"),
                 HelpRow(name: "mac", description: "--mac: a whole macOS VM with no network card, cloned fresh for each run"),
             ]),
             HelpSection(heading: "Notes", rows: [

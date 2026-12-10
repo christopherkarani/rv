@@ -8,6 +8,7 @@ extension HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv log [--all] [--rule <text>] [--host <host>] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv log --week [--card]", description: "Your week: commands checked, where rv stepped in, one habit worth a rule"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--all", description: "Every row, judge notes too (default: the newest 20)"),
@@ -27,6 +28,7 @@ extension HelpCatalog {
                 HelpRow(name: "code", description: "Names the call: the same code its rv blocks row and decision-log row carry. Not an unlock code"),
             ]),
             HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "week", description: "rv log --week is the weekly recap; --card also saves it as an SVG here, --json prints it as JSON. Its old name, rv week, still works"),
                 HelpRow(name: "judge", description: "The judge's notes in shadow fold into one count; --all or --rule core.judge lists them"),
                 HelpRow(name: "source", description: "rvd's decision log, the last 7 days, paths with ~ for home. Without it (an older rvd, or decisions.enabled off) the rv blocks ledger, and the summary says commands are not recorded"),
             ]),
@@ -36,6 +38,7 @@ extension HelpCatalog {
             "rv log --rule core.git",
             "rv log --host claude --all",
             "rv log --json",
+            "rv log --week",
         ]
     )
 }

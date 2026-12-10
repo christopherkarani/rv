@@ -148,7 +148,7 @@ enum KeepRun {
 
         let kept: SecretsConfiguration
         switch SecretsRun.configuration(secrets) {
-        case .failure(let failure): return Outcome(text: "✕ rv keep: \(failure.message)\n", code: 1)
+        case .failure(let failure): return Outcome(text: "✕ rv keys add: \(failure.message)\n", code: 1)
         case .success(let loaded): kept = loaded
         }
         let plan: KeepPlan

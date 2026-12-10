@@ -95,7 +95,7 @@ enum SecretsFromRun {
         let check = probe.map { checker.check($0, value) }
         if case .rejected? = check, let check {
             return refuse(KeepScreen.rejected(recognised, check: check).replacingOccurrences(
-                of: " · nothing kept\n→ copy a fresh key, then rv keep\n", with: " · nothing saved\n"))
+                of: " · nothing kept\n→ copy a fresh key, then rv keys add\n", with: " · nothing saved\n"))
         }
 
         var updated = current
