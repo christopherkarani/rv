@@ -59,13 +59,15 @@ public enum SecretResolutionError: Error, Sendable, Equatable {
 
 /// Host-side reads. Tests inject fakes; production uses `.live`.
 public struct SecretResolver: Sendable {
-    public var resolve: @Sendable (SecretSource) -> Result<SecretValue, SecretResolutionError>
+    /// Internal: callers outside RVIsolation read values only through
+    /// `SecretRelease`, which admits them against organization policy first.
+    var resolve: @Sendable (SecretSource) -> Result<SecretValue, SecretResolutionError>
     /// A cheap marker that changes when the source's value may have, read
     /// without the value. Nil when the source has none or cannot be read.
     public var version: @Sendable (SecretSource) -> String?
     /// Resolves the sources a provider can fetch together, keyed by their
     /// index in the input. Anything missing is resolved with `resolve`.
-    public var prefetch: @Sendable ([SecretSource]) -> [Int: Result<SecretValue, SecretResolutionError>]
+    var prefetch: @Sendable ([SecretSource]) -> [Int: Result<SecretValue, SecretResolutionError>]
 
     public init(
         resolve: @escaping @Sendable (SecretSource) -> Result<SecretValue, SecretResolutionError>,
