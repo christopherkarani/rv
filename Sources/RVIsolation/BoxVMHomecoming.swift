@@ -354,6 +354,22 @@ enum BoxVMHomecoming {
         _ = writeBaseline(baseline, to: layout.homecomingBaseline)
     }
 
+    /// Before a launch of an already copied VM: the box volume as the
+    /// launch found it, for the holder to make the baseline if this launch
+    /// boots (and so refreshes) the VM
+    /// (``BoxProjectVMLayout/homecomingNextBaseline``). Names the refresh
+    /// brought in then match the baseline and never come home as the
+    /// agent's. When the volume can't be read, no older record is left to
+    /// be taken for it.
+    static func recordNextBaseline(layout: BoxProjectVMLayout, boxRoot: String) {
+        guard let baseline = stamps(of: boxRoot), ensurePrivateFolder(layout.homecoming),
+            writeBaseline(baseline, to: layout.homecomingNextBaseline)
+        else {
+            unlink(layout.homecomingNextBaseline)
+            return
+        }
+    }
+
     /// Brings the archive the holder left (if any) into `boxRoot`. Nil when
     /// there was none; else the line for the owner. The archive is claimed
     /// first (renamed), so a newer one the holder writes meanwhile waits for

@@ -660,6 +660,11 @@ extension BoxProjectVMLayout {
     package var homecomingArchive: String { "\(homecoming)/tree.tar" }
     /// What the guest tree held at the last homecoming (or the first copy).
     package var homecomingBaseline: String { "\(homecoming)/baseline.json" }
+    /// The box volume as rv's launch found it, recorded before every
+    /// launch; the holder renames it over ``homecomingBaseline`` when that
+    /// launch boots the VM, whose refresh then made the guest tree match
+    /// it. A launch that finds the VM running leaves the baseline alone.
+    package var homecomingNextBaseline: String { "\(homecoming)/baseline.next.json" }
 }
 
 /// The guest half of bringing the VM's edits home: the project tree as a

@@ -48,9 +48,14 @@ extension BoxAgentLaunchStaging {
         workspace: String, hostHome: String, egressPort: Int? = nil, gatewayPort: Int? = nil
     ) -> (homeStage: String?, mcpBridge: BoxMCPBridge.Endpoint?) {
         // The VM copies this box volume on its first boot: what it copies
-        // is the baseline its edits come home against.
+        // is the baseline its edits come home against. Every later boot
+        // refreshes the guest tree from it, so a launch that boots makes
+        // the box volume as found here the baseline again (the holder
+        // promotes this record when it boots).
         if BoxVMHomecoming.isSeeded(layout: layout) == false {
             BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: workspace)
+        } else {
+            BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: workspace)
         }
         // Every agent's Mac-only servers: Claude's stand-ins go on its
         // command line, Codex's and Antigravity's into the staged home.

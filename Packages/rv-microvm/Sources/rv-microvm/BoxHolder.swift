@@ -282,6 +282,11 @@ actor BoxHolder {
                 let booted = try await task.value
                 booting = nil
                 machine = booted
+                // The boot copied or refreshed the guest tree from the box
+                // volume: the launch's record of that volume is now what
+                // the guest holds, the baseline its edits come home against.
+                let layout = options.boxLayout
+                _ = rename(layout.homecomingNextBaseline, layout.homecomingBaseline)
                 booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
                 core.ready(now: now)
                 return booted

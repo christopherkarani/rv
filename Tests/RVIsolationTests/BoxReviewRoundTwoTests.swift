@@ -1,0 +1,59 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+import RVDomain
+import Testing
+@testable import RVIsolation
+
+/// Regressions from the box polish review: the homecoming baseline after a
+/// refresh, seat refs, and what comes home.
+@Suite("Box review, round two")
+struct BoxReviewRoundTwoTests {
+    static func layout(_ base: URL) throws -> BoxProjectVMLayout {
+        BoxProjectVMLayout(stateRoot: base.path, project: try #require(BoxProjectID(String(repeating: "b", count: 32))))
+    }
+
+    static func member(_ root: URL, _ relative: String) throws -> BoxVMHomecoming.Member {
+        let stamp = try #require(BoxVMHomecoming.stamp(at: root.appendingPathComponent(relative).path))
+        return BoxVMHomecoming.Member(path: relative, stamp: stamp, offset: 0)
+    }
+
+    // MARK: Refresh vs the homecoming baseline
+
+    /// A boot's refresh brought a Mac edit into the guest: once the holder
+    /// promotes the launch's record, that name matches the baseline and does
+    /// not come home (where it would turn back a later Mac edit).
+    @Test func aRefreshedNameMatchesTheBaselineTheBootPromotes() throws {
+        let base = try BoxReviewFixesTests.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let box = base.appendingPathComponent("box")
+        try BoxReviewFixesTests.put(box, "a.txt", "v0\n")
+        let layout = try Self.layout(base)
+        try FileManager.default.createDirectory(atPath: layout.directory, withIntermediateDirectories: true)
+        BoxVMHomecoming.recordFirstCopy(layout: layout, boxRoot: box.path)
+        // A Mac edit reaches the box volume; the next launch records it.
+        try BoxReviewFixesTests.put(box, "a.txt", "v1 longer\n", touchLater: true)
+        BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: box.path)
+        #expect(FileManager.default.fileExists(atPath: layout.homecomingNextBaseline))
+        let refreshed = try Self.member(box, "a.txt")
+        let old = BoxVMHomecoming.readBaseline(layout.homecomingBaseline)
+        #expect(BoxVMHomecoming.plan([refreshed], baseline: old).writes.map(\.path) == ["a.txt"])
+        // The launch booted: the holder renames the record into place.
+        #expect(rename(layout.homecomingNextBaseline, layout.homecomingBaseline) == 0)
+        let promoted = BoxVMHomecoming.readBaseline(layout.homecomingBaseline)
+        #expect(BoxVMHomecoming.plan([refreshed], baseline: promoted).writes.isEmpty)
+    }
+
+    @Test func anUnreadableBoxVolumeLeavesNoStaleNextBaseline() throws {
+        let base = try BoxReviewFixesTests.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let layout = try Self.layout(base)
+        try FileManager.default.createDirectory(atPath: layout.homecoming, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: layout.homecomingNextBaseline, contents: Data("{}".utf8))
+        BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: base.appendingPathComponent("missing").path)
+        #expect(FileManager.default.fileExists(atPath: layout.homecomingNextBaseline) == false)
+    }
+}
