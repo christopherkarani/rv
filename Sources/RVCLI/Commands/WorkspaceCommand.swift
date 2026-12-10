@@ -990,6 +990,14 @@ enum WorkspaceCommandRun {
         if report.uncomparedCount > 0 {
             emitted.append("uncompared \(report.uncomparedCount)")
         }
+        // Build folders the box made: no copy held them, so they went
+        // with the volume.
+        if report.buildOutput.isEmpty == false {
+            emitted.append("build-output \(report.buildOutput.count)")
+            for relative in report.buildOutput {
+                emitted.append("build-output-path \(relative)")
+            }
+        }
         if report.truncated {
             emitted.append("truncated")
         }

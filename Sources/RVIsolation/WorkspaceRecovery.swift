@@ -80,6 +80,9 @@ public struct WorkspaceAbandonReport: Equatable, Sendable {
     /// moved to a name nothing sweeps. Nil when no image was left to keep
     /// (for example the publish had already completed).
     public var retainedImage: String?
+    /// Build folders the box made (`node_modules`...), which no copy holds:
+    /// gone with the volume. Relative paths, capped.
+    public var buildOutput: [String] = []
 
     public init(
         workspace: UUID,
@@ -91,9 +94,11 @@ public struct WorkspaceAbandonReport: Equatable, Sendable {
         retainedCount: Int,
         uncomparedCount: Int,
         truncated: Bool,
-        retainedImage: String? = nil
+        retainedImage: String? = nil,
+        buildOutput: [String] = []
     ) {
         self.retainedImage = retainedImage
+        self.buildOutput = buildOutput
         self.workspace = workspace
         self.originalPath = originalPath
         self.volumePresent = volumePresent
@@ -378,7 +383,8 @@ extension WorkspaceRecovery {
                 retainedCount: diff.retainedCount,
                 uncomparedCount: diff.uncomparedCount,
                 truncated: diff.truncated,
-                retainedImage: retainedImage
+                retainedImage: retainedImage,
+                buildOutput: diff.buildOutput
             )
         )
     }

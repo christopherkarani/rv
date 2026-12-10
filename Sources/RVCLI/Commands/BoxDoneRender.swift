@@ -47,7 +47,17 @@ enum BoxDoneRender {
         }
         lines += review.yours.map(yoursLine)
         lines += review.refused.map(refusedLine)
+        if let line = buildOutputLine(review.buildOutput) { lines.append(line) }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// `node_modules/, target/ · 2 build folders made in the box · doesn't come home`.
+    static func buildOutputLine(_ folders: [String]) -> String? {
+        guard folders.isEmpty == false else { return nil }
+        let shown = folders.prefix(3).map { DisplayedText.field($0) + "/" }.joined(separator: ", ")
+        let more = folders.count > 3 ? " +\(folders.count - 3)" : ""
+        let what = folders.count == 1 ? "build output" : "\(folders.count) build folders"
+        return "  \(shown)\(more) · \(what) made in the box · doesn't come home"
     }
 
     /// What an item changed, in numbers.

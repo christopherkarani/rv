@@ -145,6 +145,44 @@ struct BoxReviewRoundTwoTests {
         #expect(masked == 4)
     }
 
+    // MARK: Build folders: folders only, target only beside a build file
+
+    @Test func onlyBuildFoldersAreLeftOutOfAMacCopy() {
+        let none: (String) -> Bool = { _ in false }
+        #expect(BoxGuestPlan.skipsInCopy("node_modules", isDirectory: { true }, hasSibling: none))
+        #expect(BoxGuestPlan.skipsInCopy("node_modules", isDirectory: { false }, hasSibling: none) == false)
+        #expect(BoxGuestPlan.skipsInCopy("target", isDirectory: { true }, hasSibling: none) == false)
+        for file in BoxGuestPlan.targetBuildFiles {
+            #expect(BoxGuestPlan.skipsInCopy("target", isDirectory: { true }, hasSibling: { $0 == file }))
+        }
+        #expect(BoxGuestPlan.skipsInCopy("src", isDirectory: { true }, hasSibling: none) == false)
+    }
+
+    @Test func theReviewKeepsSourceNamedLikeBuildFoldersAndNamesTheBoxsBuildOutput() throws {
+        let base = try BoxReviewFixesTests.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let saved = base.appendingPathComponent("saved")
+        let box = base.appendingPathComponent("box")
+        for root in [saved, box] {
+            try BoxReviewFixesTests.put(root, "docs/target/plan.md", "plan\n")
+            try BoxReviewFixesTests.put(root, "rust/Cargo.toml", "[package]\n")
+        }
+        // The box: edits a source `target` folder, writes a file named like
+        // a build folder, and builds (node_modules, Rust target).
+        try BoxReviewFixesTests.put(box, "docs/target/plan.md", "plan, edited\n")
+        try BoxReviewFixesTests.put(box, "notes/node_modules", "a file, not a folder\n")
+        try BoxReviewFixesTests.put(box, "node_modules/pkg/index.js", "x\n")
+        try BoxReviewFixesTests.put(box, "rust/target/debug/app", "bin\n")
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast).get()
+        let paths = Set(review.items.flatMap(\.changes).map(\.relative))
+        #expect(paths.contains("docs/target/plan.md"))
+        #expect(paths.contains("notes/node_modules"))
+        #expect(paths.contains { $0.hasPrefix("node_modules") || $0.hasPrefix("rust/target") } == false)
+        #expect(review.buildOutput == ["node_modules", "rust/target"])
+        let size = BoxCopySize.measure(box.path)
+        #expect(size.files == 3, "plan.md, Cargo.toml, notes/node_modules and nothing under the build folders")
+    }
+
     // MARK: rv box sent
 
     @Test func uploadRowsNameTheMetersWorkspace() {

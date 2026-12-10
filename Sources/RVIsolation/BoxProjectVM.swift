@@ -172,7 +172,24 @@ package enum BoxGuestPlan {
     ]
 
     /// Whether a folder entry named `name` stays out of every box copy.
+    /// The VM side (guest init, export, homecoming) goes by the name
+    /// alone; a copy made on the Mac asks
+    /// ``skipsInCopy(_:isDirectory:hasSibling:)``.
     package static func skipsInCopy(_ name: String) -> Bool { copySkippedFolders.contains(name) }
+
+    /// The build files `target` is build output beside (Rust, Maven, sbt).
+    package static let targetBuildFiles = ["Cargo.toml", "pom.xml", "build.sbt"]
+
+    /// Whether the entry `name`, in a folder where `hasSibling` answers
+    /// for the other names, stays out of a box copy made on the Mac: only
+    /// a folder (never a file or a link) with a skipped name, and `target`
+    /// only beside Cargo.toml, pom.xml or build.sbt (elsewhere it may be
+    /// source). `isDirectory` is asked only for a skipped name.
+    package static func skipsInCopy(_ name: String, isDirectory: () -> Bool, hasSibling: (String) -> Bool) -> Bool {
+        guard copySkippedFolders.contains(name) else { return false }
+        if name == "target", targetBuildFiles.contains(where: hasSibling) == false { return false }
+        return isDirectory()
+    }
 
     /// rv's own refs in the project's `.git` (joining seats' branches
     /// `refs/heads/rv/<seat>`, and `refs/rv/...`) and their logs: the box

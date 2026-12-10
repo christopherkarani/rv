@@ -36,8 +36,14 @@ package struct BoxCopySize: Equatable, Sendable {
                 size.complete = false
                 continue
             }
+            let listed = Set(names)
             for name in names {
-                if BoxGuestPlan.skipsInCopy(name) { continue }
+                if BoxGuestPlan.skipsInCopy(
+                    name, isDirectory: { BoxHomecomingScan.isRealDirectory(root + "/" + (relative.isEmpty ? name : relative + "/" + name)) },
+                    hasSibling: listed.contains)
+                {
+                    continue
+                }
                 if relative.isEmpty, WorkspaceFilesystemMetadata.isBookkeepingName(name) { continue }
                 seen += 1
                 guard seen <= maxNames else {
