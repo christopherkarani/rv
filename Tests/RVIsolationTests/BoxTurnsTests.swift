@@ -112,6 +112,28 @@ struct BoxTurnsTests {
         #expect(BoxTurnHooks.codexNotifyLine.hasPrefix("notify = [\"/bin/sh\", \"-c\", \"[ ! -x /usr/local/bin/rv-box-turns ]"))
     }
 
+    /// A multi-line array's `[` line is no table header: a later top-level
+    /// `notify` is still dropped, and a `]` inside a string ends nothing.
+    @Test func codexNotifyFindsOnlyRealTableHeaders() {
+        let text = """
+            matrix = [
+              ["a", "b"],
+            ]
+            notify = ["/Users/ada/bin/ping", "x]",
+              "y"]
+            [tui]
+            notify = true
+            """
+        let out = BoxTurnHooks.codex(text + "\n")
+        let lines = out.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines.first == BoxTurnHooks.codexNotifyLine)
+        #expect(out.contains("/Users/ada/bin/ping") == false)
+        #expect(out.contains("\"y\"") == false)
+        #expect(out.contains("matrix = [\n  [\"a\", \"b\"],\n]\n"))
+        #expect(out.contains("[tui]\nnotify = true\n"))
+        #expect(BoxTurnHooks.codex(out) == out)
+    }
+
     @Test func theLaunchPlanCarriesTheHooksOverTheModeFiles() throws {
         let claude = BoxAgentLaunchPlan.plan(
             BoxAgentLaunchPlanTests.input(.claude, login: nil, lease: [:]),

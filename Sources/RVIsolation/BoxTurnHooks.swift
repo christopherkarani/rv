@@ -55,26 +55,62 @@ enum BoxTurnHooks {
     /// `text` with rv's `notify` as its first line. A top-level `notify`
     /// (one line, or an array over several) is dropped first: TOML refuses
     /// a key set twice. A `notify` inside a table is another key; it stays.
+    /// A table starts only at a `[` line outside any value: a line of a
+    /// multi-line array that opens with `[` is part of that array.
     static func codex(_ text: String) -> String {
         var kept: [String] = []
         var inTable = false
-        var skippingArray = false
+        var depth = 0
+        var dropping = false
         for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if skippingArray {
-                if trimmed.contains("]") { skippingArray = false }
+            if depth > 0 {
+                depth += bracketDepth(trimmed)
+                if dropping == false { kept.append(line) }
+                if depth <= 0 { (depth, dropping) = (0, false) }
                 continue
             }
-            if trimmed.hasPrefix("[") { inTable = true }
-            if inTable == false, CodexConfigFile.tomlKey(trimmed) == "notify" {
-                let value = trimmed.drop { $0 != "=" }.dropFirst().trimmingCharacters(in: .whitespaces)
-                skippingArray = value.hasPrefix("[") && value.contains("]") == false
-                continue
+            if trimmed.hasPrefix("[") {
+                inTable = true
+            } else if let key = CodexConfigFile.tomlKey(trimmed) {
+                depth = max(0, bracketDepth(String(trimmed.drop { $0 != "=" }.dropFirst())))
+                dropping = inTable == false && key == "notify"
+                if dropping {
+                    if depth == 0 { dropping = false }
+                    continue
+                }
             }
             kept.append(line)
         }
         while kept.first?.isEmpty == true { kept.removeFirst() }
         let joined = ([codexNotifyLine] + kept).joined(separator: "\n")
         return joined.hasSuffix("\n") ? joined : joined + "\n"
+    }
+
+    /// `[` minus `]` in one TOML line, outside strings and its comment.
+    static func bracketDepth(_ line: String) -> Int {
+        var depth = 0
+        var quote: Character?
+        var escaped = false
+        for character in line {
+            if let open = quote {
+                if escaped {
+                    escaped = false
+                } else if character == "\\", open == "\"" {
+                    escaped = true
+                } else if character == open {
+                    quote = nil
+                }
+                continue
+            }
+            switch character {
+            case "\"", "'": quote = character
+            case "#": return depth
+            case "[": depth += 1
+            case "]": depth -= 1
+            default: break
+            }
+        }
+        return depth
     }
 }
