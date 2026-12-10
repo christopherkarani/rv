@@ -491,11 +491,35 @@ func unlinkatWithinCopyClock(_ dirfd: Int32, _ name: String, _ flags: Int32) -> 
 }
 
 func directoryNames(_ dirfd: Int32, isWorkspaceRoot: Bool) -> [String]? {
+    directoryNamesAndSkipped(dirfd, isWorkspaceRoot: isWorkspaceRoot)?.names
+}
+
+/// `directoryNames`, and the build folders it left out (names).
+func directoryNamesAndSkipped(_ dirfd: Int32, isWorkspaceRoot: Bool) -> (names: [String], skipped: [String])? {
     guard let listed = readDirectoryNames(dirfd, mayContinue: { cancelClockAllowsTreeCopy() }) else {
         return nil
     }
+    let siblings = Set(listed)
     var names: [String] = []
+    var skipped: [String] = []
     for name in listed {
+        // Build folders and caches (`BoxGuestPlan.copySkippedFolders`) stay
+        // out of the box copy at any depth: folders only (a file or link of
+        // that name is content), and `target` only beside Cargo.toml,
+        // pom.xml or build.sbt. Every walk reads names here (the snapshot,
+        // the copy, the publish walk, the saved-tree checks, abandonment),
+        // so publish never sees, writes or removes them.
+        if BoxGuestPlan.skipsInCopy(name, isDirectory: { true }, hasSibling: siblings.contains) {
+            switch fstatatObservingCopyClock(dirfd, name) {
+            case .stopped:
+                return nil
+            case let .value(status) where kind(of: status.st_mode) == .directory:
+                skipped.append(name)
+                continue
+            default:
+                break
+            }
+        }
         // Volume bookkeeping is never workspace content. On filesystems
         // that ignore ownership (workspace volumes) the owner gate cannot
         // distinguish the daemon's copy, so root-level daemon names skip
@@ -526,7 +550,7 @@ func directoryNames(_ dirfd: Int32, isWorkspaceRoot: Bool) -> [String]? {
         }
         names.append(name)
     }
-    return names
+    return (names, skipped)
 }
 
 func acceptableSavedInode(_ captured: WorkspaceInodeStamp, _ status: stat) -> Bool {

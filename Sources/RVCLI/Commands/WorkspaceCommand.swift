@@ -974,11 +974,7 @@ enum WorkspaceCommandRun {
             "abandoned \(report.workspace.uuidString)",
             "restored \(report.originalPath)",
         ]
-        if report.volumePresent {
-            emitted.append("volume discarded")
-        } else {
-            emitted.append("volume missing")
-        }
+        emitted.append(report.volumePresent ? "volume discarded" : "volume missing")
         emitted.append("discarded \(report.discardedCount)")
         for relative in report.discarded {
             emitted.append("discarded-path \(relative)")
@@ -989,6 +985,10 @@ enum WorkspaceCommandRun {
         }
         if report.uncomparedCount > 0 {
             emitted.append("uncompared \(report.uncomparedCount)")
+        }
+        if report.buildOutput.isEmpty == false {  // build folders the box made: gone with the volume
+            emitted.append("build-output \(report.buildOutput.count)")
+            emitted += report.buildOutput.map { "build-output-path \($0)" }
         }
         if report.truncated {
             emitted.append("truncated")

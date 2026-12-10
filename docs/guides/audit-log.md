@@ -202,6 +202,16 @@ restarted server did not list again names that. The restart steps
 themselves (gone, restarting in N s, back, gave up) are on serve's
 stderr, which your MCP host usually keeps in its own log.
 
+### Uploads to sites rv hasn't seen
+
+`egress.upload`, `source` `upload-meter`, `subject` the site: one row when
+a box first sends bytes to a site rv hasn't seen (`detail.stage`
+`counting`, decision `info`), when it passes the per-site or per-project
+limit and rv asks (`asked` or `askedAll`, `pending`), and for the answer
+(`allowed`, or `refused` / `unavailable` as `denied`). `detail.bytes` is
+the count at that moment. `rv box sent` reads these rows with `secret.use`
+and `egress.denied`.
+
 ### Secrets
 
 `secret.use` for each launch staged and each request forwarded and its

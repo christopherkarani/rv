@@ -35,7 +35,11 @@ final class BoxMachine: Sendable {
     /// Mac ports that were already in use and so are not published.
     let busyPublishPorts: [Int]
     private let relay: HostRelay
+    /// Spare relay lanes for joining runs (``BoxSeatLanes``).
+    private let lanes: BoxLaneRelay
     private let publish: PublishRelay
+    /// Box ports found at run time, asked about once each.
+    let ports: BoxPortForwarder
     private let github: GitHubAPIRelay?
     private let relayDirectory: String
     private let containerDirectory: URL
@@ -45,8 +49,8 @@ final class BoxMachine: Sendable {
 
     private init(
         container: LinuxContainer, imageConfig: ImageConfig?, plan: BoxVMBootPlan, project: String,
-        busyPublishPorts: [Int], relay: HostRelay, publish: PublishRelay, github: GitHubAPIRelay?,
-        relayDirectory: String, containerDirectory: URL
+        busyPublishPorts: [Int], relay: HostRelay, lanes: BoxLaneRelay, publish: PublishRelay,
+        ports: BoxPortForwarder, github: GitHubAPIRelay?, relayDirectory: String, containerDirectory: URL
     ) {
         self.container = container
         self.imageConfig = imageConfig
@@ -54,7 +58,9 @@ final class BoxMachine: Sendable {
         self.project = project
         self.busyPublishPorts = busyPublishPorts
         self.relay = relay
+        self.lanes = lanes
         self.publish = publish
+        self.ports = ports
         self.github = github
         self.relayDirectory = relayDirectory
         self.containerDirectory = containerDirectory
@@ -128,7 +134,7 @@ final class BoxMachine: Sendable {
             let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
                 options: options, image: image, cachedRootfs: cachedRootfs, imageConfig: imageConfig,
-                plan: plan, record: record, gatewayPort: gatewayPort, teardown: &teardown)
+                plan: plan, record: record, gatewayPort: gatewayPort, teardown: &teardown, note: note)
         } catch {
             await teardown.run()
             throw error
@@ -137,7 +143,8 @@ final class BoxMachine: Sendable {
 
     private static func bootContainer(
         options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL, imageConfig: ImageConfig?,
-        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, teardown: inout Cleanup
+        plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, teardown: inout Cleanup,
+        note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
         let layout = options.layout
         sweepStaleBoxContainers(layout)
@@ -154,6 +161,13 @@ final class BoxMachine: Sendable {
         case .success(let value): relay = value
         }
         teardown.add { relay.stop() }
+        let lanes: BoxLaneRelay
+        switch BoxLaneRelay.start(relayDirectory: relayDirectory) {
+        case .failure(let error): throw SetupError(error.description)
+        case .success(let value): lanes = value
+        }
+        teardown.add { lanes.stop() }
+        let laneSockets = BoxLaneRelay.sockets(relayDirectory: relayDirectory)
         // Mac-to-box: the guest relay listens on a guest unix socket per
         // port, Containerization relays it out to a host unix socket, and
         // PublishRelay bridges the Mac's 127.0.0.1:<port> to that.
@@ -163,7 +177,14 @@ final class BoxMachine: Sendable {
         for entry in published where entry.host.utf8.count > RelayPlan.maxSocketPathBytes {
             throw SetupError("relay socket path is too long: \(entry.host)")
         }
+        // Box ports found at run time: one more socket out of the guest,
+        // outside the relay's pair limit (BoxPortForwardWire).
+        let forwardSocket = "\(relayDirectory)/\(BoxPortForwardWire.hostSocketName)"
+        guard forwardSocket.utf8.count <= RelayPlan.maxSocketPathBytes else {
+            throw SetupError("relay socket path is too long: \(forwardSocket)")
+        }
         let guestArguments = relayPlan.guestArguments + published.map { "pub:\($0.port)=\($0.guest)" }
+            + [BoxPortForwardWire.guestArgument()]
         // gh in the box: guest /run/rv/gh.sock -> this socket -> the gateway.
         var githubRelay: GitHubAPIRelay?
         var githubSocket: String?
@@ -241,12 +262,24 @@ final class BoxMachine: Sendable {
                     destination: URL(fileURLWithPath: entry.guestSocket),
                     direction: .into))
             }
+            // Spare lanes: guest sockets only; a joining session's own
+            // guest relay listens on loopback for them.
+            for entry in laneSockets {
+                config.sockets.append(UnixSocketConfiguration(
+                    source: URL(fileURLWithPath: entry.host),
+                    destination: URL(fileURLWithPath: entry.guest),
+                    direction: .into))
+            }
             for entry in published {
                 config.sockets.append(UnixSocketConfiguration(
                     source: URL(fileURLWithPath: entry.guest),
                     destination: URL(fileURLWithPath: entry.host),
                     direction: .outOf))
             }
+            config.sockets.append(UnixSocketConfiguration(
+                source: URL(fileURLWithPath: BoxPortForwardWire.guestSocket),
+                destination: URL(fileURLWithPath: forwardSocket),
+                direction: .outOf))
             // The guest user runs gh; the VM is the wall, so any guest
             // process may connect (the gateway still wants the stand-in).
             if let githubHostSocket {
@@ -265,10 +298,12 @@ final class BoxMachine: Sendable {
         teardown.addAsync { try? await container.stop() }
         try await container.start()
         guard await waitReady(ready) else {
-            let detail = relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = BoxGuestInitOutput.printable(
+                relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines), keepingNewlines: true)
             throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
         }
-        try await runGuestInit(container: container, plan: plan)
+        // Live folder: what the refresh brought in, and what the box kept.
+        for line in try await runGuestInit(container: container, plan: plan) { note(line) }
         if !record.seeded || record.image != options.image {
             var updated = record
             updated.seeded = true
@@ -277,15 +312,19 @@ final class BoxMachine: Sendable {
         }
         let (publish, busy) = PublishRelay.start(published.map { (port: $0.port, hostSocket: $0.host) })
         teardown.add { publish.stop() }
+        let ports = BoxPortForwarder.start(
+            hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
+            reserved: Set(plan.relayPorts + plan.publishPorts))
+        teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
-            busyPublishPorts: busy, relay: relay,
-            publish: publish, github: githubRelay, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
+            busyPublishPorts: busy, relay: relay, lanes: lanes, publish: publish, ports: ports,
+            github: githubRelay, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
     }
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
     /// need. Nothing else ever runs with them.
-    private static func runGuestInit(container: LinuxContainer, plan: BoxVMBootPlan) async throws {
+    private static func runGuestInit(container: LinuxContainer, plan: BoxVMBootPlan) async throws -> [String] {
         let output = CapturedOutput()
         var process = LinuxProcessConfiguration()
         process.arguments = plan.initArguments
@@ -301,14 +340,17 @@ final class BoxMachine: Sendable {
         let status = try await setup.wait()
         try? await setup.delete()
         guard status.exitCode == 0 else {
-            let detail = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = BoxGuestInitOutput.printable(
+                output.text.trimmingCharacters(in: .whitespacesAndNewlines), keepingNewlines: true)
+            if let line = BoxGuestInitOutput.outdatedImage(detail) { throw SetupError(line) }
             throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
         }
+        return BoxGuestInitOutput.ownerLines(output.text)
     }
 
     /// The guest command for one session, as the image's user.
     func processConfiguration(
-        for request: BoxAttachRequest, workingDirectory: String
+        for request: BoxAttachRequest, workingDirectory: String, home: String? = nil
     ) -> LinuxProcessConfiguration {
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
         process.arguments = request.terminal
@@ -333,16 +375,21 @@ final class BoxMachine: Sendable {
             terminal: request.terminal,
             terminalEntries: terminalEntries.isEmpty ? [("TERM", BoxTerminalEnvironment.fallbackTerm)] : terminalEntries
         ))
+        // A joining agent's own home (``BoxAgentSeat/homeDirectory``).
+        if let home {
+            process.environmentVariables = process.environmentVariables.filter { !$0.hasPrefix("HOME=") } + ["HOME=\(home)"]
+        }
         process.workingDirectory = workingDirectory
         process.terminal = request.terminal
         return process
     }
 
-    /// Makes the worktree a joining agent works in, as the image's user.
-    /// False when it could not (not a git repository, for one).
-    func prepareSeat(_ directory: String) async -> Bool {
+    /// Makes a joining agent's home and its worktree on `branch`, as the
+    /// image's user. False when it could not (not a git repository, for one).
+    func prepareSeat(_ directory: String, branch: String, home: String) async -> Bool {
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
-        process.arguments = BoxAgentSeat.worktreeArguments(projectPath: project, directory: directory)
+        process.arguments = BoxAgentSeat.seatArguments(
+            projectPath: project, directory: directory, branch: branch, home: home)
         process.workingDirectory = "/"
         process.terminal = false
         let output = CapturedOutput()
@@ -358,8 +405,8 @@ final class BoxMachine: Sendable {
 
     /// Copies launch `token`'s staged box home into the guest home, as the
     /// image's user (`rv-box-init --home`). False when it did not finish.
-    func stageHome(token: String) async -> Bool {
-        guard let arguments = BoxHomeStage.guestArguments(token: token, home: plan.home) else { return false }
+    func stageHome(token: String, home: String? = nil) async -> Bool {
+        guard let arguments = BoxHomeStage.guestArguments(token: token, home: home ?? plan.home) else { return false }
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
         process.arguments = arguments
         process.workingDirectory = "/"
@@ -381,17 +428,38 @@ final class BoxMachine: Sendable {
     /// user, who owns the tree. Written whole beside it and renamed into
     /// place only when the guest's tar exited 0; false otherwise.
     func exportProject(to layout: BoxProjectVMLayout) async -> Bool {
+        await exportGuest(
+            BoxProjectExport.guestArguments(projectPath: project), into: layout.homecoming,
+            as: layout.homecomingArchive, keepEmpty: true)
+    }
+
+    /// Leaves a joining agent's work (its worktree as a git bundle,
+    /// ``BoxSeatExport``) at `layout.seatBundle(seat)` for rv to fetch home
+    /// as its branch. True when it is there, or there was nothing new.
+    func exportSeat(worktree: String, seat: String, to layout: BoxProjectVMLayout) async -> Bool {
+        guard let bundle = layout.seatBundle(seat) else { return false }
         if mkdir(layout.homecoming, 0o700) != 0, errno != EEXIST { return false }
+        return await exportGuest(
+            BoxSeatExport.guestArguments(worktree: worktree, seat: seat), into: layout.seatBundles, as: bundle,
+            keepEmpty: false)
+    }
+
+    /// Runs `arguments` as the image's user with stdout into a new file in
+    /// `folder` (made owner-only when missing, and checked to be the
+    /// user's own folder), renamed to `path` only when the guest exited 0.
+    /// Empty output with `keepEmpty` false leaves nothing and is success.
+    private func exportGuest(_ arguments: [String], into folder: String, as path: String, keepEmpty: Bool) async -> Bool {
+        if mkdir(folder, 0o700) != 0, errno != EEXIST { return false }
         var info = stat()
-        guard lstat(layout.homecoming, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else {
+        guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else {
             return false
         }
-        let staged = "\(layout.homecoming)/tree.\(getpid()).\(UInt32.random(in: 0...UInt32.max)).new"
+        let staged = "\(folder)/.export.\(getpid()).\(UInt32.random(in: 0...UInt32.max)).new"
         let fd = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { return false }
         let sink = FileSink(fd: fd)
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
-        process.arguments = BoxProjectExport.guestArguments(projectPath: project)
+        process.arguments = arguments
         process.workingDirectory = "/"
         process.terminal = false
         process.stdout = sink
@@ -403,11 +471,81 @@ final class BoxMachine: Sendable {
             try? await export.delete()
         }
         let written = sink.finish()
-        guard status == 0, written, rename(staged, layout.homecomingArchive) == 0 else {
+        guard status == 0, written else {
+            unlink(staged)
+            return false
+        }
+        if !keepEmpty, lstat(staged, &info) == 0, info.st_size == 0 {
+            unlink(staged)
+            return true
+        }
+        guard rename(staged, path) == 0 else {
             unlink(staged)
             return false
         }
         return true
+    }
+
+    /// Opens the VM's relays to rv's ports on the Mac that a live session
+    /// relays (`ports`: the proxy, gateway and MCP bridge relays, and gh's
+    /// socket, which leads to the gateway) and shuts the rest; the relay
+    /// lanes open or shut together (`lanesOpen`).
+    func setRelays(openPorts ports: Set<Int>, lanesOpen: Bool) {
+        relay.setOpen(ports: ports)
+        lanes.setOpen(lanesOpen)
+        if let github { github.setOpen(ports.contains(github.gatewayPort)) }
+    }
+
+    /// Opens relay lane `lane` for a joining session: the lane's host side
+    /// leads to `ports`, and a guest relay (as root, like the boot relay)
+    /// listens on guest loopback on the same ports, which the port
+    /// forwarder then never offers. Nil, with the lane closed, when the
+    /// guest relay did not come up.
+    func openLane(_ lane: Int, ports: [Int]) async -> LinuxProcess? {
+        guard let arguments = BoxSeatLanes.relayArguments(
+            relayPath: MicroVMGuest.relayPath, socketDirectory: MicroVMGuest.socketDirectory, lane: lane, ports: ports)
+        else { return nil }
+        self.ports.reserveLane(ports)
+        lanes.open(lane: lane, ports: ports)
+        var process = LinuxProcessConfiguration()
+        process.arguments = arguments
+        process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)"]
+        process.workingDirectory = "/"
+        process.user = User()
+        process.terminal = false
+        let ready = ReadyLatch()
+        process.stdout = ready
+        process.stderr = CapturedOutput()
+        guard let relay = try? await container.exec(
+            "rv-lane-\(lane)-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+        else {
+            shutLane(lane)
+            return nil
+        }
+        guard (try? await relay.start()) != nil, await Self.waitReady(ready) else {
+            try? await relay.kill(Signal(rawValue: SIGKILL))
+            try? await relay.delete()
+            shutLane(lane)
+            return nil
+        }
+        return relay
+    }
+
+    /// Closes lane `lane` and ends its guest relay. Its ports may be
+    /// offered again only once that relay stopped listening on them.
+    func closeLane(_ lane: Int, relay: LinuxProcess?) async {
+        let freed = lanes.close(lane: lane)
+        if let relay {
+            try? await relay.kill(Signal(rawValue: SIGKILL))
+            _ = try? await relay.wait()
+            try? await relay.delete()
+        }
+        ports.releaseLane(freed)
+    }
+
+    /// The lane's host side leads nowhere; its ports may be offered again.
+    private func shutLane(_ lane: Int) {
+        ports.releaseLane(lanes.close(lane: lane))
     }
 
     func pause() async throws {
@@ -423,8 +561,10 @@ final class BoxMachine: Sendable {
     func stop() async {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         publish.stop()
+        ports.stop()
         try? await container.stop()
         relay.stop()
+        lanes.stop()
         github?.stop()
         try? FileManager.default.removeItem(atPath: relayDirectory)
         try? FileManager.default.removeItem(at: containerDirectory)

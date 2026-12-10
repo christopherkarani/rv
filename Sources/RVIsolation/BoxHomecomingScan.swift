@@ -63,7 +63,9 @@ public enum BoxHomecomingScan {
     private static func changes(savedRoot: String, boxRoot: String, startedAt: Date) -> Result<BoxReview, Failure> {
         let saved: [String: BoxTreeEntry]
         let box: [String: BoxTreeEntry]
-        switch walk(savedRoot, budget: maxEntries, skipAtRoot: { _ in false }) {
+        var savedSkipped = Set<String>()
+        var boxSkipped: [String] = []
+        switch walk(savedRoot, budget: maxEntries, skipAtRoot: { _ in false }, skipped: { savedSkipped.insert($0) }) {
         case .failure(let failure): return .failure(failure)
         case .success(let entries): saved = entries
         }
@@ -71,7 +73,7 @@ public enum BoxHomecomingScan {
         // are not project content unless the project had them too.
         switch walk(boxRoot, budget: maxEntries - saved.count, skipAtRoot: { name in
             WorkspaceFilesystemMetadata.isBookkeepingName(name) && saved[name] == nil
-        }) {
+        }, skipped: { boxSkipped.append($0) }) {
         case .failure(let failure): return .failure(failure)
         case .success(let entries): box = entries
         }
@@ -95,7 +97,11 @@ public enum BoxHomecomingScan {
                 changes.append(change)
             }
         }
-        return .success(BoxHomecoming.review(changes, names: names, startedAt: startedAt))
+        var review = BoxHomecoming.review(changes, names: names, startedAt: startedAt)
+        // Build output the box made (no copy holds it): it never comes
+        // home, and the review says so.
+        review.buildOutput = boxSkipped.filter { savedSkipped.contains($0) == false }.sorted()
+        return .success(review)
     }
 
     /// Whether the two sides hold the same content, and the line counts
@@ -147,9 +153,11 @@ public enum BoxHomecomingScan {
         return BoxLineDiff.count(old: before, new: after)
     }
 
-    /// Every name under `root`, keyed by its path relative to `root`.
+    /// Every name under `root`, keyed by its path relative to `root`;
+    /// the folders no box copy holds are left out at any depth, each one
+    /// told to `skipped` (its relative path).
     static func walk(
-        _ root: String, budget: Int, skipAtRoot: (String) -> Bool
+        _ root: String, budget: Int, skipAtRoot: (String) -> Bool, skipped: (String) -> Void = { _ in }
     ) -> Result<[String: BoxTreeEntry], Failure> {
         guard let top = entry(at: root), top.isDirectory else { return .failure(.unreadable(root)) }
         var entries: [String: BoxTreeEntry] = [:]
@@ -159,9 +167,18 @@ public enum BoxHomecomingScan {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
                 return .failure(.unreadable(directory))
             }
+            let listed = Set(names)
             for name in names.sorted() {
                 if relative.isEmpty, skipAtRoot(name) { continue }
                 let child = relative.isEmpty ? name : relative + "/" + name
+                // No box copy holds these (BoxGuestPlan.copySkippedFolders),
+                // so the review neither lists nor touches them on either side.
+                if BoxGuestPlan.skipsInCopy(
+                    name, isDirectory: { isRealDirectory(root + "/" + child) }, hasSibling: listed.contains)
+                {
+                    skipped(child)
+                    continue
+                }
                 guard let found = entry(at: root + "/" + child) else {
                     return .failure(.unreadable(root + "/" + child))
                 }
@@ -180,7 +197,8 @@ public enum BoxHomecomingScan {
         walk(root, budget: maxEntries, skipAtRoot: { _ in false }).map(BoxTreeState.init)
     }
 
-    /// The device, inode and link count of every name under `root`.
+    /// The device, inode and link count of every name under `root` but
+    /// the folders no box copy holds (the snapshot leaves them out too).
     static func stamps(_ root: String) -> Result<[String: BoxInodeStamp], Failure> {
         var stamps: [String: BoxInodeStamp] = [:]
         var pending = [""]
@@ -189,8 +207,14 @@ public enum BoxHomecomingScan {
             guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else {
                 return .failure(.unreadable(directory))
             }
+            let listed = Set(names)
             for name in names {
                 let child = relative.isEmpty ? name : relative + "/" + name
+                if BoxGuestPlan.skipsInCopy(
+                    name, isDirectory: { isRealDirectory(root + "/" + child) }, hasSibling: listed.contains)
+                {
+                    continue
+                }
                 var info = stat()
                 guard (root + "/" + child).contains("\0") == false, lstat(root + "/" + child, &info) == 0 else {
                     return .failure(.unreadable(root + "/" + child))
@@ -202,6 +226,12 @@ public enum BoxHomecomingScan {
             }
         }
         return .success(stamps)
+    }
+
+    /// Whether `path` is a folder itself, not a link to one.
+    static func isRealDirectory(_ path: String) -> Bool {
+        var info = stat()
+        return path.contains("\0") == false && lstat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR
     }
 
     /// `lstat(2)`, as a tree entry; nil when it can't be read.

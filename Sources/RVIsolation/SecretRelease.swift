@@ -28,6 +28,16 @@ public struct ReleasedSecret: Sendable {
     public let version: String?
 }
 
+/// What a host-side scan read for one definition. Each read lands in one
+/// list, in read order, so one unreadable credential does not hide another.
+public struct HostScan: Sendable, Equatable {
+    /// The values the scan looks for.
+    public let values: [SecretValue]
+    /// Why each read that produced nothing usable failed: `.resolution` for a
+    /// provider failure, `.unusableCredentials` for an AWS profile's output.
+    public let unreadable: [SecretRefusal.Reason]
+}
+
 /// Why a release did not happen. A refused release resolves nothing after
 /// the refusal, and nothing at all when the refusal is found at admission.
 public enum SecretRefusal: Error, Sendable, Equatable {
@@ -110,6 +120,51 @@ public struct SecretRelease: Sendable {
             }
         }
         return .success(released)
+    }
+
+    /// Host-side read for a leak scan: admits `definition`'s source, then reads
+    /// what the scan looks for. Delivers nothing, so only the source rule
+    /// applies, and expiry and gateway-only do not.
+    ///
+    /// The failure is a refusal found before any read; a read that fails
+    /// lands in `unreadable`. An OAuth source reads its refresh token and
+    /// client secret from the Keychain and never mints (minting would rotate
+    /// the token). Any other source is read once and split into its credential parts.
+    public func scanValues(_ definition: SecretDefinition) -> Result<HostScan, SecretRefusal> {
+        if let refusal = hostAdmission(definition.source, named: definition.name) { return .failure(refusal) }
+        if case .oauth(let oauth) = definition.source {
+            var values: [SecretValue] = []
+            var unreadable: [SecretRefusal.Reason] = []
+            for item in [oauth.refreshToken, oauth.clientSecret].compactMap({ $0 }) {
+                switch resolver.resolve(.keychain(service: item.service, account: item.account)) {
+                case .success(let value): values.append(value)
+                case .failure(let error): unreadable.append(.resolution(error))
+                }
+            }
+            return .success(HostScan(values: values, unreadable: unreadable))
+        }
+        switch resolver.resolve(definition.source) {
+        case .failure(let error): return .success(HostScan(values: [], unreadable: [.resolution(error)]))
+        case .success(let value):
+            guard let parts = definition.credentialParts(value) else {
+                return .success(HostScan(values: [], unreadable: [.unusableCredentials]))
+            }
+            return .success(HostScan(values: parts, unreadable: []))
+        }
+    }
+
+    /// Host-side read of a bare source before any definition exists
+    /// (`rv secrets set --from`). Admits the source, then reads it once.
+    public func readSource(_ source: SecretSource, named name: String) -> Result<SecretValue, SecretRefusal> {
+        if let refusal = hostAdmission(source, named: name) { return .failure(refusal) }
+        return resolver.resolve(source).mapError { .refused(secret: name, .resolution($0)) }
+    }
+
+    /// Admission for a host-side read: an invalid policy, then the source rule.
+    private func hostAdmission(_ source: SecretSource, named name: String) -> SecretRefusal? {
+        if let reason = invalidPolicy { return .policyInvalid(reason) }
+        guard let rule = SecretOrganizationRules.sourceRule(source, policy: policy) else { return nil }
+        return .refused(secret: name, .organizationPolicy(rule))
     }
 
     private func admission(_ definition: SecretDefinition, to target: SecretTarget) -> SecretRefusal.Reason? {
@@ -213,12 +268,6 @@ public enum SecretOrganizationRules {
         guard let policy else { return nil }
         if policy.allowsSecretSource(.keychain) == false { return .source(kind: .keychain) }
         return policy.secrets.allowEnvironmentDelivery ? nil : .environmentDelivery
-    }
-
-    /// The source rule alone: for callers that read a secret on the host and
-    /// deliver nothing into a cage (scan, hook run).
-    public static func sourceViolation(_ definition: SecretDefinition, policy: ManagedPolicy?) -> String? {
-        rule(definition, policy: policy, target: .header)?.message(secret: definition.name)
     }
 
     /// The source rule plus the delivery rule, for secrets that reach a cage.

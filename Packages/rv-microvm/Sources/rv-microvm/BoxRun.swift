@@ -290,9 +290,17 @@ final class BoxClientSession: Sendable {
                 guard let frame = decoded else { break }
                 switch frame {
                 case .note(let line):
-                    report(String(decoding: line, as: UTF8.self))
+                    // Notes and refusals carry guest-made text (file names,
+                    // init output): no control character reaches the terminal.
+                    let text = BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true)
+                    // The joining agent's start line reads as rv's own.
+                    if BoxSeatLines.isStartLine(text) {
+                        try? FileHandle.standardError.write(contentsOf: Data("\(text)\n".utf8))
+                    } else {
+                        report(text)
+                    }
                 case .refused(let line):
-                    report(String(decoding: line, as: UTF8.self))
+                    report(BoxGuestInitOutput.printable(String(decoding: line, as: UTF8.self), keepingNewlines: true))
                     finished.signal(MicroVMExit.couldNotEstablish)
                     return
                 case .started:

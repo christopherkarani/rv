@@ -90,15 +90,23 @@ struct BoxVMBootTests {
         #expect(plan.claudeLoginShare.hasPrefix(Self.layout.directory) == false)
     }
 
-    @Test func laterBootsNeitherShareNorCopy() throws {
+    @Test func laterBootsShareTheFolderToRefreshNotToCopy() throws {
         let plan = try BoxVMBoot.plan(
             request: Self.request(), layout: Self.layout, home: "/home/rv", user: "rv", seeded: true,
             treeBytes: 0, servicePorts: [41000], grants: BoxPortGrants()
         ).get()
-        #expect(plan.sourceShare == nil)
+        // Live folder: every start reads the folder's changes, then the
+        // share goes before anything else runs.
+        #expect(plan.sourceShare == "/Users/me/app")
         #expect(!plan.planText.contains("seed\t"))
-        #expect(!plan.planText.contains("unmount\t"))
+        #expect(plan.planText.contains(
+            "refresh\t/run/rv/source\t/rv/project/tree\t/rv/project/.rv-synced\nunmount\t/run/rv/source\n"))
         #expect(plan.homeStageShare == Self.layout.homeStage)
+    }
+
+    @Test func exportLeavesEverySkippedFolderOut() {
+        let arguments = BoxProjectExport.guestArguments(projectPath: "/Users/me/app")
+        for folder in BoxGuestPlan.copySkippedFolders { #expect(arguments.contains("--exclude=\(folder)")) }
     }
 
     @Test func disksAttachInContainerizationOrder() throws {
@@ -268,17 +276,19 @@ struct BoxVMBootTests {
         #expect(holder.sessions.first?.detached == false)
     }
 
-    @Test func otherServicesRestartAnIdleVMButNeverABusyOne() {
+    /// A busy VM is never restarted for another run's rv services: that
+    /// run joins it on a spare relay lane instead (``BoxSeatLanes``).
+    @Test func otherServicesJoinABusyVMAndRestartOnlyAnIdleOne() {
         var holder = BoxWarmHolder()
         _ = holder.admit(agent: "claude", relayPorts: [1], now: 0)
         holder.ready(now: 0)
-        guard case .refuse = holder.admit(agent: "codex", relayPorts: [2], now: 1) else {
-            Issue.record("a busy VM must not be restarted")
-            return
-        }
-        #expect(holder.end(1, now: 2) == .stop)
-        #expect(holder.admit(agent: "codex", relayPorts: [2], now: 3)
-            == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
+        #expect(holder.admit(agent: "codex", relayPorts: [2], now: 1)
+            == .start(session: 2, ordinal: 1, stopFirst: false, action: .reattach, lane: 0, lanePorts: [2]))
+        #expect(holder.bootedRelayPorts == [1])
+        #expect(holder.end(1, now: 2) == .nothing)
+        #expect(holder.end(2, now: 3) == .stop)
+        #expect(holder.admit(agent: "codex", relayPorts: [2], now: 4)
+            == .start(session: 3, ordinal: 0, stopFirst: false, action: .boot))
         #expect(holder.bootedRelayPorts == [2])
     }
 
@@ -298,10 +308,13 @@ struct BoxVMBootTests {
     }
 
     @Test func seatWorktreeKeepsPathsOutOfTheScript() {
-        let argv = BoxAgentSeat.worktreeArguments(projectPath: "/p q", directory: "/rv/project/worktrees/codex-1")
+        let argv = BoxAgentSeat.seatArguments(
+            projectPath: "/p q", directory: "/rv/project/worktrees/codex-1", branch: "rv/codex-1",
+            home: "/home/rv/.rv-seats/codex-1")
         #expect(argv[0] == "/bin/sh")
-        #expect(!argv[2].contains("/p q"))
-        #expect(Array(argv.suffix(2)) == ["/p q", "/rv/project/worktrees/codex-1"])
+        #expect(!argv[2].contains("/p q") && !argv[2].contains("codex-1"))
+        #expect(Array(argv.suffix(4))
+            == ["/p q", "/rv/project/worktrees/codex-1", "rv/codex-1", "/home/rv/.rv-seats/codex-1"])
     }
 
     // MARK: attach wire

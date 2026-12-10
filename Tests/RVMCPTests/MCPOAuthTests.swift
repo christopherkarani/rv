@@ -251,6 +251,13 @@ struct MCPOAuthTests {
         #expect(done.wait(timeout: .now() + 20) == .success)
         #expect(outcome.get() == "c")
     }
+
+    /// The token store writes under the service `OwnedKeychain` reads, and
+    /// uninstall and setup clean up that same item through `keychainService`.
+    @Test func tokenStoreServiceIsTheOwnedKeychainItemService() {
+        #expect(MCPOAuthTokenStore.keychainService == OwnedKeychainItem.mcpOAuthService)
+        #expect(MCPOAuthTokenStore.keychainService == "rv.mcp.oauth")
+    }
 }
 
 private final class SignInOutcome: Sendable {

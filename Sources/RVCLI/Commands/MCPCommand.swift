@@ -39,7 +39,7 @@ struct MCPEnvironment: Sendable {
             managed: ManagedRun.installed(home: home),
             approvalSigning: .live(configDirectory: configDirectory, home: home.rawValue),
             presence: .live,
-            oauthTokens: .live(configDirectory: configDirectory, home: home.rawValue),
+            oauthTokens: .live(configDirectory: configDirectory),
             hasTerminal: { MCPRun.controllingTerminalExists() }
         )
     }

@@ -86,17 +86,6 @@ extension BoxAgentSeat {
         !name.isEmpty && name.utf8.count <= 32
             && name.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 45 || $0 == 95 }
     }
-
-    /// Guest argv that makes the worktree a joining agent works in: a
-    /// detached git worktree of the project tree, made once. Paths travel
-    /// as positional arguments, never inside the script.
-    package static func worktreeArguments(projectPath: String, directory: String) -> [String] {
-        [
-            "/bin/sh", "-c",
-            "test -e \"$2/.git\" || exec git -C \"$1\" worktree add --quiet --detach \"$2\"",
-            "rv-seat", projectPath, directory,
-        ]
-    }
 }
 
 // MARK: - What the VM keeps between boots
@@ -112,6 +101,11 @@ package struct BoxVMRecord: Codable, Equatable, Sendable {
     /// The owner's answers about box-to-Mac ports (asked once per port).
     package var allowedPorts: [Int] = []
     package var refusedPorts: [Int] = []
+    /// The owner's answers about box ports opened on the Mac (asked once
+    /// per port, ``BoxPortWatch``). Optional so a record from before them
+    /// still decodes (a record that fails to decode would seed again).
+    package var forwardAllowed: [Int]?
+    package var forwardRefused: [Int]?
 
     package init(seeded: Bool = false, image: String? = nil, allowedPorts: [Int] = [], refusedPorts: [Int] = []) {
         self.seeded = seeded
@@ -151,8 +145,9 @@ package struct BoxDisk: Equatable, Sendable {
 package struct BoxVMBootPlan: Equatable, Sendable {
     /// In attach order (``BoxGuestDevices``).
     package let disks: [BoxDisk]
-    /// The real project folder, shared read-only at
-    /// ``BoxGuestPlan/sourceShare``; nil once the copy exists.
+    /// rv's masked copy of the project folder, shared read-only at
+    /// ``BoxGuestPlan/sourceShare`` for the seed or the refresh of this
+    /// boot (``BoxGuestPlan/needsSourceShare(seeded:)``).
     package let sourceShare: String?
     /// Host directory holding the plan file, shared read-only at
     /// ``BoxVMBoot/guestBootDirectory``.
@@ -463,142 +458,7 @@ package struct BoxDetachKeys: Equatable, Sendable {
     }
 }
 
-// MARK: - The warm holder (1.6)
-
-/// Bookkeeping of the process that holds one project's VM: which agent
-/// sessions live in it, which seats they took, and what the VM does next.
-/// Wraps ``BoxVMLifecycle``; a session that detached still counts as
-/// attached, so the VM never sleeps under a running agent.
-///
-/// The VM's relays to the Mac (rv's proxy and gateway ports of the run
-/// that booted it) are fixed at boot, and those ports belong to that
-/// run's rv runtime. So:
-/// - A detached session is handed back only to a run with the same relay
-///   ports and guest environment, i.e. the same rv services. A run with
-///   other ones ends the stale detached sessions and boots the VM afresh
-///   with its own relays.
-/// - When the last session ends the VM stops: an idle VM keeps no guest
-///   processes and no relays to Mac ports that may soon be someone
-///   else's. (Every run brings its own proxy port, so an idle VM was
-///   never reused by the next run anyway.)
-package struct BoxWarmHolder: Equatable, Sendable {
-    package struct Session: Equatable, Sendable {
-        package let id: Int
-        package let agent: String
-        /// ``BoxAgentSeat`` ordinal: 0 works in the project tree.
-        package let ordinal: Int
-        /// The owner detached; the guest process keeps running.
-        package var detached: Bool
-        /// The run's relay ports and guest environment (`NAME=VALUE`).
-        package var relayPorts: [Int] = []
-        package var environment: [String] = []
-    }
-
-    package enum Admission: Equatable, Sendable {
-        /// Start a new guest process. `stopFirst`: the VM was booted for
-        /// other rv services and must be stopped before `action`; `ending`
-        /// lists the stale detached sessions that stop with it.
-        case start(session: Int, ordinal: Int, stopFirst: Bool, action: BoxVMAction, ending: [Int] = [])
-        /// Hand the terminal back to a detached session.
-        case reattach(session: Int)
-        case refuse(String)
-    }
-
-    package private(set) var warmth: BoxVMWarmth = .cold
-    package private(set) var sessions: [Session] = []
-    /// The relay ports the running VM was booted with.
-    package private(set) var bootedRelayPorts: [Int]?
-    private var nextSessionID = 1
-
-    package init() {}
-
-    /// One agent asks to run with `relayPorts` and `environment`. A
-    /// detached session of the same agent on the same rv services is
-    /// reattached; otherwise it takes the lowest free seat.
-    package mutating func admit(agent: String, relayPorts: [Int], environment: [String] = [], now: Double) -> Admission {
-        if let index = sessions.firstIndex(where: {
-            $0.agent == agent && $0.detached && $0.relayPorts == relayPorts && $0.environment == environment
-                && bootedRelayPorts == relayPorts
-        }) {
-            sessions[index].detached = false
-            return .reattach(session: sessions[index].id)
-        }
-        var stopFirst = false
-        var ending: [Int] = []
-        if let booted = bootedRelayPorts, booted != relayPorts {
-            guard sessions.allSatisfy(\.detached) else {
-                return .refuse(
-                    "another agent in this project runs behind different rv services; finish it first")
-            }
-            // Detached sessions behind rv services that ended: they stop
-            // with the VM, which boots again on this run's relays.
-            ending = sessions.map(\.id)
-            sessions = []
-            stopFirst = warmth != .cold
-            warmth = .cold
-        }
-        let (state, action) = BoxVMLifecycle.next(warmth, .attach, now: now)
-        warmth = state
-        if action == .boot || action == .wake || stopFirst { bootedRelayPorts = relayPorts }
-        let taken = Set(sessions.map(\.ordinal))
-        let ordinal = (0...).first { !taken.contains($0) } ?? 0
-        let session = Session(
-            id: nextSessionID, agent: agent, ordinal: ordinal, detached: false, relayPorts: relayPorts,
-            environment: environment)
-        nextSessionID += 1
-        sessions.append(session)
-        return .start(session: session.id, ordinal: ordinal, stopFirst: stopFirst, action: action, ending: ending)
-    }
-
-    /// The VM finished booting or resuming.
-    package mutating func ready(now: Double) {
-        warmth = BoxVMLifecycle.next(warmth, .ready, now: now).state
-    }
-
-    /// The owner detached `session`; the VM stays as it is.
-    package mutating func detach(_ session: Int) {
-        guard let index = sessions.firstIndex(where: { $0.id == session }) else { return }
-        sessions[index].detached = true
-    }
-
-    /// The session's guest process ended (or its start failed). Returns
-    /// `.stop` when it was the last one: the VM stops (its guest processes
-    /// and relays with it) and the next run boots it again.
-    @discardableResult
-    package mutating func end(_ session: Int, now: Double) -> BoxVMAction {
-        guard let index = sessions.firstIndex(where: { $0.id == session }) else { return .nothing }
-        sessions.remove(at: index)
-        warmth = BoxVMLifecycle.next(warmth, .detach, now: now).state
-        guard sessions.isEmpty, warmth != .cold else { return .nothing }
-        warmth = .cold
-        bootedRelayPorts = nil
-        return .stop
-    }
-
-    /// The clock moved; returns `.sleep` or `.stop` when the VM should.
-    package mutating func tick(now: Double) -> BoxVMAction {
-        let (state, action) = BoxVMLifecycle.next(warmth, .tick(now: now), now: now)
-        warmth = state
-        if action == .stop { bootedRelayPorts = nil }
-        return action
-    }
-
-    /// The VM died or was stopped; every session is gone with it.
-    package mutating func lost() {
-        warmth = .cold
-        sessions = []
-        bootedRelayPorts = nil
-    }
-
-    /// When ``tick(now:)`` next has something to do, or nil.
-    package var nextDeadline: Double? {
-        switch warmth {
-        case .idle(let since): since + BoxVMLifecycle.idleSleepSeconds
-        case .sleeping(let since): since + BoxVMLifecycle.sleepStopSeconds
-        default: nil
-        }
-    }
-}
+// The warm holder (1.6) lives in BoxSharedSeat.swift, beside the seats it hands out.
 
 /// Where the holder of a project's VM listens. Short and fixed, so a run
 /// finds the holder without asking anyone: `/tmp/rvbox-<uid>/<id>.sock`.
@@ -640,6 +500,8 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     /// it through ``BoxGitHubRelay``. Nil (an older rv, or no gateway): no
     /// gh socket in the guest.
     package var gatewayPort: Int?
+    /// Schema 2 only: the ``BoxTurnVerb`` `rv undo` asks for. Nil for an agent run.
+    package var turn: String?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,
@@ -842,19 +704,28 @@ extension BoxProjectVMLayout {
     package var homecomingArchive: String { "\(homecoming)/tree.tar" }
     /// What the guest tree held at the last homecoming (or the first copy).
     package var homecomingBaseline: String { "\(homecoming)/baseline.json" }
+    /// The box volume as rv's launch found it, recorded before every
+    /// launch; the holder renames it over ``homecomingBaseline`` when that
+    /// launch boots the VM, whose refresh then made the guest tree match
+    /// it. A launch that finds the VM running leaves the baseline alone.
+    package var homecomingNextBaseline: String { "\(homecoming)/baseline.next.json" }
 }
 
 /// The guest half of bringing the VM's edits home: the project tree as a
 /// tar on stdout, links stored as links (never followed), hard links as
-/// plain files, the box-only build folders (``BoxGuestPlan/buildFolders``,
-/// on their own disk, at any depth) and other file systems left out.
+/// plain files, the box-only build folders and caches
+/// (``BoxGuestPlan/copySkippedFolders``, at any depth) and other file
+/// systems left out.
 package enum BoxProjectExport {
     package static func guestArguments(projectPath: String) -> [String] {
         var tar = [
             "tar", "--create", "--file=-", "--format=gnu", "--numeric-owner", "--one-file-system",
             "--hard-dereference", "--no-wildcards",
         ]
-        tar += BoxGuestPlan.buildFolders.map { "--exclude=\($0)" }
+        tar += BoxGuestPlan.copySkippedFolders.map { "--exclude=\($0)" }
+        // rv's own seat refs stay in the box (packed ones are dropped on
+        // the Mac, BoxVMHomecoming).
+        tar += BoxGuestPlan.seatRefFolders.map { "--exclude=\($0)" }
         tar.append(".")
         return ["/bin/sh", "-c", "cd -- \"$1\" && shift && exec \"$@\"", "rv-export", projectPath] + tar
     }
