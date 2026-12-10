@@ -106,9 +106,12 @@ enum BoxDoneRender {
         }
     }
 
-    /// Enter is yes: the agent's work comes home, your newer edits stay,
-    /// and a turn you didn't want is rewound with `rv undo` while the
-    /// agent runs. Only a typed n, or no answer at all, keeps it in the box.
+    /// Enter is yes: the agent's work comes home and your newer edits stay.
+    /// What was typed before the question is thrown away first, so only an
+    /// Enter pressed at it counts. `rv undo` is no way back from here: it
+    /// rewinds turns only while the agent runs, and done runs after; `p`
+    /// leaves items out and `d` drops it all (kept in the 7-day trash).
+    /// Only a typed n, or no answer at all, keeps it in the box.
     static let question = "  Bring it home? Y yes  p pick  d drop  n keep in box "
 
     static func pickQuestion(_ item: BoxReviewItem) -> String {

@@ -80,6 +80,7 @@ enum BoxDoneRun {
                 write(prompt)
                 return readLine()
             },
+            dropTypedAhead: { _ = tcflush(STDIN_FILENO, TCIFLUSH) },
             write: write,
             close: { () -> BoxCloseRefusal? in
                 switch client.closeWorkspace() {

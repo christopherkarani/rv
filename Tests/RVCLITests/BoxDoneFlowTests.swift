@@ -19,6 +19,9 @@ struct BoxDoneFlowTests {
         let root: URL
         let start: Date
         private let state = Mutex<(output: String, closed: Int)>(("", 0))
+        /// `flush` (typed-ahead keys dropped) and `ask`, in order.
+        private let steps = Mutex<[String]>([])
+        var order: [String] { steps.withLock { $0 } }
 
         var saved: String { root.appendingPathComponent("code/.rv-saved-0123456789ab").path }
         var box: String { root.appendingPathComponent("code/app").path }
@@ -105,11 +108,13 @@ struct BoxDoneFlowTests {
                 now: { self.start.addingTimeInterval(4 * 60 + 5) },
                 isTerminal: terminal,
                 ask: { prompt in
+                    self.steps.withLock { $0.append("ask") }
                     whileAsking?(asked.count())
                     let answer = queue.next()
                     self.state.withLock { $0.output += prompt + (answer ?? "") + "\n" }
                     return answer
                 },
+                dropTypedAhead: { self.steps.withLock { $0.append("flush") } },
                 write: { text in self.state.withLock { $0.output += text } },
                 close: {
                     self.state.withLock { $0.closed += 1 }
@@ -211,7 +216,8 @@ struct BoxDoneFlowTests {
         #expect(run.closed == 1)
     }
 
-    /// Enter is yes: undo is the safety net now, while the agent runs.
+    /// Enter is yes, so keys typed while the review printed are thrown
+    /// away before the question: only an Enter pressed at it answers.
     @Test func anEmptyLineBringsItHome() throws {
         let run = try Self.agentWork()
         guard case .home(let plan) = BoxDoneFlow.run(run.machine(answers: [""])) else {
@@ -221,6 +227,7 @@ struct BoxDoneFlowTests {
         #expect(plan.keptFiles == 3)
         #expect(run.closed == 1)
         #expect(run.text("notes.md") == "mine, edited while the box ran\n")
+        #expect(run.order == ["flush", "ask"])
     }
 
     /// Unsaved work is never lost: no, or the end of input, leave
