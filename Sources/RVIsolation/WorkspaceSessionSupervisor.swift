@@ -128,7 +128,7 @@ final class WorkspaceSessionSupervisor: Sendable {
     let agentInstances: AgentInstanceRegistry
     /// What this project's boxes upload to hosts rv hasn't seen (plan piece
     /// 4.5), shared by every runtime's egress proxy.
-    let uploadMeter = ProjectUploadMeter()
+    let uploadMeter = ProjectUploadMeter(log: ProjectUploadMeter.stderrAndAudit)
     /// The keys masked in this box copy (plan piece 5.3). Real values in
     /// memory only; the gateway swaps them back for cage runtimes.
     let boxCopyMask = Mutex(BoxCopySecretMask.Manifest())

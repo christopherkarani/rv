@@ -50,6 +50,8 @@ enum BoxTarget: Equatable, Sendable {
     case command(String, arguments: [String])
     /// `rv box list [--json]`: the words after `list`.
     case list([String])
+    /// `rv box sent [--all] [--json]`: the words after `sent`.
+    case sent([String])
     /// `rv box setup mac`: build the Mac image now.
     case setupMac
     /// `rv box tidy [--yes]`: leftovers to the 7-day trash.
@@ -190,6 +192,10 @@ enum BoxPlan {
             if let refusal = listRefusal(rest) { return .failure(refusal) }
             return .success(.list(rest))
         }
+        if first == "sent" {
+            if let refusal = listRefusal(rest, command: "rv box sent", extra: ["--all"]) { return .failure(refusal) }
+            return .success(.sent(rest))
+        }
         if first == "tidy" {
             if rest.contains(where: isWallOrProfileFlag) { return .failure(wallFlagsRefusal("rv box tidy")) }
             if let stray = rest.first(where: { BoxTidyRun.words.contains($0) == false }) {
@@ -236,13 +242,13 @@ enum BoxPlan {
     /// `--help`. A wall or profile flag in either place gets the same refusal.
     static let listWords: Set = ["--json", "--robot", "--plain", "--no-color", "--help", "-h"]
 
-    static func listRefusal(_ rest: [String]) -> BoxRefusal? {
-        if rest.contains(where: isWallOrProfileFlag) { return wallFlagsRefusal("rv box list") }
-        guard let stray = rest.first(where: { listWords.contains($0) == false }) else { return nil }
+    static func listRefusal(_ rest: [String], command: String = "rv box list", extra: Set<String> = []) -> BoxRefusal? {
+        if rest.contains(where: isWallOrProfileFlag) { return wallFlagsRefusal(command) }
+        guard let stray = rest.first(where: { listWords.union(extra).contains($0) == false }) else { return nil }
         let why = stray.hasPrefix("-")
-            ? "rv box list has no \(DisplayedText.field(stray)) option."
-            : "rv box list takes no \(DisplayedText.field(stray))."
-        return BoxRefusal(why: why, fix: "rv box list", exitCode: 64)
+            ? "\(command) has no \(DisplayedText.field(stray)) option."
+            : "\(command) takes no \(DisplayedText.field(stray))."
+        return BoxRefusal(why: why, fix: command, exitCode: 64)
     }
 
     private static func isWallOrProfileFlag(_ word: String) -> Bool {
@@ -274,9 +280,10 @@ enum BoxPlan {
         case .done, .defaultSwitch:
             guard linux || mac || profile != nil else { return nil }
             return wallFlagsRefusal(target == .done ? "rv box done" : "rv box default")
-        case .list, .setupMac, .tidy:
+        case .list, .sent, .setupMac, .tidy:
             guard linux || mac || profile != nil else { return nil }
             switch target {
+            case .sent: return wallFlagsRefusal("rv box sent")
             case .setupMac: return wallFlagsRefusal("rv box setup mac")
             case .tidy: return wallFlagsRefusal("rv box tidy")
             default: return wallFlagsRefusal("rv box list")
@@ -316,6 +323,8 @@ enum BoxPlan {
             words += ["--", InitRun.shellWord(command)] + arguments.map(InitRun.shellWord)
         case .list(let rest):
             words += ["list"] + rest.map(InitRun.shellWord)
+        case .sent(let rest):
+            words += ["sent"] + rest.map(InitRun.shellWord)
         case .setupMac:
             words += ["setup", "mac"]
         case .tidy(let yes):
@@ -512,7 +521,7 @@ enum BoxPlan {
         switch target {
         case .shell:
             return .success(.shell(project: project))
-        case .list, .setupMac, .tidy, .done, .defaultSwitch:
+        case .list, .sent, .setupMac, .tidy, .done, .defaultSwitch:
             return .failure(BoxRefusal(why: "Nothing to launch.", fix: "rv box --help", exitCode: 64))
         case .agent(let agent, let rest):
             // Claude, Codex and Antigravity start in their no-prompt mode (6.2).

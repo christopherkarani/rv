@@ -239,6 +239,11 @@ actor BoxHolder {
         done.signal(true)
     }
 
+    /// A line for every attached session (box ports opened on the Mac).
+    private func noteAll(_ line: String) {
+        for session in sessions.values { session.note(line) }
+    }
+
     // MARK: Internals
 
     private func ensureMachine(
@@ -255,6 +260,7 @@ actor BoxHolder {
                 let booted = try await task.value
                 booting = nil
                 machine = booted
+                booted.ports.onNote { [weak self] line in Task { await self?.noteAll(line) } }
                 core.ready(now: now)
                 return booted
             } catch {

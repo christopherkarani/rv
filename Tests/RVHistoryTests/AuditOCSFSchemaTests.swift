@@ -80,6 +80,7 @@ enum AuditOCSFSamples {
               detail: ["approval": "A1"]),
         event(.mcpApproval, .allowed, "mcp.json", source: "rv mcp trust"),
         event(.mcpToolChanged, .pending, "fs", source: "mcp-gateway", detail: ["tools": "write"]),
+        event(.egressUpload, .pending, "example.net", source: "upload-meter", detail: ["stage": "asked", "bytes": "262144"]),
         event(.mcpHostsUngoverned, .info, "mcp-hosts", reason: "2 servers outside the gateway", source: "rv mcp serve"),
         ConfigChangeAudit.policy(
             layer: "machine", change: "save", revision: 3, hash: "abc", ruleCount: 4,

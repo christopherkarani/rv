@@ -112,6 +112,11 @@ package struct BoxVMRecord: Codable, Equatable, Sendable {
     /// The owner's answers about box-to-Mac ports (asked once per port).
     package var allowedPorts: [Int] = []
     package var refusedPorts: [Int] = []
+    /// The owner's answers about box ports opened on the Mac (asked once
+    /// per port, ``BoxPortWatch``). Optional so a record from before them
+    /// still decodes (a record that fails to decode would seed again).
+    package var forwardAllowed: [Int]?
+    package var forwardRefused: [Int]?
 
     package init(seeded: Bool = false, image: String? = nil, allowedPorts: [Int] = [], refusedPorts: [Int] = []) {
         self.seeded = seeded

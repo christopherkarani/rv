@@ -36,6 +36,8 @@ final class BoxMachine: Sendable {
     let busyPublishPorts: [Int]
     private let relay: HostRelay
     private let publish: PublishRelay
+    /// Box ports found at run time, asked about once each.
+    let ports: BoxPortForwarder
     private let github: GitHubAPIRelay?
     private let relayDirectory: String
     private let containerDirectory: URL
@@ -45,8 +47,8 @@ final class BoxMachine: Sendable {
 
     private init(
         container: LinuxContainer, imageConfig: ImageConfig?, plan: BoxVMBootPlan, project: String,
-        busyPublishPorts: [Int], relay: HostRelay, publish: PublishRelay, github: GitHubAPIRelay?,
-        relayDirectory: String, containerDirectory: URL
+        busyPublishPorts: [Int], relay: HostRelay, publish: PublishRelay, ports: BoxPortForwarder,
+        github: GitHubAPIRelay?, relayDirectory: String, containerDirectory: URL
     ) {
         self.container = container
         self.imageConfig = imageConfig
@@ -55,6 +57,7 @@ final class BoxMachine: Sendable {
         self.busyPublishPorts = busyPublishPorts
         self.relay = relay
         self.publish = publish
+        self.ports = ports
         self.github = github
         self.relayDirectory = relayDirectory
         self.containerDirectory = containerDirectory
@@ -161,7 +164,14 @@ final class BoxMachine: Sendable {
         for entry in published where entry.host.utf8.count > RelayPlan.maxSocketPathBytes {
             throw SetupError("relay socket path is too long: \(entry.host)")
         }
+        // Box ports found at run time: one more socket out of the guest,
+        // outside the relay's pair limit (BoxPortForwardWire).
+        let forwardSocket = "\(relayDirectory)/\(BoxPortForwardWire.hostSocketName)"
+        guard forwardSocket.utf8.count <= RelayPlan.maxSocketPathBytes else {
+            throw SetupError("relay socket path is too long: \(forwardSocket)")
+        }
         let guestArguments = relayPlan.guestArguments + published.map { "pub:\($0.port)=\($0.guest)" }
+            + [BoxPortForwardWire.guestArgument()]
         // gh in the box: guest /run/rv/gh.sock -> this socket -> the gateway.
         var githubRelay: GitHubAPIRelay?
         var githubSocket: String?
@@ -244,6 +254,10 @@ final class BoxMachine: Sendable {
                     destination: URL(fileURLWithPath: entry.host),
                     direction: .outOf))
             }
+            config.sockets.append(UnixSocketConfiguration(
+                source: URL(fileURLWithPath: BoxPortForwardWire.guestSocket),
+                destination: URL(fileURLWithPath: forwardSocket),
+                direction: .outOf))
             // The guest user runs gh; the VM is the wall, so any guest
             // process may connect (the gateway still wants the stand-in).
             if let githubHostSocket {
@@ -275,10 +289,14 @@ final class BoxMachine: Sendable {
         }
         let (publish, busy) = PublishRelay.start(published.map { (port: $0.port, hostSocket: $0.host) })
         teardown.add { publish.stop() }
+        let ports = BoxPortForwarder.start(
+            hostSocket: forwardSocket, project: options.project, layout: options.boxLayout,
+            reserved: Set(plan.relayPorts + plan.publishPorts))
+        teardown.add { ports.stop() }
         return BoxMachine(
             container: container, imageConfig: imageConfig, plan: plan, project: options.project,
             busyPublishPorts: busy, relay: relay,
-            publish: publish, github: githubRelay, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
+            publish: publish, ports: ports, github: githubRelay, relayDirectory: relayDirectory, containerDirectory: containerDirectory)
     }
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
@@ -430,6 +448,7 @@ final class BoxMachine: Sendable {
     func stop() async {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         publish.stop()
+        ports.stop()
         try? await container.stop()
         relay.stop()
         github?.stop()
