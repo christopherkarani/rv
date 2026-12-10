@@ -288,7 +288,7 @@ struct SecretReleaseTests {
     }
 
     /// A host-side read delivers nothing, so only the source rule applies:
-    /// exactly what `sourceViolation` reports.
+    /// exactly what `sourceRule` reports for the definition's source.
     @Test func hostSideReadsAnswerOnlyToTheSourceRule() throws {
         let policies = [
             try Self.policy(#"{"version":1,"secrets":{"allowEnvironmentDelivery":false}}"#),
@@ -299,7 +299,8 @@ struct SecretReleaseTests {
         for managed in policies {
             for definition in [Self.environment("A"), Self.gateway("B"), Self.oauth, Self.aws] {
                 let provider = Provider(text: "v")
-                let expected = SecretOrganizationRules.sourceViolation(definition, policy: managed.policy)
+                let expected = SecretOrganizationRules.sourceRule(definition.source, policy: managed.policy)?
+                    .message(secret: definition.name)
                 var refused: String?
                 if case .failure(.refused(let name, .organizationPolicy(let rule))) =
                     Self.scan(definition, provider: provider, managed: managed)

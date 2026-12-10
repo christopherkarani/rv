@@ -270,12 +270,6 @@ public enum SecretOrganizationRules {
         return policy.secrets.allowEnvironmentDelivery ? nil : .environmentDelivery
     }
 
-    /// The source rule alone: for callers that read a secret on the host and
-    /// deliver nothing into a cage (scan, hook run).
-    public static func sourceViolation(_ definition: SecretDefinition, policy: ManagedPolicy?) -> String? {
-        rule(definition, policy: policy, target: .header)?.message(secret: definition.name)
-    }
-
     /// The source rule plus the delivery rule, for secrets that reach a cage.
     public static func violation(_ definition: SecretDefinition, policy: ManagedPolicy?) -> String? {
         rule(definition, policy: policy, target: .cage)?.message(secret: definition.name)
