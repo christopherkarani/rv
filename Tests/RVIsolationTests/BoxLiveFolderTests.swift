@@ -57,6 +57,9 @@ struct BoxLiveFolderTests {
         // On the Mac only (never copied), and made in the box only.
         try Self.write(saved, "node_modules/left/index.js", bytes: 10)
         try Self.write(saved, "web/.build/out.o", bytes: 10)
+        // `target` is build output only beside a build file (Cargo.toml here, on both sides).
+        try Self.write(saved, "web/Cargo.toml", bytes: 0)
+        try Self.write(box, "web/Cargo.toml", bytes: 0)
         try Self.write(box, "web/target/debug/app", bytes: 10)
         let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date()).get()
         #expect(review.isEmpty)
@@ -75,11 +78,16 @@ struct BoxLiveFolderTests {
         try Self.write(root, ".env", bytes: 20)
         try Self.write(root, "node_modules/big/blob", bytes: 5000)
         try Self.write(root, "pkg/.build/debug/obj", bytes: 5000)
+        // `target` beside Cargo.toml is skipped; the empty Cargo.toml itself is copied.
+        try Self.write(root, "crate/Cargo.toml", bytes: 0)
         try Self.write(root, "crate/target/release/bin", bytes: 5000)
         try FileManager.default.createSymbolicLink(atPath: root.appendingPathComponent("loop").path, withDestinationPath: "/")
         let size = BoxCopySize.measure(root.path)
-        #expect(size == BoxCopySize(bytes: 120, files: 2, complete: true))
+        #expect(size == BoxCopySize(bytes: 120, files: 3, complete: true))
         #expect(BoxAgentPreflight.treeBytes(root.path) == 120)
+        // A folder named `target` with no build file beside it is content and is copied.
+        try Self.write(root, "docs/target/page.md", bytes: 7)
+        #expect(BoxCopySize.measure(root.path) == BoxCopySize(bytes: 127, files: 4, complete: true))
         let capped = BoxCopySize.measure(root.path, maxNames: 2)
         #expect(capped.complete == false)
     }
