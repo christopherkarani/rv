@@ -34,10 +34,10 @@ final class FakeKeychain: Sendable {
             switch source {
             case .keychain(let service, let account):
                 guard let data = self.items.withLock({ $0["\(service)/\(account)"] }) else { return .failure(missing) }
-                return Self.value(Array(data), from: source.locator)
+                return Self.value(Array(data), from: "keychain item \(service) / \(account)")
             case .hostEnvironment(let variable):
                 guard let text = host[variable] else { return .failure(missing) }
-                return Self.value(Array(text.utf8), from: source.locator)
+                return Self.value(Array(text.utf8), from: "host variable \(variable)")
             default:
                 return .failure(.providerUnavailable("fake"))
             }
@@ -48,8 +48,8 @@ final class FakeKeychain: Sendable {
         }
     }
 
-    /// The live providers' value rule: trailing CR/LF trimmed, then 1 byte to
-    /// 16 KiB with no NUL.
+    /// A copy of `SecretResolver.value` (internal to RVIsolation), with the
+    /// live origins above: trailing CR/LF trimmed, then 1 byte to 16 KiB with no NUL.
     private static func value(_ bytes: [UInt8], from origin: String) -> Result<SecretValue, SecretResolutionError> {
         var trimmed = bytes
         while let last = trimmed.last, last == 10 || last == 13 { trimmed.removeLast() }
