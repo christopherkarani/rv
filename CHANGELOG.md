@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- `rv --help` leads with the box ("Your agent gets its own computer. You keep yours.") and shows five everyday words (`rv claude|codex|agy`, `rv`, `rv undo`, `rv why`, `rv keys`) and ten commands one door down. `rv help all` lists every command; nothing was removed and every old name still works.
+- `rv keys add [NAME]` keeps the key on your clipboard (it is `rv keep`'s new name), and `rv log --week` is the weekly recap (`rv week`). Bare `rv`'s Needs you also lists MCP tool calls rv paused, so every ask waits in one place.
+
 ### Fixed
 
 - `rv claude` no longer takes a Swift package for a Swift Playgrounds project because of the hidden `.swiftpm` folder Xcode keeps in every package, so a Linux-buildable package (rv itself) gets the micro-VM again.
