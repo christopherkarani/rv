@@ -728,7 +728,7 @@ public struct MCPOAuthTokenStore: Sendable {
 
     public static let none = MCPOAuthTokenStore(load: { _ in nil }, save: { _, _ in false }, remove: { _ in true })
 
-    public static func live(configDirectory: URL, home: String) -> MCPOAuthTokenStore {
+    public static func live(configDirectory: URL) -> MCPOAuthTokenStore {
         #if os(macOS)
         let writer = SecretKeychainWriter.live
         return MCPOAuthTokenStore(
