@@ -22,6 +22,10 @@ public struct AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
     /// it, after every other check and before dialing. A later `egress.denied`
     /// for the same host means the request still failed (dial filter, DNS).
     public static let egressObserved = AuditEventKind(rawValue: "egress.observed")
+    /// The upload meter (plan piece 4.5) about a site rv hasn't seen: first
+    /// bytes counted, asked past the limit, allowed, refused. `detail.bytes`
+    /// is the count at that moment; never content.
+    public static let egressUpload = AuditEventKind(rawValue: "egress.upload")
     public static let admission = AuditEventKind(rawValue: "admission")
     public static let runtimeSession = AuditEventKind(rawValue: "runtime.session")
     public static let runtimeStarted = AuditEventKind(rawValue: "runtime.started")
@@ -80,7 +84,7 @@ extension AuditEventKind: CaseIterable {
     /// checks this list against the declarations above, so a new kind must
     /// be added here and get an OCSF fixture.
     public static let allCases: [AuditEventKind] = [
-        .commandDenied, .commandObserved, .commandOverride, .egressDenied, .egressObserved, .admission,
+        .commandDenied, .commandObserved, .commandOverride, .egressDenied, .egressObserved, .egressUpload, .admission,
         .runtimeSession, .runtimeStarted, .runtimeEnded, .secretUse, .secretMisuse, .mcpCall, .mcpApproval,
         .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged, .ownerAction,
         .auditGap,
