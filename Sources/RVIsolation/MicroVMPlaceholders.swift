@@ -136,7 +136,14 @@ final class MicroVMControlPlaceholders: Sendable {
             case .absent:
                 return make(node, at: path) ? nil : path
             case .file:
-                return nil
+                // A `.mcp.json` placeholder from a build before #698 (`{}`)
+                // stays behind when its VM never released it; Claude Code
+                // reports it as broken, so it becomes today's placeholder.
+                guard case .file(let name) = node,
+                    let current = FileManager.default.contents(atPath: path).map({ [UInt8]($0) }),
+                    MicroVMControlLayout.isStalePlaceholder(name, current), unlink(path) == 0
+                else { return nil }
+                return make(node, at: path) ? nil : path
             case .unsupported:
                 return path
             case .directory:
@@ -202,5 +209,12 @@ enum MicroVMControlLayout {
         let file = (name as NSString).lastPathComponent
         if file == ".mcp.json" || file == "mcp.json" { return Array("{\"mcpServers\":{}}\n".utf8) }
         return name.hasSuffix(".json") || name.hasSuffix(".jsonc") ? Array("{}\n".utf8) : []
+    }
+
+    /// The `{}` an older build wrote for MCP config, which Claude Code
+    /// rejects. Only that exact text: anything else is the user's file.
+    static func isStalePlaceholder(_ name: String, _ contents: [UInt8]) -> Bool {
+        let file = (name as NSString).lastPathComponent
+        return (file == ".mcp.json" || file == "mcp.json") && contents == Array("{}\n".utf8)
     }
 }
