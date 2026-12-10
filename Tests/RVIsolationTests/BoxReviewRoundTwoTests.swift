@@ -21,6 +21,17 @@ struct BoxReviewRoundTwoTests {
         return BoxVMHomecoming.Member(path: relative, stamp: stamp, offset: 0)
     }
 
+    // MARK: Guest text on the Mac terminal
+
+    @Test func guestLinesReachTheTerminalWithoutControlCharacters() {
+        let text = "rv: kept the box's own version of \u{1B}]0;pwned\u{07}a.txt\u{9B}2J\nrv-box-init: left \u{1B}[2Jx alone\n"
+        let lines = BoxGuestInitOutput.ownerLines(text)
+        #expect(lines == ["kept the box's own version of ?]0;pwned?a.txt?2J"])
+        #expect(BoxGuestInitOutput.printable("a\u{202E}b\u{1B}[31m\nc", keepingNewlines: true) == "a?b?[31m\nc")
+        #expect(BoxGuestInitOutput.printable("x\ny") == "x?y")
+        #expect(BoxGuestInitOutput.printable("◆ joined · 👩‍💻") == "◆ joined · 👩‍💻")
+    }
+
     // MARK: Refresh vs the homecoming baseline
 
     /// A boot's refresh brought a Mac edit into the guest: once the holder

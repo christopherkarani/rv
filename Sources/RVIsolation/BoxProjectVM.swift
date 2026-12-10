@@ -251,7 +251,39 @@ package enum BoxGuestInitOutput {
     /// kept): the ones starting `rv: `, without it (the runner says whose
     /// line it is), at most `limit`.
     package static func ownerLines(_ text: String, limit: Int = 4) -> [String] {
-        Array(text.split(separator: "\n").filter { $0.hasPrefix("rv: ") }.map { String($0.dropFirst(4)) }.prefix(limit))
+        Array(
+            text.split(separator: "\n").filter { $0.hasPrefix("rv: ") }.map { printable(String($0.dropFirst(4))) }
+                .prefix(limit))
+    }
+
+    /// Guest text made safe for the Mac terminal: every control character
+    /// (C0, DEL, C1), line or paragraph separator and format character
+    /// (bidi overrides, zero-width marks) becomes `?`, so a name or line
+    /// from the VM cannot move the cursor, recolor or retitle the
+    /// terminal. Newlines stay only `keepingNewlines`. The joiners and the
+    /// soft hyphen stay, as in `DisplayedText`.
+    package static func printable(_ text: String, keepingNewlines: Bool = false) -> String {
+        var out = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            if keepingNewlines, scalar == "\n" {
+                out.append(scalar)
+            } else {
+                out.append(isUnsafe(scalar) ? "?" : scalar)
+            }
+        }
+        return String(out)
+    }
+
+    private static func isUnsafe(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00AD, 0x200C, 0x200D: return false
+        case 0..<0x20, 0x7F...0x9F: return true
+        default: break
+        }
+        switch scalar.properties.generalCategory {
+        case .control, .format, .lineSeparator, .paragraphSeparator: return true
+        default: return false
+        }
     }
 
     /// A failure that means the image's guest init predates the step

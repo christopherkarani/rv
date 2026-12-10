@@ -294,7 +294,8 @@ final class BoxMachine: Sendable {
         teardown.addAsync { try? await container.stop() }
         try await container.start()
         guard await waitReady(ready) else {
-            let detail = relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = BoxGuestInitOutput.printable(
+                relayErrors.text.trimmingCharacters(in: .whitespacesAndNewlines), keepingNewlines: true)
             throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
         }
         // Live folder: what the refresh brought in, and what the box kept.
@@ -335,7 +336,8 @@ final class BoxMachine: Sendable {
         let status = try await setup.wait()
         try? await setup.delete()
         guard status.exitCode == 0 else {
-            let detail = output.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = BoxGuestInitOutput.printable(
+                output.text.trimmingCharacters(in: .whitespacesAndNewlines), keepingNewlines: true)
             if let line = BoxGuestInitOutput.outdatedImage(detail) { throw SetupError(line) }
             throw SetupError("box setup failed (exit \(status.exitCode))\(detail.isEmpty ? "" : ": \(detail)")")
         }
