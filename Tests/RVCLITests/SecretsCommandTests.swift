@@ -34,11 +34,10 @@ final class FakeKeychain: Sendable {
             switch source {
             case .keychain(let service, let account):
                 guard let data = self.items.withLock({ $0["\(service)/\(account)"] }) else { return .failure(missing) }
-                return SecretResolver.live(environment: ["V": String(decoding: data, as: UTF8.self)], home: "/")
-                    .resolve(.hostEnvironment(variable: "V"))
+                return Self.value(Array(data), from: source.locator)
             case .hostEnvironment(let variable):
-                guard host[variable] != nil else { return .failure(missing) }
-                return SecretResolver.live(environment: host, home: "/").resolve(source)
+                guard let text = host[variable] else { return .failure(missing) }
+                return Self.value(Array(text.utf8), from: source.locator)
             default:
                 return .failure(.providerUnavailable("fake"))
             }
@@ -47,6 +46,17 @@ final class FakeKeychain: Sendable {
             guard case .keychain(let service, let account) = source else { return nil }
             return self.items.withLock { $0["\(service)/\(account)"] == nil ? nil : "present" }
         }
+    }
+
+    /// The live providers' value rule: trailing CR/LF trimmed, then 1 byte to
+    /// 16 KiB with no NUL.
+    private static func value(_ bytes: [UInt8], from origin: String) -> Result<SecretValue, SecretResolutionError> {
+        var trimmed = bytes
+        while let last = trimmed.last, last == 10 || last == 13 { trimmed.removeLast() }
+        guard let value = SecretValue(trimmed) else {
+            return .failure(.invalidValue("\(origin) is empty, larger than 16 KiB, or contains NUL"))
+        }
+        return .success(value)
     }
 }
 
@@ -1785,8 +1795,9 @@ struct SecretsCommandLiveKeychainTests {
         #expect(rows.first?.ok == true)
         #expect(rows.first?.fingerprint?.count == 16)
         _ = try SecretsRun.remove(name: name, environment: environment).get()
-        guard case .failure(.notFound) = SecretResolver.live(home: NSTemporaryDirectory())
-            .resolve(.keychain(service: "rv.secrets", account: name))
+        guard case .failure(.refused(_, .resolution(.notFound))) =
+            SecretRelease(resolver: .live(home: NSTemporaryDirectory()), managed: .none)
+                .readSource(.keychain(service: "rv.secrets", account: name), named: name)
         else {
             Issue.record("remove must delete the Keychain item")
             return
