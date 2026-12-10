@@ -131,7 +131,9 @@ package enum SecretServiceTool {
     }
 
     /// The stored value, or nil when absent, locked, or unreachable.
-    package static func lookup(
+    /// Internal: it reads any item by service and account, so code outside
+    /// RVIsolation reaches user secrets only through `SecretRelease`.
+    static func lookup(
         service: String, account: String, availability: Availability = availability(),
         run: Runner = BoundedProcess.runner
     ) -> Data? {
