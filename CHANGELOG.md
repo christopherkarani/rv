@@ -15,8 +15,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv claude` no longer takes a Swift package for a Swift Playgrounds project because of the hidden `.swiftpm` folder Xcode keeps in every package, so a Linux-buildable package (rv itself) gets the micro-VM again.
 - `rv claude` refuses a `.rv-saved-*` folder (a project another box set aside) instead of boxing it again, which moved the real project a second time and copied all of it, build output included, until the disk filled.
 - `rv claude` says when your Mac-only MCP servers are off in boxes because mcp.json was edited outside rv (`rv mcp trust` once), and the secret gateway's audit refusal asks whether the disk is full.
+- `rv claude` allows the tools of Mac-only MCP servers from your own Claude config that mcp.json already listed, with one confirmation, so `rv mcp trust` is no longer a step.
+- A `.mcp.json` placeholder an older build left as `{}` (which Claude Code reports as broken) is replaced with an empty server list before a micro-VM run; any other `.mcp.json` is left alone.
+- `rv claude|codex|agy` takes your existing GitHub login (gh CLI, `GH_TOKEN` or `GITHUB_TOKEN`) when rv holds none, so git and gh in the box work with no `rv login connect github`; `rv login logout github` stops it until you connect again.
 
 ### Added
+
+- Keys in a project's `.env` for 15 more services (Groq, Together, Cerebras, Fireworks, Perplexity, Cohere, Replicate, Hugging Face Hub, Cloudflare, Resend, Exa, Firecrawl, LangSmith, plus OpenRouter and Gemini/`GOOGLE_API_KEY`) work inside a box with no setup: the box holds a placeholder, the agent gets the SDK's base-URL variable pointing at rv's gateway, and the real key only goes to that service. Services whose SDKs take a base URL only in code keep a placeholder.
 
 - Box: `gh` works inside the micro-VM on the GitHub login rv holds. The box gets a stand-in token and gh's config; each call goes through rv's gateway to api.github.com, where rv's GitHub rules apply: reads pass, merges and changes to main, release tags and writes to other repos ask, deleting main or the repo stops. Your login stays on the Mac. Downloads that redirect off api.github.com (`gh run download`, `gh release download`) are not wired yet.
 - `rv claude` picks up the MCP servers from your own Claude config by itself: a server that only runs on your Mac (such as wax) joins rv's gateway on first run after one confirmation, with no `rv mcp import` or `rv mcp trust`, and its tools don't ask (tool pins still do). Servers from a project's files still go through `rv mcp import`. A declined server isn't offered again.

@@ -499,6 +499,7 @@ struct LoginConnect: AsyncParsableCommand {
         {
         case .failure(let failure): try ctx.fail("rv login connect: \(failure.message)\n")
         case .success(var text):
+            if known.id == "github" { BoxGitHubPickup.clearDeclined(configDirectory: environment.configDirectory) }
             if let profile {
                 switch InitRun.attachSecret(
                     known.secretName, profileID: profile, configDirectory: environment.configDirectory)
@@ -553,7 +554,9 @@ struct LoginLogout: AsyncParsableCommand {
         }
         switch LoginRun.logout(provider: provider, environment: environment) {
         case .failure(let failure): try ctx.fail("rv login logout: \(failure.message)\n")
-        case .success(let line): ctx.writeStdout(text + line)
+        case .success(let line):
+            if known?.id == "github" { BoxGitHubPickup.markDeclined(configDirectory: environment.configDirectory) }
+            ctx.writeStdout(text + line)
         }
     }
 }

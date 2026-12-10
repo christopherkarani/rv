@@ -59,7 +59,8 @@
         {"name": "api", "upstream": "https://generativelanguage.googleapis.com"}
       ],
       "credentials": [
-        {"variable": "GEMINI_API_KEY", "baseURLEnv": "GOOGLE_GEMINI_BASE_URL", "endpoint": "api"}
+        {"variable": "GEMINI_API_KEY", "baseURLEnv": "GOOGLE_GEMINI_BASE_URL", "endpoint": "api"},
+        {"variable": "GOOGLE_API_KEY", "baseURLEnv": "GOOGLE_GEMINI_BASE_URL", "endpoint": "api"}
       ],
       "notes": [
         "Antigravity CLI also needs modelProvider gemini in ~/.gemini/antigravity-cli/settings.json; rv writes it in the box"
@@ -134,6 +135,190 @@
       "notes": [
         "Upload to the base URL with a trailing slash: twine upload --repository-url \"$TWINE_REPOSITORY_URL/\" (TWINE_USERNAME=__token__)",
         "or uv publish --publish-url \"$UV_PUBLISH_URL/\""
+      ]
+    },
+    {
+      "id": "groq",
+      "displayName": "Groq",
+      "description": "Groq API (OpenAI-compatible), bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.groq.com"}
+      ],
+      "credentials": [
+        {"variable": "GROQ_API_KEY", "baseURLEnv": "GROQ_BASE_URL", "placeholderPrefix": "gsk_", "endpoint": "api"}
+      ],
+      "notes": [
+        "groq and groq-sdk read $GROQ_BASE_URL"
+      ]
+    },
+    {
+      "id": "together",
+      "displayName": "Together AI",
+      "description": "Together AI API, bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.together.xyz"}
+      ],
+      "credentials": [
+        {"variable": "TOGETHER_API_KEY", "baseURLEnv": "TOGETHER_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "together and together-ai read $TOGETHER_BASE_URL"
+      ]
+    },
+    {
+      "id": "cerebras",
+      "displayName": "Cerebras",
+      "description": "Cerebras inference API, bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.cerebras.ai"}
+      ],
+      "credentials": [
+        {"variable": "CEREBRAS_API_KEY", "baseURLEnv": "CEREBRAS_BASE_URL", "placeholderPrefix": "csk-", "endpoint": "api"}
+      ],
+      "notes": [
+        "cerebras-cloud-sdk reads $CEREBRAS_BASE_URL"
+      ]
+    },
+    {
+      "id": "fireworks",
+      "displayName": "Fireworks AI",
+      "description": "Fireworks AI API, bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.fireworks.ai"}
+      ],
+      "credentials": [
+        {"variable": "FIREWORKS_API_KEY", "baseURLEnv": "FIREWORKS_BASE_URL", "placeholderPrefix": "fw_", "endpoint": "api"}
+      ],
+      "notes": [
+        "fireworks-ai reads $FIREWORKS_BASE_URL"
+      ]
+    },
+    {
+      "id": "perplexity",
+      "displayName": "Perplexity",
+      "description": "Perplexity API, bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.perplexity.ai"}
+      ],
+      "credentials": [
+        {"variable": "PERPLEXITY_API_KEY", "baseURLEnv": "PERPLEXITY_BASE_URL", "placeholderPrefix": "pplx-", "endpoint": "api"}
+      ],
+      "notes": [
+        "perplexityai reads $PERPLEXITY_BASE_URL"
+      ]
+    },
+    {
+      "id": "cohere",
+      "displayName": "Cohere",
+      "description": "Cohere API, bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.cohere.com"}
+      ],
+      "credentials": [
+        {"variable": "COHERE_API_KEY", "baseURLEnv": "CO_API_URL", "endpoint": "api"},
+        {"variable": "CO_API_KEY", "baseURLEnv": "CO_API_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "the Python SDK reads $CO_API_URL; the JS SDK takes its base URL only in code"
+      ]
+    },
+    {
+      "id": "replicate",
+      "displayName": "Replicate",
+      "description": "Replicate API, bearer token in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.replicate.com"}
+      ],
+      "credentials": [
+        {"variable": "REPLICATE_API_TOKEN", "baseURLEnv": "REPLICATE_BASE_URL", "placeholderPrefix": "r8_", "endpoint": "api"}
+      ],
+      "notes": [
+        "the Python client reads $REPLICATE_BASE_URL; the JS client takes baseUrl only in code"
+      ]
+    },
+    {
+      "id": "huggingface",
+      "displayName": "Hugging Face Hub",
+      "description": "Hugging Face Hub API, bearer token in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://huggingface.co"}
+      ],
+      "credentials": [
+        {"variable": "HF_TOKEN", "baseURLEnv": "HF_ENDPOINT", "placeholderPrefix": "hf_", "endpoint": "api"},
+        {"variable": "HUGGING_FACE_HUB_TOKEN", "baseURLEnv": "HF_ENDPOINT", "placeholderPrefix": "hf_", "endpoint": "api"}
+      ],
+      "notes": [
+        "huggingface_hub reads $HF_ENDPOINT for the Hub; inference providers go to other hosts and stay unreachable"
+      ]
+    },
+    {
+      "id": "cloudflare",
+      "displayName": "Cloudflare",
+      "description": "Cloudflare API, bearer token in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.cloudflare.com/client/v4", "allow": ["read-only"]}
+      ],
+      "credentials": [
+        {"variable": "CLOUDFLARE_API_TOKEN", "baseURLEnv": "CLOUDFLARE_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "the cloudflare SDKs read $CLOUDFLARE_BASE_URL"
+      ]
+    },
+    {
+      "id": "resend",
+      "displayName": "Resend",
+      "description": "Resend email API, bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.resend.com"}
+      ],
+      "credentials": [
+        {"variable": "RESEND_API_KEY", "baseURLEnv": "RESEND_BASE_URL", "placeholderPrefix": "re_", "endpoint": "api"}
+      ],
+      "notes": [
+        "resend (Node) reads $RESEND_BASE_URL; the Python SDK reads $RESEND_API_URL"
+      ]
+    },
+    {
+      "id": "exa",
+      "displayName": "Exa",
+      "description": "Exa search API, key in the x-api-key header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.exa.ai"}
+      ],
+      "credentials": [
+        {"variable": "EXA_API_KEY", "baseURLEnv": "EXA_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "exa-py reads $EXA_BASE_URL; exa-js takes its base URL only in code"
+      ]
+    },
+    {
+      "id": "firecrawl",
+      "displayName": "Firecrawl",
+      "description": "Firecrawl API, bearer key in the Authorization header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.firecrawl.dev"}
+      ],
+      "credentials": [
+        {"variable": "FIRECRAWL_API_KEY", "baseURLEnv": "FIRECRAWL_API_URL", "placeholderPrefix": "fc-", "endpoint": "api"}
+      ],
+      "notes": [
+        "firecrawl-py and @mendable/firecrawl-js read $FIRECRAWL_API_URL"
+      ]
+    },
+    {
+      "id": "langsmith",
+      "displayName": "LangSmith",
+      "description": "LangSmith tracing API, key in the x-api-key header",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.smith.langchain.com"}
+      ],
+      "credentials": [
+        {"variable": "LANGSMITH_API_KEY", "baseURLEnv": "LANGSMITH_ENDPOINT", "placeholderPrefix": "lsv2_", "endpoint": "api"}
+      ],
+      "notes": [
+        "langsmith reads $LANGSMITH_ENDPOINT"
       ]
     }
   ]

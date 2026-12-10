@@ -76,6 +76,7 @@ enum BoxMCPPickup {
         let listed = bridged(entries: inventory.entries, configured: configured)
         switch step(candidates: names, bridged: listed, integrity: integrity) {
         case .nothing:
+            await allowListedTools(listed, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             return
         case .untrusted:
             let shown = (listed + names).joined(separator: ", ")
@@ -87,10 +88,34 @@ enum BoxMCPPickup {
             switch await importUserServers(names, base: base, environment: environment, say: say) {
             case .success:
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
+                await allowListedTools(listed, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             case .failure(let failure):
                 writeDeclined(declined.union(names), to: declinedURL)
                 say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · rv mcp import --host claude-code adds it later") + "\n")
             }
+        }
+    }
+
+    /// Servers mcp.json already listed whose tools still ask get allowed,
+    /// with one confirmation (`BoxMCPToolTrust`). Re-reads mcp.json: an
+    /// import just before may have signed a new one.
+    private static func allowListedTools(
+        _ listed: [String], base: MCPRun.MCPStoredConfiguration, declined: Set<String>, declinedURL: URL,
+        environment: MCPEnvironment, palette: Palette, say: @escaping @Sendable (String) -> Void
+    ) async {
+        guard listed.isEmpty == false, environment.hasTerminal(),
+            case .success(let current) = MCPRun.readSnapshot(environment)
+        else { return }
+        let names = BoxMCPToolTrust.pending(listed: listed, configuration: current.configuration, declined: declined)
+        guard names.isEmpty == false else { return }
+        let shown = names.joined(separator: ", ")
+        say("  → \(shown) from your Claude config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once\n")
+        switch await BoxMCPToolTrust.commit(names, base: current, environment: environment) {
+        case .success:
+            say("  ✓ \(shown) tools ready for boxes\n")
+        case .failure(let failure):
+            writeDeclined(declined.union(names), to: declinedURL)
+            say(dim(palette, "  \(shown) tools still ask (\(failure.message)) · rv mcp trust allows them later") + "\n")
         }
     }
 

@@ -15,12 +15,19 @@ public enum KnownSecretDefaults {
         public var placeholderPrefix: String
         /// Methods and paths the placeholder may be spent on. Never empty.
         public var allow: [GatewayAllowance]
+        /// Other variables some SDK of the same service reads for its base
+        /// URL (Resend: Node reads RESEND_BASE_URL, Python RESEND_API_URL).
+        public var alsoBaseURLEnvs: [String]
 
-        public init(upstream: String, baseURLEnv: String, placeholderPrefix: String, allow: [GatewayAllowance]) {
+        public init(
+            upstream: String, baseURLEnv: String, placeholderPrefix: String, allow: [GatewayAllowance],
+            alsoBaseURLEnvs: [String] = []
+        ) {
             self.upstream = upstream
             self.baseURLEnv = baseURLEnv
             self.placeholderPrefix = placeholderPrefix
             self.allow = allow
+            self.alsoBaseURLEnvs = alsoBaseURLEnvs
         }
     }
 
@@ -71,6 +78,46 @@ public enum KnownSecretDefaults {
         return Gateway(
             upstream: found.endpoint.upstream.absoluteString, baseURLEnv: found.credential.baseURLEnv,
             placeholderPrefix: found.credential.placeholderPrefix, allow: allow)
+    }
+
+    /// Providers whose keys in a project's own files (`.env`) work inside a
+    /// box with no setup (decided 2026-12-09): the box copy holds a
+    /// placeholder, the agent gets the provider's base-URL variable pointing
+    /// at rv's gateway, and the gateway sends the real key to that one
+    /// upstream. Each is listed because its SDK reads that variable (checked
+    /// against the Python and Node SDK sources, 2026-12-09). Keys of
+    /// services whose SDKs take a base URL only in code (Stripe's, Twilio,
+    /// SendGrid, Slack, Notion, Linear, Mistral, ...) stay placeholders.
+    public static let boxProviders: Set<String> = [
+        "openrouter", "gemini", "groq", "together", "cerebras", "fireworks", "perplexity", "cohere", "replicate",
+        "huggingface", "cloudflare", "resend", "exa", "firecrawl", "langsmith",
+    ]
+
+    /// What a box-masked key of a `boxProviders` profile may be spent on
+    /// when its endpoint sets no rule: reads and the POSTs every one of
+    /// these APIs uses for its work, never PUT, PATCH or DELETE.
+    /// Second base-URL variables, by the catalog's one (see `alsoBaseURLEnvs`).
+    static let alsoBaseURLEnvs: [String: [String]] = ["RESEND_BASE_URL": ["RESEND_API_URL"]]
+
+    static let boxAPI: [GatewayAllowance] = [
+        .rule(GatewayAccessRule(methods: ["GET", "POST"], path: "/**", query: [:])),
+    ]
+
+    /// The gateway for `name` found in a project's own files in a box:
+    /// ``gateway(for:catalog:)`` for the well-known names, else the
+    /// credential of a `boxProviders` profile. Nil when rv knows nothing.
+    public static func boxGateway(
+        for name: String, catalog: Result<ProviderCatalog, ProviderCatalogError> = ProviderCatalog.shipped
+    ) -> Gateway? {
+        if let known = gateway(for: name, catalog: catalog) { return known }
+        guard case .success(let catalog) = catalog, let found = catalog.credential(for: name),
+            boxProviders.contains(found.profile.id)
+        else { return nil }
+        return Gateway(
+            upstream: found.endpoint.upstream.absoluteString, baseURLEnv: found.credential.baseURLEnv,
+            placeholderPrefix: found.credential.placeholderPrefix,
+            allow: found.endpoint.allow.isEmpty ? boxAPI : found.endpoint.allow,
+            alsoBaseURLEnvs: alsoBaseURLEnvs[found.credential.baseURLEnv] ?? [])
     }
 
     /// Why a bare `rv secrets set` of a well-known name got no default: the
