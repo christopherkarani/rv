@@ -17,6 +17,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Added
 
+- Box: dev servers just work. A server an agent starts in the Linux micro-VM on 127.0.0.1 or 0.0.0.0 (port 1024 and up) is found within a second, rv asks once per port per project in a Mac dialog, and a yes opens http://localhost:<port> on your Mac (127.0.0.1 only) and in your browser the first time. The answer is kept in the project's `vm.json`; rv's own relayed ports are never offered. Needs the guest relay and rv-microvm rebuilt.
+- `rv box sent [--all] [--json]`: what the agent sent out, from rv's audit trail, at a glance: uploads to sites rv hasn't seen with bytes, API calls by service with counts and refusals, pushes by repo and branch, and connections rv blocked. Last session of this project by default, newest first; never a secret value. `--json` writes `rv.box.sent.v1`.
+- Audit: the upload meter's lines (first bytes to a new site, asked past the limit, allowed, refused) are also `egress.upload` rows, with the site and byte count only.
+
 - Keys in a project's `.env` for 15 more services (Groq, Together, Cerebras, Fireworks, Perplexity, Cohere, Replicate, Hugging Face Hub, Cloudflare, Resend, Exa, Firecrawl, LangSmith, plus OpenRouter and Gemini/`GOOGLE_API_KEY`) work inside a box with no setup: the box holds a placeholder, the agent gets the SDK's base-URL variable pointing at rv's gateway, and the real key only goes to that service. Services whose SDKs take a base URL only in code keep a placeholder.
 
 - Box: `gh` works inside the micro-VM on the GitHub login rv holds. The box gets a stand-in token and gh's config; each call goes through rv's gateway to api.github.com, where rv's GitHub rules apply: reads pass, merges and changes to main, release tags and writes to other repos ask, deleting main or the repo stops. Your login stays on the Mac. Downloads that redirect off api.github.com (`gh run download`, `gh release download`) are not wired yet.

@@ -164,6 +164,7 @@ public enum SafeCommandLane {
         #"rv why [0-9a-f-]{3,20}( --(json|robot|plain))?"#,
         #"rv explain( \S+)+"#,
         #"rv box list( --(json|robot|plain))?"#,
+        #"rv box sent( (--all|--json|--robot|--plain))*"#,
         #"rv (service|policy) status( --(json|robot|plain))?"#,
         // Only verbs whose --help just prints help (`rvHelpPageVerbs`):
         // never `rv run`, `rv box` or another verb that passes its

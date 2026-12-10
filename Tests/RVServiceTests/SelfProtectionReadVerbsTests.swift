@@ -11,7 +11,7 @@ import Testing
 struct SelfProtectionReadVerbsTests {
     @Test(arguments: [
         "rv", "rv status", "rv doctor", "rv doctor --json", "rv blocks", "rv log --all --rule core.git:reset-hard",
-        "rv log -n 20 --host claude", "rv why a7c-835", "rv explain \"git reset --hard\"", "rv box list",
+        "rv log -n 20 --host claude", "rv why a7c-835", "rv explain \"git reset --hard\"", "rv box list", "rv box sent", "rv box sent --all --json",
         "rv service status", "rv policy status --json", "rv uninstall --help", "rv secrets set --help",
         "rv --help", "rv help secrets", "rv --version", "rv wait a7c835", "rv wait a7c835 --timeout 600",
         "rv secrets", "rv secrets list", "rv secrets list --json", "rv host mode -h",
@@ -22,7 +22,7 @@ struct SelfProtectionReadVerbsTests {
 
     @Test(arguments: [
         "rv uninstall", "rv secrets set K", "rv secrets remove K", "rv setup --observe", "rv host mode claude observe",
-        "rv allow-once abc123", "rv doctor --fix", "rv log --clear", "rv box claude", "rv box list --rm",
+        "rv allow-once abc123", "rv doctor --fix", "rv log --clear", "rv box claude", "rv box list --rm", "rv box sent --rm", "rv box sent; rv uninstall",
         "rv secrets set K --help --force", "rv a b c --help", "rv doctor; rv uninstall", "rv why $(rv uninstall)",
         "/tmp/rv doctor", "rv service restart", "rv policy apply",
         "rv wait a7c835; rv uninstall", "rv wait $(cat x)", "rv wait a7c835 --timeout 600 --then-run x",

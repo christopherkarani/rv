@@ -31,6 +31,7 @@ struct BoxCommand: AsyncParsableCommand {
             name: "rv box [--linux | --mac] [--profile <id>] -- <command> [args...]",
             description: "Run any command in the box"),
         HelpRow(name: "rv box list [--json]", description: "Every box, any strength, newest first; --json writes schema rv.boxes.v1"),
+        HelpRow(name: "rv box sent [--all] [--json]", description: "What the agent sent out, from rv's audit trail: uploads to new sites with bytes, API calls by service with refusals, pushes by repo and branch, and what rv blocked. Last session by default; --all for 30 days; --json writes schema rv.box.sent.v1. Never a secret value"),
         HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)"),
         HelpRow(name: "rv box tidy [--yes]", description: "Move old box images to a 7-day trash; boxes with unsaved work are never touched. --yes answers the one question, so a script or an agent may run it"),
         HelpRow(name: "rv box done", description: "Review what changed in this project's box, in numbers, then bring it all home, pick, drop to the 7-day trash, or keep it in the box. Your newer edits are never overwritten. At your terminal only"),
@@ -45,7 +46,7 @@ struct BoxCommand: AsyncParsableCommand {
     ]
 
     /// Words offered after `rv box`: the known agents, `list` and `setup`.
-    static let completions = RuntimeAgentEntries.known + ["list", "setup", "tidy", "done", "default"]
+    static let completions = RuntimeAgentEntries.known + ["list", "sent", "setup", "tidy", "done", "default"]
 
     @Flag(name: .long, help: "Run in a network-less Linux micro-VM.")
     var linux = false
@@ -61,7 +62,7 @@ struct BoxCommand: AsyncParsableCommand {
 
     @Argument(
         parsing: .captureForPassthrough,
-        help: "An agent name and its arguments, -- and a command, list, tidy, done, default, or setup mac.",
+        help: "An agent name and its arguments, -- and a command, list, sent, tidy, done, default, or setup mac.",
         completion: .list(BoxCommand.completions))
     var words: [String] = []
 
@@ -82,6 +83,12 @@ struct BoxCommand: AsyncParsableCommand {
             }
             let list = try BoxListCommand.parse(rest)
             try list.run()
+        case .sent(let rest):
+            if rest.contains(where: { $0 == "--help" || $0 == "-h" }) {
+                _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
+                return
+            }
+            try BoxSentCommand.parse(rest).run()
         case .setupMac:
             try BoxRun.setupMac()
         case .tidy(let yes):
