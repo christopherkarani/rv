@@ -185,12 +185,16 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
     public var strandedImages: Int?
     /// rv image files in the temporary directory that nothing has attached.
     public var unattachedImageFiles: Int
+    /// Folders a stranded rv image is mounted over with no session record:
+    /// their own files are hidden until it is detached.
+    public var hiddenFolders: [String]
 
     /// Creates leftover counts.
-    public init(sessions: Int, strandedImages: Int?, unattachedImageFiles: Int) {
+    public init(sessions: Int, strandedImages: Int?, unattachedImageFiles: Int, hiddenFolders: [String] = []) {
         self.sessions = sessions
         self.strandedImages = strandedImages
         self.unattachedImageFiles = unattachedImageFiles
+        self.hiddenFolders = hiddenFolders
     }
 
     /// Whether every count is known to be zero.

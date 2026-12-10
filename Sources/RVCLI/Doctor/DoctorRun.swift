@@ -57,20 +57,25 @@ struct DoctorEnvironment {
     /// The same read-only scans as `rv workspace leftovers`.
     struct LeftoversProbe {
         var sessions: () -> Int = { WorkspaceHosts.leftovers().count }
-        /// Stranded images (nil when unknown) and unattached image files.
-        var disk: () -> (Int?, Int) = {
+        /// Stranded images (nil when unknown), unattached image files, and
+        /// the folders stranded images with no session record hide.
+        var disk: () -> (Int?, Int, [String]) = {
             let disk = WorkspaceHosts.diskLeftovers()
-            return (disk.attachedKnown ? disk.stranded.count : nil, disk.detachedImageFiles.count)
+            return (
+                disk.attachedKnown ? disk.stranded.count : nil, disk.detachedImageFiles.count,
+                disk.strandedMounts.compactMap(\.mountPoint).map(DisplayedText.field)
+            )
         }
     }
 
     static func liveLeftovers(probe: LeftoversProbe = LeftoversProbe()) -> DoctorLeftoversView {
-        let (stranded, unattached) = probe.disk()
+        let (stranded, unattached, hidden) = probe.disk()
         return .summary(
             DoctorLeftoversSummary(
                 sessions: probe.sessions(),
                 strandedImages: stranded,
-                unattachedImageFiles: unattached
+                unattachedImageFiles: unattached,
+                hiddenFolders: hidden
             )
         )
     }
