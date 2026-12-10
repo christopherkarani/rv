@@ -28,7 +28,7 @@ enum TermAsks {
         // The five-word cut's one queue: paused MCP tool calls wait here
         // too. `peekPending` takes no lock and writes nothing.
         let toolCalls = MCPApprovalStore(configDirectory: configDirectory, signing: .unavailable, clock: { now })
-            .peekPending().map(mcpToolCall)
+            .peekPending().filter { isPlainID($0.id) }.map(mcpToolCall)
         return (proposals + stops + pending + toolCalls).sorted { $0.since < $1.since }
     }
 
@@ -100,6 +100,16 @@ enum TermAsks {
             id: "pending:" + record.id.rawValue, agent: agent, summary: "asks for: \(item.actionKind)",
             since: record.createdAt, detail: "in \(item.folder)",
             allow: .tell("Answer \(agent) where it asked"), deny: .tell("Answer \(agent) where it asked"))
+    }
+
+    /// An id rv's gateway could have written (8 hex digits today): letters,
+    /// digits and `-`, at most 64. Any other row was not written by rv and
+    /// is left off, so the command shown to type never holds extra words.
+    static func isPlainID(_ id: String) -> Bool {
+        (1...64).contains(id.utf8.count) && id.utf8.allSatisfy { byte in
+            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+                || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) || byte == UInt8(ascii: "-")
+        }
     }
 
     /// An MCP tool call rv's gateway paused for a person (`rv mcp

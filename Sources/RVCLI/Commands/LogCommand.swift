@@ -85,10 +85,38 @@ struct Log: AsyncParsableCommand {
     @Option(name: .customLong("host"), help: "Only this agent (e.g. claude).")
     var host: String?
 
+    /// `rv log --week` (the five-word cut) is `rv week`. Right after `log`
+    /// the alias table rewrites it before the parser; after another flag
+    /// (`rv log --json --week`) it lands here and is handed to `rv week`.
+    @Flag(name: .customLong("week"), help: "Your week: the recap rv week prints.")
+    var week = false
+
+    @Flag(name: .customLong("card"), help: ArgumentHelp("With --week: also save it as an image.", visibility: .hidden))
+    var card = false
+
     @OptionGroup
     var format: FormatFlags
 
+    func validate() throws {
+        if week, all || rule != nil || host != nil {
+            throw ValidationError("--week is the weekly recap; it does not go with --all, --rule or --host.")
+        }
+        if card, week == false {
+            throw ValidationError("--card saves the weekly recap; it goes with --week.")
+        }
+    }
+
+    /// The `rv week` arguments this `rv log --week` stands for.
+    var weekArguments: [String] {
+        [(card, "--card"), (format.json, "--json"), (format.robot, "--robot"), (format.plain, "--plain"), (format.noColor, "--no-color")]
+            .filter(\.0).map(\.1)
+    }
+
     func run() throws {
+        if week {
+            try WeekCommand.parse(weekArguments).run()
+            return
+        }
         let ctx = CommandContext.current(command: CommandVocabulary.Command.log.rawValue, format: format)
         let home = try ctx.requireHome()
         ctx.writeStdout(

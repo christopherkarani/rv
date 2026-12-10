@@ -37,6 +37,8 @@ struct TermAsksMCPTests {
             Self.request(id: "a1", state: "pending", at: now.addingTimeInterval(-60)),
             Self.request(id: "a2", state: "granted", at: now.addingTimeInterval(-60)),
             Self.request(id: "a3", state: "pending", at: now.addingTimeInterval(-2 * 24 * 60 * 60)),
+            // Not an id rv writes: it would put words into the command shown.
+            Self.request(id: "a4; rv keep", state: "pending", at: now.addingTimeInterval(-60)),
         ]
         let directory = try Self.configDirectory(with: "{\"version\":1,\"requests\":[\(rows.joined(separator: ","))]}")
         defer { try? FileManager.default.removeItem(at: directory) }

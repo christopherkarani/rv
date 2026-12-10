@@ -199,7 +199,7 @@ struct WeekCommandTests {
     }
 
     @Test("rv week is registered: vocabulary, parser, help page, rv help all")
-    func registered() {
+    func registered() throws {
         #expect(CommandVocabulary.Command.week.invocation == "rv week")
         #expect(HelpDispatch.topic(arguments: ["week", "--help"]) == .week)
         #expect(HelpDispatch.topic(arguments: ["help", "week"]) == .week)
@@ -208,6 +208,13 @@ struct WeekCommandTests {
         // The five-word cut: `rv log --week` is its new name.
         #expect(CommandVocabulary.expand(["log", "--week", "--card"]) == .expanded(["week", "--card"]))
         #expect(HelpDispatch.topic(arguments: CommandAlias.expanded(["log", "--week", "--help"])) == .week)
+        // After another flag the alias cannot fire; rv log hands it on.
+        let late = try #require(try RV.parseAsRoot(["log", "--json", "--week"]) as? Log)
+        #expect(late.week && late.weekArguments == ["--json"])
+        let card = try #require(try RV.parseAsRoot(["log", "--plain", "--week", "--card"]) as? Log)
+        #expect(card.weekArguments == ["--card", "--plain"])
+        #expect(throws: (any Error).self) { _ = try RV.parseAsRoot(["log", "--all", "--week"]) }
+        #expect(throws: (any Error).self) { _ = try RV.parseAsRoot(["log", "--card"]) }
     }
 }
 
