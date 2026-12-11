@@ -59,3 +59,87 @@ struct DoctorGlanceRendererTests {
         #expect(lines[0] == "✓ rv is guarding this Mac [0.4s]")
     }
 }
+
+/// 2026-12-11: box helpers from an older rv still running after an update.
+struct DoctorGlanceBoxHelperTests {
+    static func helper(_ pid: Int32, place: String?, since: String? = nil, attached: Bool? = false) -> DoctorBoxHelper {
+        DoctorBoxHelper(
+            facts: BoxHelperFacts(
+                pid: pid, startSeconds: 1, executablePath: "/usr/local/lib/rv/rv-workspace-host",
+                replacedSinceLaunch: true, signatureInvalid: true, otherInstall: false, attached: attached),
+            place: place, since: since)
+    }
+
+    static func model(_ view: DoctorBoxHelpersView) -> DoctorViewModel {
+        var model = DoctorGlanceRendererTests.healthy
+        model.boxHelpers = view
+        return model
+    }
+
+    static let tonight = model(.checked([helper(30590, place: "rv_test"), helper(60269, place: nil, since: "9 Dec")], unreadable: 0))
+
+    @Test func staleHelpersAreTheVerdictTheBoxesRowAndOneFinding() {
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.tonight, palette: colorOffPalette)
+        #expect(lines == [
+            "rv 0.4.0",
+            "✕ Boxes can't open on this Mac · 1 thing needs you",
+            "",
+            "  rvd       running",
+            "  Agents    4 covered · Claude, Codex, Cursor +1",
+            "  Rules     files, git, disk · judge off",
+            "  Boxes     can't open · 2 helpers from an older rv",
+            "",
+            "  ✕ 2 box helpers are still running an older rv",
+            "    pid 30590 (rv_test) and pid 60269 (from 9 Dec). The update replaced",
+            "    their files, so rv can't trust them. No password needed.",
+            "",
+            "> Everything: rv doctor --details",
+        ])
+    }
+
+    @Test func cantOpenIsRed() {
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.tonight, palette: palette)
+        #expect(lines.contains { $0.contains(Ink(palette).bad("can't open")) })
+    }
+
+    @Test func aHelperWithAnAgentInItNeedsThePerson() {
+        let model = Self.model(.checked([Self.helper(30590, place: "rv_test", attached: true)], unreadable: 0))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ✕ A box helper from an older rv still has an agent in it"))
+        #expect(lines.contains("    pid 30590 (rv_test). Quit the agent in it first; files are kept."))
+        #expect(lines.contains("    kill 30590"))
+    }
+
+    @Test func anUnknownScanIsShownNotHidden() {
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.unknown("no list")), palette: colorOffPalette)
+        #expect(lines[0] == "✓ rv is guarding this Mac")
+        #expect(lines.contains("  Boxes     couldn't check running helpers"))
+    }
+
+    @Test func otherFailuresKeepTheirVerdict() {
+        var model = Self.tonight
+        model.config = .unreadable
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv is running, but 2 things need you")
+    }
+
+    @Test func detailsListEveryHelperTrustedOrNot() {
+        let view = DoctorBoxHelpersView.checked([
+            Self.helper(30590, place: "rv_test"),
+            DoctorBoxHelper(facts: BoxHelperFacts(
+                pid: 7, startSeconds: 1, replacedSinceLaunch: false, signatureInvalid: false, otherInstall: false,
+                attached: true), place: "app"),
+            DoctorBoxHelper(facts: BoxHelperFacts(pid: 8, startSeconds: 1, attached: nil)),
+        ], unreadable: 2)
+        let lines = DoctorRenderer().render(Self.model(view), palette: colorOffPalette)
+        #expect(lines.contains("  Box helpers"))
+        #expect(lines.contains("  ◦  pid 30590 (rv_test)  not trusted: its file was replaced since it started; code signing refuses it"))
+        #expect(lines.contains("     fix: rv doctor stops it"))
+        #expect(lines.contains("  •  pid 7 (app)  trusted · agent attached"))
+        #expect(lines.contains("  ◦  pid 8  unknown: a check could not answer · attachment unknown"))
+        #expect(lines.contains("    2 processes could not be read; a helper among them would not show here"))
+        let unknown = DoctorRenderer().render(Self.model(.unknown("rv could not list this user's processes")), palette: colorOffPalette)
+        #expect(unknown.contains("    unknown: rv could not list this user's processes"))
+    }
+}

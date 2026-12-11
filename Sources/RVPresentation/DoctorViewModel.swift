@@ -281,6 +281,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var leftovers: DoctorLeftoversView?
     /// The box wall this machine gets, when the caller probed for it.
     public var box: DoctorBoxView? = nil
+    /// Running box helpers, when the caller probed for them. A stale one
+    /// (an older rv's, still running) keeps every box from opening.
+    public var boxHelpers: DoctorBoxHelpersView? = nil
     /// Install/runtime problems in display order; empty when none were found.
     public var problems: [DoctorProblem]
     /// The machine-wide guard mode in rv's words, `guarding` (enforce) or
@@ -318,13 +321,15 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// the worst component: the service must be running (down, skew, and
     /// not-installed all fail: hooks have no in-process fallback), local
     /// core packs must load, packs must be ready, config readable, and no
-    /// install problem may be failing. Host wiring alone does not grade
-    /// health (setup is the remedy).
+    /// install problem may be failing, and no stale box helper may be
+    /// running. Host wiring alone does not grade health (setup is the
+    /// remedy); a helper scan that could not run does not either.
     public var isHealthy: Bool {
         service.state == .running
             && service.fallback == .ready
             && config == .readable
             && packs.areDayOnePacksReady
             && problems.allSatisfy { $0.severity != .fail }
+            && (boxHelpers?.stale.isEmpty ?? true)
     }
 }

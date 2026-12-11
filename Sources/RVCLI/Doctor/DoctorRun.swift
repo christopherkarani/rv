@@ -21,6 +21,8 @@ struct DoctorEnvironment {
     var install: DoctorInstallProbes? = nil
     /// The box wall this machine gets. Nil where doctor does not probe it.
     var box: DoctorBoxView? = nil
+    /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
+    var boxHelpers: DoctorBoxHelpersView? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -38,7 +40,8 @@ struct DoctorEnvironment {
                 ?? LaunchAgentProbe.isLoaded(label: SetupRun.launchAgentLabel),
             leftovers: liveLeftovers(),
             install: install,
-            box: liveBox(environment: environment)
+            box: liveBox(environment: environment),
+            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date())
         )
     }
 
@@ -92,7 +95,9 @@ struct DoctorOutcome: Equatable, Sendable {
     var exitCode: Int32
     /// What doctor can fix by itself after one yes at a terminal; nil for
     /// robot output, a healthy run, or nothing it can fix.
-    var repair: DoctorRepair? = nil
+    var repair: DoctorRepairPlan? = nil
+    /// The helper scan ran and found no stale box helper.
+    var boxHelpersClean: Bool = false
 }
 
 enum DoctorRun {
@@ -163,13 +168,16 @@ enum DoctorRun {
                 ).render(model, palette: palette)
             stdout = PrettyWriter.join(lines)
         }
-        var repair: DoctorRepair?
-        if case .pretty = appearance { repair = DoctorRepair.plan(model) }
+        var repair: DoctorRepairPlan?
+        if case .pretty = appearance { repair = DoctorRepairPlan.plan(model) }
+        var clean = false
+        if case .checked = model.boxHelpers, model.boxHelpers?.stale.isEmpty == true { clean = true }
         return DoctorOutcome(
             stdout: stdout,
             stderr: "",
             exitCode: model.isHealthy ? 0 : 1,
-            repair: repair
+            repair: repair,
+            boxHelpersClean: clean
         )
     }
 
@@ -247,6 +255,7 @@ enum DoctorRun {
                 + packsConfigProblems(home: environment.home)
         )
         model.box = environment.box
+        model.boxHelpers = environment.boxHelpers
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment

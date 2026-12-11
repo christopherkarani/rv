@@ -1,3 +1,4 @@
+import RVDomain
 import RVPresentation
 import RVTheme
 
@@ -23,6 +24,10 @@ public struct DoctorRenderer: FrameRenderer {
         if let leftovers = model.leftovers {
             lines.append("")
             lines.append(contentsOf: leftoversSection(leftovers, palette: palette))
+        }
+        if let helpers = model.boxHelpers, let section = boxHelpersSection(helpers, palette: palette) {
+            lines.append("")
+            lines.append(contentsOf: section)
         }
         if let box = model.box {
             lines.append("")
@@ -207,6 +212,60 @@ public struct DoctorRenderer: FrameRenderer {
             }
         }
         return lines
+    }
+
+    /// Every running box helper, trusted or not; nil off macOS.
+    private func boxHelpersSection(_ view: DoctorBoxHelpersView, palette: Palette) -> [String]? {
+        var lines = [heading("Box helpers", palette: palette)]
+        switch view {
+        case .notApplicable:
+            return nil
+        case .unknown(let why):
+            lines.append("  " + paint("unknown: \(why)", slot: palette.mark, reset: palette.reset))
+            return lines
+        case .checked(let helpers, let unreadable):
+            if helpers.isEmpty { lines.append("  " + paint("none running", slot: palette.fact, reset: palette.reset)) }
+            for helper in helpers {
+                let (mark, text, ink) = Self.helperState(helper, palette: palette)
+                lines.append("\(paint(mark, slot: ink, reset: palette.reset))  \(paint(helper.label, slot: palette.fact, reset: palette.reset))  \(paint(text, slot: ink, reset: palette.reset))")
+                if let path = helper.facts.executablePath {
+                    lines.append("   " + paint(path, slot: palette.silver, reset: palette.reset))
+                }
+                if helper.facts.verdict.isStale {
+                    let fix = helper.needsPerson ? "quit the agent in that box, then: kill \(helper.pid)" : "rv doctor stops it"
+                    lines.append("   " + fixLine(fix, palette: palette))
+                }
+            }
+            if unreadable > 0 {
+                lines.append("  " + paint(
+                    "\(unreadable == 1 ? "1 process" : "\(unreadable) processes") could not be read; a helper among them would not show here",
+                    slot: palette.mark, reset: palette.reset))
+            }
+            return lines
+        }
+    }
+
+    static func helperState(_ helper: DoctorBoxHelper, palette: Palette) -> (String, String, String) {
+        let attached: String = switch helper.facts.attached {
+        case true?: " · agent attached"
+        case false?: ""
+        case nil: " · attachment unknown"
+        }
+        switch helper.facts.verdict {
+        case .current:
+            return ("•", "trusted" + attached, palette.fact)
+        case .unknown:
+            return ("◦", "unknown: a check could not answer" + attached, palette.mark)
+        case .stale(let reasons):
+            let why = reasons.map { reason in
+                switch reason {
+                case .replaced: "its file was replaced since it started"
+                case .signatureInvalid: "code signing refuses it"
+                case .otherInstall: "not this rv's helper"
+                }
+            }.joined(separator: "; ")
+            return ("◦", "not trusted: \(why)" + attached, palette.deny)
+        }
     }
 
     private func counted(_ count: Int, _ noun: String) -> String {

@@ -347,6 +347,16 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
             at: 0
         )
     }
+    let stale = model.boxHelpers?.stale ?? []
+    if stale.isEmpty == false {
+        problems.append(DoctorRobotPayload.Problem(
+            id: "box-helper-stale",
+            severity: DoctorProblemSeverity.fail.rawValue,
+            summary: "\(BoxHelperWords.stillRunning(stale.count)), so boxes can't open: "
+                + BoxHelperWords.list(stale.map(\.label)),
+            fix: "at a terminal, rv doctor stops them (files are kept)"
+        ))
+    }
     return problems.isEmpty ? nil : problems
 }
 

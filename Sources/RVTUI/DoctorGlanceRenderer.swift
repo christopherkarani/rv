@@ -27,7 +27,16 @@ public struct DoctorGlanceRenderer: Sendable {
         var what: String
         var detail: String?
         var fix: String?
+        /// Grey lines under `what`, already wrapped.
+        var body: [String] = []
+        /// A stale box helper: alone, it is the verdict.
+        var boxHelper = false
+        /// `fix` is a command to copy, even when it isn't an rv command.
+        var fixIsCommand = false
     }
+
+    /// Text width of a finding's grey body lines.
+    static let bodyWidth = 68
 
     public func render(_ model: DoctorViewModel, palette: Palette) -> [String] {
         let ink = Ink(palette)
@@ -42,8 +51,9 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append("")
             let glyph = finding.fail ? ink.stopped : ink.watched
             lines.append("  \(glyph) \(finding.what)" + (finding.detail.map { "  " + ink.detail($0) } ?? ""))
+            lines += finding.body.map { "    " + ink.detail($0) }
             if let fix = finding.fix {
-                lines.append(fix.hasPrefix("\(CommandVocabulary.program) ")
+                lines.append(finding.fixIsCommand || fix.hasPrefix("\(CommandVocabulary.program) ")
                     ? "    " + ink.command(fix)
                     : "    " + ink.detail(fix))
             }
@@ -63,14 +73,19 @@ public struct DoctorGlanceRenderer: Sendable {
         }
         let lost = model.hosts.filter { Self.lostHook($0.state) }.count
         if lost > 0 { return "\(ink.stopped) rv isn't guarding \(lost == 1 ? "1 agent" : "\(lost) agents")" }
-        if findings.contains(where: \.fail) {
-            return "\(ink.stopped) rv is running, but \(findings.count == 1 ? "1 thing needs" : "\(findings.count) things need") you"
+        let failing = findings.filter(\.fail)
+        let needs = findings.count == 1 ? "1 thing needs" : "\(findings.count) things need"
+        if failing.isEmpty == false, failing.allSatisfy(\.boxHelper) {
+            return "\(ink.stopped) Boxes can't open on \(machine) · \(needs) you"
+        }
+        if failing.isEmpty == false {
+            return "\(ink.stopped) rv is running, but \(needs) you"
         }
         if model.hosts.contains(where: { $0.state == .wired }) == false {
             return "\(ink.watched) rv is running, no agents connected yet"
         }
         if findings.isEmpty == false {
-            return "\(ink.watched) rv is guarding \(machine) · \(findings.count == 1 ? "1 thing needs" : "\(findings.count) things need") you"
+            return "\(ink.watched) rv is guarding \(machine) · \(needs) you"
         }
         return ink.doneLine("rv is guarding \(machine)")
     }
@@ -105,8 +120,19 @@ public struct DoctorGlanceRenderer: Sendable {
         if extras > 0 { rules += " +\(extras)" }
         rules += model.judgeEnabled ? (model.judgeLive ? " · judge on" : " · judge logs only") : " · judge off"
         lines.append(row("Rules", rules))
+        var boxes: [String] = []
         if case .summary(let summary) = model.leftovers, summary.sessions > 0 {
-            lines.append(row("Boxes", summary.sessions == 1 ? "1 run never came home" : "\(summary.sessions) runs never came home"))
+            boxes.append(summary.sessions == 1 ? "1 run never came home" : "\(summary.sessions) runs never came home")
+        }
+        let stale = model.boxHelpers?.stale.count ?? 0
+        if stale > 0 {
+            let from = stale == 1 ? "1 helper from an older rv" : "\(stale) helpers from an older rv"
+            let rest = ([from] + boxes).joined(separator: " · ")
+            lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open") + ink.detail(" · " + rest))
+        } else if case .unknown = model.boxHelpers {
+            lines.append(row("Boxes", (["couldn't check running helpers"] + boxes).joined(separator: " · ")))
+        } else if boxes.isEmpty == false {
+            lines.append(row("Boxes", boxes.joined(separator: " · ")))
         }
         return lines
     }
@@ -168,10 +194,34 @@ public struct DoctorGlanceRenderer: Sendable {
         for problem in model.problems {
             out.append(Finding(fail: problem.severity == .fail, what: problem.summary, detail: nil, fix: problem.fix))
         }
+        out += boxHelperFindings(model.boxHelpers)
         if case .summary(let summary) = model.leftovers {
             for folder in summary.hiddenFolders {
                 out.append(Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers"))
             }
+        }
+        return out
+    }
+
+    /// Stale helpers one yes can stop, then each one the person closes.
+    static func boxHelperFindings(_ view: DoctorBoxHelpersView?) -> [Finding] {
+        guard let view else { return [] }
+        var out: [Finding] = []
+        let stoppable = view.stoppable
+        if stoppable.isEmpty == false {
+            out.append(Finding(
+                fail: true, what: BoxHelperWords.stillRunning(stoppable.count), detail: nil, fix: nil,
+                body: BoxHelperWords.wrap(BoxHelperWords.why(stoppable), width: bodyWidth), boxHelper: true))
+        }
+        for helper in view.needPerson {
+            let what = helper.facts.attached == true
+                ? "A box helper from an older rv still has an agent in it"
+                : "A box helper from an older rv may still have an agent in it"
+            out.append(Finding(
+                fail: true, what: what, detail: nil, fix: "kill \(helper.pid)",
+                body: BoxHelperWords.wrap(
+                    "\(helper.label). Quit the agent in it first; files are kept.", width: bodyWidth),
+                boxHelper: true, fixIsCommand: true))
         }
         return out
     }

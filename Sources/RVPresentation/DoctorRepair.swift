@@ -43,3 +43,38 @@ public enum DoctorRepair: String, Equatable, Sendable {
         return word.isEmpty || word == "y" || word == "yes"
     }
 }
+
+/// Everything one yes fixes: the service repair, and stopping the stale
+/// box helpers that have nothing attached. A stale helper with an agent
+/// in it (or one rv could not tell) is never in the batch: the person
+/// closes it. Nothing here deletes a file; a stopped helper's box keeps
+/// its folders and saved work, and the next start recovers it.
+public struct DoctorRepairPlan: Equatable, Sendable {
+    public var service: DoctorRepair?
+    public var stopHelpers: [DoctorBoxHelper]
+
+    public init(service: DoctorRepair? = nil, stopHelpers: [DoctorBoxHelper] = []) {
+        self.service = service
+        self.stopHelpers = stopHelpers
+    }
+
+    /// The plan for `model`, or nil when doctor can fix nothing itself.
+    public static func plan(_ model: DoctorViewModel) -> DoctorRepairPlan? {
+        let plan = DoctorRepairPlan(
+            service: DoctorRepair.plan(model), stopHelpers: model.boxHelpers?.stoppable ?? [])
+        return plan.count == 0 ? nil : plan
+    }
+
+    /// How many fixes the one yes runs.
+    public var count: Int { (service == nil ? 0 : 1) + (stopHelpers.isEmpty ? 0 : 1) }
+
+    /// The question's words before `[Y/n]`, as plain text:
+    /// `Fix it? rv runs rv setup`, `Fix it? Stop 2 old box helpers`,
+    /// `Fix 2 now? rv runs rv setup, and Stop 2 old box helpers`.
+    public var items: [String] {
+        var items: [String] = []
+        if let service { items.append("rv runs \(service.command)") }
+        if stopHelpers.isEmpty == false { items.append(BoxHelperWords.stopAction(stopHelpers.count)) }
+        return items
+    }
+}

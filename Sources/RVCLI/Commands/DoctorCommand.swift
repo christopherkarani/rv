@@ -35,16 +35,24 @@ struct Doctor: AsyncParsableCommand {
             try ctx.failHomeMissing()
         }
         // Second CLI cut: doctor fixes what it finds. At a terminal, and
-        // never in an agent's run or CI, one question runs the repair
-        // (`rv setup` or `rv service restart`), then doctor checks again.
-        if let repair = outcome.repair, Self.mayAsk(environment: CLIProcess.environment()) {
+        // never in an agent's run or CI, one question runs every fix it
+        // can make itself (`rv setup` or `rv service restart`, and
+        // stopping box helpers from an older rv), then doctor checks again.
+        if let plan = outcome.repair, Self.mayAsk(environment: CLIProcess.environment()) {
+            let palette = ctx.appearance.palette
             CommandContext.writeStdout(outcome.stdout)
-            CommandContext.writeStderr(Self.question(repair, palette: ctx.appearance.palette))
+            CommandContext.writeStderr(Self.question(plan, palette: palette))
             guard DoctorRepair.accepts(readLine()) else {
                 throw ExitCode(outcome.exitCode)
             }
-            await Self.perform(repair)
-            guard let again = await collect() else { try ctx.failHomeMissing() }
+            await Self.perform(plan, palette: palette)
+            let spinner = InkSpinner.start("Checking again…", palette: palette)
+            let again = await collect()
+            spinner.stop()
+            guard let again else { try ctx.failHomeMissing() }
+            if plan.stopHelpers.isEmpty == false, again.boxHelpersClean {
+                CommandContext.writeStderr(Ink(palette).doneLine("Boxes open again") + "\n")
+            }
             try ctx.emit(stdout: again.stdout, stderr: again.stderr, exitCode: again.exitCode)
         }
         try ctx.emit(
@@ -54,10 +62,19 @@ struct Doctor: AsyncParsableCommand {
         )
     }
 
-    /// `  Fix it? rv runs rv service restart [Y/n] `, the command blue.
-    static func question(_ repair: DoctorRepair, palette: Palette) -> String {
+    /// `  Fix it? rv runs rv service restart [Y/n] `, the command blue;
+    /// `  Fix it? Stop 2 old box helpers [Y/n] `; with both,
+    /// `  Fix 2 now? rv runs rv setup, and stop 2 old box helpers [Y/n] `.
+    static func question(_ plan: DoctorRepairPlan, palette: Palette) -> String {
         let ink = Ink(palette)
-        return "\n  Fix it? rv runs \(ink.command(repair.command)) \(ink.detail("[Y/n]")) "
+        var items: [String] = []
+        if let service = plan.service { items.append("rv runs \(ink.command(service.command))") }
+        if plan.stopHelpers.isEmpty == false {
+            let stop = BoxHelperWords.stopAction(plan.stopHelpers.count)
+            items.append(items.isEmpty ? stop : stop.prefix(1).lowercased() + stop.dropFirst())
+        }
+        let lead = plan.count == 1 ? "Fix it?" : "Fix \(plan.count) now?"
+        return "\n  \(lead) \(items.joined(separator: ", and ")) \(ink.detail("[Y/n]")) "
     }
 
     /// Both ends a terminal, no agent markers, not CI (`KeysGate`).
@@ -69,9 +86,14 @@ struct Doctor: AsyncParsableCommand {
         return gate == .open
     }
 
-    /// Runs the repair in this process, as typed; its own lines say how it
-    /// went. Its exit code is not doctor's: the check that follows is.
-    static func perform(_ repair: DoctorRepair) async {
+    /// Runs the fixes in this process, as typed; their own lines say how
+    /// they went. Helpers first: stopping them needs nothing else. Exit
+    /// codes are not doctor's: the check that follows is.
+    static func perform(_ plan: DoctorRepairPlan, palette: Palette) async {
+        if plan.stopHelpers.isEmpty == false {
+            _ = BoxHelperFix.stop(plan.stopHelpers, palette: palette)
+        }
+        guard let repair = plan.service else { return }
         do {
             switch repair {
             case .setup:
