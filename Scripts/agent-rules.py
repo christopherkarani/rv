@@ -262,6 +262,144 @@ def check_agent_text_refs(_: bool) -> list[str]:
     return errors
 
 
+# ─── allow-sites: every place that builds an allow verdict is on record ─────
+#
+# CLAUDE.md: fail closed; a false-positive fix must not add a happy-path-only
+# allow. Each source file that writes `.allow` (or `Type.allow`) as a value
+# is listed in Scripts/agent-rules/allow-sites.txt with how many sites it has
+# and why allow is right there. A new file, or a listed file with more sites,
+# fails until a person (not the author's agent) records the reason. Arms that
+# only map one allow to another (`case .allow: return .allow`,
+# `case "allow": self = .allow`) carry no new judgment and are not counted.
+
+ALLOW_SITES = BASELINES / "allow-sites.txt"
+_STRING = re.compile(r'"(?:\\.|[^"\\])*"')
+_ALLOW_BARE = re.compile(r'(?<![\w)\]"?!])\.allow\b(?![\w-])')
+_ALLOW_TYPED = re.compile(r'\b[A-Z]\w*(?:\.[A-Z]\w*)*\.allow\b(?![\w-])')
+_ALLOW_COMPARE = re.compile(r'(?:[=!]=|\bcase)\s*$')  # `x == .allow`, `if/guard …, case .allow = y`
+_ALLOW_SELF = {".allow", '"allow"'}
+_ALLOW_MAP_BODY = re.compile(r'^\s*(?:return\s+|(?:self|\w+)\s*=\s*)?(?:[A-Z]\w*(?:\.[A-Z]\w*)*)?\.allow\s*$')
+
+
+def _split_case(code: str) -> tuple[str, str] | None:
+    """`case PATTERN: BODY` -> (PATTERN, BODY), splitting at the first ':' outside brackets."""
+    m = re.match(r"^\s*case\s+", code)
+    if not m:
+        return None
+    depth = 0
+    for i in range(m.end(), len(code)):
+        ch = code[i]
+        if ch in "([":
+            depth += 1
+        elif ch in ")]":
+            depth -= 1
+        elif ch == ":" and depth == 0:
+            return code[m.end():i].strip(), code[i + 1:]
+    return code[m.end():].strip(), ""
+
+
+def allow_site_lines(path: Path) -> list[int]:
+    """Line numbers that write an allow value (not ones that only match on it)."""
+    out: list[int] = []
+    pending_map = False  # previous line was a bare `case .allow:` / `case "allow":`
+    for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        raw = line.split("//", 1)[0]
+        if not raw.strip():
+            continue
+        arm = _split_case(raw)
+        body = arm[1] if arm else raw
+        maps = pending_map or (arm is not None and arm[0] in _ALLOW_SELF)
+        pending_map = arm is not None and arm[0] in _ALLOW_SELF and not arm[1].strip()
+        body = _STRING.sub('""', body)
+        if maps and _ALLOW_MAP_BODY.match(body):
+            continue
+        for rx in (_ALLOW_BARE, _ALLOW_TYPED):
+            for m in rx.finditer(body):
+                if _ALLOW_COMPARE.search(body[: m.start()]):
+                    continue
+                out.append(n)
+    return out
+
+
+def read_allow_sites() -> dict[str, tuple[int, str]]:
+    out: dict[str, tuple[int, str]] = {}
+    if not ALLOW_SITES.exists():
+        return out
+    for line in ALLOW_SITES.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        head, _, reason = line.partition("|")
+        path, _, count = head.strip().rpartition(" ")
+        out[path] = (int(count), reason.strip())
+    return out
+
+
+def check_allow_sites(rebaseline: bool) -> list[str]:
+    counts = {rel(p): len(s) for p in swift_files(SOURCES) if (s := allow_site_lines(p))}
+    listed = read_allow_sites()
+    if rebaseline:
+        # Only ever tightens: drops files with no sites and lowers counts.
+        kept = [f"{p} {min(c, listed[p][0])} | {listed[p][1]}" for p, c in sorted(counts.items()) if p in listed]
+        header = [l for l in ALLOW_SITES.read_text().splitlines() if l.startswith("#")]
+        ALLOW_SITES.write_text("\n".join(header + kept) + "\n")
+        return []
+    errors = []
+    for path, n in sorted(counts.items()):
+        allowed, reason = listed.get(path, (0, ""))
+        if n > allowed:
+            lines = ", ".join(str(x) for x in allow_site_lines(ROOT / path))
+            errors.append(
+                f"{path}: {n} allow site(s), {allowed} on record (lines {lines}) — fail closed: "
+                "if this allow is right, add or raise the row in Scripts/agent-rules/allow-sites.txt "
+                "with the reason; never allow on an error, timeout or unknown")
+        elif not reason:
+            errors.append(f"{path}: row in allow-sites.txt has no reason after '|'")
+    for path in sorted(set(listed) - set(counts)):
+        errors.append(f"{path}: listed in allow-sites.txt but writes no allow now — run --rebaseline")
+    for path, n in sorted(counts.items()):
+        if path in listed and n < listed[path][0]:
+            errors.append(f"{path}: {n} allow site(s), {listed[path][0]} on record — lower the row (or --rebaseline)")
+    return errors
+
+
+# ─── unsafe-total: the number of concurrency escape hatches only goes down ──
+#
+# unsafe-concurrency above makes each hatch carry a comment; this one caps how
+# many there are in Sources at all, per kind. Removing one means lowering the
+# cap in the same change (`--rebaseline`), so the slack cannot be spent later.
+
+UNSAFE_TOTAL = BASELINES / "unsafe-total.baseline"
+UNSAFE_KINDS = {
+    "unchecked-sendable": re.compile(r"@unchecked\s+Sendable"),
+    "nonisolated-unsafe": re.compile(r"nonisolated\(unsafe\)"),
+    "preconcurrency": re.compile(r"@preconcurrency"),
+}
+
+
+def check_unsafe_total(rebaseline: bool) -> list[str]:
+    counts = {k: 0 for k in UNSAFE_KINDS}
+    for p in swift_files(SOURCES):
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            code = line.split("//", 1)[0]
+            for kind, rx in UNSAFE_KINDS.items():
+                counts[kind] += len(rx.findall(code))
+    base = read_baseline("unsafe-total")
+    if rebaseline:
+        write_baseline("unsafe-total", "concurrency escape hatches in Sources, per kind (only goes down)",
+                       {k: min(v, base.get(k, v)) for k, v in counts.items()})
+        return []
+    errors = []
+    for kind, n in counts.items():
+        cap = base.get(kind)
+        if cap is None:
+            errors.append(f"{kind}: no cap in Scripts/agent-rules/unsafe-total.baseline")
+        elif n > cap:
+            errors.append(f"{kind}: {n} in Sources, cap {cap} — use an actor, a Mutex or a Sendable value type instead of a new escape hatch")
+        elif n < cap:
+            errors.append(f"{kind}: {n} in Sources, cap {cap} — lower the cap: python3 Scripts/agent-rules.py unsafe-total --rebaseline")
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -270,6 +408,8 @@ CHECKS = {
     "hook-wire": check_hook_wire,
     "corpus-landmines-full": check_corpus_landmines,
     "agent-text-refs": check_agent_text_refs,
+    "allow-sites": check_allow_sites,
+    "unsafe-total": check_unsafe_total,
 }
 
 
