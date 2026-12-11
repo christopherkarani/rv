@@ -5,7 +5,7 @@ import Foundation
 /// then what rv would have stopped (or stopped), grouped by reason in
 /// rv's words, with the latest example and `w why`.
 ///
-///     Last 30 min   ● ◐ · · • ◐ · ●   28 ran · ◐ 10 would stop · ✕ 0 stopped
+///     Last 30 min   ● ◐ · · • ● · ●   28 ran · ◐ 10 would stop · ✕ 0 stopped
 ///                   00:35        00:50        now
 ///
 ///     Would stop    ◐ 6× writing outside ~/rv_test   ◐ 3× the judge called it risky
@@ -36,8 +36,8 @@ public enum TermActivity {
         }
     }
 
-    /// Risky rows grouped by reason: stops first, then the most common,
-    /// then the most recent.
+    /// Risky rows grouped by reason: stops first, then the most recent,
+    /// so the first reason's latest row is the newest risky one.
     public static func reasons(_ state: TermState) -> [Reason] {
         var groups: [String: Reason] = [:]
         var order: [String] = []
@@ -51,8 +51,8 @@ public enum TermActivity {
             if row.event == .stopped { groups[words]?.stopped = true }
         }
         return order.compactMap { groups[$0] }.sorted {
-            ($0.stopped ? 0 : 1, -$0.rows.count, -$0.latest.time.timeIntervalSinceReferenceDate)
-                < ($1.stopped ? 0 : 1, -$1.rows.count, -$1.latest.time.timeIntervalSinceReferenceDate)
+            ($0.stopped ? 0 : 1, -$0.latest.time.timeIntervalSinceReferenceDate, -$0.rows.count)
+                < ($1.stopped ? 0 : 1, -$1.latest.time.timeIntervalSinceReferenceDate, -$1.rows.count)
         }
     }
 
@@ -90,7 +90,10 @@ public enum TermActivity {
             if bucket.contains(where: { $0.event == .stopped }) {
                 span = TermSpan("✕", .stop, bold: lit)
             } else if bucket.contains(where: { $0.event == .wouldStop }) {
-                span = TermSpan("◐", .watch, bold: lit)
+                // Two or more in one minute fill the dot, so the marks add
+                // up to the count beside them.
+                let many = bucket.filter { $0.event == .wouldStop }.count > 1
+                span = TermSpan(many ? "●" : "◐", .watch, bold: lit)
             } else if bucket.count >= 4 {
                 span = TermSpan("●", lit ? .fg : .soft, bold: lit)
             } else if !bucket.isEmpty {
@@ -147,7 +150,7 @@ public enum TermActivity {
         canvas.segs(3, y + 3, line, limit: width)
         let example = first.latest
         let head = "latest " + TermScreen.clock(example.time, calendar: state.calendar, seconds: false) + "  "
-        let room = width - label - head.count - 7
+        let room = width - label - head.count - 8
         canvas.segs(3 + label, y + 4, [
             TermSpan(head, .ghost), TermSpan(TermScreen.fit(example.display, max(8, min(room, 70))), .mute),
             TermSpan("   w", .soft, bold: true), TermSpan(" why", .ghost),

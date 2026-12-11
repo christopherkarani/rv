@@ -110,3 +110,17 @@ struct TermQuietTurnTests {
         #expect(lines.contains { $0.contains("OPENAI_API_KEY") })
     }
 }
+
+@Suite("rv term activity strip")
+struct TermActivityTests {
+    @Test func theExampleLineKeepsItsKeyAt80Columns() {
+        var state = TermScreenTests.watchingDay()
+        state.absorb(decisions: [TermScreenTests.decision(-30, "cd ~/CodingProjects/.rv-wave1/rv-term-box-combined && swift build -c release --product rv")],
+                     now: TermScreenTests.now, calendar: TermScreenTests.calendar)
+        state.absorb(audit: [TermScreenTests.observed(-30, "core.fs:redirect-truncate-dynamic-path")],
+                     now: TermScreenTests.now, calendar: TermScreenTests.calendar)
+        let lines = TermScreenTests.text(state)
+        #expect(lines.contains { $0.contains("latest 07:59") && $0.hasSuffix("w why") })
+        #expect(lines.allSatisfy { $0.count <= 80 })
+    }
+}
