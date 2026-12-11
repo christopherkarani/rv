@@ -8,9 +8,9 @@ import Testing
 @testable import RVIsolation
 
 /// Piece 3.5 end to end, through the launch wiring (`BoxAgentLaunchStaging`):
-/// the lease a box takes for Claude, Codex (ChatGPT sign-in) and
-/// Antigravity, the git secret narrowed to the project, and the box home
-/// written from it. No real login reaches any box file, and the git
+/// the lease a box takes for Codex (ChatGPT sign-in) and Antigravity (Claude
+/// signs in inside the box, so its lease holds git only), the git secret
+/// narrowed to the project, and the box home written from it. No real login reaches any box file, and the git
 /// placeholder works for this project's repository only.
 @Suite("BoxAgentLaunchCanary")
 struct BoxAgentLaunchCanaryTests {
@@ -43,8 +43,8 @@ struct BoxAgentLaunchCanaryTests {
         }
     }
 
+    /// The login each agent's lease holds. None for Claude.
     static let lease: [String: (secret: String, base: String)] = [
-        "claude": ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL"),
         "codex": ("RV_CODEX_ACCESS_TOKEN", "RV_CODEX_BASE_URL"),
         "agy": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
     ]
@@ -70,11 +70,12 @@ struct BoxAgentLaunchCanaryTests {
             peers: .fixed(.member), workspace: nil)
         defer { broker.stop() }
 
-        let names = try #require(Self.lease[agent.rawValue])
+        let held = Self.lease[agent.rawValue]
+        #expect((held == nil) == (agent.recipe.holdsLogin == false))
         let narrowing = BoxAgentLaunchStaging.narrowing(agent: agent, workspace: workspace)
         #expect(narrowing == ["RV_GIT_GITHUB": URL(string: "https://github.com/acme/app.git")!])
         let lease = try broker.lease(
-            names: [names.secret, "RV_GIT_GITHUB"], agent: agent.rawValue, narrowing: narrowing).get()
+            names: (held.map { [$0.secret] } ?? []) + ["RV_GIT_GITHUB"], agent: agent.rawValue, narrowing: narrowing).get()
         broker.bind(lease, runtime: "R1")
         broker.bind(lease, processGroup: testProcessGroup)
         // The git placeholder reaches this project's repository and no other.
@@ -93,7 +94,8 @@ struct BoxAgentLaunchCanaryTests {
         #expect(files[".gitconfig"].map { String(decoding: $0, as: UTF8.self).contains("acme/app") } == true)
         if agent == .codex {
             let auth = String(decoding: try #require(files[".codex/auth.json"]), as: UTF8.self)
-            let placeholder = try #require(lease.environment.first { $0.name == names.secret }?.value)
+            let secret = try #require(held?.secret)
+            let placeholder = try #require(lease.environment.first { $0.name == secret }?.value)
             #expect(auth.contains(placeholder))
         }
         let canaries = BoxLoginCanaryTests.canaries + [Self.codexAccess]

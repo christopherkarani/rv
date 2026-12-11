@@ -1075,7 +1075,7 @@ enum HelpCatalog {
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
-                HelpRow(name: "claude", description: "Claude subscription: runs `claude setup-token`, you paste the token (CLAUDE_CODE_OAUTH_TOKEN, api.anthropic.com)"),
+                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv login logout claude signs out every box"),
                 HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
                 HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv login logout codex-chatgpt keeps an API key"),
                 HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),

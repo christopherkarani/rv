@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- `rv claude`: Claude signs itself in inside the box, with its own `/login`, and rv no longer reads, keeps or swaps a Claude login. One sign-in serves every box on this Mac: Claude keeps its login in one folder rv shares into each micro-VM (`~/.config/rv/microvm/claude-login`), which rv never opens. `rv login connect claude` now says to sign in inside the box; `rv login logout claude` signs every box out by deleting that login unopened. A Claude token an earlier rv kept is removed on the next `rv claude`. Codex and Antigravity are unchanged. In the cage (Mac-only projects) Claude asks to sign in per box.
+
 ### Fixed
 
 - Live folder: a box picks up your folder's changes on every start instead of reusing the copy from its first start, so a `.env` (or any file) added or changed on the Mac reaches the agent. What changed only on the Mac comes in, names deleted on the Mac go, files the agent made stay, and a file changed on both sides keeps the box's version with one line naming it. Git history comes in whole unless the box made commits of its own. Needs the agent image rebuilt (`rv-box-init` has a new `refresh` step).

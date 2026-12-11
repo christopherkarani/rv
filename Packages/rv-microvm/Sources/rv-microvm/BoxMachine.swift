@@ -123,6 +123,9 @@ final class BoxMachine: Sendable {
         // The guest user (not the Mac user's uid) reads the launch folders
         // here; the project's 0700 folder keeps them private on the Mac.
         try makeSharedDirectory(plan.homeStageShare)
+        // Claude's own login, written by Claude in the box: owner-only on
+        // the Mac (the share maps the guest user to this user).
+        try makeOwnerOnlyDirectory(plan.claudeLoginShare)
         try writeAtomically(plan.planText, to: "\(plan.bootDirectory)/\(BoxVMBoot.planFileName)")
 
         var teardown = Cleanup()
@@ -247,6 +250,7 @@ final class BoxMachine: Sendable {
                 source: plan.bootDirectory, destination: BoxVMBoot.guestBootDirectory, options: ["ro"]))
             config.mounts.append(.share(
                 source: plan.homeStageShare, destination: BoxHomeStage.guestDirectory, options: ["ro"]))
+            config.mounts.append(.share(source: plan.claudeLoginShare, destination: BoxClaudeLogin.guestDirectory))
             // The real folder only until the first copy finished, read-only.
             if let source = plan.sourceShare {
                 config.mounts.append(.share(source: source, destination: BoxGuestPlan.sourceShare, options: ["ro"]))
@@ -364,13 +368,13 @@ final class BoxMachine: Sendable {
             guard let equals = entry.firstIndex(of: "=") else { return nil }
             return (String(entry[..<equals]), String(entry[entry.index(after: equals)...]))
         }
-        process.environmentVariables = GuestEnvironment.build(
+        process.environmentVariables = BoxClaudeLogin.applied(to: GuestEnvironment.build(
             image: imageConfig?.env ?? [],
             forwarded: names.filter(GuestEnvironment.isValidName),
             host: values,
             terminal: request.terminal,
             terminalEntries: terminalEntries.isEmpty ? [("TERM", BoxTerminalEnvironment.fallbackTerm)] : terminalEntries
-        )
+        ))
         // A joining agent's own home (``BoxAgentSeat/homeDirectory``).
         if let home {
             process.environmentVariables = process.environmentVariables.filter { !$0.hasPrefix("HOME=") } + ["HOME=\(home)"]
@@ -611,6 +615,18 @@ final class BoxMachine: Sendable {
     private static func makePrivateDirectory(_ path: String) throws {
         try FileManager.default.createDirectory(
             atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    }
+
+    /// A 0700 directory of this user, not a link (made when missing).
+    private static func makeOwnerOnlyDirectory(_ path: String) throws {
+        try FileManager.default.createDirectory(
+            atPath: path, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid(),
+            chmod(path, 0o700) == 0
+        else {
+            throw SetupError("\(path) is not a private directory rv can share")
+        }
     }
 
     /// A 0755 directory, not a link (made when missing).

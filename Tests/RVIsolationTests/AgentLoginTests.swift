@@ -16,21 +16,12 @@ struct AgentLoginTests {
 
     @Test func eachLoginIsPinnedToItsProviderHost() throws {
         let catalog = try Self.catalog()
-        let claude = try #require(BoxAgentLogin.claude.recipe.gatewayBinding(catalog: catalog))
-        #expect(claude.upstream.absoluteString == "https://api.anthropic.com")
-        #expect(claude.baseURLEnv == "ANTHROPIC_BASE_URL")
-        #expect(claude.placeholderPrefix == "sk-ant-oat01-")
-        #expect(claude.surfaces == [.header])
+        #expect(BoxAgentLogin.claude.recipe.gatewayBinding(catalog: catalog) == nil, "rv never swaps a Claude login")
         func permits(_ binding: SecretGatewayBinding, _ method: String, _ path: String) -> Bool {
             guard let route = GatewayRoute(target: "/s/K" + path) else { return false }
             let base = URLComponents(url: binding.upstream, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
             return GatewayAccess.refusal(binding.rules, method: method, route: route, basePath: base) == nil
         }
-        #expect(permits(claude, "POST", "/v1/messages"))
-        #expect(permits(claude, "GET", "/api/oauth/usage"))
-        #expect(permits(claude, "DELETE", "/v1/files/x") == false)
-        #expect(permits(claude, "POST", "/api/organizations/x/invites") == false)
-
         let codex = try #require(BoxAgentLogin.codex.recipe.gatewayBinding(catalog: catalog))
         #expect(codex.upstream.absoluteString == "https://api.openai.com/v1")
         #expect(codex.baseURLEnv == "OPENAI_BASE_URL")
@@ -47,27 +38,40 @@ struct AgentLoginTests {
     }
 
     @Test func pastedValuesMustLookLikeTheLogin() {
-        let claude = BoxAgentLogin.claude.recipe
-        let token = "sk-ant-oat01-" + String(repeating: "Ab3_", count: 20)
-        #expect(claude.acceptedValue("  \(token)\n") == token)
-        #expect(claude.acceptedValue("sk-ant-api03-" + String(repeating: "x", count: 40)) == nil, "an API key is not a setup token")
-        #expect(claude.acceptedValue("sk-ant-oat01-rvph_" + String(repeating: "0", count: 32)) == nil, "never store a placeholder")
-        #expect(claude.acceptedValue("sk-ant-oat01-abc\ndef" + String(repeating: "x", count: 20)) == nil)
-        #expect(claude.acceptedValue("sk-ant-oat01-") == nil)
-        #expect(claude.acceptedValue("Login successful. Press Enter") == nil)
+        let codex = BoxAgentLogin.codex.recipe
+        let key = "sk-proj-" + String(repeating: "Ab3_", count: 20)
+        #expect(codex.acceptedValue("  \(key)\n") == key)
+        #expect(codex.acceptedValue("sk-rvph_" + String(repeating: "0", count: 32)) == nil, "never store a placeholder")
+        #expect(codex.acceptedValue("sk-abc\ndef" + String(repeating: "x", count: 20)) == nil)
+        #expect(codex.acceptedValue("sk-") == nil)
+        #expect(codex.acceptedValue("Login successful. Press Enter") == nil)
         #expect(BoxAgentLogin.agy.recipe.acceptedValue("AIza" + String(repeating: "k", count: 35)) != nil)
         #expect(BoxAgentLogin.codex.recipe.acceptedValue("not-an-openai-key-at-all") == nil)
+        // rv takes no Claude login of any shape, setup-token or API key.
+        #expect(BoxAgentLogin.claude.recipe.acceptedValue("sk-ant-oat01-" + String(repeating: "Ab3_", count: 20)) == nil)
+        #expect(BoxAgentLogin.claude.recipe.acceptedValue("sk-ant-api03-" + String(repeating: "x", count: 40)) == nil)
     }
 
     @Test func noLoginReadsTheAgentsOwnSession() {
         #expect(BoxAgentLogin.claude.recipe.userSessionFiles.contains(".claude/.credentials.json"))
         #expect(BoxAgentLogin.codex.recipe.userSessionFiles.contains(".codex/auth.json"))
-        // Claude signs in with its own command; nothing is imported.
-        guard case .printedToken(let executable, let arguments) = BoxAgentLogin.claude.recipe.signIn else {
-            Issue.record("claude signs in with setup-token")
-            return
-        }
-        #expect(executable == "claude" && arguments == ["setup-token"])
+        // Claude signs itself in inside the box; rv runs no sign-in for it,
+        // keeps nothing and leases nothing.
+        #expect(BoxAgentLogin.claude.recipe.signIn == .insideBox)
+        #expect(BoxAgentLogin.claude.recipe.holdsLogin == false)
+        #expect(BoxAgentLogin.claude.recipe.allow.isEmpty)
+        #expect(BoxAgentLogin.codex.recipe.holdsLogin && BoxAgentLogin.agy.recipe.holdsLogin)
+    }
+
+    @Test func claudeKeepsItsLoginInOneSharedFolderPerMac() {
+        #expect(BoxClaudeLogin.hostFolder(stateRoot: "/Users/c/.config/rv/microvm/")
+            == "/Users/c/.config/rv/microvm/claude-login")
+        #expect(BoxClaudeLogin.hostFolder(stateRoot: "/s") == "/s/claude-login")
+        #expect(BoxClaudeLogin.environment == ["CLAUDE_SECURESTORAGE_CONFIG_DIR=/rv/claude-login"])
+        // A value from the project or the user's env never moves the login
+        // off the shared folder.
+        let applied = BoxClaudeLogin.applied(to: ["HOME=/home/rv", "CLAUDE_SECURESTORAGE_CONFIG_DIR=/tmp/x", "TERM=xterm"])
+        #expect(applied == ["HOME=/home/rv", "TERM=xterm", "CLAUDE_SECURESTORAGE_CONFIG_DIR=/rv/claude-login"])
     }
 
     @Test func codexConfigRoutesThroughTheGatewayAndKeepsTheRest() {

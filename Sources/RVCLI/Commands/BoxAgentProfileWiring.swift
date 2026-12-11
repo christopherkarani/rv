@@ -43,7 +43,9 @@ enum BoxAgentProfileWiring: Equatable {
     static func managedSecrets(agent word: String) -> Set<String> {
         var names: Set<String> = [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
         switch BoxAgentLogin(agentName: word) {
-        case .claude?: names.insert(BoxAgentHeldLogin.claudeToken.secretName)
+        // Claude signs in inside the box; the token an earlier rv kept is
+        // still taken out of a profile rv made, so no lease names it.
+        case .claude?: names.insert(BoxAgentLogin.claude.recipe.secretName)
         case .codex?:
             names.insert(CodexChatGPTLogin.secretName)
             names.insert(BoxAgentHeldLogin.codexAPIKey.secretName)
