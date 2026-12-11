@@ -184,6 +184,7 @@ enum HelpCatalog {
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv term", description: "Glance: whether anything needs you, the last 30 minutes, the latest command"),
                 HelpRow(name: "rv term --view stream", description: "Open on Stream (or needs-you)"),
+                HelpRow(name: "rv term box", description: "Open the newest running box run (or rv term cc8a1 for one run by its short id)"),
                 HelpRow(name: "rv term --once", description: "Print one frame and exit"),
             ]),
             HelpSection(heading: "Keys", rows: [
@@ -191,6 +192,9 @@ enum HelpCatalog {
                 HelpRow(name: "space", description: "Swap Glance and Stream"),
                 HelpRow(name: "↑↓ ⏎", description: "Stream: move, and why a command ran or stopped"),
                 HelpRow(name: "f", description: "Stream: would-stops and stops only"),
+                HelpRow(name: "b", description: "Stream: box runs only"),
+                HelpRow(name: "↑↓ ⏎", description: "Glance: pick a box run and open its page"),
+                HelpRow(name: "u", description: "Run page: rewind the newest turn, after ⏎ to confirm, with its owner check"),
                 HelpRow(name: "a d", description: "Allow or deny the first request: runs the rv command for it, with its owner check"),
                 HelpRow(name: "?", description: "Every key"),
                 HelpRow(name: "esc / q", description: "Back / quit"),
