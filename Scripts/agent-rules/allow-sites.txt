@@ -1,0 +1,31 @@
+# Files that write an allow verdict, and why allow is right there.
+# path count | reason   (count may shrink, never grow without a reviewed reason)
+#
+# Seeded 2026-12-11 from the code as it stood; each reason was read off the
+# surrounding code, not re-derived from the design. Worth a second look:
+# HardPolicyDecision.packProjected maps an indeterminate evaluate result to a
+# quiet review boundary (the evaluate decision itself stays indeterminate).
+Sources/RVCLI/Commands/PolicyDraftPreview.swift 1 | glyph and colour for a draft rule whose verdict is allow; display only
+Sources/RVCLI/Commands/TermCommand.swift 1 | key "a" in rv term is the owner's own allow answer to a pending ask
+Sources/RVDomain/ActionPolicyEngine.swift 1 | allow outcome built only from a matched owner allow rule; carries its rule id
+Sources/RVDomain/EvaluationResult.swift 1 | scan finished and nothing hit (quick reject, plain, safe-only, non-deny hit): unknown is allow
+Sources/RVDomain/ExplainStep.swift 4 | rv explain display steps describing an allow already decided; not a verdict
+Sources/RVDomain/HardPolicyDecision.swift 3 | hardAllow and an aligned allow review project to allow; packProjected maps allow/indeterminate to a quiet review boundary
+Sources/RVDomain/HookAuthorization.swift 1 | allow only when the bound review and the pack decision are both allow
+Sources/RVDomain/HostNativeAsk.swift 2 | hardAllow and reviewEligible stay quiet on the hook door until typed effects exist (see doc comment)
+Sources/RVIsolation/ProviderProfile.swift 1 | call to SecretsDecoding.allow(_:at:), a decoder for an endpoint's allow list; not a verdict
+Sources/RVIsolation/URLSessionStreamingTransport.swift 2 | URLSession response disposition for an interim 1xx head; not a policy verdict
+Sources/RVLaya/LayaJudge.swift 1 | advisory judge action below both risk thresholds; the pack decision still governs
+Sources/RVMCP/MCPConfiguration.swift 3 | owner allow globs for MCP tools; the strictest match wins; two are list enumerations
+Sources/RVMCP/MCPGatewayCore+Restart.swift 1 | audit record label for a call that ran without an ask; not the gate itself
+Sources/RVMCP/MCPGatewayCore.swift 10 | audit record labels: a call that ran with no approval needed, and rv's own tool search
+Sources/RVMCP/MCPRemoteUpstream.swift 2 | URLSession response disposition; not a policy verdict
+Sources/RVPacks/PackJSON.swift 1 | coding key for a pack's allow examples; not a verdict
+Sources/RVPolicy/ManagedPolicy.swift 3 | managed MCP default with no rule (unknown is allow), owner allow globs (strictest wins), and an enumeration
+Sources/RVPolicy/PlainEnglishRuleCompiler.swift 2 | compiles the owner's own allow rule; the second checks a model's verdict against allow cue words
+Sources/RVPolicy/RulePinStore.swift 1 | the polarity of a rule the owner pinned
+Sources/RVPolicy/ShadowReviewRunner.swift 1 | hardAllow stays allow live; shadow review output cannot change it
+Sources/RVService/JudgePoolPort.swift 1 | enumeration of judge actions; not a verdict
+Sources/RVService/PackProbe.swift 1 | label for a pack's own allow example in a probe failure; not a verdict
+Sources/RVTUI/PacksRenderer.swift 1 | UI emphasis colour for an enabled pack; not a verdict
+Sources/RVTerm/TermState.swift 1 | the owner pressed allow on a pending ask in rv term

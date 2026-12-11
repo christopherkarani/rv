@@ -1,0 +1,68 @@
+# Mutation testing
+
+Green tests prove the tests pass, not that they would notice a broken
+matcher. `Scripts/mutate.py` checks the second thing: it plants one small
+bug at a time in a decision-core module, rebuilds, and runs that module's
+filtered tests. A bug no test notices is a **survivor**: code that nothing
+pins down.
+
+It runs nightly in `.github/workflows/mutation.yml` and on demand
+(Actions → mutation → Run workflow, or locally). It is never a PR gate.
+
+## Operators
+
+In priority order; a run with a time budget spends it top-down.
+
+| Operator | Change |
+|---|---|
+| `deny-to-allow` | a `.deny(...)` verdict becomes `.allow` (or outcome `.plain`) |
+| `indeterminate-to-allow` | an `.indeterminate(...)` verdict becomes an allow |
+| `drop-early-return` | a one-line `if C { return ... }` never fires; a non-binding `guard C else { return ... }` always passes |
+| `negate-guard` | `guard C else` → `guard !(C) else` |
+| `flip-bool-return` | `return true` ↔ `return false` |
+| `negate-if` | `if C {` → `if !(C) {` |
+| `and-or` | `&&` ↔ `\|\|` |
+| `flip-equality` | `==` ↔ `!=` |
+
+Comments and string literals are never mutated. A line carrying
+`// mutate:skip` is left alone; use it only for logging or diagnostics, never
+to hide a survivor on a decision path. A mutant that does not compile is
+`unviable` and does not count toward the score.
+
+## Running it
+
+```sh
+Scripts/mutate.py list --module RVEngine                       # every mutant, no build
+Scripts/mutate.py list --operators deny-to-allow,negate-guard
+Scripts/mutate.py run --changed-since origin/main              # mutants on lines this branch touched
+Scripts/mutate.py run --files 'Sources/RVEngine/SecretPath*' --budget-minutes 60
+```
+
+Modules and the tests that judge them live in `MODULES` at the top of the
+script: RVEngine (RVEngineTests, RVCorpusTests), RVPacks (RVPacksTests,
+RVCorpusTests), RVPolicy (RVPolicyTests). Adding a module is one entry.
+
+Each mutant costs one incremental `swift build --build-tests` plus the
+filtered tests, so a full RVEngine run (about 7,500 mutants) does not fit in
+a night. Nightly runs the four fail-closed operators over RVEngine in eight
+shards; the rest run on demand.
+
+## Reading the report
+
+`run` writes `.build/mutation/<module>.json` (CI: the `mutation-report`
+artifact). Agents should read `survivors`: each has `file`, `line`,
+`column`, `operator`, `original` and `mutated`.
+
+- **A survivor on a deny or fail-closed path** is a real gap: rv could start
+  allowing something and no test would fail. Add an RVEngineTests case or a
+  corpus row that kills it (CLAUDE.md: prove allow/deny in RVEngineTests or
+  RVCorpusTests). Never delete or weaken the mutated code to make it go away.
+- **A survivor on an equivalent change** (the mutant behaves identically,
+  e.g. a redundant guard) is a hint the code can be simplified; check before
+  removing anything.
+- `testsThatNeverKilled` lists tests that ran against every mutant and failed
+  none. It is only filled when the run (or every merged shard) covered every
+  selected mutant, since a sample cannot show it. Those tests are candidates
+  for deletion or strengthening, not automatic deletes.
+- `score` is killed / (killed + survived). Track it over time; do not chase
+  it with tests that assert implementation details.

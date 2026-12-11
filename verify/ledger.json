@@ -1,5 +1,5 @@
 {
-  "about": "Every behaviour rv promises, mapped to the script that proves it on a real build. Rules: VERIFY.md. Run: Scripts/verify.py list | run ID... | run --changed.",
+  "about": "Every behaviour rv promises, mapped to the script that proves it on a real build. Rules: VERIFY.md. Run: Scripts/verify.py list | run ID... | run --changed. Every Sources module is either in some row's paths or listed under 'unledgered' with why (kind gap: a promise nobody has written down yet; kind test-only: not shipped).",
   "rows": [
     {
       "id": "BOX-01",
@@ -87,7 +87,11 @@
         "Sources/RVHooks/**",
         "Sources/rv-c/**",
         "Sources/rv-hook-local/**",
-        "Scripts/never-stop-proof.py"
+        "Scripts/never-stop-proof.py",
+        "Sources/rvd/**",
+        "Sources/RVService/**",
+        "Sources/RVIPC/**",
+        "Sources/rv/**"
       ],
       "proof": {
         "run": [
@@ -355,5 +359,95 @@
         ]
       }
     }
-  ]
+  ],
+  "unledgered": {
+    "CRVPAM": {
+      "kind": "gap",
+      "why": "PAM shim behind the owner-presence check; no proof drives it from rv yet"
+    },
+    "RVAnalytics": {
+      "kind": "gap",
+      "why": "local analytics counters; no promise row yet"
+    },
+    "RVFileStore": {
+      "kind": "gap",
+      "why": "storage under RVHistory and RVMCP; only covered through those rows' unit tests"
+    },
+    "RVGlance": {
+      "kind": "gap",
+      "why": "menu-bar status model; no promise row yet"
+    },
+    "RVGlanceUI": {
+      "kind": "gap",
+      "why": "menu-bar UI (macOS); no promise row yet"
+    },
+    "RVJudgePool": {
+      "kind": "gap",
+      "why": "judge worker pool; no proof drives the judge end to end yet"
+    },
+    "RVLaya": {
+      "kind": "gap",
+      "why": "Laya judge model; advisory over the pack decision, no promise row yet"
+    },
+    "RVOperatorUI": {
+      "kind": "gap",
+      "why": "operator review UI (macOS); no promise row yet"
+    },
+    "RVPresentation": {
+      "kind": "gap",
+      "why": "words and tones on screen; checked only where a row's proof reads output"
+    },
+    "RVScan": {
+      "kind": "gap",
+      "why": "rv scan of past agent sessions; no promise row yet"
+    },
+    "RVTUI": {
+      "kind": "gap",
+      "why": "terminal renderers; no promise row yet"
+    },
+    "RVTerm": {
+      "kind": "gap",
+      "why": "rv term; no promise row yet"
+    },
+    "RVTheme": {
+      "kind": "gap",
+      "why": "colours; no behaviour to prove beyond what rows already see on screen"
+    },
+    "RVWorkspaceTUI": {
+      "kind": "gap",
+      "why": "box workspace TUI; no promise row yet"
+    },
+    "RVXPC": {
+      "kind": "gap",
+      "why": "macOS XPC transport; no proof drives it yet"
+    },
+    "rv-judge": {
+      "kind": "gap",
+      "why": "judge worker executable; see RVJudgePool"
+    },
+    "rv-menu": {
+      "kind": "gap",
+      "why": "menu-bar app (macOS); needs an L3 row"
+    },
+    "rv-operator-ui": {
+      "kind": "gap",
+      "why": "operator review app (macOS); needs an L3 row"
+    },
+    "rv-mcp-probe": {
+      "kind": "test-only",
+      "why": "child process for RVMCPTests; not shipped"
+    },
+    "rv-mcp-signal-probe": {
+      "kind": "test-only",
+      "why": "child process for RVMCPTests signal tests; not shipped"
+    },
+    "rv-pty-claim": {
+      "kind": "gap",
+      "why": "shipped pty helper for the box (Darwin); no row's proof claims it directly"
+    },
+    "rv-terminal-probe": {
+      "kind": "test-only",
+      "why": "child process for terminal restore tests; not shipped"
+    }
+  }
 }

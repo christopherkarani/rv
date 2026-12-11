@@ -25,6 +25,17 @@ every test target that depends on a changed module. Pass `--filter NAME`
 to choose the targets yourself. `Scripts/preflight.sh` runs the structural
 checks (value types, evaluate purity, corpus) on its own.
 
+Agents: run `Scripts/gate.sh --json`. Stdout is JSON lines only: one per
+preflight check, one per test stage (failed tests with `file:line`, skips,
+compile errors), the ledger rows your branch touches (not run), and a last
+`{"verdict": ...}` line that says what level a pass reaches (L1) and what
+was not run. Read the verdict line instead of scrolling the log.
+
+Every file that writes an allow verdict is listed, with a reason, in
+`Scripts/agent-rules/allow-sites.txt` (preflight `allow-sites`). Adding one
+fails preflight until the reason is on record; never add one for an error,
+a timeout or an unknown.
+
 Other checks CI runs that you can run locally:
 
 ```sh
