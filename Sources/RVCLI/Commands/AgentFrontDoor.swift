@@ -29,10 +29,12 @@ enum BoxAgentFrontDoor {
     }
 
     /// The agent's argv for a box launch of `name`: the no-prompt flag
-    /// (piece 6.2) for Claude, Codex and Antigravity, else as typed.
-    static func arguments(_ name: String, user: [String]) -> [String] {
+    /// (piece 6.2) for Claude, Codex and Antigravity, else as typed. The
+    /// Linux VM always stages the agent's box home; the cage only with a
+    /// profile, and the macOS VM never, so those keep the flag.
+    static func arguments(_ name: String, user: [String], wall: BoxWall = .cage) -> [String] {
         guard let agent = BoxAgentLogin(agentName: name) else { return user }
-        return BoxAgentMode.arguments(agent, user: user)
+        return BoxAgentMode.arguments(agent, user: user, homeStaged: wall == .linux)
     }
 
     /// The wall an agent launch gets, and the lines that say why.
@@ -339,7 +341,7 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
-                HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox). rv's box is the wall. A mode you pass yourself wins"),
+                HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions, which Claude in the micro-VM gets from its settings instead; Codex: --dangerously-bypass-approvals-and-sandbox). rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
                 HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv login connect codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv login logout claude signs out every box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),

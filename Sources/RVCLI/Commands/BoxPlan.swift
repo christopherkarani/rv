@@ -526,7 +526,7 @@ enum BoxPlan {
         case .agent(let agent, let rest):
             // Claude, Codex and Antigravity start in their no-prompt mode (6.2).
             (name, arguments, hook) = (
-                BoxAgentFrontDoor.executableName(agent), BoxAgentFrontDoor.arguments(agent, user: rest),
+                BoxAgentFrontDoor.executableName(agent), BoxAgentFrontDoor.arguments(agent, user: rest, wall: wall),
                 HookHost(rawValue: agent) ?? BoxAgentFrontDoor.hook(agent))
         case .command(let command, let rest):
             (name, arguments, hook) = (command, rest, nil)
@@ -704,10 +704,22 @@ enum BoxPlan {
     /// After the runtime exits: its writes are still on the volume, and
     /// `rv box done` reviews them on the way home. It finds the box from
     /// anywhere in the project, as `rv box` did.
-    static func exitLine(project: String, workingDirectory: String, home: String?) -> String {
+    /// `resume` is the boxed way back into the agent's session, for a box
+    /// whose home outlives the run; it stands in for the agent's own exit
+    /// hint, whose command would run unboxed on the Mac.
+    static func exitLine(project: String, workingDirectory: String, home: String?, resume: String? = nil) -> String {
         let inside = normalized(workingDirectory) == project || isInside(workingDirectory, project)
-        let command = inside ? "rv box done" : "cd \(shellPath(project, home: home)) && rv box done"
-        return "  \(Glyph.next.rawValue) bring it home: \(command)\n"
+        let here = inside ? "" : "cd \(shellPath(project, home: home)) && "
+        var lines = "  \(Glyph.next.rawValue) bring it home: \(here)rv box done\n"
+        if let resume { lines += "  \(Glyph.next.rawValue) pick it up again: \(here)\(resume)\n" }
+        return lines
+    }
+
+    /// The boxed resume for `agent`: Claude in the micro-VM, whose home disk
+    /// keeps its sessions between runs. The cage's private home is removed
+    /// when the run ends, so there is nothing to resume there.
+    static func resumeCommand(agentName: String?, wall: BoxWall) -> String? {
+        agentName == "claude" && wall == .linux ? "rv claude --resume" : nil
     }
 
     /// `rv box setup mac`, before and after the helper's own progress.

@@ -248,7 +248,9 @@ enum BoxRun {
                 home: rvHome, say: writeStderr)
         }
         if presentation == .asked { writeStderr(BoxPlan.headerLine(launch, home: home)) }
-        let exitLine = BoxPlan.exitLine(project: launch.project, workingDirectory: workingDirectory, home: home)
+        let exitLine = BoxPlan.exitLine(
+            project: launch.project, workingDirectory: workingDirectory, home: home,
+            resume: BoxPlan.resumeCommand(agentName: launch.agentName, wall: launch.wall))
         // 7.4: read before the launch, so the box's own servers are not listed.
         let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
         // Boxed by default: the review comes on the way home, at a

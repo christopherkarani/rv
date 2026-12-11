@@ -451,6 +451,10 @@ struct BoxPlanTests {
         #expect(mac.executable == "/usr/bin/env")
         #expect(mac.arguments == ["claude", "--dangerously-skip-permissions", "run the UI test"])
         #expect(mac.hook == .claude)
+        // The Linux VM sets Claude's mode in its staged settings, so Claude's
+        // exit hint has no flag to repeat on the Mac.
+        let claude = try Self.launch(Self.start(linux: true, ["claude", "run the UI test"]))
+        #expect(claude.arguments == ["claude", "run the UI test"])
         let script = try Self.launch(Self.start(linux: true, ["--", "./migrate.sh"]))
         #expect(script.executable == Self.app + "/migrate.sh")
         #expect(script.arguments.isEmpty)
@@ -511,6 +515,20 @@ struct BoxPlanTests {
             == "  → bring it home: rv box done\n")
         #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home)
             == "  → bring it home: cd ~/code/app && rv box done\n")
+    }
+
+    @Test("Claude in the micro-VM: the boxed resume stands in for Claude's own hint")
+    func exitLineOffersTheBoxedResume() {
+        let resume = BoxPlan.resumeCommand(agentName: "claude", wall: .linux)
+        #expect(resume == "rv claude --resume")
+        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
+            == "  → bring it home: rv box done\n  → pick it up again: rv claude --resume\n")
+        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home, resume: resume)
+            == "  → bring it home: cd ~/code/app && rv box done\n  → pick it up again: cd ~/code/app && rv claude --resume\n")
+        // The cage's home is gone after the run, and other agents print no such hint.
+        #expect(BoxPlan.resumeCommand(agentName: "claude", wall: .cage) == nil)
+        #expect(BoxPlan.resumeCommand(agentName: "codex", wall: .linux) == nil)
+        #expect(BoxPlan.resumeCommand(agentName: nil, wall: .linux) == nil)
     }
 
     @Test("no keys: the state, then the step last; a subfolder start names the root")
