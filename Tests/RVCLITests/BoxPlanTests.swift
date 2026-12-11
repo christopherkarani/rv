@@ -519,16 +519,23 @@ struct BoxPlanTests {
 
     @Test("Claude in the micro-VM: the boxed resume stands in for Claude's own hint")
     func exitLineOffersTheBoxedResume() {
-        let resume = BoxPlan.resumeCommand(agentName: "claude", wall: .linux)
-        #expect(resume == "rv claude --resume")
+        let id = "38d18e77-4e63-4db2-a4a6-1d532ffd8332"
+        let resume = BoxPlan.resumeCommand(sessionID: id)
+        #expect(resume == "rv claude --resume \(id)")
         #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
-            == "  → bring it home: rv box done\n  → pick it up again: rv claude --resume\n")
+            == "  → bring it home: rv box done\n  → pick it up again: rv claude --resume \(id)\n")
         #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home, resume: resume)
-            == "  → bring it home: cd ~/code/app && rv box done\n  → pick it up again: cd ~/code/app && rv claude --resume\n")
+            == "  → bring it home: cd ~/code/app && rv box done\n  → pick it up again: cd ~/code/app && rv claude --resume \(id)\n")
+        // Above the review `rv box done` opens, the resume line stands alone.
+        #expect(BoxPlan.resumeLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
+            == "  → pick it up again: rv claude --resume \(id)\n")
+        // Claude named no session: its picker, still boxed.
+        #expect(BoxPlan.resumeCommand(sessionID: nil) == "rv claude --resume")
+        #expect(BoxPlan.offersResume(agentName: "claude", wall: .linux))
         // The cage's home is gone after the run, and other agents print no such hint.
-        #expect(BoxPlan.resumeCommand(agentName: "claude", wall: .cage) == nil)
-        #expect(BoxPlan.resumeCommand(agentName: "codex", wall: .linux) == nil)
-        #expect(BoxPlan.resumeCommand(agentName: nil, wall: .linux) == nil)
+        #expect(BoxPlan.offersResume(agentName: "claude", wall: .cage) == false)
+        #expect(BoxPlan.offersResume(agentName: "codex", wall: .linux) == false)
+        #expect(BoxPlan.offersResume(agentName: nil, wall: .linux) == false)
     }
 
     @Test("no keys: the state, then the step last; a subfolder start names the root")

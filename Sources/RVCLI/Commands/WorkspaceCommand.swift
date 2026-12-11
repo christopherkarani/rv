@@ -695,9 +695,10 @@ enum WorkspaceCommandRun {
         guard arguments.contains(where: { $0.contains("\0") }) == false else {
             throw ValidationError("arguments must not contain NUL bytes")
         }
+        var unfiltered: ClaudeResumeHint?
         try runInteractiveSelection(
             project: requireProject(raw), selection: .named(definitionID: definitionID),
-            arguments: arguments, rows: rows, columns: columns
+            arguments: arguments, rows: rows, columns: columns, resumeHint: &unfiltered
         )
         #endif
     }
@@ -721,125 +722,12 @@ enum WorkspaceCommandRun {
         guard command.dropFirst().contains(where: { $0.contains("\0") }) == false else {
             throw ValidationError("arguments must not contain NUL bytes")
         }
+        var unfiltered: ClaudeResumeHint?
         try runInteractiveSelection(
             project: requireProject(raw),
             selection: .custom(executable: executable, digest: expectedContentDigestSHA256),
-            arguments: Array(command.dropFirst()), rows: rows, columns: columns
+            arguments: Array(command.dropFirst()), rows: rows, columns: columns, resumeHint: &unfiltered
         )
-        #endif
-    }
-
-    private enum InteractiveSelection {
-        case legacy(executable: String, hook: HookHost?)
-        case named(definitionID: String)
-        case custom(executable: String, digest: String)
-    }
-
-    /// One interactive launch path for every agent frontend. `workspace run`
-    /// and the `rv opencode` compatibility command both arrive here, so PTY
-    /// ownership, the terminal bridge, resize, and exit propagation cannot
-    /// drift between entrypoints.
-    static func runInteractive(
-        project: String,
-        executable: String,
-        arguments: [String],
-        hook: HookHost?,
-        rows: Int?,
-        columns: Int?,
-        resourceProfileID: String? = nil,
-        microVM: MicroVMLaunchOptions? = nil,
-        timeoutSeconds: UInt64? = nil,
-        onLaunched: () -> Void = {}
-    ) throws {
-        try runInteractiveSelection(
-            project: project,
-            selection: .legacy(executable: executable, hook: hook),
-            arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
-            microVM: microVM, timeoutSeconds: timeoutSeconds, onLaunched: onLaunched
-        )
-    }
-
-    private static func runInteractiveSelection(
-        project: String,
-        selection: InteractiveSelection,
-        arguments: [String],
-        rows: Int?,
-        columns: Int?,
-        resourceProfileID: String? = nil,
-        microVM: MicroVMLaunchOptions? = nil,
-        timeoutSeconds: UInt64? = nil,
-        onLaunched: () -> Void = {}
-    ) throws {
-        // Identity launch requires a scoped operator permit, which the
-        // ceremony cannot issue yet. Fail before spawning or contacting a
-        // host so the reserved ops never reach the wire from here.
-        switch selection {
-        case .named, .custom:
-            throw ValidationError("identity launches are not yet available: they require a scoped operator permit, which cannot be issued yet; use 'rv workspace run -- <absolute-executable> [args...]' for a contained launch")
-        case .legacy:
-            break
-        }
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
-        let endpoint = try requireEndpoint(
-            WorkspaceHosts.ensure(project: project, executable: try hostBinary())
-        )
-        guard let client = connected(endpoint) else {
-            throw ValidationError(hostNotReachableText)
-        }
-        let window = LocalTerminalWindow.current(fd: STDOUT_FILENO)
-        let rows = rows ?? window?.rows ?? TerminalStreamLimits.defaultRows
-        let columns = columns ?? window?.columns ?? TerminalStreamLimits.defaultColumns
-        guard TerminalStreamLimits.accepts(rows: rows, columns: columns) else {
-            throw ValidationError("terminal size is out of range")
-        }
-        let outcome: WorkspaceTerminalOutcome
-        do {
-            // A pipe or /dev/null EOFs immediately; only a terminal EOF
-            // (Ctrl-D) means the user wants out.
-            outcome = try WorkspaceTerminalSession.run(
-                client: client,
-                launch: { client in
-                    switch selection {
-                    case .legacy(let executable, let hook):
-                        // `onLaunched` runs before the session copies any
-                        // runtime output, so its line lands above the agent's.
-                        let launched = client.launchRuntime(
-                            executable: executable, arguments: arguments, hookHost: hook,
-                            terminalRows: rows, terminalColumns: columns,
-                            resourceProfileID: resourceProfileID,
-                            microVM: microVM,
-                            timeoutSeconds: timeoutSeconds
-                        )
-                        if case .success = launched { onLaunched() }
-                        return launched
-                    case .named(let definitionID):
-                        return client.launchAgentRuntime(
-                            definitionID: definitionID, arguments: arguments,
-                            terminalRows: rows, terminalColumns: columns
-                        )
-                    case .custom(let executable, let digest):
-                        return client.launchCustomRuntime(
-                            executable: executable, arguments: arguments, expectedContentDigestSHA256: digest,
-                            terminalRows: rows, terminalColumns: columns
-                        )
-                    }
-                },
-                rows: rows,
-                columns: columns,
-                abandonOnInputEnd: isatty(STDIN_FILENO) == 1
-            )
-        } catch {
-            throw ValidationError(text(error, resourceProfileID: resourceProfileID))
-        }
-        if case .exited(let status, let timedOutAfter) = outcome {
-            let reported = WorkspaceRunTimeout.outcome(status: status, timedOutAfter: timedOutAfter)
-            if let message = reported.message {
-                FileHandle.standardError.write(Data(message.utf8))
-            }
-            throw ExitCode(reported.code)
-        }
         #endif
     }
 
@@ -868,14 +756,14 @@ enum WorkspaceCommandRun {
         return URL(fileURLWithPath: baseDirectory, isDirectory: true).appendingPathComponent(value).path
     }
 
-    private static func hostBinary() throws -> URL {
+    static func hostBinary() throws -> URL {
         guard let url = WorkspaceHostExecutable.currentSibling() else {
             throw ValidationError("workspace host executable is missing")
         }
         return url
     }
 
-    private static func requireEndpoint(
+    static func requireEndpoint(
         _ result: Result<WorkspaceEndpoint, WorkspaceHostFailure>
     ) throws -> WorkspaceEndpoint {
         switch result {
@@ -950,7 +838,7 @@ enum WorkspaceCommandRun {
         }
     }
 
-    private static func connected(_ endpoint: WorkspaceEndpoint) -> WorkspaceClient? {
+    static func connected(_ endpoint: WorkspaceEndpoint) -> WorkspaceClient? {
         switch WorkspaceClient.connect(endpoint) {
         case .success(let client):
             return client

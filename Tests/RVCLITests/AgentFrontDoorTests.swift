@@ -23,6 +23,13 @@ struct AgentFrontDoorTests {
             == .success(.agent("claude", arguments: ["--resume"])))
     }
 
+    @Test func theExitLinesResumeReachesClaudeInTheBoxWordForWord() throws {
+        let id = "38d18e77-4e63-4db2-a4a6-1d532ffd8332"
+        let words = BoxPlan.resumeCommand(sessionID: id).split(separator: " ").map(String.init)
+        let claude = try #require(try RV.parseAsRoot(Array(words.dropFirst())) as? ClaudeCommand)
+        #expect(BoxAgentFrontDoor.arguments("claude", user: claude.agentArguments, wall: .linux) == ["--resume", id])
+    }
+
     @Test func helpIsRvsPageAndTheAgentsHelpIsOneDashDashAway() {
         #expect(HelpDispatch.topic(arguments: ["claude", "--help"]) == .agents)
         #expect(HelpDispatch.topic(arguments: ["help", "agy"]) == .agents)

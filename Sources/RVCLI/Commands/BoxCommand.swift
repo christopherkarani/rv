@@ -248,24 +248,31 @@ enum BoxRun {
                 home: rvHome, say: writeStderr)
         }
         if presentation == .asked { writeStderr(BoxPlan.headerLine(launch, home: home)) }
-        let exitLine = BoxPlan.exitLine(
-            project: launch.project, workingDirectory: workingDirectory, home: home,
-            resume: BoxPlan.resumeCommand(agentName: launch.agentName, wall: launch.wall))
+        // Claude's own resume lines would start it unboxed on the Mac: they
+        // stay off the terminal, and rv's line names their session, boxed.
+        var resumeHint: ClaudeResumeHint? =
+            BoxPlan.offersResume(agentName: launch.agentName, wall: launch.wall) ? ClaudeResumeHint() : nil
         // 7.4: read before the launch, so the box's own servers are not listed.
         let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
-        let comeHome = {
+        let comeHome = { (resumeHint: ClaudeResumeHint?) in
             // Joining agents' work: their branches, into your repository.
             if let seatHome, let seatConfig {
                 for line in BoxSeatFlow.afterRun(project: launch.project, home: seatHome, configDirectory: seatConfig) {
                     writeStderr(line + "\n")
                 }
             }
+            let resume = resumeHint.map { BoxPlan.resumeCommand(sessionID: $0.sessionID) }
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
             guard atTerminal, BoxDefaultSetting.isOn(home: CLIProcess.home()) else {
-                writeStderr(exitLine)
+                writeStderr(BoxPlan.exitLine(
+                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
                 return
+            }
+            if let resume {
+                writeStderr(BoxPlan.resumeLine(
+                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
             }
             try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
         }
@@ -288,6 +295,7 @@ enum BoxRun {
                 columns: nil,
                 resourceProfileID: launch.profile?.id,
                 microVM: microVM,
+                resumeHint: &resumeHint,
                 onLaunched: {
                     switch presentation {
                     case .asked:
@@ -325,7 +333,7 @@ enum BoxRun {
             // The runtime ran and exited; its writes are still in the box.
             // The review says why when it can't run; the runtime's own
             // exit status is what this command exits with.
-            do { try comeHome() } catch {}
+            do { try comeHome(resumeHint) } catch {}
             throw exit
         } catch let error as ValidationError {
             spinner?.stop()
@@ -340,7 +348,7 @@ enum BoxRun {
             try refuse(BoxStartFailure.fallback,
                        detail: verbose ? BoxStartFailure.detail(String(describing: error)) : nil)
         }
-        try comeHome()
+        try comeHome(resumeHint)
     }
 
     /// The machine, as `BoxPlan` reads it; nil when the current folder
