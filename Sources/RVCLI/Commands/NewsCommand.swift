@@ -221,6 +221,14 @@ enum ReleaseNotes {
     }
 
     static let byVersion: [String: [ReleaseNote]] = [
+        "0.4.0": [
+            ReleaseNote("rv claude, rv codex, rv agy: your agent gets its own computer"),
+            ReleaseNote("rv undo rewinds what the agent did in its last turn"),
+            ReleaseNote("Claude signs itself in inside the box; one sign-in for every box"),
+            ReleaseNote("Your MCP servers, gh and .env keys work in the box with no setup"),
+            ReleaseNote("rv keys shows every key at a glance; rv keys add takes one from your clipboard"),
+            ReleaseNote("rv --help shows four everyday words; every old name still works"),
+        ],
         "0.3.0": [
             ReleaseNote("rv try shows rv stopping a fake agent in a throwaway repo"),
             ReleaseNote("Plain words: rv why, rv log, rv unlock, rv guard, rv watch"),

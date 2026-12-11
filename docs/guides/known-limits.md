@@ -9,10 +9,9 @@ measurements; they were not run for these guides.
 
 ## Releases and platforms
 
-- **No signed release yet.** The newest release, v0.3.0, is unsigned. The installer checks
-  downloads against `SHA256SUMS` but does not yet check `SHA256SUMS`
-  against a release key, and on macOS an unsigned binary only warns. See
-  [Install](install.md#release-status-read-this-first).
+- **Signed releases.** The newest release, v0.4.0, is signed and notarized
+  on macOS, and the installer checks `SHA256SUMS` against rv's release key.
+  See [Install](install.md#release-status-read-this-first).
 - **Linux needs glibc 2.35 or later** (Ubuntu 22.04+, Debian 12+, Fedora
   36+, RHEL 10+). musl (Alpine) is not supported. macOS needs 15 or later
   on Apple Silicon.

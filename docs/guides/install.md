@@ -12,23 +12,18 @@ the judge weights) were taken from the source and have not been run.
 
 ## Release status: read this first
 
-- The newest published release is **v0.3.0** (28 November 2026). It is
-  **not signed**: its macOS binaries carry no Developer ID signature, and
-  it has no `SHA256SUMS.sig`.
+- The newest published release is **v0.4.0** (12 December 2026). Its
+  macOS binaries carry rv's Developer ID signature and are notarized, and
+  its `SHA256SUMS` is signed with rv's release key (`SHA256SUMS.sig`).
 - The guides describe the code on the release branch, which may be ahead
-  of v0.3.0. `curl … | sh` installs the newest published release.
-- Signature checking is wired but switched off. `install.sh` checks every
-  download against the release's `SHA256SUMS`. It does **not** yet check
-  `SHA256SUMS` itself against rv's release key (the key is not pinned in
-  the script), and on macOS an unsigned binary only warns. On Linux the
-  installer says so on every install:
-
-  ```text
-  rv: warning: release signatures are not verified on Linux yet; downloads are checked only against this release's SHA256SUMS
-  ```
+  of v0.4.0. `curl … | sh` installs the newest published release.
+- `install.sh` checks every download against the release's `SHA256SUMS`,
+  and `SHA256SUMS` itself against rv's pinned release key. A release
+  without `SHA256SUMS.sig` is refused unless you set
+  `RV_INSTALL_ALLOW_UNSIGNED=1`.
 
   [SECURITY.md](../../SECURITY.md#release-integrity) shows how to check a
-  release by hand once it is signed.
+  release by hand.
 
 ## Requirements
 

@@ -4,9 +4,9 @@ import Testing
 struct RVDLaunchVersionTests {
     @Test func RVDLaunch_versionLine() {
         #if RV_TEST_OWNER_PRESENCE
-        #expect(RVDLaunch.versionLine == "0.3.0 (rv-test-owner-presence build)")
+        #expect(RVDLaunch.versionLine == "0.4.0 (rv-test-owner-presence build)")
         #else
-        #expect(RVDLaunch.versionLine == "0.3.0")
+        #expect(RVDLaunch.versionLine == "0.4.0")
         #endif
     }
 }
