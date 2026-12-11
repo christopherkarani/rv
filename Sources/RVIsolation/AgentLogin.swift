@@ -9,11 +9,15 @@ import Foundation
 /// there; rv never reads, keeps or swaps it (Anthropic's terms bar
 /// developers from collecting, storing or intermediating Claude.ai
 /// credentials; see `docs/plans/box-logins-spike.md`). rv never reads any
-/// agent's own login on the Mac (`userSessionFiles`).
+/// agent's own login on the Mac (`userSessionFiles`). OpenCode: rv hands
+/// the box every model API key it holds that OpenCode can use, each as a
+/// placeholder (``OpenCodeProviderKey``); sign-ins OpenCode does itself
+/// (ChatGPT, Copilot, Claude Agent) stay inside the box.
 public enum BoxAgentLogin: String, Sendable, CaseIterable, Equatable {
     case claude
     case codex
     case agy
+    case opencode
     /// Pi (`@earendil-works/pi-coding-agent`): many providers, so rv stages
     /// every Pi-usable key it holds (``PiProviders``), not one login.
     case pi
@@ -24,6 +28,7 @@ public enum BoxAgentLogin: String, Sendable, CaseIterable, Equatable {
         case "claude", "claude-code": self = .claude
         case "codex": self = .codex
         case "agy", "antigravity": self = .agy
+        case "opencode", "open-code": self = .opencode
         case "pi": self = .pi
         default: return nil
         }
@@ -34,6 +39,7 @@ public enum BoxAgentLogin: String, Sendable, CaseIterable, Equatable {
         case .claude: .claude
         case .codex: .codex
         case .agy: .agy
+        case .opencode: .opencode
         case .pi: .pi
         }
     }
@@ -109,6 +115,20 @@ public struct AgentLoginRecipe: Sendable, Equatable {
         signInIntro: "Antigravity signs in with a Gemini API key only: Google's terms keep its Google sign-in inside "
             + "Antigravity itself. rv holds the key; boxes get a placeholder.",
         allow: [AgentLoginRecipe.rule(["GET", "POST"], "/v1beta/**"), AgentLoginRecipe.rule(["GET", "POST"], "/v1/**")])
+
+    /// OpenCode with the model API keys rv holds (``OpenCodeProviderKey``),
+    /// not one login of its own: no provider profile, so `rv login` lists
+    /// none for it. The first run takes an OpenAI or Anthropic API key
+    /// (`sk-` / `sk-ant-`), never a Claude.ai login.
+    static let opencode = AgentLoginRecipe(
+        agent: .opencode, displayName: "OpenCode (an OpenAI or Anthropic API key)", providerID: "",
+        secretName: "",
+        signIn: .apiKey(importFrom: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]),
+        valuePrefix: "sk-",
+        userSessionFiles: [".local/share/opencode/auth.json", ".local/share/opencode/opencode.db"],
+        signInIntro: "OpenCode uses the API keys rv holds. Paste an OpenAI or Anthropic API key; "
+            + "rv holds it and boxes get a placeholder.",
+        allow: [])
 
     /// Pi on the API keys rv holds for its providers. No single provider
     /// or secret: `providerID` and `secretName` are empty, so no one login
@@ -217,6 +237,9 @@ public struct BoxLoginStage: Sendable, Equatable {
             guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
             else { return [] }
             return [BoxHomeFile(path: path, contents: data)]
+        case .opencode:
+            // Its keys go into opencode.json with the rest of rv's settings (``BoxOpenCodeHome``).
+            return []
         }
     }
 }

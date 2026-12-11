@@ -31,7 +31,8 @@ package enum BoxMCPStandIns {
     {
         let servers = bridge.map { endpoint in endpoint.servers.filter(BoxMCPBridge.isServerName) } ?? []
         switch agent {
-        case .claude:
+        case .claude, .opencode:
+            // OpenCode's stand-ins go through rv's plugin (``BoxOpenCodeHome``).
             return []
         case .codex:
             guard let bridge, servers.isEmpty == false else { return [] }
