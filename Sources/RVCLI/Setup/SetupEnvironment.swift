@@ -72,6 +72,9 @@ struct SetupEnvironment {
     /// Setup's test stop (`SetupProof`): asks rvd about `rm -rf ~`, never
     /// runs it. Nil skips the step (no rvd this run manages, tests).
     var proof: (() -> SetupProofOutcome)? = nil
+    /// `ZDOTDIR` and `XDG_CONFIG_HOME`, where install.sh put its PATH line
+    /// (`InstallerPathLine`). Default none: `~/.zshrc`, `~/.config`.
+    var shellEnvironment: [String: String] = [:]
     /// The last line of rvd's log, shown when rvd did not answer.
     var rvdLogTail: () -> String? = { nil }
     /// One immediate health round-trip, no wait: does a trusted rvd answer

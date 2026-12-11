@@ -35,6 +35,10 @@ struct SetupIntent {
     /// install.sh's start (`RV_INSTALL_STARTED_AT`): the verdict's time is
     /// the whole install's.
     var installStartedAt: Date? = nil
+    /// Uninstall at a terminal: asks `Delete these too? [y/N]`; true deletes.
+    var askDelete: (@Sendable () -> Bool)? = nil
+    /// Uninstall: when the command started, for its last line's time.
+    var startedAt: Date? = nil
     /// Explicit `--json` / `--robot`: stdout is one `rv.setup.v1` document.
     var json: Bool = false
 }
@@ -158,7 +162,9 @@ struct SetupFlow {
                 appearance: intent.appearance,
                 clock: clock,
                 animate: intent.animate,
-                write: write
+                write: write,
+                askDelete: intent.askDelete,
+                startedAt: intent.startedAt
             )
         }
     }
@@ -204,6 +210,7 @@ extension SetupEnvironment {
         if setup.managesService {
             setup.proof = SetupProof.live(home: home)
         }
+        setup.shellEnvironment = environment.filter { $0.key == "ZDOTDIR" || $0.key == "XDG_CONFIG_HOME" }
         let rvdLog = RVDLogFile.path(home: home.rawValue)
         setup.rvdLogTail = { RvdLogTail.last(path: rvdLog) }
 #if os(Linux)

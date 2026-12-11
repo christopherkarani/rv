@@ -350,64 +350,90 @@ private func untimed(_ text: String) -> String {
     #expect(help.contains("One rv.setup.v1 JSON document (same as --robot)"))
 }
 
-@Test func uninstall_pretty_removesWiredHostsAndCloser() throws {
+@Test func uninstall_pretty_stepsThenAnHonestLastLine() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory,
-            withIntermediateDirectories: true
-        )
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
         _ = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .robot)
-        let outcome = SetupRun.uninstall(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette)
-        )
+        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains(uninstallCeremonyCloser))
-        #expect(outcome.stdout.contains(uninstallCeremonyHooksRemoved))
-        #expect(outcome.stdout.contains("◦  Grok"))
-        #expect(outcome.stdout.contains("•") == false)
+        #expect(untimed(outcome.stdout) == """
+            ✓ Took rv off Grok
+            ✓ Stopped rvd
+            ✓ Removed rv from ~/.local/bin
+
+            ✓ rv is gone. Your agents run unguarded now.
+
+            > Come back with everything as it was: curl -fsSL https://rykanv.com/install | sh
+            > One line on why you left helps: rykanv.com/bye
+
+            """)
+        #expect(outcome.stdout.contains("◆") == false, "leaving is not celebrated")
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
     }
 }
 
-@Test func uninstall_pretty_occupiedLeftAlone() throws {
+@Test func uninstall_pretty_occupiedHookIsLeftAlone() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory + "/hooks",
-            withIntermediateDirectories: true
-        )
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory + "/hooks", withIntermediateDirectories: true)
         let foreign = "{\"hooks\":[]}\n"
         try foreign.write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
-        let outcome = SetupRun.uninstall(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette)
-        )
+        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("◦  Grok  left occupied"))
-        #expect(outcome.stdout.contains(uninstallCeremonyAlreadyClean))
-        #expect(outcome.stdout.contains(uninstallCeremonyCloser) == false)
+        #expect(lines(untimed(outcome.stdout)).contains("✓ No agent had rv's hook"))
         #expect(try String(contentsOfFile: layout.grokHook, encoding: .utf8) == foreign)
     }
 }
 
-@Test func uninstall_pretty_configOnly_claimsComplete() throws {
+@Test func uninstall_pretty_keptTableAndNoMeansKeep() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.configDirectory,
-            withIntermediateDirectories: true
-        )
-        let configDir = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
-        let analytics = AnalyticsPaths(configDirectory: configDir)
-        try "x".write(to: analytics.configFile, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: layout.configDirectory + "/undo", withIntermediateDirectories: true)
+        try String(repeating: "x", count: 2048).write(
+            toFile: layout.configDirectory + "/undo/snap", atomically: true, encoding: .utf8)
         let outcome = SetupRun.uninstall(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette)
-        )
+            env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette), askDelete: { false })
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains(uninstallCeremonyCloser))
-        #expect(outcome.stdout.contains(uninstallCeremonyAlreadyClean) == false)
-        #expect(FileManager.default.fileExists(atPath: analytics.configFile.path) == false)
+        let shown = lines(untimed(outcome.stdout))
+        #expect(shown.contains("Kept, in case you come back:"))
+        #expect(shown.contains { $0.hasPrefix("  undo") && $0.hasSuffix("2.0 KB") })
+        #expect(FileManager.default.fileExists(atPath: layout.configDirectory + "/undo/snap"))
+        #expect(outcome.stdout.contains("rv is gone. Your agents run unguarded now."))
     }
+}
+
+@Test func uninstall_pretty_yesDeletesWhatTheTableListed() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.configDirectory + "/undo", withIntermediateDirectories: true)
+        try "x".write(toFile: layout.configDirectory + "/undo/snap", atomically: true, encoding: .utf8)
+        let outcome = SetupRun.uninstall(
+            env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette), askDelete: { true })
+        #expect(outcome.exitCode == 0)
+        let shown = lines(untimed(outcome.stdout))
+        #expect(shown.contains { $0.hasPrefix("✓ Deleted undo") && $0.contains("freed") })
+        #expect(shown.contains("✓ rv is gone, with everything it kept."))
+        #expect(shown.contains("  Your agents run unguarded now."))
+        #expect(outcome.stdout.contains("Come back with everything") == false)
+        #expect(FileManager.default.fileExists(atPath: layout.configDirectory) == false)
+    }
+}
+
+@Test func uninstall_takesOutOnlyTheInstallersPathLine() throws {
+    try withTempHome { home, layout, launchctl in
+        let zshrc = home.appendingPathComponent(".zshrc").path
+        try "alias ll='ls -l'\nexport PATH=\"$HOME/.local/bin:$PATH\" # added by rv installer\nexport EDITOR=vi\n"
+            .write(toFile: zshrc, atomically: true, encoding: .utf8)
+        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
+        #expect(outcome.exitCode == 0)
+        #expect(try String(contentsOfFile: zshrc, encoding: .utf8) == "alias ll='ls -l'\nexport EDITOR=vi\n")
+        #expect(lines(untimed(outcome.stdout)).contains("  and its PATH line in ~/.zshrc"))
+    }
+}
+
+@Test func uninstall_keptSizes_readAsPeopleSayThem() {
+    #expect(UninstallKept.size(512) == "512 bytes")
+    #expect(UninstallKept.size(38_000_000) == "38 MB")
+    #expect(UninstallKept.size(1_200_000_000) == "1.2 GB")
+    #expect(UninstallKept(rows: [.init(label: "keys", detail: "", bytes: nil), .init(label: "undo", detail: "", bytes: 1)]).names
+        == "keys and undo")
 }
 
 @Test func uninstall_robot_alreadyCleanIsOneLine() throws {

@@ -389,8 +389,15 @@ enum SetupRun {
         appearance: CLIAppearance = .robot,
         clock: any SetupCeremonyClock = ZeroSetupCeremonyClock(),
         animate: Bool = false,
-        write: ((String) -> Void)? = nil
+        write: (@Sendable (String) -> Void)? = nil,
+        askDelete: (() -> Bool)? = nil,
+        startedAt: Date? = nil
     ) -> SetupOutcome {
+        if case .pretty(let palette) = appearance {
+            return prettyUninstall(
+                env, removeModels: removeModels, purge: purge, palette: palette, animate: animate, write: write,
+                askDelete: askDelete, startedAt: startedAt ?? Date())
+        }
         do {
             let formatted = try uninstallPerform(
                 env,
