@@ -157,22 +157,17 @@ enum LoginPiSignIn {
 
 /// Every line `rv pi` adds, in rv's ink: grey details and times, blue for
 /// what the person can type, green `✓`, amber `◐`. One file so the
-/// strings move to `RVTheme.Ink` in one edit.
+/// strings are painted with `RVTheme.Ink`.
 enum PiLines {
-    private typealias Glyph = CommandVocabulary.Glyph
 
     static func seconds(since began: ContinuousClock.Instant) -> Double {
         let elapsed = began.duration(to: .now).components
         return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
     }
 
-    static func grey(_ text: String, _ palette: Palette) -> String {
-        palette.colorsEnabled ? "\(palette.muted)\(text)\(palette.reset)" : text
-    }
+    static func grey(_ text: String, _ palette: Palette) -> String { Ink(palette).detail(text) }
 
-    static func blue(_ text: String, _ palette: Palette) -> String {
-        palette.colorsEnabled ? "\(palette.trace)\(text)\(palette.reset)" : text
-    }
+    static func blue(_ text: String, _ palette: Palette) -> String { Ink(palette).command(text) }
 
     /// `  > rv login connect pi`
     static func hint(_ command: String, _ palette: Palette) -> String {
@@ -181,18 +176,18 @@ enum PiLines {
 
     /// `✓ Pi keys  Anthropic, OpenAI · from your environment  [0.2s]`
     static func stored(_ names: [String], origin: String, seconds: Double, palette: Palette) -> String {
-        "\(palette.allow)\(Glyph.done.rawValue)\(palette.reset) Pi \(names.count == 1 ? "key" : "keys")  "
-            + grey("\(names.joined(separator: ", ")) · from \(origin)  \(BoxFrontDoorLines.timing(seconds))", palette) + "\n"
+        Ink(palette).done + " Pi \(names.count == 1 ? "key" : "keys")  "
+            + grey("\(names.joined(separator: ", ")) · from \(origin)  \(Ink.timing(seconds))", palette) + "\n"
     }
 
     /// `◐ Anthropic key not stored: why`
     static func notStored(_ name: String, why: String, palette: Palette) -> String {
-        "\(palette.mark)\(Glyph.watched.rawValue)\(palette.reset) \(name) key not stored: \(why)\n"
+        Ink(palette).watched + " \(name) key not stored: \(why)\n"
     }
 
     /// `◐ Pi starts with no key from rv` and the two ways to add one.
     static func noKey(palette: Palette) -> String {
-        "\(palette.mark)\(Glyph.watched.rawValue)\(palette.reset) Pi starts with no key from rv  "
+        Ink(palette).watched + " Pi starts with no key from rv  "
             + grey("sign in inside Pi with /login, or later:", palette) + "\n" + hint("rv login connect pi", palette)
     }
 
