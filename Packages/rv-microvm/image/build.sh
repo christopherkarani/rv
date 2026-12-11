@@ -16,7 +16,7 @@
 #                            on a Mac before the image is published
 #   build.sh --print-args    print the build arguments and exit (no docker)
 #
-# Reproducibility: the base image is pinned by digest, the three npm agents
+# Reproducibility: the base image is pinned by digest, the four npm agents
 # by exact version, apt packages come from the base's Debian release, and
 # SOURCE_DATE_EPOCH is the commit time of agent-image.json so layer
 # timestamps do not move between rebuilds. The Antigravity CLI has no
@@ -39,6 +39,7 @@ args=(
   --build-arg "CLAUDE_CODE_VERSION=$(agent_version claude)"
   --build-arg "CODEX_VERSION=$(agent_version codex)"
   --build-arg "OPENCODE_VERSION=$(agent_version opencode)"
+  --build-arg "PI_VERSION=$(agent_version pi)"
   --build-arg "RV_IMAGE_VERSION=$version"
 )
 
