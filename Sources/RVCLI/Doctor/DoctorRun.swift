@@ -23,6 +23,14 @@ struct DoctorEnvironment {
     var box: DoctorBoxView? = nil
     /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
     var boxHelpers: DoctorBoxHelpersView? = nil
+    /// Hook miss notes from the last week (`HookMissNotes`). Nil skips
+    /// rvd's speed section entirely.
+    var missNotes: [HookMissNote]? = nil
+    /// This user's rvd processes and socket. Nil where doctor did not look.
+    var rvdInstances: DoctorRvdInstances? = nil
+    /// The timed speed check, filled in by `DoctorRun.collect` when rvd answered.
+    var speedTiming: DoctorSpeedTiming? = nil
+    var now: Date = Date()
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -41,7 +49,11 @@ struct DoctorEnvironment {
             leftovers: liveLeftovers(),
             install: install,
             box: liveBox(environment: environment),
-            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date())
+            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
+            missNotes: HookMissNotes.read(
+                url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory)),
+                now: Int64(Date().timeIntervalSince1970)),
+            rvdInstances: RvdInstanceProbe.live(home: home.rawValue).instances()
         )
     }
 
@@ -111,15 +123,21 @@ enum DoctorRun {
         client: ServiceClient,
         appearance: CLIAppearance,
         details: Bool = true,
-        clock: () -> Date = Date.init
+        clock: () -> Date = Date.init,
+        speed: (ServiceClient) async -> DoctorSpeedTiming = { await DoctorSpeedCheck.live(client: $0) }
     ) async -> DoctorOutcome? {
         let started = clock()
         async let diagnostics = client.diagnostics()
-        guard let environment = environment() else {
+        guard var environment = environment() else {
             _ = await diagnostics
             return nil
         }
         let result = await diagnostics
+        // Timed only once rvd answered: 20 hook-shaped calls, well under
+        // 0.3 s on a healthy rvd, bounded at a few seconds on a sick one.
+        if case .xpc = result, environment.missNotes != nil {
+            environment.speedTiming = await speed(client)
+        }
         return run(
             environment: environment, diagnostics: result, appearance: appearance,
             details: details, seconds: clock().timeIntervalSince(started))
@@ -256,6 +274,11 @@ enum DoctorRun {
         )
         model.box = environment.box
         model.boxHelpers = environment.boxHelpers
+        if let notes = environment.missNotes {
+            model.speed = DoctorSpeedCheck.view(
+                timing: environment.speedTiming, notes: notes, instances: environment.rvdInstances,
+                now: environment.now)
+        }
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment

@@ -357,6 +357,14 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
             fix: "at a terminal, rv doctor stops them (files are kept)"
         ))
     }
+    for finding in model.speed?.findings ?? [] {
+        problems.append(DoctorRobotPayload.Problem(
+            id: finding.id, severity: (finding.fail ? DoctorProblemSeverity.fail : .warn).rawValue,
+            summary: ([finding.what] + finding.body).joined(separator: ": "),
+            fix: finding.id == "rvd-two" || finding.id == "rvd-stale-socket"
+                ? "at a terminal, rv doctor stops the extra rvd, removes the stale socket and restarts rvd"
+                : "at a terminal, rv doctor restarts rvd and times it again; rv doctor --report saves a report"))
+    }
     return problems.isEmpty ? nil : problems
 }
 

@@ -52,21 +52,30 @@ public enum DoctorRepair: String, Equatable, Sendable {
 public struct DoctorRepairPlan: Equatable, Sendable {
     public var service: DoctorRepair?
     public var stopHelpers: [DoctorBoxHelper]
+    /// A slow rvd, or two rvds / a stale socket: restart it, timed again.
+    public var speed: DoctorSpeedRepair? = nil
 
-    public init(service: DoctorRepair? = nil, stopHelpers: [DoctorBoxHelper] = []) {
+    public init(service: DoctorRepair? = nil, stopHelpers: [DoctorBoxHelper] = [], speed: DoctorSpeedRepair? = nil) {
         self.service = service
         self.stopHelpers = stopHelpers
+        self.speed = speed
     }
 
     /// The plan for `model`, or nil when doctor can fix nothing itself.
     public static func plan(_ model: DoctorViewModel) -> DoctorRepairPlan? {
+        var service = DoctorRepair.plan(model)
+        var speed = model.speed?.repair
+        // One restart, never two: the service repair already restarts rvd,
+        // and a cleanup ends in a restart of its own.
+        if service != nil, speed == .restart { speed = nil }
+        if service == .restart, case .cleanup = speed { service = nil }
         let plan = DoctorRepairPlan(
-            service: DoctorRepair.plan(model), stopHelpers: model.boxHelpers?.stoppable ?? [])
+            service: service, stopHelpers: model.boxHelpers?.stoppable ?? [], speed: speed)
         return plan.count == 0 ? nil : plan
     }
 
     /// How many fixes the one yes runs.
-    public var count: Int { (service == nil ? 0 : 1) + (stopHelpers.isEmpty ? 0 : 1) }
+    public var count: Int { (service == nil ? 0 : 1) + (stopHelpers.isEmpty ? 0 : 1) + (speed == nil ? 0 : 1) }
 
     /// The question's words before `[Y/n]`, as plain text:
     /// `Fix it? rv runs rv setup`, `Fix it? Stop 2 old box helpers`,
@@ -75,6 +84,7 @@ public struct DoctorRepairPlan: Equatable, Sendable {
         var items: [String] = []
         if let service { items.append("rv runs \(service.command)") }
         if stopHelpers.isEmpty == false { items.append(BoxHelperWords.stopAction(stopHelpers.count)) }
+        if let speed { items.append(speed.action) }
         return items
     }
 }

@@ -32,6 +32,9 @@ public struct ServiceClient: Sendable {
     /// passwd first name. Tests set `.unknown` so a stop never carries the
     /// test machine's account name.
     package var stopOwner: OwnerName = .current
+    /// Where a hook stop rvd caused is noted (`HookMissNotes`). Nil (tests,
+    /// every non-hook client) notes nothing; `rv hook` sets the live writer.
+    package var missNotes: (@Sendable (HookMissNote) -> Void)?
 
 #if canImport(XPC)
     public init(
@@ -430,18 +433,31 @@ public struct ServiceClient: Sendable {
         ownerObserves: @Sendable (HookHost) -> Bool = { _ in false },
         rvdStateAllowsObserve: @Sendable () -> Bool = { true }
     ) async -> HookWire {
+        let started = ContinuousClock.now
+        let missNotes = self.missNotes
         func unavailable(_ failure: HookDaemonFailure) -> HookWire {
             // Only an absent daemon; an explicit RV_HOOK_WHEN_DOWN=deny wins.
             guard whenDown != .deny, failure == .unreachable, ownerObserves(host) else {
-                return HookDaemonFallback.wire(host: host, failure: failure, mode: whenDown, owner: stopOwner)
+                return noted(failure, observes: false)
             }
             // ... and only when rvd never ran here or announced its restart:
             // a stopped or crashed rvd keeps the ask/deny fallback.
             guard rvdStateAllowsObserve() else {
-                return HookDaemonFallback.wire(host: host, failure: .stopped, mode: whenDown, owner: stopOwner)
+                return noted(.stopped, observes: false)
+            }
+            return noted(failure, observes: true)
+        }
+        // The note is written before the wire and never changes it.
+        func noted(_ failure: HookDaemonFailure, observes: Bool) -> HookWire {
+            if let missNotes,
+               HookDaemonFallback.notesMiss(host: host, failure: failure, mode: whenDown, ownerObserves: observes) {
+                let waited = started.duration(to: .now).components
+                missNotes(HookDaemonFallback.missNote(
+                    host: host, failure: failure, at: Int64(Date().timeIntervalSince1970),
+                    waitedMs: waited.seconds * 1000 + waited.attoseconds / 1_000_000_000_000_000))
             }
             return HookDaemonFallback.wire(
-                host: host, failure: failure, mode: whenDown, ownerObserves: true, owner: stopOwner)
+                host: host, failure: failure, mode: whenDown, ownerObserves: observes, owner: stopOwner)
         }
         guard let transport else {
             return unavailable(.connection)
@@ -479,6 +495,25 @@ public struct ServiceClient: Sendable {
             return unavailable(.protocol)
         } catch {
             return unavailable(HookDaemonFallback.classify(error))
+        }
+    }
+
+    /// One of rv doctor's timed speed checks: Claude Code's hook call for
+    /// `HookProbe.command`, over the consult session hooks use, marked
+    /// `HookProbe.doctor` so rvd logs it as rv's own. True when rvd
+    /// answered with a reply at all within `timeoutMs` (the verdict does not
+    /// matter: this times rvd, it decides nothing).
+    func speedProbe(timeoutMs: Int) async -> Bool {
+        guard let transport else { return false }
+        do {
+            _ = try await send(
+                HookEvaluateCall(params: HookEvaluateParams(
+                    host: .claude, stdin: HookProbe.claudeStdin,
+                    clientSemver: ProtocolVersion.serviceSemver, probe: .doctor)),
+                using: transport, timeoutMs: timeoutMs, hookConsult: true)
+            return true
+        } catch {
+            return false
         }
     }
 

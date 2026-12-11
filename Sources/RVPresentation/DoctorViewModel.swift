@@ -284,6 +284,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// Running box helpers, when the caller probed for them. A stale one
     /// (an older rv's, still running) keeps every box from opening.
     public var boxHelpers: DoctorBoxHelpersView? = nil
+    /// How fast rvd answers hooks and what hooks noted when it did not,
+    /// when the caller timed it.
+    public var speed: DoctorSpeedView? = nil
     /// Install/runtime problems in display order; empty when none were found.
     public var problems: [DoctorProblem]
     /// The machine-wide guard mode in rv's words, `guarding` (enforce) or
@@ -331,5 +334,6 @@ public struct DoctorViewModel: Equatable, Sendable {
             && packs.areDayOnePacksReady
             && problems.allSatisfy { $0.severity != .fail }
             && (boxHelpers?.stale.isEmpty ?? true)
+            && (speed?.isHealthy ?? true)
     }
 }

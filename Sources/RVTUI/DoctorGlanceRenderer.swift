@@ -103,7 +103,13 @@ public struct DoctorGlanceRenderer: Sendable {
         case .skew: "a different version than this rv"
         case .notInstalled: "not installed"
         }
-        lines.append(row("rvd", service))
+        if model.service.state == .running, let speed = model.speed, let detail = speed.rowDetail {
+            lines.append(speed.isSlow
+                ? "  rvd" + String(repeating: " ", count: 7) + ink.bad("slow") + ink.detail(", " + detail)
+                : row("rvd", "running · " + detail))
+        } else {
+            lines.append(row("rvd", service))
+        }
         let wired = Self.ordered(model.hosts.filter { $0.state == .wired }.map(\.host))
         if wired.isEmpty == false {
             let names = wired.prefix(3).map(\.displayName) + (wired.count > 3 ? ["+\(wired.count - 3)"] : [])
@@ -195,12 +201,22 @@ public struct DoctorGlanceRenderer: Sendable {
             out.append(Finding(fail: problem.severity == .fail, what: problem.summary, detail: nil, fix: problem.fix))
         }
         out += boxHelperFindings(model.boxHelpers)
+        out += speedFindings(model.speed)
         if case .summary(let summary) = model.leftovers {
             for folder in summary.hiddenFolders {
                 out.append(Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers"))
             }
         }
         return out
+    }
+
+    /// rvd's speed: two rvds or a stale socket, slow now, and the hook
+    /// stops it caused today. One yes restarts it, so no fix line.
+    static func speedFindings(_ view: DoctorSpeedView?) -> [Finding] {
+        (view?.findings ?? []).map { finding in
+            Finding(fail: finding.fail, what: finding.what, detail: nil, fix: nil,
+                    body: finding.body.flatMap { BoxHelperWords.wrap($0, width: bodyWidth) })
+        }
     }
 
     /// Stale helpers one yes can stop, then each one the person closes.

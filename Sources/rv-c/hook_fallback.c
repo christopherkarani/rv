@@ -7,13 +7,17 @@
 /* One shape for every stop (North Star B1), as the Swift hook prints it:
  *
  *     ✕ Stopped   (rv.hook/unreachable)
- *     why     rv's daemon is not running
+ *     why     rv's daemon was down, so this command was stopped.
+ *     again   rv is restarting itself. Run the same command again in about 5 seconds.
  *     who     ask Chris to run  rv doctor
  *
+ * Only a down or slow rvd gets the `again` line: it is still a stop (fail
+ * closed), but the agent learns the stop is temporary and retries, while
+ * rvd's supervisor (launchd KeepAlive, systemd Restart=) brings it back.
  * The rule, why and fix constants hold no quote, backslash or control byte
  * (pinned by hook_fallback_test); the composed text is JSON-escaped before
  * it is spliced into host JSON. Keep in sync with
- * `HookDaemonFallback.rule(for:)`, `why(for:)` and `fix(for:)` in RVCLI
+ * `HookDaemonFallback.rule(for:)`, `why(for:)`, `again(for:)` and `fix(for:)` in RVCLI
  * (HookDaemonFallbackTests reads this file). */
 struct RvFailureText {
     const char *rule;
@@ -23,13 +27,15 @@ struct RvFailureText {
 
 static const char kDoctor[] = "rv doctor";
 static const char kRestart[] = "rv service restart";
+static const char kRetryAgain[] =
+    "rv is restarting itself. Run the same command again in about 5 seconds.";
 
 static const struct RvFailureText kInputText = {
     "rv.hook/input", "rv could not read this hook request", kDoctor};
 static const struct RvFailureText kUnreachableText = {
-    "rv.hook/unreachable", "rv's daemon is not running", kDoctor};
+    "rv.hook/unreachable", "rv's daemon was down, so this command was stopped.", kDoctor};
 static const struct RvFailureText kTimeoutText = {
-    "rv.hook/timeout", "rv's daemon did not answer in time", kDoctor};
+    "rv.hook/timeout", "rv's daemon was slow, so this command was stopped.", kDoctor};
 static const struct RvFailureText kConnectionText = {
     "rv.hook/connection", "rv lost its daemon before a verdict", kDoctor};
 static const struct RvFailureText kUntrustedText = {
@@ -88,6 +94,10 @@ const char *rv_hook_failure_rule(enum RvHookFailure failure) {
 
 const char *rv_hook_failure_fix(enum RvHookFailure failure) {
     return failure_text(failure)->fix;
+}
+
+const char *rv_hook_failure_again(enum RvHookFailure failure) {
+    return failure == RV_HOOK_FAIL_UNREACHABLE || failure == RV_HOOK_FAIL_TIMEOUT ? kRetryAgain : NULL;
 }
 
 /* Uppercase first letter: ASCII A-Z or U+00C0..U+00DE except U+00D7. */
@@ -183,8 +193,13 @@ int rv_hook_stop_text(enum RvHookFailure failure, const char *owner, char *out, 
     if (owner == NULL || rv_owner_first_name(owner, name, sizeof name) != 0 || strcmp(name, owner) != 0) {
         snprintf(name, sizeof name, "%s", kOwnerFallback);
     }
-    n = snprintf(out, cap, "\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nwho     ask %s to run  %s",
-                 text->rule, text->why, name, text->fix);
+    if (rv_hook_failure_again(failure) != NULL) {
+        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nagain   %s\nwho     ask %s to run  %s",
+                     text->rule, text->why, rv_hook_failure_again(failure), name, text->fix);
+    } else {
+        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nwho     ask %s to run  %s",
+                     text->rule, text->why, name, text->fix);
+    }
     return n >= 0 && (size_t)n < cap ? 0 : -1;
 }
 
@@ -271,6 +286,19 @@ static int render_observe(const char *host, struct RvHookFallback *out) {
     }
     n = snprintf(out->err, sizeof out->err, "%s\n", kObserveMessage);
     return fits(n, sizeof out->err) ? 0 : -1;
+}
+
+int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, enum RvWhenDown mode) {
+    if (host == NULL || failure == RV_HOOK_FAIL_INPUT) {
+        return 0;
+    }
+    /* Same branches as rv_hook_fallback_render_for. */
+    if (failure == RV_HOOK_FAIL_UNREACHABLE
+        && (mode == RV_WHEN_DOWN_OBSERVE
+            || (mode == RV_WHEN_DOWN_ASK && (strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0)))) {
+        return 0;
+    }
+    return 1;
 }
 
 int rv_hook_fallback_render(

@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVService
 
 extension HookHost: ExpressibleByArgument {}
 
@@ -15,7 +16,9 @@ struct Hook: AsyncParsableCommand {
 
     func run() async throws {
         let stdin = CLIProcess.standardInputText()
-        let outcome = await run(stdin: stdin, client: ServiceClient(home: CLIProcess.home()))
+        var client = ServiceClient(home: CLIProcess.home())
+        client.missNotes = HookMissNotes.live
+        let outcome = await run(stdin: stdin, client: client)
         try CommandContext.emit(
             stdout: outcome.stdout,
             stderr: outcome.stderr,

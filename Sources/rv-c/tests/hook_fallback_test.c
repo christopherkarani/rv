@@ -111,17 +111,21 @@ static void test_messages(void) {
     size_t i;
     size_t j;
     for (i = 0; i < sizeof all / sizeof all[0]; i++) {
-        const char *parts[3];
+        const char *parts[4];
         size_t p;
         size_t words = 1;
         const char *c;
         parts[0] = rv_hook_failure_message(all[i]);
         parts[1] = rv_hook_failure_rule(all[i]);
         parts[2] = rv_hook_failure_fix(all[i]);
-        for (p = 0; p < 3; p++) {
+        parts[3] = rv_hook_failure_again(all[i]);
+        for (p = 0; p < 4; p++) {
             const char *m = parts[p];
             char escaped[512];
             size_t n = 0;
+            if (p == 3 && m == NULL) {
+                continue;
+            }
             if (m == NULL || m[0] == '\0') {
                 fail("message_present", "empty message part");
                 continue;
@@ -218,10 +222,46 @@ static void test_stop_text(void) {
     if (rv_hook_stop_text(RV_HOOK_FAIL_UNREACHABLE, "Chris", text, sizeof text) != 0
         || strcmp(text,
                   "\xE2\x9C\x95 Stopped   (rv.hook/unreachable)\n"
-                  "why     rv's daemon is not running\n"
+                  "why     rv's daemon was down, so this command was stopped.\n"
+                  "again   rv is restarting itself. Run the same command again in about 5 seconds.\n"
                   "who     ask Chris to run  rv doctor") != 0) {
         fprintf(stderr, "  got: %s\n", text);
         fail("stop_text_named", "mismatch");
+    }
+    /* A slow rvd: still a stop, but the agent is told it is temporary. */
+    if (rv_hook_stop_text(RV_HOOK_FAIL_TIMEOUT, NULL, text, sizeof text) != 0
+        || strcmp(text,
+                  "\xE2\x9C\x95 Stopped   (rv.hook/timeout)\n"
+                  "why     rv's daemon was slow, so this command was stopped.\n"
+                  "again   rv is restarting itself. Run the same command again in about 5 seconds.\n"
+                  "who     ask your user to run  rv doctor") != 0) {
+        fprintf(stderr, "  got: %s\n", text);
+        fail("stop_text_timeout_temporary", "mismatch");
+    }
+    /* Only down and slow say "again": impersonation, a dropped connection,
+     * a stopped rvd and bad input never promise a retry works. */
+    {
+        const enum RvHookFailure no_again[] = {
+            RV_HOOK_FAIL_INPUT, RV_HOOK_FAIL_UNTRUSTED, RV_HOOK_FAIL_PROTOCOL,
+            RV_HOOK_FAIL_CONNECTION, RV_HOOK_FAIL_STOPPED,
+        };
+        size_t k;
+        for (k = 0; k < sizeof no_again / sizeof no_again[0]; k++) {
+            if (rv_hook_failure_again(no_again[k]) != NULL
+                || rv_hook_stop_text(no_again[k], NULL, text, sizeof text) != 0
+                || strstr(text, "again") != NULL) {
+                fail("stop_text_again_only_down_or_slow", text);
+            }
+        }
+        if (rv_hook_failure_again(RV_HOOK_FAIL_UNREACHABLE) == NULL
+            || rv_hook_failure_again(RV_HOOK_FAIL_TIMEOUT) == NULL) {
+            fail("stop_text_again_down_and_slow", "missing");
+        }
+    }
+    /* The longest name still fits the stop buffer with the again line. */
+    if (rv_hook_stop_text(RV_HOOK_FAIL_UNREACHABLE, "Abcdefghijklmnopqrstuvwxyzabcdef", text, sizeof text) != 0
+        || strstr(text, "ask Abcdefghijklmnopqrstuvwxyzabcdef to run") == NULL) {
+        fail("stop_text_longest_name", text);
     }
     if (rv_hook_stop_text(RV_HOOK_FAIL_STOPPED, NULL, text, sizeof text) != 0
         || strcmp(text,
@@ -257,8 +297,8 @@ static void stop_json(enum RvHookFailure failure, const char *owner, char *out, 
 }
 
 static void test_exact_wires(void) {
-    char unreach[512];
-    char input[512];
+    char unreach[1024];
+    char input[1024];
     char plain[RV_HOOK_STOP_TEXT_MAX];
     char want[2048];
     char err_want[512];
@@ -319,7 +359,9 @@ static void test_exact_wires(void) {
     if (rv_hook_fallback_render_for("grok", RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_DENY, "Chris", &named) != 0
         || strcmp(named.out,
                   "{\"decision\":\"deny\",\"reason\":\"\xE2\x9C\x95 Stopped   (rv.hook/unreachable)\\n"
-                  "why     rv's daemon is not running\\nwho     ask Chris to run  rv doctor\"}\n") != 0) {
+                  "why     rv's daemon was down, so this command was stopped.\\n"
+                  "again   rv is restarting itself. Run the same command again in about 5 seconds.\\n"
+                  "who     ask Chris to run  rv doctor\"}\n") != 0) {
         fprintf(stderr, "  got: %s\n", named.out);
         fail("named_owner_wire", "mismatch");
     }
@@ -465,6 +507,36 @@ static void test_bad_args(void) {
     }
 }
 
+/* A stop rvd caused leaves a miss note; bad input, the observe
+ * step-aside and a native ask (the person decides) do not. */
+static void test_notes_miss(void) {
+    size_t h;
+    for (h = 0; h < HOST_COUNT; h++) {
+        const char *host = kHosts[h];
+        int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0;
+        size_t m;
+        if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_INPUT, RV_WHEN_DOWN_STOP)) {
+            fail("notes_miss_input", host);
+        }
+        if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_OBSERVE)) {
+            fail("notes_miss_observe", host);
+        }
+        if (rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_ASK) == ask_host) {
+            fail("notes_miss_ask", host);
+        }
+        for (m = 0; m < MODE_COUNT; m++) {
+            if (!rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_TIMEOUT, kModes[m])
+                || !rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNTRUSTED, kModes[m])
+                || !rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_STOPPED, kModes[m])) {
+                fail("notes_miss_stop", host);
+            }
+        }
+        if (!rv_hook_fallback_notes_miss(host, RV_HOOK_FAIL_UNREACHABLE, RV_WHEN_DOWN_STOP)) {
+            fail("notes_miss_down_stop", host);
+        }
+    }
+}
+
 int main(void) {
     test_mode_parse();
     test_messages();
@@ -474,6 +546,7 @@ int main(void) {
     test_matrix();
     test_observe();
     test_bad_args();
+    test_notes_miss();
     if (g_fails != 0) {
         fprintf(stderr, "%d failure(s)\n", g_fails);
         return 1;
