@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Pi in rv's box (`rv pi`): the files rv lays over the box home every
 /// launch. Pure; `BoxAgentLaunchPlan.plan` calls it with the lease's
