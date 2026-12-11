@@ -11,8 +11,11 @@ enum HostWiring {
         companionJSON: Data?
     ) -> DoctorFileToolsState {
         switch host {
-        case .pi, .opencode, .openclaw, .hermes, .codex:
+        case .opencode, .openclaw, .hermes, .codex:
             return .notApplicable
+        case .pi:
+            // The rv package guards Pi's read/write/edit/grep/find/ls too.
+            return adapterBytes == nil ? .notApplicable : .wired
         case .claude:
             guard let adapterBytes else {
                 return .notApplicable

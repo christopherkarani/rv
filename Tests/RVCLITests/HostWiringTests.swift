@@ -77,7 +77,13 @@ import Testing
     )
 }
 
-@Test(arguments: [HookHost.pi, .opencode, .openclaw, .hermes, .codex] as [HookHost])
+@Test func hostWiring_piPackageIsAFileToolDoor() {
+    // rv's Pi package guards read/write/edit/grep/find/ls too.
+    #expect(HostWiring.fileTools(host: .pi, adapterBytes: Data("index.ts".utf8), companionJSON: nil) == .wired)
+    #expect(HostWiring.fileTools(host: .pi, adapterBytes: nil, companionJSON: nil) == .notApplicable)
+}
+
+@Test(arguments: [HookHost.opencode, .openclaw, .hermes, .codex] as [HookHost])
 func hostWiring_hostsWithoutFileToolDoorIgnoreBytes(_ host: HookHost) {
     #expect(
         HostWiring.fileTools(

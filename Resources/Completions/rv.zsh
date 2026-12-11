@@ -8,6 +8,7 @@ _rv() {
     'claude:Run Claude Code in a box on the login rv holds'
     'codex:Run Codex in a box on the login rv holds'
     'agy:Run Antigravity CLI in a box on the Gemini key rv holds'
+    'pi:Run Pi in a box on the model keys rv holds'
     'box:Run an agent in a box for this repo'
     'workspace:Attach to the persistent workspace host'
     'test:Evaluate a command'
