@@ -76,37 +76,5 @@ enum BoxFrontDoorLines {
     }
 }
 
-/// The `⠋ Starting box…` line, redrawn in place on stderr until the box
-/// is up; `stop` erases it so the `✓` line takes its place. Nothing at all
-/// when stderr is not a terminal. The frame comes from the clock, so the
-/// timer's handler keeps no state.
-struct BoxSpinner {
-    private let timer: DispatchSourceTimer?
-    private let queue: DispatchQueue
-
-    static func start(_ text: String, palette: Palette, isTerminal: Bool) -> BoxSpinner {
-        let queue = DispatchQueue(label: "rv.box.spinner")
-        guard isTerminal else { return BoxSpinner(timer: nil, queue: queue) }
-        let frames = BoxFrontDoorLines.spinnerFrames
-        let began = DispatchTime.now().uptimeNanoseconds
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: .milliseconds(80))
-        timer.setEventHandler {
-            let tick = Int((DispatchTime.now().uptimeNanoseconds - began) / 80_000_000)
-            let frame = frames[tick % frames.count]
-            let line = "\r\u{1B}[2K\(palette.trace)\(frame)\(palette.reset) \(text)"
-            FileHandle.standardError.write(Data(line.utf8))
-        }
-        timer.resume()
-        return BoxSpinner(timer: timer, queue: queue)
-    }
-
-    /// Stops and erases the line. Safe to call more than once.
-    func stop() {
-        guard let timer, timer.isCancelled == false else { return }
-        timer.cancel()
-        // The handler runs on `queue`: once this returns no frame is mid-write.
-        queue.sync {}
-        FileHandle.standardError.write(Data("\r\u{1B}[2K".utf8))
-    }
-}
+/// The box's spinner is rv ink's spinner.
+typealias BoxSpinner = InkSpinner
