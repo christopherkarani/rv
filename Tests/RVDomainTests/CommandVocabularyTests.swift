@@ -66,6 +66,8 @@ struct CommandVocabularyTests {
             "rv watch <host> = rv host mode <host> observe",
             "rv secrets add = rv secrets set",
             "rv audit forward status = rv connect status",
+            "rv keys add = rv keep",
+            "rv log --week = rv week",
         ])
     }
 
@@ -86,6 +88,12 @@ struct CommandVocabularyTests {
         #expect(CommandVocabulary.expand(["why"]) == .expanded(["explain"]))
         #expect(CommandVocabulary.expand(["secrets", "add", "K"]) == .expanded(["secrets", "set", "K"]))
         #expect(CommandVocabulary.expand(["secrets", "list"]) == .unchanged)
+        // The five-word cut: `rv keys add` and `rv log --week`.
+        #expect(CommandVocabulary.expand(["keys", "add"]) == .expanded(["keep"]))
+        #expect(CommandVocabulary.expand(["keys", "add", "STRIPE_KEY"]) == .expanded(["keep", "STRIPE_KEY"]))
+        #expect(CommandVocabulary.expand(["keys", "forget", "K"]) == .unchanged)
+        #expect(CommandVocabulary.expand(["log", "--week", "--json"]) == .expanded(["week", "--json"]))
+        #expect(CommandVocabulary.expand(["log", "--all"]) == .unchanged)
         #expect(CommandVocabulary.expand(["explain", "why"]) == .unchanged)
         #expect(CommandVocabulary.expand([]) == .unchanged)
     }

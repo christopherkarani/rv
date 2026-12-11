@@ -61,13 +61,14 @@ extension HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv week", description: "Your last 7 days: commands checked, times rv stepped in, one habit worth a rule"),
-                HelpRow(name: "rv week --card", description: "Also save it as an image: rv-week-<day>.svg in this folder (owner-only), never over a file"),
+                HelpRow(name: "rv log --week", description: "Your last 7 days: commands checked, times rv stepped in, one habit worth a rule"),
+                HelpRow(name: "rv log --week --card", description: "Also save it as an image: rv-week-<day>.svg in this folder (owner-only), never over a file"),
                 HelpRow(name: "--json", description: "rv.week.v1; a line rv cannot count is null"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "read-only", description: "Reads the decision log (or the audit log) on this Mac; never asks rvd or the network"),
                 HelpRow(name: "honest", description: "A line rv cannot count is left out; judge notes in shadow are not counted"),
+                HelpRow(name: "old name", description: "rv week still works and prints the same"),
                 HelpRow(name: "Mondays", description: "Opt in: \"week\": {\"recap\": true} in ~/.config/rv/config.json, and bare rv points here on Mondays"),
             ]),
         ]

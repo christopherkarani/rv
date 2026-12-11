@@ -64,3 +64,5 @@ Seatbelt, the macOS guest and the Linux guest (through read-only mounts) all sto
 **Command grammar** — the subcommands, options, flags and positionals rv's parser accepts, as ArgumentParser itself describes them. The `@Option` / `@Flag` / `@Argument` declarations are the only place a flag is spelled; help dispatch (is this `--help` rv's, and for which page?) and the help tests read the grammar. `CommandGrammar`.
 
 **Usage row** — one `rv …` line on a help page, declared in the command it describes, beside its parser properties. Tests parse every row with the real parser and check that a command's rows name every option it has. `CommandUsage`, `UsageRows`.
+
+**Front door** — `rv --help`: the box sentence, the five everyday words (`rv claude|codex|agy`, bare `rv`, `rv undo`, `rv why`, `rv keys`) and the ten commands one door down. Every other command still runs and is listed only by `rv help all`; a hidden command is never removed or renamed, and a new name for an old one is an alias in `CommandVocabulary.Alias`. `HelpCatalog.root`, `HelpCatalog.all`.

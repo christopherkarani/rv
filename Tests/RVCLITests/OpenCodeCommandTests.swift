@@ -18,7 +18,7 @@ private let disableForTransitionalPeerAuth = false
 struct OpenCodeCommandTests {
     @Test func registeredAndDocumented() {
         #expect(RV.configuration.subcommands.contains { $0.configuration.commandName == "opencode" })
-        let help = HelpDispatch.text(.root, palette: colorOffPalette)
+        let help = HelpDispatch.text(.all, palette: colorOffPalette)
         #expect(help.contains("opencode"))
         #expect(HelpDispatch.topic(arguments: ["opencode", "--help"]) != nil)
         #expect(HelpDispatch.topic(arguments: ["opencode", "--", "--help"]) == nil)

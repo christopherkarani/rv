@@ -13,6 +13,8 @@ import RVTUI
 /// Help surfaces reachable via `rv`, `rv help …`, or `<cmd> --help`.
 public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case root
+    /// `rv help all`: every command, the hidden ones too.
+    case all
     case help
     case test
     case `try`
@@ -81,6 +83,7 @@ public enum HelpDispatch {
             let path = arguments.dropFirst().filter { isHelpFlag($0) == false }
             if path.isEmpty { return .root }
             if path == [help] { return .help }
+            if path == [allWord] { return .all }
             // A passthrough command (`rv help box list`) keeps its own page.
             return (0...path.count).reversed().lazy.compactMap { page(before: path.prefix($0)) }.first ?? .root
         }
@@ -164,6 +167,9 @@ public enum HelpDispatch {
         return page
     }
 
+    /// `rv help all`.
+    static let allWord = "all"
+
     private static func isHelpFlag(_ token: String) -> Bool {
         token == "-h" || token == "--help"
     }
@@ -175,6 +181,7 @@ extension HelpTopic {
     var commands: [ParsableCommand.Type] {
         switch self {
         case .root: [RV.self]
+        case .all: []
         case .help: []
         case .test: [Test.self]
         case .`try`: [Try.self]
