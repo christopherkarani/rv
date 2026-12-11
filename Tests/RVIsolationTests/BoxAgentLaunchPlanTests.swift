@@ -105,10 +105,7 @@ struct BoxAgentLaunchPlanTests {
 
     @Test func claudeStartsPastItsDialogs() throws {
         let plan = BoxAgentLaunchPlan.plan(
-            Self.input(.claude, login: .claudeToken, lease: [
-                "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-rvph_" + String(repeating: "c", count: 32),
-                "ANTHROPIC_BASE_URL": "http://127.0.0.1:4400/s/CLAUDE_CODE_OAUTH_TOKEN",
-            ]),
+            Self.input(.claude, login: nil, lease: [:]),
             source: Self.source([
                 ".claude/settings.json": #"{"model":"opus"}"#,
                 ".claude.json": #"{"oauthAccount":{"x":1},"mcpServers":{"fs":{"command":"mcp-fs"}}}"#,
@@ -141,8 +138,11 @@ struct BoxAgentLaunchPlanTests {
     }
 
     @Test func aMissingLoginIsANoteNotAFailure() {
-        let none = BoxAgentLaunchPlan.plan(Self.input(.claude, login: nil, lease: [:]), source: Self.source())
-        #expect(none.notes == ["rv holds no Claude Code (subscription) login; sign in once: rv login connect claude"])
+        // Claude signs itself in inside the box: no login is not a gap.
+        let claude = BoxAgentLaunchPlan.plan(Self.input(.claude, login: nil, lease: [:]), source: Self.source())
+        #expect(claude.notes.isEmpty)
+        let none = BoxAgentLaunchPlan.plan(Self.input(.agy, login: nil, lease: [:]), source: Self.source())
+        #expect(none.notes == ["rv holds no Antigravity (Gemini API key) login; sign in once: rv login connect agy"])
         let unleased = BoxAgentLaunchPlan.plan(Self.input(.agy, login: .geminiAPIKey, lease: [:]), source: Self.source())
         #expect(unleased.notes.first?.contains("GEMINI_API_KEY is not in this box's profile") == true)
         #expect(unleased.home.file(".gitconfig") != nil)

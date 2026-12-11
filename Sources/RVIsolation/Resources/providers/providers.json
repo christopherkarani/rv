@@ -13,21 +13,6 @@
       ]
     },
     {
-      "id": "claude-login",
-      "displayName": "Claude subscription",
-      "description": "Claude Code's one-year token from claude setup-token, sent as a bearer token to api.anthropic.com",
-      "endpoints": [
-        {"name": "api", "upstream": "https://api.anthropic.com"}
-      ],
-      "credentials": [
-        {"variable": "CLAUDE_CODE_OAUTH_TOKEN", "baseURLEnv": "ANTHROPIC_BASE_URL", "placeholderPrefix": "sk-ant-oat01-", "endpoint": "api"}
-      ],
-      "notes": [
-        "rv login connect claude runs claude setup-token and keeps the token; Claude Code's own login is never read",
-        "Leave ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN and apiKeyHelper unset in the box: Claude Code ranks them above this token"
-      ]
-    },
-    {
       "id": "openai",
       "displayName": "OpenAI",
       "description": "OpenAI API, bearer key in the Authorization header",

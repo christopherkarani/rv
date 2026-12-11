@@ -4,9 +4,15 @@ Status: desk spike, Dec 8 2026. No live sign-in was run from this
 environment; every "verify" line below is a one-command check for a Mac
 with the CLI installed. Plan pieces: 3.0 to 3.6 of the box-first plan.
 
-Settled, not reopened here: rv holds Claude subscription logins (Chris,
-with his lawyer's confirmation). This page answers the technical half for
-Claude, and both halves (technical and terms) for Codex and Antigravity.
+Claude update, Dec 10 2026: rv no longer holds the Claude login. Chris
+chose Claude's own sign-in inside the box after re-reading Anthropic's
+legal and compliance page ("developers may not collect, store, or
+intermediate Claude.ai credentials or session tokens"; the same page allows
+"an end user signing in to the unmodified Claude Code binary ... including
+where a platform hosts Claude Code"). What replaced the setup-token design
+is in "Claude Code: sign-in inside the box" below; the setup-token section
+stays as the record of the earlier design. Codex and Antigravity are
+unchanged.
 
 ## The shape every agent must fit
 
@@ -26,7 +32,40 @@ A CLI fits when (a) it reads its credential from somewhere rv can put a
 placeholder, (b) it sends inference to a host it lets us override, and
 (c) it does not need to talk to an auth host from inside the box.
 
-## Claude Code: fits, with one gap to verify
+## Claude Code: sign-in inside the box (current, Dec 10 2026)
+
+- Claude Code runs its own `/login` inside the Linux micro-VM. rv runs no
+  Claude sign-in, takes no token, stores nothing in its key store for
+  Claude, leases nothing and swaps nothing. `rv login connect claude`
+  refuses with one line saying so.
+- Every box session gets `CLAUDE_SECURESTORAGE_CONFIG_DIR=/rv/claude-login`
+  (`BoxClaudeLogin`). On Linux Claude Code keeps `.credentials.json` there
+  (checked with Claude Code 2.1.332: `claude auth status` reads the file
+  from that folder and nowhere else).
+- `/rv/claude-login` is a virtiofs share of one Mac folder,
+  `~/.config/rv/microvm/claude-login` (0700, owned by the user, checked by
+  `lstat` before each boot). Every project's box mounts the same folder, so
+  one sign-in serves every box on the Mac; history, settings and the rest
+  of the home stay per project on the home disk.
+- rv on the Mac only `lstat`s `.credentials.json` (to print "Claude will ask
+  you to sign in, once") and unlinks it on `rv login logout claude`. It
+  never opens it.
+- Sign-in and refresh hosts: `claude.ai`, `platform.claude.com` (token
+  exchange) and `api.anthropic.com`, all through rv's egress proxy.
+  `claude.com` joined `KnownDeveloperHosts`.
+- A token an earlier rv kept (`CLAUDE_CODE_OAUTH_TOKEN` with rv's
+  "Claude Code (subscription) login" description) is removed on the next
+  `rv claude` and on `rv login logout claude`; one with any other
+  description is the user's and stays.
+- Limits: the cage (Mac-only projects) has no shared folder, so Claude asks
+  there per box. The real login is readable inside the box, like on any
+  machine where Claude Code runs. Remote Control and claude.ai connectors
+  work again, since it is a normal `/login`.
+- Verify on a Mac: sign in once in project A, quit, `rv claude` in project B
+  starts signed in; two boxes open at once both keep working past a token
+  refresh; `rv login logout claude` signs both out.
+
+## Claude Code (earlier design, superseded): fits, with one gap to verify
 
 | Question | Answer | Source |
 |---|---|---|

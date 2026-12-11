@@ -19,7 +19,7 @@ extension HelpCatalog {
                 rows: [
                     HelpRow(name: "claude, codex, agy", description: "Start your agent in its own box, signed in (macOS only)"),
                     HelpRow(name: "rv", description: "What's happening now, and anything waiting for your y/n"),
-                    HelpRow(name: "undo", description: "Take back a reset or a delete"),
+                    HelpRow(name: "undo", description: "Take back the agent's last turn, a reset or a delete"),
                     HelpRow(name: "why", description: "Why rv stopped a command, or would"),
                     HelpRow(name: "keys", description: "Every key your agents use but never see: add, list, forget"),
                 ],

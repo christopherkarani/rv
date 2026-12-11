@@ -19,6 +19,9 @@ struct BoxDoneFlowTests {
         let root: URL
         let start: Date
         private let state = Mutex<(output: String, closed: Int)>(("", 0))
+        /// `flush` (typed-ahead keys dropped) and `ask`, in order.
+        private let steps = Mutex<[String]>([])
+        var order: [String] { steps.withLock { $0 } }
 
         var saved: String { root.appendingPathComponent("code/.rv-saved-0123456789ab").path }
         var box: String { root.appendingPathComponent("code/app").path }
@@ -105,11 +108,13 @@ struct BoxDoneFlowTests {
                 now: { self.start.addingTimeInterval(4 * 60 + 5) },
                 isTerminal: terminal,
                 ask: { prompt in
+                    self.steps.withLock { $0.append("ask") }
                     whileAsking?(asked.count())
                     let answer = queue.next()
                     self.state.withLock { $0.output += prompt + (answer ?? "") + "\n" }
                     return answer
                 },
+                dropTypedAhead: { self.steps.withLock { $0.append("flush") } },
                 write: { text in self.state.withLock { $0.output += text } },
                 close: {
                     self.state.withLock { $0.closed += 1 }
@@ -171,7 +176,7 @@ struct BoxDoneFlowTests {
               README.md               removed · −1
               test/checkout.spec.ts   +1 −0
               ◐ notes.md · you changed it outside the box · yours stays
-              Bring it home? y yes  p pick  d drop  n keep in box y
+              Bring it home? Y yes  p pick  d drop  n keep in box y
               ✓ Home. 3 files · nothing left behind
 
             """)
@@ -189,7 +194,7 @@ struct BoxDoneFlowTests {
         let run = try Self.agentWork()
         let outcome = BoxDoneFlow.run(run.machine(answers: ["p", "y", "n", "n"]))
         #expect(run.output.hasSuffix("""
-              Bring it home? y yes  p pick  d drop  n keep in box p
+              Bring it home? Y yes  p pick  d drop  n keep in box p
               keep src/checkout/clock.ts  +38 −1? y/n y
               keep README.md  removed · −1? y/n n
               keep test/checkout.spec.ts  +1 −0? y/n n
@@ -211,10 +216,24 @@ struct BoxDoneFlowTests {
         #expect(run.closed == 1)
     }
 
-    /// Unsaved work is never lost: no, an empty line, or the end of input
-    /// leave everything in the box, and nothing closes.
-    @Test(arguments: [["n"], [""], []])
-    func anythingButAYesKeepsItInTheBox(answers: [String]) throws {
+    /// Enter is yes, so keys typed while the review printed are thrown
+    /// away before the question: only an Enter pressed at it answers.
+    @Test func anEmptyLineBringsItHome() throws {
+        let run = try Self.agentWork()
+        guard case .home(let plan) = BoxDoneFlow.run(run.machine(answers: [""])) else {
+            Issue.record("Enter must bring it home")
+            return
+        }
+        #expect(plan.keptFiles == 3)
+        #expect(run.closed == 1)
+        #expect(run.text("notes.md") == "mine, edited while the box ran\n")
+        #expect(run.order == ["flush", "ask"])
+    }
+
+    /// Unsaved work is never lost: no, or the end of input, leave
+    /// everything in the box, and nothing closes.
+    @Test(arguments: [["n"], []])
+    func noOrNoAnswerKeepsItInTheBox(answers: [String]) throws {
         let run = try Self.agentWork()
         #expect(BoxDoneFlow.run(run.machine(answers: answers)) == .keptInBox)
         #expect(run.output.hasSuffix("  Kept in the box.\n  → bring it home later: rv box done\n"))
@@ -322,7 +341,7 @@ struct BoxDoneFlowTests {
             return
         }
         #expect(run.output.contains("""
-              Bring it home? y yes  p pick  d drop  n keep in box y
+              Bring it home? Y yes  p pick  d drop  n keep in box y
               ◐ Something changed while you chose, so here it is again.
             ◆ rv claude changed 2 files · 4 min in the box
             """))

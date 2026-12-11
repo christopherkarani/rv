@@ -29,6 +29,9 @@ struct BoxDoneMachine {
     var isTerminal: Bool
     /// Shows `prompt` and returns the line typed; nil at end of input.
     var ask: (String) -> String?
+    /// Throws away what was typed ahead (an Enter pressed while the review
+    /// printed must not answer the question: Enter brings it home).
+    var dropTypedAhead: () -> Void = {}
     var write: (String) -> Void
     /// Closes the box: publish, then detach. Nil when it closed.
     var close: () -> BoxCloseRefusal?
@@ -67,6 +70,7 @@ enum BoxDoneFlow {
         // Nothing to choose: your newer edits stay and the refusals are
         // dropped whatever the answer, so close without asking.
         while review.items.isEmpty == false {
+            machine.dropTypedAhead()
             guard let asked = self.choice(review, ask: machine.ask) else {
                 machine.write(BoxDoneRender.keptInBox)
                 return .keptInBox
@@ -202,10 +206,11 @@ enum BoxDoneFlow {
         }
     }
 
-    /// The answer to the one question; nil keeps everything in the box.
+    /// The answer to the one question (Enter is yes); nil keeps everything
+    /// in the box.
     static func choice(_ review: BoxReview, ask: (String) -> String?) -> BoxHomeChoice? {
         switch normalized(ask(BoxDoneRender.question)) {
-        case "y", "yes":
+        case "", "y", "yes":
             return .keepAll
         case "d", "drop":
             return .dropAll

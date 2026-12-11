@@ -1,13 +1,15 @@
 import Foundation
 
-/// An agent CLI whose model login rv holds for its boxes (plan piece 3.1).
+/// An agent CLI that runs in rv's boxes, and how its model login reaches
+/// the box (plan piece 3.1).
 ///
-/// rv signs in once per agent with the agent's own sign-in, keeps the value
-/// in its key store, and gives the box only a placeholder and a base URL
-/// pointing at rv's gateway. rv never reads the agent's own login on the
-/// Mac (`userSessionFiles`): that session stays the user's, and two copies
-/// of one login fight over refresh (piece 3.3). Research and sources:
-/// `docs/plans/box-logins-spike.md`.
+/// Codex and Antigravity: rv keeps the login in its key store and gives the
+/// box only a placeholder and a base URL pointing at rv's gateway. Claude:
+/// Claude Code signs itself in inside the box and keeps its own login
+/// there; rv never reads, keeps or swaps it (Anthropic's terms bar
+/// developers from collecting, storing or intermediating Claude.ai
+/// credentials; see `docs/plans/box-logins-spike.md`). rv never reads any
+/// agent's own login on the Mac (`userSessionFiles`).
 public enum BoxAgentLogin: String, Sendable, CaseIterable, Equatable {
     case claude
     case codex
@@ -36,10 +38,9 @@ public enum BoxAgentLogin: String, Sendable, CaseIterable, Equatable {
 /// imperative parts (running the sign-in, the key store, the gateway) read it.
 public struct AgentLoginRecipe: Sendable, Equatable {
     public enum SignIn: Sendable, Equatable {
-        /// Run the agent's own command in the user's terminal. It opens the
-        /// browser and prints a token, which the user pastes at rv's hidden
-        /// prompt. rv never scrapes the agent's files or Keychain entries.
-        case printedToken(executable: String, arguments: [String])
+        /// The agent runs its own sign-in inside the box and keeps the login
+        /// there (``BoxClaudeLogin``). rv holds nothing and leases nothing.
+        case insideBox
         /// An API key: imported from one of these variables of rv's own
         /// environment, else pasted.
         case apiKey(importFrom: [String])
@@ -49,7 +50,9 @@ public struct AgentLoginRecipe: Sendable, Equatable {
     public let displayName: String
     /// `ProviderCatalog` profile whose credential this login fills.
     public let providerID: String
-    /// The secret's name: also the variable the box reads its placeholder from.
+    /// The secret's name: also the variable the box reads its placeholder
+    /// from. For an `insideBox` login, the name an earlier rv kept the
+    /// login under, so it can be removed (``holdsLogin`` is false).
     public let secretName: String
     public let signIn: SignIn
     /// What a pasted value must start with, so a stray line is never stored.
@@ -67,16 +70,17 @@ public struct AgentLoginRecipe: Sendable, Equatable {
         .rule(GatewayAccessRule(methods: methods, path: path, query: [:]))
     }
 
+    /// Whether rv keeps this login and leases it to boxes as a placeholder.
+    public var holdsLogin: Bool { signIn != .insideBox }
+
     static let claude = AgentLoginRecipe(
-        agent: .claude, displayName: "Claude Code (subscription)", providerID: "claude-login",
+        agent: .claude, displayName: "Claude", providerID: "",
         secretName: "CLAUDE_CODE_OAUTH_TOKEN",
-        signIn: .printedToken(executable: "claude", arguments: ["setup-token"]),
-        valuePrefix: "sk-ant-oat",
+        signIn: .insideBox,
+        valuePrefix: nil,
         userSessionFiles: [".claude/.credentials.json"],
-        signInIntro: "→ Sign in to Claude, once. Your browser opens; rv keeps the token claude prints "
-            + "and boxes only see a stand-in.",
-        // Model calls, and the account reads Claude Code makes beside them (spike: verify the list).
-        allow: [AgentLoginRecipe.rule(["GET", "POST"], "/v1/**"), AgentLoginRecipe.rule(["GET"], "/api/**")])
+        signInIntro: "→ Claude will ask you to sign in, once. Every box on this Mac shares it.",
+        allow: [])
 
     /// Codex with an API key. The ChatGPT sign-in path (`CodexChatGPTLogin`)
     /// waits on the OpenAI terms decision in the spike doc.
@@ -103,8 +107,10 @@ public struct AgentLoginRecipe: Sendable, Equatable {
 
     /// The pasted or imported value trimmed, or nil when it is not a
     /// credential of this login: empty, multi-line, not printable ASCII,
-    /// an rv placeholder, or missing the expected prefix.
+    /// an rv placeholder, or missing the expected prefix. Always nil for a
+    /// login rv does not hold: there is nothing to paste.
     public func acceptedValue(_ raw: String) -> String? {
+        guard holdsLogin else { return nil }
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (16...8_192).contains(text.utf8.count),
             text.utf8.allSatisfy({ (0x21...0x7E).contains($0) }),
@@ -116,11 +122,12 @@ public struct AgentLoginRecipe: Sendable, Equatable {
 
     /// The gateway delivery this login is stored with: the profile
     /// credential's upstream, base-URL variable and placeholder prefix, and
-    /// this recipe's allow rules. The swap is pinned to that one host.
+    /// this recipe's allow rules. The swap is pinned to that one host. Nil
+    /// for a login rv does not hold.
     public func gatewayBinding(
         catalog: ProviderCatalog
     ) -> SecretGatewayBinding? {
-        guard let profile = catalog.profile(id: providerID),
+        guard holdsLogin, let profile = catalog.profile(id: providerID),
             let credential = profile.credentials.first(where: { $0.variable == secretName }),
             let endpoint = profile.endpoint(named: credential.endpoint)
         else { return nil }
@@ -135,7 +142,7 @@ public struct AgentLoginRecipe: Sendable, Equatable {
 public struct BoxLoginStage: Sendable, Equatable {
     /// What the placeholder stands for.
     public enum Credential: Sendable, Equatable {
-        /// An API key or Claude's setup token, read by the agent from its variable.
+        /// An API key, read by the agent from its variable.
         case keyOrToken
         /// Codex's ChatGPT sign-in: the placeholder is the access token in
         /// the box's `auth.json`; `refreshPlaceholder` is a placeholder no

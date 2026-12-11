@@ -43,7 +43,7 @@ struct ProviderCatalogTests {
     @Test func shippedCatalogLoadsWithTheSeededProfiles() throws {
         let catalog = try Self.shipped()
         #expect(catalog.profiles.map(\.id) == [
-            "anthropic", "claude-login", "openai", "openrouter", "codex-chatgpt", "gemini", "github", "vercel",
+            "anthropic", "openai", "openrouter", "codex-chatgpt", "gemini", "github", "vercel",
             "stripe", "npm", "pypi", "groq", "together", "cerebras", "fireworks", "perplexity", "cohere",
             "replicate", "huggingface", "cloudflare", "resend", "exa", "firecrawl", "langsmith",
         ])

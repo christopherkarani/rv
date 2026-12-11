@@ -51,7 +51,7 @@ never leave it.
 ```sh
 rv claude        # or rv codex, rv agy: your agent in its own box, signed in
 rv               # what's happening now, and anything waiting for your y/n
-rv undo          # take back a reset or a delete
+rv undo          # take back the last turn, a reset or a delete
 rv why "cmd"     # why rv stopped a command, or would
 rv keys          # every key your agents use but never see: add, list, forget
 ```

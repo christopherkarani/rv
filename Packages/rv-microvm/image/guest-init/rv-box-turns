@@ -1,0 +1,253 @@
+#!/bin/sh
+# rv-box-turns: one checkpoint of the box's project tree after every agent
+# turn, so `rv undo` on the Mac can rewind the last turn (and the one
+# before it, and so on). Runs in the guest as the guest user, never root.
+#
+# The checkpoints live in a shadow git repository beside the tree, on the
+# project disk (/rv/project/.rv-turns): its own GIT_DIR, the tree as its
+# work tree. The project's own .git is never read or written (git skips
+# every entry named .git), and nothing is added to the project.
+#
+# One record per seat: the main seat (the project tree) and each joining
+# agent's worktree (/rv/project/worktrees/<agent>-<n>, recorded in
+# /rv/project/.rv-turns-seats/<agent>-<n>). `--seat <agent>-<n>` before
+# the verb picks a joining seat; without it, checkpoint finds the seat
+# from its working directory and list and undo take the main seat.
+#
+#   rv-box-turns [--seat <seat>] checkpoint <kind> [ignored...]
+#       Records the seat's tree when it differs from the last checkpoint.
+#       <kind> is start (the box session began) or turn (an agent turn
+#       ended). Hooks call it from the agent's working directory: Claude
+#       Code's Stop and SessionStart hooks, Codex's notify (which appends
+#       a JSON argument, ignored here). A working directory in no seat's
+#       tree records nothing. Always exits 0: a hook that fails must never
+#       hold the agent up.
+#   rv-box-turns list
+#       One line per checkpoint that can be undone, newest first:
+#       turn <TAB> <n> <TAB> <unix time> <TAB> <kind> <TAB> <files> <TAB> <names>
+#   rv-box-turns undo
+#       Sets aside whatever changed since the last checkpoint (a commit
+#       under refs/rv/aside/, nothing lost), then puts the tree back as it
+#       was before the last checkpoint and drops that checkpoint from the
+#       list (kept under refs/rv/undone/). Prints
+#       undone <TAB> <unix time> <TAB> <kind> <TAB> <files> <TAB> <names>
+#       and, when something was set aside, aside <TAB> <files> first.
+#       Exit 0 rewound, 3 nothing to undo, 1 failed.
+#
+# What a checkpoint holds: what git would track in the tree. Names the
+# project's .gitignore ignores and the box-only build folders
+# (node_modules, .venv, target, .build, on their own disk) are left out,
+# so undo neither restores nor removes them. Nested repositories are
+# recorded as links to their commit, not their files.
+#
+# The repository is the guest user's, as the tree is: an agent could
+# rewrite it, but undo only ever writes inside the tree, as that same
+# user, which the agent can already do. rv's own files (the box home it
+# stages, the guest init, the Mac) are out of its reach. User and system
+# git config are not read, and the project's attributes cannot turn on a
+# filter or line-ending conversion: files come back byte for byte.
+#
+# env: RV_TURNS_DIR        the main seat's shadow repository
+#                           (default /rv/project/.rv-turns)
+#      RV_TURNS_TREE       the project tree (default /rv/project/tree)
+#      RV_TURNS_WORKTREES  joining seats' worktrees (default /rv/project/worktrees)
+#      RV_TURNS_SEATS      their shadow repositories (default /rv/project/.rv-turns-seats)
+set -uf
+
+main_dir=${RV_TURNS_DIR:-/rv/project/.rv-turns}
+main_tree=${RV_TURNS_TREE:-/rv/project/tree}
+worktrees=${RV_TURNS_WORKTREES:-/rv/project/worktrees}
+seats=${RV_TURNS_SEATS:-/rv/project/.rv-turns-seats}
+dir=$main_dir
+tree=$main_tree
+tab=$(printf '\t')
+newline='
+'
+
+fail() { echo "rv-box-turns: $*" >&2; exit 1; }
+
+# A joining seat's name as rv makes it (BoxAgentSeat.seatName): an agent
+# name, a dash, 1 to 99. Nothing else reaches a path.
+is_seat_name() {
+    case "$1" in
+        ''|*[!a-z0-9_-]*|-*|*--*) return 1 ;;
+    esac
+    number=${1##*-}
+    agent=${1%-*}
+    [ -n "$agent" ] && [ "$agent" != "$1" ] || return 1
+    case "$number" in
+        [1-9]|[1-9][0-9]) return 0 ;;
+    esac
+    return 1
+}
+
+# use_seat <seat>: main, or a joining seat's worktree and record.
+use_seat() {
+    if [ "$1" = main ]; then
+        dir=$main_dir tree=$main_tree
+        return 0
+    fi
+    is_seat_name "$1" || return 1
+    dir=$seats/$1 tree=$worktrees/$1
+}
+
+# The seat whose tree holds the working directory (the project tree is
+# often bind-mounted at the Mac path, so folders are compared as files,
+# -ef, not as names); nothing when it is in no seat's tree.
+seat_of_cwd() {
+    here=$(pwd -P 2>/dev/null) || return 1
+    while :; do
+        if [ "$here" -ef "$main_tree" ]; then echo main; return 0; fi
+        parent=${here%/*}
+        [ -n "$parent" ] || parent=/
+        if [ "$parent" -ef "$worktrees" ] && is_seat_name "${here##*/}"; then
+            echo "${here##*/}"
+            return 0
+        fi
+        [ "$here" = / ] && return 1
+        here=$parent
+    done
+}
+
+shadow() {
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+    GIT_AUTHOR_NAME=rv GIT_AUTHOR_EMAIL=rv@box GIT_COMMITTER_NAME=rv GIT_COMMITTER_EMAIL=rv@box \
+        git --git-dir="$dir" --work-tree="$tree" \
+        -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.autocrlf=false -c core.safecrlf=false \
+        -c core.symlinks=true -c core.quotePath=true -c commit.gpgSign=false -c gc.auto=0 \
+        -c advice.addEmbeddedRepo=false "$@"
+}
+
+# The repository, made once; its exclude and attribute files are written
+# every time, so an edit to them lasts only until the next call.
+prepare() {
+    [ -d "$tree" ] && [ ! -L "$tree" ] || fail "no project tree at $tree"
+    if [ ! -d "$dir/objects" ]; then
+        mkdir -p -m 700 "$dir" || fail "cannot make $dir"
+        shadow init -q >/dev/null 2>&1 || fail "cannot make the checkpoint repository"
+        shadow symbolic-ref HEAD refs/heads/turns || fail "cannot name the checkpoint branch"
+    fi
+    mkdir -p "$dir/info" || fail "cannot write $dir/info"
+    printf '%s\n' node_modules/ .venv/ target/ .build/ > "$dir/info/exclude" || fail "cannot write the exclude list"
+    printf '%s\n' '* -text -filter -ident -working-tree-encoding -diff -merge' > "$dir/info/attributes" \
+        || fail "cannot write the attributes"
+}
+
+# One lock for every call: a checkpoint never interleaves an undo.
+lock() {
+    command -v flock >/dev/null 2>&1 || fail "flock is missing"
+    exec 9>"$dir.lock" || fail "cannot open $dir.lock"
+    flock -w "${RV_TURNS_LOCK_WAIT:-60}" 9 || fail "another checkpoint or undo is running"
+}
+
+has_head() { shadow rev-parse -q --verify HEAD^{commit} >/dev/null 2>&1; }
+
+# Stages the tree; true when it differs from HEAD (or there is no HEAD).
+stage_tree() {
+    (cd "$tree" && shadow add -A -- . >/dev/null 2>&1) || fail "cannot read the project tree"
+    has_head || return 0
+    ! shadow diff --cached --quiet HEAD -- 2>/dev/null
+}
+
+# commit <kind> [parent]: the staged tree as a commit; prints its id.
+commit() {
+    staged=$(shadow write-tree) || fail "cannot record the tree"
+    if [ -n "${2:-}" ]; then
+        printf 'rv %s\n' "$1" | shadow commit-tree "$staged" -p "$2" || fail "cannot record the checkpoint"
+    else
+        printf 'rv %s\n' "$1" | shadow commit-tree "$staged" || fail "cannot record the checkpoint"
+    fi
+}
+
+# summary <commit>: <files> <TAB> <up to three names, comma-separated>.
+summary() {
+    names=$(shadow diff-tree --no-commit-id --name-only -r "$1^" "$1" 2>/dev/null) || names=
+    count=0
+    shown=
+    old_ifs=$IFS
+    IFS=$newline
+    for name in $names; do
+        count=$((count + 1))
+        [ "$count" -le 3 ] && shown="${shown:+$shown, }$name"
+    done
+    IFS=$old_ifs
+    printf '%s\t%s' "$count" "$shown"
+}
+
+kind_of() {
+    subject=$(shadow log -1 --format=%s "$1" 2>/dev/null)
+    case "$subject" in
+        "rv start") echo start ;;
+        "rv turn") echo turn ;;
+        *) echo other ;;
+    esac
+}
+
+checkpoint() {
+    case "${1:-}" in
+        start|turn) kind=$1 ;;
+        *) echo "rv-box-turns: checkpoint takes start or turn" >&2; return 0 ;;
+    esac
+    if [ -z "$seat" ]; then
+        seat=$(seat_of_cwd) || return 0
+    fi
+    use_seat "$seat" || return 0
+    (
+        prepare
+        lock
+        stage_tree || exit 0
+        if has_head; then
+            made=$(commit "$kind" "$(shadow rev-parse HEAD)")
+        else
+            made=$(commit "$kind")
+        fi
+        shadow update-ref refs/heads/turns "$made" || fail "cannot move the checkpoint branch"
+    ) </dev/null >/dev/null
+    return 0
+}
+
+list() {
+    [ -d "$dir/objects" ] || exit 0
+    has_head || exit 0
+    n=0
+    for id in $(shadow rev-list --first-parent --max-count="${RV_TURNS_LIST_MAX:-30}" HEAD); do
+        # The first checkpoint is where the record starts: nothing before it.
+        shadow rev-parse -q --verify "$id^" >/dev/null 2>&1 || break
+        n=$((n + 1))
+        printf 'turn\t%s\t%s\t%s\t%s\n' "$n" "$(shadow log -1 --format=%ct "$id")" "$(kind_of "$id")" "$(summary "$id")"
+    done
+}
+
+undo() {
+    prepare
+    lock
+    has_head || { echo nothing; exit 3; }
+    last=$(shadow rev-parse HEAD) || fail "cannot read the last checkpoint"
+    before=$(shadow rev-parse -q --verify "$last^") || { echo nothing; exit 3; }
+    stamp=$(date +%s)
+    if stage_tree; then
+        aside=$(commit aside "$last")
+        shadow update-ref "refs/rv/aside/$stamp-$$" "$aside" || fail "cannot set the newer changes aside"
+        printf 'aside\t%s\n' "$(summary "$aside" | cut -f1)"
+    fi
+    line=$(printf 'undone\t%s\t%s\t%s' "$(shadow log -1 --format=%ct "$last")" "$(kind_of "$last")" "$(summary "$last")")
+    shadow update-ref "refs/rv/undone/$stamp-$$" "$last" || fail "cannot keep the undone checkpoint"
+    # Tracked names come back as they were before the last turn; names the
+    # turn added go. Ignored names and build folders are not touched.
+    (cd "$tree" && shadow reset -q --hard "$before" </dev/null >/dev/null 2>&1) \
+        || fail "the tree could not be put back; the newer state is kept in $dir under refs/rv/"
+    printf '%s\n' "$line"
+}
+
+seat=
+if [ "${1:-}" = --seat ]; then
+    seat=${2:-}
+    is_seat_name "$seat" || [ "$seat" = main ] || fail "--seat takes main or <agent>-<n>"
+    shift 2
+fi
+case "${1:-}" in
+    checkpoint) shift; checkpoint "$@" ;;
+    list) use_seat "${seat:-main}"; list ;;
+    undo) use_seat "${seat:-main}"; undo ;;
+    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | list | undo" ;;
+esac

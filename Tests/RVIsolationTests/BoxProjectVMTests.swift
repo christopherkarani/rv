@@ -60,10 +60,48 @@ struct BoxProjectVMTests {
         #expect(BoxGuestPlan.needsSourceShare(seeded: false))
     }
 
-    @Test func reattachNeitherCopiesNorSharesTheRealFolder() throws {
+    @Test func laterBootsRefreshFromTheFolderInsteadOfCopyingItAgain() throws {
         let steps = try BoxGuestPlan.steps(projectPath: "/Users/me/app", home: "/home/rv", seeded: true).get()
         #expect(!steps.contains { if case .seedOnce = $0 { return true } else { return false } })
-        #expect(BoxGuestPlan.needsSourceShare(seeded: true) == false)
+        // Live folder: the folder's changes since the last start come in.
+        let refresh = try #require(steps.firstIndex(
+            of: .refresh(source: "/run/rv/source", destination: "/rv/project/tree", state: "/rv/project/.rv-synced")))
+        let unmount = try #require(steps.firstIndex(of: .unmount(path: "/run/rv/source")))
+        let bind = try #require(steps.firstIndex(of: .bind(source: "/rv/project/tree", target: "/Users/me/app")))
+        #expect(refresh < unmount && unmount < bind)
+        // Before the build folders are bound over the tree.
+        let build = try #require(steps.firstIndex(of: .mountDisk(device: "/dev/vdd", at: "/rv/build")))
+        #expect(refresh < build)
+        #expect(BoxGuestPlan.needsSourceShare(seeded: true))
+    }
+
+    @Test func refreshStepRendersForTheGuestInit() {
+        let step = BoxGuestStep.refresh(source: "/run/rv/source", destination: "/rv/project/tree", state: "/rv/project/.rv-synced")
+        #expect(step.line == "refresh\t/run/rv/source\t/rv/project/tree\t/rv/project/.rv-synced")
+        // The seed writes the state the refresh reads: beside the marker.
+        #expect((BoxGuestPlan.syncState as NSString).deletingLastPathComponent
+            == (BoxGuestPlan.seedMarker as NSString).deletingLastPathComponent)
+        #expect((BoxGuestPlan.syncState as NSString).lastPathComponent == ".rv-synced")
+    }
+
+    @Test func copySkippedFoldersHoldTheBuildFoldersAndNoSourceNames() {
+        for folder in BoxGuestPlan.buildFolders { #expect(BoxGuestPlan.skipsInCopy(folder)) }
+        for cache in [".next", "__pycache__", ".gradle", "DerivedData"] { #expect(BoxGuestPlan.skipsInCopy(cache)) }
+        // Often checked in: always copied.
+        for kept in ["dist", "build", "out", "src", ".git", "vendor", "lib"] { #expect(!BoxGuestPlan.skipsInCopy(kept)) }
+        #expect(Set(BoxGuestPlan.copySkippedFolders).count == BoxGuestPlan.copySkippedFolders.count)
+    }
+
+    /// rv-box-init carries its own copy of the list (`skipped_folders`).
+    @Test func guestInitSkipsTheSameFolders() throws {
+        let script = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Packages/rv-microvm/image/guest-init/rv-box-init")
+        let text = try String(contentsOf: script, encoding: .utf8)
+        let line = try #require(text.split(separator: "\n").first { $0.hasPrefix("skipped_folders=\"") })
+        let names = line.dropFirst("skipped_folders=\"".count).dropLast().split(separator: " ").map(String.init)
+        #expect(names == BoxGuestPlan.copySkippedFolders)
+        #expect(text.contains("\n        refresh)\n"))
     }
 
     @Test func homeAndBuildFoldersLiveOnTheirOwnDisks() throws {
@@ -88,7 +126,7 @@ struct BoxProjectVMTests {
         #expect(text.hasSuffix("\n"))
         // Same verbs as guest-init/rv-box-init accepts.
         let verbs = Set(lines.map { String($0.split(separator: "\t").first ?? "") })
-        #expect(verbs.isSubset(of: ["no-nic", "mount", "seed", "unmount", "bind", "own"]))
+        #expect(verbs.isSubset(of: ["no-nic", "mount", "seed", "refresh", "unmount", "bind", "own"]))
     }
 
     @Test func unusableProjectPathsAreRefused() {

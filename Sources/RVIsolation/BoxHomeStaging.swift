@@ -87,7 +87,10 @@ public enum BoxHomeStaging {
             [.file(".codex/config.toml", .codexConfig), .file(".codex/AGENTS.md", .asIs), .tree(".codex/prompts"),
              .tree(".codex/skills")]
         case .agy:
-            [.file(".gemini/GEMINI.md", .asIs), .file(".gemini/antigravity-cli/settings.json", .jsonSettings)]
+            // The MCP file has `.mcp.json`'s shape: the same filter drops
+            // Mac-only servers and masks keys.
+            [.file(".gemini/GEMINI.md", .asIs), .file(".gemini/antigravity-cli/settings.json", .jsonSettings),
+             .file(BoxMCPStandIns.agyConfigPath, .claudeMCP)]
         }
     }
 
@@ -167,10 +170,11 @@ public enum BoxHomeStaging {
     // MARK: Filters
 
     /// Environment names that carry or redirect a model credential. rv
-    /// sets the ones the box needs itself, as placeholders.
+    /// sets the ones the box needs itself, as placeholders (and Claude's
+    /// login folder, `BoxClaudeLogin`).
     static let credentialVariables: Set<String> = [
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_BASE_URL",
-        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "OPENAI_API_KEY",
         "OPENAI_BASE_URL", "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GEMINI_BASE_URL",
     ]
 
@@ -228,20 +232,38 @@ public enum BoxHomeStaging {
                     }
                     server[field] = values
                 }
-                servers[name] = server
+                // Secrets in values: `--api-key X` in args, `?token=` in a URL.
+                let (scrubbed, hidden) = BoxHomeSecretMask.server(server)
+                masked += hidden
+                servers[name] = scrubbed
             }
             return json(["mcpServers": servers]).map { ($0, masked) }
         case .codexConfig:
-            var masked = 0
-            let lines = String(decoding: data, as: UTF8.self).split(separator: "\n", omittingEmptySubsequences: false)
-            let kept = lines.filter { line in
+            // `[mcp_servers.<name>]` tables that run a Mac program would only
+            // fail to start; Mac-only servers rv's gateway serves come back
+            // as stand-ins (`BoxMCPStandIns`).
+            let text = String(decoding: data, as: UTF8.self)
+            let macOnly = CodexMCPTables.macOnly(text)
+            var masked = macOnly.count
+            let lines = CodexMCPTables.dropping(macOnly, from: text).split(separator: "\n", omittingEmptySubsequences: false)
+            var kept: [String] = []
+            for line in lines {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
-                guard let key = CodexConfigFile.tomlKey(trimmed), secretName(key) || CodexConfigFile.ownedKeys.contains(key)
-                else { return true }
                 // `env_key = "OPENAI_API_KEY"` names a variable; it holds no value.
-                if key == "env_key" { return true }
-                masked += 1
-                return false
+                if let key = CodexConfigFile.tomlKey(trimmed), secretName(key) || CodexConfigFile.ownedKeys.contains(key),
+                    key != "env_key"
+                {
+                    masked += 1
+                    continue
+                }
+                // Secrets inside a value: inline tables (`env = { … }`,
+                // `http_headers = { … }`), args after a secret flag, URLs.
+                if let scrubbed = BoxHomeSecretMask.tomlLine(String(line)) {
+                    kept.append(scrubbed.0)
+                    masked += scrubbed.1
+                } else {
+                    kept.append(String(line))
+                }
             }
             return (Data(kept.joined(separator: "\n").utf8), masked)
         }

@@ -45,7 +45,7 @@ enum MCPReadOnlySources {
                     files += pluginFiles(plugin, disabled: enabled.isDisabled(plugin.id), read: read)
                 }
             case .claudeCodeUser, .claudeDesktopUser, .cursorUser, .codexUser, .opencodeUser, .opencodeUserJSONC,
-                 .geminiUser, .antigravityUser, .vscodeUser, .windsurfUser, .museUser, .claudeCodeProject,
+                 .geminiUser, .antigravityUser, .antigravityCLIUser, .vscodeUser, .windsurfUser, .museUser, .claudeCodeProject,
                  .cursorProject, .vscodeProject, .opencodeProject, .geminiProject:
                 continue
             }

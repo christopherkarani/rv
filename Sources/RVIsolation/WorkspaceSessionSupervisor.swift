@@ -128,7 +128,7 @@ final class WorkspaceSessionSupervisor: Sendable {
     let agentInstances: AgentInstanceRegistry
     /// What this project's boxes upload to hosts rv hasn't seen (plan piece
     /// 4.5), shared by every runtime's egress proxy.
-    let uploadMeter = ProjectUploadMeter()
+    let uploadMeter: ProjectUploadMeter
     /// The keys masked in this box copy (plan piece 5.3). Real values in
     /// memory only; the gateway swaps them back for cage runtimes.
     let boxCopyMask = Mutex(BoxCopySecretMask.Manifest())
@@ -182,6 +182,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         denialRecorder: (@Sendable (EgressProxyDenial) -> Void)? = nil
     ) {
         self.secretBroker = secretBroker ?? SecretLaunchBroker.production(workspace: id.rawValue.uuidString)
+        self.uploadMeter = ProjectUploadMeter(log: ProjectUploadMeter.stderrAndAudit(workspace: id.rawValue.uuidString))
         self.id = id
         self.original = original
         self.protected = protected
@@ -1556,7 +1557,7 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// A bind failure returns a nil port and the contained spawn omits proxy
     /// variables (fail closed: without a proxy the cage has no route out
     /// at all).
-    private func makeRuntimeEgress(session: RuntimeSessionID) -> RuntimeEgress {
+    private func makeRuntimeEgress(session: RuntimeSessionID, preferring port: Int? = nil) -> RuntimeEgress {
         let credential = EgressProxyCredential()
         let proxy = EgressProxy(
             grants: [
@@ -1571,7 +1572,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             review: makeEgressReview(),
             upload: uploadMeter
         )
-        switch proxy.start() {
+        switch proxy.start(preferring: port) {
         case .success(let port):
             return RuntimeEgress(proxy: proxy, credential: credential, port: port)
         case .failure(let error):
@@ -1689,7 +1690,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         }
         // Secret providers (Keychain, 1Password, Vault, AWS) can prompt or
         // block, so the lease is also taken before the state lock.
-        let secretNames = request.resources?.profile.secrets ?? []
+        let secretNames = request.resources?.profile.secrets ?? [], warm = BoxWarmPorts.recorded(request.microVMProfile, request.command)
         var lease = SecretLease.empty
         if secretNames.isEmpty == false {
             guard keychainReader.allowsSecrets, let secretBroker else {
@@ -1700,7 +1701,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                 agent: BoxAgentLaunchStaging.agent(
                     executable: request.command.executable, arguments: request.command.arguments),
                 workspace: workspace)
-            switch secretBroker.lease(names: secretNames, agent: agentName, narrowing: narrowing) {
+            switch secretBroker.lease(names: secretNames, agent: agentName, narrowing: narrowing, gatewayPort: warm?.gateway) {
             case .failure(let error):
                 return .failure(.apply(.resourceStagingFailed(error.message)))
             case .success(let leased):
@@ -1733,7 +1734,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             limits = vm
         }
         let sessionID = RuntimeSessionID()
-        let runtimeEgress = makeRuntimeEgress(session: sessionID)
+        let runtimeEgress = makeRuntimeEgress(session: sessionID, preferring: warm?.egress)
         if let hook = egressConstructionHookBox.withLock({ $0 }) {
             hook(runtimeEgress.proxy)
         }

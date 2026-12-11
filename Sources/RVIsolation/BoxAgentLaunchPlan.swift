@@ -69,10 +69,9 @@ public enum BoxAgentMode {
 }
 
 /// The login rv holds for an agent, as `secrets.json` (and, for Codex's
-/// ChatGPT sign-in, rv's account file) say.
+/// ChatGPT sign-in, rv's account file) say. Claude has none: it signs in
+/// inside the box (``BoxClaudeLogin``).
 public enum BoxAgentHeldLogin: Sendable, Equatable {
-    /// Claude's setup token, `CLAUDE_CODE_OAUTH_TOKEN`.
-    case claudeToken
     /// Codex's ChatGPT sign-in, `RV_CODEX_ACCESS_TOKEN`.
     case codexChatGPT(CodexChatGPTLogin.Account)
     /// An OpenAI API key for Codex, `OPENAI_API_KEY`.
@@ -82,7 +81,6 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
 
     public var secretName: String {
         switch self {
-        case .claudeToken: AgentLoginRecipe.claude.secretName
         case .codexChatGPT: CodexChatGPTLogin.secretName
         case .codexAPIKey: AgentLoginRecipe.codex.secretName
         case .geminiAPIKey: AgentLoginRecipe.agy.secretName
@@ -92,22 +90,22 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
     /// The variable the agent reads the gateway base URL from.
     var baseURLVariable: String {
         switch self {
-        case .claudeToken: "ANTHROPIC_BASE_URL"
         case .codexChatGPT: CodexChatGPTLogin.baseURLEnv
         case .codexAPIKey: "OPENAI_BASE_URL"
         case .geminiAPIKey: "GOOGLE_GEMINI_BASE_URL"
         }
     }
 
-    /// The login for `agent`, or nil when rv holds none. Codex prefers the
-    /// ChatGPT sign-in, and needs its account file to stand it in.
+    /// The login for `agent`, or nil when rv holds none (always for
+    /// Claude). Codex prefers the ChatGPT sign-in, and needs its account
+    /// file to stand it in.
     public static func held(
         _ agent: BoxAgentLogin, configuration: SecretsConfiguration, codexAccount: CodexChatGPTLogin.Account?
     ) -> BoxAgentHeldLogin? {
         func defined(_ name: String) -> Bool { configuration.secret(named: name) != nil }
         switch agent {
         case .claude:
-            return defined(AgentLoginRecipe.claude.secretName) ? .claudeToken : nil
+            return nil
         case .codex:
             if let codexAccount, defined(CodexChatGPTLogin.secretName) { return .codexChatGPT(codexAccount) }
             return defined(AgentLoginRecipe.codex.secretName) ? .codexAPIKey : nil
@@ -145,6 +143,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         /// ``BoxGitHubRelay/guestSocket``); nil where nothing relays it (the
         /// cage), and gh then gets no config from rv.
         public var githubAPISocket: String?
+        /// The project's Mac-only MCP bridge, for Codex's and Antigravity's
+        /// stand-ins (``BoxMCPStandIns``); Claude's go on its command line.
+        var mcpBridge: BoxMCPBridge.Endpoint?
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -205,7 +206,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             } else {
                 notes.append("\(held.secretName) is not in this box's profile; add it: rv login connect \(input.agent.rawValue)")
             }
-        } else {
+        } else if input.agent.recipe.holdsLogin {
             notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv login connect \(input.agent.rawValue)")
         }
         var git: (remote: GitHubRemote, gatewayURL: String, placeholder: String)?
@@ -217,6 +218,15 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         var home = BoxHomeStaging.plan(
             agent: input.agent, source: source, identity: input.identity, git: git, login: login)
         for file in modeFiles(input.agent, over: home, project: input.projectPathInBox) {
+            home.files.removeAll { $0.path == file.path }
+            home.files.append(file)
+        }
+        for file in BoxMCPStandIns.files(input.agent, over: home, bridge: input.mcpBridge) {
+            home.files.removeAll { $0.path == file.path }
+            home.files.append(file)
+        }
+        // After the mode files and MCP stand-ins, over them: each turn is recorded for `rv undo`.
+        for file in BoxTurnHooks.files(input.agent, over: home) {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
         }
@@ -256,9 +266,19 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         case .codex:
             guard let project else { return [] }
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
-            return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(CodexConfigFile.trusting(text, project: project).utf8))]
+            let trusted = CodexConfigFile.trusting(CodexConfigFile.acknowledgingFullAccess(text), project: project)
+            return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(trusted.utf8))]
         case .agy:
-            return []
+            // Antigravity CLI records the folders you trusted when it asked
+            // in `trustedWorkspaces`: the box's project is one already.
+            guard let project else { return [] }
+            let path = ".gemini/antigravity-cli/settings.json"
+            var settings = object(path)
+            var trusted = settings["trustedWorkspaces"] as? [String] ?? []
+            guard settings["trustedWorkspaces"] == nil || settings["trustedWorkspaces"] is [String] else { return [] }
+            if trusted.contains(project) == false { trusted.append(project) }
+            settings["trustedWorkspaces"] = trusted
+            return BoxHomeStaging.json(settings).map { [BoxHomeFile(path: path, contents: $0)] } ?? []
         }
     }
 }

@@ -166,7 +166,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
     /// it out, and a placeholders-only lease that names it is refused.
     func lease(
         names: [String], agent: String?, placeholdersOnly: Bool = false, runtime: String? = nil,
-        command: String? = nil, narrowing: [String: URL] = [:]
+        command: String? = nil, narrowing: [String: URL] = [:], gatewayPort: Int? = nil
     ) -> Result<SecretLease, SecretLeaseError> {
         guard names.isEmpty == false else { return .success(.empty) }
         let configuration: SecretsConfiguration
@@ -240,7 +240,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 guard let binding = Self.gatewayBinding(name: name, stored: stored, narrowing: narrowing) else {
                     return fail(.gitNotNarrowed(name))
                 }
-                guard case .success = gateway.start(), let baseURL = gateway.baseURL(secret: name) else {
+                guard case .success = gateway.start(preferring: gatewayPort), let baseURL = gateway.baseURL(secret: name) else {
                     return fail(.gatewayUnavailable)
                 }
                 let placeholder = SecretPlaceholder.mint(prefix: binding.placeholderPrefix)
@@ -254,7 +254,7 @@ final class SecretLaunchBroker: @unchecked Sendable {
                 environment.append((name, placeholder.text))
                 environment.append((binding.baseURLEnv, baseURL))
             case .awsSigV4(let binding):
-                guard case .success = gateway.start(), let baseURL = gateway.baseURL(secret: name) else {
+                guard case .success = gateway.start(preferring: gatewayPort), let baseURL = gateway.baseURL(secret: name) else {
                     return fail(.gatewayUnavailable)
                 }
                 // The SDK signs with these; the gateway discards that signature.

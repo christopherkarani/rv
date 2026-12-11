@@ -73,6 +73,10 @@ RUN groupmod -n rv node \
 # home and build disks, and refuses to start if a network card exists.
 COPY guest-init/rv-box-init /usr/local/sbin/rv-box-init
 
+# One checkpoint of the project tree after every agent turn, for `rv undo`
+# on the Mac (the agents' end-of-turn hooks and the box holder call it).
+COPY --chmod=0755 guest-init/rv-box-turns /usr/local/bin/rv-box-turns
+
 # What this image is, for `rv doctor` and the preflight line. Written last
 # so it records the versions that actually installed.
 RUN mkdir -p /etc/rv \

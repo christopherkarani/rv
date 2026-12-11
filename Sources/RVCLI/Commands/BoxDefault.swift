@@ -202,7 +202,9 @@ enum BoxPresentation: Equatable, Sendable {
     /// `rv claude`, `rv codex`, `rv agy`: the front door printed the header;
     /// a spinner, then `✓ Box ready` (`BoxFrontDoorLines`). `firstStart`
     /// adds what a newcomer needs to know.
-    case frontDoor(firstStart: Bool)
+    /// `summary` (nil with `--verbose` off the front door) makes it the
+    /// one start line (`BoxStartLine`) instead.
+    case frontDoor(firstStart: Bool, summary: BoxStartSummary? = nil)
 }
 
 extension BoxLaunch {

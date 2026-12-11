@@ -225,29 +225,6 @@ enum HelpCatalog {
         ]
     )
 
-    static let undo = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv undo"),
-                HelpRow(name: "rv undo <id>"),
-                HelpRow(name: "rv undo --list"),
-            ]),
-            HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "when rv keeps a copy", description: "Before a reset, discard, clean or delete goes through in watch mode, or after you unlock it"),
-                HelpRow(name: "what it keeps", description: "Unsaved git work as commits, deleted files as copies; owner-only in ~/.config/rv/undo, nothing added to your repo. Kept 7 days"),
-                HelpRow(name: "what it skips", description: "Secrets files (also inside folders), anything outside the repository, copies over 256 MB or too slow to make; the copy says why"),
-                HelpRow(name: "restoring", description: "Needs you at a terminal, and a y. Never overwrites: git work comes back on a new branch, files only where nothing is now"),
-            ]),
-            HelpSection(heading: "Exit codes", rows: [
-                HelpRow(name: "0", description: "Restored, or listed"),
-                HelpRow(name: "1", description: "Not restored (no copy kept, declined, no terminal, or it would overwrite)"),
-                HelpRow(name: "2", description: "No copy here from the last 7 days"),
-            ]),
-        ]
-    )
-
     static let tryDemo = HelpViewModel(
         title: "",
         blurb: "",
@@ -1062,7 +1039,7 @@ enum HelpCatalog {
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
-                HelpRow(name: "claude", description: "Claude subscription: runs `claude setup-token`, you paste the token (CLAUDE_CODE_OAUTH_TOKEN, api.anthropic.com)"),
+                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv login logout claude signs out every box"),
                 HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
                 HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv login logout codex-chatgpt keeps an API key"),
                 HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),
