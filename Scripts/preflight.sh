@@ -72,6 +72,8 @@ Available checks:
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
+  test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
+  disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
 EOF
 }
 
@@ -674,6 +676,8 @@ ALL_CHECKS=(
   hook-wire
   corpus-landmines-full
   agent-text-refs
+  test-force-unwrap
+  disabled-tests
 )
 
 run_check() {
@@ -707,6 +711,8 @@ run_check() {
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
     agent-text-refs) check_agent_rule agent-text-refs ;;
+    test-force-unwrap) check_agent_rule test-force-unwrap ;;
+    disabled-tests) check_agent_rule disabled-tests ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

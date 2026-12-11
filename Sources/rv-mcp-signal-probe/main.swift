@@ -102,7 +102,7 @@ private func catchSignals() -> Int32 {
 
 private func append(_ line: String, to path: String) {
     guard let handle = FileHandle(forWritingAtPath: path) ?? {
-        FileManager.default.createFile(atPath: path, contents: nil)
+        _ = FileManager.default.createFile(atPath: path, contents: nil)
         return FileHandle(forWritingAtPath: path)
     }() else { return }
     handle.seekToEndOfFile()

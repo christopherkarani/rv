@@ -25,6 +25,14 @@ every test target that depends on a changed module. Pass `--filter NAME`
 to choose the targets yourself. `Scripts/preflight.sh` runs the structural
 checks (value types, evaluate purity, corpus) on its own.
 
+Other checks CI runs that you can run locally:
+
+```sh
+Scripts/shellcheck.sh                          # every tracked .sh, warning level
+RV_C_SANITIZE=1 Sources/rv-c/tests/run.sh      # C hook units under ASan + UBSan (Linux)
+(cd sdk/python && mypy)                        # SDK type check, strict
+```
+
 Tests must not touch your real `~/.config/rv`. CI checks this.
 
 ## Proving it works
@@ -63,8 +71,9 @@ write the change. A skipped check counts as a failure.
   is [`.github/workflows/macos-full.yml`](.github/workflows/macos-full.yml):
   nightly on main, by hand, or once on a PR when the `ci:full` label is
   added (pushes alone do not re-run it; remove and add the label again to
-  grade a newer push). Add that label to a PR that changes Darwin
-  isolation, MCP sandboxing, the C hook or release staging.
+  grade a newer push). It also starts on its own, once, when a PR that
+  changes Darwin isolation, MCP sandboxing, the C hook, the micro-VM or
+  release staging is opened or marked ready for review.
 - Required checks: `preflight`, `swift test`, `linux root e2e` and
   `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
   does not block a merge.

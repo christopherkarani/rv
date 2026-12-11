@@ -193,8 +193,7 @@ bootout_label() {
 }
 
 wait_unloaded() {
-  local i
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
     if ! /bin/launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
       return 0
     fi
@@ -322,7 +321,7 @@ chmod 755 "$BIN/rvd"
 # Bundle.module looks beside the daemon binary first.
 for bundle in "$STAGE"/*_RVPacks.bundle; do
   [[ -d "$bundle" ]] || continue
-  rm -rf "$BIN/$(basename "$bundle")"
+  rm -rf "${BIN:?}/$(basename "$bundle")"
   cp -R "$bundle" "$BIN/$(basename "$bundle")"
 done
 cat > "$BIN/rv-cli" <<EOF

@@ -772,7 +772,7 @@ final class RuntimeAdmissionSession: Sendable {
     }
 
     private func releaseParkSlot(for requestID: RuntimeActionRequestID) {
-        state.withLock { $0.parking.remove(requestID) }
+        _ = state.withLock { $0.parking.remove(requestID) }
     }
 
     /// Waits for one parked approval's human decision, off the watch thread.

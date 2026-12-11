@@ -45,6 +45,12 @@ markers = [
     "integration: live tests against a real rvd (needs built binaries)",
 ]
 
+# The wheel ships py.typed, so its hints are a promise: CI checks them strictly.
+[tool.mypy]
+strict = true
+python_version = "3.10"
+files = ["src/rv"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"

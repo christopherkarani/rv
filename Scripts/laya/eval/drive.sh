@@ -8,7 +8,7 @@
 # Scripts/swift-6.4 when present, else swift on PATH). Build the tests first
 # (`swift build --build-tests`): each attempt runs with --skip-build.
 set -u
-cd "$(dirname "$0")/../../.."
+cd "$(dirname "$0")/../../.." || exit 1
 DIR=Scripts/laya/eval
 OUT_DIR=${RV_LAYA_EVAL_OUT_DIR:-$DIR/out}
 case "$OUT_DIR" in /*) ;; *) OUT_DIR="$PWD/$OUT_DIR" ;; esac
