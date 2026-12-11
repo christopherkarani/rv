@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- `rv mcp add` is short: counts per group instead of a row per server, policy and diff, then one Touch ID (it still signs the full review, which is saved owner-only in `~/.config/rv/backups` and named in rv log; `--details` shows rows and rewrites). Each app now gets one `rv` entry that serves every server in mcp.json, and its own entries for servers rv runs come out (`--keep-lists` keeps one rv entry per server). rv edits Codex's `config.toml` itself instead of printing `codex mcp` commands. A name clash or a linked config is one question; servers turned off in an app stay off; ⏎ restarts the open apps rv changed. `rv mcp remove` puts every entry back.
 - `rv claude`: Claude signs itself in inside the box, with its own `/login`, and rv no longer reads, keeps or swaps a Claude login. One sign-in serves every box on this Mac: Claude keeps its login in one folder rv shares into each micro-VM (`~/.config/rv/microvm/claude-login`), which rv never opens. `rv login connect claude` now says to sign in inside the box; `rv login logout claude` signs every box out by deleting that login unopened. A Claude token an earlier rv kept is removed on the next `rv claude`. Codex and Antigravity are unchanged. In the cage (Mac-only projects) Claude asks to sign in per box.
 
 ### Fixed
