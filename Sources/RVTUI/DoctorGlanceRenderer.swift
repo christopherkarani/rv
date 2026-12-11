@@ -108,9 +108,9 @@ public struct DoctorGlanceRenderer: Sendable {
         if model.service.state == .running, let speed = model.speed, let detail = speed.rowDetail {
             lines.append(speed.isSlow
                 ? "  rvd" + String(repeating: " ", count: 7) + ink.bad("slow") + ink.detail(", " + detail)
-                : row("rvd", "running · " + detail))
+                : row("rvd", Self.noted("running · " + detail, model.checks, .rvd)))
         } else {
-            lines.append(row("rvd", service))
+            lines.append(row("rvd", Self.noted(service, model.checks, .rvd)))
         }
         let wired = Self.ordered(model.hosts.filter { $0.state == .wired }.map(\.host))
         if let proofs = model.proofs, proofs.isEmpty == false {
@@ -120,17 +120,17 @@ public struct DoctorGlanceRenderer: Sendable {
             let list = wired.count > 3
                 ? names.dropLast().joined(separator: ", ") + " " + (names.last ?? "")
                 : names.joined(separator: ", ")
-            lines.append(row("Agents", "\(wired.count) covered · \(list)"))
+            lines.append(row("Agents", Self.noted("\(wired.count) covered · \(list)", model.checks, .agents)))
         } else {
-            lines.append(row("Agents", "none connected"))
+            lines.append(row("Agents", Self.noted("none connected", model.checks, .agents)))
         }
         let packs = model.packs.dayOneEnabled.map { Self.packWord($0.rawValue) }
         let extras = model.packs.extrasEnabled.count
         var rules = packs.isEmpty ? "none" : packs.joined(separator: ", ")
         if extras > 0 { rules += " +\(extras)" }
         rules += model.judgeEnabled ? (model.judgeLive ? " · judge on" : " · judge logs only") : " · judge off"
-        lines.append(row("Rules", rules))
-        var boxes: [String] = []
+        lines.append(row("Rules", Self.noted(rules, model.checks, .rules)))
+        var boxes: [String] = model.checks.filter { $0.row == .boxes }.compactMap(\.rowNote)
         if case .summary(let summary) = model.leftovers, summary.sessions > 0 {
             boxes.append(summary.sessions == 1 ? "1 run never came home" : "\(summary.sessions) runs never came home")
         }
@@ -141,6 +141,9 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open") + ink.detail(" · " + rest))
         } else if case .unknown = model.boxHelpers {
             lines.append(row("Boxes", (["couldn't check running helpers"] + boxes).joined(separator: " · ")))
+        } else if model.checks.contains(where: { $0.row == .boxes && $0.severity == .fail }) {
+            let rest = boxes.isEmpty ? "" : " · " + boxes.joined(separator: " · ")
+            lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open") + ink.detail(rest))
         } else if boxes.isEmpty == false {
             lines.append(row("Boxes", boxes.joined(separator: " · ")))
         }
@@ -224,6 +227,7 @@ public struct DoctorGlanceRenderer: Sendable {
         }
         out += boxHelperFindings(model.boxHelpers)
         out += speedFindings(model.speed)
+        out += checkFindings(model.checks)
         if case .summary(let summary) = model.leftovers {
             for folder in summary.hiddenFolders {
                 out.append(Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers"))
@@ -238,6 +242,22 @@ public struct DoctorGlanceRenderer: Sendable {
         (view?.findings ?? []).map { finding in
             Finding(fail: finding.fail, what: finding.what, detail: nil, fix: nil,
                     body: finding.body.flatMap { BoxHelperWords.wrap($0, width: bodyWidth) })
+        }
+    }
+
+    /// `value · note · note`: the row's own value, then what its checks say.
+    static func noted(_ value: String, _ checks: [DoctorMoreCheck], _ row: DoctorRow) -> String {
+        ([value] + checks.filter { $0.row == row }.compactMap(\.rowNote)).joined(separator: " · ")
+    }
+
+    /// The rest of doctor's checks, each with its fix. A failing Boxes
+    /// check reads like a stale helper: alone, it is the verdict.
+    static func checkFindings(_ checks: [DoctorMoreCheck]) -> [Finding] {
+        checks.map { check in
+            Finding(
+                fail: check.severity == .fail, what: check.what, detail: nil, fix: check.fix,
+                body: check.body.flatMap { BoxHelperWords.wrap($0, width: bodyWidth) },
+                boxHelper: check.row == .boxes && check.severity == .fail, fixIsCommand: check.fixIsCommand)
         }
     }
 

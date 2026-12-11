@@ -49,11 +49,27 @@ struct Doctor: AsyncParsableCommand {
         if let plan = outcome.repair, Self.mayAsk(environment: CLIProcess.environment()) {
             let palette = ctx.appearance.palette
             CommandContext.writeStdout(outcome.stdout)
-            CommandContext.writeStderr(Self.question(plan, palette: palette))
-            guard DoctorRepair.accepts(readLine()) else {
-                throw ExitCode(outcome.exitCode)
+            var ran = false
+            if plan.count > 0 {
+                CommandContext.writeStderr(Self.question(plan, palette: palette))
+                if DoctorRepair.accepts(readLine()) {
+                    await Self.perform(plan, palette: palette, home: ctx.home)
+                    ran = true
+                } else if plan.admin.isEmpty {
+                    throw ExitCode(outcome.exitCode)
+                }
             }
-            await Self.perform(plan, palette: palette, home: ctx.home)
+            // Guardrail 7: every admin fix behind one password prompt,
+            // with the list shown first.
+            if plan.admin.isEmpty == false {
+                CommandContext.writeStderr(DoctorCheckFix.adminList(plan.admin, palette: palette))
+                CommandContext.writeStderr(DoctorCheckFix.adminQuestion(plan.admin, palette: palette))
+                if DoctorRepair.accepts(readLine()) {
+                    DoctorCheckFix.runAdmin(plan.admin, palette: palette)
+                    ran = true
+                }
+            }
+            guard ran else { throw ExitCode(outcome.exitCode) }
             let spinner = InkSpinner.start("Checking again…", palette: palette)
             let again = await collect()
             spinner.stop()
@@ -85,6 +101,9 @@ struct Doctor: AsyncParsableCommand {
             let action = speed.action
             items.append(items.isEmpty ? action : action.prefix(1).lowercased() + action.dropFirst())
         }
+        for step in plan.oneYes.map(\.step) {
+            items.append(items.isEmpty ? step : step.prefix(1).lowercased() + step.dropFirst())
+        }
         let lead = plan.count == 1 ? "Fix it?" : "Fix \(plan.count) now?"
         return "\n  \(lead) \(items.joined(separator: ", and ")) \(ink.detail("[Y/n]")) "
     }
@@ -112,6 +131,7 @@ struct Doctor: AsyncParsableCommand {
             spinner.stop()
             CommandContext.writeStderr(lines.map { $0 + "\n" }.joined())
         }
+        DoctorCheckFix.run(plan.oneYes, palette: palette)
         guard let repair = plan.service else { return }
         do {
             switch repair {

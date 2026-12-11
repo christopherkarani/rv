@@ -297,6 +297,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var proofs: [HookProofResult]? = nil
     /// Agents rv wired before (`WiredAgentsRecord`) that it no longer finds.
     public var lostHooks: [HookHost] = []
+    /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.
+    public var checks: [DoctorMoreCheck] = []
 
     /// Creates a complete doctor health model.
     public init(
@@ -342,5 +344,6 @@ public struct DoctorViewModel: Equatable, Sendable {
             && (proofs?.allSatisfy(\.isProved) ?? true)
             && lostHooks.isEmpty
             && (speed?.isHealthy ?? true)
+            && checks.allSatisfy { $0.severity != .fail }
     }
 }

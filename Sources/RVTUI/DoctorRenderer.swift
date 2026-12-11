@@ -25,6 +25,10 @@ public struct DoctorRenderer: FrameRenderer {
             lines.append("")
             lines.append(contentsOf: problemsSection(model.problems, palette: palette))
         }
+        if model.checks.isEmpty == false {
+            lines.append("")
+            lines.append(contentsOf: checksSection(model.checks, palette: palette))
+        }
         if let leftovers = model.leftovers {
             lines.append("")
             lines.append(contentsOf: leftoversSection(leftovers, palette: palette))
@@ -113,6 +117,18 @@ public struct DoctorRenderer: FrameRenderer {
             let ink = problem.severity == .fail ? palette.deny : palette.mark
             lines.append("\(paint("◦", slot: ink, reset: palette.reset))  \(paint(problem.summary, slot: ink, reset: palette.reset))")
             lines.append("   \(fixLine(problem.fix, palette: palette))")
+        }
+        return lines
+    }
+
+    /// One line per check: `◦ [boxes] what · what doctor looked at`, then its fix.
+    private func checksSection(_ checks: [DoctorMoreCheck], palette: Palette) -> [String] {
+        var lines = [heading("Checks", palette: palette)]
+        for check in checks {
+            let ink = check.severity == .fail ? palette.deny : palette.mark
+            lines.append("\(paint("◦", slot: ink, reset: palette.reset))  [\(check.row.rawValue)] "
+                + "\(paint(check.what, slot: ink, reset: palette.reset)) · \(check.detail)")
+            if let fix = check.fix { lines.append("   \(fixLine(fix, palette: palette))") }
         }
         return lines
     }
