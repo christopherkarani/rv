@@ -52,7 +52,6 @@ GraphQLRequestSummary.mutationFields  # UNWIRED: dead accessor; GitHubEdgeRules 
 ActionReview.hasConflictingRationale  # UNWIRED: dead accessor; production switches on ActionReview.body
 JudgeNote.worried  # UNWIRED: dead accessor; TuneCommand compares action itself
 Argument.isHelp  # UNWIRED: dead accessor in the help grammar; only HelpGrammarSupport (tests) reads it
-OwnedPaths.museSettings  # UNWIRED: Muse setup resolves its settings path elsewhere; this OwnedPaths entry is only read by drift tests
 HostDenyText.allowOnceUnlockCode  # UNWIRED: parses `rv unlock <code>` back out of stop text; no production reader, only tests
 
 # ── Intentional: test seams and observers (counters, waits, injected faults) ─

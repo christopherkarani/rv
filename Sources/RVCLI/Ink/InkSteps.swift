@@ -205,12 +205,6 @@ struct InkSteps {
     /// A step `begin` started is still spinning.
     var stepOpen: Bool { open != nil }
 
-    /// Seconds the open step has run, 0 with none open.
-    var openSeconds: Double {
-        guard let open else { return 0 }
-        return Double(clock.nowNs() &- open.started) / 1_000_000_000
-    }
-
     private mutating func paint(_ end: InkStepEnd) {
         switch end {
         case .none:
