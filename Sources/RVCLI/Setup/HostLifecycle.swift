@@ -248,7 +248,7 @@ enum HostLifecycle {
             case .skip:
                 // No hook left to remove, but a skill from an earlier
                 // wiring may still be there.
-                let enacted = try enact(write.remove.filter(\.isAgentSkillRemoval), files: files)
+                let enacted = try enact(write.remove.filter(\.runsWithoutAHook), files: files)
                 removedPaths.append(contentsOf: enacted.removedPaths)
                 emptyDirectories.append(contentsOf: enacted.emptyDirectories)
             }
@@ -324,6 +324,11 @@ enum HostLifecycle {
                     enacted.removedPaths.append(path)
                     enacted.emptyDirectories.append(contentsOf: AgentSkill.emptyDirectories(after: path))
                 }
+            case .removeLegacyPiGuard(let path):
+                // rv's own leftover whatever state the package is in.
+                if PiLegacyGuard.isRVs(files.readData(path)) {
+                    enacted.removedPaths.append(path)
+                }
             }
         }
         return enacted
@@ -331,9 +336,13 @@ enum HostLifecycle {
 }
 
 private extension HostDetachOperation {
-    var isAgentSkillRemoval: Bool {
-        if case .removeAgentSkill = self { return true }
-        return false
+    /// rv's own files that outlive the hook: the agent skill and Pi's old
+    /// single-file guard.
+    var runsWithoutAHook: Bool {
+        switch self {
+        case .removeAgentSkill, .removeLegacyPiGuard: return true
+        default: return false
+        }
     }
 }
 

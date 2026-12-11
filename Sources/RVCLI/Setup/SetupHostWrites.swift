@@ -68,6 +68,7 @@ extension SetupRun {
                 write.companions,
                 host: write.host,
                 interpreter: interpreter,
+                rvPath: env.rvPath,
                 layout: layout,
                 files: files
             )
@@ -131,6 +132,7 @@ extension SetupRun {
         _ companions: [HostCompanionWrite],
         host: HookHost,
         interpreter: String?,
+        rvPath: String,
         layout: OwnedPaths,
         files: FileOps
     ) throws -> Bool {
@@ -186,6 +188,19 @@ extension SetupRun {
                     hooksPath: hooksPath,
                     files: files
                 )
+            case .piHostContext(let path):
+                wrote = try writeOwned(
+                    path: path,
+                    contents: PiPackage.hostContext(rvBinary: rvPath),
+                    existingData: files.readData(path),
+                    files: files
+                )
+            case .retireLegacyPiGuard(let path):
+                // Only rv's own old guard; a foreign file there stays.
+                wrote = PiLegacyGuard.isRVs(files.readData(path))
+                if wrote {
+                    files.removeFile(atPath: path)
+                }
             }
             if wrote {
                 wroteAny = true
