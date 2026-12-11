@@ -29,7 +29,8 @@ extension BoxAgentLaunchStaging {
         guard BoxHomeStage.isToken(token),
             let plan = launchPlan(
                 agent: agent, lease: lease, workspace: workspace, projectPathInBox: projectPathInBox,
-                hostHome: hostHome, now: now, githubAPISocket: BoxGitHubRelay.guestSocket, mcpBridge: mcpBridge)
+                hostHome: hostHome, now: now, githubAPISocket: BoxGitHubRelay.guestSocket, mcpBridge: mcpBridge,
+                linuxVM: true)
         else { return nil }
         guard BoxHomeStaging.writeStage(plan.home, stageRoot: stageRoot, folder: "\(stageRoot)/\(token)") else {
             return nil
@@ -58,7 +59,7 @@ extension BoxAgentLaunchStaging {
             BoxVMHomecoming.recordNextBaseline(layout: layout, boxRoot: workspace)
         }
         // Every agent's Mac-only servers: Claude's stand-ins go on its
-        // command line, Codex's and Antigravity's into the staged home.
+        // command line, Codex's, Antigravity's and OpenCode's into the staged home.
         let bridge = BoxMCPBridge.ensure(
             project: workspace, hostHome: hostHome, agent: agent, preferredPort: BoxWarmPorts.read(layout: layout)?.mcp)
         let token = BoxHomeStage.newToken()

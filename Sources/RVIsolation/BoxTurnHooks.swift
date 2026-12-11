@@ -23,7 +23,8 @@ enum BoxTurnHooks {
         case .codex:
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
             return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(codex(text).utf8))]
-        case .agy:
+        case .agy, .opencode:
+            // OpenCode's hooks travel in its plugin's context (``BoxOpenCodeHome``).
             return []
         }
     }

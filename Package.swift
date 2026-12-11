@@ -119,7 +119,8 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVUndo", dependencies: ["RVDomain"]),
     .target(
         name: "RVIsolation",
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore"],
+        // RVHooks: the OpenCode plugin a box of OpenCode gets (`BoxOpenCodeHome`).
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks"],
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
         exclude: [

@@ -13,12 +13,18 @@ import Foundation
 /// - Antigravity CLI (antigravity.google/docs/cli/reference):
 ///   `--dangerously-skip-permissions` ("auto-approve all tool permission
 ///   requests"); `--mode accept-edits|auto|plan` is the user's own choice.
+/// - OpenCode 2 (`@opencode/cli` 2.5.1, `packages/cli/src/commands/
+///   commands.ts`): `--auto` ("auto-approve permissions that are not
+///   explicitly denied"), taken by the TUI (the bare command) and by `run`
+///   only; `--yolo` and `--dangerously-skip-permissions` are hidden
+///   aliases. A `deny` rule the user wrote still denies.
 public enum BoxAgentMode {
     /// The flag that turns the agent's prompts and own sandbox off.
     public static func noPromptFlag(_ agent: BoxAgentLogin) -> String {
         switch agent {
         case .claude, .agy: "--dangerously-skip-permissions"
         case .codex: "--dangerously-bypass-approvals-and-sandbox"
+        case .opencode: "--auto"
         }
     }
 
@@ -31,6 +37,7 @@ public enum BoxAgentMode {
             ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--sandbox", "-s",
              "--ask-for-approval", "-a"]
         case .agy: ["--dangerously-skip-permissions", "--mode"]
+        case .opencode: ["--auto", "--yolo", "--dangerously-skip-permissions"]
         }
     }
 
@@ -47,6 +54,10 @@ public enum BoxAgentMode {
         case .agy:
             ["help", "install", "update", "mcp", "plugin", "models", "usage", "changelog", "conversations", "agents",
              "acp", "remote-control", "mic-serve"]
+        case .opencode:
+            // Every subcommand but `run` (`commands.ts`): none takes `--auto`.
+            ["upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "login", "mcp", "plugin", "models",
+             "stats", "mini", "session", "service", "reload", "machine", "pair", "serve", "help"]
         }
     }
 
@@ -64,6 +75,8 @@ public enum BoxAgentMode {
             return user
         }
         if let first = user.first, housekeeping(agent).contains(first) { return user }
+        // OpenCode's `run` takes the flag as its own, after the word.
+        if agent == .opencode, user.first == "run" { return ["run", noPromptFlag(agent)] + user.dropFirst() }
         return [noPromptFlag(agent)] + user
     }
 }
@@ -78,12 +91,20 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
     case codexAPIKey
     /// A Gemini API key for Antigravity, `GEMINI_API_KEY`.
     case geminiAPIKey
+    /// The model API keys OpenCode can use, at most one per OpenCode
+    /// provider, in ``OpenCodeProviderKey/all`` order. Never empty.
+    case openCodeKeys([OpenCodeProviderKey])
 
-    public var secretName: String {
+    /// The secret the login leases; for OpenCode's keys, the first.
+    public var secretName: String { secretNames.first ?? "" }
+
+    /// Every secret the login leases.
+    public var secretNames: [String] {
         switch self {
-        case .codexChatGPT: CodexChatGPTLogin.secretName
-        case .codexAPIKey: AgentLoginRecipe.codex.secretName
-        case .geminiAPIKey: AgentLoginRecipe.agy.secretName
+        case .codexChatGPT: [CodexChatGPTLogin.secretName]
+        case .codexAPIKey: [AgentLoginRecipe.codex.secretName]
+        case .geminiAPIKey: [AgentLoginRecipe.agy.secretName]
+        case .openCodeKeys(let keys): keys.map(\.secretName)
         }
     }
 
@@ -93,6 +114,7 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
         case .codexChatGPT: CodexChatGPTLogin.baseURLEnv
         case .codexAPIKey: "OPENAI_BASE_URL"
         case .geminiAPIKey: "GOOGLE_GEMINI_BASE_URL"
+        case .openCodeKeys(let keys): keys.first?.baseURLVariable ?? ""
         }
     }
 
@@ -111,6 +133,14 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
             return defined(AgentLoginRecipe.codex.secretName) ? .codexAPIKey : nil
         case .agy:
             return defined(AgentLoginRecipe.agy.secretName) ? .geminiAPIKey : nil
+        case .opencode:
+            // Only keys the gateway delivers: anything else would put a real
+            // value, not a placeholder, in the box.
+            let keys = OpenCodeProviderKey.chosen { name in
+                if case .gateway = configuration.secret(named: name)?.delivery { return true }
+                return false
+            }
+            return keys.isEmpty ? nil : .openCodeKeys(keys)
         }
     }
 }
@@ -146,6 +176,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         /// The project's Mac-only MCP bridge, for Codex's and Antigravity's
         /// stand-ins (``BoxMCPStandIns``); Claude's go on its command line.
         var mcpBridge: BoxMCPBridge.Endpoint?
+        /// The launch runs in rv's Linux micro-VM, not the Mac cage
+        /// (OpenCode's plugin context names the wall and keeps receipts there).
+        var linuxVM = false
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -175,7 +208,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         login: BoxAgentHeldLogin?, remote: GitHubRemote?, configuration: SecretsConfiguration
     ) -> [String] {
         var names: [String] = []
-        if let login { names.append(login.secretName) }
+        if let login { names += login.secretNames }
         if remote != nil, configuration.secret(named: BoxGitAccess.secretName) != nil {
             names.append(BoxGitAccess.secretName)
         }
@@ -194,7 +227,19 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
     public static func plan(_ input: Input, source: BoxHomeSource) -> BoxAgentLaunchPlan {
         var notes: [String] = []
         var login: BoxLoginStage?
-        if let held = input.login {
+        var openCodeKeys: [OpenCodeStandIn] = []
+        if case .openCodeKeys(let keys)? = input.login {
+            for key in keys {
+                if let standIn = OpenCodeStandIn(key, lease: input.lease) {
+                    openCodeKeys.append(standIn)
+                } else {
+                    notes.append("\(key.secretName) is not in this box's profile; OpenCode starts without it")
+                }
+            }
+        } else if input.agent == .opencode {
+            notes.append("rv holds no API key OpenCode can use; add one: rv login connect anthropic, "
+                + "or rv login connect codex for an OpenAI key")
+        } else if let held = input.login {
             if let placeholder = input.lease[held.secretName], let baseURL = input.lease[held.baseURLVariable] {
                 let credential: BoxLoginStage.Credential
                 if case .codexChatGPT(let account) = held {
@@ -229,6 +274,16 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         for file in BoxTurnHooks.files(input.agent, over: home) {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
+        }
+        if input.agent == .opencode {
+            for file in BoxOpenCodeHome.files(
+                over: home, keys: openCodeKeys, bridge: input.mcpBridge, wall: input.linuxVM ? .linux : .cage)
+            {
+                home.files.removeAll { $0.path == file.path }
+                home.files.append(file)
+            }
+            // Merged into rv's opencode.json above: one global config file.
+            home.files.removeAll { $0.path == BoxOpenCodeHome.configJSONCPath }
         }
         if input.agent == .claude { home.declarePluginMarketplaces(known: source.readFile(BoxPluginMarketplaces.knownPath)) }
         if let socket = input.githubAPISocket, let placeholder = input.lease[BoxGitHubAPI.secretName] {
@@ -279,6 +334,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             if trusted.contains(project) == false { trusted.append(project) }
             settings["trustedWorkspaces"] = trusted
             return BoxHomeStaging.json(settings).map { [BoxHomeFile(path: path, contents: $0)] } ?? []
+        case .opencode:
+            // No trust prompt; `--auto` (``BoxAgentMode``) answers the rest.
+            return []
         }
     }
 }
