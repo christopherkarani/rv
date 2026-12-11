@@ -42,7 +42,7 @@ enum BoxInk {
 
     private static func ink(_ glyph: Glyph, palette: Palette) -> String? {
         switch glyph {
-        case .rv: palette.heading
+        case .rv: palette.fact
         case .stopped: palette.deny
         case .watched: palette.mark
         case .done: palette.allow

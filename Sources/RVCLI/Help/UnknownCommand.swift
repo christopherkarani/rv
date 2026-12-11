@@ -63,12 +63,13 @@ public enum UnknownCommand {
     }
 
     /// The message as `rv` prints it on stderr: rv ink at a terminal, no
-    /// colour in a pipe, one JSON line under an agent.
+    /// colour in a pipe, one JSON line to an agent. A person at a terminal
+    /// always gets words, even in a shell an agent started (Chris saw JSON).
     public static func message(arguments: [String], environment: [String: String], stderrIsTTY: Bool) -> String? {
         message(
             arguments: arguments,
             palette: BoxInk.palette(isTerminal: stderrIsTTY, environment: environment),
-            agent: AgentHostMarkers.underAnAgent(in: environment))
+            agent: stderrIsTTY == false && AgentHostMarkers.underAnAgent(in: environment))
     }
 
     /// The front door's words: a typo two letters off one of these still

@@ -60,6 +60,15 @@ struct UnknownCommandTests {
         #expect((UnknownCommand.message(arguments: ["x\u{1B}"], agent: true) ?? "").contains("\u{1B}") == false)
     }
 
+    @Test func aPersonAtATerminalGetsWordsEvenUnderAgentMarkers() {
+        let env = ["CLAUDECODE": "1", "TERM": "xterm-256color"]
+        let atTerminal = UnknownCommand.message(arguments: ["lnk"], environment: env, stderrIsTTY: true) ?? ""
+        #expect(atTerminal.contains("{") == false)
+        #expect(atTerminal.contains("No command"))
+        let piped = UnknownCommand.message(arguments: ["lnk"], environment: env, stderrIsTTY: false) ?? ""
+        #expect(piped.hasPrefix("{\"status\":\"error\""))
+    }
+
     @Test func editDistanceCountsATranspositionOnce() {
         #expect(UnknownCommand.editDistance("stauts", "status") == 1)
         #expect(UnknownCommand.editDistance("", "abc") == 3)

@@ -110,7 +110,12 @@ struct KeysGlanceTests {
         events.append(Self.call("ANTHROPIC_API_KEY", runtime: "r4", at: 10))
         let report = KeysGlance.report([Self.fourKeys[3]], events: events, now: Self.now)
         #expect(report.keys[0].state == .working)
-        #expect(report.next == "rv run --secret ANTHROPIC_API_KEY -- <command>")
+        // With every key working, the next step is an everyday word.
+        #if os(macOS)
+        #expect(report.next == "rv claude")
+        #else
+        #expect(report.next == "rv keys add")
+        #endif
     }
 
     @Test func refusalsMatchTheUpstreamPath() {

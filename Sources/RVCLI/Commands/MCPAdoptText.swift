@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVMCP
+import RVTheme
 
 /// The words of `rv mcp add` and `rv mcp remove`, from the MCP gateway page
 /// (v6) and the "rv mcp add, reimagined" page: `◆` rv speaking, `✓` through
@@ -41,9 +42,9 @@ enum MCPAdoptText {
 
     static func plural(_ count: Int, _ noun: String) -> String { count == 1 ? "1 \(noun)" : "\(count) \(noun)s" }
 
-    /// `0.4s`.
+    /// `[0.4s]`, rv ink's bracketed time.
     static func seconds(_ interval: TimeInterval) -> String {
-        String(format: "%.1fs", max(0, interval))
+        Ink.timing(interval)
     }
 
     // MARK: - The summary
@@ -58,8 +59,7 @@ enum MCPAdoptText {
         let timing = took.map { "  " + seconds($0) } ?? ""
         let joins: (Int, String, String)? = joining.isEmpty
             ? nil
-            : (joining.count, joining.count == 1 ? "app gets rv" : "apps get rv",
-               joining.map(\.displayName).joined(separator: " · ") + " · one entry serves every server")
+            : (joining.count, joining.count == 1 ? "app gets rv" : "apps get rv", appList(joining))
         guard survey.found > 0 else {
             return ["\(Glyph.rv.rawValue) rv found no MCP servers in \(hostList(hosts))\(timing)"]
                 + table([joins].compactMap { $0 })
@@ -119,6 +119,16 @@ enum MCPAdoptText {
             let padded = label + String(repeating: " ", count: labelWidth - label.count)
             return "  \(number)  \(padded)  \(detail)"
         }
+    }
+
+    /// `Claude Code · Cursor · Codex · one entry serves every server`, or
+    /// with more than three apps `Claude Code · Cursor · +7 more`, so the
+    /// row never wraps mid-word.
+    static func appList(_ hosts: [MCPHost]) -> String {
+        guard hosts.count > 3 else {
+            return hosts.map(\.displayName).joined(separator: " · ") + " · one entry serves every server"
+        }
+        return hosts.prefix(2).map(\.displayName).joined(separator: " · ") + " · +\(hosts.count - 2) more"
     }
 
     /// `Codex 10 · Windsurf 4`.

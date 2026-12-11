@@ -183,11 +183,14 @@ enum KeysGlance {
     }
 
     static func fallbackNext(_ secrets: [SecretDefinition]) -> String {
+        // rv ink: the next step is an everyday word. With keys kept, the
+        // next thing is an agent that uses them without seeing them.
         if secrets.isEmpty { return "\(CommandVocabulary.program) \(CommandVocabulary.Alias.keysAdd.rawValue)" }
-        if let runnable = secrets.first(where: SecretsRun.runsWithRVRun) {
-            return "rv run --secret \(DisplayedText.field(runnable.name)) -- <command>"
-        }
-        return "\(CommandVocabulary.Command.secrets.invocation) describe"
+        #if os(macOS)
+        return CommandVocabulary.Command.claude.invocation
+        #else
+        return "\(CommandVocabulary.program) \(CommandVocabulary.Alias.keysAdd.rawValue)"
+        #endif
     }
 
     static func iso(_ date: Date) -> String {

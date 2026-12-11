@@ -6,6 +6,7 @@ import Glibc
 import Foundation
 import RVDomain
 import RVMCP
+import RVTheme
 
 /// One question `rv mcp add` asks before the owner confirmation, for a
 /// conflict rv can fix itself once the person picks: a name clash with a
@@ -110,11 +111,13 @@ enum MCPTerminalPicker {
     static func ask(_ question: MCPAdoptQuestion) -> Int? {
         var selected = 0
         let paint = { (text: String) in MCPAdoptRun.paint(text) }
+        // rv ink: the option under the cursor in blue, the rest grey.
+        let ink = Ink(BoxInk.palette(isTerminal: isatty(STDOUT_FILENO) == 1, environment: ProcessInfo.processInfo.environment))
         func draw(first: Bool) {
             var out = ""
             if first == false { out += "\u{1B}[\(question.options.count)A" }
             for (index, option) in question.options.enumerated() {
-                let line = index == selected ? "  \u{276F} \(option)" : "    \(option)"
+                let line = index == selected ? "  " + ink.command("\u{276F} \(option)") : "    " + ink.detail(option)
                 out += "\r\u{1B}[2K" + line + "\n"
             }
             write(out)
