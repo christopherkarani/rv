@@ -10,6 +10,7 @@ enum RVDWorkspaceSweep {
 
     /// Only for the owner's own rvd; a test HOME never sweeps the machine.
     static func start(log: @escaping @Sendable (String) -> Void) {
+        log("rvd: watching for stranded rv volumes every \(interval)s")
         schedule(after: 0, previous: WorkspaceSweepReport(), log: log)
     }
 
