@@ -202,6 +202,64 @@ private func fixtureLoginHome() throws -> URL {
     }
 }
 
+@Test func setup_piOnly_writesThePackageFolderAndRetiresTheOldGuard() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
+        // rv's old single-file guard, and a foreign extension beside it.
+        let extensions = (layout.piLegacyGuard as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: extensions, withIntermediateDirectories: true)
+        let legacy = "spawn(RV_BINARY, [\"hook\", \"--host\", host]); const T = \"rv-decision\";\n"
+        try legacy.write(toFile: layout.piLegacyGuard, atomically: true, encoding: .utf8)
+        let foreign = extensions + "/mine.ts"
+        try "export default function () {}\n".write(toFile: foreign, atomically: true, encoding: .utf8)
+
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
+        #expect(outcome.exitCode == 0)
+        let index = try String(contentsOfFile: layout.piExtension, encoding: .utf8)
+        #expect(index == (try HookHost.pi.adapterResource().rendered(rvPath: "/tmp/rv-bin/rv")))
+        #expect(index == PiPackage.index(rvBinary: "/tmp/rv-bin/rv"))
+        #expect(layout.piExtension.hasSuffix("/.pi/agent/extensions/rv/index.ts"))
+        let manifest = try String(contentsOfFile: layout.piPackageManifest, encoding: .utf8)
+        #expect(manifest == PiPackage.manifest)
+        #expect(manifest.contains("\"./index.ts\""))
+        let context = try String(contentsOfFile: layout.piPackageContext, encoding: .utf8)
+        #expect(context == "{\"mode\":\"host\",\"rvBinary\":\"/tmp/rv-bin/rv\"}\n")
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard) == false)
+        #expect(FileManager.default.fileExists(atPath: foreign))
+
+        let uninstall = SetupRun.uninstall(env(home: home, launchctl: launchctl))
+        #expect(uninstall.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: layout.piPackageDirectory) == false)
+        #expect(FileManager.default.fileExists(atPath: foreign))
+    }
+}
+
+@Test func setup_piLeavesAForeignRvGuardTs() throws {
+    try withTempHome { home, layout, launchctl in
+        let extensions = (layout.piLegacyGuard as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: extensions, withIntermediateDirectories: true)
+        try "// someone else's guard\n".write(toFile: layout.piLegacyGuard, atomically: true, encoding: .utf8)
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
+        #expect(outcome.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: layout.piExtension))
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard))
+        _ = SetupRun.uninstall(env(home: home, launchctl: launchctl))
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard))
+    }
+}
+
+@Test func uninstall_removesAnOldPiGuardWithNoPackage() throws {
+    try withTempHome { home, layout, launchctl in
+        let extensions = (layout.piLegacyGuard as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: extensions, withIntermediateDirectories: true)
+        let legacy = "spawn(RV_BINARY, [\"hook\", \"--host\", host]); const T = \"rv-decision\";\n"
+        try legacy.write(toFile: layout.piLegacyGuard, atomically: true, encoding: .utf8)
+        let uninstall = SetupRun.uninstall(env(home: home, launchctl: launchctl))
+        #expect(uninstall.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard) == false)
+    }
+}
+
 @Test func setup_codexOnly_writesAdapterAndMergesHooksJSON() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(atPath: layout.codexDirectory, withIntermediateDirectories: true)
