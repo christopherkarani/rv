@@ -144,14 +144,23 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
 
     private static func denial(_ event: AuditEvent) -> AuditReasonCode {
         switch event.kind {
-        case .commandDenied: return command(event)
-        case .egressDenied: return event.reason.flatMap(egress(reason:)) ?? .egressDeniedOther
-        case .mcpCall: return mcpCall(policy: event.detail["policy"], reason: event.reason)
-        case .mcpApproval: return mcpApproval(event)
-        case .secretUse, .secretMisuse: return event.detail["refusal"].flatMap(secret(refusal:)) ?? .secretRefusedOther
-        case .admission: return event.detail["authorization"] == "rejected" ? .admissionRejected : .admissionDenied
-        case .ownerAction: return .ownerRefused
-        default: return event.kind.matches("agent") ? .agentRefused : .deniedOther
+        case .fixed(let fixed):
+            switch fixed {
+            case .commandDenied: return command(event)
+            case .egressDenied: return event.reason.flatMap(egress(reason:)) ?? .egressDeniedOther
+            case .mcpCall: return mcpCall(policy: event.detail["policy"], reason: event.reason)
+            case .mcpApproval: return mcpApproval(event)
+            case .secretUse, .secretMisuse: return event.detail["refusal"].flatMap(secret(refusal:)) ?? .secretRefusedOther
+            case .admission: return event.detail["authorization"] == "rejected" ? .admissionRejected : .admissionDenied
+            case .ownerAction: return .ownerRefused
+            case .commandObserved, .commandOverride, .egressObserved, .egressUpload, .runtimeSession, .runtimeStarted,
+                 .runtimeEnded, .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged,
+                 .auditGap:
+                return .deniedOther
+            }
+        case .agent: return .agentRefused
+        case .workspace: return .deniedOther
+        case .unrecognized(let raw): return raw == "agent" ? .agentRefused : .deniedOther
         }
     }
 

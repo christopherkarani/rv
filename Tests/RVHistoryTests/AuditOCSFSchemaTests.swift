@@ -113,27 +113,21 @@ struct AuditOCSFSchemaTests {
         #expect(sampled.contains { $0.matches("agent") })
     }
 
-    /// `allCases` is a hand-kept list: read the declarations so a new
-    /// `static let` kind that is not listed (and so has no sample) fails.
-    @Test func allCasesListsEveryDeclaredKind() throws {
-        let source = try String(
-            contentsOf: Self.repository.appendingPathComponent("Sources/RVHistory/AuditEvent.swift"), encoding: .utf8)
-        let pattern = try Regex(#"static let \w+ = AuditEventKind\(rawValue: "([^"]+)"\)"#)
-        let declared = Set(source.matches(of: pattern).compactMap { $0.output[1].substring.map(String.init) })
-        #expect(declared.isEmpty == false)
-        #expect(declared == Set(AuditEventKind.allCases.map(\.rawValue)))
-        #expect(AuditEventKind.allCases.count == declared.count)
-    }
-
-    /// Kinds are declared in one place, so the two checks above see them all.
+    /// Kinds are declared in one place, so the check above sees them all:
+    /// no writer mints a kind from a string literal, and only RVHistory
+    /// builds an `.unrecognized` kind (from what it reads).
     @Test func noKindIsMintedOutsideItsDeclaration() throws {
         let sources = Self.repository.appendingPathComponent("Sources", isDirectory: true)
+        let history = sources.appendingPathComponent("RVHistory", isDirectory: true).standardizedFileURL.path + "/"
         let files = try #require(FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
         var offenders: [String] = []
         for case let file as URL in files where file.pathExtension == "swift" {
             guard file.lastPathComponent != "AuditEvent.swift" else { continue }
             let text = try String(contentsOf: file, encoding: .utf8)
             if text.contains("AuditEventKind(rawValue: \"") { offenders.append(file.lastPathComponent) }
+            if file.standardizedFileURL.path.hasPrefix(history) == false, text.contains(".unrecognized(") {
+                offenders.append(file.lastPathComponent)
+            }
         }
         #expect(offenders.isEmpty, "declare these kinds in AuditEvent.swift: \(offenders)")
     }

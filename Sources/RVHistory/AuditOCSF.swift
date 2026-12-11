@@ -139,29 +139,34 @@ public enum AuditOCSF {
     }
 
     static func mappedClass(_ event: AuditEvent) -> Class {
-        let kind = event.kind
-        if kind == .mcpCall || kind == .mcpApproval || kind == .secretUse {
-            return Class(uid: 6003, name: "API Activity", category: 6, categoryName: "Application Activity", activity: 99, activityName: "Other", profiles: hostProfiles)
-        }
-        if kind == .secretMisuse {
-            return Class(uid: 2004, name: "Detection Finding", category: 2, categoryName: "Findings", activity: 1, activityName: "Create", profiles: securityControlProfiles)
-        }
-        if kind == .policyChanged || kind == .policyManaged || kind == .configChanged {
-            return Class(uid: 5019, name: "Device Config State Change", category: 5, categoryName: "Discovery", activity: 1, activityName: "Log", profiles: hostProfiles)
-        }
-        if kind == .egressDenied {
-            return Class(uid: 4001, name: "Network Activity", category: 4, categoryName: "Network Activity", activity: 5, activityName: "Refuse", profiles: securityControlProfiles)
-        }
-        if kind == .egressObserved {
-            return Class(uid: 4001, name: "Network Activity", category: 4, categoryName: "Network Activity", activity: 6, activityName: "Traffic", profiles: securityControlProfiles)
-        }
-        if kind == .commandDenied || kind == .commandObserved {
-            return Class(uid: 1007, name: "Process Activity", category: 1, categoryName: "System Activity", activity: 1, activityName: "Launch", profiles: securityControlProfiles)
-        }
         let lifecycle = Class(uid: 6002, name: "Application Lifecycle", category: 6, categoryName: "Application Activity", activity: 99, activityName: "Other", profiles: hostProfiles)
-        if kind == .runtimeStarted { return Class(uid: 6002, name: lifecycle.name, category: 6, categoryName: lifecycle.categoryName, activity: 3, activityName: "Start", profiles: hostProfiles) }
-        if kind == .runtimeEnded { return Class(uid: 6002, name: lifecycle.name, category: 6, categoryName: lifecycle.categoryName, activity: 4, activityName: "Stop", profiles: hostProfiles) }
-        return lifecycle
+        switch event.kind {
+        case .fixed(let fixed):
+            switch fixed {
+            case .mcpCall, .mcpApproval, .secretUse:
+                return Class(uid: 6003, name: "API Activity", category: 6, categoryName: "Application Activity", activity: 99, activityName: "Other", profiles: hostProfiles)
+            case .secretMisuse:
+                return Class(uid: 2004, name: "Detection Finding", category: 2, categoryName: "Findings", activity: 1, activityName: "Create", profiles: securityControlProfiles)
+            case .policyChanged, .policyManaged, .configChanged:
+                return Class(uid: 5019, name: "Device Config State Change", category: 5, categoryName: "Discovery", activity: 1, activityName: "Log", profiles: hostProfiles)
+            case .egressDenied:
+                return Class(uid: 4001, name: "Network Activity", category: 4, categoryName: "Network Activity", activity: 5, activityName: "Refuse", profiles: securityControlProfiles)
+            case .egressObserved:
+                return Class(uid: 4001, name: "Network Activity", category: 4, categoryName: "Network Activity", activity: 6, activityName: "Traffic", profiles: securityControlProfiles)
+            case .commandDenied, .commandObserved:
+                return Class(uid: 1007, name: "Process Activity", category: 1, categoryName: "System Activity", activity: 1, activityName: "Launch", profiles: securityControlProfiles)
+            case .runtimeStarted:
+                return Class(uid: 6002, name: lifecycle.name, category: 6, categoryName: lifecycle.categoryName, activity: 3, activityName: "Start", profiles: hostProfiles)
+            case .runtimeEnded:
+                return Class(uid: 6002, name: lifecycle.name, category: 6, categoryName: lifecycle.categoryName, activity: 4, activityName: "Stop", profiles: hostProfiles)
+            // Today's classification (the old fallthrough), not a reviewed choice.
+            case .commandOverride, .egressUpload, .admission, .runtimeSession, .mcpToolChanged, .mcpHostsUngoverned,
+                 .ownerAction, .auditGap:
+                return lifecycle
+            }
+        case .workspace, .agent, .unrecognized:
+            return lifecycle
+        }
     }
 
     static func status(_ decision: AuditDecision) -> (Int, String) {
