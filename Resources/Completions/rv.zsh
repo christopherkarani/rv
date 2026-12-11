@@ -47,6 +47,7 @@ _rv() {
     'keep:Keep the key on your clipboard'
     'secrets:Secrets agents use through placeholders'
     'keys:Every key at a glance'
+    'auth:Sign in to apps and agents: login, logout, status'
     'login:App logins agents use through rv'
     'mcp:Find, review, and govern MCP servers'
     'connect:Link this machine to an rv Console; status shows last sent, lag, errors'

@@ -102,7 +102,7 @@ Values can also come from 1Password, Vault, AWS Secrets Manager, GCP,
 Azure, Infisical or Bitwarden, or an OAuth token minted by rv: write the
 `source` in `secrets.json` by hand (`rv help secrets` lists the source
 kinds). On Linux the Keychain-backed sources (`rv secrets add`,
-`rv login connect`) need `secret-tool`; without it:
+`rv auth login`) need `secret-tool`; without it:
 
 ```text
 rv secrets set: could not store OPENAI_API_KEY (no secret store: rv keeps values in the Secret Service through secret-tool; install libsecret-tools and a keyring such as gnome-keyring); its definition was saved to secrets.json, but the value you gave was not stored: once the Secret Service keyring is available, run this command again or `rv secrets add OPENAI_API_KEY` to store it
@@ -262,7 +262,7 @@ Rules, from the source:
 
 ## App logins, once
 
-`rv login connect vercel` imports the Vercel or
+`rv auth login vercel` imports the Vercel or
 GitHub login you already have (CLI auth file, token variable, or
 `gh auth token`; paste as fallback) into the Keychain as a gateway
 secret, so agents use it through rv instead of logging in again.
@@ -271,8 +271,8 @@ Keyring, KWallet, KeePassXC) through `secret-tool` (package
 `libsecret-tools`), which needs a session bus and an unlocked keyring;
 the hook guard refuses an agent's own `secret-tool` and Secret Service
 D-Bus calls, since that keyring has no per-app prompt.
-`rv login list` / `check` report status and fingerprints, never values;
-`rv login logout <app>` removes it.
+`rv auth` / `check` report status and fingerprints, never values;
+`rv auth logout <app>` removes it.
 
 ## Vault addresses
 

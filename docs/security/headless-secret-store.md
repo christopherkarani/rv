@@ -2,7 +2,7 @@
 
 Status: design only. No product code. Needs the owner's security review.
 
-On Linux rv keeps secret values (`rv secrets set`, `rv login connect`,
+On Linux rv keeps secret values (`rv secrets set`, `rv auth login`,
 `rv mcp import`, `keychain` sources) in the freedesktop Secret Service
 through `secret-tool` (`Sources/RVIsolation/SecretServiceStore.swift`).
 That needs a D-Bus session bus and an unlocked keyring. Cloud containers,

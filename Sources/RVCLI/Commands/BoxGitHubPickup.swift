@@ -4,8 +4,8 @@ import RVFileStore
 /// `rv claude|codex|agy` takes the user's existing GitHub login the way
 /// it takes their MCP servers (zero setup, decided 2026-12-09): when rv
 /// holds no GitHub login and gh on the Mac is signed in (or GH_TOKEN /
-/// GITHUB_TOKEN is set), the login is stored as `rv login connect github`
-/// would, so git and gh in the box get their stand-ins. `rv login logout
+/// GITHUB_TOKEN is set), the login is stored as `rv auth login github`
+/// would, so git and gh in the box get their stand-ins. `rv auth logout
 /// github` leaves a marker so it is never taken again until the user
 /// connects it themselves.
 enum BoxGitHubPickup {
@@ -28,12 +28,12 @@ enum BoxGitHubPickup {
         FileManager.default.fileExists(atPath: declinedURL(configDirectory: configDirectory).path)
     }
 
-    /// Called by `rv login logout github`.
+    /// Called by `rv auth logout github`.
     static func markDeclined(configDirectory: URL) {
-        _ = OwnerOnlyFile.write(Data("logged out with rv login logout github\n".utf8), to: declinedURL(configDirectory: configDirectory))
+        _ = OwnerOnlyFile.write(Data("logged out with rv auth logout github\n".utf8), to: declinedURL(configDirectory: configDirectory))
     }
 
-    /// Called by `rv login connect github`.
+    /// Called by `rv auth login github`.
     static func clearDeclined(configDirectory: URL) {
         try? FileManager.default.removeItem(at: declinedURL(configDirectory: configDirectory))
     }
@@ -50,7 +50,7 @@ enum BoxGitHubPickup {
         case .success:
             say("  ✓ GitHub from your \(acquired.origin.replacingOccurrences(of: "imported from ", with: "")) · git and gh in boxes use it\n")
         case .failure(let failure):
-            say("  ◐ GitHub not connected (\(failure.message)) · rv login connect github\n")
+            say("  ◐ GitHub not connected (\(failure.message)) · rv auth login github\n")
         }
     }
 }

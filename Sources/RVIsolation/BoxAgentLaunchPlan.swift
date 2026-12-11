@@ -204,10 +204,10 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
                 }
                 login = BoxLoginStage(agent: input.agent, placeholder: placeholder, baseURL: baseURL, credential: credential)
             } else {
-                notes.append("\(held.secretName) is not in this box's profile; add it: rv login connect \(input.agent.rawValue)")
+                notes.append("\(held.secretName) is not in this box's profile; add it: rv auth login \(input.agent.rawValue)")
             }
         } else if input.agent.recipe.holdsLogin {
-            notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv login connect \(input.agent.rawValue)")
+            notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv auth login \(input.agent.rawValue)")
         }
         var git: (remote: GitHubRemote, gatewayURL: String, placeholder: String)?
         if let remote = input.remote, let placeholder = input.lease[BoxGitAccess.secretName],

@@ -28,10 +28,10 @@ struct BoxStartLineTests {
     @Test func onlyWhatNeedsYouFollowsTheLine() {
         let summary = BoxStartSummary(agent: "claude")
         let text = BoxStartLine.text(
-            summary, wall: .linux, keys: 0, seconds: 1, firstStart: true, next: "rv login connect claude", palette: plain)
+            summary, wall: .linux, keys: 0, seconds: 1, firstStart: true, next: "rv auth login claude", palette: plain)
         #expect(text.split(separator: "\n").count == 3)
         #expect(text.contains("Ctrl-] d steps away"))
-        #expect(text.hasSuffix("→ rv login connect claude\n"))
+        #expect(text.hasSuffix("→ rv auth login claude\n"))
     }
 
     /// Started below the project, the line names the folder it boxed.

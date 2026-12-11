@@ -61,7 +61,8 @@ struct CommandAliasTests {
     func parsesAsTarget(_ alias: CommandVocabulary.Alias) throws {
         // A host for `<host>`, a name for `secrets add`.
         let hosted = alias.runs.contains(CommandVocabulary.Alias.hostSlot)
-        let sample = hosted ? ["claude"] : alias == .secretsAdd ? ["GH_TOKEN"] : []
+        let sample = hosted ? ["claude"] : alias == .secretsAdd ? ["GH_TOKEN"]
+            : [.authLogin, .authLogout].contains(alias) ? ["github"] : []
         let new = try RV.parseAsRoot(CommandAlias.expanded(alias.words + sample))
         let old = try RV.parseAsRoot(alias.runs.map { $0 == CommandVocabulary.Alias.hostSlot ? "claude" : $0 } + (hosted ? [] : sample))
         #expect(type(of: new) == type(of: old))

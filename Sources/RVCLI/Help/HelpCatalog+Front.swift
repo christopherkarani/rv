@@ -71,7 +71,7 @@ extension HelpCatalog {
                 HelpRow(name: "policy, tune", description: "Rules as files; teach the judge (off)"),
             ]),
             HelpSection(heading: "Keys and MCP", rows: [
-                HelpRow(name: "keys, keep, secrets, login", description: "keys add is keep; every option; app logins"),
+                HelpRow(name: "keys, keep, secrets, auth", description: "keys add is keep; every option; app sign-ins"),
                 HelpRow(name: "mcp", description: "MCP servers behind rv"),
             ]),
             HelpSection(heading: "Install and team", rows: [
