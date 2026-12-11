@@ -104,6 +104,7 @@ extension SetupRun {
         // bootout must leave a whole install (rv, rvd, packs) behind, never
         // a running rvd whose binaries are half gone.
         if servicesStopped == false {
+            AgentWatch.stop(env: env)
             phases.serviceStarting()
             do {
                 try stopServices(
@@ -173,6 +174,7 @@ extension SetupRun {
             ]
         )
         removedPaths.append(contentsOf: binPaths)
+        removedPaths.append(contentsOf: AgentWatch.ownedFiles(layout: layout))
         removedPaths.append(layout.approvalsApp)
         if entersConfig {
             // Hooks are detached and rvd is stopped: with rv gone, "rvd never

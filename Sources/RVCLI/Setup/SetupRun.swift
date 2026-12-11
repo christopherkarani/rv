@@ -307,6 +307,7 @@ enum SetupRun {
         _ env: SetupEnvironment,
         force: Bool,
         guardRequest: SetupGuardRequest,
+        startsService: Bool = true,
         phases: inout Phases
     ) throws(SetupError) -> SetupPerformed {
         var env = env
@@ -335,7 +336,15 @@ enum SetupRun {
             missingInterpreters: pinInterpreters(
                 installations: installations, offHosts: offHosts, force: force, env: &env)
         )
-        let report = try HostLifecycle.attach(plan, env: env, layout: layout, files: files, phases: &phases)
+        var steps = plan
+        if startsService == false {
+            // The agent watch's run: rvd is already answering; never restart it.
+            steps.steps.removeAll { [.createConfigDirectory, .writeLaunchAgent, .skipLaunchAgent].contains($0) }
+        }
+        let report = try HostLifecycle.attach(steps, env: env, layout: layout, files: files, phases: &phases)
+        if startsService, env.managesService {
+            AgentWatch.install(env: env, layout: layout, files: files)
+        }
         return SetupPerformed(report: report, before: installations)
     }
 

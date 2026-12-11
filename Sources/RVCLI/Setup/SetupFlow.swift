@@ -209,6 +209,7 @@ extension SetupEnvironment {
         setup.currentRvdAnswers = ServiceReadiness.liveCurrent(home: home, rvdPath: setup.rvdPath)
         if setup.managesService {
             setup.proof = SetupProof.live(home: home)
+            setup.watchesAgents = true
         }
         setup.shellEnvironment = environment.filter { $0.key == "ZDOTDIR" || $0.key == "XDG_CONFIG_HOME" }
         let rvdLog = RVDLogFile.path(home: home.rawValue)

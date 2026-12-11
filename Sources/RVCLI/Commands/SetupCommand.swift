@@ -38,9 +38,15 @@ struct Setup: AsyncParsableCommand {
     @Flag(name: .customLong("details"), help: "Every agent rv knows and whether rv guards it. Changes nothing.")
     var details = false
 
+    @Flag(name: .customLong("background"), help: .hidden)
+    var background = false
+
     func validate() throws {
         if dryRun && (json || robot) {
             throw ValidationError("--dry-run prints text only; drop --json/--robot")
+        }
+        if background && (json || robot || dryRun || force || observe || details) {
+            throw ValidationError("--background takes no other flag")
         }
         if details && (json || robot || dryRun || force || observe) {
             throw ValidationError("--details only shows each agent; use it on its own")
@@ -48,6 +54,11 @@ struct Setup: AsyncParsableCommand {
     }
 
     func run() async throws {
+        if background {
+            // The agent watch's run: no output, never --force (`AgentWatch`).
+            guard let env = SetupEnvironment.live() else { throw ExitCode(1) }
+            throw ExitCode(SetupRun.background(env).exitCode)
+        }
         if details {
             guard let env = SetupEnvironment.live() else {
                 try CommandContext.failHomeMissing(command: "setup")

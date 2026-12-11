@@ -75,6 +75,9 @@ struct SetupEnvironment {
     /// `ZDOTDIR` and `XDG_CONFIG_HOME`, where install.sh put its PATH line
     /// (`InstallerPathLine`). Default none: `~/.zshrc`, `~/.config`.
     var shellEnvironment: [String: String] = [:]
+    /// Setup installs the agent watch (`AgentWatch`). Default false
+    /// (tests); live: true.
+    var watchesAgents = false
     /// The last line of rvd's log, shown when rvd did not answer.
     var rvdLogTail: () -> String? = { nil }
     /// One immediate health round-trip, no wait: does a trusted rvd answer
