@@ -221,7 +221,7 @@ enum ReleaseNotes {
     }
 
     static let byVersion: [String: [ReleaseNote]] = [
-        "0.4.0": [
+        "0.3.1": [
             ReleaseNote("rv claude, rv codex, rv agy: your agent gets its own computer"),
             ReleaseNote("rv undo rewinds what the agent did in its last turn"),
             ReleaseNote("Claude signs itself in inside the box; one sign-in for every box"),

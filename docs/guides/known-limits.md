@@ -9,7 +9,7 @@ measurements; they were not run for these guides.
 
 ## Releases and platforms
 
-- **Signed releases.** The newest release, v0.4.0, is signed and notarized
+- **Signed releases.** The newest release, v0.3.1, is signed and notarized
   on macOS, and the installer checks `SHA256SUMS` against rv's release key.
   See [Install](install.md#release-status-read-this-first).
 - **Linux needs glibc 2.35 or later** (Ubuntu 22.04+, Debian 12+, Fedora
