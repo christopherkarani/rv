@@ -73,6 +73,13 @@ public enum RVDProcess {
         listeners.xpc.start()
         watchdog.start()
         RVDLifecycle.armStateMarker()
+        #if os(macOS)
+        if RVDLifecycle.stateMarkerPath() != nil {
+            RVDWorkspaceSweep.start { line in
+                try? FileHandle.standardError.write(contentsOf: Data(RVDLogFile.line(line).utf8))
+            }
+        }
+        #endif
         RVDLifecycle.serving(backoff)
         RunLoop.main.run()
     }
