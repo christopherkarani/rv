@@ -53,23 +53,87 @@ struct LogRendererTests {
         }
     }
 
-    @Test("a run line sits above its run's rows, plain, and fits the width")
-    func runLines() {
+    /// Two runs and a row with no run: the runs table, then the row.
+    static func withRuns() -> LogViewModel {
+        var first = fixture[0]
+        first.session = "3f2a9c1e-77aa-4bb0"
+        var third = fixture[2]
+        third.session = "3f2a9c1e-77aa-4bb0"
+        var watched = fixture[5]
+        watched.session = "9f2e0d11"
+        return LogViewModel(entries: [first, third, watched, fixture[4]], query: LogQuery(), now: now, calendar: utc)
+    }
+
+    @Test("rv log is a runs table: run, agent, age, stopped; rows with no run below it")
+    func runsTable() {
+        let model = Self.withRuns()
+        #expect(model.runs.map(\.shortID) == ["3f2a9", "9f2e0"])
+        let plain = LogRenderer().render(LogFrame(model: model, columns: 80, seconds: 0.024), palette: colorOffPalette)
+        #expect(plain.joined(separator: "\n") == Self.runsGolden)
+        Self.expectFits(LogRenderer().render(LogFrame(model: model, columns: 60), palette: colorOffPalette), 60)
+    }
+
+    static let runsGolden = """
+        > 2 runs and 1 row with no run on this Mac, today [24ms]
+
+          run     agent    age   stopped
+          3f2a9   claude   28m   1 ◐ 1
+          9f2e0   claude   3h    ◐ 1
+
+          with no run
+          12:15  cursor  ✕ Stopped  core.secrets:id-ed25519  Read …h/id_ed25519  e41-0b7
+
+          2 stopped · 2 would stop
+
+        > One run in full: rv log 3f2a9  · your week: rv log week
+        """
+
+    @Test("rv ink: grey header, > and time; stops red, would-stops amber, none grey; commands blue")
+    func runsInk() {
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let ink = Ink(palette)
+        let painted = LogRenderer().render(LogFrame(model: Self.withRuns(), columns: 80, seconds: 0.024), palette: palette)
+        #expect(painted[0] == ink.detail(">") + " 2 runs and 1 row with no run on this Mac, today " + ink.detail("[24ms]"))
+        #expect(painted.contains("  " + ink.detail("run     agent    age   stopped")))
+        #expect(painted.contains("  3f2a9   claude   28m   " + ink.bad("1") + " " + ink.warn("◐ 1")))
+        #expect(painted.contains { $0.hasSuffix(ink.command("rv log 3f2a9") + "  · your week: " + ink.command("rv log week")) })
+        var none = Self.fixture[0]
+        none.session = "aaaaaaaa"
+        none.isJudge = true
+        none.stopped = false
+        let folded = LogViewModel(entries: [none], query: LogQuery(), now: Self.now, calendar: Self.utc)
+        // A run whose only rows are folded judge notes is listed with a grey dash.
+        #expect(folded.runs.first?.stopped == 0 && folded.runs.first?.wouldStop == 0)
+        let dash = LogRenderer().render(LogFrame(model: folded, columns: 80), palette: palette)
+        #expect(dash.contains("  aaaaa   claude   28m   " + ink.detail("–")))
+    }
+
+    @Test("rv log <run>: that run's rows under a ◆ heading; a prefix names it, two runs under one prefix name neither")
+    func oneRun() {
         var first = Self.fixture[0]
         first.session = "3f2a9c1e-77aa-4bb0"
-        var third = Self.fixture[2]
-        third.session = "3f2a9c1e-77aa-4bb0"
-        let model = LogViewModel(entries: [first, third], query: LogQuery(), now: Self.now, calendar: Self.utc)
-        let plain = LogRenderer().render(LogFrame(model: model, columns: 80), palette: colorOffPalette)
-        let runLine = plain.firstIndex(of: "  run 3f2a9c1e · claude")
-        #expect(runLine != nil)
-        #expect(plain.firstIndex { $0.contains("git reset --hard") } == runLine.map { $0 + 1 })
-        #expect(plain.filter { $0.hasPrefix("  run ") }.count == 1)
-        Self.expectFits(LogRenderer().render(LogFrame(model: model, columns: 60), palette: colorOffPalette), 60)
-        // Plain even in color: only glyphs carry ink.
-        let palette = Palette(for: ColorCapability(colorsEnabled: true))
-        let painted = LogRenderer().render(LogFrame(model: model, columns: 80), palette: palette)
-        #expect(painted.contains("  run 3f2a9c1e · claude"))
+        var other = Self.fixture[2]
+        other.session = "3f2b0000"
+        let both = [first, other, Self.fixture[4]]
+        let one = LogViewModel(entries: both, query: LogQuery(run: "3F2A"), now: Self.now, calendar: Self.utc)
+        #expect(one.runMatch == .one(session: "3f2a9c1e-77aa-4bb0", shortID: "3f2a9", agent: "claude"))
+        #expect(one.rows.count == 1)
+        let plain = LogRenderer().render(LogFrame(model: one, columns: 80), palette: colorOffPalette)
+        #expect(plain[0] == "◆ rv log 3f2a9 · claude")
+        #expect(plain.contains { $0.contains("git reset --hard") })
+        #expect(plain.contains { $0.contains("git push") } == false)
+        #expect(plain.contains { $0.contains("id_ed25519") } == false)
+        #expect(plain.last == "> Every run: rv log")
+        let several = LogViewModel(entries: both, query: LogQuery(run: "3f2"), now: Self.now, calendar: Self.utc)
+        #expect(several.runMatch == .several(["3f2a9", "3f2b0"]))
+        #expect(several.rows.isEmpty && several.next == nil)
+        let none = LogViewModel(entries: both, query: LogQuery(run: "zz9"), now: Self.now, calendar: Self.utc)
+        #expect(none.runMatch == LogRunMatch.none && none.rows.isEmpty)
+        // A whole id wins over a longer one it starts.
+        var short = Self.fixture[2]
+        short.session = "3f2a9"
+        let exact = LogViewModel(entries: [first, short], query: LogQuery(run: "3f2a9"), now: Self.now, calendar: Self.utc)
+        #expect(exact.runMatch == .one(session: "3f2a9", shortID: "3f2a9", agent: "codex"))
     }
 
     @Test("80 columns, no color: fixed columns, judge notes folded, one summary line")
@@ -80,8 +144,7 @@ struct LogRendererTests {
     }
 
     static let golden80 = """
-
-          ◆ last 7 days                                                                5
+        > 5 rows on this Mac, last 7 days
 
           14:02  claude  ✕ Stopped     core.git:reset-hard   git reset --hard …  a7c-835
           13:47  codex   ◐ Would stop  core.git:push-force…  git push --force …  b20-7de
@@ -92,7 +155,8 @@ struct LogRendererTests {
 
           2 stopped · 3 would stop · 3 judge notes in shadow
 
-          → rv log --all   every row, judge notes too
+        > Your week: rv log week
+        > Every row, judge notes too: rv log --all
         """
 
     @Test("60 columns: the rule keeps its minimum, the code column goes, prose wraps")
@@ -109,8 +173,7 @@ struct LogRendererTests {
     }
 
     static let golden60 = """
-
-          ◆ last 7 days                                            5
+        > 5 rows on this Mac, last 7 days
 
           14:02  claude  ✕ Stopped     core.git:re…  git reset --ha…
           13:47  codex   ◐ Would stop  core.git:pu…  git push --for…
@@ -121,7 +184,8 @@ struct LogRendererTests {
 
           2 stopped · 3 would stop · 3 judge notes in shadow
 
-          → rv log --all   every row, judge notes too
+        > Your week: rv log week
+        > Every row, judge notes too: rv log --all
         """
 
     @Test("120 columns: whole commands and rule ids; a file keeps the end of its path")
@@ -131,8 +195,7 @@ struct LogRendererTests {
     }
 
     static let golden120 = """
-
-          ◆ last 7 days                                                                                                        5
+        > 5 rows on this Mac, last 7 days
 
           14:02  claude  ✕ Stopped     core.git:reset-hard            git reset --hard origin/main                       a7c-835
           13:47  codex   ◐ Would stop  core.git:push-force-long       git push --force origin main                       b20-7de
@@ -143,7 +206,8 @@ struct LogRendererTests {
 
           2 stopped · 3 would stop · 3 judge notes in shadow
 
-          → rv log --all   every row, judge notes too
+        > Your week: rv log week
+        > Every row, judge notes too: rv log --all
         """
 
     @Test("piped (no width): every cell whole, nothing cut, so grep sees full commands")
@@ -171,7 +235,7 @@ struct LogRendererTests {
         #expect(rendered.contains("  2 stopped · 3 would stop · 3 judge notes in shadow · commands not recorded"))
         let dim = Palette(for: ColorCapability(colorsEnabled: true))
         let painted = LogRenderer().render(LogFrame(model: model), palette: dim)
-        #expect(painted.contains("  2 stopped · 3 would stop · 3 judge notes in shadow · commands not recorded"))
+        #expect(painted.contains("  " + Ink(dim).detail("2 stopped · 3 would stop · 3 judge notes in shadow · commands not recorded")))
         #expect(Self.lines().contains { $0.contains("not recorded") } == false)
         // At 60 columns the summary wraps between its parts.
         let narrow = LogRenderer().render(LogFrame(model: model, columns: 60), palette: colorOffPalette)
@@ -212,31 +276,35 @@ struct LogRendererTests {
         #expect(TerminalWidth.clip("日本語", to: 4) == "日…")
     }
 
-    /// `lines` with each glyph's own ink taken out: what is left must
-    /// carry no escape at all.
-    static func outsideGlyphs(_ lines: [String], _ palette: Palette) -> String {
+    /// `lines` with each glyph's own ink and every rv ink span taken
+    /// out: what is left must carry no escape at all.
+    static func outsideInk(_ lines: [String], _ palette: Palette) -> String {
         var text = lines.joined(separator: "\n")
-        for (glyph, ink) in [("✕", palette.deny), ("◐", palette.mark), ("→", palette.trace), ("◆", palette.heading)] {
+        for (glyph, ink) in [("✕", palette.deny), ("◐", palette.mark)] {
             text = text.replacingOccurrences(of: ink + glyph + palette.reset, with: glyph)
         }
-        return text
+        for slot in [palette.silver, palette.command] {
+            text = text.replacing(Regex<Substring>(verbatim: slot), with: "")
+        }
+        return text.replacingOccurrences(of: palette.reset, with: "")
     }
 
-    @Test("with color only the glyphs carry ink: ✕ red, ◐ amber, → blue, ◆ heading; every word plain")
+    @Test("with color the verdict glyphs carry ink, ✕ red and ◐ amber; hints are grey with blue commands")
     func colors() {
         let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let ink = Ink(palette)
         let rendered = Self.lines(LogQuery(all: true), palette: palette)
         let stopped = rendered.first { $0.contains("Stopped") } ?? ""
         let wouldStop = rendered.first { $0.contains("Would stop") } ?? ""
         #expect(stopped.contains(palette.deny + "✕" + palette.reset + " Stopped"))
         #expect(wouldStop.contains(palette.mark + "◐" + palette.reset + " Would stop"))
-        #expect(rendered.contains { $0.contains(palette.trace + "→" + palette.reset + " rv log") } == false)
-        #expect(rendered.contains { $0.contains(palette.heading + "◆" + palette.reset + " last 7 days") })
-        #expect(Self.outsideGlyphs(rendered, palette).contains("\u{1B}") == false)
-        // The → line, when there is one.
+        #expect(rendered.contains { $0.contains("rv log --all") } == false)
+        #expect(rendered.first == ink.detail(">") + " 8 rows on this Mac, last 7 days")
+        // The --all hint, when rows are hidden.
         let folded = Self.lines(palette: palette)
-        #expect(folded.contains { $0.contains(palette.trace + "→" + palette.reset + " rv log --all") })
-        #expect(Self.outsideGlyphs(folded, palette).contains("\u{1B}") == false)
+        #expect(folded.contains(ink.detail(">") + " Every row, judge notes too: " + ink.command("rv log --all")))
+        // Row cells stay plain: only glyphs and rv ink.
+        #expect(Self.outsideInk(folded, palette).contains("\u{1B}") == false)
         // No color: not one escape.
         #expect(Self.lines(palette: colorOffPalette).joined().contains("\u{1B}") == false)
     }

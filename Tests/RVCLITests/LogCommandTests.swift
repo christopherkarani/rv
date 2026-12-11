@@ -68,15 +68,18 @@ struct LogCommandTests {
         #expect(text.contains("\u{1B}") == false)
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         #expect(lines.allSatisfy { $0.count <= 80 })
-        let stop = try #require(lines.first { $0.contains("core.git:reset-hard") })
+        // The run's stop is counted in the runs table; its row is in rv log cc8a1.
+        #expect(lines.contains("  cc8a1   claude   28m   1"))
+        let run = try output(home, LogQuery(run: "cc8a1"))
+        let stop = try #require(run.split(separator: "\n").first { $0.contains("core.git:reset-hard") })
         #expect(stop.contains("14:02") && stop.contains("claude") && stop.contains("✕ Stopped"))
         let watched = try #require(lines.first { $0.contains("core.git:push-force") })
         #expect(watched.contains("◐ Would stop") && watched.contains("✕") == false)
         #expect(lines.contains { $0.contains("app/.env") })
         #expect(text.contains("laya-block") == false)
         #expect(text.contains("1 stopped · 2 would stop · 2 judge notes in shadow"))
-        #expect(lines.last { $0.isEmpty == false } == "  → rv log --all   every row, judge notes too")
-        let all = try output(home, LogQuery(all: true))
+        #expect(lines.last { $0.isEmpty == false } == "> Every row, judge notes too: rv log --all")
+        let all = try output(home, LogQuery(all: true, run: "cc8a1"))
         #expect(all.split(separator: "\n").filter { $0.contains("core.judge:") }.count == 2)
     }
 
@@ -92,9 +95,9 @@ struct LogCommandTests {
         let codes = ledger.records(asOf: Self.now).compactMap(\.code)
         #expect(codes.count == 5 && Set(codes).count == 5)
         #expect(codes.allSatisfy { $0.wholeMatch(of: /[0-9a-f]{3}-[0-9a-f]{3}/) != nil })
-        let text = try wide(home, LogQuery(all: true))
+        let text = try wide(home, LogQuery(all: true)) + wide(home, LogQuery(all: true, run: "cc8a1"))
         for code in codes { #expect(text.contains(code)) }
-        #expect(try wide(home, LogQuery(all: true)) == text)
+        #expect(try wide(home, LogQuery(all: true)) + wide(home, LogQuery(all: true, run: "cc8a1")) == text)
     }
 
     @Test("--json is one stable object with the rows shown")
@@ -125,7 +128,7 @@ struct LogCommandTests {
         Self.seed(home)
         let none = try output(home, LogQuery(host: "grok"))
         #expect(none.contains("Nothing matches."))
-        #expect(none.hasSuffix("  → rv log   every row\n"))
+        #expect(none.hasSuffix("> Every row: rv log\n"))
     }
 
     @Test("rv blocks still lists every row in its own words")
@@ -140,7 +143,7 @@ struct LogCommandTests {
         // What rv log prints of its own (its summary line, its hint to show
         // every row) must stay out of rv blocks.
         let log = try output(home)
-        for own in ["every row", "→ rv log", "2 judge notes in shadow"] {
+        for own in ["Every row, judge notes too", "rv log --all", "2 judge notes in shadow"] {
             #expect(log.contains(own), "rv log prints \(own): \(log)")
             #expect(blocks.contains(own) == false, "rv blocks must not print \(own): \(blocks)")
         }
@@ -213,34 +216,36 @@ struct LogCommandTests {
     }
 
     static let decisionGolden80 = """
+> 1 run and 2 rows with no run on this Mac, today
 
-  ◆ today                                                                      4
+  run     agent    age   stopped
+  cc8a1   claude   9m    2
 
-  run cc8a1 · claude
-  14:20  claude  ✕ Stopped     core.network:pipe-t…  curl -H 'Authoriz…  9ac-2f0
-  14:02  claude  ✕ Stopped     core.git:reset-hard   git reset --hard …  a7c-835
+  with no run
   13:47  codex   ◐ Would stop  core.git:push-force…  git push --force …  b20-7de
   12:30  cursor  ◐ Would stop  core.secrets:env      Read …ode/app/.env  e41-0b7
 
   2 stopped · 2 would stop · 2 judge notes in shadow
 
-  → rv log --all   every row, judge notes too
+> One run in full: rv log cc8a1  · your week: rv log week
+> Every row, judge notes too: rv log --all
 
 """
 
     static let decisionGoldenPiped = """
+> 1 run and 2 rows with no run on this Mac, today
 
-  ◆ today                                                                                                                                           4
+  run     agent    age   stopped
+  cc8a1   claude   9m    2
 
-  run cc8a1 · claude
-  14:20  claude  ✕ Stopped     core.network:pipe-to-shell  curl -H 'Authorization: [redacted] [redacted]' https://api.example.com/v1/charges  9ac-2f0
-  14:02  claude  ✕ Stopped     core.git:reset-hard         git reset --hard origin/main                                                       a7c-835
-  13:47  codex   ◐ Would stop  core.git:push-force-long    git push --force origin main                                                       b20-7de
-  12:30  cursor  ◐ Would stop  core.secrets:env            Read ~/code/app/.env                                                               e41-0b7
+  with no run
+  13:47  codex   ◐ Would stop  core.git:push-force-long  git push --force origin main  b20-7de
+  12:30  cursor  ◐ Would stop  core.secrets:env          Read ~/code/app/.env          e41-0b7
 
   2 stopped · 2 would stop · 2 judge notes in shadow
 
-  → rv log --all   every row, judge notes too
+> One run in full: rv log cc8a1  · your week: rv log week
+> Every row, judge notes too: rv log --all
 
 """
 
@@ -273,7 +278,7 @@ struct LogCommandTests {
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         Self.seed(home)
         Self.seedDecisions(home)
-        let text = try wide(home, LogQuery(all: true))
+        let text = try wide(home, LogQuery(all: true, run: "cc8a1"))
         let json = try output(home, LogQuery(all: true), json: true)
         for out in [text, json] {
             #expect(out.contains("sk-live-4f9a8b7c6d5e") == false)
@@ -290,7 +295,8 @@ struct LogCommandTests {
         Self.seed(home)
         let missing = try output(home)
         #expect(missing.contains("  1 stopped · 2 would stop · 2 judge notes in shadow · commands not recorded\n"))
-        #expect(missing.split(separator: "\n").contains { $0.contains("core.git:reset-hard") && $0.contains("Bash") })
+        #expect(try output(home, LogQuery(run: "cc8a1")).split(separator: "\n")
+            .contains { $0.contains("core.git:reset-hard") && $0.contains("Bash") })
 
         Self.seedDecisions(home)
         #expect(try output(home).contains("not recorded") == false)
@@ -308,8 +314,9 @@ struct LogCommandTests {
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         Self.seed(home)
         Self.seedDecisions(home)
-        let text = try wide(home)
+        let text = try wide(home, LogQuery(run: "cc8a1"))
         #expect(text.contains("…") == false)
+        #expect(try wide(home).contains("…") == false)
         #expect(text.split(separator: "\n").contains { $0.contains("git reset --hard origin/main") && $0.hasSuffix("a7c-835") })
     }
 
@@ -337,24 +344,68 @@ struct LogCommandTests {
                 now: Self.now, calendar: Self.utc
             )
         }
-        let ink = Palette(for: ColorCapability(colorsEnabled: true))
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let ink = Ink(palette)
         let tty = try render(probe(tty: true))
-        #expect(tty.contains(ink.deny + "✕" + ink.reset + " Stopped"))
-        #expect(tty.contains(ink.mark + "◐" + ink.reset + " Would stop"))
-        #expect(tty.contains(ink.trace + "→" + ink.reset + " rv log --all"))
-        #expect(tty.contains(ink.heading + "◆" + ink.reset + " today"))
-        // Only the glyphs carry ink.
-        var words = tty
-        for (glyph, slot) in [("✕", ink.deny), ("◐", ink.mark), ("→", ink.trace), ("◆", ink.heading)] {
-            words = words.replacingOccurrences(of: slot + glyph + ink.reset, with: glyph)
-        }
-        #expect(words.contains("\u{1B}") == false)
+        #expect(tty.hasPrefix(ink.detail(">") + " 1 run and 2 rows with no run on this Mac, today\n"))
+        #expect(tty.contains("  " + ink.detail("run     agent    age   stopped") + "\n"))
+        #expect(tty.contains("  cc8a1   claude   9m    " + ink.bad("2") + "\n"))
+        #expect(tty.contains(palette.mark + "◐" + palette.reset + " Would stop"))
+        #expect(tty.contains(ink.hint("Every row, judge notes too:", command: "rv log --all")))
+        #expect(tty.contains(ink.command("rv log cc8a1") + "  · your week: " + ink.command("rv log week")))
+        let run = try LogRun.output(
+            home: home, query: LogQuery(run: "cc8a1"), json: false, palette: palette, columns: 100,
+            now: Self.now, calendar: Self.utc)
+        #expect(run.hasPrefix(ink.rv("log cc8a1 · claude") + "\n"))
+        #expect(run.contains(palette.deny + "✕" + palette.reset + " Stopped"))
         for plain in [probe(tty: false), probe(tty: true, noColorEnv: true), probe(tty: true, termDumb: true)] {
             let text = try render(plain)
             #expect(text.contains("\u{1B}") == false)
-            #expect(text.contains("✕ Stopped") && text.contains("◐ Would stop") && text.contains("→ rv log --all"))
+            #expect(text.contains("  cc8a1   claude   9m    2\n") && text.contains("◐ Would stop")
+                && text.contains("> Every row, judge notes too: rv log --all"))
         }
     }
+
+    @Test("rv log <run>: a prefix names one run; none or two say so and exit through stderr")
+    func oneRun() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        Self.seed(home)
+        Self.seedDecisions(home)
+        #expect(try output(home, LogQuery(run: "cc8")) == Self.runGolden)
+        #expect(throws: LogRunNotFound(message: "✕ No run zz9 in the last 7 days.\n\n  Every run:\n    rv log\n")) {
+            try output(home, LogQuery(run: "zz9"))
+        }
+        #expect(throws: LogRunNotFound.self) { try output(home, LogQuery(run: "zz9"), json: true) }
+        let json = try #require(try JSONSerialization.jsonObject(
+            with: Data(output(home, LogQuery(run: "cc8a1"), json: true).utf8)) as? [String: Any])
+        #expect(json["schema"] as? String == "rv.log.v1")
+        #expect((json["rows"] as? [[String: Any]])?.allSatisfy { $0["session"] as? String == "cc8a1" } == true)
+        let parsed = try #require(try RV.parseAsRoot(["log", "cc8a1", "--all"]) as? Log)
+        #expect(parsed.runID == "cc8a1" && parsed.all)
+    }
+
+    @Test("the read's time is shown grey in brackets when asked for")
+    func timed() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let text = try LogRun.output(home: home, query: LogQuery(), json: false, palette: colorOffPalette,
+                                     columns: 80, now: Self.now, calendar: Self.utc, timed: true)
+        #expect(text.wholeMatch(of: /> Nothing stopped, nothing would stop in the last 7 days\. \[\d+(ms|\.\ds)\]\n/) != nil)
+    }
+
+    static let runGolden = """
+◆ rv log cc8a1 · claude
+
+  14:20  claude  ✕ Stopped  core.network:pipe-to-s…  curl -H 'Authoriz…  9ac-2f0
+  14:02  claude  ✕ Stopped  core.git:reset-hard      git reset --hard …  a7c-835
+
+  2 stopped · 0 would stop · 2 judge notes in shadow
+
+> Every row, judge notes too: rv log cc8a1 --all
+> Every run: rv log
+
+"""
 
     // MARK: - Joining the ledger: on id only
 

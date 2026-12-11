@@ -82,9 +82,11 @@ enum BoxAgentFrontDoor {
     ) -> BoxStartSummary {
         let github: Set<String> = [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
         let place = project.flatMap { project in project == directory ? nil : BoxPlan.displayPath(project, home: home) }
+        let logins = held.filter { github.contains($0) == false }
         return BoxStartSummary(
             agent: agent, place: place, servers: wall == .linux ? servers : [], github: held.contains { github.contains($0) },
-            logins: held.filter { github.contains($0) == false }.count, maskedKeys: keys, started: started)
+            logins: logins.count, maskedKeys: keys, started: started,
+            folder: project.map { BoxPlan.displayPath($0, home: home) }, loginNames: logins)
     }
 
     /// What a VM launch runs: the image, and the command inside it.

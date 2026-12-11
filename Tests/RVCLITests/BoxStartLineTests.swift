@@ -12,24 +12,69 @@ struct BoxStartLineTests {
         let summary = BoxStartSummary(agent: "claude", servers: ["wax"], github: true, logins: 1)
         let line = BoxStartLine.text(
             summary, wall: .linux, keys: 2, seconds: 0.84, firstStart: false, next: nil, palette: plain)
-        #expect(line == "◆ rv claude · boxed · micro-VM · wax, gh, 2 keys ready · 0.8 s\n")
+        #expect(line == "◆ rv claude · boxed · micro-VM · wax, gh, 2 keys ready [0.8s]\n")
+    }
+
+    /// rv ink: `◆ rv claude` bold, the details and the time grey.
+    @Test func inColourTheNameIsBoldAndTheDetailsGrey() {
+        let colour = BoxInk.palette(isTerminal: true, environment: ["TERM": "xterm-256color"])
+        let summary = BoxStartSummary(agent: "claude")
+        let line = BoxStartLine.text(summary, wall: .linux, keys: 0, seconds: 0.8, firstStart: false, next: nil, palette: colour)
+        #expect(line.hasPrefix(colour.fact + "◆ rv claude" + colour.reset))
+        #expect(line.contains(colour.silver + " · boxed · micro-VM · ready" + colour.reset))
+        #expect(line.contains(colour.silver + "[0.8s]" + colour.reset))
     }
 
     @Test func aBoxWithNothingWiredIsJustReady() {
         let summary = BoxStartSummary(agent: "agy")
-        #expect(BoxStartLine.text(summary, wall: .cage, keys: 0, seconds: 12.4, firstStart: false, next: nil, palette: plain)
-            == "◆ rv agy · boxed · Mac cage · ready · 12 s\n")
+        #expect(BoxStartLine.text(summary, wall: .cage, keys: 0, seconds: 1.24, firstStart: false, next: nil, palette: plain)
+            == "◆ rv agy · boxed · Mac cage · ready [1.2s]\n")
         // Mac-only servers are only bridged into the micro-VM.
         let withServers = BoxStartSummary(agent: "codex", servers: ["wax"])
-        #expect(BoxStartLine.text(withServers, wall: .cage, keys: 1, seconds: 75, firstStart: false, next: nil, palette: plain)
-            == "◆ rv codex · boxed · Mac cage · 1 key ready · 1m 15s\n")
+        #expect(BoxStartLine.text(withServers, wall: .cage, keys: 1, seconds: 1.5, firstStart: false, next: nil, palette: plain)
+            == "◆ rv codex · boxed · Mac cage · 1 key ready [1.5s]\n")
+    }
+
+    /// A project's first start shows what rv did as ✓ steps: only the
+    /// steps that happened, the real total on the Box line.
+    @Test func aFirstStartShowsItsSteps() {
+        let summary = BoxStartSummary(
+            agent: "claude", servers: ["wax", "linear"], github: true, logins: 1, folder: "~/code/app",
+            loginNames: ["OPENAI_API_KEY"])
+        let text = BoxStartLine.text(
+            summary, wall: .linux, keys: 3, seconds: 0.62, firstStart: true, next: nil, palette: plain)
+        #expect(text == """
+            ◆ rv claude ~/code/app
+            ✓ Box       micro-VM [0.6s]
+            ✓ Keys      OPENAI_API_KEY, 2 project keys as stand-ins
+            ✓ MCP       wax, linear, gh through rv
+              Ready. Ctrl-] d steps away · rv undo rewinds a turn
+              rv undo can't take back pushes, API calls or uploads
+
+            """)
+    }
+
+    /// Slower than two seconds, a later start shows its steps too; a step
+    /// that didn't happen is left out, and so is the first-start note.
+    @Test func aSlowStartShowsItsStepsWithoutTheFirstStartNote() {
+        let summary = BoxStartSummary(agent: "codex", folder: "~/mono")
+        let text = BoxStartLine.text(
+            summary, wall: .cage, keys: 0, seconds: 14.2, firstStart: false, next: nil, palette: plain)
+        #expect(text == """
+            ◆ rv codex ~/mono
+            ✓ Box       Mac cage [14s]
+              Ready. rv undo rewinds a turn
+
+            """)
+        #expect(BoxStartLine.showsSteps(firstStart: false, seconds: 2.0) == false)
+        #expect(BoxStartLine.showsSteps(firstStart: false, seconds: 2.1))
     }
 
     @Test func onlyWhatNeedsYouFollowsTheLine() {
         let summary = BoxStartSummary(agent: "claude")
         let text = BoxStartLine.text(
             summary, wall: .linux, keys: 0, seconds: 1, firstStart: true, next: "rv auth login claude", palette: plain)
-        #expect(text.split(separator: "\n").count == 4)
+        #expect(text.split(separator: "\n").count == 5)
         #expect(text.contains("Ctrl-] d steps away"))
         // The first start says once what rv undo can't take back.
         #expect(text.contains("rv undo can't take back pushes, API calls or uploads"))
@@ -44,7 +89,8 @@ struct BoxStartLineTests {
             agent: "claude", wall: .linux, held: [], servers: [], keys: nil, started: ContinuousClock.now,
             project: "/Users/me/mono", directory: "/Users/me/mono/app", home: "/Users/me")
         #expect(BoxStartLine.text(below, wall: .linux, keys: 0, seconds: 0.5, firstStart: false, next: nil, palette: plain)
-            == "◆ rv claude · ~/mono · boxed · micro-VM · ready · 0.5 s\n")
+            == "◆ rv claude · ~/mono · boxed · micro-VM · ready [0.5s]\n")
+        #expect(below.folder == "~/mono")
         let same = BoxAgentFrontDoor.startSummary(
             agent: "claude", wall: .linux, held: [], servers: [], keys: nil, started: ContinuousClock.now,
             project: "/Users/me/mono", directory: "/Users/me/mono", home: "/Users/me")
@@ -56,6 +102,7 @@ struct BoxStartLineTests {
             agent: "codex", wall: .linux, held: ["OPENAI_API_KEY", "RV_GIT_GITHUB", "RV_GH_GITHUB"],
             servers: ["wax"], keys: nil, started: ContinuousClock.now)
         #expect(summary.github && summary.logins == 1 && summary.servers == ["wax"])
+        #expect(summary.loginNames == ["OPENAI_API_KEY"])
         let caged = BoxAgentFrontDoor.startSummary(
             agent: "claude", wall: .cage, held: [], servers: ["wax"], keys: nil, started: ContinuousClock.now)
         #expect(caged.github == false && caged.logins == 0 && caged.servers.isEmpty)
