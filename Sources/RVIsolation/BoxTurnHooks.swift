@@ -12,6 +12,9 @@ import Foundation
 ///   copied `notify`: that one names a Mac program, which can't run in
 ///   the box. Codex has no hook when a turn begins: its busy or idle
 ///   state comes from checkpoints alone.
+/// - Pi: no hook config at all. rv's package in the box runs the two
+///   commands named in its `rv-context.json` (``BoxPiHome``) on
+///   `agent_end` and `session_start`.
 /// - Antigravity: no end-of-turn hook rv can rely on. The holder records
 ///   a checkpoint when every session starts, so `rv undo` takes agy back
 ///   to where the session began, in one step.
@@ -25,7 +28,7 @@ enum BoxTurnHooks {
         case .codex:
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
             return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(codex(text).utf8))]
-        case .agy:
+        case .agy, .pi:
             return []
         }
     }

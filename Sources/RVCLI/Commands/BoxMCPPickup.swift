@@ -34,13 +34,18 @@ enum BoxMCPPickup {
         var pathSuffix: String?
         var name: String
 
-        static func of(_ agent: BoxAgentLogin) -> Source {
+        /// Nil for Pi: rv's MCP inventory does not read Pi's `mcp.json` yet;
+        /// its Mac-only servers reach the box once mcp.json lists them.
+        static func of(_ agent: BoxAgentLogin) -> Source? {
             switch agent {
-            case .claude: Source(host: .claudeCode, pathSuffix: nil, name: "Claude")
+            case .pi: nil
+            case .claude: claude
             case .codex: Source(host: .codex, pathSuffix: "/config.toml", name: "Codex")
             case .agy: Source(host: .antigravity, pathSuffix: "/" + BoxMCPStandIns.agyConfigPath, name: "Antigravity")
             }
         }
+
+        static let claude = Source(host: .claudeCode, pathSuffix: nil, name: "Claude")
 
         func owns(_ entry: MCPHostEntry) -> Bool {
             entry.host == host && entry.scope == .user && (pathSuffix.map { entry.configPath.hasSuffix($0) } ?? true)
@@ -50,7 +55,7 @@ enum BoxMCPPickup {
     /// The agent's user-scope servers that run a Mac program, are not in
     /// mcp.json yet, and were not declined before.
     static func candidates(
-        entries: [MCPHostEntry], configured: Set<String>, declined: Set<String>, source: Source = .of(.claude)
+        entries: [MCPHostEntry], configured: Set<String>, declined: Set<String>, source: Source = .claude
     ) -> [String] {
         var seen = Set<String>()
         return entries.compactMap { entry in
@@ -71,7 +76,7 @@ enum BoxMCPPickup {
     }
 
     /// The user's Mac-only servers of `source` that mcp.json already lists.
-    static func bridged(entries: [MCPHostEntry], configured: Set<String>, source: Source = .of(.claude)) -> [String] {
+    static func bridged(entries: [MCPHostEntry], configured: Set<String>, source: Source = .claude) -> [String] {
         candidates(entries: entries, configured: [], declined: [], source: source).filter { configured.contains($0) }
     }
 
@@ -92,8 +97,7 @@ enum BoxMCPPickup {
         environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
         say: @escaping @Sendable (String) -> Void
     ) async {
-        let source = Source.of(agent)
-        guard case .success(let base) = MCPRun.readSnapshot(environment) else { return }
+        guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let inventory = MCPInventory.discover(home: environment.home, project: nil, environment: environment.processEnvironment)

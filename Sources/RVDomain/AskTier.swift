@@ -51,7 +51,7 @@ public enum AskTier: Sendable, Equatable {
 /// Whether the agent asking can put a question to a person.
 public enum AgentPrompt: Sendable, Equatable {
     /// The agent shows its own permission prompt (Claude Code in default,
-    /// plan, acceptEdits or auto mode).
+    /// plan, acceptEdits or auto mode; Pi with a screen, through rv's package).
     case native
     /// The agent refuses anything it would ask about (Claude Code
     /// `dontAsk`): an ask is still sent, and the agent turns it into a
@@ -64,7 +64,14 @@ public enum AgentPrompt: Sendable, Equatable {
     /// deny, so a prompt there would be a stop without its unlock code.
     case none
 
+    /// The `prompt` rv's Pi package sends when its Pi has a screen to ask
+    /// on (`ctx.hasUI` and `ctx.ui.select`): TUI and RPC modes. Print and
+    /// JSON modes send none, so nobody can be asked there.
+    public static let piPromptUI = "ui"
+
     /// The prompt `host` offers, from the permission mode it reported.
+    /// Pi reports through rv's own package: `piPromptUI` means the package
+    /// shows rv's ask inline (Allow once / Stop).
     public static func of(host: HookHost, permissionMode: String?) -> AgentPrompt {
         switch host {
         case .claude:
@@ -73,7 +80,9 @@ public enum AgentPrompt: Sendable, Equatable {
             case "dontAsk": return .refuses
             default: return .native
             }
-        case .cursor, .grok, .pi, .opencode, .openclaw, .hermes, .codex, .antigravity, .muse:
+        case .pi:
+            return permissionMode == piPromptUI ? .native : .none
+        case .cursor, .grok, .opencode, .openclaw, .hermes, .codex, .antigravity, .muse:
             return .none
         }
     }
