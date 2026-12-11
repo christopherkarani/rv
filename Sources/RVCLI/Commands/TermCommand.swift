@@ -31,6 +31,9 @@ struct Term: AsyncParsableCommand {
     @Option(name: .long, help: "Open on glance, stream or needs-you.")
     var view: String?
 
+    @Argument(help: "A box run to open (its short id, like cc8a1), or box for the newest running one.")
+    var run: String?
+
     @Flag(name: .long, help: "Print one frame and exit (also what a pipe gets).")
     var once = false
 
@@ -51,7 +54,14 @@ struct Term: AsyncParsableCommand {
         state.guardOffer = sources.guardOffer()
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
-        sources.refresh(&state)
+        state.hostName = Self.hostName()
+        sources.refresh(&state, askBoxes: true)
+        if let run {
+            let id = run.lowercased() == "box" ? (state.runs.first(where: \.isRunning) ?? state.runs.first)?.id : run
+            guard let id, state.open(run: id) else {
+                throw ValidationError("rv term: no box run \(run). Running ones show on Glance.")
+            }
+        }
         let interactive = !once && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
         let depth = ColorDepth(environment: CLIProcess.environment(), stdoutIsTTY: isatty(STDOUT_FILENO) == 1)
         let palette = TermPaint.Palette(
@@ -73,6 +83,13 @@ struct Term: AsyncParsableCommand {
     /// the owner's terminal (stdin and stdout, not CI), and no agent's
     /// marker in the environment. An agent holding a pseudo-terminal
     /// (`script`, `expect`) gets the command to type instead.
+    /// This Mac's short name, for the breadcrumb.
+    static func hostName() -> String? {
+        let name = ProcessInfo.processInfo.hostName
+        let short = name.split(separator: ".").first.map(String.init) ?? name
+        return short.isEmpty || short == "localhost" ? nil : short
+    }
+
     static func canAnswer(interactive: Bool, ownerTerminal: Bool, environment: [String: String]) -> Bool {
         interactive && ownerTerminal && AgentHostMarkers.underAnAgent(in: environment) == false
     }
@@ -85,6 +102,7 @@ struct TermSources: Sendable {
     private var auditCursor = AuditCursor()
     private var decisionCursor: DecisionLogCursor?
     private var sawDecisionLog = false
+    private var askedBoxes = Date.distantPast
 
     init(home: HomeDirectory) {
         self.home = home
@@ -110,7 +128,7 @@ struct TermSources: Sendable {
 
     /// Reads whatever is new since the last call into `state`. `now` is
     /// the clock "today" and the week window are counted from.
-    mutating func refresh(_ state: inout TermState, now: Date = Date()) {
+    mutating func refresh(_ state: inout TermState, now: Date = Date(), askBoxes: Bool = false) {
         state.mode = mode(now: now)
         state.pausedUntil = pausedUntil(now: now)
         let ledger = AuditLedger(configDirectory: configDirectory)
@@ -134,6 +152,10 @@ struct TermSources: Sendable {
         state.absorb(audit: audit, now: now)
         state.guardOffer = guardOffer()
         state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
+        if askBoxes || now.timeIntervalSince(askedBoxes) >= TermBox.askEvery {
+            askedBoxes = now
+            TermBox.refresh(&state)
+        }
     }
 }
 
@@ -202,6 +224,12 @@ enum TermLoop {
                     let outcome = await answer(request)
                     state.finish(request, ok: outcome.ok, line: outcome.line)
                     sources.refresh(&state)
+                }
+                if let undo = state.takeUndo() {
+                    draw(state, palette: palette)
+                    let outcome = TermBox.undo(undo)
+                    state.finishUndo(ok: outcome.ok, line: outcome.line)
+                    sources.refresh(&state, askBoxes: true)
                 }
             }
             draw(state, palette: palette)
@@ -277,6 +305,8 @@ enum TermKey: Equatable, Sendable {
             case UInt8(ascii: "a"): return .input(.allow)
             case UInt8(ascii: "d"): return .input(.deny)
             case UInt8(ascii: "q"): return .input(.quit)
+            case UInt8(ascii: "u"): return .input(.undo)
+            case UInt8(ascii: "b"): return .input(.boxOnly)
             case 0x03, 0x04: return .exit
             default: return .other
             }
