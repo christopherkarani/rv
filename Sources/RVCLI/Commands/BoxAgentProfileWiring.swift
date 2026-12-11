@@ -51,6 +51,7 @@ enum BoxAgentProfileWiring: Equatable {
             names.insert(CodexChatGPTLogin.secretName)
             names.insert(BoxAgentHeldLogin.codexAPIKey.secretName)
         case .agy?: names.insert(BoxAgentHeldLogin.geminiAPIKey.secretName)
+        case .opencode?: names.formUnion(OpenCodeProviderKey.secretNames)
         // Every key Pi can use: one gone from rv's store leaves the profile.
         case .pi?: names.formUnion(PiProviders.variables)
         case nil: break

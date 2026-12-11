@@ -371,7 +371,13 @@ public struct MCPInventory: Sendable, Equatable {
             var node: JSONValue? = root
             for key in keyPath { node = node?[key] }
             guard let servers = node?.objectValue else { return .success([]) }
-            return .success(servers.entries.compactMap { name, value in
+            // OpenCode 2 groups servers under `mcp.servers`; V1's sit in
+            // `mcp` itself. Both are read (`config/normalize.ts`).
+            var listed = servers.entries
+            if opencode, let native = servers["servers"]?.objectValue {
+                listed = native.entries + listed.filter { $0.key != "servers" && $0.key != "timeout" }
+            }
+            return .success(listed.compactMap { name, value in
                 guard let object = value.objectValue else { return nil }
                 return opencode
                     ? opencodeEntry(name: name, object: object, file: file)
@@ -471,7 +477,7 @@ public struct MCPInventory: Sendable, Equatable {
         return MCPHostEntry(
             host: file.host, scope: file.scope, configPath: file.path.path, name: name, transport: transport,
             environment: stringMap(object["environment"]), headers: stringMap(object["headers"]),
-            isDisabled: object["enabled"]?.boolValue == false)
+            isDisabled: object["enabled"]?.boolValue == false || object["disabled"]?.boolValue == true)
     }
 
     static func codexEntry(name: String, table: [String: TOMLValue], file: MCPHostFile) -> MCPHostEntry? {
