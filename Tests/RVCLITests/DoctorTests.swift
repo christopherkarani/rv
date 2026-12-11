@@ -1083,7 +1083,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
 @Test func doctor_liveLeftoversProbeMatchesThePlatform() {
 #if os(macOS)
-    guard case .summary = DoctorEnvironment.liveLeftovers(probe: .init(sessions: { 0 }, disk: { (0, 0) })) else {
+    guard case .summary = DoctorEnvironment.liveLeftovers(probe: .init(sessions: { 0 }, disk: { (0, 0, []) })) else {
         Issue.record("macOS doctor summarizes leftovers")
         return
     }
