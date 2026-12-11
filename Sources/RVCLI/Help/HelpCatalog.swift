@@ -69,7 +69,8 @@ enum HelpCatalog {
 
     /// The command names a root row lists (`allowlist, safety` names two).
     static func commands(in row: HelpRow) -> [String] {
-        row.name.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        // `claude, codex` and the front door's `claude  codex  agy  pi`.
+        row.name.split { $0 == "," || $0 == " " }.map(String.init)
     }
 
     static let helpMeta = HelpViewModel(

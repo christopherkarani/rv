@@ -24,7 +24,7 @@ struct PiFrontDoorTests {
     @Test func helpListsPi() {
         #expect(HelpDispatch.topic(arguments: ["pi", "--help"]) == .agents)
         #expect(HelpDispatch.topic(arguments: ["pi", "--", "--help"]) == nil)
-        let page = HelpDispatch.text(.agents, palette: colorOffPalette)
+        let page = HelpDispatch.text(.agents, palette: colorOffPalette, all: true)
         #expect(page.contains("rv pi [args...]"))
         #expect(page.contains("rv auth login pi"))
         #expect(CommandVocabulary.Command(rawValue: "pi") == .pi)

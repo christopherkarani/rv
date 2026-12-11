@@ -1,0 +1,121 @@
+import RVDomain
+import RVPresentation
+
+/// rv help, round two (Chris, 2026-12-11): each front-door word's own page
+/// is short. `◆ rv keys` and one sentence, its Usage rows (format flags
+/// left out), examples written as jobs, and one grey line to every option.
+/// The full page, notes and all, is `rv keys --help --all`. Pure.
+enum HelpShort {
+    struct Spec: Sendable {
+        var word: String
+        var blurb: String
+        var jobs: [(String, String)]
+    }
+
+    /// The words on the front door, and the jobs each page shows.
+    static func spec(_ topic: HelpTopic) -> Spec? {
+        switch topic {
+        case .agents:
+            Spec(word: "claude", blurb: "Claude, Codex, Antigravity or Pi in its own box, signed in", jobs: [
+                ("Start Claude in this folder", "rv claude"),
+                ("Pick up the last conversation", "rv claude --resume"),
+                ("Codex on your ChatGPT sign-in", "rv codex"),
+                ("Pi on the keys rv holds", "rv pi"),
+            ])
+        case .undo:
+            Spec(word: "undo", blurb: "Take back the agent's last turn", jobs: [
+                ("Undo the last turn", "rv undo"),
+                ("See the turns you can go back to", "rv undo --list"),
+            ])
+        case .keys:
+            Spec(word: "keys", blurb: "Keys your agents use but never see", jobs: [
+                ("Keep the key you just copied", "rv keys add"),
+                ("Stop agents using Stripe", "rv keys forget STRIPE_KEY"),
+                ("Sign in to GitHub instead of a key", "rv auth login github"),
+            ])
+        case .log:
+            Spec(word: "log", blurb: "Every run, and what rv stopped", jobs: [
+                ("See the runs on this machine", "rv log"),
+                ("Open one run in full", "rv log cc8a1"),
+                ("Your week", "rv log week"),
+            ])
+        case .explain:
+            Spec(word: "why", blurb: "Why rv would stop a command", jobs: [
+                ("Ask about a command", "rv why 'git reset --hard'"),
+            ])
+        case .protect:
+            Spec(word: "protect", blurb: "Rules for a tool, or one in your own words", jobs: [
+                ("Never let terraform destroy", "rv protect terraform"),
+                ("A rule in your words", "rv protect \"never force-push to main\""),
+                ("Turn a tool's rules off", "rv protect redis off"),
+            ])
+        case .mcp:
+            Spec(word: "mcp", blurb: "MCP servers, through rv", jobs: [
+                ("Bring in the servers your apps have", "rv mcp add"),
+                ("See every server", "rv mcp"),
+                ("Put an app back as it was", "rv mcp remove cursor"),
+            ])
+        case .doctor:
+            Spec(word: "doctor", blurb: "Check rv, and fix what it can", jobs: [
+                ("Check this machine", "rv doctor"),
+                ("Every fact", "rv doctor --details"),
+            ])
+        case .connect:
+            Spec(word: "connect", blurb: "Link this machine to your team's console", jobs: [
+                ("Connect", "rv connect"),
+                ("Check the link", "rv connect status"),
+            ])
+        case .pause:
+            Spec(word: "pause", blurb: "Turn rv off for a while", jobs: [
+                ("Pause for ten minutes", "rv pause 10m"),
+                ("End the pause", "rv pause --end"),
+            ])
+        case .try:
+            Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])
+        // uninstall keeps its full page: no pasteable teardown.
+        default:
+            nil
+        }
+    }
+
+    /// Flags every command takes; the short page leaves them out.
+    static let formatFlags = ["[--json]", "[--robot]", "[--plain]", "[--no-color]"]
+
+    /// The short page built from `full`, or nil for a word not on the
+    /// front door.
+    static func page(_ topic: HelpTopic, full: HelpViewModel) -> HelpViewModel? {
+        guard let spec = spec(topic) else { return nil }
+        let usage = full.sections.first { $0.heading.lowercased().hasPrefix("usage") }
+        let rows = (usage?.rows ?? []).map { row in
+            var name = row.name
+            for flag in formatFlags { name = name.replacingOccurrences(of: " " + flag, with: "") }
+            return HelpRow(name: name, description: row.description)
+        }
+        let program = CommandVocabulary.program
+        return HelpViewModel(
+            title: "\(CommandVocabulary.Glyph.rv.rawValue) \(program) \(spec.word)",
+            blurb: spec.blurb,
+            sections: rows.isEmpty ? [] : [HelpSection(heading: "Usage", rows: rows)],
+            nextHeading: "",
+            next: spec.jobs.map { HelpNextItem(command: $0.1, description: $0.0) },
+            footer: HelpNextItem(command: "\(program) \(spec.word) --help --all", description: "Every option and note"),
+            short: true
+        )
+    }
+}
+
+/// Where this machine stands for `rv --help`'s top line, from the agents'
+/// own config files only: never a wait on rvd, never a write.
+enum HelpStandingProbe {
+    static func live(environment: [String: String]) -> HelpStanding? {
+        guard let home = CLIProcess.home() else { return nil }
+        let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+        let agents = StatusRun.wiredAgents(
+            home: home, paths: OwnedPaths(home: home), pathEntries: pathEntries, fileManager: .default)
+        return standing(agents: agents.count)
+    }
+
+    static func standing(agents: Int) -> HelpStanding {
+        agents > 0 ? .covered(agents: agents) : .notSetUp(start: "\(CommandVocabulary.program) claude")
+    }
+}

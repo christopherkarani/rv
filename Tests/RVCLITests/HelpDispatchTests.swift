@@ -58,13 +58,15 @@ import RVTheme
 
 @Test func helpText_root_includesGroupsAndNext() {
     let text = HelpDispatch.text(.root, palette: colorOffPalette)
-    // rv ink's front door (2026-12-11): the version in grey, the usage
-    // line and the box sentence, groups ending in a colon, jobs as examples.
-    #expect(text.hasPrefix("rv \(ProductVersion.semver)\n\n◆ rv [command]\n  Your agent gets its own computer. You keep yours.\n"))
+    // rv help, round two (2026-12-11): the version, `◆ rv` and the box
+    // sentence on one line, the agents on one row, the rest on one line,
+    // jobs and their commands on one line each, then the way to ask by job.
+    #expect(text.hasPrefix("rv \(ProductVersion.semver)\n\n◆ rv  Your agent gets its own computer. You keep yours.\n"))
+    #expect(text.contains("\nStart an agent:\n  claude  codex  agy  pi  each in its own box"))
     #expect(text.contains("\nEvery day:\n"))
-    #expect(text.contains("\nOne door down:\n  log  why  protect  mcp  doctor  connect  pause  uninstall  try\n"))
-    #expect(text.contains("\nExamples:\n  Start Claude in its own box, in this folder\n    rv claude\n"))
-    #expect(text.hasSuffix("\nEvery command, old names too: rv help all\n"))
+    #expect(text.contains("\nAlso:  log  why  protect  mcp  doctor  connect  pause  uninstall  try\n"))
+    #expect(text.contains("\nExamples:\n  Start Claude in this folder    rv claude\n"))
+    #expect(text.hasSuffix("\n> Ask by job: rv help \"undo a delete\"  · every command: rv help all\n"))
     #expect(text.contains("not pushes, API calls or uploads"))
     #expect(text.contains("Stops destructive commands") == false)
     #expect(text.contains("OVERVIEW:") == false)
@@ -77,10 +79,12 @@ import RVTheme
 /// itself and `doctor` offers it.
 @Test func helpText_root_fitsOneScreen() {
     let page = HelpCatalog.page(.root)
-    #expect(page.sections.map(\.heading) == ["Every day", "One door down"])
+    // Round two (Chris, 2026-12-11): the agents to start on one row.
+    #expect(page.sections.map(\.heading) == ["Start an agent", "Every day", "Also"])
     let words = page.sections.map { $0.rows.flatMap(HelpCatalog.commands(in:)) }
-    #expect(words[0] == ["claude", "codex", "agy", "rv", "undo", "keys"])
-    #expect(Set(words[1]) == ["log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try"])
+    #expect(words[0] == ["claude", "codex", "agy", "pi"])
+    #expect(words[1] == ["rv", "undo", "keys"])
+    #expect(Set(words[2]) == ["log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try"])
     for topic in [HelpTopic.root, .all] {
         let lines = HelpDispatch.text(topic, palette: colorOffPalette).split(separator: "\n", omittingEmptySubsequences: false).dropLast()
         #expect(lines.count < 40, "rv help \(topic) is \(lines.count) lines")
@@ -179,7 +183,8 @@ import RVTheme
         .test, .explain, .doctor, .service, .serviceStatus, .hook, .help,
         .packs, .scan, .policy, .allowlist, .safety, .blocks, .workspace,
     ] {
-        let text = HelpDispatch.text(topic, palette: colorOffPalette)
+        // The full page (`--help --all`): explain and doctor are short by default.
+        let text = HelpDispatch.text(topic, palette: colorOffPalette, all: true)
         #expect(text.hasPrefix("Usage") || text.hasPrefix("\n") == false)
         #expect(text.contains("Next") == false)
         #expect(text.split(separator: "\n").first.map(String.init) == "Usage")
@@ -285,7 +290,7 @@ import RVTheme
 
 @Test func helpText_testAndExplain_documentObserveMode() {
     for topic in [HelpTopic.test, .explain] {
-        let text = HelpDispatch.text(topic, palette: colorOffPalette)
+        let text = HelpDispatch.text(topic, palette: colorOffPalette, all: true)
         #expect(text.contains("Observe mode"), "\(topic) help missing observe mode")
         #expect(text.contains("would ask"), "\(topic) help missing the would-be ask")
         let flowed = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
