@@ -294,7 +294,11 @@ enum SetupRun {
         try applyGuardRequest(guardRequest, env: env)
         let files = FileOps(fileManager: env.fileManager)
         let layout = OwnedPaths(home: env.home)
-        let installations = try inspectInstallations(layout: layout, env: env)
+        // An agent rv wired before and no longer finds gets its hook back.
+        let installations = try inspectInstallations(layout: layout, env: env).rewiring(
+            remembered: WiredAgentsRecord(
+                configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true)).read(),
+            exists: { files.fileExists($0) || files.isSymbolicLink($0) })
         // An organization gate keeps every detected host wired: `off` would
         // drop the hook and with it the org policy.
         // An unreadable config stores no `off`: every detected host is wired.

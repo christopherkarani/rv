@@ -149,6 +149,18 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
     public var box: Box? = nil
     /// Install problems with repair hints; omitted when there are none.
     public var problems: [Problem]?
+    /// Proof calls through each wired agent's hook; omitted when none ran.
+    public var proofs: [Proof]? = nil
+    /// Agents rv wired before that it no longer finds; omitted when none.
+    public var lostHooks: [String]? = nil
+
+    /// One proof call (`HookProofResult`).
+    public struct Proof: Equatable, Sendable, Encodable {
+        public var host: String
+        public var proved: Bool
+        public var outcome: String
+        public var ms: Int
+    }
 
     /// `DoctorBoxView`.
     public struct Box: Equatable, Sendable, Encodable {
@@ -175,6 +187,8 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
         case leftovers
         case box
         case problems
+        case proofs
+        case lostHooks = "lost_hooks"
     }
 }
 
@@ -294,6 +308,15 @@ public func explainRobotPayload(from model: ExplainViewModel) -> ExplainRobotPay
 }
 
 public func doctorRobotPayload(from model: DoctorViewModel) -> DoctorRobotPayload {
+    var payload = doctorRobotBase(from: model)
+    payload.proofs = model.proofs.map { proofs in
+        proofs.map { .init(host: $0.host.rawValue, proved: $0.isProved, outcome: $0.outcome.rawValue, ms: $0.milliseconds) }
+    }
+    payload.lostHooks = model.lostHooks.isEmpty ? nil : model.lostHooks.map(\.rawValue)
+    return payload
+}
+
+private func doctorRobotBase(from model: DoctorViewModel) -> DoctorRobotPayload {
     DoctorRobotPayload(
         schema: RobotSchema.doctor,
         service: DoctorRobotPayload.Service(
@@ -346,6 +369,17 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
             ),
             at: 0
         )
+    }
+    for host in model.lostHooks {
+        problems.append(DoctorRobotPayload.Problem(
+            id: "hook-lost", severity: DoctorProblemSeverity.fail.rawValue,
+            summary: "\(DoctorProofWords.lost(host)) (\(host.rawValue))", fix: "rv setup"))
+    }
+    for proof in model.unprovedHosts {
+        problems.append(DoctorRobotPayload.Problem(
+            id: "hook-not-proved", severity: DoctorProblemSeverity.fail.rawValue,
+            summary: "\(DoctorProofWords.didntStop(proof.host)): \(DoctorProofWords.detail(proof.outcome))",
+            fix: "rv setup"))
     }
     let stale = model.boxHelpers?.stale ?? []
     if stale.isEmpty == false {

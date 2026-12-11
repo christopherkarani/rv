@@ -509,7 +509,9 @@ public struct GatedEvaluate: Sendable {
         )
         // Exemption audit and judge log are file appends: keep them off the
         // cooperative pool, as they were when they ran inside the offload.
-        let effects = decided.effects
+        // A quiet proof call drops only its own denial rows (read here, on
+        // the request's task, where the gate is bound).
+        let effects = HookProofGate.quieted(decided.effects)
         let overridesRecorded = await HookTiming.measure(.effects) {
             await JudgeOffload.run { Self.perform(effects, home: home) }
         }

@@ -26,6 +26,8 @@ public enum DoctorRepair: String, Equatable, Sendable {
     /// fix itself. Setup wins over a restart: it installs and starts rvd.
     public static func plan(_ model: DoctorViewModel) -> DoctorRepair? {
         let hostNeedsSetup = model.hosts.contains { $0.state == .absentFile || $0.state == .broken }
+            // A lost hook or a hook that didn't stop rm -rf ~: re-wire it.
+            || model.lostHooks.isEmpty == false || model.unprovedHosts.isEmpty == false
         if model.service.state == .notInstalled || hostNeedsSetup { return .setup }
         switch model.service.state {
         case .down, .skew: return .restart
