@@ -1050,6 +1050,7 @@ enum HelpCatalog {
                 HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
                 HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv auth logout codex-chatgpt keeps an API key"),
                 HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),
+                HelpRow(name: "anthropic", description: "An Anthropic API key (ANTHROPIC_API_KEY, api.anthropic.com) for rv opencode; never a Claude.ai login"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--stdin", description: "Skip importing; read the token from stdin (hidden prompt on a terminal)"),

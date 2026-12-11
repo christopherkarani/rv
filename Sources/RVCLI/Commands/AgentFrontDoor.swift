@@ -17,19 +17,28 @@ import Glibc
 /// goes to the agent; `rv box claude` is the same launch spelled long.
 /// The functional core is here; `BoxRun` launches.
 enum BoxAgentFrontDoor {
-    /// The program a box runs for an agent word: `antigravity` is `agy`.
+    /// The program a box runs for an agent word: `antigravity` is `agy`,
+    /// `open-code` is `opencode`.
     static func executableName(_ word: String) -> String {
-        BoxAgentLogin(agentName: word) == .agy ? "agy" : word
+        switch BoxAgentLogin(agentName: word) {
+        case .agy?: "agy"
+        case .opencode?: "opencode"
+        default: word
+        }
     }
 
     /// The hook host of an agent word the hook table spells differently:
-    /// `agy` is Antigravity.
+    /// `agy` is Antigravity, `open-code` is OpenCode.
     static func hook(_ word: String) -> HookHost? {
-        BoxAgentLogin(agentName: word) == .agy ? .antigravity : nil
+        switch BoxAgentLogin(agentName: word) {
+        case .agy?: .antigravity
+        case .opencode?: .opencode
+        default: nil
+        }
     }
 
     /// The agent's argv for a box launch of `name`: the no-prompt flag
-    /// (piece 6.2) for Claude, Codex and Antigravity, `--offline` for Pi
+    /// (piece 6.2) for Claude, Codex, Antigravity and OpenCode, `--offline` for Pi
     /// (no prompts to turn off), else as typed.
     static func arguments(_ name: String, user: [String]) -> [String] {
         guard let agent = BoxAgentLogin(agentName: name) else { return user }
@@ -197,6 +206,9 @@ enum BoxAgentFrontDoor {
             firstStart = wired.signedIn
             signedIn = true
             let agent = BoxAgentLogin(agentName: word)
+            if agent == .opencode, let line = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
+                FileHandle.standardError.write(Data(line.utf8))
+            }
             if choice.wall == .linux, let agent {
                 await BoxMCPPickup.run(
                     environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
@@ -294,7 +306,7 @@ extension BoxAgentFrontDoor {
 }
 #endif
 
-/// One agent's front door command. The three differ only in their name.
+/// One agent's front door command. They differ only in their name.
 protocol BoxAgentCommand: AsyncParsableCommand {
     static var agent: String { get }
     var agentArguments: [String] { get }
@@ -353,18 +365,19 @@ extension HelpCatalog {
                 HelpRow(name: "rv claude [args...]", description: "Claude Code in a box for this project; Claude signs in inside the box, once for every box"),
                 HelpRow(name: "rv codex [args...]", description: "Codex in a box, on your ChatGPT sign-in or OpenAI API key held by rv"),
                 HelpRow(name: "rv agy [args...]", description: "Antigravity CLI in a box, on the Gemini API key rv holds"),
+                HelpRow(name: "rv opencode [args...]", description: "OpenCode in a box, on every model API key rv holds (OpenAI, Anthropic, Gemini, ...)"),
                 HelpRow(name: "rv pi [args...]", description: "Pi in a box, on every model key rv holds that Pi can use"),
-                HelpRow(name: "rv box claude|codex|agy|pi [args...]", description: "The same launch spelled long; rv box takes --linux, --mac and --profile"),
+                HelpRow(name: "rv box claude|codex|agy|opencode|pi [args...]", description: "The same launch spelled long; rv box takes --linux, --mac and --profile"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
-                HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
+                HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
-                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth login codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth logout claude signs out every box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth login pi). Pi's /login signs in inside the box"),
+                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth login codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth logout claude signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth login pi). Pi's /login signs in inside the box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
                 HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),
         ],
-        examples: ["rv claude", "rv codex", "rv agy", "rv pi", "rv claude --resume", "rv pi --model sonnet", "rv box antigravity"]
+        examples: ["rv claude", "rv codex", "rv agy", "rv opencode", "rv pi", "rv claude --resume", "rv pi --model sonnet", "rv box antigravity"]
     )
 }
