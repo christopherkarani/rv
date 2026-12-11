@@ -588,9 +588,11 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == 1)
 }
 
-@Test func hookPiNonShellRead_doesNotEvaluate() async throws {
+@Test func hookPiRead_goesToTheFileDoorNotShellEvaluate() async throws {
+    // rv's Pi package sends Pi's file tools too: a read is judged by path
+    // (the file door), never as a shell command. This world has no file
+    // port, so the door fails closed with its indeterminate stop.
     let probe = EvaluateProbe()
-    let expected = try hostExpected("pi", "allow-non-shell-read")
     let wire = try await runHook(
         stdin: try hostFixture("pi", "allow-non-shell-read.json"),
         host: .pi
@@ -603,8 +605,9 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
         ))
     }
     #expect(probe.commands.isEmpty)
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
+    #expect(wire.stdout.contains("\"decision\":\"deny\""))
+    #expect(wire.stdout.contains("/tmp/rv-hook-fixture/README.md"))
+    #expect(wire.exitCode == 1)
 }
 
 @Test func hookOpenClawResetHard_encodesAskDeny() async throws {

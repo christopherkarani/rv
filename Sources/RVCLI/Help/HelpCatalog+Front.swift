@@ -56,7 +56,7 @@ extension HelpCatalog {
         blurb: "Every command. Old names still work.",
         sections: [
             HelpSection(heading: "Run an agent", rows: [
-                HelpRow(name: "claude, codex, agy, opencode", description: "An agent in its own box (macOS only)"),
+                HelpRow(name: "claude, codex, agy, pi, opencode", description: "An agent in its own box (macOS only)"),
                 HelpRow(name: "box, workspace, run", description: "The long spelling; the engine; placeholders"),
             ]),
             HelpSection(heading: "See what happened", rows: [

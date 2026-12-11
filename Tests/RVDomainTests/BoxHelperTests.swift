@@ -22,7 +22,6 @@ struct BoxHelperTests {
     @Test func anyDefiniteReasonIsStale() {
         #expect(Self.facts(replaced: true).verdict == .stale([.replaced]))
         #expect(Self.facts(invalid: true).verdict == .stale([.signatureInvalid]))
-        #expect(Self.facts(other: true).verdict == .stale([.otherInstall]))
         // The 2026-12-11 helper: replaced on disk and refused by code signing.
         #expect(Self.facts(replaced: true, invalid: true, other: nil).verdict == .stale([.replaced, .signatureInvalid]))
     }
@@ -30,8 +29,17 @@ struct BoxHelperTests {
     @Test func aCheckThatCouldNotAnswerIsNeverHealthy() {
         #expect(Self.facts(replaced: nil).verdict == .unknown)
         #expect(Self.facts(invalid: nil).verdict == .unknown)
-        #expect(Self.facts(other: nil).verdict == .unknown)
         #expect(Self.facts(replaced: nil, invalid: nil, other: nil).isBatchStoppable == false)
+    }
+
+    /// A doctor run from a dev build sees the installed helper as another
+    /// install; that alone must not call a healthy helper older (Mac test,
+    /// PR 740: it offered `kill` for a live Claude box).
+    @Test func anotherInstallAloneIsNotStale() {
+        #expect(Self.facts(other: true).verdict == .current)
+        #expect(Self.facts(other: nil).verdict == .current)
+        #expect(Self.facts(other: true, attached: false).isBatchStoppable == false)
+        #expect(Self.facts(replaced: true, other: true).verdict == .stale([.replaced]))
     }
 
     @Test func onlyAStaleHelperWithNothingAttachedIsStoppedInABatch() {

@@ -23,9 +23,9 @@ enum ClaudeSearchTarget {
     static func action(toolName: String?, input: ClaudeSearchInput) -> FileToolAction? {
         switch toolName {
         case "Grep":
-            return readAction(path: input.path, glob: input.glob)
+            return searchRead(path: input.path, glob: input.glob)
         case "Glob":
-            return readAction(path: input.path, glob: input.pattern)
+            return searchRead(path: input.path, glob: input.pattern)
         case "NotebookEdit":
             return FileToolAction.make(toolName: "Edit", filePath: input.notebookPath)
         case "MultiEdit":
@@ -35,7 +35,9 @@ enum ClaudeSearchTarget {
         }
     }
 
-    private static func readAction(path: String?, glob: String?) -> FileToolAction? {
+    /// A search's read: its explicit path, or the secret a glob can select
+    /// (joined under that path). Shared with Pi's `grep` / `find` / `ls`.
+    static func searchRead(path: String?, glob: String?) -> FileToolAction? {
         let explicit = path.flatMap { isBlank($0) ? nil : $0 }
         if let glob, let target = secretGlobTarget(glob) {
             return FileToolAction.make(toolName: "Read", filePath: join(explicit, target))

@@ -6,6 +6,7 @@ import RVXPC
 @preconcurrency import XPC
 @testable import RVService
 
+@Suite(.timeLimit(.minutes(3)))
 struct PeerSessionPingOnHandleTests {
     @Test func dictionaryHandleCountsRequestOnInjectedWatchdog() async throws {
         let watchdog = IdleWatchdog(seconds: 300)

@@ -84,10 +84,10 @@ struct DoctorBoxHelpersTests {
         #expect(BoxHelperWords.why([Self.helper(1)]).contains("The update replaced its files, so rv can't trust it."))
     }
 
-    @Test func aHelperFromAnotherInstallSaysSo() {
-        let other = DoctorBoxHelper(facts: BoxHelperFacts(
+    @Test func aHelperFromAnotherInstallIsNotOlder() {
+        let other = BoxHelperFacts(
             pid: 5, startSeconds: 1, replacedSinceLaunch: false, signatureInvalid: false, otherInstall: true,
-            attached: false))
-        #expect(BoxHelperWords.why([other]) == "pid 5. It comes from another rv install, so rv can't trust it. No password needed.")
+            attached: false)
+        #expect(other.verdict == .current)
     }
 }

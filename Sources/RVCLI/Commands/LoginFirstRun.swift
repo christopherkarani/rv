@@ -34,6 +34,10 @@ enum LoginFirstRun {
     static func run(
         agentName: String?, executable: String, profileID: String?, home: HomeDirectory, say: (String) -> Void
     ) -> Bool {
+        if BoxAgentLogin(agentName: agentName ?? (executable as NSString).lastPathComponent) == .pi {
+            // Many keys, one question at most (`LoginPiSignIn`).
+            return LoginPiSignIn.run(home: home, forced: false, say: say)
+        }
         let environment = SecretsEnvironment.live(home: home)
         guard case .success(let configuration) = SecretsRun.configuration(environment),
             let agent = offer(
@@ -52,6 +56,7 @@ enum LoginFirstRun {
         case .claude: "Claude"
         case .codex: "Codex"
         case .agy: "Antigravity"
+        case .pi: "Pi"
         }
         if agent == .codex {
             // Codex signs in with ChatGPT; an API key stays one command away.

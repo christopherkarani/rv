@@ -346,7 +346,12 @@ enum BoxRun {
                 return
             }
             let trust = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.currentHostTrustReason() : nil
-            try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count),
+            // The project's own host from before the last update (main's
+            // check) still names its pid when the scan found nothing.
+            let stalePID = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
+            try refuse(stale.isEmpty
+                ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
+                : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
             spinner?.stop()
@@ -360,8 +365,10 @@ enum BoxRun {
     /// The machine, as `BoxPlan` reads it; nil when the current folder
     /// can no longer be resolved.
     static func live() -> BoxSurroundings? {
-        guard var workingDirectory = canonical(FileManager.default.currentDirectoryPath) else { return nil }
         let environment = CLIProcess.environment()
+        guard var workingDirectory = workingDirectory(
+            current: FileManager.default.currentDirectoryPath, shellPWD: environment["PWD"], resolve: canonical)
+        else { return nil }
         let pathDirectories = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
             .map(String.init).filter { $0.hasPrefix("/") && $0.contains("\0") == false }
         // The passwd home, as the workspace host reads it: `$HOME` can be
@@ -474,6 +481,16 @@ enum BoxRun {
     }
 
     /// `realpath(3)`: the path the workspace host and profiles use.
+    /// The folder rv runs in. When a box start recovers a dead box, it
+    /// unmounts the volume a shell may still be standing in. `getcwd` then
+    /// fails for good in that shell, but its `$PWD` still names the
+    /// project, so `rv box done` from the shell that ran `rv claude` works.
+    static func workingDirectory(
+        current: String, shellPWD: String?, resolve: (String) -> String?
+    ) -> String? {
+        resolve(current) ?? shellPWD.flatMap(resolve)
+    }
+
     static func canonical(_ path: String) -> String? {
         guard path.hasPrefix("/"), path.contains("\0") == false, let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
@@ -504,7 +521,7 @@ extension HelpCatalog {
             HelpSection(heading: "Flags", rows: BoxCommand.flags),
             HelpSection(heading: "Walls", rows: [
                 HelpRow(name: "cage", description: "rv box's default with no flag. Seatbelt on the workspace host: starts at once, public HTTPS through rv, LAN closed"),
-                HelpRow(name: "linux", description: "--linux: its own Linux kernel and no network card; public HTTPS through rv. rv claude, codex and agy pick it when this Mac can run it"),
+                HelpRow(name: "linux", description: "--linux: its own Linux kernel and no network card; public HTTPS through rv. rv claude, codex, agy and pi pick it when this Mac can run it"),
                 HelpRow(name: "mac", description: "--mac: a whole macOS VM with no network card, cloned fresh for each run"),
             ]),
             HelpSection(heading: "Notes", rows: [

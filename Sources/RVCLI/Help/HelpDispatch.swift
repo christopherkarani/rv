@@ -59,7 +59,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case report
     case run
     case opencode
-    /// `rv claude`, `rv codex`, `rv agy`.
+    /// `rv claude`, `rv codex`, `rv agy`, `rv pi`.
     case agents
     case workspace
     case box
@@ -231,7 +231,7 @@ extension HelpTopic {
         case .report: [ReportCommand.self]
         case .run: [Run.self]
         case .opencode: [OpenCode.self]
-        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self]
+        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self, PiCommand.self]
         case .workspace: [Workspace.self]
         case .box: [BoxCommand.self]
         case .`operator`: [Operator.self]

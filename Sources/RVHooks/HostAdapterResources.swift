@@ -142,7 +142,9 @@ package enum HostAdapterResources {
         case .grok:
             bytes = PackageResources.rv_json_tmpl
         case .pi:
-            bytes = PackageResources.rv_guard_ts_tmpl
+            // The rv package's index.ts lives in RVDomain (`PiPackage`) so
+            // box staging reads the same text.
+            bytes = Array(PiPackage.indexTemplate.utf8)
         case .opencode:
             bytes = PackageResources.rv_guard_js_tmpl
         case .openclaw:
@@ -183,14 +185,18 @@ package enum HostAdapterResources {
         }
     }
 
-    /// Returns the OpenClaw package manifest (`package.json`).
+    /// Returns the OpenClaw or Pi package manifest (`package.json`).
     package static func loadPackageManifest(
         for host: HookHost
     ) throws(HostAdapterResourceError) -> String {
-        guard host == .openclaw else {
+        switch host {
+        case .openclaw:
+            return try loadCompanion(PackageResources.openclaw_package_json, host: host)
+        case .pi:
+            return try loadCompanion(Array(PiPackage.manifest.utf8), host: host)
+        case .grok, .opencode, .claude, .hermes, .codex, .cursor, .antigravity, .muse:
             throw HostAdapterResourceError.missingTemplate(host)
         }
-        return try loadCompanion(PackageResources.openclaw_package_json, host: host)
     }
 
     /// Returns the OpenCode TUI Ask companion (`rv-guard-tui.js`).

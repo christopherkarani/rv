@@ -46,14 +46,17 @@ public struct BoxHelperFacts: Equatable, Sendable {
     }
 
     /// Stale on any definite reason; current only when every check
-    /// answered no; otherwise unknown.
+    /// answered no; otherwise unknown. Running from another path (a dev
+    /// build's sibling, a second install) is not a reason on its own: the
+    /// installed helper is the one boxes use, and a doctor run from
+    /// `.build/debug` must not call it older (Mac test of PR 740, 11 Dec).
+    /// `otherInstall` stays a fact for `--details`.
     public var verdict: BoxHelperVerdict {
         var reasons: [BoxHelperStaleReason] = []
         if replacedSinceLaunch == true { reasons.append(.replaced) }
         if signatureInvalid == true { reasons.append(.signatureInvalid) }
-        if otherInstall == true { reasons.append(.otherInstall) }
         if reasons.isEmpty == false { return .stale(reasons) }
-        if replacedSinceLaunch == false, signatureInvalid == false, otherInstall == false { return .current }
+        if replacedSinceLaunch == false, signatureInvalid == false { return .current }
         return .unknown
     }
 

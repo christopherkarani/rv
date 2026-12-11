@@ -36,14 +36,25 @@ case "$OS" in
 esac
 
 mkdir -p "$OUT"
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+
+# Every C unit compiles warning-free under -Wextra. RV_C_SANITIZE=1 builds
+# the same tests with AddressSanitizer and UndefinedBehaviorSanitizer and
+# makes the first report fatal (CI runs both on Linux).
+CFLAGS=(-Os -std=c11 -Wall -Wextra -Werror)
+if [[ "${RV_C_SANITIZE:-0}" == "1" ]]; then
+  CFLAGS=(-O1 -g -std=c11 -Wall -Wextra -Werror
+    "-fsanitize=address,undefined" -fno-sanitize-recover=all -fno-omit-frame-pointer)
+  export ASAN_OPTIONS="${ASAN_OPTIONS:-abort_on_error=1:detect_leaks=1}"
+  export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
+fi
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -o "$OUT/json_escape_test" \
   "$SRC/tests/json_escape_test.c" \
   "$SRC/json_escape.c"
 "$OUT/json_escape_test"
 
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -o "$OUT/json_reply_test" \
   "$SRC/tests/json_reply_test.c" \
@@ -51,7 +62,7 @@ clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
   "$SRC/json_reply.c"
 "$OUT/json_reply_test"
 
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -o "$OUT/hook_fallback_test" \
   "$SRC/tests/hook_fallback_test.c" \
@@ -59,7 +70,7 @@ clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
   "$SRC/hook_fallback.c"
 "$OUT/hook_fallback_test"
 
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -o "$OUT/observe_gate_test" \
   "$SRC/tests/observe_gate_test.c" \
@@ -68,7 +79,7 @@ clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
   "$SRC/observe_gate.c"
 "$OUT/observe_gate_test"
 
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -o "$OUT/rvd_state_test" \
   "$SRC/tests/rvd_state_test.c" \
@@ -77,14 +88,14 @@ clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
 
 if [[ "$OS" == "Darwin" ]]; then
   # Trust manifest parsing is Darwin-only (Linux pins the sibling rvd).
-  clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+  clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
     -I "$SRC" \
     -o "$OUT/daemon_trust_test" \
     "$SRC/tests/daemon_trust_test.c"
   "$OUT/daemon_trust_test"
 fi
 
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -o "$OUT/evaluation_route_test" \
   "$SRC/tests/evaluation_route_test.c"
@@ -121,7 +132,7 @@ mkdir -p "$OBSERVE_CONFIG_DIR"
 RUNTIME_ROOT="$(mktemp -d /tmp/rv-c-run.XXXXXX)"
 trap 'rm -rf "$RUNTIME_ROOT"' EXIT
 OWNER_RUNTIME="$RUNTIME_ROOT/$(id -u)"
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -DRV_HOOK_OBSERVE_CONFIG_PATH="\"$OBSERVE_CONFIG\"" \
   -DRV_HOOK_MANAGED_POLICY_DIR="\"$OBSERVE_MANAGED\"" \
@@ -610,7 +621,7 @@ if [[ "$down_ready" -eq 1 ]]; then
 
     # Fake sibling rvd: the peer check accepts it, so failures are classified
     # exactly as with the real daemon.
-    clang -Os -std=c11 -Wall -o "$PROBE/rvd" "$SRC/tests/fake_rvd.c"
+    clang "${CFLAGS[@]}" -o "$PROBE/rvd" "$SRC/tests/fake_rvd.c"
     mkdir -p "$OWNER_RUNTIME/rv"
     # ECONNREFUSED (stale socket file, no listener) on the uid-derived path
     # is an absent daemon.
@@ -695,11 +706,11 @@ LOCAL="$OUT/local-door"
 rm -rf "$LOCAL"
 mkdir -p "$LOCAL"
 for mode in final escalate hang crash garbage wrong-id; do
-  clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+  clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
     -DFAKE_MODE="\"$mode\"" -DFAKE_LOG="\"$LOCAL/$mode.log\"" \
     -o "$LOCAL/fake-$mode" "$SRC/tests/fake_evaluator.c"
 done
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -o "$OUT/local_eval_test" \
   "$SRC/tests/local_eval_test.c" \
@@ -709,7 +720,7 @@ clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
 
 # An rv whose peer trust is pinned to "no manifest" (sibling pinning), so
 # the operator's installed /Library manifest never decides these cases.
-clang -Os "${CLANG_OS_FLAGS[@]}" -std=c11 -Wall \
+clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -DRV_HOOK_OBSERVE_CONFIG_PATH="\"$OBSERVE_CONFIG\"" \
   -DRV_HOOK_MANAGED_POLICY_DIR="\"$OBSERVE_MANAGED\"" \
