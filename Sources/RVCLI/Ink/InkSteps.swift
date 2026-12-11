@@ -1,0 +1,266 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+import RVTheme
+
+/// The motion Chris approved with the install mockup
+/// (https://claude.ai/artifact/4URVJWeNSjXL2vKwvZeBgD): a spinner turns into
+/// a ✓ that pops in, plain lines arrive one after another, and the verdict
+/// line gets one faint green shimmer. Every step stays on screen at least
+/// `minimumStep`, so a fast step still reads as a step and never flashes
+/// past. Timings are the mockup's own numbers.
+enum InkMotion {
+    /// Spinner frame interval (`Ink.spinnerFrames`).
+    static let frameNs: UInt64 = 80_000_000
+    /// The least time a step's spinner is on screen before its ✓.
+    static let minimumStepNs: UInt64 = 450_000_000
+    /// Pause after a ✓ line before the next step starts.
+    static let afterDoneNs: UInt64 = 140_000_000
+    /// Pause after a plain line; a blank line is quicker.
+    static let lineNs: UInt64 = 110_000_000
+    static let blankLineNs: UInt64 = 60_000_000
+    /// The ✓ shows dim this long, then green: the pop.
+    static let popNs: UInt64 = 70_000_000
+    /// One shimmer pass across the verdict line.
+    static let shimmerNs: UInt64 = 1_100_000_000
+    static let shimmerFrameNs: UInt64 = 35_000_000
+    /// Characters lit at once by the shimmer.
+    static let shimmerWidth = 4
+    /// xterm-256 light green (#afffaf), the mockup's #b9f5d0.
+    static let shimmerInk = "\u{1B}[38;5;157m"
+
+    /// Motion only for a person at a terminal: never in a pipe, under an
+    /// agent, in CI, or when they asked for none (`RV_NO_MOTION=1`).
+    static func allowed(environment: [String: String], isTerminal: Bool) -> Bool {
+        guard isTerminal else { return false }
+        if environment["RV_NO_MOTION"].map({ $0.isEmpty == false && $0 != "0" }) == true { return false }
+        if environment["CI"].map({ $0.isEmpty == false && $0 != "false" }) == true { return false }
+        if (environment["TERM"] ?? "").lowercased() == "dumb" { return false }
+        return true
+    }
+}
+
+/// Monotonic time and sleep, injectable so tests run with no waiting.
+protocol InkClock: Sendable {
+    func nowNs() -> UInt64
+    func sleep(ns: UInt64)
+}
+
+struct LiveInkClock: InkClock {
+    func nowNs() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
+    func sleep(ns: UInt64) {
+        guard ns > 0 else { return }
+        Thread.sleep(forTimeInterval: Double(ns) / 1_000_000_000)
+    }
+}
+
+/// How a step ended. The line is the words after the glyph.
+enum InkStepEnd: Equatable, Sendable {
+    /// `✓ words [0.4s]`.
+    case done(String, detail: String? = nil)
+    /// `◐ words`: done, but something needs the person.
+    case watched(String)
+    /// `✕ words`.
+    case stopped(String)
+    /// The step printed nothing worth keeping (the spinner just goes away).
+    case none
+}
+
+/// Paints rv ink steps: `⠋ Starting rvd…` while the work runs, then
+/// `✓ rvd is answering [1.2s]` in its place. One writer; with motion off
+/// it prints only the finished lines, so a pipe, a log or an agent sees the
+/// same words with no escapes and no waiting.
+final class InkSteps: @unchecked Sendable {
+    let ink: Ink
+    let animate: Bool
+    private let clock: any InkClock
+    private let sink: (String) -> Void
+    private let queue = DispatchQueue(label: "rv.ink.steps")
+    /// Finished lines, escapes and all, for `--json`-less callers and tests.
+    private(set) var transcript = ""
+
+    init(palette: Palette, animate: Bool, clock: any InkClock = LiveInkClock(), write: @escaping (String) -> Void) {
+        ink = Ink(palette)
+        self.animate = animate
+        self.clock = clock
+        sink = write
+    }
+
+    /// Steps for this process's stdout: motion only when stdout is a
+    /// terminal and `InkMotion.allowed` says so.
+    static func stdout(palette: Palette, environment: [String: String] = ProcessInfo.processInfo.environment) -> InkSteps {
+        let tty = isatty(STDOUT_FILENO) == 1
+        return InkSteps(
+            palette: palette,
+            animate: InkMotion.allowed(environment: environment, isTerminal: tty),
+            write: { chunk in
+                FileHandle.standardOutput.write(Data(chunk.utf8))
+            })
+    }
+
+    // MARK: Lines
+
+    /// A finished line, then the mockup's short pause.
+    func line(_ text: String = "") {
+        emit(text + "\n")
+        transcript += text + "\n"
+        if animate { clock.sleep(ns: text.isEmpty ? InkMotion.blankLineNs : InkMotion.lineNs) }
+    }
+
+    /// A grey detail line under a step, indented two spaces.
+    func detail(_ text: String) {
+        line("  " + ink.detail(text))
+    }
+
+    /// The verdict: `◆ rv is guarding this Mac [5.4s]`. With `shimmer` one
+    /// faint green pass crosses it; the final paint is always `text`.
+    func verdict(_ text: String, shimmer: Bool = true) {
+        if animate, shimmer, ink.colorsEnabled {
+            sweep(text)
+        }
+        emit("\r\u{1B}[2K" + text + "\n")
+        transcript += text + "\n"
+        if animate { clock.sleep(ns: InkMotion.lineNs) }
+    }
+
+    // MARK: Steps
+
+    /// Runs `work` behind a spinner that stays at least `minimum`, then
+    /// replaces it with the line `end` returns. The time in brackets is the
+    /// work's own time, not the padding.
+    @discardableResult
+    func step<T>(
+        _ spinning: String,
+        minimum: UInt64 = InkMotion.minimumStepNs,
+        _ work: () throws -> T,
+        end: (T, Double) -> InkStepEnd
+    ) rethrows -> T {
+        let started = clock.nowNs()
+        let spinner = animate ? startSpinner(spinning, began: started) : nil
+        let value: T
+        do {
+            value = try work()
+        } catch {
+            spinner?.cancel()
+            if spinner != nil { queue.sync {}; emit("\r\u{1B}[2K") }
+            throw error
+        }
+        let worked = clock.nowNs() &- started
+        if animate, worked < minimum {
+            clock.sleep(ns: minimum - worked)
+        }
+        if let spinner {
+            spinner.cancel()
+            queue.sync {}
+            emit("\r\u{1B}[2K")
+        }
+        finish(end(value, Double(worked) / 1_000_000_000))
+        return value
+    }
+
+    /// A step with no result to read: `done` words and their time.
+    func step(_ spinning: String, done: String, _ work: () throws -> Void) rethrows {
+        try step(spinning, work, end: { _, _ in .done(done) })
+    }
+
+    private func finish(_ end: InkStepEnd) {
+        switch end {
+        case .none:
+            return
+        case .done(let words, let detail):
+            let tail = detail.map { " " + ink.detail($0) } ?? ""
+            let final = "\(ink.done) \(words)\(tail)"
+            if animate {
+                // The pop: the ✓ lands grey, then turns green.
+                emit("\r\u{1B}[2K\(ink.detail("✓")) \(words)\(tail)")
+                clock.sleep(ns: InkMotion.popNs)
+                emit("\r\u{1B}[2K")
+            }
+            emit(final + "\n")
+            transcript += final + "\n"
+        case .watched(let words):
+            let final = "\(ink.watched) \(words)"
+            emit(final + "\n")
+            transcript += final + "\n"
+        case .stopped(let words):
+            let final = "\(ink.stopped) \(words)"
+            emit(final + "\n")
+            transcript += final + "\n"
+        }
+        if animate { clock.sleep(ns: InkMotion.afterDoneNs) }
+    }
+
+    /// `[0.4s]` in grey, for a step's detail.
+    func timing(_ seconds: Double) -> String {
+        Ink.timing(seconds)
+    }
+
+    // MARK: Painting
+
+    private func emit(_ chunk: String) {
+        queue.sync { sink(chunk) }
+    }
+
+    private func startSpinner(_ text: String, began: UInt64) -> DispatchSourceTimer {
+        let frames = Ink.spinnerFrames
+        let ink = self.ink
+        let clock = self.clock
+        let sink = self.sink
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .nanoseconds(Int(InkMotion.frameNs)))
+        timer.setEventHandler {
+            let tick = Int((clock.nowNs() &- began) / InkMotion.frameNs)
+            let frame = frames[tick % frames.count]
+            sink("\r\u{1B}[2K\(ink.command(frame)) \(text)\(ink.detail("…"))")
+        }
+        timer.resume()
+        return timer
+    }
+
+    /// One pass of a light-green window across the line's visible text.
+    private func sweep(_ text: String) {
+        let plain = Array(Self.stripEscapes(text))
+        guard plain.isEmpty == false else { return }
+        let width = InkMotion.shimmerWidth
+        let positions = plain.count + width * 2
+        let frameCount = max(1, Int(InkMotion.shimmerNs / InkMotion.shimmerFrameNs))
+        let reset = ink.palette.reset
+        for frame in 0..<frameCount {
+            let head = frame * positions / frameCount - width
+            var out = "\r\u{1B}[2K"
+            for (index, character) in plain.enumerated() {
+                if index >= head, index < head + width {
+                    out += InkMotion.shimmerInk + String(character) + reset
+                } else {
+                    out += String(character)
+                }
+            }
+            emit(out)
+            clock.sleep(ns: InkMotion.shimmerFrameNs)
+        }
+    }
+
+    /// The visible text of an inked line (SGR escapes removed).
+    static func stripEscapes(_ text: String) -> String {
+        var out = ""
+        var inEscape = false
+        var sawBracket = false
+        for character in text {
+            if inEscape {
+                if sawBracket == false {
+                    sawBracket = character == "["
+                    if sawBracket == false { inEscape = false }
+                    continue
+                }
+                if character.isLetter { inEscape = false; sawBracket = false }
+                continue
+            }
+            if character == "\u{1B}" { inEscape = true; continue }
+            out.append(character)
+        }
+        return out
+    }
+}
