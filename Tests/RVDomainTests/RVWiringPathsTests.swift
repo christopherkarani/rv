@@ -18,6 +18,10 @@ struct RVWiringPathsTests {
         "/Users/me/.gemini/config/hooks/rv-guard.py",
         "/Users/me/.grok/hooks/rv.json",
         "/Users/me/.pi/agent/extensions/rv-guard.ts",
+        "/Users/me/.pi/agent/extensions/rv/index.ts",
+        "/Users/me/.pi/agent/extensions/rv/package.json",
+        "/Users/me/.pi/agent/extensions/rv/rv-context.json",
+        "/Users/me/.pi/agent/settings.json",
         "/Users/me/.config/opencode/plugins/rv-guard.js",
         "/Users/me/.config/opencode/plugins/rv-guard-tui.js",
         "/Users/me/.config/opencode/plugins/rv-context.json",
@@ -85,6 +89,10 @@ struct RVWiringPathsTests {
         "/Users/me/.claude/skills/rv-notes/SKILL.md",
         "/Users/me/.agents/skills/other/SKILL.md",
         "/Users/me/.cursor/mcp.json",
+        // Only rv's own Pi package folder; the user's other extensions are not.
+        "/Users/me/.pi/agent/extensions/other.ts",
+        "/Users/me/.pi/agent/extensions/rv-notes/index.ts",
+        "/Users/me/.pi/agent/sessions/s1/log.jsonl",
         "/Users/me/.local/bin/node",
         // Only the marker in rv's config directory is wiring.
         "/Users/me/.config/rv/rvd-state.bak",

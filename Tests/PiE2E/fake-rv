@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+// Stand-in for `rv hook --host pi` in rv's Pi end-to-end test. It speaks the
+// same wire as PiHostCodec (Tests/RVHooksTests/Fixtures/pi): a deny is one
+// JSON line on stdout and exit 1; an allow is empty stdout and exit 0. It
+// denies any bash command that touches rv's config dir and allows the rest.
+// Every call is appended to $RV_E2E_HOOK_LOG so the test can prove rv was asked.
+import { appendFileSync, readFileSync } from "node:fs";
+
+const args = process.argv.slice(2);
+if (args[0] !== "hook" || args[1] !== "--host" || args[2] !== "pi") {
+  process.stderr.write(`fake rv: unsupported arguments: ${args.join(" ")}\n`);
+  process.exit(64);
+}
+
+let input = "";
+try {
+  input = readFileSync(0, "utf8");
+} catch {
+  // empty stdin falls through to the malformed path
+}
+let payload;
+try {
+  payload = JSON.parse(input);
+} catch {
+  payload = undefined;
+}
+const command = payload?.input?.command;
+const log = process.env.RV_E2E_HOOK_LOG;
+if (log) appendFileSync(log, JSON.stringify({ args, payload }) + "\n");
+
+if (payload?.toolName !== "bash") process.exit(0);
+if (typeof command !== "string" || command.length === 0) {
+  process.stdout.write(JSON.stringify({ decision: "deny", reason: "✕ Stopped   (rv.malformed)\nwhy     missing command" }) + "\n");
+  process.exit(1);
+}
+if (/\.config\/rv\b/.test(command)) {
+  const rule = "core.rv/config-dir";
+  const next = "ask your user to run it in their own terminal";
+  const reason = `✕ Stopped   ${command} (${rule})\nwhy     rv's own config dir is off limits to agents\nwho     ${next}`;
+  process.stdout.write(JSON.stringify({ decision: "deny", reason, rule, next }) + "\n");
+  process.exit(1);
+}
+process.exit(0);

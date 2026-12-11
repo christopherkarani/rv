@@ -49,6 +49,8 @@ struct BoxAgentLaunchCanaryTests {
         "agy": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
         // OpenCode takes every key rv holds; this fixture holds Gemini's.
         "opencode": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
+        // Pi holds every key it can use; here the Gemini one.
+        "pi": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
     ]
 
     @Test(arguments: BoxAgentLogin.allCases)
@@ -99,6 +101,14 @@ struct BoxAgentLaunchCanaryTests {
             let secret = try #require(held?.secret)
             let placeholder = try #require(lease.environment.first { $0.name == secret }?.value)
             #expect(auth.contains(placeholder))
+        }
+        if agent == .pi {
+            let modelsData = try #require(files[".pi/agent/models.json"])
+            let models = try #require(try JSONSerialization.jsonObject(with: modelsData) as? [String: Any])
+            let google = (models["providers"] as? [String: Any])?["google"] as? [String: Any]
+            #expect((google?["baseUrl"] as? String)?.hasSuffix("/s/GEMINI_API_KEY/v1beta") == true)
+            let context = String(decoding: try #require(files[".pi/agent/extensions/rv/rv-context.json"]), as: UTF8.self)
+            #expect(context.contains("\"Gemini\""))
         }
         let canaries = BoxLoginCanaryTests.canaries + [Self.codexAccess]
         for (path, contents) in files {

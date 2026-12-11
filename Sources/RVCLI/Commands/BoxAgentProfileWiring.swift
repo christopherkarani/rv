@@ -29,9 +29,10 @@ enum BoxAgentProfileWiring: Equatable {
     /// with gateway delivery: its login, then git when the project has a
     /// GitHub remote.
     static func heldSecrets(
-        login: BoxAgentHeldLogin?, remote: GitHubRemote?, configuration: SecretsConfiguration
+        login: BoxAgentHeldLogin?, remote: GitHubRemote?, configuration: SecretsConfiguration, also: [String] = []
     ) -> [String] {
-        BoxAgentLaunchPlan.leaseNames(login: login, remote: remote, configuration: configuration).filter { name in
+        let leased = BoxAgentLaunchPlan.leaseNames(login: login, remote: remote, configuration: configuration)
+        return (also.filter { leased.contains($0) == false } + leased).filter { name in
             if case .gateway = configuration.secret(named: name)?.delivery { return true }
             return false
         }
@@ -51,6 +52,8 @@ enum BoxAgentProfileWiring: Equatable {
             names.insert(BoxAgentHeldLogin.codexAPIKey.secretName)
         case .agy?: names.insert(BoxAgentHeldLogin.geminiAPIKey.secretName)
         case .opencode?: names.formUnion(OpenCodeProviderKey.secretNames)
+        // Every key Pi can use: one gone from rv's store leaves the profile.
+        case .pi?: names.formUnion(PiProviders.variables)
         case nil: break
         }
         return names

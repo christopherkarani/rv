@@ -1,5 +1,5 @@
 # rv agent image (plan piece 1.1): the Linux guest rv boots for
-# `rv claude | codex | agy | opencode` inside a micro-VM.
+# `rv claude | codex | agy | opencode | pi` inside a micro-VM.
 #
 # Every version below comes from agent-image.json through build.sh; do not
 # edit them here. The host reads the same manifest (BoxAgentImage.current in
@@ -15,10 +15,12 @@ ARG CLAUDE_CODE_VERSION
 ARG CODEX_VERSION
 ARG OPENCODE_PACKAGE
 ARG OPENCODE_VERSION
+ARG PI_VERSION
 ARG RV_IMAGE_VERSION
 
 # rv ships agent updates as a new image; Claude Code must not replace its
 # own binary inside a box (the change would vanish with the next image).
+# Pi's `pi update` is pointed at rv by the box home rv stages each launch.
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     DISABLE_AUTOUPDATER=1
@@ -42,15 +44,21 @@ RUN install -d -m 0755 /etc/apt/keyrings \
  && apt-get install -y --no-install-recommends gh \
  && rm -rf /var/lib/apt/lists/*
 
-# Claude Code, Codex and OpenCode from npm, pinned. Each package pulls its
-# native linux-arm64 / linux-x64 binary as an optional dependency, so the
-# same line builds both architectures. Global prefix is /usr/local.
+# Pi needs node >= 22.19 (its package's engines field). The base is pinned
+# by digest, so this only fails if someone moves the pin to an older node.
+RUN node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22||(a===22&&b<19)) { console.error("node "+process.versions.node+" is older than 22.19, which Pi needs"); process.exit(1) }'
+
+# Claude Code, Codex, OpenCode and Pi from npm, pinned. Each package pulls
+# its native linux-arm64 / linux-x64 binary as an optional dependency, so
+# the same line builds both architectures. Global prefix is /usr/local.
 RUN npm install -g --no-fund --no-audit \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@openai/codex@${CODEX_VERSION}" \
       "${OPENCODE_PACKAGE}@${OPENCODE_VERSION}" \
+      "@earendil-works/pi-coding-agent@${PI_VERSION}" \
  && npm cache clean --force \
- && claude --version && codex --version && opencode --version
+ && claude --version && codex --version && opencode --version \
+ && PI_OFFLINE=1 pi --version
 
 # Antigravity CLI: Google publishes only an install script, with no version
 # pin. It goes under /opt/agy (its own HOME) so it never lands in the guest
@@ -89,6 +97,7 @@ RUN mkdir -p /etc/rv \
       echo "codex=$(codex --version | head -n1)"; \
       echo "opencode=$(opencode --version | head -n1)"; \
       echo "agy=$(agy --version | head -n1)"; \
+      echo "pi=$(PI_OFFLINE=1 pi --version | head -n1)"; \
       echo "gh=$(gh --version | head -n1)"; \
       echo "git=$(git --version)"; \
       echo "node=$(node --version)"; \

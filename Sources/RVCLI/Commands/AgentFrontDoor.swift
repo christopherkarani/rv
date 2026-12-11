@@ -12,7 +12,7 @@ import Darwin
 import Glibc
 #endif
 
-/// `rv claude`, `rv codex`, `rv agy` (plan piece 6.1): the agent in a box
+/// `rv claude`, `rv codex`, `rv agy`, `rv pi` (plan piece 6.1): the agent in a box
 /// for this project, with rv holding its login. Every word after the name
 /// goes to the agent; `rv box claude` is the same launch spelled long.
 /// The functional core is here; `BoxRun` launches.
@@ -38,7 +38,8 @@ enum BoxAgentFrontDoor {
     }
 
     /// The agent's argv for a box launch of `name`: the no-prompt flag
-    /// (piece 6.2) for Claude, Codex, Antigravity and OpenCode, else as typed.
+    /// (piece 6.2) for Claude, Codex, Antigravity and OpenCode, `--offline` for Pi
+    /// (no prompts to turn off), else as typed.
     static func arguments(_ name: String, user: [String]) -> [String] {
         guard let agent = BoxAgentLogin(agentName: name) else { return user }
         return BoxAgentMode.arguments(agent, user: user)
@@ -281,9 +282,13 @@ extension BoxAgentFrontDoor {
             return []
         }
         let account = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory)
+        // Pi: every key rv holds that Pi can use, each its own secret.
+        let piKeys = agent == .pi
+            ? ((try? ProviderCatalog.shipped.get()).map { PiProviders.heldSecrets(configuration: configuration, catalog: $0) } ?? [])
+            : []
         let held = BoxAgentProfileWiring.heldSecrets(
             login: BoxAgentHeldLogin.held(agent, configuration: configuration, codexAccount: account),
-            remote: BoxAgentLaunchStaging.remote(workspace: project), configuration: configuration)
+            remote: BoxAgentLaunchStaging.remote(workspace: project), configuration: configuration, also: piKeys)
         let wiring = BoxAgentProfileWiring.plan(agent: word, wall: wall, project: project, policy: policy, held: held)
         switch wiring.apply(configDirectory: environment.configDirectory) {
         case .success:
@@ -338,6 +343,15 @@ struct AgyCommand: BoxAgentCommand {
     var agentArguments: [String] = []
 }
 
+struct PiCommand: BoxAgentCommand {
+    static let agent = "pi"
+    static let configuration = CommandConfiguration(
+        commandName: "pi", abstract: "Run Pi in a box for this project, on the model keys rv holds.")
+
+    @Argument(parsing: .captureForPassthrough, help: "Arguments passed unchanged to Pi.")
+    var agentArguments: [String] = []
+}
+
 extension HelpCatalog {
     static let agents = HelpViewModel(
         title: "",
@@ -348,17 +362,18 @@ extension HelpCatalog {
                 HelpRow(name: "rv codex [args...]", description: "Codex in a box, on your ChatGPT sign-in or OpenAI API key held by rv"),
                 HelpRow(name: "rv agy [args...]", description: "Antigravity CLI in a box, on the Gemini API key rv holds"),
                 HelpRow(name: "rv opencode [args...]", description: "OpenCode in a box, on every model API key rv holds (OpenAI, Anthropic, Gemini, ...)"),
-                HelpRow(name: "rv box claude|codex|agy|opencode [args...]", description: "The same launch spelled long; rv box takes --linux, --mac and --profile"),
+                HelpRow(name: "rv pi [args...]", description: "Pi in a box, on every model key rv holds that Pi can use"),
+                HelpRow(name: "rv box claude|codex|agy|opencode|pi [args...]", description: "The same launch spelled long; rv box takes --linux, --mac and --profile"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
-                HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). rv's box is the wall. A mode you pass yourself wins"),
+                HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
-                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv login connect codex|agy). OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Claude: signs in inside the box and keeps its own login there; rv never holds it. rv login logout claude signs out every box"),
+                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv login connect codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv login logout claude signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv login connect pi). Pi's /login signs in inside the box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
                 HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),
         ],
-        examples: ["rv claude", "rv codex", "rv agy", "rv opencode", "rv claude --resume", "rv box antigravity"]
+        examples: ["rv claude", "rv codex", "rv agy", "rv opencode", "rv pi", "rv claude --resume", "rv pi --model sonnet", "rv box antigravity"]
     )
 }

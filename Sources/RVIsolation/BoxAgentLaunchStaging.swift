@@ -76,7 +76,7 @@ public enum BoxAgentLaunchStaging {
     static func launchPlan(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], workspace: String, projectPathInBox: String?,
         hostHome: String?, now: Date, githubAPISocket: String? = nil, mcpBridge: BoxMCPBridge.Endpoint? = nil,
-        linuxVM: Bool = false
+        wall: String = "cage"
     ) -> BoxAgentLaunchPlan? {
         guard let hostHome = hostHome ?? passwdHome() else { return nil }
         // Only placeholders and gateway URLs: a profile's keychain entry
@@ -93,7 +93,12 @@ public enum BoxAgentLaunchStaging {
             lease: environment, remote: remote(workspace: workspace), identity: identity(hostHome: hostHome),
             projectPathInBox: projectPathInBox, now: now, githubAPISocket: githubAPISocket)
         input.mcpBridge = mcpBridge
-        input.linuxVM = linuxVM
+        input.wall = wall
+        if agent == .pi {
+            let routes = (try? ProviderCatalog.shipped.get()).map(PiProviders.routes(catalog:)) ?? []
+            input.piStaged = BoxPiHome.staged(lease: environment, routes: routes)
+            input.piPackage = BoxPiHome.packageSource()
+        }
         return BoxAgentLaunchPlan.plan(input, source: BoxHomeStaging.liveSource(hostHome: hostHome))
     }
 }
@@ -143,6 +148,7 @@ extension BoxAgentHeldLogin {
         case .opencode:
             let keys = OpenCodeProviderKey.chosen { lease[$0] != nil }
             return keys.isEmpty ? nil : .openCodeKeys(keys)
+        case .pi: candidates = []
         }
         return candidates.first { lease[$0.secretName] != nil }
     }

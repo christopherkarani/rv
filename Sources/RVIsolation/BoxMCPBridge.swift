@@ -78,6 +78,7 @@ package enum BoxMCPBridge {
                     FileManager.default.contents(atPath: "\(hostHome)/\(path)").flatMap(BoxOpenCodeHome.parseObject))
             }
             return Array(Set(found)).filter(isServerName).sorted()
+        case .pi: return macOnlyServers(claude: readJSON("\(hostHome)/\(BoxPiHome.mcpPath)"))
         case .codex:
             guard let data = FileManager.default.contents(atPath: "\(hostHome)/\(CodexConfigFile.path)") else { return [] }
             return CodexMCPTables.macOnly(String(decoding: data, as: UTF8.self)).filter(isServerName).sorted()

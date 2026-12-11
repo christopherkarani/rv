@@ -112,7 +112,7 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
 let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", swiftSettings: warningFree),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.

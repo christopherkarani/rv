@@ -18,10 +18,11 @@ public enum CommandVocabulary {
     public enum Command: String, CaseIterable, Sendable {
         case run
         case opencode
-        /// `rv claude`, `rv codex`, `rv agy`: the agent in a box (box-first 6.1).
+        /// `rv claude`, `rv codex`, `rv agy`, `rv pi`: the agent in a box (box-first 6.1).
         case claude
         case codex
         case agy
+        case pi
         case workspace
         case box
         case test
