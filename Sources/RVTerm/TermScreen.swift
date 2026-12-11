@@ -29,6 +29,9 @@ public enum TermScreen {
             if state.sheet == .keys {
                 canvas.fadeAll()
                 keysSheet(&canvas, state, bottom: height)
+            } else if case .palette(let palette) = state.sheet {
+                canvas.fadeAll()
+                paletteSheet(&canvas, state, palette, bottom: height)
             }
             return canvas.lines()
         }
@@ -41,6 +44,11 @@ public enum TermScreen {
         case .needsYou: needsYou(&canvas, state, top: top, room: room)
         }
         hints(&canvas, state, row: height - 1)
+        if state.navigation.current == .stream, state.sheet == nil, state.confirmingClose == nil,
+            let ask = state.waiting.first
+        {
+            askBar(&canvas, ask, waiting: state.waiting.count, row: height - 3)
+        }
         if state.navigation.current == .needsYou, state.sheet == nil,
             let risk = state.recentRisk(within: TermState.toastWindow)
         {
@@ -56,6 +64,9 @@ public enum TermScreen {
                 canvas.fadeAll()
                 whySheet(&canvas, row, bottom: height, calendar: calendar)
             }
+        case .palette(let palette):
+            canvas.fadeAll()
+            paletteSheet(&canvas, state, palette, bottom: height)
         }
         return canvas.lines()
     }
@@ -114,7 +125,7 @@ public enum TermScreen {
             } else if !state.glanceRuns.isEmpty {
                 let picked = state.glanceRuns[safe: state.glanceRunIndex]
                 keys = picked?.isRunning == false
-                    ? [("h", "bring home"), ("x", "close"), ("⏎", "open run"), ("↑↓", "pick")]
+                    ? [("e", "reopen"), ("h", "bring home"), ("x", "close"), ("⏎", "open run"), ("↑↓", "pick")]
                     : [("⏎", "open run"), ("↑↓", "pick"), ("space", "stream")]
             } else if state.mode == .guarding || state.guardOffer == .closed {
                 keys = [("space", "stream"), ("3", "needs you")]
@@ -127,7 +138,13 @@ public enum TermScreen {
         case .needsYou:
             keys = asking ? [("a", "allow"), ("d", "deny"), ("esc", "back")] : [("esc", "back")]
         }
+        keys.append(("ctrl-k", "everything"))
         keys.append(("?", "keys"))
+        // Narrow: ctrl-k gives way first (? lists it), then the view's
+        // own keys; ? stays.
+        func used(_ keys: [(String, String)]) -> Int { keys.reduce(1) { $0 + $1.0.count + 1 + $1.1.count + 3 } }
+        if used(keys) > canvas.width { keys.removeAll { $0.0 == "ctrl-k" } }
+        while used(keys) > canvas.width, keys.count > 2 { keys.remove(at: keys.count - 2) }
         var x = 1
         for (key, label) in keys {
             x = canvas.put(x, row, key, .soft, bold: true)
@@ -414,11 +431,65 @@ public enum TermScreen {
         ("w", "why the latest risky command"),
         ("b", "box runs only"),
         ("h  u", "bring a run home, undo a turn"),
+        ("e", "reopen a finished run"),
+        ("ctrl-k", "every action, by name"),
         ("x", "close a run that has stopped"),
         ("G  W", "start guarding, back to watching"),
         ("esc", "back"),
         ("q", "quit"),
     ]
+
+    /// Stream's bottom bar while a request waits: answer it without
+    /// leaving the rows.
+    static func askBar(_ canvas: inout TermCanvas, _ ask: TermAsk, waiting: Int, row: Int) {
+        let width = canvas.width
+        canvas.fill(0, row - 1, width, 2, nil)
+        canvas.put(0, row - 1, String(repeating: "─", count: width), .hair)
+        var head: [TermSpan] = [TermSpan(" ⏺ ", .agent, bold: true), TermSpan("\(ask.agent) ", .fg, bold: true),
+                                TermSpan(ask.summary, .fg)]
+        if let detail = ask.detail { head.append(TermSpan("  \(detail)", .mute)) }
+        if waiting > 1 { head.append(TermSpan("  · \(waiting - 1) more", .mute)) }
+        let answer: [TermSpan] = [TermSpan("a", .soft, bold: true), TermSpan(" allow   ", .ghost),
+                                  TermSpan("d", .soft, bold: true), TermSpan(" deny ", .ghost)]
+        canvas.segs(1, row, head, limit: width - length(answer) - 4)
+        canvas.segs(width - length(answer) - 1, row, answer)
+    }
+
+    /// `ctrl-k`: the palette, over the faded screen.
+    static func paletteSheet(_ canvas: inout TermCanvas, _ state: TermState, _ palette: TermPaletteState, bottom: Int) {
+        let shown = TermPalette.shown(state, palette)
+        let width = min(68, canvas.width - 4)
+        let rows = max(1, min(TermPalette.shownLimit, shown.count, bottom - 9))
+        let height = rows + 4
+        let x = max(1, (canvas.width - width) / 2)
+        let y = max(1, min(3, bottom - height - 1))
+        canvas.box(x, y, width, height, fill: .panel)
+        canvas.put(x + 2, y, " everything ", .mute, fill: .panel)
+        let cursor = Int(state.now.timeIntervalSinceReferenceDate * 2) % 2 == 0 ? "▌" : " "
+        canvas.segs(x + 2, y + 1, [TermSpan("› ", .go, bold: true), TermSpan(palette.query, .fg), TermSpan(cursor, .soft)],
+                    limit: width - 4)
+        canvas.put(x + 1, y + 2, String(repeating: "─", count: width - 2), .hair, fill: .panel)
+        if shown.isEmpty {
+            canvas.put(x + 3, y + 3, "Nothing matches. Backspace to widen.", .mute, fill: .panel)
+            return
+        }
+        let first = max(0, min(palette.selection - rows + 1, shown.count - rows))
+        for (offset, item) in shown.dropFirst(first).prefix(rows).enumerated() {
+            let line = y + 3 + offset
+            let on = first + offset == palette.selection
+            let fill: TermFill = on ? .sel : .panel
+            canvas.fill(x + 1, line, width - 2, 1, fill)
+            canvas.put(x + 2, line, on ? "›" : " ", .go, bold: true, fill: fill)
+            canvas.put(x + 4, line, item.key, .go, bold: true, fill: fill)
+            let detail = item.detail ?? ""
+            let room = width - 13 - (detail.isEmpty ? 0 : detail.count + 2)
+            canvas.put(x + 11, line, fit(item.title, max(4, room)), on ? .fg : .soft, bold: on, fill: fill)
+            if !detail.isEmpty { canvas.put(x + width - 2 - detail.count, line, detail, .mute, fill: fill) }
+        }
+        canvas.segs(x + 2, y + height - 1, [TermSpan(" ↑↓ ", .soft, bold: true), TermSpan("pick ", .mute),
+                                            TermSpan(" ⏎ ", .soft, bold: true), TermSpan("do it ", .mute),
+                                            TermSpan(" esc ", .soft, bold: true), TermSpan("close ", .mute)])
+    }
 
     static func keysSheet(_ canvas: inout TermCanvas, _ state: TermState, bottom: Int) {
         let keyRows = keyRows(state)

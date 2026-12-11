@@ -135,8 +135,9 @@ public enum TermRunScreen {
         } else if run.isRunning {
             keys = [("u", "undo turn"), ("f", state.wouldStopsOnly ? "everything" : "stops only"), ("esc", "back")]
         } else {
-            keys = [("h", "bring home"), ("esc", "back")]
+            keys = [("e", "reopen"), ("h", "bring home"), ("esc", "back")]
         }
+        keys.insert(("ctrl-k", "everything"), at: keys.count - 1)
         var x = 1
         for (key, label) in keys {
             x = canvas.put(x, row, key, .soft, bold: true)

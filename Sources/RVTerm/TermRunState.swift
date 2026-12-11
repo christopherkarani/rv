@@ -159,6 +159,8 @@ extension TermState {
             wouldStopsOnly.toggle()
         case .bringHome:
             if let run = shownRun { bringHome(run) }
+        case .enterAgent:
+            if let run = shownRun { enterAgent(run) }
         case .allow, .deny:
             if let ask = shownRun?.asks.first, let index = waiting.firstIndex(of: ask) {
                 // `answer` takes the first waiting request: put this run's first.

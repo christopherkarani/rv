@@ -6,7 +6,6 @@
 # HardPolicyDecision.packProjected maps an indeterminate evaluate result to a
 # quiet review boundary (the evaluate decision itself stays indeterminate).
 Sources/RVCLI/Commands/PolicyDraftPreview.swift 1 | glyph and colour for a draft rule whose verdict is allow; display only
-Sources/RVCLI/Commands/TermCommand.swift 1 | key "a" in rv term is the owner's own allow answer to a pending ask
 Sources/RVDomain/ActionPolicyEngine.swift 1 | allow outcome built only from a matched owner allow rule; carries its rule id
 Sources/RVDomain/EvaluationResult.swift 1 | scan finished and nothing hit (quick reject, plain, safe-only, non-deny hit): unknown is allow
 Sources/RVDomain/ExplainStep.swift 4 | rv explain display steps describing an allow already decided; not a verdict
@@ -29,4 +28,5 @@ Sources/RVService/JudgePoolPort.swift 1 | enumeration of judge actions; not a ve
 Sources/RVService/PackProbe.swift 1 | label for a pack's own allow example in a probe failure; not a verdict
 Sources/RVTUI/PacksRenderer.swift 1 | UI emphasis colour for an enabled pack; not a verdict
 Sources/RVTerm/TermState.swift 1 | the owner pressed allow on a pending ask in rv term
+Sources/RVTerm/TermPalette.swift 2 | key "a" (and the palette row that names it) is the owner's own allow answer to a pending ask in rv term; it only names the request, the rv command answers it
 Sources/RVTerm/TermRunState.swift 1 | the owner pressed allow on this box run's pending ask on its run page in rv term

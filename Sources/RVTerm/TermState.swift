@@ -118,6 +118,8 @@ public enum TermSheet: Equatable, Sendable {
     case keys
     /// `⏎`: why one row ran or stopped.
     case why(rowID: Int)
+    /// `ctrl-k`: every action, by name.
+    case palette(TermPaletteState)
 }
 
 /// Which Stream column the arrows move in, on a screen wide enough for
@@ -173,6 +175,15 @@ public enum TermInput: Equatable, Sendable {
     case close
     /// `q` (closes a sheet first).
     case quit
+    /// `e`: reopen a finished run's conversation.
+    case enterAgent
+    /// `ctrl-k`: the palette.
+    case palette
+    /// A printable key as typed. Outside the palette it means what
+    /// `TermInput.command(for:)` says, so the palette can take text.
+    case character(Character)
+    /// Backspace, in the palette's query.
+    case backspace
 }
 
 /// Everything rv term draws, as a value. The command feeds it what it read
@@ -244,6 +255,8 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var confirmingClose: String?
     /// `rv box done` to run in a finished run's folder, once.
     public internal(set) var homeRequest: TermHomeRequest?
+    /// `rv <agent> --continue` to run in a finished run's folder, once.
+    public internal(set) var enterRequest: TermEnterRequest?
     /// Stream's agent, from the agents column; nil is every agent.
     public var agentFilter: String?
     public var streamFocus: TermStreamFocus = .rows
@@ -407,6 +420,17 @@ public struct TermState: Equatable, Sendable {
     /// says which Stream columns are on screen.
     @discardableResult
     public mutating func press(_ input: TermInput, width: Int) -> Bool {
+        if case .palette(let palette) = sheet { return pressPalette(palette, input, width: width) }
+        if case .character(let character) = input {
+            guard let command = TermInput.command(for: character) else { return true }
+            return press(command, width: width)
+        }
+        if input == .palette {
+            confirmingClose = nil
+            confirmingUndo = nil
+            sheet = .palette(TermPaletteState())
+            return true
+        }
         if openRun != nil { return pressOnRun(input, width: width) }
         if let closing = confirmingClose {
             confirmingClose = nil
@@ -459,6 +483,10 @@ public struct TermState: Equatable, Sendable {
             selectedRowID = nil
         case .close:
             if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { askToClose(run) }
+        case .enterAgent:
+            if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { enterAgent(run) }
+        case .palette, .character, .backspace:
+            break
         case .why:
             if let row = TermActivity.whyRow(self) ?? recentRisk(within: TermTally.riverWindow) { sheet = .why(rowID: row.id) }
         case .enter:
