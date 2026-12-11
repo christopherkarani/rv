@@ -332,9 +332,12 @@ enum BoxRun {
         } catch let error as ValidationError {
             spinner?.stop()
             // A refused trust pin can look like an unreachable host: ask
-            // the installed helper's peer-trust check only then.
-            let trust = BoxStartFailure.mayBeTrust(error.message) ? WorkspaceCommandRun.currentHostTrustReason() : nil
-            try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust),
+            // the installed helper's peer-trust check only then. A helper
+            // from before the last rv update is refused the same way.
+            let mayBeTrust = BoxStartFailure.mayBeTrust(error.message)
+            let trust = mayBeTrust ? WorkspaceCommandRun.currentHostTrustReason() : nil
+            let stale = mayBeTrust ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
+            try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stale),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
             spinner?.stop()
