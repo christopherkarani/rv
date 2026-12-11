@@ -266,13 +266,13 @@ enum TermGlance {
         }
         let today = state.calendar.startOfDay(for: state.now)
         if let stop = state.rows.last(where: { $0.event != .ran && $0.time >= today }) {
-            canvas.segs(3, y + 3, [
-                TermSpan(TermScreen.pad("Last stop", barX - 3), .mute), TermScreen.glyph(stop.event, ranMark: "✓"),
-                TermSpan(" " + TermScreen.clock(stop.time, calendar: state.calendar, seconds: false) + "  ", .mute),
-                TermSpan(TermScreen.fit(stop.display, max(22, width - 58)), .fg),
-                TermSpan(" · \(stop.agent)" + (stop.event == .stopped ? " · stopped" : " · would stop"), .mute),
-                TermSpan("   ⏎", .soft, bold: true), TermSpan(" why", .ghost),
-            ], limit: width - 6)
+            // The command gives way so the line always ends with its ⏎ why.
+            let head = [TermSpan(TermScreen.pad("Last stop", barX - 3), .mute), TermScreen.glyph(stop.event, ranMark: "✓"),
+                        TermSpan(" " + TermScreen.clock(stop.time, calendar: state.calendar, seconds: false) + "  ", .mute)]
+            let tail = [TermSpan(" · \(stop.agent)" + (stop.event == .stopped ? " · stopped" : " · would stop"), .mute),
+                        TermSpan("   ⏎", .soft, bold: true), TermSpan(" why", .ghost)]
+            let room = width - 6 - TermScreen.length(head) - TermScreen.length(tail)
+            canvas.segs(3, y + 3, head + [TermSpan(TermScreen.fit(stop.display, max(8, room)), .fg)] + tail, limit: width - 6)
         } else if let latest = state.rows.last(where: { $0.run == nil }) {
             canvas.segs(3, y + 3, [
                 TermSpan(TermScreen.pad("Latest", barX - 3), .mute), TermSpan("✓ ", .ok),
