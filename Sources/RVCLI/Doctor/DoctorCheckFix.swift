@@ -161,6 +161,12 @@ enum DoctorCheckFix {
     /// more right before the write.
     static func runAdmin(_ actions: [DoctorCheckAction], palette: Palette) {
         let ink = Ink(palette)
+        // Only the person at their own terminal starts a password prompt
+        // (security review S2): checked again right before it.
+        guard Doctor.mayAsk(environment: CLIProcess.environment()) else {
+            write("  \(ink.stopped) Not pinned: rv asks for your password only at your own terminal")
+            return
+        }
         #if os(macOS)
         for case .repin(let repin) in actions {
             for binary in repin.binaries {
@@ -179,7 +185,14 @@ enum DoctorCheckFix {
             write("\(ink.stopped) Not pinned: rv could not build the admin step safely")
             return
         }
+        // The macOS dialog names exactly what gets trusted: each role, its
+        // signing identifier and path (security review S2).
+        var named: [String] = []
+        for case .repin(let repin) in actions {
+            named += repin.binaries.map { "\($0.identifier) at \($0.path)" }
+        }
         let words = actions.map(\.step).joined(separator: "; ")
+            + (named.isEmpty ? "" : " (" + named.joined(separator: ", ") + ")")
         let started = ContinuousClock.now
         let spinner = InkSpinner.start("Waiting for your password…", palette: palette)
         let outcome = AdminScript.run(AdminScript.appleScript(commands, prompt: "rv wants to: \(words)."))

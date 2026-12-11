@@ -205,8 +205,9 @@ public enum HookMissNotes {
     /// The size of an owner-only regular file this user owns, else nil.
     private static func ownedSize(_ fd: Int32) -> Int? {
         var info = stat()
+        // One link only: never append to another file through a hard link.
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
-              (info.st_mode & mode_t(S_IRWXG | S_IRWXO)) == 0
+              info.st_nlink == 1, (info.st_mode & mode_t(S_IRWXG | S_IRWXO)) == 0
         else { return nil }
         return Int(info.st_size)
     }

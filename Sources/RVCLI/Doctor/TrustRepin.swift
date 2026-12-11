@@ -57,6 +57,9 @@ enum RepinRefusal: Equatable, Sendable {
     case otherTeam(build: String, manifest: String)
     case devPinOtherSigner(String)
     case noTeamToMatch
+    /// The binary at a role's path is not that component (security review
+    /// M1): another team-signed rv binary copied over it must never be pinned.
+    case wrongComponent(String, found: String)
 
     var words: String {
         switch self {
@@ -72,8 +75,9 @@ enum RepinRefusal: Equatable, Sendable {
         case .teamsDiffer(let teams): "rv's files are signed by different teams (\(teams.joined(separator: ", ")))"
         case .manifestNamesTwoTeams(let teams): "the trust file names more than one team (\(teams.joined(separator: ", ")))"
         case .otherTeam(let build, let manifest): "this rv is signed by team \(build), and this Mac trusts team \(manifest)"
-        case .devPinOtherSigner(let role): "the pinned development \(TrustRepinRule.componentName(role)) isn't from this rv's team"
+        case .devPinOtherSigner(let role): "this Mac pins a development \(TrustRepinRule.componentName(role)); rv won't widen that to every build from a team"
         case .noTeamToMatch: "the trust file names no team this rv could match"
+        case .wrongComponent(let name, let found): "the file installed as \(name) is signed as \(found), not as \(name)"
         }
     }
 }
@@ -95,6 +99,13 @@ enum RepinDecision: Equatable, Sendable {
 enum TrustRepinRule {
     /// The roles a re-pin may write, in manifest order.
     static let roles = ["service", "workspaceHost", "cli"]
+
+    /// The one signing identifier each role's binary may carry
+    /// (`Scripts/sign-macos.sh`: `dev.rv.<name>`). A re-pin binds a role to
+    /// exactly this, never to whatever file sits at the user-writable path.
+    static let identifiers = [
+        "service": "dev.rv.rvd", "workspaceHost": "dev.rv.rv-workspace-host", "cli": "dev.rv.rv-cli",
+    ]
 
     static func componentName(_ role: String) -> String {
         switch role {
@@ -140,6 +151,9 @@ enum TrustRepinRule {
                 guard signer.hardenedRuntime else { return .refuse(.notHardened(signer.name)) }
                 guard signer.injectionFree else { return .refuse(.injectable(signer.name)) }
                 guard safeIdentifier(identifier), safeTeam(signed) else { return .refuse(.unsafeIdentity(signer.name)) }
+                guard identifier == identifiers[signer.role] else {
+                    return .refuse(.wrongComponent(signer.name, found: identifier))
+                }
                 if teams.contains(signed) == false { teams.append(signed) }
                 team = team ?? signed
                 teamName = teamName ?? name
@@ -153,22 +167,19 @@ enum TrustRepinRule {
         if let manifestTeam = named.first {
             guard manifestTeam == team else { return .refuse(.otherTeam(build: team, manifest: manifestTeam)) }
         }
-        // A development pin this re-pin replaces must be from that team too.
-        let replacedDev = entries.filter { needed.contains($0.role) && $0.developmentCDHash != nil }
-        for entry in replacedDev {
-            guard let path = entry.developmentPath, case .developerID(_, let signed, _)? = devSigners[path],
-                  signed == team
-            else { return .refuse(.devPinOtherSigner(entry.role)) }
+        // Only a production (team) pin is ever re-pinned (security review
+        // S1): replacing a development cdhash pin with a team pin would trust
+        // every build with that identifier, and breaks the dev-trust
+        // script's uninstall receipt. Those get the signing line.
+        if let dev = entries.first(where: { needed.contains($0.role) && $0.developmentCDHash != nil }) {
+            return .refuse(.devPinOtherSigner(dev.role))
         }
-        if named.isEmpty {
-            // No production entry: the team is named only through a
-            // development build rv's binaries replace.
-            let anchored = entries.contains { entry in
-                guard roles.contains(entry.role), entry.developmentCDHash != nil, let path = entry.developmentPath,
-                      case .developerID(_, let signed, _)? = devSigners[path] else { return false }
-                return signed == team
+        guard named.isEmpty == false else { return .refuse(.noTeamToMatch) }
+        // An existing entry must already name the same component.
+        for entry in entries where needed.contains(entry.role) {
+            if let pinned = entry.fields["requiredIdentifier"], pinned != identifiers[entry.role] {
+                return .refuse(.wrongComponent(componentName(entry.role), found: pinned))
             }
-            guard anchored else { return .refuse(.noTeamToMatch) }
         }
 
         let pinned = present.filter { needed.contains($0.role) }.sorted {

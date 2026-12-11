@@ -434,9 +434,6 @@ static void fail_hook(const char *host, enum RvHookFailure failure) {
             failure = RV_HOOK_FAIL_STOPPED;
         }
     }
-    if (rv_hook_fallback_notes_miss(host, failure, mode)) {
-        note_hook_miss(host, failure);
-    }
     owner_first_name(owner, sizeof owner);
     if (rv_hook_fallback_render_for(host, failure, mode, owner[0] != '\0' ? owner : NULL, &fallback) != 0) {
         /* Unreachable for valid hosts; exit 2 blocks on Claude and Codex. */
@@ -444,6 +441,12 @@ static void fail_hook(const char *host, enum RvHookFailure failure) {
     }
     (void)write_all(STDOUT_FILENO, fallback.out, strlen(fallback.out));
     (void)write_all(STDERR_FILENO, fallback.err, strlen(fallback.err));
+    /* The stop is written before the note's file I/O (security review S5):
+     * a hung filesystem under rv's config dir can delay the exit, never
+     * the stop the host already has. */
+    if (rv_hook_fallback_notes_miss(host, failure, mode)) {
+        note_hook_miss(host, failure);
+    }
     _exit(fallback.exit_code);
 }
 

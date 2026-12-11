@@ -224,6 +224,9 @@ struct DoctorGlanceProofTests {
         #expect(payload.problems?.contains { $0.id == "hook-not-proved" && $0.fix == "rv setup" } == true)
         #expect(payload.problems?.contains { $0.id == "hook-lost" } == true)
         #expect(payload.isHealthy == false)
+    }
+}
+
 /// PR 7's checks: each in its row, its finding with its fix.
 struct DoctorGlanceMoreChecksTests {
     static let pin = DoctorMoreCheck(

@@ -17,14 +17,14 @@ import RVIsolation
     static func signer(_ role: String, team: String = team, id: String? = nil) -> RepinSigner {
         RepinSigner(
             role: role, path: "/Users/c/.local/bin/\(TrustRepinRule.componentName(role))",
-            signature: .developerID(identifier: id ?? "dev.rv.\(role)", team: team, teamName: "Bebop"))
+            signature: .developerID(identifier: id ?? TrustRepinRule.identifiers[role] ?? "dev.rv.\(role)", team: team, teamName: "Bebop"))
     }
 
     static let all = [signer("service"), signer("workspaceHost"), signer("cli")]
 
     static func production(_ role: String, team: String = team) -> RepinEntry {
         RepinEntry(fields: [
-            "role": role, "requirement": "anchor apple generic", "requiredIdentifier": "dev.rv.\(role)",
+            "role": role, "requirement": "anchor apple generic", "requiredIdentifier": TrustRepinRule.identifiers[role] ?? "dev.rv.\(role)",
             "requiredTeamIdentifier": team,
         ])
     }
@@ -62,8 +62,8 @@ import RVIsolation
         let written = try #require(RepinManifest.parse(Data(repin.manifest.utf8)))
         #expect(written.map(\.role) == ["service", "operatorUI", "workspaceHost"])
         #expect(written[1] == ui)
-        #expect(written[0].fields["requiredIdentifier"] == "dev.rv.service")
-        #expect(written[0].fields["requirement"] == TrustRepinRule.requirement(identifier: "dev.rv.service", team: Self.team))
+        #expect(written[0].fields["requiredIdentifier"] == "dev.rv.rvd")
+        #expect(written[0].fields["requirement"] == TrustRepinRule.requirement(identifier: "dev.rv.rvd", team: Self.team))
         #expect(written[2].team == Self.team)
     }
 
@@ -113,16 +113,27 @@ import RVIsolation
         #expect(decide([Self.production("cli")], signers: [Self.signer("cli")], untrusted: ["cli"]) == .refuse(.rvdMissing))
     }
 
-    @Test func aDevelopmentPinFromTheSameTeamIsOffered() {
+    /// Security review S1: a development cdhash pin is never widened to a
+    /// team pin, even from the same team.
+    @Test func aDevelopmentPinFromTheSameTeamIsStillRefused() {
         let path = "/Library/Application Support/RV/phase2a-development/rvd"
         let decision = decide(
             [Self.development("service", path: path)],
             dev: [path: .developerID(identifier: "dev.rv.rvd", team: Self.team, teamName: nil)])
-        guard case .offer(let repin) = decision else {
-            Issue.record("expected an offer, got \(decision)")
-            return
-        }
-        #expect(repin.binaries.map(\.role) == ["service"])
+        #expect(decision == .refuse(.devPinOtherSigner("service")))
+    }
+
+    /// Security review M1: another team-signed rv binary copied over a
+    /// role's path is never pinned for that role.
+    @Test func anotherComponentAtARolesPathIsRefused() {
+        var signers = Self.all
+        signers[2] = Self.signer("cli", id: "dev.rv.rv-microvm")
+        #expect(decide([Self.production("service")], signers: signers, untrusted: ["cli"])
+            == .refuse(.wrongComponent("rv", found: "dev.rv.rv-microvm")))
+        var entry = Self.production("cli")
+        entry.fields["requiredIdentifier"] = "dev.rv.rv-microvm"
+        #expect(decide([Self.production("service"), entry], untrusted: ["cli"])
+            == .refuse(.wrongComponent("rv", found: "dev.rv.rv-microvm")))
     }
 
     @Test func anAdHocDevelopmentPinIsRefused() {
@@ -266,7 +277,7 @@ import RVIsolation
         #expect(check.severity == .fail)
         #expect(check.action == nil)
         #expect(check.tier == .you)
-        #expect(check.body[0] == "pinned for rvd: Developer ID dev.rv.service (5V273URY46)")
+        #expect(check.body[0] == "pinned for rvd: Developer ID dev.rv.rvd (5V273URY46)")
         #expect(check.body[1] == "this rv: a development build (ad-hoc signed)")
         #expect(check.body[2].hasPrefix("rv won't pin it: rvd is a development build (ad-hoc signed)."))
         #expect(check.fix?.contains("Scripts/phase2a-development-trust.sh install --host /Users/c/.local/bin/rv-workspace-host") == true)

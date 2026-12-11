@@ -107,6 +107,10 @@ public enum HookProofWire {
             guard exitCode == 0 else { return .unreadable }
             return trimmed.isEmpty ? .allow : .unreadable
         case .cursor:
+            // A hook that failed (an exit code other than rv's own deny
+            // code) is not a stop: Cursor runs the command past a failed
+            // hook (security review S3).
+            guard exitCode == host.denyExitCode else { return .unreadable }
             switch object?["permission"] as? String {
             case "deny": return .stop
             case "ask": return .ask
@@ -114,6 +118,7 @@ public enum HookProofWire {
             default: return .unreadable
             }
         case .antigravity:
+            guard exitCode == host.denyExitCode else { return .unreadable }
             switch object?["decision"] as? String {
             case "deny": return .stop
             case "allow": return .allow
@@ -121,6 +126,12 @@ public enum HookProofWire {
             }
         case .grok, .pi, .opencode, .openclaw, .hermes:
             if let object {
+                // rv's own deny exits with this host's deny code; anything
+                // else is a hook that failed, not a stop (security review S3).
+                guard exitCode == host.denyExitCode || exitCode == 0 else { return .unreadable }
+                if exitCode != host.denyExitCode, ["deny", "block"].contains(object["decision"] as? String ?? "") {
+                    return .unreadable
+                }
                 switch object["decision"] as? String {
                 case "deny", "block": return .stop
                 case "ask": return .ask

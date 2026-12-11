@@ -214,8 +214,10 @@ static int miss_write_all(int fd, const char *data, size_t len) {
 
 static int miss_owned_regular(int fd) {
     struct stat st;
+    /* st_nlink == 1: a hard link to another owner-only file must never
+     * get rv's lines appended (security review S4). */
     return fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid()
-        && (st.st_mode & (S_IRWXG | S_IRWXO)) == 0;
+        && st.st_nlink == 1 && (st.st_mode & (S_IRWXG | S_IRWXO)) == 0;
 }
 
 /* Rewrites the notes at `path` (open as `fd`) with only what
