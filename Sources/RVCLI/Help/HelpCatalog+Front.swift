@@ -26,7 +26,7 @@ extension HelpCatalog {
                     HelpRow(name: "claude, codex, agy", description: "Start your agent in its own box, signed in (macOS only)"),
                     HelpRow(name: "rv", description: "What's happening now, and anything waiting for your y/n"),
                     HelpRow(name: "undo", description: "Undo a turn or a delete; not pushes, API calls or uploads"),
-                    HelpRow(name: "keys", description: "Every key your agents use but never see: add, forget"),
+                    HelpRow(name: "keys", description: "Every key your agents use but never see: add, list, forget"),
                 ],
                 accentNames: true
             ),
@@ -34,7 +34,7 @@ extension HelpCatalog {
                 HelpRow(name: "log", description: "Every run and what rv stopped; rv log week for your week"),
                 HelpRow(name: "why", description: "Why rv would stop a command"),
                 HelpRow(name: "protect", description: "A tool or a sentence: rv protect terraform"),
-                HelpRow(name: "mcp", description: "MCP servers behind rv: add, remove, check"),
+                HelpRow(name: "mcp", description: "MCP servers behind rv: add, remove, list, check"),
                 HelpRow(name: "doctor", description: "Check everything, and fix what it can"),
                 HelpRow(name: "connect", description: "Link this machine to your team's rv console"),
                 HelpRow(name: "pause, uninstall", description: "Pause rv for an hour; remove rv"),
