@@ -49,7 +49,7 @@ struct CommandAliasTests {
         for word in ["why", "unlock", "guard", "watch"] {
             #expect(UnknownCommand.known.contains(word))
         }
-        #expect(UnknownCommand.message(arguments: ["unlcok"])?.contains("Did you mean 'rv unlock'?") == true)
+        #expect(UnknownCommand.message(arguments: ["unlcok"])?.contains("Did you mean rv unlock?") == true)
     }
 
     @Test("guard and watch set HostMode's own words")
@@ -74,10 +74,11 @@ struct CommandAliasTests {
         let typed = ["auth", "login"]
         let refusal = try #require(CommandAlias.parseRefusal(typed: typed, expanded: CommandAlias.expanded(typed)))
         #expect(refusal.code == 64)
-        #expect(refusal.text.contains("Usage: rv auth login <provider>"))
+        // rv ink: no app named asks which, with the ways out.
+        #expect(refusal.text.hasPrefix("✕ Sign in to which app?\n\n    rv auth login github\n"))
         #expect(refusal.text.contains("rv login connect") == false)
         let logout = try #require(CommandAlias.parseRefusal(typed: ["auth", "logout"], expanded: ["login", "logout"]))
-        #expect(logout.text.contains("rv auth logout <provider>"))
+        #expect(logout.text.contains("    rv auth logout github"))
         // Parses: nothing to say. No alias: nothing to say.
         #expect(CommandAlias.parseRefusal(typed: ["auth", "login", "github"], expanded: ["login", "connect", "github"]) == nil)
         #expect(CommandAlias.parseRefusal(typed: ["login", "connect"], expanded: ["login", "connect"]) == nil)
@@ -131,7 +132,11 @@ struct CommandAliasTests {
                 && CommandAlias.parseRefusal(typed: row.new, expanded: expanded) != nil
             let expected = { (text: String) in parserSpoke ? CommandAlias.inTypedWords(text, typed: row.new) : text }
             #expect(new.stdout == expected(old.stdout), "rv \(row.new.joined(separator: " ")): stdout differs")
-            #expect(new.stderr == expected(old.stderr), "rv \(row.new.joined(separator: " ")): stderr differs")
+            // Bare `rv auth login|logout` asks which app in rv ink instead.
+            let asksWhich = row.new.count == 2 && row.new[0] == "auth" && ["login", "logout"].contains(row.new[1])
+            if asksWhich == false {
+                #expect(new.stderr == expected(old.stderr), "rv \(row.new.joined(separator: " ")): stderr differs")
+            }
         }
     }
 

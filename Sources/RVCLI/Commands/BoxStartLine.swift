@@ -3,14 +3,24 @@ import RVDomain
 import RVIsolation
 import RVTheme
 
-/// What `rv claude`, `rv codex` and `rv agy` say once the box is up: one
-/// line, then nothing unless something needs you.
+/// What `rv claude`, `rv codex` and `rv agy` say once the box is up, in
+/// rv ink. Every start after the first is one line, details grey and the
+/// time in brackets:
 ///
-///     ◆ rv claude · boxed · micro-VM · wax, gh, 2 keys ready · 0.8 s
+///     ◆ rv claude · boxed · micro-VM · wax, gh, 2 keys ready [0.8s]
 ///
 /// Started in a folder below the project, it names the folder it boxed:
 ///
-///     ◆ rv claude · ~/mono · boxed · micro-VM · ready · 0.8 s
+///     ◆ rv claude · ~/mono · boxed · micro-VM · ready [0.8s]
+///
+/// A project's first start, or a start slower than ``slowStart``, shows
+/// what rv did as `✓` steps instead, only the steps that happened:
+///
+///     ◆ rv claude ~/code/app
+///     ✓ Box       micro-VM [0.6s]
+///     ✓ Keys      OPENAI_API_KEY, 2 project keys as stand-ins
+///     ✓ MCP       wax, gh through rv
+///       Ready. Ctrl-] d steps away · rv undo rewinds a turn
 ///
 /// `--verbose` keeps the header and the `✓ Box ready` step instead. Pure;
 /// the front door gathers the facts, `BoxRun` prints once the host launched.
@@ -30,10 +40,17 @@ struct BoxStartSummary: Equatable, Sendable {
     var maskedKeys: BoxKeyCount?
     /// When the front door started, for the timing.
     var started: ContinuousClock.Instant = ContinuousClock.now
+    /// The boxed project as shown (`~/code/app`), for the step header.
+    var folder: String? = nil
+    /// The names of the logins rv holds for the agent (`OPENAI_API_KEY`).
+    var loginNames: [String] = []
 }
 
 enum BoxStartLine {
     private typealias Glyph = CommandVocabulary.Glyph
+
+    /// A start slower than this shows its steps, as a first start does.
+    static let slowStart = 2.0
 
     /// The wall as the line names it.
     static func wallWord(_ wall: BoxWall) -> String {
@@ -52,36 +69,60 @@ enum BoxStartLine {
         return parts.isEmpty ? "ready" : parts.joined(separator: ", ") + " ready"
     }
 
-    /// `0.8 s` under ten seconds, `14 s` above, `2m 05s` past a minute.
-    static func seconds(_ value: Double) -> String {
-        let value = max(0, value)
-        if value < 10 { return String(format: "%.1f s", value) }
-        let whole = Int(value.rounded())
-        if whole < 60 { return "\(whole) s" }
-        return "\(whole / 60)m \(String(format: "%02d", whole % 60))s"
+    /// Whether this start shows its steps rather than the one line.
+    static func showsSteps(firstStart: Bool, seconds: Double) -> Bool {
+        firstStart || seconds > slowStart
     }
 
-    /// The line, then the one step when the box has no keys staged and, on
-    /// a first start in the micro-VM, how to step away.
+    /// The line (or the steps), then the one step when the box has no
+    /// keys staged.
     static func text(
         _ summary: BoxStartSummary, wall: BoxWall, keys: Int, seconds elapsed: Double, firstStart: Bool,
         next: String?, palette: Palette
     ) -> String {
-        let servers = wall == .linux ? summary.servers : []
-        let detail = [
-            "boxed", wallWord(wall), readiness(servers: servers, github: summary.github, keys: keys), seconds(elapsed),
-        ].joined(separator: " · ")
-        let place = summary.place.map { DisplayedText.field($0) + " · " } ?? ""
-        var text = "\(palette.heading)\(Glyph.rv.rawValue)\(palette.reset) rv \(summary.agent) · \(place)" + dim(detail, palette)
-            + "\n"
-        if firstStart, wall == .linux {
-            text += "  " + dim("Ctrl-] d steps away and leaves it running", palette) + "\n"
+        let ink = Ink(palette)
+        var text: String
+        if showsSteps(firstStart: firstStart, seconds: elapsed) {
+            text = steps(summary, wall: wall, keys: keys, seconds: elapsed, firstStart: firstStart, ink: ink)
+        } else {
+            let servers = wall == .linux ? summary.servers : []
+            let place = summary.place.map { DisplayedText.field($0) + " · " } ?? ""
+            let detail = place + ["boxed", wallWord(wall), readiness(servers: servers, github: summary.github, keys: keys)]
+                .joined(separator: " · ")
+            text = ink.rv(summary.agent) + ink.detail(" · " + detail) + " " + ink.detail(Ink.timing(elapsed)) + "\n"
         }
         if let next { text += "  \(palette.trace)\(Glyph.next.rawValue)\(palette.reset) \(next)\n" }
         return text
     }
 
-    private static func dim(_ text: String, _ palette: Palette) -> String {
-        palette.colorsEnabled ? "\(palette.muted)\(text)\(palette.reset)" : text
+    /// The `✓` steps: the box with the real total time, then the keys and
+    /// MCP servers the box got, each only when it got some, then how to
+    /// step away and, on a first start, what rv undo can't take back.
+    static func steps(
+        _ summary: BoxStartSummary, wall: BoxWall, keys: Int, seconds elapsed: Double, firstStart: Bool, ink: Ink
+    ) -> String {
+        let folder = summary.folder.map { " " + ink.detail(DisplayedText.field($0)) } ?? ""
+        var lines = [ink.rv(summary.agent) + folder]
+        lines.append(ink.doneLine(label("Box") + ink.detail(wallWord(wall)), seconds: elapsed))
+        let names = summary.loginNames.map { DisplayedText.field($0) }
+        let masked = max(0, keys - names.count)
+        let keyParts = names + (masked > 0 ? [masked == 1 ? "1 project key" : "\(masked) project keys"] : [])
+        if keyParts.isEmpty == false {
+            lines.append("\(ink.done) " + label("Keys") + ink.detail(keyParts.joined(separator: ", ") + " as stand-ins"))
+        }
+        let servers = (wall == .linux ? summary.servers : []).map { DisplayedText.field($0) } + (summary.github ? ["gh"] : [])
+        if servers.isEmpty == false {
+            lines.append("\(ink.done) " + label("MCP") + ink.detail(servers.joined(separator: ", ") + " through rv"))
+        }
+        let away = wall == .linux ? "Ctrl-] d steps away · " : ""
+        lines.append("  Ready. " + ink.detail(away + "rv undo rewinds a turn"))
+        // Said once, on the first start: what rv undo can't take back.
+        if firstStart { lines.append("  " + ink.detail(HelpCatalog.undoLimit)) }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// `Box       `: a step's name, padded so the details line up.
+    private static func label(_ name: String) -> String {
+        name.count < 10 ? name + String(repeating: " ", count: 10 - name.count) : name + " "
     }
 }

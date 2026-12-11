@@ -1,15 +1,24 @@
 import RVDomain
 import RVPresentation
 
-/// The front door (the five-word cut, Chris 2026-12-10): `rv --help` leads
-/// with the box and shows the five everyday words and the ten commands one
-/// door down. Everything else still runs and is listed by `rv help all`;
-/// nothing was removed, and old names stay aliases.
+/// The front door (the five-word cut, Chris 2026-12-10, and the second cut
+/// the same night): `rv --help` leads with the box, shows the four everyday
+/// words and the nine commands one door down. Everything else still runs
+/// and is listed by `rv help all`; nothing was removed, and old names stay
+/// aliases (`rule` is `protect` with a sentence, `setup` runs itself on the
+/// first `rv claude` and `doctor` offers it).
 extension HelpCatalog {
     /// The sentence `rv --help` opens with, and the parser's abstract.
     static let story = "Your agent gets its own computer. You keep yours."
 
-    /// `rv --help`: two groups and the command to type next, one screen.
+    /// What `rv undo` cannot take back, said wherever undo is promised:
+    /// the root help, `rv help undo` and the first boxed start.
+    static let undoLimit = "rv undo can't take back pushes, API calls or uploads"
+
+    /// `rv --help`, rv ink's front door (Chris, 2026-12-11, the Vercel
+    /// way): the version in grey, the usage line, the four everyday words
+    /// with a line each, the nine one door down on one grey line, examples
+    /// written as jobs, and `rv help all` last.
     static let root = HelpViewModel(
         title: "\(CommandVocabulary.Glyph.rv.rawValue) \(CommandVocabulary.program)",
         blurb: story,
@@ -17,29 +26,26 @@ extension HelpCatalog {
             HelpSection(
                 heading: "Every day",
                 rows: [
-                    HelpRow(name: "claude, codex, agy", description: "Start your agent in its own box, signed in (macOS only)"),
-                    HelpRow(name: "rv", description: "What's happening now, and anything waiting for your y/n"),
-                    HelpRow(name: "undo", description: "Take back the agent's last turn, a reset or a delete"),
-                    HelpRow(name: "why", description: "Why rv stopped a command, or would"),
-                    HelpRow(name: "keys", description: "Every key your agents use but never see: add, list, forget"),
-                ],
-                accentNames: true
+                    HelpRow(name: "claude", description: "Start Claude in its own box, signed in (macOS only)"),
+                    HelpRow(name: "codex, agy", description: "The same for Codex and Antigravity"),
+                    HelpRow(name: "rv", description: "What's running, and anything waiting on you"),
+                    HelpRow(name: "undo", description: "Undo a turn or a delete; not pushes, API calls or uploads"),
+                    HelpRow(name: "keys", description: "Keys your agents use but never see: add, list, forget"),
+                ]
             ),
             HelpSection(heading: "One door down", rows: [
-                HelpRow(name: "setup, doctor", description: "Wire your agents and start rvd; check it all works"),
-                HelpRow(name: "try", description: "Watch rv stop a fake agent, in 30 seconds"),
-                HelpRow(name: "protect, rule", description: "Protect a tool like terraform; a sentence becomes a rule"),
-                HelpRow(name: "log", description: "What rv stopped or would stop; --week for your week"),
-                HelpRow(name: "mcp", description: "MCP servers behind rv: add, remove, list, check"),
-                HelpRow(name: "connect", description: "Link this machine to your team's rv console"),
-                HelpRow(name: "pause, uninstall", description: "Pause rv for an hour; remove rv"),
-            ]),
+                "log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try",
+            ].map { HelpRow(name: $0, description: "") }, compact: true),
         ],
         nextHeading: "",
         next: [
-            HelpNextItem(command: "rv claude", description: "start Claude in its own box"),
-            HelpNextItem(command: "rv help all", description: "every command; old names still work"),
-        ]
+            HelpNextItem(command: "rv claude", description: "Start Claude in its own box, in this folder"),
+            HelpNextItem(command: "rv keys add", description: "Keep the key on your clipboard"),
+            HelpNextItem(command: "rv help \"stop terraform destroy\"", description: "Find the command for a job"),
+        ],
+        front: true,
+        version: "\(CommandVocabulary.program) \(ProductVersion.semver)",
+        footer: HelpNextItem(command: "rv help all", description: "Every command, old names too")
     )
 
     /// `rv help all`: every command a person can type, the hidden ones
@@ -55,7 +61,7 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "See what happened", rows: [
                 HelpRow(name: "rv, term, status", description: "Live view (bare rv), full screen, four lines"),
-                HelpRow(name: "log, week, blocks", description: "What rv stopped; your week (rv log --week)"),
+                HelpRow(name: "log, week, blocks", description: "Every run and what rv stopped; your week (rv log week)"),
                 HelpRow(name: "prompt, news", description: "A shell-prompt glyph; what's new"),
             ]),
             HelpSection(heading: "Would rv stop this?", rows: [

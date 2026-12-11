@@ -34,7 +34,9 @@ enum RVEntry {
         if StartGuarding.matches(args), let code = await StartGuarding.run() {
             exit(code)
         }
-        if let unknown = UnknownCommand.message(arguments: args) {
+        if let unknown = UnknownCommand.message(
+            arguments: args, environment: ProcessInfo.processInfo.environment, stderrIsTTY: isatty(STDERR_FILENO) == 1)
+        {
             FileHandle.standardError.write(Data(unknown.utf8))
             exit(ExitStatus.usage.rawValue)
         }

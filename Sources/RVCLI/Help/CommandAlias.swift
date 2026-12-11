@@ -1,5 +1,6 @@
 import ArgumentParser
 import RVDomain
+import RVTheme
 
 /// Q1's new names (`rv why`, `rv unlock`, `rv guard <host>`, `rv watch
 /// <host>`, `rv secrets add`) run the command they name before help, the
@@ -47,6 +48,13 @@ public enum CommandAlias {
     /// ran. Printed and exited with the parser's own code.
     public static func parseRefusal(typed: [String], expanded: [String]) -> (text: String, code: Int32)? {
         guard typed != expanded else { return nil }
+        // rv ink: `rv auth login` with no app asks which, with the ways out.
+        if typed.count == 2, typed[0] == "auth", ["login", "logout"].contains(typed[1]) {
+            let verb = typed[1]
+            let question = verb == "login" ? "Sign in to which app?" : "Sign out of which app?"
+            let apps = ["github", "vercel", "codex", "agy"].map { "rv auth \(verb) \($0)" }
+            return (Ink(colorOffPalette).error(question, commands: apps).dropLast().description, 64)
+        }
         do {
             _ = try RV.parseAsRoot(expanded)
             return nil

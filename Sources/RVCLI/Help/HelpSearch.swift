@@ -1,0 +1,76 @@
+import RVDomain
+import RVTheme
+
+/// `rv help "add a key"`: the command for a job, the way `vercel help
+/// search` finds one. A small table of jobs, matched by their words; the
+/// best one to three come back, each as its job and the command to type.
+/// Read-only and pure: nothing runs.
+enum HelpSearch {
+    struct Job: Equatable, Sendable {
+        var words: [String]
+        var job: String
+        var command: String
+    }
+
+    static let jobs: [Job] = [
+        Job(words: ["start", "claude", "box", "agent", "run", "launch"], job: "Start Claude in its own box", command: "rv claude"),
+        Job(words: ["codex", "openai", "start", "box"], job: "Start Codex in its own box", command: "rv codex"),
+        Job(words: ["antigravity", "agy", "gemini", "start", "box"], job: "Start Antigravity in its own box", command: "rv agy"),
+        Job(words: ["undo", "rewind", "back", "revert", "restore", "turn", "deleted", "lost"], job: "Take back the agent's last turn, or a delete", command: "rv undo"),
+        Job(words: ["key", "keys", "secret", "token", "api", "add", "keep", "store"], job: "Keep the key on your clipboard", command: "rv keys add"),
+        Job(words: ["keys", "list", "secrets", "which", "rejected"], job: "Every key and who used it last", command: "rv keys"),
+        Job(words: ["forget", "remove", "delete", "key", "secret"], job: "Forget a key", command: "rv keys forget NAME"),
+        Job(words: ["sign", "login", "log", "in", "auth", "github", "vercel", "account"], job: "Sign in to an app once", command: "rv auth login github"),
+        Job(words: ["history", "log", "runs", "stopped", "happened", "blocked"], job: "Every run and what rv stopped", command: "rv log"),
+        Job(words: ["week", "recap", "summary"], job: "Your week with rv", command: "rv log week"),
+        Job(words: ["why", "blocked", "stopped", "stop", "explain"], job: "Why rv would stop a command", command: "rv why \"git push --force\""),
+        Job(words: ["protect", "stop", "terraform", "destroy", "kubectl", "rule", "never", "block", "guard"], job: "Stop a tool's dangerous commands", command: "rv protect terraform"),
+        Job(words: ["rule", "never", "sentence", "force", "push", "main"], job: "A rule in plain words", command: "rv protect \"never force-push to main\""),
+        Job(words: ["mcp", "server", "servers", "tools", "add"], job: "Bring your MCP servers behind rv", command: "rv mcp add"),
+        Job(words: ["fix", "broken", "check", "doctor", "working", "health"], job: "Check everything, and fix what it can", command: "rv doctor"),
+        Job(words: ["team", "console", "connect", "dashboard", "company"], job: "Link this machine to your team's console", command: "rv connect"),
+        Job(words: ["pause", "off", "disable", "hour", "stop"], job: "Pause rv for an hour", command: "rv pause"),
+        Job(words: ["uninstall", "remove", "delete", "rv"], job: "Remove rv", command: "rv uninstall"),
+        Job(words: ["try", "demo", "see", "test"], job: "Watch rv stop a fake agent, in 30 seconds", command: "rv try"),
+    ]
+
+    /// The best one to three jobs for `query`, best first.
+    static func find(_ query: String) -> [Job] {
+        let asked = Set(query.lowercased().split { $0.isLetter == false && $0.isNumber == false }.map(String.init))
+            .subtracting(["a", "an", "the", "to", "my", "i", "how", "do", "can", "what", "of", "for", "with", "on", "is"])
+        guard asked.isEmpty == false else { return [] }
+        let scored = jobs.enumerated().compactMap { index, job -> (Int, Int, Job)? in
+            let hits = asked.intersection(job.words).count
+            return hits > 0 ? (hits, index, job) : nil
+        }
+        let best = scored.map(\.0).max() ?? 0
+        return scored.filter { $0.0 == best || (best >= 3 && $0.0 >= best - 1) }
+            .sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 < $1.1 }
+            .prefix(3).map(\.2)
+    }
+
+    /// The page: the jobs found, or a `✕` and `rv help all`.
+    static func text(_ query: String, palette: Palette) -> String {
+        let ink = Ink(palette)
+        let found = find(query)
+        guard found.isEmpty == false else {
+            return ink.error("No command for \"\(query)\" yet.", label: "Every command:", commands: ["rv help all"])
+        }
+        var lines = [ink.rv("help") + " " + ink.detail("\"\(query)\""), ""]
+        for job in found {
+            lines.append("  " + job.job)
+            lines.append("    " + ink.command(job.command))
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// `rv help "<job>"`: one argument after help that holds a space, or
+    /// more than one word that is not a command's page.
+    static func query(arguments: [String]) -> String? {
+        guard arguments.count >= 2, arguments[0] == CommandVocabulary.Command.help.rawValue else { return nil }
+        let rest = Array(arguments.dropFirst())
+        if rest.contains(where: { $0.hasPrefix("-") }) { return nil }
+        if rest.count == 1, rest[0].contains(" ") { return rest[0] }
+        return nil
+    }
+}

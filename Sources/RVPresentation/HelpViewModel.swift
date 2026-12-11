@@ -15,11 +15,15 @@ public struct HelpSection: Equatable, Sendable {
     public var rows: [HelpRow]
     /// When true, row names use the single “start here” accent (green).
     public var accentNames: Bool
+    /// rv ink's front door: the row names on one grey line, no descriptions
+    /// (`log  why  protect …`), for the commands one door down.
+    public var compact: Bool
 
-    public init(heading: String, rows: [HelpRow], accentNames: Bool = false) {
+    public init(heading: String, rows: [HelpRow], accentNames: Bool = false, compact: Bool = false) {
         self.heading = heading
         self.rows = rows
         self.accentNames = accentNames
+        self.compact = compact
     }
 }
 
@@ -43,6 +47,14 @@ public struct HelpViewModel: Equatable, Sendable {
     /// Heading above workflow / deeper-help suggestions. Default `Next`.
     public var nextHeading: String
     public var next: [HelpNextItem]
+    /// rv ink's front door (Vercel-style `rv --help`): a grey version line,
+    /// the usage line, groups ending in a colon, `next` as Examples written
+    /// as jobs, and `footer` last. Other pages keep the page layout.
+    public var front: Bool
+    /// The grey line on top of the front door: `rv 0.4.0`.
+    public var version: String
+    /// The front door's last line: `Every command, old names too: rv help all`.
+    public var footer: HelpNextItem?
 
     public init(
         title: String,
@@ -50,7 +62,10 @@ public struct HelpViewModel: Equatable, Sendable {
         sections: [HelpSection] = [],
         examples: [String] = [],
         nextHeading: String = "Next",
-        next: [HelpNextItem] = []
+        next: [HelpNextItem] = [],
+        front: Bool = false,
+        version: String = "",
+        footer: HelpNextItem? = nil
     ) {
         self.title = title
         self.blurb = blurb
@@ -58,5 +73,8 @@ public struct HelpViewModel: Equatable, Sendable {
         self.examples = examples
         self.nextHeading = nextHeading
         self.next = next
+        self.front = front
+        self.version = version
+        self.footer = footer
     }
 }

@@ -8,6 +8,7 @@ import RVXPC
 @testable import RVService
 
 /// Real libxpc endpoint lifetime proof, separate from code-identity authentication.
+@Suite(.timeLimit(.minutes(2)))
 struct XPCEndpointLifetimeTests {
     @Test func cancelledEndpointCannotRediscoverReplacementListener() throws {
         let firstReceived = DispatchSemaphore(value: 0)
