@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RVDomain
 import RVPolicy
 import RVPresentation
 import RVTheme
@@ -21,8 +22,15 @@ struct Doctor: AsyncParsableCommand {
     @Flag(name: .long, help: "Every fact: each agent, the service, rules, settings and box leftovers.")
     var details = false
 
+    @Flag(name: .long, help: "Write a redacted report (versions, rvd's timings, stopped-command counts) and print its path.")
+    var report = false
+
     func run() async throws {
         let ctx = CommandContext.current(command: "doctor", format: format)
+        if report {
+            try await DoctorReportRun.run(ctx: ctx)
+            return
+        }
         let collect = {
             await DoctorRun.collect(
                 environment: { DoctorEnvironment.live() },
@@ -45,7 +53,7 @@ struct Doctor: AsyncParsableCommand {
             guard DoctorRepair.accepts(readLine()) else {
                 throw ExitCode(outcome.exitCode)
             }
-            await Self.perform(plan, palette: palette)
+            await Self.perform(plan, palette: palette, home: ctx.home)
             let spinner = InkSpinner.start("Checking again…", palette: palette)
             let again = await collect()
             spinner.stop()
@@ -73,6 +81,10 @@ struct Doctor: AsyncParsableCommand {
             let stop = BoxHelperWords.stopAction(plan.stopHelpers.count)
             items.append(items.isEmpty ? stop : stop.prefix(1).lowercased() + stop.dropFirst())
         }
+        if let speed = plan.speed {
+            let action = speed.action
+            items.append(items.isEmpty ? action : action.prefix(1).lowercased() + action.dropFirst())
+        }
         let lead = plan.count == 1 ? "Fix it?" : "Fix \(plan.count) now?"
         return "\n  \(lead) \(items.joined(separator: ", and ")) \(ink.detail("[Y/n]")) "
     }
@@ -89,9 +101,16 @@ struct Doctor: AsyncParsableCommand {
     /// Runs the fixes in this process, as typed; their own lines say how
     /// they went. Helpers first: stopping them needs nothing else. Exit
     /// codes are not doctor's: the check that follows is.
-    static func perform(_ plan: DoctorRepairPlan, palette: Palette) async {
+    static func perform(_ plan: DoctorRepairPlan, palette: Palette, home: HomeDirectory? = nil) async {
         if plan.stopHelpers.isEmpty == false {
             _ = BoxHelperFix.stop(plan.stopHelpers, palette: palette)
+        }
+        if let speed = plan.speed, let home {
+            let spinner = InkSpinner.start("Restarting rvd…", palette: palette)
+            let fix = DoctorSpeedFix.live(home: home.rawValue, client: ServiceClient.probing(home: home))
+            let lines = await fix.perform(speed, ink: Ink(palette))
+            spinner.stop()
+            CommandContext.writeStderr(lines.map { $0 + "\n" }.joined())
         }
         guard let repair = plan.service else { return }
         do {

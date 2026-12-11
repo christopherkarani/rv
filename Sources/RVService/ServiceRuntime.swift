@@ -919,11 +919,12 @@ public actor ServiceRuntime {
                     world: tap.tapping(world, host: params.host, clock: clock), deadline: deadline) }
             }
             if quiet, let capture = tap.capture, HookProofGate.hides(capture.result) { return .success(reply) }
-            // Once, after the reply is final; off the reply's path.
-            tap.publish(to: events, timedOut: deadline.requiresTimeoutReply, home: configHome)
+            // Once, after the reply is final, off its path; rv doctor's probe stays off the feed.
+            let probe = tap.capture?.logTag(probe: params.probe) == nil ? nil : params.probe
+            if probe == nil { tap.publish(to: events, timedOut: deadline.requiresTimeoutReply, home: configHome) }
             // The decision log reads the same capture, also detached.
             if let decisionLog, let capture = tap.capture {
-                decisionLog.record(capture, timedOut: deadline.requiresTimeoutReply, call: call)
+                decisionLog.record(capture, timedOut: deadline.requiresTimeoutReply, call: call, probe: probe)
             }
             return .success(reply)
         } catch let error as IPCError {
