@@ -884,10 +884,11 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(wire.exitCode == 1)
 }
 
-@Test func hookOpenCodeNonShellRead_doesNotEvaluate() async throws {
+/// OpenCode 2's `read` goes through the file door (like Claude's Read),
+/// never the command evaluator; with no service transport it stops.
+@Test func hookOpenCodeOrdinaryFile_skipsEvaluateAndStopsWithoutServiceTransport() async throws {
     let probe = EvaluateProbe()
-    let expected = try hostExpected("opencode", "allow-non-shell-read")
-    let wire = try await runHook(
+    _ = try await runHook(
         stdin: try hostFixture("opencode", "allow-non-shell-read.json"),
         host: .opencode
     ) { command, _ in
@@ -899,8 +900,12 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
         ))
     }
     #expect(probe.commands.isEmpty)
-    #expect(wire.stdout == expected.stdout)
-    #expect(wire.exitCode == expected.exit)
+    let wire = try await runHonorHook(
+        stdin: try hostFixture("opencode", "allow-non-shell-read.json"),
+        host: .opencode
+    )
+    #expect(wire.stdout.contains("\"decision\":\"deny\""))
+    #expect(wire.stdout.contains(daemonDownReason))
 }
 
 @Test func hookPiXPCDown_stillDeniesResetHard() async throws {

@@ -32,7 +32,7 @@ extension HelpCatalog {
         title: "\(CommandVocabulary.Glyph.rv.rawValue) \(CommandVocabulary.program)",
         blurb: story,
         sections: [
-            HelpSection(heading: "Start an agent", rows: [HelpRow(name: "claude  codex  agy  pi", description: boxNote)]),
+            HelpSection(heading: "Start an agent", rows: [HelpRow(name: "claude  codex  agy  pi  opencode", description: boxNote)]),
             HelpSection(
                 heading: "Every day",
                 rows: [

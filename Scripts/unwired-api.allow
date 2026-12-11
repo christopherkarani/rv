@@ -183,4 +183,4 @@ OwnedPaths.piPackageManifest  # Test view of the Pi package layout; HostArtifact
 OwnedPaths.piPackageContext  # Test view of the Pi package layout; HostArtifacts builds the same path from PiPackage.contextFileName (WiringPathsDriftTests checks they agree)
 OwnedPaths.piLegacyGuard  # Test view of the retired single-file Pi guard; production retires it via PiPackage.legacyGuardComponents in RVWiringPaths
 BoxAgentMode.noPromptFlag  # Public spec of which agents have a no-prompt flag; the launch plan uses startFlag directly (BoxPiTests pins Pi has none)
-Ink.doneLine  # UNWIRED: new rv ink API (9a3f1291); BoxFrontDoorLines still builds the done line by hand with its own timing(), so it should call this
+LogViewModel.countLabel  # UNWIRED: rv log in rv ink (#733) prints its own run count line; the TUI log list should show this "20 of 25" label or it should go

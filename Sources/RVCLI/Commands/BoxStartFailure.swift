@@ -28,6 +28,15 @@ enum BoxStartFailure {
         why: "Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.",
         fix: "see the fix (it needs an administrator): rv doctor")
 
+    /// A box helper started before the last rv update still holds the
+    /// folder. No administrator is needed: once it stops, the next start
+    /// recovers the folder.
+    static func staleHost(pid: Int32) -> BoxRefusal {
+        BoxRefusal(
+            why: "A box helper from before your last rv update is still running for this folder.",
+            fix: "stop it, then try again: kill \(pid)")
+    }
+
     /// Messages a stale trust pin can also cause: a host this rv refuses
     /// to talk to looks unreachable from here. With a trust reason in
     /// hand (the installed helper fails its peer-trust check), they read
@@ -157,8 +166,12 @@ enum BoxStartFailure {
     /// The refusal for a host message. `hostTrustReason`: why the
     /// installed box helper fails its peer-trust check, when it does
     /// (`WorkspaceCommandRun.currentHostTrustReason`).
-    static func refusal(_ message: String, hostTrustReason: String? = nil) -> BoxRefusal {
+    /// `staleHostPID`: the live host's pid when it runs a build an rv
+    /// update has since replaced on disk (`WorkspaceHostStaleBuild`); this
+    /// rv refuses such a host, and stopping it is the whole fix.
+    static func refusal(_ message: String, hostTrustReason: String? = nil, staleHostPID: Int32? = nil) -> BoxRefusal {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let staleHostPID, mayBeTrust(trimmed) { return staleHost(pid: staleHostPID) }
         if hostTrustReason != nil, mayBeTrust(trimmed) { return trustPin }
         if let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) { return entry.refusal }
         return fallback

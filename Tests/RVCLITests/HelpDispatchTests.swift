@@ -62,7 +62,7 @@ import RVTheme
     // sentence on one line, the agents on one row, the rest on one line,
     // jobs and their commands on one line each, then the way to ask by job.
     #expect(text.hasPrefix("rv \(ProductVersion.semver)\n\n◆ rv  Your agent gets its own computer. You keep yours.\n"))
-    #expect(text.contains("\nStart an agent:\n  claude  codex  agy  pi  each in its own box"))
+    #expect(text.contains("\nStart an agent:\n  claude  codex  agy  pi  opencode  each in its own box"))
     #expect(text.contains("\nEvery day:\n"))
     #expect(text.contains("\nAlso:  log  why  protect  mcp  doctor  connect  pause  uninstall  try\n"))
     #expect(text.contains("\nExamples:\n  Start Claude in this folder    rv claude\n"))
@@ -82,7 +82,7 @@ import RVTheme
     // Round two (Chris, 2026-12-11): the agents to start on one row.
     #expect(page.sections.map(\.heading) == ["Start an agent", "Every day", "Also"])
     let words = page.sections.map { $0.rows.flatMap(HelpCatalog.commands(in:)) }
-    #expect(words[0] == ["claude", "codex", "agy", "pi"])
+    #expect(words[0] == ["claude", "codex", "agy", "pi", "opencode"])
     #expect(words[1] == ["rv", "undo", "keys"])
     #expect(Set(words[2]) == ["log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try"])
     for topic in [HelpTopic.root, .all] {

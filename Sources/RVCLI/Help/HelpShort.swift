@@ -16,7 +16,7 @@ enum HelpShort {
     static func spec(_ topic: HelpTopic) -> Spec? {
         switch topic {
         case .agents:
-            Spec(word: "claude", blurb: "Claude, Codex, Antigravity or Pi in its own box, signed in", jobs: [
+            Spec(word: "claude", blurb: "Claude, Codex, Antigravity, Pi or OpenCode in its own box, signed in", jobs: [
                 ("Start Claude in this folder", "rv claude"),
                 ("Pick up the last conversation", "rv claude --resume"),
                 ("Codex on your ChatGPT sign-in", "rv codex"),

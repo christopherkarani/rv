@@ -130,6 +130,23 @@ struct MCPInventoryTests {
         #expect(inventory.entries.first { $0.name == "github" }?.governedServer == "github")
     }
 
+    @Test func opencode2ServersUnderMCPServersAreRead() throws {
+        let fake = FakeHome()
+        try fake.write(".config/opencode/opencode.jsonc", """
+            // OpenCode 2's own shape, beside a V1 entry
+            {"mcp": {"timeout": {"catalog": 5000},
+                     "servers": {"wax": {"type": "local", "command": ["/Users/ada/bin/wax-mcp"], "disabled": true},
+                                 "web": {"type": "remote", "url": "https://mcp.example.com"}},
+                     "old": {"type": "local", "command": ["node", "old.js"]}}}
+            """)
+        let inventory = MCPInventory.discover(home: fake.home, project: nil, environment: [:])
+        #expect(Set(inventory.entries.map(\.name)) == ["wax", "web", "old"])
+        let wax = try #require(inventory.entries.first { $0.name == "wax" })
+        #expect(wax.transport == .stdio(command: "/Users/ada/bin/wax-mcp", args: []))
+        #expect(wax.isDisabled)
+        #expect(inventory.entries.first { $0.name == "web" }?.transport == .remote(url: "https://mcp.example.com"))
+    }
+
     @Test func codexHomeOverride() throws {
         let fake = FakeHome()
         try fake.write("alt/config.toml", "[mcp_servers.x]\ncommand = \"x\"\n")
