@@ -256,8 +256,18 @@ import RVTheme
     for name in subcommands {
         #expect(HelpDispatch.topic(arguments: ["login", name, "--help"]) == .login, "`rv login \(name) --help` is not the login page")
         #expect(HelpDispatch.topic(arguments: ["help", "login", name]) == .login, "`rv help login \(name)` is not the login page")
-        #expect(text.contains("rv login \(name)") || text.contains("rv login [\(name)]"), "login help missing `rv login \(name)`")
+        // The page shows each subcommand by its `rv auth` name (Chris,
+        // 2026-12-11); the alias table says which.
+        let shown = CommandVocabulary.Alias.allCases
+            .first { $0.runs == ["login", name] }?.invocation ?? "rv auth [\(name)]"
+        #expect(text.contains(shown), "login help missing `\(shown)` for rv login \(name)")
     }
+    #expect(HelpDispatch.topic(arguments: CommandAlias.expanded(["help", "auth"])) == .login)
+    #expect(HelpDispatch.topic(arguments: CommandAlias.expanded(["auth", "logout", "--help"])) == .login)
+    #expect(CommandVocabulary.expand(["auth", "login", "github"]) == .expanded(["login", "connect", "github"]))
+    #expect(CommandVocabulary.expand(["auth", "logout", "claude"]) == .expanded(["login", "logout", "claude"]))
+    #expect(CommandVocabulary.expand(["auth", "status"]) == .expanded(["login", "check"]))
+    #expect(CommandVocabulary.expand(["auth", "list"]) == .expanded(["login", "list"]))
     for provider in LoginProvider.all {
         #expect(text.contains(provider.id), "login help missing provider \(provider.id)")
     }

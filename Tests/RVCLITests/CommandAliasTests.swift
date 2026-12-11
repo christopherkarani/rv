@@ -6,7 +6,8 @@ import Testing
 @testable import RVCLI
 
 /// Q1's new names run their old spelling: the same parse, and from the
-/// built `rv`, the same stdout, stderr and exit code byte for byte.
+/// built `rv`, the same stdout, stderr and exit code byte for byte, except
+/// that a parser message names the command the way it was typed.
 @Suite("New names are aliases of the old ones")
 struct CommandAliasTests {
     @Test("each alias rewrites to the spelling it runs")
@@ -61,10 +62,34 @@ struct CommandAliasTests {
     func parsesAsTarget(_ alias: CommandVocabulary.Alias) throws {
         // A host for `<host>`, a name for `secrets add`.
         let hosted = alias.runs.contains(CommandVocabulary.Alias.hostSlot)
-        let sample = hosted ? ["claude"] : alias == .secretsAdd ? ["GH_TOKEN"] : []
+        let sample = hosted ? ["claude"] : alias == .secretsAdd ? ["GH_TOKEN"]
+            : [.authLogin, .authLogout].contains(alias) ? ["github"] : []
         let new = try RV.parseAsRoot(CommandAlias.expanded(alias.words + sample))
         let old = try RV.parseAsRoot(alias.runs.map { $0 == CommandVocabulary.Alias.hostSlot ? "claude" : $0 } + (hosted ? [] : sample))
         #expect(type(of: new) == type(of: old))
+    }
+
+    @Test("a parse error under a new name says the new name")
+    func parseErrorsUseTheTypedWords() throws {
+        let typed = ["auth", "login"]
+        let refusal = try #require(CommandAlias.parseRefusal(typed: typed, expanded: CommandAlias.expanded(typed)))
+        #expect(refusal.code == 64)
+        #expect(refusal.text.contains("Usage: rv auth login <provider>"))
+        #expect(refusal.text.contains("rv login connect") == false)
+        let logout = try #require(CommandAlias.parseRefusal(typed: ["auth", "logout"], expanded: ["login", "logout"]))
+        #expect(logout.text.contains("rv auth logout <provider>"))
+        // Parses: nothing to say. No alias: nothing to say.
+        #expect(CommandAlias.parseRefusal(typed: ["auth", "login", "github"], expanded: ["login", "connect", "github"]) == nil)
+        #expect(CommandAlias.parseRefusal(typed: ["login", "connect"], expanded: ["login", "connect"]) == nil)
+    }
+
+    @Test("only whole command names are rewritten")
+    func typedWordsKeepWordBoundaries() {
+        #expect(CommandAlias.inTypedWords("rv keep NAME; rv keeper", typed: ["keys", "add"]) == "rv keys add NAME; rv keeper")
+        #expect(CommandAlias.inTypedWords("See 'rv login connect --help'", typed: ["auth", "login"]) == "See 'rv auth login --help'")
+        // Host aliases keep the parser's words.
+        #expect(CommandAlias.inTypedWords("rv host mode", typed: ["guard", "claude"]) == "rv host mode")
+        #expect(CommandAlias.inTypedWords("rv login connect", typed: ["login", "connect"]) == "rv login connect")
     }
 
     /// Old spelling, new spelling: run both from the built `rv` in the same
@@ -86,6 +111,8 @@ struct CommandAliasTests {
         (["help", "host", "mode"], ["help", "watch"]),
         (["secrets", "set"], ["secrets", "add"]),
         (["secrets", "set", "--help"], ["secrets", "add", "--help"]),
+        (["login", "connect"], ["auth", "login"]),
+        (["login", "logout"], ["auth", "logout"]),
     ]
 
     @Test("old and new spellings print the same bytes and exit the same")
@@ -98,8 +125,13 @@ struct CommandAliasTests {
             let old = try run(binary, row.old, home: home)
             let new = try run(binary, row.new, home: home)
             #expect(new.status == old.status, "rv \(row.new.joined(separator: " ")): exit \(new.status), not \(old.status)")
-            #expect(new.stdout == old.stdout, "rv \(row.new.joined(separator: " ")): stdout differs")
-            #expect(new.stderr == old.stderr, "rv \(row.new.joined(separator: " ")): stderr differs")
+            // Same bytes, except a parser message names the command as typed.
+            let expanded = CommandAlias.expanded(row.new)
+            let parserSpoke = HelpDispatch.topic(arguments: expanded) == nil
+                && CommandAlias.parseRefusal(typed: row.new, expanded: expanded) != nil
+            let expected = { (text: String) in parserSpoke ? CommandAlias.inTypedWords(text, typed: row.new) : text }
+            #expect(new.stdout == expected(old.stdout), "rv \(row.new.joined(separator: " ")): stdout differs")
+            #expect(new.stderr == expected(old.stderr), "rv \(row.new.joined(separator: " ")): stderr differs")
         }
     }
 

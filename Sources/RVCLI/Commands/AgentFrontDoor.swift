@@ -245,7 +245,7 @@ extension BoxAgentFrontDoor {
         case .success(false):
             break
         case .failure(let failure):
-            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv login logout claude\n")
+            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth logout claude\n")
         }
     }
 
@@ -343,7 +343,7 @@ extension HelpCatalog {
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
                 HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox). rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
-                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv login connect codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv login logout claude signs out every box"),
+                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth login codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth logout claude signs out every box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
                 HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),

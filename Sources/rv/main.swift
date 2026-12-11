@@ -13,7 +13,8 @@ import RVCLI
 @main
 enum RVEntry {
     static func main() async {
-        let args = CommandAlias.expanded(VersionSpelling.normalized(Array(CommandLine.arguments.dropFirst())))
+        let typed = VersionSpelling.normalized(Array(CommandLine.arguments.dropFirst()))
+        let args = CommandAlias.expanded(typed)
         if args.isEmpty {
             // Piped or from a script, bare `rv` prints the command list:
             // pipes and scripts always get help (Q3). On a terminal a
@@ -40,6 +41,13 @@ enum RVEntry {
         if HookDispatch.matches(args) {
             await HookDispatch.run(arguments: Array(args.dropFirst()))
             return
+        }
+        // A new name that fails to parse says so in the words typed
+        // (`rv auth login`, not `rv login connect`).
+        if let refusal = CommandAlias.parseRefusal(typed: typed, expanded: args) {
+            let handle = refusal.code == 0 ? FileHandle.standardOutput : FileHandle.standardError
+            if refusal.text.isEmpty == false { handle.write(Data((refusal.text + "\n").utf8)) }
+            exit(refusal.code)
         }
         await RV.main(args)
     }

@@ -69,6 +69,10 @@ struct CommandVocabularyTests {
             "rv keys add = rv keep",
             "rv log --week = rv week",
             "rv log week = rv week",
+            "rv auth login = rv login connect",
+            "rv auth logout = rv login logout",
+            "rv auth status = rv login check",
+            "rv auth = rv login",
         ])
     }
 
@@ -76,8 +80,11 @@ struct CommandVocabularyTests {
         for alias in CommandVocabulary.Alias.allCases {
             #expect(alias.runs.first.flatMap(CommandVocabulary.Command.init(rawValue:)) != nil, "\(alias)")
             let first = alias.words[0]
-            // A new top-level word is not a command; `secrets add` is under one.
-            #expect((CommandVocabulary.Command(rawValue: first) != nil) == (alias.words.count > 1), "\(alias)")
+            // A new top-level word is not a command; `secrets add` is under
+            // one, and `auth login` under the new word `auth`.
+            let underAWord = CommandVocabulary.Command(rawValue: first) != nil
+                || CommandVocabulary.Alias(rawValue: first) != nil
+            #expect(alias.words.count == 1 ? CommandVocabulary.Command(rawValue: first) == nil : underAWord, "\(alias)")
         }
     }
 
