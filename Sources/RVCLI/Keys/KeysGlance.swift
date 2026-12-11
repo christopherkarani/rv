@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVIsolation
+import RVTheme
 
 /// `rv keys` (v6b "Every key, at a glance"): one line per key rv keeps,
 /// where it goes, who used it last, and the one thing that needs you.
@@ -182,7 +183,7 @@ enum KeysGlance {
     }
 
     static func fallbackNext(_ secrets: [SecretDefinition]) -> String {
-        if secrets.isEmpty { return "\(CommandVocabulary.Command.setup.invocation) keys" }
+        if secrets.isEmpty { return "\(CommandVocabulary.program) \(CommandVocabulary.Alias.keysAdd.rawValue)" }
         if let runnable = secrets.first(where: SecretsRun.runsWithRVRun) {
             return "rv run --secret \(DisplayedText.field(runnable.name)) -- <command>"
         }
@@ -195,21 +196,52 @@ enum KeysGlance {
 
     // MARK: Text
 
-    static func text(_ report: Report, now: Date) -> String {
-        let rv = "\(CommandVocabulary.Glyph.rv.rawValue) rv"
-        let next = "\(CommandVocabulary.Glyph.next.rawValue) \(report.next)\n"
-        guard report.keys.isEmpty == false else { return "\(rv) no keys yet\n" + next }
-        var header = "\(rv) \(KeysScreen.count(report.keys.count, "key"))"
+    /// rv ink (2026-12-11), `vercel env ls` shaped:
+    ///
+    ///     > 4 keys kept by rv · 1 needs you [12ms]
+    ///
+    ///       name               provider   last used
+    ///       ✓ OPENAI_API_KEY   openai     claude · 2m ago · 41 calls
+    ///       ✕ STRIPE_KEY       stripe     rejected (401) · rotated?
+    ///
+    ///     > Fix it: rv keys add STRIPE_KEY
+    static func text(_ report: Report, now: Date, palette: Palette = colorOffPalette, seconds: Double? = nil) -> String {
+        let ink = Ink(palette)
+        let took = seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+        guard report.keys.isEmpty == false else {
+            return ink.hint("No keys yet. Copy one, then:", command: report.next) + took + "\n"
+        }
+        var header = "\(KeysScreen.count(report.keys.count, "key")) kept by rv"
         if report.needsYou > 0 { header += " · \(report.needsYou) \(report.needsYou == 1 ? "needs" : "need") you" }
-        let nameWidth = report.keys.map { DisplayedText.field($0.name).count }.max() ?? 0
-        let providerWidth = report.keys.map { DisplayedText.field($0.provider).count }.max() ?? 0
+        let nameWidth = max(4, report.keys.map { DisplayedText.field($0.name).count }.max() ?? 0)
+        let providerWidth = max(8, report.keys.map { DisplayedText.field($0.provider).count }.max() ?? 0)
+        let titles = "  " + ink.detail(
+            "  " + "name".padding(toLength: nameWidth + 2, withPad: " ", startingAt: 0)
+                + "provider".padding(toLength: providerWidth + 2, withPad: " ", startingAt: 0) + "last used")
         let lines = report.keys.map { row in
-            "  \(row.state.glyph.rawValue) "
+            "  \(glyph(row.state.glyph, ink)) "
                 + DisplayedText.field(row.name).padding(toLength: nameWidth + 2, withPad: " ", startingAt: 0)
                 + DisplayedText.field(row.provider).padding(toLength: providerWidth + 2, withPad: " ", startingAt: 0)
-                + detail(row, now: now)
+                + paintDetail(row, now: now, ink: ink)
         }
-        return ([header] + lines).joined(separator: "\n") + "\n" + next
+        let lead = report.needsYou > 0 ? "Fix it:" : "Next:"
+        return ([ink.hintMark + " " + header + took, "", titles] + lines + ["", ink.hint(lead, command: report.next)])
+            .joined(separator: "\n") + "\n"
+    }
+
+    private static func glyph(_ glyph: CommandVocabulary.Glyph, _ ink: Ink) -> String {
+        switch glyph {
+        case .done: ink.done
+        case .stopped: ink.stopped
+        case .watched: ink.watched
+        default: glyph.rawValue
+        }
+    }
+
+    /// The detail grey, a rejection red.
+    private static func paintDetail(_ row: Row, now: Date, ink: Ink) -> String {
+        let text = detail(row, now: now)
+        return row.state == .rejected || row.state == .expired ? ink.bad(text) : ink.detail(text)
     }
 
     /// The line after the provider: who and when, or what needs you.

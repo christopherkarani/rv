@@ -4,15 +4,15 @@ import Testing
 
 struct UnknownCommandTests {
     @Test func typosSuggestTheClosestCommand() {
-        #expect(UnknownCommand.message(arguments: ["explian", "ls"])?.contains("Did you mean 'rv explain'?") == true)
-        #expect(UnknownCommand.message(arguments: ["doctr"])?.contains("Did you mean 'rv doctor'?") == true)
-        #expect(UnknownCommand.message(arguments: ["blcoks"])?.contains("Did you mean 'rv blocks'?") == true)
+        #expect(UnknownCommand.message(arguments: ["explian", "ls"])?.contains("Did you mean rv explain?") == true)
+        #expect(UnknownCommand.message(arguments: ["doctr"])?.contains("Did you mean rv doctor?") == true)
+        #expect(UnknownCommand.message(arguments: ["blcoks"])?.contains("Did you mean rv blocks?") == true)
         #expect(UnknownCommand.suggestion(for: "stauts", among: ["status", "setup"]) == "status")
     }
 
     @Test func farOffWordsGetNoGuess() {
         let text = UnknownCommand.message(arguments: ["frobnicate"])
-        #expect(text?.contains("unknown command 'frobnicate'") == true)
+        #expect(text?.hasPrefix("✕ No command \"frobnicate\".") == true)
         #expect(text?.contains("Did you mean") == false)
         #expect(text?.contains("rv help all") == true)
     }
@@ -48,6 +48,16 @@ struct UnknownCommandTests {
         for command in CommandVocabulary.Command.allCases {
             #expect(UnknownCommand.message(arguments: [command.rawValue]) == nil, "\(command.rawValue)")
         }
+    }
+
+    @Test func aFrontDoorWordTwoLettersOffIsStillGuessed() {
+        #expect(UnknownCommand.message(arguments: ["lnk"]) == "✕ No command \"lnk\". Did you mean rv log?\n\n  Every command:\n    rv help all\n")
+    }
+
+    @Test func anAgentGetsOneJSONLine() {
+        let text = UnknownCommand.message(arguments: ["lnk"], agent: true) ?? ""
+        #expect(text == "{\"status\":\"error\",\"reason\":\"unknown_command\",\"message\":\"No command \\\"lnk\\\". Did you mean rv log?\",\"hint\":\"rv help all lists every command\",\"suggestion\":\"rv log\"}\n")
+        #expect((UnknownCommand.message(arguments: ["x\u{1B}"], agent: true) ?? "").contains("\u{1B}") == false)
     }
 
     @Test func editDistanceCountsATranspositionOnce() {

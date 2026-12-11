@@ -102,6 +102,7 @@ public enum HelpDispatch {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         stdoutIsTTY: Bool? = nil
     ) -> Bool {
+        let search = HelpSearch.query(arguments: arguments)
         guard let topic = topic(arguments: arguments) else { return false }
         let ttyOut = stdoutIsTTY ?? CLIProcess.stdoutIsTTY()
         let probe = ThemeProbeFactory.make(
@@ -125,6 +126,10 @@ public enum HelpDispatch {
             palette = colorOffPalette
         case .pretty(let painted):
             palette = painted
+        }
+        if let search {
+            CommandContext.writeStdout(HelpSearch.text(search, palette: palette))
+            return true
         }
         CommandContext.writeStdout(text(topic, palette: palette))
         return true

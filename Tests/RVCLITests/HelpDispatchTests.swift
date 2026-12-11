@@ -58,15 +58,15 @@ import RVTheme
 
 @Test func helpText_root_includesGroupsAndNext() {
     let text = HelpDispatch.text(.root, palette: colorOffPalette)
-    // The five-word cut: the box sentence first, then the five words.
-    #expect(text.hasPrefix("◆ rv  Your agent gets its own computer. You keep yours.\n"))
-    for group in ["Every day", "One door down"] {
-        #expect(text.contains("\n\(group)\n"), "root help missing group \(group)")
-    }
-    #expect(text.hasSuffix("  → rv help all    every command; old names still work\n"))
+    // rv ink's front door (2026-12-11): the version in grey, the usage
+    // line and the box sentence, groups ending in a colon, jobs as examples.
+    #expect(text.hasPrefix("rv \(ProductVersion.semver)\n\n◆ rv [command]\n  Your agent gets its own computer. You keep yours.\n"))
+    #expect(text.contains("\nEvery day:\n"))
+    #expect(text.contains("\nOne door down:\n  log  why  protect  mcp  doctor  connect  pause  uninstall  try\n"))
+    #expect(text.contains("\nExamples:\n  Start Claude in its own box, in this folder\n    rv claude\n"))
+    #expect(text.hasSuffix("\nEvery command, old names too: rv help all\n"))
     #expect(text.contains("not pushes, API calls or uploads"))
     #expect(text.contains("Stops destructive commands") == false)
-    #expect(text.contains("Examples") == false)
     #expect(text.contains("OVERVIEW:") == false)
     #expect(text.contains("SUBCOMMANDS:") == false)
 }
@@ -100,7 +100,7 @@ import RVTheme
 /// Typos point at the page that names every command.
 @Test func unknownCommand_pointsAtHelpAll() {
     let text = UnknownCommand.message(arguments: ["frobnicate"])
-    #expect(text?.hasSuffix("Run rv help all to see every command.\n") == true)
+    #expect(text?.hasSuffix("  Every command:\n    rv help all\n") == true)
 }
 
 @Test func helpText_allowOnce_namesRedeemNotCommandMint() {
