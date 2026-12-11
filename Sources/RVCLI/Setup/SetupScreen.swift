@@ -386,14 +386,17 @@ struct SetupScreen: SetupPhases {
     }
 
     /// `Testing a stop`. Returns false when rv let it through (fail closed).
-    mutating func testStop(_ proof: () -> SetupProofOutcome) -> Bool {
+    /// `observing`: guard.mode is observe, so rv logs what it would stop
+    /// instead of stopping it; the line says so rather than claim a stop.
+    mutating func testStop(observing: Bool = false, _ proof: () -> SetupProofOutcome) -> Bool {
         steps.begin(SetupScreenWords.testingStop)
         let outcome = proof()
         switch outcome {
         case .stopped:
-            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) {
-                .done("Stopped a test \(SetupProof.command) before it ran", detail: Ink.timing($0))
-            }
+            let words = observing
+                ? "rv would stop a test \(SetupProof.command) (observe mode logs it instead)"
+                : "Stopped a test \(SetupProof.command) before it ran"
+            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { .done(words, detail: Ink.timing($0)) }
             return true
         case .letThrough:
             steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in

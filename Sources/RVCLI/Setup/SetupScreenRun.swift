@@ -80,7 +80,8 @@ extension SetupRun {
         if screen.agentsFound(findings, summary: summary) == false {
             var proven = true
             if story.runsTestStop, let proof = env.proof {
-                proven = screen.testStop(proof)
+                proven = screen.testStop(
+                    observing: GuardConfig.read(home: env.home).machineMode == .observe, proof)
             }
             if proven {
                 screen.verdict(findings, seconds: Date().timeIntervalSince(startedAt ?? began))
