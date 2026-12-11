@@ -289,6 +289,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// The machine-wide guard mode in rv's words, `guarding` (enforce) or
     /// `watching` (observe), when doctor read it.
     public var modeWord: String? = nil
+    /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.
+    public var checks: [DoctorMoreCheck] = []
 
     /// Creates a complete doctor health model.
     public init(
@@ -331,5 +333,6 @@ public struct DoctorViewModel: Equatable, Sendable {
             && packs.areDayOnePacksReady
             && problems.allSatisfy { $0.severity != .fail }
             && (boxHelpers?.stale.isEmpty ?? true)
+            && checks.allSatisfy { $0.severity != .fail }
     }
 }

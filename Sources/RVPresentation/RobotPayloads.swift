@@ -162,6 +162,13 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
         public var severity: String
         public var summary: String
         public var fix: String
+        /// The glance row (`rvd`, `agents`, `rules`, `boxes`); set on a
+        /// `DoctorMoreCheck` row only.
+        public var row: String? = nil
+        /// A check's `--details` line.
+        public var detail: String? = nil
+        /// Who says yes (`y`, `pw`, `you`, `info`).
+        public var tier: String? = nil
     }
 
     enum CodingKeys: String, CodingKey {
@@ -346,6 +353,11 @@ private func doctorRobotProblems(_ model: DoctorViewModel) -> [DoctorRobotPayloa
             ),
             at: 0
         )
+    }
+    problems += model.checks.map {
+        DoctorRobotPayload.Problem(
+            id: $0.id, severity: $0.severity.rawValue, summary: $0.what, fix: $0.fix ?? "",
+            row: $0.row.rawValue, detail: $0.detail, tier: $0.tier.rawValue)
     }
     let stale = model.boxHelpers?.stale ?? []
     if stale.isEmpty == false {

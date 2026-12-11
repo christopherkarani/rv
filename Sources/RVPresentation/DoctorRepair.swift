@@ -52,21 +52,32 @@ public enum DoctorRepair: String, Equatable, Sendable {
 public struct DoctorRepairPlan: Equatable, Sendable {
     public var service: DoctorRepair?
     public var stopHelpers: [DoctorBoxHelper]
+    /// The checks' own fixes (`DoctorMoreCheck.action`): the one-yes ones run
+    /// with the rest after the one question; the password ones run
+    /// together behind one admin prompt, after their list is shown.
+    public var actions: [DoctorCheckAction] = []
 
-    public init(service: DoctorRepair? = nil, stopHelpers: [DoctorBoxHelper] = []) {
+    public init(service: DoctorRepair? = nil, stopHelpers: [DoctorBoxHelper] = [], actions: [DoctorCheckAction] = []) {
         self.service = service
         self.stopHelpers = stopHelpers
+        self.actions = actions
     }
+
+    /// The fixes one yes runs (no password).
+    public var oneYes: [DoctorCheckAction] { actions.filter { $0.tier == .oneYes } }
+    /// The fixes behind the one admin password prompt.
+    public var admin: [DoctorCheckAction] { actions.filter { $0.tier == .password } }
 
     /// The plan for `model`, or nil when doctor can fix nothing itself.
     public static func plan(_ model: DoctorViewModel) -> DoctorRepairPlan? {
         let plan = DoctorRepairPlan(
-            service: DoctorRepair.plan(model), stopHelpers: model.boxHelpers?.stoppable ?? [])
-        return plan.count == 0 ? nil : plan
+            service: DoctorRepair.plan(model), stopHelpers: model.boxHelpers?.stoppable ?? [],
+            actions: model.checks.compactMap(\.action))
+        return plan.count == 0 && plan.admin.isEmpty ? nil : plan
     }
 
-    /// How many fixes the one yes runs.
-    public var count: Int { (service == nil ? 0 : 1) + (stopHelpers.isEmpty ? 0 : 1) }
+    /// How many fixes the one yes runs (the password fixes ask on their own).
+    public var count: Int { (service == nil ? 0 : 1) + (stopHelpers.isEmpty ? 0 : 1) + oneYes.count }
 
     /// The question's words before `[Y/n]`, as plain text:
     /// `Fix it? rv runs rv setup`, `Fix it? Stop 2 old box helpers`,
@@ -75,6 +86,7 @@ public struct DoctorRepairPlan: Equatable, Sendable {
         var items: [String] = []
         if let service { items.append("rv runs \(service.command)") }
         if stopHelpers.isEmpty == false { items.append(BoxHelperWords.stopAction(stopHelpers.count)) }
+        items += oneYes.map(\.step)
         return items
     }
 }

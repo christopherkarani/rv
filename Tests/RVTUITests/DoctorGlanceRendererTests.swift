@@ -143,3 +143,53 @@ struct DoctorGlanceBoxHelperTests {
         #expect(unknown.contains("    unknown: rv could not list this user's processes"))
     }
 }
+
+/// PR 7's checks: each in its row, its finding with its fix.
+struct DoctorGlanceMoreChecksTests {
+    static let pin = DoctorMoreCheck(
+        id: "trust-pin", row: .boxes, severity: .fail, what: "This Mac trusts a different rv build",
+        body: ["pinned: a development build (cdhash 3f9a…)", "this rv: Developer ID, Bebop (5V273URY46), signature valid"],
+        detail: "the trust file", rowNote: "the pin doesn't trust this rv", tier: .password)
+
+    @Test func aFailingPinIsTheBoxesVerdict() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.checks = [Self.pin]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ Boxes can't open on this Mac · 1 thing needs you")
+        #expect(lines.contains("  Boxes     can't open · the pin doesn't trust this rv"))
+        #expect(lines.contains("  ✕ This Mac trusts a different rv build"))
+        #expect(lines.contains("    pinned: a development build (cdhash 3f9a…)"))
+        #expect(lines.contains("    this rv: Developer ID, Bebop (5V273URY46), signature valid"))
+    }
+
+    @Test func aJudgeNoteSitsInTheRulesRow() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.judgeEnabled = true
+        model.judgeLive = true
+        model.checks = [DoctorMoreCheck(
+            id: "judge-pool", row: .rules, severity: .warn, what: "Judge is on but not answering",
+            detail: "judge on", rowNote: "judge not answering", tier: .oneYes, action: .restartJudge)]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "◐ rv is guarding this Mac · 1 thing needs you")
+        #expect(lines.contains("  Rules     files, git, disk · judge on · judge not answering"))
+        #expect(lines.contains("  ◐ Judge is on but not answering"))
+    }
+
+    @Test func aTypedFixIsACommand() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.checks = [DoctorMoreCheck(
+            id: "login-expired-codex", row: .boxes, severity: .warn, what: "Codex's sign-in expired",
+            detail: "x", rowNote: "a login expired", fix: "rv auth login codex", fixIsCommand: true, tier: .you)]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  Boxes     a login expired"))
+        #expect(lines.contains("    rv auth login codex"))
+    }
+
+    @Test func detailsListEachCheck() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.checks = [Self.pin]
+        let lines = DoctorRenderer().render(model, palette: colorOffPalette)
+        #expect(lines.contains("  Checks"))
+        #expect(lines.contains("  ◦  [boxes] This Mac trusts a different rv build · the trust file"))
+    }
+}

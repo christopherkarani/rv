@@ -23,6 +23,9 @@ struct DoctorEnvironment {
     var box: DoctorBoxView? = nil
     /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
     var boxHelpers: DoctorBoxHelpersView? = nil
+    /// The rest of doctor's checks (`DoctorMoreProbes`), given rvd's
+    /// answer and whether the judge is on. Nil skips them.
+    var more: ((ServiceDiagnosticResult, Bool) -> DoctorMoreFacts)? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -32,16 +35,25 @@ struct DoctorEnvironment {
         let install = DoctorInstallProbes.live(
             home: home, pathEntries: pathEntries, xdgRuntimeDir: environment["XDG_RUNTIME_DIR"]
         )
+        let leftovers = liveLeftovers()
+        let unattached: Int
+        if case .summary(let summary) = leftovers { unattached = summary.unattachedImageFiles } else { unattached = 0 }
+        let paths = OwnedPaths(home: home)
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
             fileManager: .default,
             launchAgentLoaded: install.launchd.map { $0.loadedInGui || $0.loadedInUser }
                 ?? LaunchAgentProbe.isLoaded(label: SetupRun.launchAgentLabel),
-            leftovers: liveLeftovers(),
+            leftovers: leftovers,
             install: install,
             box: liveBox(environment: environment),
-            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date())
+            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
+            more: { diagnostics, judgeEnabled in
+                DoctorMoreProbes.live(
+                    paths: paths, pathEntries: pathEntries, install: install, diagnostics: diagnostics,
+                    judgeEnabled: judgeEnabled, unattachedImageFiles: unattached)
+            }
         )
     }
 
@@ -181,6 +193,15 @@ enum DoctorRun {
         )
     }
 
+    /// The oldest macOS the micro-VM runs on.
+    static var minimumMacOS: Int {
+        #if os(macOS) || os(Linux)
+        BoxAgentPreflight.minimumMacOS
+        #else
+        26
+        #endif
+    }
+
     /// `this Mac` or `this machine`, as the verdict names it.
     static var machine: String {
         #if os(macOS)
@@ -256,6 +277,12 @@ enum DoctorRun {
         )
         model.box = environment.box
         model.boxHelpers = environment.boxHelpers
+        if let more = environment.more {
+            model.checks = DoctorMoreChecks.checks(
+                more(diagnostics, model.judgeEnabled), paths: paths, minimumMacOS: minimumMacOS)
+            let superseded = model.checks.reduce(into: Set<String>()) { $0.formUnion($1.supersedes) }
+            model.problems.removeAll { superseded.contains($0.id) }
+        }
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment
