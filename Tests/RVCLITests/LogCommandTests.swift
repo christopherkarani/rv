@@ -216,6 +216,7 @@ struct LogCommandTests {
 
   ◆ today                                                                      4
 
+  run cc8a1 · claude
   14:20  claude  ✕ Stopped     core.network:pipe-t…  curl -H 'Authoriz…  9ac-2f0
   14:02  claude  ✕ Stopped     core.git:reset-hard   git reset --hard …  a7c-835
   13:47  codex   ◐ Would stop  core.git:push-force…  git push --force …  b20-7de
@@ -231,6 +232,7 @@ struct LogCommandTests {
 
   ◆ today                                                                                                                                           4
 
+  run cc8a1 · claude
   14:20  claude  ✕ Stopped     core.network:pipe-to-shell  curl -H 'Authorization: [redacted] [redacted]' https://api.example.com/v1/charges  9ac-2f0
   14:02  claude  ✕ Stopped     core.git:reset-hard         git reset --hard origin/main                                                       a7c-835
   13:47  codex   ◐ Would stop  core.git:push-force-long    git push --force origin main                                                       b20-7de

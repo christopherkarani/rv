@@ -165,6 +165,8 @@ enum BoxAgentFrontDoor {
             }
             let palette = BoxInk.palette(
                 isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
+            // Never set up on this machine: setup runs itself first.
+            await AgentFirstSetup.runIfNeeded(home: home, palette: palette)
             // One line once the box is up (`BoxStartLine`); `--verbose`
             // keeps the header and every step.
             if verbose {

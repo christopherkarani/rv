@@ -17,7 +17,8 @@ public struct LogFrame: Equatable, Sendable {
 
 /// Paints `rv log`: a `◆` heading with the count, one row per decision in
 /// fixed columns (time, agent, verdict, rule, command, code), a day line
-/// above rows from an earlier day, one summary line, then the next
+/// above rows from an earlier day, a run line above each run's rows
+/// (one agent session, kept together), one summary line, then the next
 /// command. Columns are as wide as their widest cell, in terminal columns
 /// (`TerminalWidth`). When a row is too wide the command is cut first (to
 /// `minimumCommand`), then the rule (to `minimumRule`), then the code
@@ -57,6 +58,13 @@ public struct LogRenderer: FrameRenderer {
                 if let label = row.dayLabel, label != day {
                     day = label
                     lines.append(Self.indent + label)
+                }
+                if let run = row.runLabel {
+                    // Plain, like every word here: only glyphs carry ink.
+                    let field = DisplayedText.field(run)
+                    lines.append(Self.indent + (frame.columns.map {
+                        TerminalWidth.clip(field, to: max(1, $0 - Self.indent.count))
+                    } ?? field))
                 }
                 lines.append(self.row(for: row, widths: widths, palette: palette))
                 if let star = firstSaveLine(row, widths: widths, columns: frame.columns, palette: palette) {

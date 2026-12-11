@@ -64,20 +64,23 @@ import RVTheme
         #expect(text.contains("\n\(group)\n"), "root help missing group \(group)")
     }
     #expect(text.hasSuffix("  → rv help all    every command; old names still work\n"))
+    #expect(text.contains("not pushes, API calls or uploads"))
     #expect(text.contains("Stops destructive commands") == false)
     #expect(text.contains("Examples") == false)
     #expect(text.contains("OVERVIEW:") == false)
     #expect(text.contains("SUBCOMMANDS:") == false)
 }
 
-/// The five-word cut: the five everyday words, then the ten commands one
-/// door down (the product-cut page), on one screen inside 80 columns.
+/// The second cut (Chris, 2026-12-10): four everyday words, then the nine
+/// commands one door down (the rv CLI words page), on one screen inside 80
+/// columns. `why` moved down; `rule` folds into `protect`; `setup` runs
+/// itself and `doctor` offers it.
 @Test func helpText_root_fitsOneScreen() {
     let page = HelpCatalog.page(.root)
     #expect(page.sections.map(\.heading) == ["Every day", "One door down"])
     let words = page.sections.map { $0.rows.flatMap(HelpCatalog.commands(in:)) }
-    #expect(words[0] == ["claude", "codex", "agy", "rv", "undo", "why", "keys"])
-    #expect(Set(words[1]) == ["setup", "doctor", "try", "protect", "rule", "log", "mcp", "connect", "pause", "uninstall"])
+    #expect(words[0] == ["claude", "codex", "agy", "rv", "undo", "keys"])
+    #expect(Set(words[1]) == ["log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try"])
     for topic in [HelpTopic.root, .all] {
         let lines = HelpDispatch.text(topic, palette: colorOffPalette).split(separator: "\n", omittingEmptySubsequences: false).dropLast()
         #expect(lines.count < 40, "rv help \(topic) is \(lines.count) lines")

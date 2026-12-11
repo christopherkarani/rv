@@ -129,6 +129,10 @@ public struct LogRow: Equatable, Sendable {
     /// `★ first save · kept 14 files` on the one row that was rv's first
     /// save; nil on every other row.
     public var firstSave: String? = nil
+    /// `run 3f2a9c1e · claude` on the first row of a run (one agent
+    /// session); the renderer puts it on its own line above the run's
+    /// rows. Nil on every other row, and on rows with no session.
+    public var runLabel: String? = nil
 }
 
 /// The first save (C5): the first real stop by a pack rule, which `rv
@@ -204,9 +208,13 @@ public struct LogViewModel: Equatable, Sendable {
         let listed = folds ? newestFirst.filter { $0.isShadowJudgeNote == false } : newestFirst
         let shown = query.all ? listed : Array(listed.prefix(LogQuery.defaultLimit))
         let allToday = listed.allSatisfy { calendar.isDate($0.time, inSameDayAs: now) }
-        self.rows = shown.map { entry in
+        var previousRun: String?
+        self.rows = Self.groupedByRun(shown, calendar: calendar).map { entry in
             var row = Self.row(entry, now: now, calendar: calendar)
             if let firstSave, entry.stopped, entry.id == firstSave.id { row.firstSave = firstSave.text }
+            let run = entry.session.flatMap { $0.isEmpty ? nil : $0 }
+            if let run, run != previousRun { row.runLabel = Self.runLabel(run, agent: entry.agent) }
+            previousRun = run
             return row
         }
         self.matching = listed.count
@@ -224,6 +232,35 @@ public struct LogViewModel: Equatable, Sendable {
         self.ledgerOff = ledgerOff
         self.commandsRecorded = commandsRecorded
         self.skippedDays = skippedDays
+    }
+
+    /// Newest-first entries with each run's rows together: within a day,
+    /// runs come in the order of their newest row, rows newest first
+    /// inside a run. A row with no session stands alone where its time
+    /// puts it. Days stay in order, so day lines stay contiguous.
+    static func groupedByRun(_ newestFirst: [LogEntry], calendar: Calendar) -> [LogEntry] {
+        var order: [String] = []
+        var groups: [String: [LogEntry]] = [:]
+        for (index, entry) in newestFirst.enumerated() {
+            let day = calendar.startOfDay(for: entry.time).timeIntervalSince1970
+            let key: String
+            if let session = entry.session, session.isEmpty == false {
+                key = "\(day) run \(session)"
+            } else {
+                key = "\(day) row \(index)"
+            }
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(entry)
+        }
+        return order.flatMap { groups[$0] ?? [] }
+    }
+
+    /// Characters of a session id a run line shows.
+    static let runIDLength = 8
+
+    /// `run 3f2a9c1e · claude`.
+    static func runLabel(_ session: String, agent: String) -> String {
+        "run " + String(session.prefix(runIDLength)) + " · " + agent
     }
 
     /// Shell rows are listed but rvd recorded no commands for them.

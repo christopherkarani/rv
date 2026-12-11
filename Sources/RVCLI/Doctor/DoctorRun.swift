@@ -90,6 +90,9 @@ struct DoctorOutcome: Equatable, Sendable {
     var stdout: String
     var stderr: String
     var exitCode: Int32
+    /// What doctor can fix by itself after one yes at a terminal; nil for
+    /// robot output, a healthy run, or nothing it can fix.
+    var repair: DoctorRepair? = nil
 }
 
 enum DoctorRun {
@@ -145,10 +148,13 @@ enum DoctorRun {
         case .pretty(let palette):
             stdout = PrettyWriter.join(DoctorRenderer().render(model, palette: palette))
         }
+        var repair: DoctorRepair?
+        if case .pretty = appearance { repair = DoctorRepair.plan(model) }
         return DoctorOutcome(
             stdout: stdout,
             stderr: "",
-            exitCode: model.isHealthy ? 0 : 1
+            exitCode: model.isHealthy ? 0 : 1,
+            repair: repair
         )
     }
 

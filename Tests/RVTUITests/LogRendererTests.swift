@@ -53,6 +53,25 @@ struct LogRendererTests {
         }
     }
 
+    @Test("a run line sits above its run's rows, plain, and fits the width")
+    func runLines() {
+        var first = Self.fixture[0]
+        first.session = "3f2a9c1e-77aa-4bb0"
+        var third = Self.fixture[2]
+        third.session = "3f2a9c1e-77aa-4bb0"
+        let model = LogViewModel(entries: [first, third], query: LogQuery(), now: Self.now, calendar: Self.utc)
+        let plain = LogRenderer().render(LogFrame(model: model, columns: 80), palette: colorOffPalette)
+        let runLine = plain.firstIndex(of: "  run 3f2a9c1e · claude")
+        #expect(runLine != nil)
+        #expect(plain.firstIndex { $0.contains("git reset --hard") } == runLine.map { $0 + 1 })
+        #expect(plain.filter { $0.hasPrefix("  run ") }.count == 1)
+        Self.expectFits(LogRenderer().render(LogFrame(model: model, columns: 60), palette: colorOffPalette), 60)
+        // Plain even in color: only glyphs carry ink.
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let painted = LogRenderer().render(LogFrame(model: model, columns: 80), palette: palette)
+        #expect(painted.contains("  run 3f2a9c1e · claude"))
+    }
+
     @Test("80 columns, no color: fixed columns, judge notes folded, one summary line")
     func goldenAt80() {
         let rendered = Self.lines()

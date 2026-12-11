@@ -68,6 +68,7 @@ struct CommandVocabularyTests {
             "rv audit forward status = rv connect status",
             "rv keys add = rv keep",
             "rv log --week = rv week",
+            "rv log week = rv week",
         ])
     }
 

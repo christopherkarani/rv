@@ -134,7 +134,7 @@ struct ProtectCommandTests {
         #expect(capture.stderr == """
         rv: no tool is named zzzzzzzz.
         → rv packs --all
-        rv: name a tool to protect, such as redis or terraform.
+        rv: name a tool to protect, such as redis or terraform, or say a rule.
         → rv protect TOOL
         rv: name one tool at a time.
         → rv protect redis

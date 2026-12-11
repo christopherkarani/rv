@@ -164,6 +164,9 @@ public enum CommandVocabulary {
         case keysAdd = "keys add"
         /// The five-word cut: one history. `rv log --week` is `rv week`.
         case logWeek = "log --week"
+        /// The second cut (Chris, 2026-12-10): words, not flags.
+        /// `rv log week` is `rv week` too.
+        case logWeekWord = "log week"
 
         /// The words a person types after `rv`: `["secrets", "add"]`.
         public var words: [String] {
@@ -182,7 +185,7 @@ public enum CommandVocabulary {
             case .secretsAdd: [Command.secrets.rawValue, "set"]
             case .auditForwardStatus: [Command.connect.rawValue, "status"]
             case .keysAdd: [Command.keep.rawValue]
-            case .logWeek: [Command.week.rawValue]
+            case .logWeek, .logWeekWord: [Command.week.rawValue]
             }
         }
 

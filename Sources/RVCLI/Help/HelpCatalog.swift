@@ -1189,11 +1189,13 @@ enum HelpCatalog {
                 HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
                 HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
                 HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+                HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
             ]),
         ],
         examples: [
             "rv protect redis",
             "rv protect terraform",
+            "rv protect \"never force-push to main\"",
         ]
     )
 

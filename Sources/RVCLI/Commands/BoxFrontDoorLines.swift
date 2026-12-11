@@ -41,6 +41,8 @@ enum BoxFrontDoorLines {
         if firstStart, wall == .linux {
             text += "  " + dim("Ctrl-] d steps away and leaves it running", palette) + "\n"
         }
+        // Said once, on the first start: what rv undo can't take back.
+        if firstStart { text += "  " + dim(HelpCatalog.undoLimit, palette) + "\n" }
         if let next { text += "  \(palette.trace)\(Glyph.next.rawValue)\(palette.reset) \(next)\n" }
         return text
     }
