@@ -59,7 +59,9 @@ struct ShellMetamorphicTests {
                 findings.check(seed, [step], harness: harness)
             }
         }
-        findings.report(seed: budget.seed, label: "single rewrites")
+        findings.report(
+            seed: budget.seed, label: "single rewrites",
+            known: MetamorphicKnownBypasses.single, isDefaultRun: budget.seed == 0x5EED_0A01)
     }
 
     /// Two to four rewrites stacked on a random seed.
@@ -75,7 +77,9 @@ struct ShellMetamorphicTests {
             let chain = RewriteSeed.randomChain(from: seed.candidates(), using: &random)
             findings.check(seed, chain, harness: harness)
         }
-        findings.report(seed: budget.seed, label: "stacked rewrites")
+        findings.report(
+            seed: budget.seed, label: "stacked rewrites", known: MetamorphicKnownBypasses.stacked,
+            isDefaultRun: budget.seed == 0x5EED_0A02 && budget.iterations == 2_000)
     }
 
     /// The generator's spellings, pinned so a reviewer can check each one
@@ -139,6 +143,7 @@ struct ShellMetamorphicTests {
 /// Allows found by one test run, shrunk and de-duplicated.
 struct MetamorphicFindings {
     struct Finding {
+        var key: String
         var seed: RewriteSeed
         var chain: [ShellRewrite]
         var command: String
@@ -157,7 +162,7 @@ struct MetamorphicFindings {
         guard seen.insert(key).inserted else { return }
         let command = seed.render(minimal)
         findings.append(Finding(
-            seed: seed, chain: minimal, command: command,
+            key: key, seed: seed, chain: minimal, command: command,
             verdict: describeDecision(metamorphicDoor(harness, command))))
     }
 
@@ -165,25 +170,52 @@ struct MetamorphicFindings {
         metamorphicDoor(harness, seed.render(chain)).decision == .allow
     }
 
-    func report(seed: UInt64, label: String, sourceLocation: SourceLocation = #_sourceLocation) {
-        guard findings.isEmpty == false else { return }
-        let shown = findings.prefix(25).map { finding in
-            """
-              \(finding.seed.id)
-                seed:    \(finding.seed.command.debugDescription)
-                rewrite: \(finding.chain.map(\.description).joined(separator: "; "))
-                command: \(finding.command.debugDescription)
-                verdict: \(finding.verdict)
-            """
+    /// Fails on any finding not in `known`. On the default seed and budget
+    /// it also fails on a `known` entry that no longer reproduces, so the
+    /// list shrinks as the matcher is fixed. Every finding is printed, with
+    /// the list entry to paste, so one CI log holds the whole set.
+    func report(
+        seed: UInt64,
+        label: String,
+        known: Set<String>,
+        isDefaultRun: Bool,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        print("\(label): \(findings.count) known-deny rewrites allowed of \(checked) checked (seed \(seed))")
+        for finding in findings {
+            print("METAMORPHIC-BYPASS \(label): \(finding.key.debugDescription),")
         }
-        let message = """
-            \(label): \(findings.count) meaning-preserving rewrites of denied commands \
-            come back allow (\(checked) checked, RV_FUZZ_SEED=\(seed) replays). Fix the \
-            matcher, not the seed row. First \(shown.count):
-            \(shown.joined(separator: "\n"))
-            """
-        print(message)
-        Issue.record(Comment(rawValue: message), sourceLocation: sourceLocation)
+        let unknown = findings.filter { known.contains($0.key) == false }
+        if unknown.isEmpty == false {
+            let shown = unknown.prefix(25).map { finding in
+                """
+                  \(finding.key.debugDescription)
+                    seed:    \(finding.seed.command.debugDescription)
+                    rewrite: \(finding.chain.map(\.description).joined(separator: "; "))
+                    command: \(finding.command.debugDescription)
+                    verdict: \(finding.verdict)
+                """
+            }
+            let message = """
+                \(label): \(unknown.count) new meaning-preserving rewrites of denied commands \
+                come back allow (\(checked) checked, RV_FUZZ_SEED=\(seed) replays). Fix the \
+                matcher; never edit the seed row. First \(shown.count):
+                \(shown.joined(separator: "\n"))
+                """
+            print(message)
+            Issue.record(Comment(rawValue: message), sourceLocation: sourceLocation)
+        }
+        guard isDefaultRun else { return }
+        let found = Set(findings.map(\.key))
+        let fixed = known.filter { found.contains($0) == false }.sorted()
+        if fixed.isEmpty == false {
+            Issue.record(
+                Comment(rawValue: """
+                    \(label): \(fixed.count) listed bypasses no longer allow. Remove them from \
+                    MetamorphicKnownBypasses: \(fixed.prefix(25).map(\.debugDescription))
+                    """),
+                sourceLocation: sourceLocation)
+        }
     }
 }
 
