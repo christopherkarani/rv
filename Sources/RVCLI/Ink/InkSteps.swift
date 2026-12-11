@@ -73,16 +73,16 @@ enum InkStepEnd: Equatable, Sendable {
 /// `✓ rvd is answering [1.2s]` in its place. One writer; with motion off
 /// it prints only the finished lines, so a pipe, a log or an agent sees the
 /// same words with no escapes and no waiting.
-final class InkSteps: @unchecked Sendable {
+struct InkSteps {
     let ink: Ink
     let animate: Bool
     private let clock: any InkClock
-    private let sink: (String) -> Void
+    private let sink: @Sendable (String) -> Void
     private let queue = DispatchQueue(label: "rv.ink.steps")
     /// Finished lines, escapes and all, for `--json`-less callers and tests.
     private(set) var transcript = ""
 
-    init(palette: Palette, animate: Bool, clock: any InkClock = LiveInkClock(), write: @escaping (String) -> Void) {
+    init(palette: Palette, animate: Bool, clock: any InkClock = LiveInkClock(), write: @escaping @Sendable (String) -> Void) {
         ink = Ink(palette)
         self.animate = animate
         self.clock = clock
@@ -104,20 +104,20 @@ final class InkSteps: @unchecked Sendable {
     // MARK: Lines
 
     /// A finished line, then the mockup's short pause.
-    func line(_ text: String = "") {
+    mutating func line(_ text: String = "") {
         emit(text + "\n")
         transcript += text + "\n"
         if animate { clock.sleep(ns: text.isEmpty ? InkMotion.blankLineNs : InkMotion.lineNs) }
     }
 
     /// A grey detail line under a step, indented two spaces.
-    func detail(_ text: String) {
+    mutating func detail(_ text: String) {
         line("  " + ink.detail(text))
     }
 
     /// The verdict: `◆ rv is guarding this Mac [5.4s]`. With `shimmer` one
     /// faint green pass crosses it; the final paint is always `text`.
-    func verdict(_ text: String, shimmer: Bool = true) {
+    mutating func verdict(_ text: String, shimmer: Bool = true) {
         if animate, shimmer, ink.colorsEnabled {
             sweep(text)
         }
@@ -132,7 +132,7 @@ final class InkSteps: @unchecked Sendable {
     /// replaces it with the line `end` returns. The time in brackets is the
     /// work's own time, not the padding.
     @discardableResult
-    func step<T>(
+    mutating func step<T>(
         _ spinning: String,
         minimum: UInt64 = InkMotion.minimumStepNs,
         _ work: () throws -> T,
@@ -162,11 +162,11 @@ final class InkSteps: @unchecked Sendable {
     }
 
     /// A step with no result to read: `done` words and their time.
-    func step(_ spinning: String, done: String, _ work: () throws -> Void) rethrows {
+    mutating func step(_ spinning: String, done: String, _ work: () throws -> Void) rethrows {
         try step(spinning, work, end: { _, _ in .done(done) })
     }
 
-    private func finish(_ end: InkStepEnd) {
+    private mutating func finish(_ end: InkStepEnd) {
         switch end {
         case .none:
             return
