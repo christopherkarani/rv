@@ -29,7 +29,7 @@ def body_count(header: bytes) -> int:
     """
     if len(header) < 4:
         raise FrameError("frame header short", kind="truncated")
-    (declared,) = _HEADER.unpack(header[:4])
+    declared: int = _HEADER.unpack(header[:4])[0]
     if declared > MAX_BODY_BYTES:
         raise FrameError(f"frame declares {declared} bytes", kind="oversized")
     if len(header) != 4:

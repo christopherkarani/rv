@@ -19,6 +19,7 @@ import Testing
         var terminateSucceeds = true
         var reports: [String] = []
         var exits: [pid_t: Int32] = [:]
+        var strandedMount: AttachedWorkspaceImage?
 
         init(attachments: [WorkspaceAttachment], probes: [Result<Bool, WorkspaceClientFailure>] = []) {
             self.attachments = attachments
@@ -40,6 +41,7 @@ import Testing
                 },
                 report: { self.reports.append($0) },
                 recordLaunch: { pid, _ in self.recorded.append(pid) },
+                strandedMount: { _ in self.strandedMount },
                 canonicalize: { $0 },
                 now: { self.now },
                 pause: { self.now = self.now.addingTimeInterval(0.05) }
@@ -125,11 +127,37 @@ import Testing
         #expect(script.recorded == [4242])
     }
 
+    /// The host-died-mid-start path. Until its `.created` record lands, a
+    /// host mid-establish (project renamed aside, image mounted, tree still
+    /// copying) reads absent to every other process; recovering an orphan
+    /// reads orphaned until recovery records itself. A big tree outlasts
+    /// the deadline, and stopping our child then killed it mid-copy: its
+    /// image stayed mounted over the project, with no session record.
+    @Test(arguments: [WorkspaceAttachment.absent, .orphaned(UUID())])
+    func ourHostStillEstablishingOutlivesTheTimeout(_ state: WorkspaceAttachment) {
+        let script = Script(attachments: [.absent, state])
+        #expect(Self.ensure(script, timeout: 2) == .failure(.stillStarting))
+        #expect(script.spawned == [4242])
+        #expect(script.terminated.isEmpty)
+        #expect(script.recorded == [4242])
+    }
+
+    /// An image left by an earlier killed host (no marker, so nothing says
+    /// where the project went): refuse with that, before spawning a host
+    /// whose establish could only fail on the busy mount point.
+    @Test func strandedMountOverTheProjectRefusesTheStart() {
+        let image = AttachedWorkspaceImage(
+            imagePath: "/rv/boxes/rv-inode-ABCDEF012345.sparseimage", device: "/dev/disk20s2", mountPoint: "/p")
+        let script = Script(attachments: [.absent])
+        script.strandedMount = image
+        #expect(Self.ensure(script) == .failure(.strandedMount(image)))
+        #expect(script.spawned.isEmpty)
+        #expect(script.terminated.isEmpty)
+    }
+
     /// Every other state at the deadline leaves a host nobody can use or
     /// stop later (no endpoint of its own, so no launch record): stop it.
-    @Test(arguments: [
-        WorkspaceAttachment.absent, .orphaned(UUID()), .staleEndpoint, .live(WorkspaceHostEnsureTests.endpoint),
-    ])
+    @Test(arguments: [WorkspaceAttachment.staleEndpoint, .live(WorkspaceHostEnsureTests.endpoint)])
     func timeoutStopsOurHostInEveryOtherState(_ last: WorkspaceAttachment) {
         // `.live` answers "closing" (describe says not active): never ready.
         let script = Script(attachments: [.absent, .starting(nil), last], probes: [.success(false)])

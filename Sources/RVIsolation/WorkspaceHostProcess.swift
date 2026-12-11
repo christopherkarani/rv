@@ -233,6 +233,8 @@ public enum WorkspaceHosts {
         /// Remember the spawned host so `close` can stop it later.
         /// Arguments: pid, canonical path.
         var recordLaunch: (pid_t, String) -> Void = WorkspaceHostLaunchRecord.record
+        /// A stranded image hiding the project that no orphan marker claims.
+        var strandedMount: (String) -> AttachedWorkspaceImage? = WorkspaceHosts.unclaimedStrandedMount
         /// The canonical project path an endpoint would carry; nil if unusable.
         var canonicalize: (String) -> String? = WorkspaceHostLaunchRecord.canonicalPath
         var now: () -> Date = Date.init
@@ -314,6 +316,12 @@ public enum WorkspaceHosts {
             switch attachment {
             case .starting, .recovering:
                 progress.lastSeenMounting = true
+            case .absent, .orphaned:
+                // Until its `.created` record lands, a host mid-establish
+                // (project renamed aside, image mounting, tree copying) reads
+                // absent to every other process. Our own unreaped child here
+                // is that host: stopping it strands its mount with no record.
+                progress.lastSeenMounting = progress.child > 0
             default:
                 progress.lastSeenMounting = false
             }
@@ -367,6 +375,11 @@ public enum WorkspaceHosts {
                     homeDirectory: homeDirectory
                 ) == false else {
                     return .failure(.homeDirectory)
+                }
+                // Nobody owns the project, yet an rv image hides it: a host
+                // died mid-establish before this fix left a marker.
+                if spawned == false, let mount = seams.strandedMount(project) {
+                    return .failure(.strandedMount(mount))
                 }
                 fallthrough
             case .orphaned:

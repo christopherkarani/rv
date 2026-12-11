@@ -75,7 +75,8 @@ public enum BoxAgentLaunchStaging {
     /// home; nil when there is no host home to read from.
     static func launchPlan(
         agent: BoxAgentLogin, lease: [(name: String, value: String)], workspace: String, projectPathInBox: String?,
-        hostHome: String?, now: Date, githubAPISocket: String? = nil, mcpBridge: BoxMCPBridge.Endpoint? = nil
+        hostHome: String?, now: Date, githubAPISocket: String? = nil, mcpBridge: BoxMCPBridge.Endpoint? = nil,
+        wall: String = "cage"
     ) -> BoxAgentLaunchPlan? {
         guard let hostHome = hostHome ?? passwdHome() else { return nil }
         // Only placeholders and gateway URLs: a profile's keychain entry
@@ -92,6 +93,12 @@ public enum BoxAgentLaunchStaging {
             lease: environment, remote: remote(workspace: workspace), identity: identity(hostHome: hostHome),
             projectPathInBox: projectPathInBox, now: now, githubAPISocket: githubAPISocket)
         input.mcpBridge = mcpBridge
+        input.wall = wall
+        if agent == .pi {
+            let routes = (try? ProviderCatalog.shipped.get()).map(PiProviders.routes(catalog:)) ?? []
+            input.piStaged = BoxPiHome.staged(lease: environment, routes: routes)
+            input.piPackage = BoxPiHome.packageSource()
+        }
         return BoxAgentLaunchPlan.plan(input, source: BoxHomeStaging.liveSource(hostHome: hostHome))
     }
 }
@@ -138,6 +145,7 @@ extension BoxAgentHeldLogin {
         case .claude: candidates = []
         case .codex: candidates = (codexAccount.map { [.codexChatGPT($0)] } ?? []) + [.codexAPIKey]
         case .agy: candidates = [.geminiAPIKey]
+        case .pi: candidates = []
         }
         return candidates.first { lease[$0.secretName] != nil }
     }

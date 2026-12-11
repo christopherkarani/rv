@@ -135,18 +135,22 @@ struct BoxListCommand: ParsableCommand {
         #if os(macOS)
         let home = try ctx.requireHome()
         let boxes = BoxRun.listings(home: home)
+        let stranded = BoxRun.strandedMounts()
         let shownHome = BoxRun.canonical(home.rawValue)
         let platformNote: String? = nil
         #else
         let boxes: [BoxListing] = []
+        let stranded: [StrandedBoxMount] = []
         let shownHome: String? = nil
         let platformNote: String? = "boxes run on macOS only today"
         #endif
         if ctx.explicitRobot {
-            ctx.writeStdout(try RobotJSON.encode(BoxListRender.document(boxes), options: .compactISO8601) + "\n")
+            ctx.writeStdout(
+                try RobotJSON.encode(BoxListRender.document(boxes, stranded: stranded), options: .compactISO8601) + "\n")
         } else {
             ctx.writeStdout(BoxInk.paint(
-                BoxListRender.text(boxes, home: shownHome, platformNote: platformNote), palette: ctx.appearance.palette))
+                BoxListRender.text(boxes, home: shownHome, platformNote: platformNote, stranded: stranded),
+                palette: ctx.appearance.palette))
         }
     }
 }
@@ -338,9 +342,12 @@ enum BoxRun {
         } catch let error as ValidationError {
             spinner?.stop()
             // A refused trust pin can look like an unreachable host: ask
-            // the installed helper's peer-trust check only then.
-            let trust = BoxStartFailure.mayBeTrust(error.message) ? WorkspaceCommandRun.currentHostTrustReason() : nil
-            try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust),
+            // the installed helper's peer-trust check only then. A helper
+            // from before the last rv update is refused the same way.
+            let mayBeTrust = BoxStartFailure.mayBeTrust(error.message)
+            let trust = mayBeTrust ? WorkspaceCommandRun.currentHostTrustReason() : nil
+            let stale = mayBeTrust ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
+            try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stale),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
             spinner?.stop()
@@ -428,6 +435,19 @@ enum BoxRun {
                     configDirectory: RVPolicyPaths.configDirectory(home: home), project: found.project)?.seats ?? [])
         }
     }
+
+    /// rv images mounted over folders with no host and no record: a box
+    /// that died mid-start, which `listings` cannot see.
+    static func strandedMounts() -> [StrandedBoxMount] {
+        let disk = WorkspaceHosts.diskLeftovers()
+        return disk.strandedMounts.compactMap { image in
+            guard let folder = image.mountPoint,
+                let mount = WorkspaceHosts.strandedMount(over: folder, disk: disk)
+            else { return nil }
+            return StrandedBoxMount(
+                folder: folder, device: image.device ?? image.imagePath, restoresOnStart: mount.restoresOnStart)
+        }
+    }
     #endif
 
     /// The home directory in the passwd entry, never `$HOME`.
@@ -484,8 +504,8 @@ extension HelpCatalog {
             HelpSection(heading: "Usage", rows: BoxCommand.usage),
             HelpSection(heading: "Flags", rows: BoxCommand.flags),
             HelpSection(heading: "Walls", rows: [
-                HelpRow(name: "cage", description: "Default. Seatbelt on the workspace host: starts at once, public HTTPS through rv, LAN closed"),
-                HelpRow(name: "linux", description: "--linux: its own Linux kernel and no network card; public HTTPS through rv"),
+                HelpRow(name: "cage", description: "rv box's default with no flag. Seatbelt on the workspace host: starts at once, public HTTPS through rv, LAN closed"),
+                HelpRow(name: "linux", description: "--linux: its own Linux kernel and no network card; public HTTPS through rv. rv claude, codex, agy and pi pick it when this Mac can run it"),
                 HelpRow(name: "mac", description: "--mac: a whole macOS VM with no network card, cloned fresh for each run"),
             ]),
             HelpSection(heading: "Notes", rows: [

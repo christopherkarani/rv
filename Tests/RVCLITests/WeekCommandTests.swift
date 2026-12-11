@@ -52,7 +52,7 @@ struct WeekCommandTests {
               closest call     rm -rf ./build ../ Thu 02:14
               quietest day     Sunday
 
-              → rv week --card   save it as an image
+              → rv log --week --card   save it as an image
 
             """)
     }
@@ -67,7 +67,7 @@ struct WeekCommandTests {
 
                      1   time rv stepped in
 
-              → rv week --card   save it as an image
+              → rv log --week --card   save it as an image
 
             """)
         #expect(text.contains("commands checked") == false)
@@ -163,7 +163,7 @@ struct WeekCommandTests {
         tally.skippedDays = ["2026-11-24"]
         let report = WeekReport(tally: tally, calendar: Self.utc)
         #expect(report.text().contains(
-            "\n\n  Skipped 1 decision-log day rv could not read (2026-11-24): counts may be short.\n\n  → rv week --card"))
+            "\n\n  Skipped 1 decision-log day rv could not read (2026-11-24): counts may be short.\n\n  → rv log --week --card"))
         let json = try RobotJSON.encode(report.robot, options: .compactISO8601)
         #expect(json.contains(#""skipped_days":["2026-11-24"]"#))
     }
@@ -198,13 +198,23 @@ struct WeekCommandTests {
         _ = try WeekCommand.parse(["--json"])
     }
 
-    @Test("rv week is registered: vocabulary, parser, help page, root help")
-    func registered() {
+    @Test("rv week is registered: vocabulary, parser, help page, rv help all")
+    func registered() throws {
         #expect(CommandVocabulary.Command.week.invocation == "rv week")
         #expect(HelpDispatch.topic(arguments: ["week", "--help"]) == .week)
         #expect(HelpDispatch.topic(arguments: ["help", "week"]) == .week)
-        let root = HelpCatalog.root.sections.flatMap(\.rows).flatMap(HelpCatalog.commands)
-        #expect(root.contains("week"))
+        let all = HelpCatalog.all.sections.flatMap(\.rows).flatMap(HelpCatalog.commands)
+        #expect(all.contains("week"))
+        // The five-word cut: `rv log --week` is its new name.
+        #expect(CommandVocabulary.expand(["log", "--week", "--card"]) == .expanded(["week", "--card"]))
+        #expect(HelpDispatch.topic(arguments: CommandAlias.expanded(["log", "--week", "--help"])) == .week)
+        // After another flag the alias cannot fire; rv log hands it on.
+        let late = try #require(try RV.parseAsRoot(["log", "--json", "--week"]) as? Log)
+        #expect(late.week && late.weekArguments == ["--json"])
+        let card = try #require(try RV.parseAsRoot(["log", "--plain", "--week", "--card"]) as? Log)
+        #expect(card.weekArguments == ["--card", "--plain"])
+        #expect(throws: (any Error).self) { _ = try RV.parseAsRoot(["log", "--all", "--week"]) }
+        #expect(throws: (any Error).self) { _ = try RV.parseAsRoot(["log", "--card"]) }
     }
 }
 
@@ -225,8 +235,8 @@ struct WeekRecapNudgeTests {
 
     @Test("only on a Monday, and only once the owner opted in")
     func monday() {
-        #expect(Self.next(recap: true, at: Self.monday) == "rv week")
-        #expect(Self.next(recap: false, at: Self.monday) != "rv week")
-        #expect(Self.next(recap: true, at: Self.tuesday) != "rv week")
+        #expect(Self.next(recap: true, at: Self.monday) == "rv log --week")
+        #expect(Self.next(recap: false, at: Self.monday) != "rv log --week")
+        #expect(Self.next(recap: true, at: Self.tuesday) != "rv log --week")
     }
 }

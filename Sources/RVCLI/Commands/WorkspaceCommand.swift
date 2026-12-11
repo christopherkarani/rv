@@ -381,28 +381,6 @@ enum WorkspaceCommandRun {
         #endif
     }
 
-    static func status(_ raw: String?) throws {
-        #if !os(macOS)
-        throw ValidationError(ContainedRuntimeRefusal.message)
-        #else
-        let project = try requireProject(raw)
-        let report = statusReport(WorkspaceHosts.inspect(project: project)) { endpoint in
-            switch WorkspaceClient.connect(endpoint) {
-            case .failure(let failure):
-                return .connectFailed(failure)
-            case .success(let client):
-                let described = client.describe()
-                _ = client.detach()
-                return .described(described)
-            }
-        }
-        emit(report.text)
-        if report.exitCode != 0 {
-            throw ExitCode(report.exitCode)
-        }
-        #endif
-    }
-
     /// `rv workspace status` exit code when the saved endpoint is stale or
     /// its host does not answer. Like `rv doctor`, a check that found a
     /// problem exits 1; every state that needs no host answer exits 0.
@@ -439,10 +417,12 @@ enum WorkspaceCommandRun {
         "busy: the workspace host's client queue is full; run 'rv workspace status' again shortly"
 
     /// What status prints and exits with. `describe` connects to a live
-    /// endpoint and describes it.
+    /// endpoint and describes it; `staleHostPID` is asked only for a
+    /// refused host (`WorkspaceHostStaleBuild.stalePID`).
     static func statusReport(
         _ attachment: WorkspaceAttachment,
-        describe: (WorkspaceEndpoint) -> StatusProbe
+        describe: (WorkspaceEndpoint) -> StatusProbe,
+        staleHostPID: (WorkspaceEndpoint) -> Int32? = { _ in nil }
     ) -> (text: String, exitCode: Int32) {
         switch attachment {
         case .staleEndpoint:
@@ -450,6 +430,9 @@ enum WorkspaceCommandRun {
         case .live(let endpoint):
             switch describe(endpoint) {
             case .connectFailed(.unauthorizedClient):
+                if let pid = staleHostPID(endpoint) {
+                    return (statusStaleHostText(pid: pid), statusUnreachableExitCode)
+                }
                 return (statusRefusedText, statusUnreachableExitCode)
             case .connectFailed(.timedOut):
                 return (statusNotAnsweringText, statusUnreachableExitCode)
@@ -990,6 +973,8 @@ enum WorkspaceCommandRun {
             "workspace host failed"
         case .control(let failure):
             text(failure)
+        case .strandedMount(let image):
+            strandedMountText(StrandedProjectMount(image: image, restoresOnStart: false))
         }
     }
 
@@ -1062,7 +1047,7 @@ enum WorkspaceCommandRun {
         return (["workspace close refused: \(why)"] + retainedImageLines(retainedImage)).joined(separator: "\n")
     }
 
-    private static func emit(_ text: String) {
+    static func emit(_ text: String) {
         FileHandle.standardOutput.write(Data((text + "\n").utf8))
     }
 

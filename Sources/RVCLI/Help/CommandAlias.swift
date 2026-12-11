@@ -1,10 +1,13 @@
+import ArgumentParser
 import RVDomain
+import RVTheme
 
 /// Q1's new names (`rv why`, `rv unlock`, `rv guard <host>`, `rv watch
 /// <host>`, `rv secrets add`) run the command they name before help, the
 /// typo check or the parser sees the arguments, so each prints the same
-/// bytes and exits with the same code as its old spelling. The table is
-/// `CommandVocabulary.Alias`.
+/// bytes and exits with the same code as its old spelling, except that a
+/// parse error or usage line names the command in the words typed
+/// (`inTypedWords`). The table is `CommandVocabulary.Alias`.
 public enum CommandAlias {
     /// `arguments` with a leading alias rewritten, also after `rv help`.
     /// An alias missing its host is left as typed: `refusal` answers it.
@@ -37,5 +40,49 @@ public enum CommandAlias {
     /// `guard`, `watch` (`secrets add` starts with a command).
     static var leadingWords: [String] {
         CommandVocabulary.Alias.allCases.compactMap(\.words.first)
+    }
+
+    /// What `RV.main` would print for an alias spelling that fails to
+    /// parse (a missing argument, a refused flag, a help request the
+    /// parser answers), in the words typed; nil when it parses or no alias
+    /// ran. Printed and exited with the parser's own code.
+    public static func parseRefusal(typed: [String], expanded: [String]) -> (text: String, code: Int32)? {
+        guard typed != expanded else { return nil }
+        // rv ink: `rv auth login` with no app asks which, with the ways out.
+        if typed.count == 2, typed[0] == "auth", ["login", "logout"].contains(typed[1]) {
+            let verb = typed[1]
+            let question = verb == "login" ? "Sign in to which app?" : "Sign out of which app?"
+            let apps = ["github", "vercel", "codex", "agy"].map { "rv auth \(verb) \($0)" }
+            return (Ink(colorOffPalette).error(question, commands: apps).dropLast().description, 64)
+        }
+        do {
+            _ = try RV.parseAsRoot(expanded)
+            return nil
+        } catch {
+            return (inTypedWords(RV.fullMessage(for: error), typed: typed), RV.exitCode(for: error).rawValue)
+        }
+    }
+
+    /// ArgumentParser names the command an alias runs, so a parse error
+    /// or usage line under `rv auth login` would say `rv login connect`.
+    /// This puts the words the person typed back: each `rv <runs>` that
+    /// ends at a word boundary becomes the alias's invocation. Aliases that
+    /// take a host (`rv guard claude`) keep the parser's words.
+    public static func inTypedWords(_ text: String, typed arguments: [String]) -> String {
+        guard let alias = CommandVocabulary.Alias.leading(arguments),
+            alias.runs.contains(CommandVocabulary.Alias.hostSlot) == false
+        else { return text }
+        let target = alias.target
+        let invocation = alias.invocation
+        var result = ""
+        var rest = text[...]
+        while let range = rest.range(of: target) {
+            let next = rest[range.upperBound...].first
+            let endsAWord = next.map { $0.isLetter == false && $0.isNumber == false && $0 != "-" && $0 != "_" } ?? true
+            result += rest[..<range.lowerBound]
+            result += endsAWord ? invocation : target
+            rest = rest[range.upperBound...]
+        }
+        return result + rest
     }
 }

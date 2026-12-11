@@ -3,7 +3,7 @@ import RVIPC
 @testable import RVService
 import Testing
 
-@Suite("Authenticated dispatch boundary")
+@Suite("Authenticated dispatch boundary", .timeLimit(.minutes(3)))
 struct AuthenticatedDispatchTests {
     @Test func helloDoesNotGrantControlAuthority() async throws {
         let runtime = ServiceRuntime(home: nil)

@@ -5,11 +5,11 @@
   </picture>
 </p>
 
-<h3 align="center">Let your agents run.</h3>
+<h3 align="center">Your agent gets its own computer. You keep yours.</h3>
 
 <p align="center">
-  rv stops the one command you'd regret. Everything else just works.<br>
-  A local guard for Claude Code, Codex, Cursor and 7 more coding agents.
+  <code>rv claude</code> starts Claude Code in its own box on your Mac, signed in and ready.<br>
+  rv holds the keys, puts back what went wrong, and still guards the agents you run outside it.
 </p>
 
 <p align="center">
@@ -45,6 +45,19 @@ approve itself.
 
 Every decision happens on your machine. No account, and your commands
 never leave it.
+
+## Five words
+
+```sh
+rv claude        # or rv codex, rv agy: your agent in its own box, signed in
+rv               # what's happening now, and anything waiting for your y/n
+rv undo          # take back the last turn, a reset or a delete
+rv why "cmd"     # why rv stopped a command, or would
+rv keys          # every key your agents use but never see: add, list, forget
+```
+
+Ten more are one door down in `rv --help`, and `rv help all` lists every
+command. Older names (`rv keep`, `rv week`, `rv test`, …) still work.
 
 ## Install
 

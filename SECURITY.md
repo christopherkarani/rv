@@ -70,6 +70,13 @@ ssh-keygen -Y verify -f allowed_signers -I rv-release -n rv-release \
 sha256sum -c --ignore-missing SHA256SUMS
 ```
 
+Releases after v0.3.0 also carry GitHub build provenance (a Sigstore-signed
+record of the workflow run and commit that built each file):
+
+```sh
+gh attestation verify rvd-darwin-arm64 --repo christopherkarani/rv
+```
+
 ## Design notes
 
 The threat model, boundary decisions, and audit evidence live in

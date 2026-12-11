@@ -83,7 +83,11 @@ Copy the shape of `Scripts/box-door-proof.py`:
 
 Then add or update the ledger row: `id`, `tier`, the `promise` in the
 design's own words, the `artifact` it comes from, the `paths` that should
-trigger it, and `proof.run` / `platforms` / `ci`. `Scripts/verify.py check`
+trigger it, and `proof.run` / `platforms` / `ci`. Every `Sources` module must match some row's
+`paths` or be listed under `unledgered` (kind `gap`, a promise nobody has
+written down, or `test-only`, not shipped) with why. `run --changed` exits
+3 when a `gap` module changed, since nothing can prove it.
+`Scripts/verify.py check`
 (run by preflight) validates the file.
 
 ## Claiming done

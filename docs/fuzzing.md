@@ -11,6 +11,7 @@ secret gateway's rewrites of them:
 | `rv-fuzz-mcp-json` (`Fuzz/MCPJSON`) | MCP gateway line framing (`MCPGatewayRuntime.readLines`) and `JSONValue.parse` (`JSONSpellingParser`) in the gateway, `mcp.json`, and lenient host-config modes | `RVMCPTests` `MCPJSONFuzzTests` |
 | `rv-fuzz-secret-rewrite` (`Fuzz/SecretRewrite`) | Secret gateway placeholder substitution (header, Basic user and password, path, query) and the streaming response scrubber | `RVIsolationTests` `SecretRewriteFuzzTests` |
 | `rv-fuzz-procfs` (`Fuzz/ProcFS`) | The Linux `/proc` readers behind the secrets gateway's peer binding (`ProcFSParse`): `stat`, `status`, `net/tcp` and `tcp6`, `mountinfo`, an io_uring `fdinfo`, `fd` links | `RVIsolationTests` `ProcFSFuzzTests` |
+| `rv-fuzz-chook` (`Fuzz/CHook`, C, built by `Fuzz/CHook/build.sh`) | The C hook's parsers: rvd's reply (`rv_parse_hook_reply`), JSON escape and unescape, the daemon-down `config.json` guard-mode read (`rv_guard_config_observes`) and the passwd first name in the stop text | `Sources/rv-c/tests/run.sh` (also under ASan + UBSan with `RV_C_SANITIZE=1`) |
 
 Each harness traps on a crash and on a broken invariant: a parsed gateway
 head must reparse to itself and its route must stay on the binding's host;
@@ -40,6 +41,14 @@ socket; a mount elsewhere cannot make a `/proc` that hides processes read
 as one that shows them; and a path registered with an io_uring instance
 is one entry that never reads as a socket.
 
+The C hook harness checks that a decoded reply keeps its id and version
+fields NUL-terminated inside their buffers; that escaping valid UTF-8
+gives the length it promised, holds no raw control byte, refuses a
+destination one byte short and unescapes back to the input (invalid
+UTF-8 is always refused); that a guard-mode read is only ever 0 or 1 and
+a missing host is enforce; and that an accepted passwd name is 1 to 32
+bytes with no comma or space.
+
 ## In the test suite
 
 The twins are seeded, fixed-iteration mutation runs over the corpora in
@@ -59,6 +68,18 @@ RV_FUZZ_SEED=42 RV_FUZZ_ITERATIONS=200000 swift test --filter 'Fuzz'
 A failure message names the seed and the input as `base64:…`.
 
 ## libFuzzer
+
+The C hook harness is plain clang (needs compiler-rt; on Ubuntu
+`libclang-rt-18-dev`):
+
+```sh
+Fuzz/CHook/build.sh                     # prints .build/fuzz-chook/rv-fuzz-chook
+mkdir -p .build/fuzz-corpus/chook && cp Fuzz/CHook/seeds/* .build/fuzz-corpus/chook/
+.build/fuzz-chook/rv-fuzz-chook .build/fuzz-corpus/chook -max_len=8192 -dict=Fuzz/CHook/c.dict -max_total_time=60
+```
+
+CI keeps its corpus between runs and fuzzes it 5 minutes in the weekly
+run. The Swift harnesses below run 60 s from seeds.
 
 The harnesses are only in the package graph when `RV_FUZZ=1`. They need a
 toolchain that ships the libFuzzer runtime:

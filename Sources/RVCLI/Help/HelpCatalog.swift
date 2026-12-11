@@ -13,6 +13,7 @@ enum HelpCatalog {
     static func page(_ topic: HelpTopic) -> HelpViewModel {
         switch topic {
         case .root: root
+        case .all: all
         case .help: helpMeta
         case .test: test
         case .`try`: tryDemo
@@ -65,51 +66,6 @@ enum HelpCatalog {
         case .login: login
         }
     }
-
-    /// `rv --help`: five groups, under 30 lines (North Star A2). It names
-    /// every command a person types; the Advanced rows list several each,
-    /// so the page fits one screen. `hook` and `operator` are for programs
-    /// (`UnknownCommand.internalCommands`) and have their own pages.
-    static let root = HelpViewModel(
-        title: "\(CommandVocabulary.Glyph.rv.rawValue) \(CommandVocabulary.program)",
-        blurb: "Stops destructive commands before your agents run them.",
-        sections: [
-            HelpSection(
-                heading: "Get started",
-                rows: [
-                    HelpRow(name: "claude, codex, agy", description: "An agent in a box, on logins rv holds (macOS)"),
-                    HelpRow(name: "setup", description: "Wire your agents' hooks and start rvd"),
-                    HelpRow(name: "try, test, check", description: "Watch rv stop a fake agent; would rv stop it?"),
-                    HelpRow(name: "doctor", description: "Check rvd, packs and agents"),
-                ],
-                accentNames: true
-            ),
-            HelpSection(heading: "Everyday", rows: [
-                HelpRow(name: "why, tune", description: "Why rv stopped a command; tell rv if it was right"),
-                HelpRow(name: "log, blocks, week", description: "What rv stopped or would stop; your week"),
-                HelpRow(name: "unlock, wait, undo", description: "Run once; wait for it; put back what it removed"),
-                HelpRow(name: "guard, watch, host, pause", description: "Guard or watch an agent; pause rv an hour"),
-                HelpRow(name: "keep, keys, secrets", description: "Keep a copied key; keys agents use, never see"),
-            ]),
-            HelpSection(heading: "Rules", rows: [
-                HelpRow(name: "protect, packs, proposals", description: "Protect a tool, switch packs, agents' asks"),
-                HelpRow(name: "rule, policy, allowlist, safety", description: "Plain-English rules, exceptions, strictness"),
-            ]),
-            HelpSection(heading: "Team", rows: [
-                HelpRow(name: "connect, managed, report, audit", description: "Console link, org policy, posture, audit"),
-            ]),
-            HelpSection(heading: "Advanced", rows: [
-                HelpRow(name: "term, status, prompt, news", description: "Full screen, four lines, your prompt, news"),
-                HelpRow(name: "mcp, login, egress, scan", description: "MCP, app logins, network, past sessions"),
-                HelpRow(name: "run, box, workspace, opencode", description: "Placeholders or a sandbox (macOS only)"),
-                HelpRow(name: "service, init, uninstall", description: "rvd, a sandbox profile, removing rv"),
-            ]),
-        ],
-        nextHeading: "",
-        next: [
-            HelpNextItem(command: "rv setup", description: "wire your agents and start rvd"),
-        ]
-    )
 
     /// The command names a root row lists (`allowlist, safety` names two).
     static func commands(in row: HelpRow) -> [String] {
@@ -241,6 +197,7 @@ enum HelpCatalog {
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the requests waiting; never writes them"),
+                HelpRow(name: "asks", description: "Needs you is the one queue: agents' proposals, commands stopped with a code, host and network asks, and MCP tool calls rv paused"),
                 HelpRow(name: "answering", description: "A proposal runs rv \(CommandVocabulary.Command.proposals.rawValue) approve or reject at your own terminal, and both ask for \(OwnerAuthWording.method) first. Anything else, or an agent's terminal, shows the command to type"),
                 HelpRow(name: "commands checked", description: "Needs an rvd that keeps the decision log; an older one shows only would-stops and stops"),
             ]),
@@ -334,6 +291,10 @@ enum HelpCatalog {
             ]),
             HelpSection(heading: "Observe mode", rows: [
                 HelpRow(name: "guard.mode observe", description: "Explains the verdict enforce would reach and notes whether rv would ask (a deny you can approve) or block (a pinned deny, or an evaluation it could not finish), and that it logs the command and lets it run. JSON adds \"mode\":\"observe\" and \"effective\":\"allow\""),
+            ]),
+            HelpSection(heading: "Same question, other shapes", rows: [
+                HelpRow(name: "rv test <command>", description: "Only the verdict and the rule; exits 1 on a stop, for scripts"),
+                HelpRow(name: "rv check <command>...", description: "Each step of a plan, before an agent runs any of it"),
             ]),
             glossary,
         ],
@@ -765,9 +726,9 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv keep"),
-                HelpRow(name: "rv keep <name>"),
-                HelpRow(name: "rv keep < key.txt"),
+                HelpRow(name: "rv keys add"),
+                HelpRow(name: "rv keys add <name>"),
+                HelpRow(name: "rv keys add < key.txt"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "provider", description: "Known from the key itself: OpenAI, Anthropic, Stripe, GitHub"),
@@ -775,11 +736,12 @@ enum HelpCatalog {
                 HelpRow(name: "clipboard", description: "Wiped after, only if it still holds that key"),
                 HelpRow(name: "<name>", description: "Replaces the key rv keeps under that name"),
                 HelpRow(name: "owner", description: "Your own terminal only; agents can't keep keys"),
+                HelpRow(name: "old name", description: "rv keep still works and does the same"),
             ]),
         ],
         examples: [
-            "rv keep",
-            "rv keep ANTHROPIC_API_KEY",
+            "rv keys add",
+            "rv keys add ANTHROPIC_API_KEY",
         ]
     )
 
@@ -932,11 +894,13 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv mcp", description: "On a terminal: every server at a glance, the fix on its row"),
-                HelpRow(name: "rv mcp [list] [--project <dir>] [--json]"),
-                HelpRow(name: "rv mcp check [--project <dir>] [--json]"),
-                HelpRow(name: "rv mcp import --host <host> [--server <name>...] [--dry-run]"),
                 HelpRow(name: "rv mcp add [<host>] [--server <name>...] [--preview]"),
                 HelpRow(name: "rv mcp remove [<host>] [--preview]"),
+                HelpRow(name: "rv mcp [list] [--project <dir>] [--json]"),
+                HelpRow(name: "rv mcp check [--project <dir>] [--json]"),
+            ]),
+            HelpSection(heading: "One door down", rows: [
+                HelpRow(name: "rv mcp import --host <host> [--server <name>...] [--dry-run]"),
                 HelpRow(name: "rv mcp setup --host <host> [--server <name>...] [--rv-path <path>] [--undo]"),
                 HelpRow(name: "rv mcp serve --server <name> [--server <name>...]"),
                 HelpRow(name: "rv mcp pending | approve <id> [--always] | deny <id>"),
@@ -1066,18 +1030,18 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv login [list] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv login check [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv login connect <provider> [--stdin] [--resource-profile <id>]"),
-                HelpRow(name: "rv login connect codex [--api-key | --device-code]"),
-                HelpRow(name: "rv login logout <provider>"),
+                HelpRow(name: "rv auth [list] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv auth status [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv auth login <provider> [--stdin] [--resource-profile <id>]"),
+                HelpRow(name: "rv auth login codex [--api-key | --device-code]"),
+                HelpRow(name: "rv auth logout <provider>"),
             ]),
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
-                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv login logout claude signs out every box"),
+                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv auth logout claude signs out every box"),
                 HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
-                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv login logout codex-chatgpt keeps an API key"),
+                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv auth logout codex-chatgpt keeps an API key"),
                 HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),
             ]),
             HelpSection(heading: "Flags", rows: [
@@ -1088,23 +1052,24 @@ enum HelpCatalog {
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(
-                    name: "connect",
+                    name: "login",
                     description: "Imports an existing CLI login, token environment variable, or `gh auth token`; otherwise reads a hidden prompt or piped stdin"
                 ),
                 HelpRow(
                     name: "storage",
                     description: "Kept in the Keychain (macOS) or the Secret Service keyring via secret-tool (Linux) as the provider's secret; a new login gets gateway delivery, so agents get a placeholder, never the value"
                 ),
-                HelpRow(name: "check", description: "Resolves the named (default: connected) logins and shows fingerprints, never values; exit 1 if any fails"),
+                HelpRow(name: "status", description: "Resolves the named (default: connected) logins and shows fingerprints, never values; exit 1 if any fails"),
                 HelpRow(name: "logout", description: "Removes the login definition and the rv-stored Keychain value"),
+                HelpRow(name: "old names", description: "rv login, rv login connect, rv login logout and rv login check still work and do the same"),
             ]),
         ],
         examples: [
-            "rv login",
-            "rv login connect vercel",
-            "printf %s \"$VERCEL_TOKEN\" | rv login connect vercel --stdin",
-            "rv login connect claude",
-            "rv login check github",
+            "rv auth",
+            "rv auth login vercel",
+            "printf %s \"$VERCEL_TOKEN\" | rv auth login vercel --stdin",
+            "rv auth login claude",
+            "rv auth status github",
         ]
     )
 
@@ -1225,11 +1190,13 @@ enum HelpCatalog {
                 HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
                 HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
                 HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+                HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
             ]),
         ],
         examples: [
             "rv protect redis",
             "rv protect terraform",
+            "rv protect \"never force-push to main\"",
         ]
     )
 

@@ -150,7 +150,7 @@ struct BoxAgentLaunchPlanTests {
         let claude = BoxAgentLaunchPlan.plan(Self.input(.claude, login: nil, lease: [:]), source: Self.source())
         #expect(claude.notes.isEmpty)
         let none = BoxAgentLaunchPlan.plan(Self.input(.agy, login: nil, lease: [:]), source: Self.source())
-        #expect(none.notes == ["rv holds no Antigravity (Gemini API key) login; sign in once: rv login connect agy"])
+        #expect(none.notes == ["rv holds no Antigravity (Gemini API key) login; sign in once: rv auth login agy"])
         let unleased = BoxAgentLaunchPlan.plan(Self.input(.agy, login: .geminiAPIKey, lease: [:]), source: Self.source())
         #expect(unleased.notes.first?.contains("GEMINI_API_KEY is not in this box's profile") == true)
         #expect(unleased.home.file(".gitconfig") != nil)

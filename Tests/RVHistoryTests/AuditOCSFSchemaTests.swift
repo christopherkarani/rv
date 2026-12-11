@@ -175,6 +175,44 @@ struct AuditOCSFSchemaTests {
         #expect((noSession["actor"] as? [String: Any])?["session"] == nil)
     }
 
+    /// A contained run is its runtime: `actor.session.uid` and `rv_agent_run`
+    /// name it, and the Agent Instance rides as `actor.app_uid`. A hook
+    /// session that differs from the runtime stays as `uid_alt`.
+    @Test func agentRunAndInstanceAreRealFields() throws {
+        let admission = AuditOCSF.object(
+            AuditOCSFSamples.event(.admission, .allowed, "api.github.com", runtime: "R1", agent: "rv-box",
+                                   source: "runtime-admission.jsonl", detail: ["agentInstance": "I1"]),
+            hostName: "h")
+        let actor = try #require(admission["actor"] as? [String: Any])
+        #expect(actor["app_name"] as? String == "rv-box")
+        #expect(actor["app_uid"] as? String == "I1")
+        #expect((actor["session"] as? [String: Any])?["uid"] as? String == "R1")
+        #expect((actor["session"] as? [String: Any])?["uid_alt"] == nil)
+        let unmapped = try #require(admission["unmapped"] as? [String: Any])
+        #expect(unmapped["rv_agent_run"] as? String == "R1")
+        #expect(unmapped["rv_agent_instance"] as? String == "I1")
+
+        let lifecycle = AuditOCSF.object(
+            AuditOCSFSamples.event(.agent("established"), .info, "rv-box", runtime: "R1", agent: "rv-box",
+                                   source: "agent-instances.jsonl", detail: ["instance": "I1", "session": "S1"]),
+            hostName: "h")
+        let lifecycleActor = try #require(lifecycle["actor"] as? [String: Any])
+        #expect(lifecycleActor["app_uid"] as? String == "I1")
+        #expect((lifecycleActor["session"] as? [String: Any])?["uid_alt"] as? String == "S1")
+
+        let hook = AuditOCSF.object(
+            AuditOCSFSamples.event(.commandDenied, .denied, "core.git:reset-hard", agent: "claude",
+                                   detail: ["host": "claude", "session": "sess-1"]),
+            hostName: "h")
+        #expect((hook["unmapped"] as? [String: Any])?["rv_agent_run"] as? String == "sess-1")
+        #expect((hook["actor"] as? [String: Any])?["app_uid"] == nil)
+
+        let none = AuditOCSF.object(
+            AuditOCSFSamples.event(.policyChanged, .info, "machine"), hostName: "h")
+        #expect(none["actor"] == nil)
+        #expect((none["unmapped"] as? [String: Any])?["rv_agent_run"] == nil)
+    }
+
     @Test func everySampleValidatesAgainstTheVendoredSchema() throws {
         let validator = try OCSFSchemaValidator()
         for event in AuditOCSFSamples.all {

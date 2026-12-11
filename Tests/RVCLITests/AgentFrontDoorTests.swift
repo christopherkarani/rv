@@ -87,6 +87,7 @@ struct AgentFrontDoorTests {
         let first = BoxFrontDoorLines.readyLines(wall: .linux, seconds: 3, firstStart: true, next: nil, palette: plain)
         #expect(first.hasPrefix("✓ Box ready  Linux micro-VM · your folder stays untouched until you keep changes  [3.0s]\n"))
         #expect(first.contains("Ctrl-] d"))
+        #expect(first.contains("rv undo can't take back pushes, API calls or uploads"))
         #expect(BoxFrontDoorLines.signedInLine("Claude", seconds: 14.2, palette: plain) == "✓ Signed in to Claude  [14s]\n")
         #expect(BoxFrontDoorLines.timing(125) == "[2m 05s]")
     }
@@ -138,7 +139,7 @@ struct AgentFrontDoorTests {
     }
 }
 
-@Suite("rv login connect codex (ChatGPT)")
+@Suite("rv auth login codex (ChatGPT)")
 struct LoginCodexChatGPTTests {
     static let idToken: String = {
         let claims: [String: Any] = ["https://api.openai.com/auth": ["chatgpt_account_id": "acct_42", "chatgpt_plan_type": "plus"]]
@@ -486,5 +487,18 @@ extension BoxGitSecretTests {
         custom.upstream = URL(string: "https://github.com/acme")!
         mine.secrets[index].delivery = .gateway(custom)
         #expect(BoxGitSecret.missing(mine) == nil)
+    }
+}
+
+@Suite("rv claude sets rv up on first run")
+struct AgentFirstSetupTests {
+    @Test("only a person at a terminal on a machine rvd was never set up on")
+    func onlyWhenNeverSetUpAndAPersonIsThere() {
+        #expect(AgentFirstSetup.shouldRun(serviceFileExists: false, gate: .open))
+        #expect(AgentFirstSetup.shouldRun(serviceFileExists: true, gate: .open) == false)
+        for gate: KeysGate in [.noTerminal, .automation, .agent(.claude)] {
+            #expect(AgentFirstSetup.shouldRun(serviceFileExists: false, gate: gate) == false)
+        }
+        #expect(AgentFirstSetup.line == "◆ First run: setting rv up on this machine")
     }
 }

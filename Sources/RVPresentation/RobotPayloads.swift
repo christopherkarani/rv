@@ -125,12 +125,15 @@ public struct DoctorRobotPayload: Equatable, Sendable, Encodable {
         public var sessions: Int?
         public var strandedImages: Int?
         public var unattachedImageFiles: Int?
+        /// Omitted when no folder is hidden.
+        public var hiddenFolders: [String]?
 
         enum CodingKeys: String, CodingKey {
             case applicable
             case sessions
             case strandedImages = "stranded_images"
             case unattachedImageFiles = "unattached_image_files"
+            case hiddenFolders = "hidden_folders"
         }
     }
 
@@ -356,7 +359,8 @@ private func doctorRobotLeftovers(_ view: DoctorLeftoversView) -> DoctorRobotPay
             applicable: true,
             sessions: summary.sessions,
             strandedImages: summary.strandedImages,
-            unattachedImageFiles: summary.unattachedImageFiles
+            unattachedImageFiles: summary.unattachedImageFiles,
+            hiddenFolders: summary.hiddenFolders.isEmpty ? nil : summary.hiddenFolders
         )
     }
 }

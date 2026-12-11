@@ -133,6 +133,8 @@ public enum WorkspaceHostFailure: Error, Sendable, Equatable {
     case stillStarting
     case hostExited(Int32)
     case control(WorkspaceClientFailure)
+    /// A stranded rv image with no host or record is mounted over the project.
+    case strandedMount(AttachedWorkspaceImage)
 }
 
 public enum WorkspaceHostExit {

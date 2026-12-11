@@ -29,7 +29,8 @@ extension BoxAgentLaunchStaging {
         guard BoxHomeStage.isToken(token),
             let plan = launchPlan(
                 agent: agent, lease: lease, workspace: workspace, projectPathInBox: projectPathInBox,
-                hostHome: hostHome, now: now, githubAPISocket: BoxGitHubRelay.guestSocket, mcpBridge: mcpBridge)
+                hostHome: hostHome, now: now, githubAPISocket: BoxGitHubRelay.guestSocket, mcpBridge: mcpBridge,
+                wall: "linux")
         else { return nil }
         guard BoxHomeStaging.writeStage(plan.home, stageRoot: stageRoot, folder: "\(stageRoot)/\(token)") else {
             return nil

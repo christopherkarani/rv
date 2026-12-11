@@ -1,0 +1,28 @@
+# force unwrap (x!) inside #expect / #require
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Tests/RVCLITests/BoxSentGlanceTests.swift 1
+Tests/RVCLITests/KeepTests.swift 1
+Tests/RVCLITests/SecretsCommandTests.swift 1
+Tests/RVCLITests/SetupDaemonTrustTests.swift 1
+Tests/RVCLITests/UntrustedTextEscapeTests.swift 1
+Tests/RVCLITests/WorkspaceMicroVMTests.swift 1
+Tests/RVIsolationTests/AgentLoginTests.swift 1
+Tests/RVIsolationTests/BoxAgentParityTests.swift 2
+Tests/RVIsolationTests/DiskImageCancellationTests.swift 2
+Tests/RVIsolationTests/GitignoreRulesTests.swift 2
+Tests/RVIsolationTests/NetworkReviewQueueTests.swift 2
+Tests/RVIsolationTests/SecretGatewayAccessTests.swift 2
+Tests/RVIsolationTests/SecretLaunchBrokerTests.swift 1
+Tests/RVIsolationTests/SpawnPrimitivesTests.swift 1
+Tests/RVIsolationTests/TerminalStreamTests.swift 1
+Tests/RVIsolationTests/WorkspaceHostTests.swift 1
+Tests/RVJudgePoolTests/FrameStreamTests.swift 1
+Tests/RVLayaTests/FineTunedJudgeTests.swift 1
+Tests/RVMCPTests/MCPAdoptionTests.swift 1
+Tests/RVMCPTests/MCPGatewayCoreTests.swift 1
+Tests/RVMCPTests/MCPGatewayForwardAuditTests.swift 1
+Tests/RVPolicyTests/AllowOnceStoreTests.swift 1
+Tests/RVPolicyTests/ManagedPolicyTests.swift 1
+Tests/RVWorkspaceTUITests/WorkspaceReviewTests.swift 2
+Tests/RVWorkspaceTUITests/WorkspaceTUIModesTests.swift 6
+Tests/RVWorkspaceTUITests/WorkspaceViewStateTests.swift 1

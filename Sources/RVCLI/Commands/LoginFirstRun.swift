@@ -34,6 +34,10 @@ enum LoginFirstRun {
     static func run(
         agentName: String?, executable: String, profileID: String?, home: HomeDirectory, say: (String) -> Void
     ) -> Bool {
+        if BoxAgentLogin(agentName: agentName ?? (executable as NSString).lastPathComponent) == .pi {
+            // Many keys, one question at most (`LoginPiSignIn`).
+            return LoginPiSignIn.run(home: home, forced: false, say: say)
+        }
         let environment = SecretsEnvironment.live(home: home)
         guard case .success(let configuration) = SecretsRun.configuration(environment),
             let agent = offer(
@@ -52,13 +56,14 @@ enum LoginFirstRun {
         case .claude: "Claude"
         case .codex: "Codex"
         case .agy: "Antigravity"
+        case .pi: "Pi"
         }
         if agent == .codex {
             // Codex signs in with ChatGPT; an API key stays one command away.
             switch LoginCodexChatGPT.connect(environment: environment, deviceCode: false, atTerminal: true, say: say) {
             case .failure(let failure):
                 say(BoxFrontDoorLines.notSignedInLines(
-                    "Codex", why: failure.message, later: "rv login connect codex (or --api-key)", palette: palette))
+                    "Codex", why: failure.message, later: "rv auth login codex (or --api-key)", palette: palette))
                 return false
             case .success(let text):
                 say(text)
@@ -78,7 +83,7 @@ enum LoginFirstRun {
         }) {
         case .failure(let failure):
             say(BoxFrontDoorLines.notSignedInLines(
-                shownName, why: failure.message, later: "rv login connect \(agent.rawValue)", palette: palette))
+                shownName, why: failure.message, later: "rv auth login \(agent.rawValue)", palette: palette))
             return false
         case .success:
             say(BoxFrontDoorLines.signedInLine(shownName, seconds: seconds(), palette: palette))

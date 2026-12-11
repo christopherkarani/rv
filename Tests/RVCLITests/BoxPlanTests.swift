@@ -726,8 +726,8 @@ struct BoxCommandTests {
         #expect(page.contains("rv box list [--json]"))
         #expect(page.contains("rv box setup mac"))
         #expect(page.contains("rv-macvm") == false)
-        let root = HelpCatalog.page(.root).sections.flatMap(\.rows).flatMap(HelpCatalog.commands(in:))
-        #expect(root.contains("box"))
+        let all = HelpCatalog.page(.all).sections.flatMap(\.rows).flatMap(HelpCatalog.commands(in:))
+        #expect(all.contains("box"))
     }
 }
 
@@ -749,7 +749,7 @@ struct BoxInkTests {
     @Test("rv's ◆ and the ✓ lines")
     func headerAndList() {
         #expect(BoxInk.paint(BoxListRender.text([], home: nil), palette: Self.color)
-            == "\u{1B}[1;36m◆\u{1B}[0m rv · no boxes\n  \u{1B}[1;34m→\u{1B}[0m rv box claude\n")
+            == "\u{1B}[1m◆\u{1B}[0m rv · no boxes\n  \u{1B}[1;34m→\u{1B}[0m rv box claude\n")
         #expect(BoxInk.paint("  ✓ sealed    writes stay in the box\n", palette: Self.color)
             == "  \u{1B}[1;32m✓\u{1B}[0m sealed    writes stay in the box\n")
         // A glyph that is not a line's lead, or not followed by a space, stays plain.

@@ -177,7 +177,7 @@ struct KeepTests {
         #expect(outcome.text == """
             ◆ rv an OpenAI key, from your clipboard
             ✕ OpenAI turned it down (401) · nothing kept
-            → copy a fresh key, then rv keep
+            → copy a fresh key, then rv keys add
 
             """)
         #expect(stored(fixture, "OPENAI_API_KEY") == nil)
@@ -208,7 +208,7 @@ struct KeepTests {
         let again = await run(clipboard: FakeClipboard(FakeKeys.stripeLive), fixture: fixture)
         #expect(again == KeepRun.Outcome(text: """
             ◐ rv already keeps STRIPE_SECRET_KEY · nothing changed
-            → rv keep STRIPE_SECRET_KEY
+            → rv keys add STRIPE_SECRET_KEY
 
             """, code: 1))
         #expect(stored(fixture, "STRIPE_SECRET_KEY") == Data(FakeKeys.stripeTest.utf8))
@@ -254,7 +254,7 @@ struct KeepTests {
 
             """, code: 1))
         let words = await run(clipboard: FakeClipboard("meeting notes for tuesday"), fixture: fixture)
-        #expect(words.text.hasPrefix("✕ Your clipboard doesn't hold a key · nothing kept\n"))
+        #expect(words.text.hasPrefix("✕ Your clipboard has no key in it. Nothing kept.\n\n  Copy the key, then run:\n    rv keys add\n"))
         #expect(await run(clipboard: FakeClipboard(nil), fixture: fixture).text == KeepScreen.emptyClipboard)
         // A well-known name needs no fingerprint.
         let vercel = await run("VERCEL_TOKEN", clipboard: FakeClipboard("Vx" + String(repeating: "k9", count: 11)), fixture: fixture)
@@ -271,9 +271,9 @@ struct KeepTests {
         let clipboard = FakeClipboard(FakeKeys.stripeTest)
         let agent = await run(clipboard: clipboard, fixture: fixture, environment: ["CLAUDECODE": "1"])
         #expect(agent.code == OwnerConfirmation.refusalExitCode)
-        #expect(agent.text.hasPrefix("✕ rv keep runs only in your own terminal, not inside "))
+        #expect(agent.text.hasPrefix("✕ rv keys add runs only in your own terminal, not inside "))
         let piped = await run(clipboard: clipboard, fixture: fixture, interactive: false)
-        #expect(piped.text == "✕ rv keep needs you at a terminal. Nothing was read or kept.\n")
+        #expect(piped.text == "✕ rv keys add needs you at a terminal. Nothing was read or kept.\n")
         #expect(stored(fixture, "STRIPE_SECRET_KEY") == nil)
         #expect(clipboard.contents.withLock { $0 } == FakeKeys.stripeTest)
     }

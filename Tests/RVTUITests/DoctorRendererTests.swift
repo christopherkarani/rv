@@ -374,3 +374,23 @@ private let doctorRendererFixture = DoctorViewModel(
     let heading = try #require(lines.firstIndex(of: "  Box"))
     #expect(lines[heading + 1] == "    agent cage (Landlock ABI 7, seccomp)")
 }
+
+@Test func doctorRenderer_hiddenFolderIsLoudAndLeadsTheLeftoversAction() {
+    var fixture = doctorRendererFixture
+    fixture.hosts = [DoctorHostView(host: .grok, state: .wired)]
+    fixture.leftovers = .summary(DoctorLeftoversSummary(
+        sessions: 0, strandedImages: 2, unattachedImageFiles: 0,
+        hiddenFolders: ["/Users/chris/code/rv", "/Users/chris/rv_test"]))
+
+    let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
+
+    #expect(Array(lines.suffix(7)) == [
+        "  Workspaces",
+        "    0 unfinished sessions · 2 stranded images · 0 unattached image files",
+        "    ✕ /Users/chris/code/rv is hidden under a stranded rv image",
+        "    ✕ /Users/chris/rv_test is hidden under a stranded rv image",
+        "",
+        "  Next",
+        "  →  rv workspace leftovers    Detach the rv image hiding /Users/chris/code/rv and 1 more",
+    ])
+}
