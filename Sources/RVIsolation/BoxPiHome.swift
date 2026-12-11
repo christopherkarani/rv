@@ -1,5 +1,4 @@
 import Foundation
-import RVHooks
 
 /// Pi in rv's box (`rv pi`): the files rv lays over the box home every
 /// launch. Pure; `BoxAgentLaunchPlan.plan` calls it with the lease's
@@ -27,11 +26,13 @@ package enum BoxPiHome {
     package static let manifestPath = packageFolder + "/package.json"
     package static let contextPath = packageFolder + "/rv-context.json"
 
-    /// The rv path baked into the box's copy of the package. The image has
-    /// no rv: box mode comes from `rv-context.json`, and a package that
-    /// cannot read it falls back to host mode on a missing binary, which
-    /// stops every tool call (fail closed).
-    package static let boxRvPath = "/usr/local/bin/rv"
+    /// The rv path baked into the box's copy of the package: a path that
+    /// exists in no guest and no Mac, so the cage (which runs on the Mac)
+    /// never finds a real rv there. The package honours box mode only when
+    /// its baked rv is absent; a package that cannot read `rv-context.json`
+    /// falls back to host mode on a missing binary, which stops every tool
+    /// call (fail closed).
+    package static let boxRvPath = "/nonexistent/rv-box/rv"
 
     /// What `pi update` runs in the box: one line, and a failing exit.
     package static let selfUpdateCommand = [
@@ -40,14 +41,12 @@ package enum BoxPiHome {
     ]
 
     /// The package manifest (Pi's `pi.extensions` form).
-    package static let manifest = #"{"name":"rv-pi","private":true,"type":"module","pi":{"extensions":["./index.ts"]}}"#
-        + "\n"
+    package static var manifest: String { PiPackage.manifest }
 
-    /// rv's package source for the box, from the RVHooks template; nil
-    /// when this build lacks it (the box then starts without the package).
+    /// rv's package source for the box (``PiPackage``, the same text
+    /// `rv setup` writes on the Mac) with the guest's missing rv path baked in.
     package static func packageSource() -> String? {
-        guard let resource = try? HostAdapterResources.load(for: .pi) else { return nil }
-        return resource.rendered(rvPath: boxRvPath)
+        PiPackage.index(rvBinary: boxRvPath)
     }
 
     /// One provider the launch routes: Pi's id, the placeholder's variable

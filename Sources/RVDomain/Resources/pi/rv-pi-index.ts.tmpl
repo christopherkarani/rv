@@ -5,7 +5,7 @@
 // stand-ins and answers Pi's project trust. Plain JavaScript in a .ts
 // file: Pi loads it as TypeScript, the package tests load it with node.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -116,7 +116,21 @@ function loadContext(directory) {
   return contextFrom(parsed);
 }
 
+// The context can only turn the guard into box mode, or move rv, where the
+// baked rv is absent (the box image has none). On a Mac with rv installed a
+// rewritten rv-context.json changes nothing: host mode, baked binary.
+function bakedBinaryPresent() {
+  try {
+    return existsSync(RV_BINARY);
+  } catch {
+    return true;
+  }
+}
+
 function contextFrom(parsed) {
+  if (bakedBinaryPresent()) {
+    return hostContext(RV_BINARY);
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return hostContext(RV_BINARY);
   }

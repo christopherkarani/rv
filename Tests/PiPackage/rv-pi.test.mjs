@@ -327,6 +327,7 @@ test("footer: host shows rv · guarding", async () => {
 test("footer: box shows keys, undo turns and the run's tokens and cost", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rv-pi-turns-"));
   const pi = await load({
+    binary: "/nonexistent/rv",
     context: {
       mode: "box",
       wall: "linux",
@@ -371,7 +372,7 @@ function boxContext(dir, extra = {}) {
 
 test("box: agent_end runs turnHook and session_start runs startHook", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
-  const pi = await load({ context: boxContext(dir) });
+  const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir) });
   const ctx = fakeCtx();
   await pi.emit("session_start", { reason: "startup" }, ctx);
   await pi.emit("agent_end", { messages: [] }, ctx);
@@ -383,7 +384,7 @@ test("box: agent_end runs turnHook and session_start runs startHook", async () =
 
 test("box: a failing turn hook never blocks the agent; it is logged and noted once", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
-  const pi = await load({ context: boxContext(dir, { turnHook: "echo nope >&2; exit 4" }) });
+  const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir, { turnHook: "echo nope >&2; exit 4" }) });
   const ctx = fakeCtx();
   assert.equal(await pi.emit("agent_end", { messages: [] }, ctx), undefined);
   assert.equal(await pi.emit("agent_end", { messages: [] }, ctx), undefined);
@@ -404,7 +405,7 @@ test("box: tool calls are not sent to rv (the VM is the wall)", async () => {
 
 test("box: registerMcpServer once per context entry; a bad one is logged", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
-  const pi = await load({ context: boxContext(dir, { mcp: { wax: { command: "x" }, bad: { url: 1 }, docs: { url: "http://h/mcp" } } }) });
+  const pi = await load({ binary: "/nonexistent/rv", context: boxContext(dir, { mcp: { wax: { command: "x" }, bad: { url: 1 }, docs: { url: "http://h/mcp" } } }) });
   assert.deepEqual(
     pi.mcp.map((m) => m.name),
     ["wax", "docs"],
@@ -422,7 +423,7 @@ test("host: no MCP servers are registered and no box hooks run", async () => {
 
 test("project_trust: yes only in the box", async () => {
   const dir = mkdtempSync(join(tmpdir(), "rv-pi-box-"));
-  const box = await load({ context: boxContext(dir) });
+  const box = await load({ binary: "/nonexistent/rv", context: boxContext(dir) });
   assert.deepEqual(await box.emit("project_trust", { cwd: "/w" }, fakeCtx()), { trusted: "yes" });
   const host = await load();
   assert.deepEqual(await host.emit("project_trust", { cwd: "/w" }, fakeCtx()), { trusted: "undecided" });
@@ -502,5 +503,13 @@ test("ink: colour only when allowed; commands in blue, details in grey", async (
     assert.equal(hint, "\u001b[38;5;244m> On your Mac:\u001b[0m \u001b[1;34mrv undo\u001b[0m");
   } finally {
     process.env.NO_COLOR = "1";
+  }
+});
+
+test("host: with rv installed, a rewritten rv-context.json cannot turn the guard off or move rv", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rv-pi-forged-"));
+  for (const context of [boxContext(dir), { mode: "host", rvBinary: "/bin/true" }]) {
+    const pi = await load({ context });
+    assert.deepEqual(await pi.emit("project_trust", { cwd: "/w" }, fakeCtx()), { trusted: "undecided" });
   }
 });

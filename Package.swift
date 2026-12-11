@@ -119,7 +119,7 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVUndo", dependencies: ["RVDomain"]),
     .target(
         name: "RVIsolation",
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks"],
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore"],
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
         exclude: [
