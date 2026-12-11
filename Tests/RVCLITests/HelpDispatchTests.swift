@@ -58,28 +58,46 @@ import RVTheme
 
 @Test func helpText_root_includesGroupsAndNext() {
     let text = HelpDispatch.text(.root, palette: colorOffPalette)
-    #expect(text.hasPrefix("◆ rv  "))
-    for group in ["Get started", "Everyday", "Rules", "Team", "Advanced"] {
+    // The five-word cut: the box sentence first, then the five words.
+    #expect(text.hasPrefix("◆ rv  Your agent gets its own computer. You keep yours.\n"))
+    for group in ["Every day", "One door down"] {
         #expect(text.contains("\n\(group)\n"), "root help missing group \(group)")
     }
-    #expect(text.hasSuffix("  → rv setup    wire your agents and start rvd\n"))
-    for name in ["why", "unlock", "guard", "watch", "packs", "scan", "policy", "allowlist", "safety", "blocks"] {
-        #expect(text.contains(name), "root help missing \(name)")
-    }
+    #expect(text.hasSuffix("  → rv help all    every command; old names still work\n"))
+    #expect(text.contains("Stops destructive commands") == false)
     #expect(text.contains("Examples") == false)
     #expect(text.contains("OVERVIEW:") == false)
     #expect(text.contains("SUBCOMMANDS:") == false)
 }
 
-/// North Star A2: five groups in this order, under 30 lines, inside an
-/// 80-column terminal.
+/// The five-word cut: the five everyday words, then the ten commands one
+/// door down (the product-cut page), on one screen inside 80 columns.
 @Test func helpText_root_fitsOneScreen() {
     let page = HelpCatalog.page(.root)
-    #expect(page.sections.map(\.heading) == ["Get started", "Everyday", "Rules", "Team", "Advanced"])
-    let lines = HelpDispatch.text(.root, palette: colorOffPalette).split(separator: "\n", omittingEmptySubsequences: false).dropLast()
-    #expect(lines.count < 30, "rv --help is \(lines.count) lines")
-    let wide = lines.filter { $0.count > 80 }
-    #expect(wide.isEmpty, "rv --help lines over 80 columns: \(wide)")
+    #expect(page.sections.map(\.heading) == ["Every day", "One door down"])
+    let words = page.sections.map { $0.rows.flatMap(HelpCatalog.commands(in:)) }
+    #expect(words[0] == ["claude", "codex", "agy", "rv", "undo", "why", "keys"])
+    #expect(Set(words[1]) == ["setup", "doctor", "try", "protect", "rule", "log", "mcp", "connect", "pause", "uninstall"])
+    for topic in [HelpTopic.root, .all] {
+        let lines = HelpDispatch.text(topic, palette: colorOffPalette).split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+        #expect(lines.count < 40, "rv help \(topic) is \(lines.count) lines")
+        let wide = lines.filter { $0.count > 80 }
+        #expect(wide.isEmpty, "rv help \(topic) lines over 80 columns: \(wide)")
+    }
+}
+
+/// `rv help all` is its own page; `rv help` alone is still the front door.
+@Test func helpTopic_all() {
+    #expect(HelpDispatch.topic(arguments: ["help", "all"]) == .all)
+    #expect(HelpDispatch.topic(arguments: ["help"]) == .root)
+    let text = HelpDispatch.text(.all, palette: colorOffPalette)
+    #expect(text.hasPrefix("◆ rv help all  Every command. Old names still work.\n"))
+}
+
+/// Typos point at the page that names every command.
+@Test func unknownCommand_pointsAtHelpAll() {
+    let text = UnknownCommand.message(arguments: ["frobnicate"])
+    #expect(text?.hasSuffix("Run rv help all to see every command.\n") == true)
 }
 
 @Test func helpText_allowOnce_namesRedeemNotCommandMint() {
@@ -198,10 +216,11 @@ import RVTheme
     #expect(service.contains("start"))
 }
 
-/// Every command a person types is on the root page; the commands rv
+/// Every command a person types is on `rv help all` (the five-word cut
+/// hides commands from `rv --help`, never from this page); the commands rv
 /// runs for programs (`rv hook`, `rv operator`) keep their own pages.
-@Test func helpText_root_listsEveryParserCommand() {
-    let listed = Set(HelpCatalog.page(.root).sections.flatMap(\.rows).flatMap(HelpCatalog.commands(in:)))
+@Test func helpText_all_listsEveryParserCommand() {
+    let listed = Set(HelpCatalog.page(.all).sections.flatMap(\.rows).flatMap(HelpCatalog.commands(in:)))
     let hidden = Set(UnknownCommand.internalCommands.map(\.rawValue))
     let names = RV.configuration.subcommands.compactMap { $0.configuration.commandName }
     // A command shown by its new name (`why` for `explain`) counts.

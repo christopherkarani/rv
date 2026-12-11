@@ -4,7 +4,7 @@ import RVDomain
 public struct RV: AsyncParsableCommand {
     public static let configuration = CommandConfiguration(
         commandName: "rv",
-        abstract: "Block destructive shell commands.",
+        abstract: HelpCatalog.story,
         version: ProductVersion.semver,
         subcommands: [
             Run.self,

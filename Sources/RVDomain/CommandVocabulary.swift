@@ -159,6 +159,11 @@ public enum CommandVocabulary {
         /// `rv audit forward status` errored before N1; it now shows
         /// `rv connect status`.
         case auditForwardStatus = "audit forward status"
+        /// The five-word cut (Chris, 2026-12-10): one keys noun.
+        /// `rv keys add [NAME]` keeps the key on the clipboard, as `rv keep`.
+        case keysAdd = "keys add"
+        /// The five-word cut: one history. `rv log --week` is `rv week`.
+        case logWeek = "log --week"
 
         /// The words a person types after `rv`: `["secrets", "add"]`.
         public var words: [String] {
@@ -176,6 +181,8 @@ public enum CommandVocabulary {
             case .watch: [Command.host.rawValue, "mode", Self.hostSlot, Self.observeMode]
             case .secretsAdd: [Command.secrets.rawValue, "set"]
             case .auditForwardStatus: [Command.connect.rawValue, "status"]
+            case .keysAdd: [Command.keep.rawValue]
+            case .logWeek: [Command.week.rawValue]
             }
         }
 

@@ -361,6 +361,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                 return .failure(.apply(error))
             }
         }
+        retireOrphanMarker(savedPath: boundary.savedPath) // `.created` owns recovery now
         let supervisor = WorkspaceSessionSupervisor(
             id: id,
             original: directory,

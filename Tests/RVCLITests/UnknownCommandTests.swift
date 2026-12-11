@@ -14,7 +14,7 @@ struct UnknownCommandTests {
         let text = UnknownCommand.message(arguments: ["frobnicate"])
         #expect(text?.contains("unknown command 'frobnicate'") == true)
         #expect(text?.contains("Did you mean") == false)
-        #expect(text?.contains("rv --help") == true)
+        #expect(text?.contains("rv help all") == true)
     }
 
     @Test func realCommandsFlagsAndEmptyAreLeftToTheParser() {

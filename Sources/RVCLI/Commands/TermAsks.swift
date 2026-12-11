@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVMCP
 import RVPolicy
 import RVService
 import RVTerm
@@ -24,7 +25,11 @@ enum TermAsks {
         let stops = AllowOnceStore(baseDirectory: configDirectory).stopsWaitingSnapshot(now: now)
             .map { unlock($0, stop: stop(for: $0, in: rows)) }
         let pending = PendingApprovalStore(baseDirectory: configDirectory).awaitingSnapshot(now: now).map(pendingApproval)
-        return (proposals + stops + pending).sorted { $0.since < $1.since }
+        // The five-word cut's one queue: paused MCP tool calls wait here
+        // too. `peekPending` takes no lock and writes nothing.
+        let toolCalls = MCPApprovalStore(configDirectory: configDirectory, signing: .unavailable, clock: { now })
+            .peekPending().filter { isPlainID($0.id) }.map(mcpToolCall)
+        return (proposals + stops + pending + toolCalls).sorted { $0.since < $1.since }
     }
 
     /// The owner check `a` meets on this platform.
@@ -95,6 +100,30 @@ enum TermAsks {
             id: "pending:" + record.id.rawValue, agent: agent, summary: "asks for: \(item.actionKind)",
             since: record.createdAt, detail: "in \(item.folder)",
             allow: .tell("Answer \(agent) where it asked"), deny: .tell("Answer \(agent) where it asked"))
+    }
+
+    /// An id rv's gateway could have written (8 hex digits today): letters,
+    /// digits and `-`, at most 64. Any other row was not written by rv and
+    /// is left off, so the command shown to type never holds extra words.
+    static func isPlainID(_ id: String) -> Bool {
+        (1...64).contains(id.utf8.count) && id.utf8.allSatisfy { byte in
+            (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte)
+                || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte) || byte == UInt8(ascii: "-")
+        }
+    }
+
+    /// An MCP tool call rv's gateway paused for a person (`rv mcp
+    /// pending`). rv term runs neither answer: `rv mcp approve` asks for
+    /// the owner itself, so both keys show the command to type.
+    static func mcpToolCall(_ request: MCPApprovalRequest) -> TermAsk {
+        let words = "\(CommandVocabulary.program) \(CommandVocabulary.Command.mcp.rawValue)"
+        let id = DisplayedText.field(request.id)
+        return TermAsk(
+            id: "mcp:" + request.id, agent: DisplayedText.field(request.server),
+            summary: "asks to call \(DisplayedText.field(request.tool))", since: request.requestedAt, kind: "MCP",
+            allowLabel: "Allow",
+            allow: .tell("Allow it at your terminal", command: "\(words) approve \(id)"),
+            deny: .tell("Deny it at your terminal", command: "\(words) deny \(id)"))
     }
 
     /// The stop a code was issued on: the one stopped row under the same

@@ -496,6 +496,9 @@ struct TuneCommandRunTests {
         #expect(text.contains("rv tune --export"))
         #expect(text.contains("mode, thresholds, rules and packs stay as they are"))
         #expect(HelpDispatch.topic(arguments: ["tune", "--help"]) == .tune)
-        #expect(HelpDispatch.text(.root, palette: colorOffPalette).contains("tune"))
+        // The five-word cut hides tune (the judge is off by default); it
+        // stays on rv help all.
+        #expect(HelpDispatch.text(.all, palette: colorOffPalette).contains("tune"))
+        #expect(HelpDispatch.text(.root, palette: colorOffPalette).contains("tune") == false)
     }
 }
