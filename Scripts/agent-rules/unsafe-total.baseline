@@ -1,0 +1,5 @@
+# concurrency escape hatches in Sources, per kind (only goes down)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+nonisolated-unsafe 18
+preconcurrency 16
+unchecked-sendable 96
