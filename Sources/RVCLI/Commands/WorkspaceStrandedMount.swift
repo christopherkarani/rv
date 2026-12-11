@@ -14,7 +14,9 @@ extension WorkspaceCommandRun {
         let attachment = WorkspaceHosts.inspect(project: project)
         // Only "no host" needs the disk scan: every other state has a record.
         let stranded = attachment == .absent ? WorkspaceHosts.strandedMount(over: project) : nil
-        let report = statusReport(attachment, strandedMount: stranded) { endpoint in
+        let report = statusReport(
+            attachment, strandedMount: stranded, staleHostPID: WorkspaceHostStaleBuild.stalePID(of:)
+        ) { endpoint in
             switch WorkspaceClient.connect(endpoint) {
             case .failure(let failure):
                 return .connectFailed(failure)
@@ -37,12 +39,29 @@ extension WorkspaceCommandRun {
     static func statusReport(
         _ attachment: WorkspaceAttachment,
         strandedMount: StrandedProjectMount?,
+        staleHostPID: (WorkspaceEndpoint) -> Int32? = { _ in nil },
         describe: (WorkspaceEndpoint) -> StatusProbe
     ) -> (text: String, exitCode: Int32) {
         if attachment == .absent, let strandedMount {
             return (strandedMountText(strandedMount), statusUnreachableExitCode)
         }
-        return statusReport(attachment, describe: describe)
+        return statusReport(attachment, describe: describe, staleHostPID: staleHostPID)
+    }
+
+    /// Status for a refused host that runs a build an rv update has since
+    /// replaced on disk. Stopping it is the fix; the next start recovers
+    /// the project.
+    static func statusStaleHostText(pid: Int32) -> String {
+        "refused (stale host): the workspace host (pid \(pid)) is from before your last rv update and still holds "
+            + "this project; stop it with 'kill \(pid)', then run 'rv workspace start' to recover the project"
+    }
+
+    /// The pid of the project's live host when it is a build an rv update
+    /// has since replaced; nil otherwise. Wording only: never trust or
+    /// signal the host because of it.
+    static func staleHostPID(project: String) -> Int32? {
+        guard case .live(let endpoint) = WorkspaceHosts.inspect(project: project) else { return nil }
+        return WorkspaceHostStaleBuild.stalePID(of: endpoint)
     }
 
     /// Status and a refused start both print this.
