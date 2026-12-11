@@ -72,6 +72,7 @@ public struct DoctorGlanceRenderer: Sendable {
         case .running: break
         }
         let lost = model.hosts.filter { Self.lostHook($0.state) }.count
+            + model.lostHooks.count + model.unprovedHosts.count
         if lost > 0 { return "\(ink.stopped) rv isn't guarding \(lost == 1 ? "1 agent" : "\(lost) agents")" }
         let failing = findings.filter(\.fail)
         let needs = findings.count == 1 ? "1 thing needs" : "\(findings.count) things need"
@@ -88,6 +89,7 @@ public struct DoctorGlanceRenderer: Sendable {
             return "\(ink.watched) rv is guarding \(machine) · \(needs) you"
         }
         return ink.doneLine("rv is guarding \(machine)")
+            + (model.allProved ? " " + ink.detail(DoctorProofWords.provedJustNow) : "")
     }
 
     // MARK: - The four rows
@@ -105,7 +107,9 @@ public struct DoctorGlanceRenderer: Sendable {
         }
         lines.append(row("rvd", service))
         let wired = Self.ordered(model.hosts.filter { $0.state == .wired }.map(\.host))
-        if wired.isEmpty == false {
+        if let proofs = model.proofs, proofs.isEmpty == false {
+            lines.append(row("Agents", Self.provedRow(proofs)))
+        } else if wired.isEmpty == false {
             let names = wired.prefix(3).map(\.displayName) + (wired.count > 3 ? ["+\(wired.count - 3)"] : [])
             let list = wired.count > 3
                 ? names.dropLast().joined(separator: ", ") + " " + (names.last ?? "")
@@ -135,6 +139,16 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append(row("Boxes", boxes.joined(separator: " · ")))
         }
         return lines
+    }
+
+    /// `10 proved · Claude, Codex, Cursor +7`; `9 of 10 proved · …` when
+    /// one didn't stop; the names are the proved agents.
+    static func provedRow(_ proofs: [HookProofResult]) -> String {
+        let proved = ordered(proofs.filter(\.isProved).map(\.host))
+        let count = proved.count == proofs.count ? "\(proved.count) proved" : "\(proved.count) of \(proofs.count) proved"
+        guard proved.isEmpty == false else { return count }
+        let names = proved.prefix(3).map(\.displayName).joined(separator: ", ")
+        return count + " · " + names + (proved.count > 3 ? " +\(proved.count - 3)" : "")
     }
 
     /// `core.filesystem` → `files`, `core.git` → `git`, `system.disk` → `disk`.
@@ -178,6 +192,14 @@ public struct DoctorGlanceRenderer: Sendable {
                                    detail: "replace theirs, backed up first", fix: "\(program) setup --force"))
             case .wired, .missing: break
             }
+        }
+        for host in model.lostHooks {
+            out.append(Finding(fail: true, what: DoctorProofWords.lost(host), detail: DoctorProofWords.lostDetail,
+                               fix: "\(program) setup"))
+        }
+        for proof in model.unprovedHosts {
+            out.append(Finding(fail: true, what: DoctorProofWords.didntStop(proof.host),
+                               detail: DoctorProofWords.detail(proof.outcome), fix: "\(program) setup"))
         }
         switch model.packs.registry {
         case .broken:

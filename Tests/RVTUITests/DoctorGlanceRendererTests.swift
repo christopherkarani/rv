@@ -143,3 +143,86 @@ struct DoctorGlanceBoxHelperTests {
         #expect(unknown.contains("    unknown: rv could not list this user's processes"))
     }
 }
+
+/// Proof calls and lost hooks at a glance.
+struct DoctorGlanceProofTests {
+    static let ten: [HookHost] = [.claude, .codex, .cursor, .antigravity, .opencode, .grok, .pi, .openclaw, .hermes, .muse]
+
+    static func model(proofs: [HookProofResult], lost: [HookHost] = []) -> DoctorViewModel {
+        var model = DoctorGlanceRendererTests.model(hosts: ten.map { DoctorHostView(host: $0, state: .wired) })
+        model.proofs = proofs
+        model.lostHooks = lost
+        return model
+    }
+
+    @Test func tenProvedReadsAsTheDesign() {
+        let model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .proved, milliseconds: 40) })
+        let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.9, version: "rv 0.4.1")
+            .render(model, palette: colorOffPalette)
+        #expect(lines[1] == "✓ rv is guarding this Mac · proved just now [0.9s]")
+        #expect(lines.contains("  Agents    10 proved · Claude, Codex, Cursor +7"))
+        #expect(model.isHealthy)
+    }
+
+    @Test func aHookThatDidntStopIsAFailFindingWithSetup() {
+        var proofs = Self.ten.map { HookProofResult(host: $0, outcome: .proved, milliseconds: 40) }
+        proofs[1].outcome = .timedOut
+        let model = Self.model(proofs: proofs)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv isn't guarding 1 agent")
+        #expect(lines.contains("  Agents    9 of 10 proved · Claude, Cursor, Antigravity +6"))
+        #expect(lines.contains("  ✕ Codex's hook didn't stop rm -rf ~  it timed out after 3s"))
+        #expect(lines.contains("    rv setup"))
+        #expect(model.isHealthy == false)
+        #expect(DoctorRepair.plan(model) == .setup)
+    }
+
+    @Test(arguments: [
+        (HookProofOutcome.answeredAllow, "it answered allow"),
+        (.couldNotRun, "it couldn't run"),
+        (.answeredAsk, "it asked instead of stopping"),
+    ])
+    func eachFailureSaysWhy(outcome: HookProofOutcome, detail: String) {
+        let model = Self.model(proofs: [HookProofResult(host: .claude, outcome: outcome, milliseconds: 1)])
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ✕ Claude Code's hook didn't stop rm -rf ~  \(detail)"))
+        #expect(lines.contains("  Agents    0 of 1 proved"))
+    }
+
+    @Test func aLostHookIsAFailFindingWithSetup() {
+        var model = DoctorGlanceRendererTests.model(hosts: [
+            DoctorHostView(host: .claude, state: .missing), DoctorHostView(host: .codex, state: .wired),
+        ])
+        model.lostHooks = [.claude]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv isn't guarding 1 agent")
+        #expect(lines.contains("  ✕ Claude Code lost rv's hook  rv set it up before, and the hook is gone"))
+        #expect(lines.contains("    rv setup"))
+        #expect(model.isHealthy == false)
+        #expect(DoctorRepair.plan(model) == .setup)
+    }
+
+    @Test func detailsListEveryProof() {
+        var proofs = Self.ten.prefix(2).map { HookProofResult(host: $0, outcome: .proved, milliseconds: 41) }
+        proofs[1].outcome = .answeredAllow
+        let model = Self.model(proofs: Array(proofs), lost: [.muse])
+        let lines = DoctorRenderer().render(model, palette: colorOffPalette)
+        #expect(lines.contains { $0.contains("Claude") && $0.contains("stopped · 41 ms") })
+        #expect(lines.contains { $0.contains("Codex") && $0.contains("it answered allow") })
+        #expect(lines.contains { $0.contains("Muse") && $0.contains("lost rv's hook") })
+    }
+
+    @Test func robotCarriesProofsAndLostHooks() throws {
+        let model = Self.model(
+            proofs: [HookProofResult(host: .claude, outcome: .proved, milliseconds: 41),
+                     HookProofResult(host: .codex, outcome: .timedOut, milliseconds: 3000)],
+            lost: [.cursor])
+        let payload = doctorRobotPayload(from: model)
+        #expect(payload.proofs?.map(\.outcome) == ["proved", "timed-out"])
+        #expect(payload.proofs?.map(\.proved) == [true, false])
+        #expect(payload.lostHooks == ["cursor"])
+        #expect(payload.problems?.contains { $0.id == "hook-not-proved" && $0.fix == "rv setup" } == true)
+        #expect(payload.problems?.contains { $0.id == "hook-lost" } == true)
+        #expect(payload.isHealthy == false)
+    }
+}

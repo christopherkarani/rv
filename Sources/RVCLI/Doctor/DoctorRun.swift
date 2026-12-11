@@ -23,6 +23,12 @@ struct DoctorEnvironment {
     var box: DoctorBoxView? = nil
     /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
     var boxHelpers: DoctorBoxHelpersView? = nil
+    /// Proves each wired agent through its own hook (`DoctorHookEntrypoints`).
+    /// Nil skips proofs; `proofs` holds what it found once `collect` ran it.
+    var prove: (@Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult])? = nil
+    var proofs: [HookProofResult]? = nil
+    /// Agents rv remembers wiring (`WiredAgentsRecord`).
+    var wiredMemory: Set<HookHost> = []
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -41,7 +47,13 @@ struct DoctorEnvironment {
             leftovers: liveLeftovers(),
             install: install,
             box: liveBox(environment: environment),
-            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date())
+            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
+            prove: { snapshot, paths in
+                await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+            },
+            wiredMemory: WiredAgentsRecord(
+                configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
+            ).read()
         )
     }
 
@@ -115,9 +127,17 @@ enum DoctorRun {
     ) async -> DoctorOutcome? {
         let started = clock()
         async let diagnostics = client.diagnostics()
-        guard let environment = environment() else {
+        guard var environment = environment() else {
             _ = await diagnostics
             return nil
+        }
+        // Proof calls run beside rvd's snapshot, every agent at once.
+        if let prove = environment.prove {
+            let paths = OwnedPaths(home: environment.home)
+            if let snapshot = try? HostAdapterInstallation.inspect(
+                paths: paths, pathEntries: environment.pathEntries, fileManager: environment.fileManager) {
+                environment.proofs = await prove(snapshot, paths)
+            }
         }
         let result = await diagnostics
         return run(
@@ -256,6 +276,10 @@ enum DoctorRun {
         )
         model.box = environment.box
         model.boxHelpers = environment.boxHelpers
+        model.proofs = environment.proofs
+        model.lostHooks = HookHost.setupSlotOrder.filter {
+            environment.wiredMemory.contains($0) && snapshot.hosts.installation(for: $0).state == .missing
+        }
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment

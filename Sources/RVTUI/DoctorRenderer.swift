@@ -14,6 +14,10 @@ public struct DoctorRenderer: FrameRenderer {
         lines.append("")
         lines.append(contentsOf: hostsSection(model.hosts, palette: palette))
         lines.append("")
+        if let proofs = proofsSection(model, palette: palette) {
+            lines.append(contentsOf: proofs)
+            lines.append("")
+        }
         lines.append(contentsOf: packsSection(model.packs, palette: palette))
         lines.append("")
         lines.append(contentsOf: configSection(model, palette: palette))
@@ -39,6 +43,31 @@ public struct DoctorRenderer: FrameRenderer {
             lines.append(contentsOf: next)
         }
         return lines.map { $0.isEmpty ? $0 : Self.leadingPad + $0 }
+    }
+
+    /// Each proof call (`rm -rf ~` through the agent's own hook) and each
+    /// lost hook; nil when doctor ran no proof and lost nothing.
+    private func proofsSection(_ model: DoctorViewModel, palette: Palette) -> [String]? {
+        let proofs = model.proofs ?? []
+        guard proofs.isEmpty == false || model.lostHooks.isEmpty == false else { return nil }
+        let names = proofs.map(\.host) + model.lostHooks
+        let nameWidth = names.map(\.displayName.count).max() ?? 0
+        var lines = [heading("Proofs  \(HookProof.command) through each agent's hook", palette: palette)]
+        for proof in proofs {
+            let ink = proof.isProved ? palette.allow : palette.deny
+            let text = proof.isProved ? "stopped · \(proof.milliseconds) ms" : DoctorProofWords.detail(proof.outcome)
+            lines.append("\(paint(proof.isProved ? "•" : "◦", slot: ink, reset: palette.reset))  "
+                + "\(padRight(proof.host.displayName, to: nameWidth))  \(paint(text, slot: proof.isProved ? palette.fact : ink, reset: palette.reset))")
+            if proof.isProved == false {
+                lines.append("   \(String(repeating: " ", count: nameWidth + 2))\(fixLine("rv setup", palette: palette))")
+            }
+        }
+        for host in model.lostHooks {
+            lines.append("\(paint("◦", slot: palette.deny, reset: palette.reset))  "
+                + "\(padRight(host.displayName, to: nameWidth))  \(paint("lost rv's hook", slot: palette.deny, reset: palette.reset))")
+            lines.append("   \(String(repeating: " ", count: nameWidth + 2))\(fixLine("rv setup", palette: palette))")
+        }
+        return lines
     }
 
     private func heading(_ text: String, palette: Palette) -> String {

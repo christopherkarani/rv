@@ -906,20 +906,19 @@ public actor ServiceRuntime {
             // effects write and the decision-log row share it, and a watch
             // mode would-be is noted on it.
             let call = DecisionCall()
-            let reply = try await DecisionCall.$current.withValue(call) { try await HookDoor.run(
-                host: params.host,
-                stdin: params.stdin,
-                world: tap.tapping(HookEvaluateWorld.live(
-                    world: readyWorld(
-                        wanted: EvaluationWorld.walkedPackIDs(home: configHome)
-                    ),
-                    host: params.host,
-                    pending: pendingApprovals,
-                    clock: clock,
-                    recordDecision: analyticsRecorder(), stdin: params.stdin
-                ), host: params.host, clock: clock),
-                deadline: deadline
-            ) }
+            // rv's own proof call (`HookProofGate`): the same decision, out of the records.
+            let quiet = HookProofGate.isQuiet(host: params.host, stdin: params.stdin, home: configHome, now: clock())
+            let world = HookProofGate.quieting(HookEvaluateWorld.live(
+                world: readyWorld(wanted: EvaluationWorld.walkedPackIDs(home: configHome)),
+                host: params.host, pending: pendingApprovals, clock: clock,
+                recordDecision: HookProofGate.recording(analyticsRecorder(), quiet: quiet), stdin: params.stdin
+            ), quiet: quiet)
+            let reply = try await HookProofGate.$quiet.withValue(quiet) {
+                try await DecisionCall.$current.withValue(call) { try await HookDoor.run(
+                    host: params.host, stdin: params.stdin,
+                    world: tap.tapping(world, host: params.host, clock: clock), deadline: deadline) }
+            }
+            if quiet, let capture = tap.capture, HookProofGate.hides(capture.result) { return .success(reply) }
             // Once, after the reply is final; off the reply's path.
             tap.publish(to: events, timedOut: deadline.requiresTimeoutReply, home: configHome)
             // The decision log reads the same capture, also detached.

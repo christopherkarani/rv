@@ -108,6 +108,9 @@ enum HostLifecycle {
         report.unwiredForMissingInterpreter = runtimeMissing
         report.agentSkillNotes = agentSkillNotes
         env.installAnalytics.captureInstall(hosts: InstallAnalyticsHosts.from(report.slots))
+        // Lost-hook memory: best effort, as it only ever adds a finding.
+        try? WiredAgentsRecord(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
+            .remember(Set(HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }))
         return report
     }
 
@@ -257,6 +260,10 @@ enum HostLifecycle {
         for path in removedPaths {
             files.removeFile(atPath: path)
         }
+        // Lost-hook memory: an agent rv unwired, or every agent at
+        // uninstall, is no longer one rv set up.
+        let record = WiredAgentsRecord(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
+        if let only { try? record.forget(only) } else { record.forgetAll() }
         if stripOpenCodeAsk {
             try SetupRun.stripOpenCodeAskPlugin(layout: layout, files: files)
         }

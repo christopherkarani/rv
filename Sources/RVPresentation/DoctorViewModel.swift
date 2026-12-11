@@ -289,6 +289,11 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// The machine-wide guard mode in rv's words, `guarding` (enforce) or
     /// `watching` (observe), when doctor read it.
     public var modeWord: String? = nil
+    /// Proof calls through each wired agent's own hook (`HookProof`), when
+    /// doctor ran them. A proof that is not a stop fails doctor.
+    public var proofs: [HookProofResult]? = nil
+    /// Agents rv wired before (`WiredAgentsRecord`) that it no longer finds.
+    public var lostHooks: [HookHost] = []
 
     /// Creates a complete doctor health model.
     public init(
@@ -331,5 +336,7 @@ public struct DoctorViewModel: Equatable, Sendable {
             && packs.areDayOnePacksReady
             && problems.allSatisfy { $0.severity != .fail }
             && (boxHelpers?.stale.isEmpty ?? true)
+            && (proofs?.allSatisfy(\.isProved) ?? true)
+            && lostHooks.isEmpty
     }
 }
