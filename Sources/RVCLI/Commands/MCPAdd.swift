@@ -389,7 +389,7 @@ enum MCPAdoptRun {
 
     /// Glyphs coloured only when `fd` is a terminal, never under NO_COLOR or TERM=dumb.
     static func paint(_ text: String, fd: Int32 = STDOUT_FILENO) -> String {
-        BoxInk.paint(text, palette: BoxInk.palette(
+        MCPAddInk.paint(text, palette: BoxInk.palette(
             isTerminal: isatty(fd) == 1, environment: ProcessInfo.processInfo.environment))
     }
 }

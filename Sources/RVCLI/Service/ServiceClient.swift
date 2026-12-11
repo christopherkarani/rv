@@ -482,13 +482,24 @@ public struct ServiceClient: Sendable {
         }
     }
 
+    /// How long a person-facing probe waits for rvd's hello and reply.
+    static let probeConnectTimeoutMs = 1_000
+    static let probeRequestTimeoutMs = 2_000
+
     /// Client for `rv doctor` / `rv service status`: hook-consult probes pin
     /// the `rvd` beside the hook `rv` (`~/.local/bin/rvd`), exactly as hooks
-    /// do, regardless of where this `rv-cli` runs from.
+    /// do, regardless of where this `rv-cli` runs from. A person is
+    /// waiting, not an agent's command, so it gives rvd a second to answer:
+    /// with the hook budget (200 ms) a busy rvd read as "not running" on
+    /// Chris's Mac while it was up (2026-12-11).
     static func probing(home: HomeDirectory?) -> ServiceClient {
 #if canImport(XPC)
         let hookRvd = home.map { OwnedPaths(home: $0).localRvd }
-        return ServiceClient(transport: XPCServiceTransport(hookSiblingDaemonPath: hookRvd), home: home)
+        return ServiceClient(
+            transport: XPCServiceTransport(
+                connectTimeoutMs: probeConnectTimeoutMs, requestTimeoutMs: probeRequestTimeoutMs,
+                hookSiblingDaemonPath: hookRvd),
+            home: home)
 #else
         return ServiceClient(home: home)
 #endif

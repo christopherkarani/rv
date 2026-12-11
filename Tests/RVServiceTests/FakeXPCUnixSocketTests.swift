@@ -5,7 +5,7 @@ import RVDomain
 import RVIPC
 @testable import RVService
 
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(3)))
 struct FakeXPCUnixSocketTests {
     @Test func oneShotEvaluateWithoutPriorHello_isDenied() async throws {
         let runtime = try isolatedRuntime()
