@@ -1,0 +1,489 @@
+import Foundation
+import RVDomain
+import RVPresentation
+import RVTheme
+
+/// Which story setup's screen tells (the approved install mockup, Chris,
+/// 2026-12-11: sections fresh, noagents, upgrade, again and setup).
+enum SetupStory: Equatable, Sendable {
+    /// install.sh, first install: `Starting rvd`, `Finding your agents`,
+    /// `Testing a stop`, the verdict, then next steps.
+    case fresh
+    /// install.sh swapped in a new version: `Restarting rvd`,
+    /// `Checking your setup`, `Testing a stop`.
+    case upgrade(from: String?)
+    /// install.sh, same version again: one check, a line per thing put
+    /// back, `Testing a stop`.
+    case repair
+    /// Plain `rv setup`: one check, a line per change, a verdict even when
+    /// nothing changed.
+    case check
+
+    init(_ kind: SetupCeremonyKind) {
+        switch kind {
+        case .install: self = .fresh
+        case .upgrade(let from): self = .upgrade(from: from)
+        case .repair, .rollback: self = .repair
+        case .setup: self = .check
+        }
+    }
+
+    /// One spinner covers starting rvd and checking the agents.
+    var checksAll: Bool {
+        switch self {
+        case .repair, .check: true
+        case .fresh, .upgrade: false
+        }
+    }
+
+    var runsTestStop: Bool { self != .check }
+}
+
+/// Words and timings of setup's screen, one owner.
+enum SetupScreenWords {
+    static let startingRvd = "Starting rvd"
+    static let restartingRvd = "Restarting rvd"
+    static let findingAgents = "Finding your agents"
+    static let checkingSetup = "Checking your setup"
+    static let checkingMac = "Checking rv on this Mac"
+    static let checkingMachine = "Checking rv on this machine"
+    static let testingStop = "Testing a stop"
+
+    /// Least time each spinner shows (the mockup's own pacing), so a fast
+    /// step still reads as a step and never flashes past.
+    static let rvdMinimumNs: UInt64 = 1_200_000_000
+    static let agentsMinimumNs: UInt64 = 800_000_000
+    static let checkMinimumNs: UInt64 = 1_000_000_000
+    static let carriedOverMinimumNs: UInt64 = 700_000_000
+    static let testStopMinimumNs: UInt64 = 700_000_000
+
+    /// `this Mac` on macOS, `this machine` elsewhere.
+    static var machine: String {
+#if os(macOS)
+        "this Mac"
+#else
+        "this machine"
+#endif
+    }
+
+    static var checking: String {
+#if os(macOS)
+        checkingMac
+#else
+        checkingMachine
+#endif
+    }
+
+    static func agents(_ count: Int) -> String {
+        count == 1 ? "1 agent" : "\(count) agents"
+    }
+
+    /// `Claude · Codex · Cursor · OpenCode`, by name.
+    static func names(_ hosts: [HookHost]) -> String {
+        sorted(hosts).map(\.displayName).joined(separator: " · ")
+    }
+
+    /// `Claude, Codex, Cursor, OpenCode`.
+    static func commaNames(_ hosts: [HookHost]) -> String {
+        sorted(hosts).map(\.displayName).joined(separator: ", ")
+    }
+
+    static func sorted(_ hosts: [HookHost]) -> [HookHost] {
+        hosts.sorted { $0.displayName.lowercased() < $1.displayName.lowercased() }
+    }
+
+    /// `rv guards Claude, Codex, Cursor and 7 more as soon as you install one`.
+    static var guardsWhenInstalled: String {
+        let named = [HookHost.claude, .codex, .cursor]
+        let more = HookHost.setupSlotOrder.count - named.count
+        return "rv guards \(named.map(\.displayName).joined(separator: ", ")) and \(more) more as soon as you install one"
+    }
+
+    static let untouched = "Your agents are untouched: rv didn't change their settings."
+
+    /// The one-time step an agent asks for after rv's hook is written.
+    static func manualStep(_ host: HookHost) -> String? {
+        switch host {
+        case .codex: "Codex asks once: in Codex, type /hooks and trust rv"
+        case .grok: "Grok asks once: in Grok, type /hooks and reload rv's hook"
+        default: nil
+        }
+    }
+
+    /// `~/.claude/settings.json` for a path under HOME.
+    static func tilde(_ path: String, home: String) -> String {
+        guard path.hasPrefix(home + "/") else { return path }
+        return "~" + path.dropFirst(home.count)
+    }
+
+    /// `today at 00:00`, `yesterday at 09:12`, `on 21 Nov at 18:40`.
+    static func when(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let time = DateFormatter()
+        time.locale = Locale(identifier: "en_US_POSIX")
+        time.timeZone = calendar.timeZone
+        time.dateFormat = "HH:mm"
+        let clock = time.string(from: date)
+        if calendar.isDate(date, inSameDayAs: now) { return "today at \(clock)" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now),
+           calendar.isDate(date, inSameDayAs: yesterday)
+        {
+            return "yesterday at \(clock)"
+        }
+        return "on \(day(date, calendar: calendar)) at \(clock)"
+    }
+
+    /// `21 Nov`.
+    static func day(_ date: Date, calendar: Calendar = .current) -> String {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = calendar.timeZone
+        format.dateFormat = "d MMM"
+        return format.string(from: date)
+    }
+}
+
+/// One thing setup changed (or could not), shown as its own line.
+enum SetupChange: Equatable, Sendable {
+    /// An agent rv had never guarded, guarded now.
+    case newAgent(HookHost)
+    /// rv guarded it last time; its hook was gone and is back. `why` is the
+    /// grey line under it, when known.
+    case putBack(HookHost, why: String?)
+    /// rv's hook was there but damaged; rewritten.
+    case fixed(HookHost)
+    /// rv's hook was rewritten to this version's (plain setup only).
+    case updated(HookHost)
+
+    var host: HookHost {
+        switch self {
+        case .newAgent(let host), .putBack(let host, _), .fixed(let host), .updated(let host): host
+        }
+    }
+
+    var words: String {
+        switch self {
+        case .newAgent(let host): "New agent: \(host.displayName), now guarded"
+        case .putBack(let host, _): "Put back \(host.displayName)'s hook"
+        case .fixed(let host): "Fixed \(host.displayName)'s hook"
+        case .updated(let host): "Updated \(host.displayName)'s hook"
+        }
+    }
+}
+
+/// What setup found and did, read once after it ran. Pure inputs for the
+/// screen; `SetupScreen` paints them.
+struct SetupFindings: Equatable, Sendable {
+    /// rv's hook is in place now.
+    var guarded: [HookHost]
+    /// Another tool's file sits where rv's hook goes; never replaced
+    /// without `--force`.
+    var occupied: [HookHost]
+    /// Installed but left unguarded because its hook needs an interpreter
+    /// that does not run (stderr names it).
+    var unrunnable: [HookHost]
+    /// rv wrote these agents' hooks this run.
+    var wrote: Set<HookHost>
+    var changes: [SetupChange]
+
+    /// Agents rv should be guarding: the ones the person did not turn off.
+    var expected: Int { guarded.count + occupied.count + unrunnable.count }
+    var partial: Bool { guarded.count < expected }
+
+    /// Compares what was there before with what setup left. `recorded` is
+    /// the last run's `GuardedAgents`; nil means no record (an older rv,
+    /// or the first run), so nothing reads as lost.
+    static func make(
+        before: HostAdapterInstallationSnapshot,
+        report: SetupReport,
+        recorded: Set<HookHost>?,
+        story: SetupStory,
+        layout: OwnedPaths,
+        hookFiles: [HookHost: Date?],
+        now: Date
+    ) -> SetupFindings {
+        let slots = report.slots
+        let guarded = HookHost.setupSlotOrder.filter { slots.kind(for: $0) == .wired }
+        let unrunnable = report.unwiredForMissingInterpreter.values.flatMap { $0 }
+        var changes: [SetupChange] = []
+        for host in SetupScreenWords.sorted(guarded) where slots.wrote.contains(host) {
+            let wasRecorded = recorded?.contains(host) ?? false
+            switch before.state(for: host) {
+            case .absentFile, .missing:
+                if wasRecorded {
+                    changes.append(.putBack(host, why: lostReason(host, layout: layout, modified: hookFiles[host], now: now)))
+                } else if story != .fresh {
+                    changes.append(.newAgent(host))
+                }
+            case .broken:
+                changes.append(wasRecorded ? .putBack(host, why: nil) : .fixed(host))
+            case .occupied:
+                changes.append(.fixed(host))
+            case .wired:
+                if story == .check || story == .repair { changes.append(.updated(host)) }
+            }
+        }
+        // New agents first, then hooks put back, as the mockup orders them.
+        let order: (SetupChange) -> Int = {
+            switch $0 {
+            case .newAgent: 0
+            case .putBack: 1
+            case .fixed: 2
+            case .updated: 3
+            }
+        }
+        changes.sort { order($0) < order($1) }
+        return SetupFindings(
+            guarded: guarded, occupied: slots.occupied, unrunnable: unrunnable, wrote: slots.wrote,
+            changes: changes)
+    }
+
+    /// Each agent's hook file before setup ran: its modification time, nil
+    /// inside when it was not there. Read before setup writes anything, so
+    /// a lost hook's reason is the file as the person's tool left it.
+    static func hookFiles(layout: OwnedPaths, files: FileOps) -> [HookHost: Date?] {
+        var found: [HookHost: Date?] = [:]
+        for host in HookHost.setupSlotOrder {
+            let path = layout.hostAdapter(for: host).destination
+            guard files.fileExists(path) else {
+                found[host] = .some(nil)
+                continue
+            }
+            if let modified = (try? files.fileManager.attributesOfItem(atPath: path))?[.modificationDate] as? Date {
+                found[host] = .some(modified)
+            }
+        }
+        return found
+    }
+
+    /// `~/.claude/settings.json was rewritten today at 00:00 and lost it`;
+    /// `modified` is the file's time before setup (nil inside: it was
+    /// gone). Nil when unknown.
+    static func lostReason(_ host: HookHost, layout: OwnedPaths, modified: Date??, now: Date) -> String? {
+        let shown = SetupScreenWords.tilde(layout.hostAdapter(for: host).destination, home: layout.home.rawValue)
+        guard let modified else { return nil }
+        guard let modified else { return "\(shown) was deleted" }
+        return "\(shown) was rewritten \(SetupScreenWords.when(modified, now: now)) and lost it"
+    }
+}
+
+/// Paints `rv setup`'s screen with `InkSteps`, live while setup runs: the
+/// spinner for each phase starts when the phase starts and turns into its
+/// line when it ends. With motion off the same lines arrive finished.
+struct SetupScreen: SetupPhases {
+    var steps: InkSteps
+    let story: SetupStory
+    /// rv's version, for an upgrade's lines.
+    let version: String
+    /// The test stop rvd runs, or nil when this run has no rvd to ask.
+    var serviceFailure: SetupError?
+    /// The run's rvd log's last line, read only when rvd did not answer.
+    var rvdSaid: () -> String? = { nil }
+
+    var ink: Ink { steps.ink }
+
+    // MARK: SetupPhases
+
+    mutating func serviceStarting() {
+        switch story {
+        case .fresh: steps.begin(SetupScreenWords.startingRvd)
+        case .upgrade: steps.begin(SetupScreenWords.restartingRvd)
+        case .repair, .check: steps.begin(SetupScreenWords.checking)
+        }
+    }
+
+    mutating func serviceEnded(_ failure: SetupError?) {
+        serviceFailure = failure
+        let minimum = story.checksAll ? SetupScreenWords.checkMinimumNs : SetupScreenWords.rvdMinimumNs
+        guard let failure else {
+            // A check's spinner runs on through the agents.
+            guard story.checksAll == false else { return }
+            let answering = story.upgradeVersion(version).map { "rvd \($0) is answering" } ?? "rvd is answering"
+            steps.finish(minimum: minimum) { .done(answering, detail: Ink.timing($0)) }
+            return
+        }
+        guard failure.rvdDidNotAnswer else {
+            steps.finish(minimum: minimum) { _ in .stopped("rvd didn't start") }
+            return
+        }
+        let rvd = story.upgradeVersion(version).map { "rvd \($0)" } ?? "rvd"
+        let seconds = Int(ServiceReadiness.deadline)
+        steps.finish(minimum: minimum) { _ in .stopped("\(rvd) didn't answer in \(seconds)s") }
+        steps.detail(SetupScreenWords.untouched)
+        if let said = rvdSaid() {
+            steps.detail("rvd said: \(said)")
+        }
+        steps.line()
+        steps.line(ink.hint("Find out why and fix it:", command: "rv doctor"))
+    }
+
+    mutating func agentsStarting() {
+        switch story {
+        case .fresh: steps.begin(SetupScreenWords.findingAgents)
+        case .upgrade: steps.begin(SetupScreenWords.checkingSetup)
+        case .repair, .check: break
+        }
+    }
+
+    // MARK: After setup ran
+
+    /// setup threw after the service step: end whatever spinner is open.
+    mutating func failed() {
+        guard steps.stepOpen else { return }
+        steps.finish(minimum: 0) { _ in .stopped("rv couldn't guard your agents") }
+    }
+
+    /// The agents step's line, the change lines, and for a check with
+    /// nothing to change the verdict itself. Returns true when that verdict
+    /// was already painted.
+    mutating func agentsFound(_ findings: SetupFindings, summary: String?) -> Bool {
+        switch story {
+        case .fresh:
+            if findings.expected == 0 {
+                steps.finish(minimum: SetupScreenWords.agentsMinimumNs) {
+                    .done("No agents on \(SetupScreenWords.machine) yet", detail: Ink.timing($0))
+                }
+                steps.detail(SetupScreenWords.guardsWhenInstalled)
+            } else {
+                let count = findings.guarded.count
+                steps.finish(minimum: SetupScreenWords.agentsMinimumNs) {
+                    .done("Guarding \(SetupScreenWords.agents(count))", detail: Ink.timing($0))
+                }
+                if findings.guarded.isEmpty == false {
+                    steps.detail(SetupScreenWords.names(findings.guarded))
+                }
+            }
+        case .upgrade:
+            steps.finish(minimum: SetupScreenWords.carriedOverMinimumNs) {
+                .done("Everything carried over", detail: Ink.timing($0))
+            }
+            if let summary { steps.detail(summary) }
+        case .repair, .check:
+            let quiet = story == .check && findings.changes.isEmpty && findings.partial == false
+            if quiet {
+                // One line: it is the verdict, so it shimmers.
+                var seconds = 0.0
+                steps.finish(minimum: SetupScreenWords.checkMinimumNs) { seconds = $0; return .none }
+                let words = findings.expected == 0
+                    ? "Nothing to change. rv is ready, with no agents on \(SetupScreenWords.machine) yet"
+                    : "Nothing to change. rv is guarding \(SetupScreenWords.agents(findings.guarded.count))"
+                steps.verdict("\(ink.done) \(words) \(ink.detail(Ink.timing(seconds)))")
+                return true
+            }
+            let checked = findings.expected == 0
+                ? "Checked rvd, no agents yet"
+                : "Checked rvd and \(SetupScreenWords.agents(findings.expected))"
+            steps.finish(minimum: SetupScreenWords.checkMinimumNs) { .done(checked, detail: Ink.timing($0)) }
+        }
+        for change in findings.changes {
+            steps.line(ink.doneLine(change.words))
+            if case .putBack(_, let why?) = change { steps.detail(why) }
+        }
+        for host in SetupScreenWords.sorted(findings.occupied) {
+            steps.line("\(ink.watched) \(host.displayName): another tool owns its hook")
+            steps.line("  \(ink.detail("Replace it with rv's:")) \(ink.command("rv setup --force"))")
+        }
+        return false
+    }
+
+    /// `Testing a stop`. Returns false when rv let it through (fail closed).
+    mutating func testStop(_ proof: () -> SetupProofOutcome) -> Bool {
+        steps.begin(SetupScreenWords.testingStop)
+        let outcome = proof()
+        switch outcome {
+        case .stopped:
+            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) {
+                .done("Stopped a test \(SetupProof.command) before it ran", detail: Ink.timing($0))
+            }
+            return true
+        case .letThrough:
+            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in
+                .stopped("rv let a test \(SetupProof.command) through")
+            }
+            steps.line()
+            steps.line(ink.hint("", command: "rv doctor"))
+            return false
+        case .noAnswer:
+            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in .watched("Couldn't run the test stop") }
+            steps.line(ink.hint("", command: "rv doctor"))
+            return true
+        }
+    }
+
+    /// `◆ rv is guarding this Mac [5.4s]`, shimmering once.
+    mutating func verdict(_ findings: SetupFindings, seconds: Double) {
+        let who = story.verdictVersion(version).map { "◆ rv \($0)" } ?? "◆ rv"
+        let what: String
+        if findings.expected == 0 {
+            what = "is ready"
+        } else if findings.partial {
+            what = "is guarding \(findings.guarded.count) of \(SetupScreenWords.agents(findings.expected))"
+        } else {
+            what = "is guarding \(SetupScreenWords.machine)"
+        }
+        if story != .check || findings.changes.isEmpty == false || findings.partial { steps.line() }
+        steps.verdict("\(ink.name(who)) \(what) \(ink.detail(Ink.timing(seconds)))")
+    }
+
+    /// Amber one-time steps (Codex's trust), then the next steps.
+    mutating func after(_ findings: SetupFindings) {
+        if story == .check, findings.changes.isEmpty == false || findings.partial {
+            steps.line(ink.hint("Every agent:", command: "rv setup --details"))
+        }
+        let manual = SetupScreenWords.sorted(Array(findings.wrote)).compactMap(SetupScreenWords.manualStep)
+        if manual.isEmpty == false {
+            steps.line()
+            for step in manual { steps.line("\(ink.watched) \(step.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
+        }
+        var next: [String] = []
+        switch story {
+        case .fresh:
+            if findings.expected == 0 {
+                next = [ink.hint("Start Claude in its own box, nothing else to install:", command: "rv claude")]
+            } else {
+                next = [
+                    ink.hint("Start Claude in its own box:", command: "rv claude"),
+                    ink.hint("Keep a key away from agents:", command: "rv keys add"),
+                ]
+            }
+        case .upgrade:
+            next = [ink.hint("What's new:", command: "rykanv.com/changelog#\(version)")]
+        case .repair:
+            break
+        case .check:
+            break
+        }
+        if next.isEmpty == false {
+            steps.line()
+            for line in next { steps.line(line) }
+        }
+    }
+}
+
+extension SetupStory {
+    /// The version an upgrade's rvd line names.
+    func upgradeVersion(_ version: String) -> String? {
+        if case .upgrade = self { return version }
+        return nil
+    }
+
+    /// The version the verdict names: after the installer changed or
+    /// checked the version.
+    func verdictVersion(_ version: String) -> String? {
+        switch self {
+        case .upgrade, .repair: version
+        case .fresh, .check: nil
+        }
+    }
+}
+
+extension SetupError {
+    /// rvd was started but never answered within the deadline (or, after an
+    /// upgrade, only the old rvd did). install.sh rolls an upgrade back on it.
+    var rvdDidNotAnswer: Bool {
+        switch self {
+        case .serviceNotAnswering, .directRvdNotAnswering: true
+        case .serviceDown(let cause, _, _): cause.rvdDidNotAnswer
+        default: false
+        }
+    }
+}

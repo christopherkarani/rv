@@ -107,6 +107,8 @@ extension SetupRun {
             // Hooks are detached and rvd is stopped: with rv gone, "rvd never
             // ran here" is true again, so a reinstall starts like a fresh one.
             removedPaths.append(layout.rvdStateMarker)
+            // rv took its hooks off: no agent is guarded, nothing is "lost".
+            removedPaths.append(GuardedAgents.path(layout: layout))
         }
         if (removeModels || purge) && entersConfig {
             removedPaths.append(layout.modelsDirectory)

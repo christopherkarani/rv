@@ -1454,7 +1454,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stdout.isEmpty)
         #expect(outcome.stderr == "rv setup failed: rvd did not answer within 10 seconds of starting the service\n"
             + "no hooks were wired: rv wires agent hooks only once rvd answers\n"
@@ -1494,7 +1494,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl, rvPath: rv.path)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
             "no new hooks were wired; hooks already wired before this run (grok) were left in place, "
                 + "so those agents are blocked until rvd answers"))
@@ -1517,7 +1517,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl, rvPath: rv.path)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
             "hooks already wired before this run (grok) were left in place, "
                 + "so in observe mode those agents' tool calls run unchecked until rvd answers"))

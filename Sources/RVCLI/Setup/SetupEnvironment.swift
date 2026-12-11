@@ -65,6 +65,15 @@ struct SetupEnvironment {
     /// is started. Setup wires no hook until it returns true. Blocking.
     /// Default true for isolated test HOMEs; live: `ServiceReadiness.live`.
     var serviceAnswers: () -> Bool = { true }
+    /// After an upgrade: the bounded wait, where only an answer from the
+    /// rvd now installed counts (`RvdIdentity`). Default true; live:
+    /// `ServiceReadiness.liveCurrent`.
+    var currentRvdAnswers: () -> Bool = { true }
+    /// Setup's test stop (`SetupProof`): asks rvd about `rm -rf ~`, never
+    /// runs it. Nil skips the step (no rvd this run manages, tests).
+    var proof: (() -> SetupProofOutcome)? = nil
+    /// The last line of rvd's log, shown when rvd did not answer.
+    var rvdLogTail: () -> String? = { nil }
     /// One immediate health round-trip, no wait: does a trusted rvd answer
     /// right now? Default false; live: `ServiceReadiness.liveOnce`.
     var serviceAnswersNow: () -> Bool = { false }

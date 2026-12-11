@@ -35,13 +35,33 @@ struct Setup: AsyncParsableCommand {
     @Flag(name: .customLong("dry-run"), help: "Print what setup would write, and write nothing.")
     var dryRun = false
 
+    @Flag(name: .customLong("details"), help: "Every agent rv knows and whether rv guards it. Changes nothing.")
+    var details = false
+
     func validate() throws {
         if dryRun && (json || robot) {
             throw ValidationError("--dry-run prints text only; drop --json/--robot")
         }
+        if details && (json || robot || dryRun || force || observe) {
+            throw ValidationError("--details only shows each agent; use it on its own")
+        }
     }
 
     func run() async throws {
+        if details {
+            guard let env = SetupEnvironment.live() else {
+                try CommandContext.failHomeMissing(command: "setup")
+            }
+            let resolved = CeremonyCLI.appearance(json: false, robot: false, plain: plain, noColor: noColor)
+            let palette: Palette = if case .pretty(let palette) = resolved.appearance { palette } else { colorOffPalette }
+            do {
+                CommandContext.writeStdout(try SetupDetails.live(env: env, palette: palette))
+            } catch {
+                try CeremonyCLI.emit(SetupRun.failureOutcome(
+                    stderr: setupFailureOutput(error, command: .setup).stderr, exitCode: EX_SOFTWARE, json: false))
+            }
+            return
+        }
         if dryRun {
             // The same read-only inspection setup plans from; nothing is
             // written and nothing is started.
@@ -74,6 +94,7 @@ struct Setup: AsyncParsableCommand {
                 animate: resolved.animate,
                 ceremonyKind: .fromInstallEnvironment(),
                 observe: observe,
+                installStartedAt: InstallStart.fromEnvironment(),
                 json: json || robot
             ),
             clock: LiveSetupCeremonyClock(),
@@ -102,7 +123,7 @@ struct Setup: AsyncParsableCommand {
     func setupOutcome(
         intent: SetupIntent,
         clock: LiveSetupCeremonyClock,
-        write: @escaping (String) -> Void,
+        write: @escaping @Sendable (String) -> Void,
         flow: SetupFlow = .live(),
         probeService: (HomeDirectory) async -> Bool = Setup.liveServiceProbe,
         authenticate: () async throws -> Void = {
@@ -202,13 +223,41 @@ enum SetupServiceWarning {
 }
 
 extension SetupCeremonyKind {
+    /// install.sh's hand-off (`RV_FROM_INSTALL`): `1` fresh, `upgrade`
+    /// (from `RV_INSTALL_FROM_VERSION`), `repair` (same version again),
+    /// `rollback` (the old version put back). Anything else is plain setup.
     static func fromInstallEnvironment(
         environment: [String: String] = CLIProcess.environment()
     ) -> SetupCeremonyKind {
-        let raw = environment["RV_FROM_INSTALL"] ?? ""
-        if raw == "1" || raw.lowercased() == "true" || raw.lowercased() == "yes" {
+        let raw = (environment["RV_FROM_INSTALL"] ?? "").lowercased()
+        switch raw {
+        case "1", "true", "yes":
             return .install
+        case "upgrade":
+            let from = environment["RV_INSTALL_FROM_VERSION"].flatMap { $0.isEmpty ? nil : $0 }
+            return .upgrade(from: from)
+        case "repair":
+            return .repair
+        case "rollback":
+            return .rollback
+        default:
+            return .setup
         }
-        return .setup
+    }
+}
+
+enum InstallStart {
+    /// `RV_INSTALL_STARTED_AT` (unix seconds, maybe fractional) when it is
+    /// a time in the last hour; anything else is ignored.
+    static func fromEnvironment(
+        _ environment: [String: String] = CLIProcess.environment(), now: Date = Date()
+    ) -> Date? {
+        guard let raw = environment["RV_INSTALL_STARTED_AT"], let seconds = Double(raw), seconds.isFinite else {
+            return nil
+        }
+        let started = Date(timeIntervalSince1970: seconds)
+        let age = now.timeIntervalSince(started)
+        guard age >= 0, age < 3600 else { return nil }
+        return started
     }
 }

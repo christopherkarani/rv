@@ -81,6 +81,13 @@ struct InkSteps {
     private let queue = DispatchQueue(label: "rv.ink.steps")
     /// Finished lines, escapes and all, for `--json`-less callers and tests.
     private(set) var transcript = ""
+    /// The step `begin` started and `finish` has not ended.
+    private var open: OpenStep?
+
+    private struct OpenStep {
+        var started: UInt64
+        var spinner: DispatchSourceTimer?
+    }
 
     init(palette: Palette, animate: Bool, clock: any InkClock = LiveInkClock(), write: @escaping @Sendable (String) -> Void) {
         ink = Ink(palette)
@@ -121,7 +128,7 @@ struct InkSteps {
         if animate, shimmer, ink.colorsEnabled {
             sweep(text)
         }
-        emit("\r\u{1B}[2K" + text + "\n")
+        emit((animate ? "\r\u{1B}[2K" : "") + text + "\n")
         transcript += text + "\n"
         if animate { clock.sleep(ns: InkMotion.lineNs) }
     }
@@ -138,26 +145,15 @@ struct InkSteps {
         _ work: () throws -> T,
         end: (T, Double) -> InkStepEnd
     ) rethrows -> T {
-        let started = clock.nowNs()
-        let spinner = animate ? startSpinner(spinning, began: started) : nil
+        begin(spinning)
         let value: T
         do {
             value = try work()
         } catch {
-            spinner?.cancel()
-            if spinner != nil { queue.sync {}; emit("\r\u{1B}[2K") }
+            abandon()
             throw error
         }
-        let worked = clock.nowNs() &- started
-        if animate, worked < minimum {
-            clock.sleep(ns: minimum - worked)
-        }
-        if let spinner {
-            spinner.cancel()
-            queue.sync {}
-            emit("\r\u{1B}[2K")
-        }
-        finish(end(value, Double(worked) / 1_000_000_000))
+        finish(minimum: minimum) { end(value, $0) }
         return value
     }
 
@@ -166,7 +162,56 @@ struct InkSteps {
         try step(spinning, work, end: { _, _ in .done(done) })
     }
 
-    private mutating func finish(_ end: InkStepEnd) {
+    /// Starts a step whose work does not fit one closure (it spans calls).
+    /// `finish` ends it; a second `begin` first ends the open one silently.
+    mutating func begin(_ spinning: String) {
+        if open != nil { abandon() }
+        let started = clock.nowNs()
+        open = OpenStep(started: started, spinner: animate ? startSpinner(spinning, began: started) : nil)
+    }
+
+    /// Ends the open step: the spinner stays until `minimum` has passed,
+    /// then `end` (given the work's own seconds) paints the finished line.
+    /// Without an open step it just paints the line.
+    mutating func finish(minimum: UInt64 = InkMotion.minimumStepNs, _ end: (Double) -> InkStepEnd) {
+        guard let current = open else {
+            paint(end(0))
+            return
+        }
+        open = nil
+        let worked = clock.nowNs() &- current.started
+        if animate, worked < minimum {
+            clock.sleep(ns: minimum - worked)
+        }
+        if let spinner = current.spinner {
+            spinner.cancel()
+            queue.sync {}
+            emit("\r\u{1B}[2K")
+        }
+        paint(end(Double(worked) / 1_000_000_000))
+    }
+
+    /// Ends the open step with nothing on screen (the work threw).
+    mutating func abandon() {
+        guard let current = open else { return }
+        open = nil
+        if let spinner = current.spinner {
+            spinner.cancel()
+            queue.sync {}
+            emit("\r\u{1B}[2K")
+        }
+    }
+
+    /// A step `begin` started is still spinning.
+    var stepOpen: Bool { open != nil }
+
+    /// Seconds the open step has run, 0 with none open.
+    var openSeconds: Double {
+        guard let open else { return 0 }
+        return Double(clock.nowNs() &- open.started) / 1_000_000_000
+    }
+
+    private mutating func paint(_ end: InkStepEnd) {
         switch end {
         case .none:
             return

@@ -310,7 +310,7 @@ public struct DecisionLog: Sendable {
     }
 
     /// Day names of the `yyyy-MM-dd.jsonl` files present, sorted.
-    func dayFiles() -> [String] {
+    public func dayFiles() -> [String] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
         return names.compactMap { name -> String? in
             guard name.hasSuffix(".jsonl") else { return nil }

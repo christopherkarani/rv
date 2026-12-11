@@ -154,10 +154,7 @@ package enum SetupCloser: Equatable, Sendable {
         case .quiet: []
         case .hostless, .skipped: [setupCeremonyHostlessTitle, setupCeremonyHostlessNext]
         case .complete:
-            switch kind {
-            case .setup: [setupCeremonyHooksWired]
-            case .install: [setupCeremonyInstallCloser]
-            }
+            kind.fromInstaller ? [setupCeremonyInstallCloser] : [setupCeremonyHooksWired]
         }
     }
 }
