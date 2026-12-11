@@ -168,47 +168,13 @@ public enum TermRunScreen {
         } else if run.isRunning {
             keys = [("u", "undo turn"), ("f", state.wouldStopsOnly ? "everything" : "stops only"), ("esc", "back")]
         } else {
-            keys = [("esc", "back")]
+            keys = [("h", "bring home"), ("esc", "back")]
         }
         var x = 1
         for (key, label) in keys {
             x = canvas.put(x, row, key, .soft, bold: true)
             x = canvas.put(x + 1, row, label, .ghost) + 2
         }
-    }
-
-    // MARK: - Glance's card and list
-
-    /// The card for a running run: three lines inside a box.
-    static func card(_ canvas: inout TermCanvas, _ run: TermRun, x: Int, y: Int, width: Int, selected: Bool, now: Date) {
-        canvas.box(x, y, width, 5, selected ? .soft : .hair)
-        let inner = width - 4
-        let head = statusSpans(run, now: now) + [
-            TermSpan("   \(run.facts.agent)", .fg), TermSpan(" · ", .ghost), TermSpan(home(run.facts.project), .fg),
-            TermSpan(" · run \(run.id)", .mute),
-        ]
-        canvas.segs(x + 2, y + 1, aligned(head, right: [TermSpan(duration(run.duration(now: now)), .mute)], width: inner),
-                    limit: inner)
-        var facts = "turn \((run.facts.turns.last?.number ?? 0) + 1) · " + run.totals
-        if let files = run.facts.current?.files, files > 0 { facts += " · \(files) so far" }
-        canvas.put(x + 4, y + 2, TermScreen.fit(facts, inner - 2), .mute)
-        var dots: [TermSpan] = [TermSpan("turns ", .mute)]
-        for _ in run.facts.turns.suffix(12) { dots += [TermSpan("●", .ok), TermSpan("──", .ghost)] }
-        dots.append(run.status == .idle ? TermSpan("○", .mute) : TermSpan(spin(now), .watch))
-        canvas.segs(x + 4, y + 3, aligned(dots, right: [TermSpan("⏎", .soft, bold: true), TermSpan(" open", .ghost)], width: inner - 2),
-                    limit: inner - 2)
-    }
-
-    /// One finished run in Glance's list.
-    static func recent(_ run: TermRun, now: Date, width: Int, selected: Bool) -> [TermSpan] {
-        let what = run.stops > 0
-            ? [TermSpan("\(run.stops) stopped", .stop), TermSpan(" · \(run.files) files", .mute)]
-            : [TermSpan("\(run.facts.turns.count) turns · \(run.files) files", .mute)]
-        let left = [TermSpan(selected ? "› " : "  ", .soft), TermSpan("● ", .ok), TermSpan(run.id + "  ", .fg),
-                    TermSpan(TermScreen.pad(run.facts.agent, 7) + " ", .fg),
-                    TermSpan(TermScreen.pad(TermScreen.fit(home(run.facts.project), 14), 14) + "  ", .soft)] + what
-        return aligned(left, right: [TermSpan(TermScreen.pad(duration(run.duration(now: now)), 8), .mute),
-                                     TermSpan(TermScreen.ago(run.facts.started, now), .mute)], width: width)
     }
 
     // MARK: - The side pane

@@ -3,6 +3,12 @@ import Foundation
 /// An undo rv term asks its command to carry out: rewind the newest turn
 /// of the box run `runtime`, whose project is `project`. The command runs
 /// the same guest call `rv undo` makes, only at the owner's terminal.
+/// `rv box done` for a finished run, in its folder.
+public struct TermHomeRequest: Equatable, Sendable {
+    public var run: String
+    public var project: String
+}
+
 public struct TermUndoRequest: Equatable, Sendable {
     public var run: String
     public var runtime: String
@@ -19,14 +25,18 @@ extension TermState {
     /// Runs, running first.
     public var runs: [TermRun] { runLedger.runs(asks: waiting, now: now) }
 
-    /// What Glance lists: every running run, then up to three finished
-    /// ones from the last week.
-    public var glanceRuns: [TermRun] {
+    /// Glance's runs: the live ones, the ones that never came home this
+    /// week, then up to three finished ones from the week.
+    public var glanceGroups: TermGlanceGroups {
         let all = runs
-        let running = all.filter(\.isRunning)
-        let recent = all.filter { !$0.isRunning && now.timeIntervalSince($0.facts.started) <= TermTally.weekWindow }
-        return running + recent.prefix(3)
+        let week = all.filter { !$0.isRunning && now.timeIntervalSince($0.facts.started) <= TermTally.weekWindow }
+        let stranded = week.filter(\.facts.stranded)
+        return TermGlanceGroups(live: all.filter(\.isRunning), stranded: Array(stranded.prefix(TermGlance.strandedShown)),
+                                strandedTotal: stranded.count, earlier: Array(week.filter { !$0.facts.stranded }.prefix(3)))
     }
+
+    /// What ↑↓ moves through on Glance, in order.
+    public var glanceRuns: [TermRun] { glanceGroups.all }
 
     /// Whether a spinner is on screen, so the loop redraws between reads.
     public var animating: Bool {
@@ -51,6 +61,32 @@ extension TermState {
     public mutating func takeUndo() -> TermUndoRequest? {
         defer { undoRequest = nil }
         return undoRequest
+    }
+
+    /// The `rv box done` the command should run, once; nil afterwards.
+    public mutating func takeHome() -> TermHomeRequest? {
+        defer { homeRequest = nil }
+        return homeRequest
+    }
+
+    /// `h`: a finished run's work comes home through `rv box done` in its
+    /// folder, which shows the review. A running one finishes first.
+    mutating func bringHome(_ run: TermRun) {
+        guard !run.isRunning else {
+            message = TermMessage(text: "\(run.facts.agent) is still running; its work comes home when it finishes", at: now)
+            return
+        }
+        if canAnswer {
+            homeRequest = TermHomeRequest(run: run.id, project: run.facts.project)
+        } else {
+            message = TermMessage(text: "Bring it home at your own terminal", command: "cd \(run.facts.project) && rv box done",
+                                  at: now, hold: Self.instructionWindow)
+        }
+    }
+
+    /// What came of `rv box done`.
+    public mutating func finishHome(ok: Bool, line: String) {
+        message = TermMessage(text: (ok ? "✓ " : "✕ ") + line, at: now, hold: Self.instructionWindow)
     }
 
     /// What came of an undo. `line` is the result in rv's words.
@@ -89,6 +125,8 @@ extension TermState {
             confirmingUndo = run.id
         case .filter:
             wouldStopsOnly.toggle()
+        case .bringHome:
+            if let run = shownRun { bringHome(run) }
         case .allow, .deny:
             if let ask = shownRun?.asks.first, let index = waiting.firstIndex(of: ask) {
                 // `answer` takes the first waiting request: put this run's first.

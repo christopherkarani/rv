@@ -162,6 +162,8 @@ public enum TermInput: Equatable, Sendable {
     case undo
     /// `b`: Stream shows box lines only.
     case boxOnly
+    /// `h`: bring a run that has finished home (`rv box done` in its folder).
+    case bringHome
     /// `q` (closes a sheet first).
     case quit
 }
@@ -225,6 +227,8 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var confirmingUndo: String?
     /// The undo the command should run next (`takeUndo`).
     public internal(set) var undoRequest: TermUndoRequest?
+    /// `rv box done` to run in a finished run's folder, once.
+    public internal(set) var homeRequest: TermHomeRequest?
     /// Stream's agent, from the agents column; nil is every agent.
     public var agentFilter: String?
     public var streamFocus: TermStreamFocus = .rows
@@ -423,6 +427,8 @@ public struct TermState: Equatable, Sendable {
             answer(.deny)
         case .undo:
             break
+        case .bringHome:
+            if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { bringHome(run) }
         case .boxOnly:
             navigation.open(.stream)
             boxOnly.toggle()

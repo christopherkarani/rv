@@ -43,7 +43,7 @@ struct TermScreenTests {
         print(lines.joined(separator: "\n"))
         #expect(lines[0].hasPrefix(" ◆ rv / this Mac"))
         #expect(lines[0].contains("Glance    Stream    Needs you"))
-        #expect(lines[0].hasSuffix("◐ watching  08:00"))
+        #expect(lines[0].hasSuffix("● rv on  08:00"))
         #expect(lines[1].contains("━━━━━━"))
         #expect(lines.count == 24)
         #expect(lines.allSatisfy { $0.count <= 80 })
@@ -57,18 +57,21 @@ struct TermScreenTests {
         #expect(headline?.trimmingCharacters(in: .whitespaces) == "Nothing needs you.")
         #expect(headline.map { $0.prefix(while: { $0 == " " }).count } == 3)
         #expect(lines.contains { $0.contains("3 commands checked today  ·  1 would have been stopped") })
-        #expect(lines.contains { $0.contains("Last 30 min") })
-        #expect(lines.contains { $0.contains("Latest       ✓ swift build · claude") })
+        #expect(lines.contains { $0.hasPrefix("   ✓ ran") && $0.contains("peak 1 a minute · 07:59") })
+        #expect(lines.contains { $0.hasPrefix("   ◐ would stop") && $0.hasSuffix("1 today") })
+        #expect(lines.contains { $0.contains("07:30") && $0.contains("07:45") && $0.contains("08:00") })
+        #expect(lines.contains { $0.hasPrefix("   Last stop     ◐ 07:55  git reset --hard") && $0.contains("· claude · would stop") })
         #expect(lines.contains { $0.contains("◐ Ready to guard   rv would have stopped 1 command this week") })
         #expect(lines[23].contains("space stream   G start guarding   ? keys"))
     }
 
-    @Test func theRiverIsBrailleWithABaseline() {
+    @Test func theChartHasTwoRowsOfBarsOnATimeAxis() {
         let lines = Self.text(Self.watchingDay())
-        let river = lines.filter { $0.unicodeScalars.contains { (0x2800...0x28FF).contains($0.value) } }
-        #expect(river.count == 1)
-        #expect(river.first?.hasPrefix("   Last 30 min") == true)
-        #expect(river.first.map { $0.unicodeScalars.filter { (0x2800...0x28FF).contains($0.value) }.count } ?? 0 >= 40)
+        let ran = lines.first { $0.hasPrefix("   ✓ ran") }
+        let risky = lines.first { $0.hasPrefix("   ◐ would stop") }
+        #expect(ran.map { $0.contains("█") } == true)
+        #expect(risky.map { $0.contains("█") } == true)
+        #expect(!lines.contains { $0.unicodeScalars.contains { (0x2800...0x28FF).contains($0.value) } })
     }
 
     @Test func anAskChangesTheSentenceAndShowsItsCard() {

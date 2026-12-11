@@ -156,9 +156,10 @@ struct TermRunTests {
     @Test func glanceShowsTheRunningBoxAndEnterOpensIt() {
         var state = Self.busyRun()
         let lines = Self.text(state)
-        #expect(lines.contains { $0.contains("claude is working in a box.") })
-        #expect(lines.contains { $0.contains("● Working   claude · ~/code/app · run cc8a1") && $0.contains("12m 04s") })
-        #expect(lines.contains { $0.contains("turns ●──●──●──") && $0.contains("⏎ open") })
+        #expect(lines.contains { $0.contains("claude is working in ~/code/app.") })
+        #expect(lines.contains { $0.contains("claude  ~/code/app      turn 4 · working") && $0.contains("12m 04s │") })
+        #expect(lines.contains { $0.contains("now  gh GET /repos/a/b/pulls/731 · 07:58") && $0.contains("4 files so far") })
+        #expect(lines.contains { $0.contains("⏎ open │") })
         #expect(lines[23].contains("⏎ open run"))
         let opened = state.press(.enter, width: 80)
         #expect(opened)

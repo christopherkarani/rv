@@ -1,0 +1,71 @@
+import Foundation
+import RVHistory
+import Testing
+@testable import RVTerm
+
+@Suite("rv term Glance")
+struct TermGlanceTests {
+    static let now = TermRunTests.now
+    static let calendar = TermRunTests.calendar
+    static let older = "0A3C9000-0000-4000-8000-000000000003"
+
+    /// The live run, plus an older run of the same folder that never came home.
+    static func withStranded() -> TermState {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [TermRunTests.started(-7_200, runtime: older, workspace: "BBBB0000-0000-4000-8000-000000000004")],
+                     now: now, calendar: calendar)
+        return state
+    }
+
+    @Test func wideGlanceSplitsWithTheLiveWallOnTheRight() {
+        let lines = TermRunTests.text(Self.withStranded(), width: 132, height: 30)
+        #expect(lines.allSatisfy { $0.count <= 132 })
+        #expect(lines.contains { $0.hasPrefix("   Live") && $0.contains("│ run cc8a1  claude · ~/code/app · micro-VM") })
+        #expect(lines.contains { $0.contains("› ⠋ claude  ~/code/app") && $0.contains("12m 04s │") })
+        #expect(lines.contains { $0.contains("Never came home  1") })
+        #expect(lines.contains { $0.contains("○ 0a3c9  claude") && $0.hasSuffix("2h ago │") || $0.contains("○ 0a3c9") })
+        #expect(lines.contains { $0.contains("│ ▾ ⠋ turn 4  working · 4 files so far") })
+        #expect(lines.contains { $0.contains("│     07:58:00  gh    GET /repos/a/b/pulls/731") })
+        #expect(lines.contains { $0.contains("│ Home      rv box done  when it finishes") })
+    }
+
+    @Test func pickingARunThatNeverCameHomeOffersToBringItHome() {
+        var state = Self.withStranded()
+        _ = state.press(.down, width: 132)
+        let lines = TermRunTests.text(state, width: 132, height: 30)
+        #expect(lines.contains { $0.contains("│ run 0a3c9  claude · ~/code/app · never came home") && $0.hasSuffix("h bring home") })
+        #expect(lines.contains { $0.contains("│ Home      cd ~/code/app && rv box done") })
+        #expect(lines[29].contains("h bring home"))
+        // Off the owner's terminal, h shows the command to type.
+        _ = state.press(.bringHome, width: 132)
+        #expect(state.takeHome() == nil)
+        #expect(state.message?.command == "cd /Users/chris/code/app && rv box done")
+        // At the owner's terminal, it asks the command to run it.
+        state.canAnswer = true
+        _ = state.press(.bringHome, width: 132)
+        #expect(state.takeHome() == TermHomeRequest(run: "0a3c9", project: "/Users/chris/code/app"))
+        #expect(state.takeHome() == nil)
+    }
+
+    @Test func aRunningRunIsNotBroughtHome() {
+        var state = TermRunTests.busyRun()
+        state.canAnswer = true
+        _ = state.press(.bringHome, width: 80)
+        #expect(state.takeHome() == nil)
+        #expect(state.message?.text.contains("still running") == true)
+    }
+
+    @Test func narrowGlanceFoldsOldRunsToOneLine() {
+        let lines = TermRunTests.text(Self.withStranded())
+        #expect(lines.allSatisfy { $0.count <= 80 })
+        #expect(lines.contains { $0.contains("Never came home 1  0a3c9 2h ago") && $0.hasSuffix("h bring home") })
+        #expect(lines.filter { $0.contains("╭") }.count == 1)
+    }
+
+    @Test func withRunsButNoneLiveTheSentenceSaysSo() {
+        var state = Self.withStranded()
+        state.runLedger.setTurns(runtime: TermRunTests.runtime, turns: nil, current: nil, reachable: false)
+        let lines = TermRunTests.text(state)
+        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Nothing is running." })
+    }
+}

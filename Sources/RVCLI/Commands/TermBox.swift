@@ -85,6 +85,21 @@ enum TermBox {
         return TermTurnNow(state: state, since: now.since, files: now.files, names: now.names)
     }
 
+    /// Runs this rv's own `rv box done` in `project`, on this terminal,
+    /// and returns its exit status (nil when it could not start).
+    static func boxDone(in project: String) -> Int32? {
+        guard let rv = Bundle.main.executablePath ?? CommandLine.arguments.first,
+            FileManager.default.fileExists(atPath: project)
+        else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: rv)
+        process.arguments = ["box", "done"]
+        process.currentDirectoryURL = URL(fileURLWithPath: project)
+        do { try process.run() } catch { return nil }
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
     /// Runs one confirmed undo; the line says what came of it.
     static func undo(_ request: TermUndoRequest) -> (ok: Bool, line: String) {
         guard let target = target(project: request.project) else {

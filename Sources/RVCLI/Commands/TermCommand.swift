@@ -255,6 +255,11 @@ enum TermLoop {
                     state.finish(request, ok: outcome.ok, line: outcome.line)
                     sources.refresh(&state)
                 }
+                if let home = state.takeHome() {
+                    let outcome = await bringHome(home)
+                    state.finishHome(ok: outcome.ok, line: outcome.line)
+                    sources.refresh(&state)
+                }
                 if let undo = state.takeUndo() {
                     draw(state, palette: palette)
                     let outcome = TermBox.undo(undo)
@@ -286,6 +291,27 @@ enum TermLoop {
         TermTerminal.dropTypedAhead()
         TermTerminal.resumeKeys()
         return outcome
+    }
+
+    /// Runs `rv box done` in a finished run's folder on the normal
+    /// screen, where its review asks keep or drop, then takes the screen
+    /// back.
+    static func bringHome(_ request: TermHomeRequest) async -> (ok: Bool, line: String) {
+        await TermTerminal.pauseKeys()
+        TermTerminal.restore()
+        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  cd \(request.project) && rv box done\n\n")
+        let status = TermBox.boxDone(in: request.project)
+        let ok = status == 0
+        let line = ok ? "Run \(request.run) came home" : "Run \(request.run) did not come home; nothing changed here"
+        if !ok {
+            TermTerminal.write("\n\(CommandVocabulary.Glyph.stopped.rawValue) \(line)\n"
+                + "\(CommandVocabulary.Glyph.next.rawValue) press return to go back to rv term\n")
+            await TermTerminal.waitForReturn()
+        }
+        _ = TermTerminal.engage()
+        TermTerminal.dropTypedAhead()
+        TermTerminal.resumeKeys()
+        return (ok, line)
     }
 
     static func draw(_ state: TermState, palette: TermPaint.Palette) {
@@ -337,6 +363,7 @@ enum TermKey: Equatable, Sendable {
             case UInt8(ascii: "q"): return .input(.quit)
             case UInt8(ascii: "u"): return .input(.undo)
             case UInt8(ascii: "b"): return .input(.boxOnly)
+            case UInt8(ascii: "h"): return .input(.bringHome)
             case 0x03, 0x04: return .exit
             default: return .other
             }
