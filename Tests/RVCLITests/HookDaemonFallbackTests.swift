@@ -9,6 +9,7 @@ import RVXPC
 
 /// Swift twin of `Sources/rv-c/tests/hook_fallback_test.c`: a daemon miss
 /// is classified and rendered per `RV_HOOK_WHEN_DOWN`, never one generic deny.
+@Suite(.timeLimit(.minutes(5)))
 struct HookDaemonFallbackTests {
     private static let unreachable = HookDaemonFallback.message(for: .unreachable, owner: .unknown)
 

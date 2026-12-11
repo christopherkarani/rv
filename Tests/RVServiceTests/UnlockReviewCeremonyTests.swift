@@ -15,7 +15,7 @@ import Synchronization
 /// grants exactly what the terminal would (one grant, or one exact-command
 /// allowlist entry plus the grant), writes the same audit rows first, and
 /// only for the pinned operator UI, once per code, before the code expires.
-@Suite("Unlock review (K2)")
+@Suite("Unlock review (K2)", .timeLimit(.minutes(3)))
 struct UnlockReviewCeremonyTests {
     private let start = Date(timeIntervalSince1970: 1_700_000_000)
     private let pushRule = RuleID(pack: .coreGit, pattern: "push-force")

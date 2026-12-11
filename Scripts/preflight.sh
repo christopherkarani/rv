@@ -72,6 +72,7 @@ Available checks:
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
+  unwired-api           No Sources API whose only callers are tests (allowlist: Scripts/unwired-api.allow)
 EOF
 }
 
@@ -642,6 +643,18 @@ check_agent_rule() {
   return 1
 }
 
+check_unwired_api() {
+  # Same shape as check_agent_rule; see Scripts/unwired-api.py.
+  local output
+  if output=$(python3 "$ROOT/Scripts/unwired-api.py" 2>&1); then
+    if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "unwired-api"; fi
+    return 0
+  fi
+  printf "  %b✗ %s%b\n" "$RED" "unwired-api" "$NC"
+  echo "$output" | tail -n +2 | head -40 | indent
+  return 1
+}
+
 # ─── Check registry ──────────────────────────────────────────────────────────
 
 ALL_CHECKS=(
@@ -674,6 +687,7 @@ ALL_CHECKS=(
   hook-wire
   corpus-landmines-full
   agent-text-refs
+  unwired-api
 )
 
 run_check() {
@@ -707,6 +721,7 @@ run_check() {
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
     agent-text-refs) check_agent_rule agent-text-refs ;;
+    unwired-api) check_unwired_api ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

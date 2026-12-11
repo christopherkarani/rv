@@ -105,7 +105,7 @@ private func expectLateReview(_ result: EvaluationResult, home: HomeDirectory, j
 /// the agent bridge, approval-path peeks) bound the judge, and only the
 /// judge: the rule verdict never turns indeterminate because of it, and a
 /// stuck prediction answers review within the bound.
-@Suite("Judge bound on non-hook doors")
+@Suite("Judge bound on non-hook doors", .timeLimit(.minutes(3)))
 struct JudgeNonHookBoundTests {
     /// Shorter than the production `nonHookBudget`, with seconds of slack
     /// for the evaluation that runs before the judge on a starved runner:
