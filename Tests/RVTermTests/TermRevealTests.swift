@@ -84,3 +84,29 @@ struct TermRevealTests {
         #expect(state.reveal.moving(now: state.now))
     }
 }
+
+@Suite("rv term quiet turns")
+struct TermQuietTurnTests {
+    static let now = TermRunTests.now
+
+    @Test func aBusyTurnQuietForFifteenMinutesReadsAsWaiting() {
+        var state = TermRunTests.busyRun()  // last wall line 120 s ago
+        state.setTurns(runtime: TermRunTests.runtime, turns: nil,
+                       current: TermTurnNow(state: .busy, since: Self.now.addingTimeInterval(-3_600)), reachable: true)
+        #expect(state.runs.first?.status == .working)
+        state.tick(Self.now.addingTimeInterval(TermRun.quietAfter), calendar: TermRunTests.calendar)
+        #expect(state.runs.first?.status == .idle)
+        // Files changing in the turn keep it working.
+        state.setTurns(runtime: TermRunTests.runtime, turns: nil,
+                       current: TermTurnNow(state: .busy, since: Self.now.addingTimeInterval(-3_600), files: 1), reachable: true)
+        #expect(state.runs.first?.status == .working)
+    }
+
+    @Test func wideGlanceShowsTheRunsWallUnderItsSteps() {
+        let state = TermRunTests.busyRun()
+        let lines = TermRunTests.text(state, width: 130, height: 34)
+        #expect(lines.contains { $0.contains("│ Wall  what crossed the box wall") })
+        #expect(lines.contains { $0.contains("registry.npmjs.org") })
+        #expect(lines.contains { $0.contains("OPENAI_API_KEY") })
+    }
+}

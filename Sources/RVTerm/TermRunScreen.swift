@@ -26,7 +26,7 @@ public enum TermRunScreen {
         if let first = earlier.first, let last = earlier.last {
             let files = earlier.reduce(0) { $0 + $1.files }
             let which = earlier.count == 1 ? "turn \(first.number)" : "turns \(first.number)–\(last.number)"
-            out.append([TermSpan("▸ ", .ghost), TermSpan("· ", .ghost), TermSpan(which, .mute),
+            out.append([TermSpan("▸ ", .ghost), TermSpan("↺ ", .mute), TermSpan(which, .mute),
                         TermSpan("  from earlier runs in this box · \(files == 1 ? "1 file" : "\(files) files")", .ghost)])
         }
         for turn in run.ownTurns {

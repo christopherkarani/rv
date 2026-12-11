@@ -84,9 +84,19 @@ enum TermGlance {
             right: run.isRunning ? [TermSpan("⏎", .soft, bold: true), TermSpan(" open", .ghost)]
                 : [TermSpan("h", .soft, bold: true), TermSpan(" bring home", .ghost)],
             width: paneWidth), []]
+        // Steps, then the run's wall filling the room under them (newest
+        // last), then how its work comes home.
         let tail = paneTail(run, state: state)
-        let room = bottom - top - lines.count - (tail.isEmpty ? 0 : tail.count + 1)
-        lines += TermRunScreen.stepLines(run, state: state, width: paneWidth).suffix(max(0, room))
+        let tailRows = tail.isEmpty ? 0 : tail.count + 1
+        let steps = TermRunScreen.stepLines(run, state: state, width: paneWidth, inline: false)
+        lines += steps.suffix(max(1, min(steps.count, (bottom - top - lines.count - tailRows) / 2)))
+        let wall = TermRunScreen.wallLines(run, state: state)
+        let wallRoom = bottom - top - lines.count - tailRows - 2
+        if wallRoom >= 1 {
+            lines += [[], TermRunScreen.wallHeader(run, state: state, width: paneWidth)]
+            lines += wall.isEmpty ? [[TermSpan("Nothing crossed the box wall yet.", .mute)]]
+                : wall.suffix(wallRoom).map { TermRunScreen.wallLine($0, state: state, width: paneWidth, indent: false) }
+        }
         if !tail.isEmpty { lines += [[]] + tail }
         for (offset, line) in lines.enumerated() where top + offset < bottom {
             canvas.segs(x, top + offset, line, limit: paneWidth)
@@ -271,7 +281,7 @@ enum TermGlance {
                         TermSpan(" " + TermScreen.clock(stop.time, calendar: state.calendar, seconds: false) + "  ", .mute)]
             let tail = [TermSpan(" · \(stop.agent)" + (stop.event == .stopped ? " · stopped" : " · would stop"), .mute),
                         TermSpan("   ⏎", .soft, bold: true), TermSpan(" why", .ghost)]
-            let room = width - 6 - TermScreen.length(head) - TermScreen.length(tail)
+            let room = min(48, width - 6 - TermScreen.length(head) - TermScreen.length(tail))
             canvas.segs(3, y + 3, head + [TermSpan(TermScreen.fit(stop.display, max(8, room)), .fg)] + tail, limit: width - 6)
         } else if let latest = state.rows.last(where: { $0.run == nil }) {
             canvas.segs(3, y + 3, [

@@ -88,7 +88,9 @@ public struct TermRunLedger: Equatable, Sendable {
                 fact.stranded = true
             }
             let mine = fact.ended == nil ? asks.filter { Self.ask($0, belongsTo: fact.project) } : []
-            return TermRun(facts: fact, lines: lines, asks: mine)
+            var run = TermRun(facts: fact, lines: lines, asks: mine)
+            run.asOf = now
+            return run
         }
         .sorted { ($0.isRunning ? 1 : 0, $0.facts.started) > ($1.isRunning ? 1 : 0, $1.facts.started) }
     }

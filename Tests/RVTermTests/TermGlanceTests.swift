@@ -25,7 +25,7 @@ struct TermGlanceTests {
         #expect(lines.contains { $0.contains("Never came home  1") })
         #expect(lines.contains { $0.contains("○ 0a3c9  claude") && $0.hasSuffix("2h ago │") || $0.contains("○ 0a3c9") })
         #expect(lines.contains { $0.contains("│ ▾ ⠋ turn 4  working · 4 files so far") })
-        #expect(lines.contains { $0.contains("│     07:58:00  gh    GET /repos/a/b/pulls/731") })
+        #expect(lines.contains { $0.contains("│   07:58:00  gh    GET /repos/a/b/pulls/731") })
         #expect(lines.contains { $0.contains("│ Home      rv box done  when it finishes") })
     }
 
@@ -105,7 +105,7 @@ struct TermRunAccuracyTests {
         ], current: TermTurnNow(state: .busy, since: Self.now.addingTimeInterval(-60), files: 0, names: []))
         _ = state.press(.enter, width: 80)
         let page = TermRunTests.text(state)
-        #expect(page.contains { $0.contains("· turn 1  from earlier runs in this box · 4 files") })
+        #expect(page.contains { $0.contains("↺ turn 1  from earlier runs in this box · 4 files") })
         // Turn 2 began when this run did, not when turn 1 ended two hours ago.
         #expect(page.contains { $0.contains("✓ turn 2  1 file · index.html") && $0.contains("[2m 04s]") })
         #expect(page.contains { $0.contains("turn 3  working") && $0.hasSuffix("1m 00s") })

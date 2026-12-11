@@ -213,10 +213,26 @@ public struct TermRun: Equatable, Sendable {
         if facts.ended != nil { return .finished }
         if !asks.isEmpty { return .needsYou }
         switch facts.current?.state {
-        case .busy: return .working
+        case .busy: return quietTooLong ? .idle : .working
         case .idle: return .idle
         case .unknown, nil: return .running
         }
+    }
+
+    /// A busy turn this quiet is taken as over: no file changed and
+    /// nothing crossed the wall for this long. An older agent image never
+    /// marks idle after a turn that changed nothing, so its box would say
+    /// "working" for hours.
+    public static let quietAfter: TimeInterval = 15 * 60
+
+    /// When the status was read; set by the ledger from its clock.
+    var asOf: Date?
+
+    var quietTooLong: Bool {
+        guard let now = asOf, let current = facts.current, current.state == .busy, current.files == 0 else { return false }
+        let since = current.since ?? facts.started
+        let last = max(since, lines.last?.time ?? since)
+        return now.timeIntervalSince(last) >= Self.quietAfter
     }
 
     /// How long it ran, or has run so far.
