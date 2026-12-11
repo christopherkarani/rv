@@ -17,62 +17,9 @@ public enum TermRunScreen {
         return String(spinner[max(0, frame)])
     }
 
-    // MARK: - The page
-
-    static func page(_ canvas: inout TermCanvas, _ state: TermState, _ run: TermRun, calendar: Calendar) {
-        let width = canvas.width
-        let height = canvas.height
-        canvas.segs(1, 0, [
-            TermSpan("◆ rv", .fg, bold: true), TermSpan(" / ", .ghost), TermSpan(host(state), .soft), TermSpan(" / ", .ghost),
-            TermSpan("run \(run.id)", .fg, bold: true),
-        ])
-        canvas.segs(width - 10, 0, [TermSpan("esc", .soft, bold: true), TermSpan(" back", .ghost)])
-        canvas.put(0, 1, String(repeating: "─", count: width), .hair)
-        var y = 3
-        let columns = [("Status", 14), ("Agent", 10), ("Project", 14), ("Box", 11), ("Duration", 10)]
-        var x = 3
-        for (label, size) in columns {
-            canvas.put(x, y, label, .mute)
-            x += size
-        }
-        x = 3
-        let status = statusSpans(run, now: state.now)
-        canvas.segs(x, y + 1, status, limit: 13)
-        x += 14
-        canvas.put(x, y + 1, TermScreen.fit(run.facts.agent, 9), .fg)
-        x += 10
-        canvas.put(x, y + 1, TermScreen.fit(home(run.facts.project), 13), .fg)
-        x += 14
-        canvas.put(x, y + 1, TermScreen.fit(run.facts.wall, 10), .fg)
-        x += 11
-        canvas.put(x, y + 1, duration(run.duration(now: state.now)), .fg)
-        y += 3
-        let right: [TermSpan] = run.isRunning
-            ? [TermSpan("●", .ok), TermSpan(" live", .mute)]
-            : [TermSpan("\(run.facts.turns.count) \(run.facts.turns.count == 1 ? "turn" : "turns")", .mute)]
-        canvas.segs(3, y, [TermSpan("Turns", .fg, bold: true), TermSpan("  " + run.totals, .mute)], limit: width - 14)
-        canvas.segs(width - 3 - TermScreen.length(right), y, right)
-        y += 1
-        let bottom = height - 2
-        let tail = receiptLines(run, state: state)
-        let room = bottom - y - (tail.isEmpty ? 0 : tail.count + 1)
-        let steps = stepLines(run, state: state, width: width - 6)
-        for line in steps.suffix(max(0, room)) {
-            canvas.segs(3, y, line, limit: width - 4)
-            y += 1
-        }
-        if !tail.isEmpty {
-            y += 1
-            for line in tail where y < bottom {
-                canvas.segs(3, y, line, limit: width - 4)
-                y += 1
-            }
-        }
-        footer(&canvas, state, run, row: height - 1)
-    }
-
     /// The steps: folded turns, then the open one with its lines.
-    static func stepLines(_ run: TermRun, state: TermState, width: Int) -> [[TermSpan]] {
+    /// `inline` puts each turn's stops under it (no wall beside the steps).
+    static func stepLines(_ run: TermRun, state: TermState, width: Int, inline: Bool = true) -> [[TermSpan]] {
         var out: [[TermSpan]] = []
         let filter = state.wouldStopsOnly
         let earlier = run.earlierTurns
@@ -87,11 +34,18 @@ public enum TermRunScreen {
             let took = turn.ended.timeIntervalSince(start)
             let label = turn.kind == .start ? "start" : "turn \(turn.number)"
             let wall = wallSummary(run.lines(in: turn))
-            out.append(aligned([
-                TermSpan("▸ ", .ghost), TermSpan("✓ ", .ok), TermSpan(label, .fg),
-                TermSpan("  " + turn.summary + (wall.isEmpty ? "" : " · " + wall), .mute),
+            // A turn that just ended: the shimmer crosses its name, then
+            // it stays bright until it settles.
+            var name = [TermSpan(label, .fg)]
+            var rest: TermInk = .mute
+            if case .lit(let elapsed) = state.reveal.phase(of: turn, runtime: run.facts.runtime, now: state.now) {
+                name = elapsed < TermReveal.shimmer ? shimmer(label, elapsed: elapsed) : [TermSpan(label, .fg, bold: true)]
+                rest = .soft
+            }
+            out.append(aligned([TermSpan("▸ ", .ghost), TermSpan("✓ ", .ok, bold: rest == .soft)] + name + [
+                TermSpan("  " + turn.summary + (wall.isEmpty ? "" : " · " + wall), rest),
             ], right: [TermSpan("[\(duration(took))]", .mute)], width: width))
-            for line in run.lines(in: turn) where line.verdict != .ran {
+            for line in run.lines(in: turn) where inline && line.verdict != .ran {
                 out.append(wallLine(line, state: state, width: width))
             }
         }
@@ -109,7 +63,7 @@ public enum TermRunScreen {
                 TermSpan("▾ ", .ghost), busy ? TermSpan(spin(state.now) + " ", .watch) : TermSpan("○ ", .mute),
                 TermSpan("turn \((run.facts.turns.last?.number ?? 0) + 1)", .fg), TermSpan("  " + words, .mute),
             ], right: [TermSpan(duration(state.now.timeIntervalSince(since)), .mute)], width: width))
-            for line in current { out.append(wallLine(line, state: state, width: width)) }
+            for line in current where inline { out.append(wallLine(line, state: state, width: width)) }
             for ask in run.asks.prefix(2) {
                 out.append([TermSpan("  ⏺ ", .agent, bold: true), TermSpan(TermScreen.clock(ask.since, calendar: state.calendar, seconds: true), .mute),
                             TermSpan("  " + TermScreen.fit(ask.summary, width - 24), .fg)])
@@ -118,9 +72,9 @@ public enum TermRunScreen {
             }
         } else {
             // A finished run keeps what was stopped after its last turn.
-            for line in current where line.verdict != .ran { out.append(wallLine(line, state: state, width: width)) }
+            for line in current where inline && line.verdict != .ran { out.append(wallLine(line, state: state, width: width)) }
         }
-        if out.isEmpty { out.append([TermSpan("  Nothing crossed the box wall yet.", .mute)]) }
+        if out.isEmpty { out.append([TermSpan(inline ? "  Nothing crossed the box wall yet." : "  No turns yet.", .mute)]) }
         return out
     }
 
@@ -137,8 +91,8 @@ public enum TermRunScreen {
     }
 
     /// `  ✕ 20:33:11  net   paste.rs · stopped        18 KB`
-    static func wallLine(_ line: TermWallLine, state: TermState, width: Int) -> [TermSpan] {
-        let mark: TermSpan = switch line.verdict {
+    static func wallLine(_ line: TermWallLine, state: TermState, width: Int, indent: Bool = true) -> [TermSpan] {
+        var mark: TermSpan = switch line.verdict {
         case .ran: TermSpan("  ", .ghost)
         case .wouldStop: TermSpan("◐ ", .watch, bold: true)
         case .stopped: TermSpan("✕ ", .stop, bold: true)
@@ -147,35 +101,24 @@ public enum TermRunScreen {
         var detail = line.detail ?? ""
         if line.count > 1 { detail += detail.isEmpty ? "×\(line.count)" : " · ×\(line.count)" }
         if !detail.isEmpty { right = [TermSpan(detail, .mute)] }
-        var left = [TermSpan("  "), mark, TermSpan(TermScreen.clock(line.time, calendar: state.calendar, seconds: true), .mute),
-                    TermSpan("  " + TermScreen.pad(line.kind.rawValue, 4) + "  ", .mute), TermSpan(line.subject, .fg)]
-        if let note = line.note { left.append(TermSpan(" " + note, .mute)) }
-        return aligned(left, right: right, width: width)
-    }
-
-    /// The receipt once the agent finished: what changed, what was
-    /// stopped, and the three commands.
-    static func receiptLines(_ run: TermRun, state: TermState) -> [[TermSpan]] {
-        guard !run.isRunning else {
-            guard let message = state.message else { return [] }
-            var lines = [[TermSpan(message.text, .fg)]]
-            if let command = message.command { lines.append([TermSpan("> ", .mute), TermSpan(command, .go)]) }
-            return lines
+        // New: lit for a moment (bright, a › for a line that went
+        // through), then a softer beat, then settled.
+        var time: TermInk = .mute
+        var kind: TermInk = .mute
+        var bold = false
+        if case .lit(let elapsed) = state.reveal.phase(of: line, now: state.now) {
+            let strong = elapsed < TermReveal.lit * 0.6
+            if strong, line.verdict == .ran { mark = TermSpan("› ", .ok, bold: true) }
+            time = strong ? .fg : .soft
+            kind = strong ? .soft : .mute
+            bold = strong
         }
-        var counts: [TermSpan] = [TermSpan("✓ ", .ok), TermSpan("\(run.files == 1 ? "1 file" : "\(run.files) files") changed", .fg)]
-        if run.stops > 0 { counts += [TermSpan("   ✕ ", .stop), TermSpan("\(run.stops) stopped", .fg)] }
-        var tail: [String] = []
-        if run.sites > 0 { tail.append(run.sites == 1 ? "1 site" : "\(run.sites) sites") }
-        if run.keys > 0 { tail.append(run.keys == 1 ? "1 key" : "\(run.keys) keys") }
-        if !tail.isEmpty { counts.append(TermSpan("   " + tail.joined(separator: " · "), .mute)) }
-        return [
-            [TermSpan("◆ \(run.facts.agent)", .fg, bold: true), TermSpan(" finished", .fg),
-             TermSpan(" · \(duration(run.duration(now: state.now))) in the box", .mute)],
-            counts,
-            [],
-            [TermSpan("Bring home:  ", .fg), TermSpan("rv box done", .go),
-             TermSpan("   in \(home(run.facts.project))", .mute)],
-        ]
+        let noteInk: TermInk = line.verdict == .stopped ? .stop : line.verdict == .wouldStop ? .watch : bold ? .soft : .mute
+        var left = [TermSpan(indent ? "  " : ""), mark, TermSpan(TermScreen.clock(line.time, calendar: state.calendar, seconds: true), time),
+                    TermSpan("  " + TermScreen.pad(line.kind.rawValue, 4) + "  ", kind),
+                    TermSpan(line.subject, line.verdict == .stopped ? .stop : .fg, bold: bold)]
+        if let note = line.note { left.append(TermSpan(" " + note, noteInk)) }
+        return aligned(left, right: right, width: width)
     }
 
     static func footer(_ canvas: inout TermCanvas, _ state: TermState, _ run: TermRun, row: Int) {
@@ -241,16 +184,6 @@ public enum TermRunScreen {
     }
 
     // MARK: - Words
-
-    static func statusSpans(_ run: TermRun, now: Date) -> [TermSpan] {
-        switch run.status {
-        case .working: [TermSpan("● ", .watch), TermSpan("Working", .fg, bold: true)]
-        case .running: [TermSpan("● ", .watch), TermSpan("Running", .fg, bold: true)]
-        case .idle: [TermSpan("○ ", .mute), TermSpan("Idle", .fg, bold: true)]
-        case .needsYou: [TermSpan("⏺ ", .agent), TermSpan("Needs you", .fg, bold: true)]
-        case .finished: [TermSpan("● ", .ok), TermSpan("Finished", .fg, bold: true)]
-        }
-    }
 
     /// Right-aligns `right` against `width`.
     static func aligned(_ left: [TermSpan], right: [TermSpan], width: Int) -> [TermSpan] {

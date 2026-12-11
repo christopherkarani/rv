@@ -22,8 +22,16 @@ public struct TermUndoRequest: Equatable, Sendable {
 }
 
 extension TermState {
-    /// Runs, running first.
-    public var runs: [TermRun] { runLedger.runs(asks: waiting, now: now) }
+    /// Runs, running first, as they show now: a line or turn waiting for
+    /// its moment (`TermReveal`) is not on them yet.
+    public var runs: [TermRun] { runLedger.runs(asks: waiting, now: now).map { reveal.visible($0, now: now) } }
+
+    /// The guest's turns for a run (`TermRunLedger.setTurns`), each new
+    /// one given its moment.
+    public mutating func setTurns(runtime: String, turns: [TermTurn]?, current: TermTurnNow?, reachable: Bool? = nil) {
+        runLedger.setTurns(runtime: runtime, turns: turns, current: current, reachable: reachable)
+        reveal.observe(runLedger.runs(asks: waiting, now: now), now: now)
+    }
 
     /// Glance's runs: the live ones, the ones that never came home this
     /// week, then up to three finished ones from the week.
@@ -40,7 +48,7 @@ extension TermState {
 
     /// Whether a spinner is on screen, so the loop redraws between reads.
     public var animating: Bool {
-        runs.contains { $0.isRunning && $0.status != .idle }
+        reveal.moving(now: now) || runs.contains { $0.isRunning && $0.status != .idle }
     }
 
     /// The run page's run.

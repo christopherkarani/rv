@@ -219,6 +219,8 @@ public struct TermState: Equatable, Sendable {
     public var hostName: String?
     /// Box runs, from the audit log and the guest.
     public var runLedger = TermRunLedger()
+    /// When each new wall line and turn appears, so none flashes past.
+    public internal(set) var reveal = TermReveal()
     /// The run page on screen (a run's short id); nil shows the view.
     public internal(set) var openRun: String?
     /// Which run Glance's ⏎ opens, counted in `glanceRuns`.
@@ -270,6 +272,7 @@ public struct TermState: Equatable, Sendable {
         let before = runLedger.wall
         runLedger.absorb(events)
         insertBoxRows(after: before)
+        reveal.observe(runLedger.runs(asks: waiting, now: now), now: now)
         for event in events {
             guard let mark = TermMark(event) else { continue }
             switch mark.verdict {

@@ -166,10 +166,17 @@ struct TermRunTests {
         #expect(state.openRun == "cc8a1")
         let page = Self.text(state)
         #expect(page[0].hasPrefix(" ◆ rv / this Mac / run cc8a1"))
-        #expect(page.contains { $0.contains("● Working     claude    ~/code/app    micro-VM   12m 04s") })
-        #expect(page.contains { $0.contains("▸ ✓ turn 1  3 files · clock.ts, clock.spec.ts, a") && $0.hasSuffix("[1m 14s]") })
+        #expect(page.contains { $0.contains("⠋ claude is working in ~/code/app") && $0.hasSuffix("turn 4 · 12m 04s") })
+        #expect(page.contains { $0.contains("micro-VM · started 07:47 · 10 files so far · 1 site · 1 key · 0 stopped") })
+        #expect(page.contains { $0.contains("▸ ✓ turn 2  1 file · Package.swift") && $0.hasSuffix("[50s]") })
         #expect(page.contains { $0.contains("turn 4  working · 4 files so far") })
         #expect(page.contains { $0.contains("key   OPENAI_API_KEY → api.openai.com") && $0.hasSuffix("200 · ×2") })
+        let wide = Self.text(state, width: 130, height: 30)
+        #expect(wide.contains { $0.contains("▸ ✓ turn 1  3 files · clock.ts, clock.spec.ts, a  [1m 14s] │ Wall") == false
+            && $0.contains("▸ ✓ turn 1  3 files · clock.ts, clock.spec.ts, a") && $0.contains("[1m 14s] │") })
+        #expect(wide.contains { $0.contains("Turns  3 done") && $0.contains("│ Wall  what crossed the box wall") && $0.hasSuffix("● live") })
+        #expect(wide.contains { $0.hasPrefix("   1 ") })  // the timeline's turn numbers
+        #expect(wide.contains { $0.contains("micro-VM · run cc8a1 · started 07:47") })
         #expect(page.contains { $0.contains("gh    GET /repos/a/b/pulls/731") })
         #expect(page[23].contains("u undo turn") && page[23].contains("esc back"))
         #expect(page.allSatisfy { $0.count <= 80 })
@@ -210,10 +217,10 @@ struct TermRunTests {
         ], now: Self.now, calendar: Self.calendar)
         state.open(run: "cc8a1")
         let page = Self.text(state)
-        #expect(page.contains { $0.contains("● Finished") })
+        #expect(page.contains { $0.contains("✓ claude finished in ~/code/app") && $0.hasSuffix("3 turns · 11m 59s") })
+        #expect(page.contains { $0.contains("10 files changed") && $0.hasSuffix("1 stopped") })
         #expect(page.contains { $0.contains("✕") && $0.contains("paste.rs upload stopped") && $0.hasSuffix("18 KB") })
-        #expect(page.contains { $0.contains("◆ claude finished · 11m 59s in the box") })
-        #expect(page.contains { $0.contains("Bring home:  rv box done") })
+        #expect(page.contains { $0.contains("Home      rv box done  in ~/code/app") })
         #expect(page[23].contains("esc back") && !page[23].contains("undo"))
     }
 

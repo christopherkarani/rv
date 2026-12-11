@@ -58,7 +58,7 @@ enum TermBox {
 
     static func apply(_ answers: [Answer], to state: inout TermState) {
         for answer in answers {
-            state.runLedger.setTurns(runtime: answer.runtime, turns: answer.turns, current: answer.current,
+            state.setTurns(runtime: answer.runtime, turns: answer.turns, current: answer.current,
                                      reachable: answer.reachable)
         }
     }
