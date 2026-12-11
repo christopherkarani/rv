@@ -1,0 +1,135 @@
+name: mutation
+
+# Mutation testing of the decision core (docs/mutation-testing.md). Not a
+# required check and never a PR gate: a surviving mutant is a lead for a new
+# test, filed from the merged report, not a red build. A pull request that
+# changes the runner itself gets a small smoke run so the script is proved
+# against real `swift` before nightly depends on it.
+on:
+  pull_request:
+    paths:
+      - "Scripts/mutate.py"
+      - ".github/workflows/mutation.yml"
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+    inputs:
+      module:
+        description: "Module to mutate"
+        type: choice
+        options: [RVEngine, RVPacks, RVPolicy]
+        default: RVEngine
+      operators:
+        description: "Comma-separated operators, or 'all' (Scripts/mutate.py list --help)"
+        default: "deny-to-allow,indeterminate-to-allow,drop-early-return,negate-guard"
+      max_mutants:
+        description: "Sample at most this many per shard (empty: every mutant)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Nightly spends its budget on verdict flips and fail-closed guards first;
+  # the other operators run on demand.
+  MODULE: ${{ inputs.module || 'RVEngine' }}
+  OPERATORS: ${{ inputs.operators || 'deny-to-allow,indeterminate-to-allow,drop-early-return,negate-guard' }}
+  MAX_MUTANTS: ${{ github.event_name == 'pull_request' && '4' || inputs.max_mutants }}
+
+jobs:
+  mutate:
+    name: mutate ${{ matrix.shard }}/${{ strategy.job-total }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        # One shard on a pull request (smoke), eight otherwise.
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1]' || '[1,2,3,4,5,6,7,8]') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache official Swift Linux tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/swift
+          key: official-swift-${{ hashFiles('.swift-version') }}-ubuntu24.04-${{ runner.arch }}
+
+      # Restore-only, from the entry pr.yml saves on each merge to main, so
+      # every shard starts from a warm build and only recompiles mutants.
+      - name: Restore SwiftPM build
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build
+            ~/.cache/org.swift.swiftpm
+          key: swiftpm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-${{ github.sha }}
+          restore-keys: |
+            swiftpm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-
+            swiftpm-test-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Tarball runtime deps (not apt swift)
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \
+            libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libsqlite3-dev \
+            libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zip unzip zlib1g-dev
+
+      - name: Install official Swift 6.4 Linux tarball
+        run: |
+          bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Mutants in this shard
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          ops=(); [ "$OPERATORS" = all ] || ops=(--operators "$OPERATORS")
+          max=(); [ -z "$MAX_MUTANTS" ] || max=(--max-mutants "$MAX_MUTANTS")
+          Scripts/mutate.py list --module "$MODULE" "${ops[@]}" "${max[@]}" --shard "$SHARD"
+
+      # 300 minutes of mutants, then the report: a shard that runs out of
+      # time marks the rest "not-run" rather than losing what it measured.
+      - name: Run mutants
+        env:
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: |
+          ops=(); [ "$OPERATORS" = all ] || ops=(--operators "$OPERATORS")
+          max=(); [ -z "$MAX_MUTANTS" ] || max=(--max-mutants "$MAX_MUTANTS")
+          Scripts/mutate.py run --module "$MODULE" "${ops[@]}" "${max[@]}" \
+            --shard "$SHARD" --budget-minutes 300 \
+            --out "mutation-$MODULE-${{ matrix.shard }}.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload shard report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-shard-${{ matrix.shard }}
+          path: mutation-*.json
+          if-no-files-found: warn
+
+  report:
+    name: merged report
+    needs: mutate
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutation-shard-*
+          merge-multiple: true
+          path: shards
+      - name: Merge
+        run: |
+          Scripts/mutate.py merge shards/*.json --out "mutation-$MODULE.json" --summary "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: mutation-*.json
