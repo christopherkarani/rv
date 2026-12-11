@@ -4,7 +4,7 @@ import Synchronization
 import RVDomain
 @testable import RVService
 
-@Suite("Exact owner authorization")
+@Suite("Exact owner authorization", .timeLimit(.minutes(3)))
 struct ControlAuthorizationTests {
     private struct Authenticator: OwnerAuthenticating {
         let accepted: Bool

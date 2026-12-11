@@ -13,6 +13,8 @@ import RVTUI
 /// Help surfaces reachable via `rv`, `rv help …`, or `<cmd> --help`.
 public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case root
+    /// `rv help all`: every command, the hidden ones too.
+    case all
     case help
     case test
     case `try`
@@ -57,7 +59,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case report
     case run
     case opencode
-    /// `rv claude`, `rv codex`, `rv agy`.
+    /// `rv claude`, `rv codex`, `rv agy`, `rv pi`.
     case agents
     case workspace
     case box
@@ -81,6 +83,7 @@ public enum HelpDispatch {
             let path = arguments.dropFirst().filter { isHelpFlag($0) == false }
             if path.isEmpty { return .root }
             if path == [help] { return .help }
+            if path == [allWord] { return .all }
             // A passthrough command (`rv help box list`) keeps its own page.
             return (0...path.count).reversed().lazy.compactMap { page(before: path.prefix($0)) }.first ?? .root
         }
@@ -99,6 +102,7 @@ public enum HelpDispatch {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         stdoutIsTTY: Bool? = nil
     ) -> Bool {
+        let search = HelpSearch.query(arguments: arguments)
         guard let topic = topic(arguments: arguments) else { return false }
         let ttyOut = stdoutIsTTY ?? CLIProcess.stdoutIsTTY()
         let probe = ThemeProbeFactory.make(
@@ -122,6 +126,10 @@ public enum HelpDispatch {
             palette = colorOffPalette
         case .pretty(let painted):
             palette = painted
+        }
+        if let search {
+            CommandContext.writeStdout(HelpSearch.text(search, palette: palette))
+            return true
         }
         CommandContext.writeStdout(text(topic, palette: palette))
         return true
@@ -164,6 +172,9 @@ public enum HelpDispatch {
         return page
     }
 
+    /// `rv help all`.
+    static let allWord = "all"
+
     private static func isHelpFlag(_ token: String) -> Bool {
         token == "-h" || token == "--help"
     }
@@ -175,6 +186,7 @@ extension HelpTopic {
     var commands: [ParsableCommand.Type] {
         switch self {
         case .root: [RV.self]
+        case .all: []
         case .help: []
         case .test: [Test.self]
         case .`try`: [Try.self]
@@ -219,7 +231,7 @@ extension HelpTopic {
         case .report: [ReportCommand.self]
         case .run: [Run.self]
         case .opencode: [OpenCode.self]
-        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self]
+        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self, PiCommand.self]
         case .workspace: [Workspace.self]
         case .box: [BoxCommand.self]
         case .`operator`: [Operator.self]

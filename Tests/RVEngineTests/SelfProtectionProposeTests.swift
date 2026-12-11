@@ -21,6 +21,11 @@ struct SelfProtectionProposeTests {
         "rv protect off redis --propose",
         "rv rule \"never force-push to main\"",
         "rv rule \"ask before git reset --hard\" --repo",
+        // The second cut: a sentence given to protect is rv rule, which
+        // only tightens (an allow is refused).
+        "rv protect \"never force-push to main\"",
+        "rv protect never force-push to main",
+        "rv protect \"stop anything that turns off the firewall\"",
     ])
     func agentsMayPropose(_ command: String) {
         #expect(SelfProtectionGuard.weakensPolicy(ShellCommand(rawValue: command)) == false)
@@ -49,6 +54,8 @@ struct SelfProtectionProposeTests {
         "rv protect redis off -- --propose",
         "rv protect redis $OFF --propose",
         "rv protect --propose redis off",
+        "rv protect never force-push to main off",
+        "rv protect \"never force-push to main\" off",
         "rv rule undo",
         "rv rule --repo undo",
         "rv rule $VERB",

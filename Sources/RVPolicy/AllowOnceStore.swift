@@ -424,7 +424,7 @@ public actor AllowOnceStore {
         guard allowsInteractiveAllowOnce(tty) else { throw AllowOnceError.ttyRequired }
         try withFileLock {
             liveUnlockCodes.removeAll()
-            try writeRecords(AllowOnceLedger.keepConsumed(records: loadRecords(), now: now))
+            _ = try writeRecords(AllowOnceLedger.keepConsumed(records: loadRecords(), now: now))
         }
     }
 
@@ -508,7 +508,9 @@ public actor AllowOnceStore {
             try store.save(lines: lines)
             ledgerCache = store.stamp().map { LedgerCache(stamp: $0, records: saved, lines: lines) }
             return saved
-        } catch is FileLockedJSONLStoreError {
+        } catch {
+            // Everything above throws FileLockedJSONLStoreError (typed), so
+            // this catches exactly that.
             // RVFileStore boundary: every save failure (encode or IO) becomes
             // the domain persistence error, so withFileLock only ever sees
             // lock-acquisition or lock-setup failures (FileLockedJSONLStoreError),

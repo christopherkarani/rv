@@ -49,13 +49,13 @@ struct StatusCommandTests {
         ))
         #expect(text == """
 
-              ◆ rv   ◐ watching 6 agents                         0.3.0
+              ◆ rv  ◐ watching 6 agents · 0.3.0
 
               today     3 would stop  ·  0 stopped
               last      2m  claude   core.git:push-force   ◐ would stop
               secrets   2 locked  ·  console ● connected
 
-              → rv log   see what rv saw today
+              > See what rv saw today: rv log
 
             """)
     }
@@ -70,13 +70,13 @@ struct StatusCommandTests {
         ))
         #expect(text == """
 
-              ◆ rv   ● guarding 1 agent                          0.3.0
+              ◆ rv  ● guarding 1 agent · 0.3.0
 
               today     412 commands checked  ·  0 would stop  ·  1 stopped
               last      2h  claude   core.git:reset-hard   ✕ stopped
               secrets   0 locked  ·  console not connected
 
-              → rv log   see what rv saw today
+              > See what rv saw today: rv log
 
             """)
     }
@@ -86,9 +86,9 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .enforce, .codex: .enforce, .cursor: .observe],
             events: [], secrets: 1, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv   ● guarding 2 agents  ·  ◐ watching 1"))
+        #expect(text.contains("◆ rv  ● guarding 2 agents  ·  ◐ watching 1 · 0.3.0"))
         #expect(text.contains("last      nothing stopped this week"))
-        #expect(text.hasSuffix("  → rv doctor   check every part of rv\n"))
+        #expect(text.hasSuffix("  > Check every part of rv: rv doctor\n"))
     }
 
     @Test func rvdDownSaysSoAndNamesTheRestart() {
@@ -96,16 +96,16 @@ struct StatusCommandTests {
             version: "0.3.0", service: .down, agents: [.claude: .observe],
             events: [Self.watchedPush], secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv   ✕ rvd is not running"))
-        #expect(text.hasSuffix("  → rv service restart   rv can't check commands until it runs\n"))
+        #expect(text.contains("◆ rv  ✕ rvd is not running"))
+        #expect(text.hasSuffix("  > rv can't check commands until it runs: rv service restart\n"))
     }
 
     @Test func notSetUpPointsAtSetup() {
         let text = Self.render(StatusInputs(
             version: "0.3.0", service: .notInstalled, agents: [:], events: [], secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv   ○ not set up"))
-        #expect(text.hasSuffix("  → rv setup   cover your agents\n"))
+        #expect(text.contains("◆ rv  ○ not set up"))
+        #expect(text.hasSuffix("  > Cover your agents: rv setup\n"))
     }
 
     @Test func runningWithNoAgentsPointsAtSetup() {
@@ -113,7 +113,7 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [:], events: [], secrets: 0, consoleConnected: false
         ))
         #expect(text.contains("● running, no agents connected"))
-        #expect(text.hasSuffix("  → rv setup   connect your agents\n"))
+        #expect(text.hasSuffix("  > Connect your agents: rv setup\n"))
     }
 
     @Test func ledgerOffSaysNothingIsCounted() {
@@ -132,7 +132,7 @@ struct StatusCommandTests {
         ))
         let lines = text.split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces).isEmpty == false }
         #expect(lines.count == 5)
-        #expect(lines.last?.contains("→ rv log") == true)
+        #expect(lines.last?.hasSuffix(": rv log") == true)
     }
 
     // MARK: - Counting

@@ -11,7 +11,7 @@ import RVDomain
 /// call is stuck on the model. Not covered: model-load waits are not
 /// admitted (JudgeGate's single-flight load), so a burst during a cold
 /// load can still delay a deny by up to the 5 s load wait.
-@Suite("Pack denies do not wait behind admitted judge calls")
+@Suite("Pack denies do not wait behind admitted judge calls", .timeLimit(.minutes(3)))
 struct JudgeDenyBypassTests {
     static let denies: [(pack: PackID, pattern: String, command: String)] = [
         (.coreSecrets, "home-rv-config", "rm ~/.config/rv/config.json"),

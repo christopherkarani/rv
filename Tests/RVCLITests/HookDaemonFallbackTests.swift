@@ -9,6 +9,7 @@ import RVXPC
 
 /// Swift twin of `Sources/rv-c/tests/hook_fallback_test.c`: a daemon miss
 /// is classified and rendered per `RV_HOOK_WHEN_DOWN`, never one generic deny.
+@Suite(.timeLimit(.minutes(5)))
 struct HookDaemonFallbackTests {
     private static let unreachable = HookDaemonFallback.message(for: .unreachable, owner: .unknown)
 
@@ -83,6 +84,12 @@ struct HookDaemonFallbackTests {
         #expect(cursorJSON["agent_message"] as? String == HookDaemonFallback.message(for: .unreachable, owner: .unknown))
         #expect(cursor.stdout.contains("Wait for the human") == false)
 
+        // rv's Pi package asks inline (or blocks with no screen); the C
+        // front door renders the same bytes (hook_fallback.c render_ask).
+        let pi = HookDaemonFallback.wire(host: .pi, failure: .unreachable, mode: .ask, owner: .unknown)
+        #expect(pi.exitCode == 0)
+        #expect(pi.stdout == "{\"decision\":\"ask\",\"reason\":\"\(Self.inJSON(Self.unreachable))\"}\n")
+
         // A slow, dropped or stopped rvd may be mid-decision: even in ask
         // mode it stops, never the requester's prompt.
         for failure in [HookDaemonFailure.timeout, .connection, .stopped] {
@@ -106,7 +113,7 @@ struct HookDaemonFallbackTests {
                 // Impersonation, malformed replies and a live-but-failed
                 // daemon never soften.
                 #expect(ask == codecDeny)
-            } else if host == .claude || host == .cursor {
+            } else if host == .claude || host == .cursor || host == .pi {
                 #expect(ask.stdout.contains("\"ask\""))
                 #expect(ask.stdout.contains(Self.inJSON(message)))
                 #expect(ask.exitCode == 0)

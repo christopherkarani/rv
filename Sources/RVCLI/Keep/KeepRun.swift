@@ -7,8 +7,8 @@ import Glibc
 import Foundation
 import RVDomain
 import RVIsolation
-import RVPolicy
 import RVTheme
+import RVPolicy
 
 /// `rv keep [NAME]`: keep the key on the clipboard (or piped on stdin).
 /// The hook guard refuses it from an agent (`SelfProtectionGuard`).
@@ -30,7 +30,7 @@ struct Keep: AsyncParsableCommand {
             name: name, secrets: .live(home: home), environment: environment,
             interactive: CLIProcess.context.map { $0.stdoutIsTTY == true } ?? KeysTerminal.current().isInteractive(),
             input: stdinIsTTY ? .clipboard(.current(environment: environment)) : .stdin(KeepRun.readStdin),
-            checker: .live, owner: .live)
+            checker: .live, owner: .live, palette: palette)
         let text = BoxInk.paint(outcome.text, palette: palette)
         if outcome.code == 0 { CommandContext.writeStdout(text) } else { CommandContext.writeStderr(text) }
         if outcome.code != 0 { throw ExitCode(outcome.code) }
@@ -123,7 +123,7 @@ enum KeepRun {
 
     static func run(
         name: String?, secrets: SecretsEnvironment, environment: [String: String], interactive: Bool,
-        input: Input, checker: KeyChecker, owner: KeepOwnerCheck
+        input: Input, checker: KeyChecker, owner: KeepOwnerCheck, palette: Palette = colorOffPalette
     ) async -> Outcome {
         let gate = KeysGate.decide(interactive: interactive, agents: AgentHostMarkers.callingHosts(in: environment))
         if let refusal = KeepScreen.gate(gate) { return Outcome(text: refusal, code: OwnerConfirmation.refusalExitCode) }
@@ -148,7 +148,7 @@ enum KeepRun {
 
         let kept: SecretsConfiguration
         switch SecretsRun.configuration(secrets) {
-        case .failure(let failure): return Outcome(text: "✕ rv keep: \(failure.message)\n", code: 1)
+        case .failure(let failure): return Outcome(text: "✕ rv keys add: \(failure.message)\n", code: 1)
         case .success(let loaded): kept = loaded
         }
         let plan: KeepPlan
@@ -160,9 +160,18 @@ enum KeepRun {
         if let refused = await owner.confirm(KeepOwnerCheck.summary([plan.name], origin: source.phrase)) {
             return Outcome(text: text + KeepScreen.ownerRefused(refused), code: OwnerConfirmation.refusalExitCode)
         }
-        switch KeepCore.keep(
+        // rv ink: the live call spins on a terminal, and the ✓ line ends
+        // with its time (only in colour, so piped text stays the same).
+        let who = plan.recognised?.provider.displayName
+        let spinner = InkSpinner.start(
+            who.map { "Checking with \($0)…" } ?? "Keeping it…", palette: palette,
+            isTerminal: palette.colorsEnabled && isatty(STDERR_FILENO) == 1)
+        let started = Date()
+        let result = KeepCore.keep(
             plan, value: value, secrets: secrets, checker: checker, description: "kept by rv keep \(source.phrase)")
-        {
+        spinner.stop()
+        let took = palette.colorsEnabled ? Date().timeIntervalSince(started) : nil
+        switch result {
         case .rejected(let check):
             return Outcome(text: text + KeepScreen.rejected(plan.recognised, check: check), code: 1)
         case .failed(let reason):
@@ -170,7 +179,7 @@ enum KeepRun {
         case .kept(let check):
             var wiped: Bool?
             if case .clipboard(let clipboard) = input { wiped = clipboard.wipe(value) }
-            text += KeepScreen.kept(plan, check: check, wiped: wiped)
+            text += KeepScreen.kept(plan, check: check, wiped: wiped, seconds: took)
             return Outcome(text: text, code: 0)
         }
     }

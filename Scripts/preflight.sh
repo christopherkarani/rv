@@ -6,6 +6,7 @@
 #   Scripts/preflight.sh --quiet      # only print failures
 #   Scripts/preflight.sh --check NAME # run one check (see --list)
 #   Scripts/preflight.sh --list       # list available checks
+#   Scripts/preflight.sh --json       # one JSON line per check (Scripts/gate-report.py)
 #
 # Does NOT run swift test. Pair with: swift test --filter <Target>Tests
 # Does NOT require 6.4 on PATH — that's the caller's job (Scripts/swift-6.4).
@@ -72,6 +73,11 @@ Available checks:
   hook-wire             One indeterminate sentence; no allow inferred from nil hostDenyText
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
+  unwired-api           No Sources API whose only callers are tests (allowlist: Scripts/unwired-api.allow)
+  allow-sites           Every file that writes an allow verdict is on record with a reason (fail closed)
+  unsafe-total          Count of @unchecked Sendable/nonisolated(unsafe)/@preconcurrency only goes down
+  test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
+  disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
 EOF
 }
 
@@ -642,6 +648,18 @@ check_agent_rule() {
   return 1
 }
 
+check_unwired_api() {
+  # Same shape as check_agent_rule; see Scripts/unwired-api.py.
+  local output
+  if output=$(python3 "$ROOT/Scripts/unwired-api.py" 2>&1); then
+    if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "unwired-api"; fi
+    return 0
+  fi
+  printf "  %b✗ %s%b\n" "$RED" "unwired-api" "$NC"
+  echo "$output" | tail -n +2 | head -40 | indent
+  return 1
+}
+
 # ─── Check registry ──────────────────────────────────────────────────────────
 
 ALL_CHECKS=(
@@ -674,6 +692,11 @@ ALL_CHECKS=(
   hook-wire
   corpus-landmines-full
   agent-text-refs
+  unwired-api
+  allow-sites
+  unsafe-total
+  test-force-unwrap
+  disabled-tests
 )
 
 run_check() {
@@ -707,6 +730,11 @@ run_check() {
     hook-wire) check_agent_rule hook-wire ;;
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
     agent-text-refs) check_agent_rule agent-text-refs ;;
+    unwired-api) check_unwired_api ;;
+    allow-sites) check_agent_rule allow-sites ;;
+    unsafe-total) check_agent_rule unsafe-total ;;
+    test-force-unwrap) check_agent_rule test-force-unwrap ;;
+    disabled-tests) check_agent_rule disabled-tests ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
@@ -728,11 +756,20 @@ if [ "${1:-}" = "--check" ]; then
   exit $?
 fi
 
+if [ "${1:-}" = "--json" ]; then
+  # One line per check: {"stage":"preflight","check":…,"status":PASS|WARN|FAIL,"detail":[…]}.
+  for check in "${ALL_CHECKS[@]}"; do
+    if out=$(run_check "$check" 2>&1); then status=PASS; else status=FAIL; FAILURES=$((FAILURES + 1)); fi
+    printf '%s\n' "$out" | python3 "$ROOT/Scripts/gate-report.py" check "$check" "$status"
+  done
+  exit $FAILURES
+fi
+
 if [ "${1:-}" = "--quiet" ]; then
   QUIET=1
 elif [ -n "${1:-}" ]; then
   echo "Unknown flag: $1" >&2
-  echo "Usage: Scripts/preflight.sh [--quiet | --check NAME | --list]" >&2
+  echo "Usage: Scripts/preflight.sh [--quiet | --json | --check NAME | --list]" >&2
   exit 1
 fi
 

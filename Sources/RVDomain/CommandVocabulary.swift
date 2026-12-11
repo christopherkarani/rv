@@ -18,10 +18,11 @@ public enum CommandVocabulary {
     public enum Command: String, CaseIterable, Sendable {
         case run
         case opencode
-        /// `rv claude`, `rv codex`, `rv agy`: the agent in a box (box-first 6.1).
+        /// `rv claude`, `rv codex`, `rv agy`, `rv pi`: the agent in a box (box-first 6.1).
         case claude
         case codex
         case agy
+        case pi
         case workspace
         case box
         case test
@@ -159,6 +160,23 @@ public enum CommandVocabulary {
         /// `rv audit forward status` errored before N1; it now shows
         /// `rv connect status`.
         case auditForwardStatus = "audit forward status"
+        /// The five-word cut (Chris, 2026-12-10): one keys noun.
+        /// `rv keys add [NAME]` keeps the key on the clipboard, as `rv keep`.
+        case keysAdd = "keys add"
+        /// The five-word cut: one history. `rv log --week` is `rv week`.
+        case logWeek = "log --week"
+        /// The second cut (Chris, 2026-12-10): words, not flags.
+        /// `rv log week` is `rv week` too.
+        case logWeekWord = "log week"
+        /// Chris (2026-12-11): app and agent sign-ins read as `rv auth`,
+        /// like gh. `rv auth login <app>` is `rv login connect <app>`.
+        case authLogin = "auth login"
+        /// `rv auth logout <app>` is `rv login logout <app>`.
+        case authLogout = "auth logout"
+        /// `rv auth status [<app>...]` is `rv login check`.
+        case authStatus = "auth status"
+        /// Bare `rv auth` (and `rv auth list`) is `rv login`.
+        case auth
 
         /// The words a person types after `rv`: `["secrets", "add"]`.
         public var words: [String] {
@@ -176,6 +194,12 @@ public enum CommandVocabulary {
             case .watch: [Command.host.rawValue, "mode", Self.hostSlot, Self.observeMode]
             case .secretsAdd: [Command.secrets.rawValue, "set"]
             case .auditForwardStatus: [Command.connect.rawValue, "status"]
+            case .keysAdd: [Command.keep.rawValue]
+            case .logWeek, .logWeekWord: [Command.week.rawValue]
+            case .authLogin: [Command.login.rawValue, "connect"]
+            case .authLogout: [Command.login.rawValue, "logout"]
+            case .authStatus: [Command.login.rawValue, "check"]
+            case .auth: [Command.login.rawValue]
             }
         }
 

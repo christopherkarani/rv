@@ -462,7 +462,7 @@ fetch_pack_bundles() {
     for bundle in "$unpack"/*_RVPacks.bundle "$unpack"/*_RVPacks.resources; do
       [ -d "$bundle" ] && [ ! -L "$bundle" ] || continue
       promoted="$(basename "$bundle")"
-      rm -rf "$dest/$promoted"
+      rm -rf "${dest:?}/$promoted"
       mv "$bundle" "$dest/$promoted"
     done
     rm -rf "$unpack"
@@ -1408,7 +1408,7 @@ tmp_host=""
 for bundle in "$src"/*_RVPacks.bundle "$src"/*_RVPacks.resources; do
   [ -d "$bundle" ] || continue
   name="$(basename "$bundle")"
-  rm -rf "$bin/$name"
+  rm -rf "${bin:?}/$name"
   cp -R "$bundle" "$bin/$name"
 done
 

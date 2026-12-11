@@ -18,7 +18,7 @@ import RVPolicy
 
 /// rvd's owner-presence check for owner actions (packs, safety, allowlist,
 /// policy, egress review, workspace abandon) and Linux allow-once.
-@Suite("Owner presence")
+@Suite("Owner presence", .timeLimit(.minutes(3)))
 struct OwnerPresenceTests {
     /// Accepts exactly one password; counts calls; can block until released.
     final class FakeChecker: OwnerPasswordChecking, @unchecked Sendable {

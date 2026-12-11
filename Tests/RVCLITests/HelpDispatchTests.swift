@@ -58,28 +58,49 @@ import RVTheme
 
 @Test func helpText_root_includesGroupsAndNext() {
     let text = HelpDispatch.text(.root, palette: colorOffPalette)
-    #expect(text.hasPrefix("◆ rv  "))
-    for group in ["Get started", "Everyday", "Rules", "Team", "Advanced"] {
-        #expect(text.contains("\n\(group)\n"), "root help missing group \(group)")
-    }
-    #expect(text.hasSuffix("  → rv setup    wire your agents and start rvd\n"))
-    for name in ["why", "unlock", "guard", "watch", "packs", "scan", "policy", "allowlist", "safety", "blocks"] {
-        #expect(text.contains(name), "root help missing \(name)")
-    }
-    #expect(text.contains("Examples") == false)
+    // rv ink's front door (2026-12-11): the version in grey, the usage
+    // line and the box sentence, groups ending in a colon, jobs as examples.
+    #expect(text.hasPrefix("rv \(ProductVersion.semver)\n\n◆ rv [command]\n  Your agent gets its own computer. You keep yours.\n"))
+    #expect(text.contains("\nEvery day:\n"))
+    #expect(text.contains("\nOne door down:\n  log  why  protect  mcp  doctor  connect  pause  uninstall  try\n"))
+    #expect(text.contains("\nExamples:\n  Start Claude in its own box, in this folder\n    rv claude\n"))
+    #expect(text.hasSuffix("\nEvery command, old names too: rv help all\n"))
+    #expect(text.contains("not pushes, API calls or uploads"))
+    #expect(text.contains("Stops destructive commands") == false)
     #expect(text.contains("OVERVIEW:") == false)
     #expect(text.contains("SUBCOMMANDS:") == false)
 }
 
-/// North Star A2: five groups in this order, under 30 lines, inside an
-/// 80-column terminal.
+/// The second cut (Chris, 2026-12-10): four everyday words, then the nine
+/// commands one door down (the rv CLI words page), on one screen inside 80
+/// columns. `why` moved down; `rule` folds into `protect`; `setup` runs
+/// itself and `doctor` offers it.
 @Test func helpText_root_fitsOneScreen() {
     let page = HelpCatalog.page(.root)
-    #expect(page.sections.map(\.heading) == ["Get started", "Everyday", "Rules", "Team", "Advanced"])
-    let lines = HelpDispatch.text(.root, palette: colorOffPalette).split(separator: "\n", omittingEmptySubsequences: false).dropLast()
-    #expect(lines.count < 30, "rv --help is \(lines.count) lines")
-    let wide = lines.filter { $0.count > 80 }
-    #expect(wide.isEmpty, "rv --help lines over 80 columns: \(wide)")
+    #expect(page.sections.map(\.heading) == ["Every day", "One door down"])
+    let words = page.sections.map { $0.rows.flatMap(HelpCatalog.commands(in:)) }
+    #expect(words[0] == ["claude", "codex", "agy", "rv", "undo", "keys"])
+    #expect(Set(words[1]) == ["log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try"])
+    for topic in [HelpTopic.root, .all] {
+        let lines = HelpDispatch.text(topic, palette: colorOffPalette).split(separator: "\n", omittingEmptySubsequences: false).dropLast()
+        #expect(lines.count < 40, "rv help \(topic) is \(lines.count) lines")
+        let wide = lines.filter { $0.count > 80 }
+        #expect(wide.isEmpty, "rv help \(topic) lines over 80 columns: \(wide)")
+    }
+}
+
+/// `rv help all` is its own page; `rv help` alone is still the front door.
+@Test func helpTopic_all() {
+    #expect(HelpDispatch.topic(arguments: ["help", "all"]) == .all)
+    #expect(HelpDispatch.topic(arguments: ["help"]) == .root)
+    let text = HelpDispatch.text(.all, palette: colorOffPalette)
+    #expect(text.hasPrefix("◆ rv help all  Every command. Old names still work.\n"))
+}
+
+/// Typos point at the page that names every command.
+@Test func unknownCommand_pointsAtHelpAll() {
+    let text = UnknownCommand.message(arguments: ["frobnicate"])
+    #expect(text?.hasSuffix("  Every command:\n    rv help all\n") == true)
 }
 
 @Test func helpText_allowOnce_namesRedeemNotCommandMint() {
@@ -198,10 +219,11 @@ import RVTheme
     #expect(service.contains("start"))
 }
 
-/// Every command a person types is on the root page; the commands rv
+/// Every command a person types is on `rv help all` (the five-word cut
+/// hides commands from `rv --help`, never from this page); the commands rv
 /// runs for programs (`rv hook`, `rv operator`) keep their own pages.
-@Test func helpText_root_listsEveryParserCommand() {
-    let listed = Set(HelpCatalog.page(.root).sections.flatMap(\.rows).flatMap(HelpCatalog.commands(in:)))
+@Test func helpText_all_listsEveryParserCommand() {
+    let listed = Set(HelpCatalog.page(.all).sections.flatMap(\.rows).flatMap(HelpCatalog.commands(in:)))
     let hidden = Set(UnknownCommand.internalCommands.map(\.rawValue))
     let names = RV.configuration.subcommands.compactMap { $0.configuration.commandName }
     // A command shown by its new name (`why` for `explain`) counts.
@@ -234,8 +256,18 @@ import RVTheme
     for name in subcommands {
         #expect(HelpDispatch.topic(arguments: ["login", name, "--help"]) == .login, "`rv login \(name) --help` is not the login page")
         #expect(HelpDispatch.topic(arguments: ["help", "login", name]) == .login, "`rv help login \(name)` is not the login page")
-        #expect(text.contains("rv login \(name)") || text.contains("rv login [\(name)]"), "login help missing `rv login \(name)`")
+        // The page shows each subcommand by its `rv auth` name (Chris,
+        // 2026-12-11); the alias table says which.
+        let shown = CommandVocabulary.Alias.allCases
+            .first { $0.runs == ["login", name] }?.invocation ?? "rv auth [\(name)]"
+        #expect(text.contains(shown), "login help missing `\(shown)` for rv login \(name)")
     }
+    #expect(HelpDispatch.topic(arguments: CommandAlias.expanded(["help", "auth"])) == .login)
+    #expect(HelpDispatch.topic(arguments: CommandAlias.expanded(["auth", "logout", "--help"])) == .login)
+    #expect(CommandVocabulary.expand(["auth", "login", "github"]) == .expanded(["login", "connect", "github"]))
+    #expect(CommandVocabulary.expand(["auth", "logout", "claude"]) == .expanded(["login", "logout", "claude"]))
+    #expect(CommandVocabulary.expand(["auth", "status"]) == .expanded(["login", "check"]))
+    #expect(CommandVocabulary.expand(["auth", "list"]) == .expanded(["login", "list"]))
     for provider in LoginProvider.all {
         #expect(text.contains(provider.id), "login help missing provider \(provider.id)")
     }

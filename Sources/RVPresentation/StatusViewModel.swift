@@ -186,7 +186,7 @@ public struct StatusViewModel: Equatable, Sendable {
         case .noAgents:
             Next(command: CommandVocabulary.Command.setup.invocation, hint: "connect your agents")
         case .agents where recapDay:
-            Next(command: CommandVocabulary.Command.week.invocation, hint: "your week with rv")
+            Next(command: CommandVocabulary.Alias.logWeek.invocation, hint: "your week with rv")
         case .agents:
             today > 0
                 ? Next(command: logCommand, hint: "see what rv saw today")

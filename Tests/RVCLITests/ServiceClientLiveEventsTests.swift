@@ -6,6 +6,7 @@ import RVIPC
 
 /// `ServiceClient.liveEvents` against the answers a real rvd gives,
 /// through the client's own send path (no hand-decoding).
+@Suite(.timeLimit(.minutes(6)))
 struct ServiceClientLiveEventsTests {
     private let ack = HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok)
     private let stream = UUID()
@@ -265,6 +266,7 @@ private final class MainChannel: ServiceTransport, Sendable {
 
 /// `ServiceClient` as a `LiveEventsPolling` source: each rvd answer maps
 /// to what `LiveEventFeed` acts on.
+@Suite(.timeLimit(.minutes(6)))
 struct ServiceClientLiveFeedTests {
     private let ack = HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok)
     private let stream = UUID()

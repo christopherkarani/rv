@@ -1,0 +1,1 @@
+{"guard":{"mode":"observe","hosts":{"claude":"block","codex":"observe"}},"guard.mode":"observe"}
