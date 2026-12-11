@@ -417,10 +417,12 @@ enum WorkspaceCommandRun {
         "busy: the workspace host's client queue is full; run 'rv workspace status' again shortly"
 
     /// What status prints and exits with. `describe` connects to a live
-    /// endpoint and describes it.
+    /// endpoint and describes it; `staleHostPID` is asked only for a
+    /// refused host (`WorkspaceHostStaleBuild.stalePID`).
     static func statusReport(
         _ attachment: WorkspaceAttachment,
-        describe: (WorkspaceEndpoint) -> StatusProbe
+        describe: (WorkspaceEndpoint) -> StatusProbe,
+        staleHostPID: (WorkspaceEndpoint) -> Int32? = { _ in nil }
     ) -> (text: String, exitCode: Int32) {
         switch attachment {
         case .staleEndpoint:
@@ -428,6 +430,9 @@ enum WorkspaceCommandRun {
         case .live(let endpoint):
             switch describe(endpoint) {
             case .connectFailed(.unauthorizedClient):
+                if let pid = staleHostPID(endpoint) {
+                    return (statusStaleHostText(pid: pid), statusUnreachableExitCode)
+                }
                 return (statusRefusedText, statusUnreachableExitCode)
             case .connectFailed(.timedOut):
                 return (statusNotAnsweringText, statusUnreachableExitCode)
