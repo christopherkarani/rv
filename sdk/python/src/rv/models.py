@@ -73,14 +73,14 @@ def _need_number(obj: Any, key: str, what: str) -> float:
     return float(value)
 
 
-def _need_list(obj: Any, key: str, what: str) -> list:
+def _need_list(obj: Any, key: str, what: str) -> list[Any]:
     value = _need(obj, key, what)
     if not isinstance(value, list):
         raise DecodeError(f"{what}.{key} is not a list")
     return value
 
 
-def _opt_list(obj: Any, key: str, what: str) -> list:
+def _opt_list(obj: Any, key: str, what: str) -> list[Any]:
     if not isinstance(obj, dict) or obj.get(key) is None:
         return []
     value = obj[key]
@@ -632,12 +632,13 @@ class Classification:
         sibling_pack = value.get("packID")
         if decision.kind is DecisionKind.ALLOW:
             if sibling_rule is not None:
-                rule_id: RuleID | None = RuleID.from_wire(sibling_rule)
+                sibling = RuleID.from_wire(sibling_rule)
                 if sibling_pack is not None:
                     pack = PackID.from_wire(sibling_pack)
-                    if pack != rule_id.pack:
+                    if pack != sibling.pack:
                         raise DecodeError("ClassifyReply packID must equal ruleID.pack")
-                pack_id: PackID | None = rule_id.pack
+                rule_id: RuleID | None = sibling
+                pack_id: PackID | None = sibling.pack
             else:
                 rule_id = None
                 pack_id = PackID.from_wire(sibling_pack) if sibling_pack is not None else None

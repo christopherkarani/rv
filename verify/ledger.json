@@ -319,6 +319,41 @@
       ],
       "proof": null,
       "unproved_because": "needs `rv claude` in the micro-VM on a real Apple silicon Mac (gh api user, gh pr list, a write to another repo); unit proof: BoxGitHubAPITests and BoxGitHubRelayTests"
+    },
+    {
+      "id": "HELP-01",
+      "tier": "T1",
+      "artifact": "Product cut page CA8E4akcXx268HzkvkvGLq (Chris chose hide and merge, 2026-12-10)",
+      "promise": "rv --help shows the box sentence, the five everyday words and the ten commands one door down; rv help all lists every command; old names (keep, week, test, check, proposals, ...) still run",
+      "paths": [
+        "Sources/RVCLI/Help/**",
+        "Sources/RVDomain/CommandVocabulary.swift"
+      ],
+      "proof": null,
+      "unproved_because": "no real-binary proof script yet; unit proof: HelpDispatchTests, HelpGrammarTests, CommandVocabularyTests; hand-driven Linux transcript on the PR"
+    },
+    {
+      "id": "AUDIT-01",
+      "tier": "T1",
+      "promise": "Forwarded audit events name their agent run (runtime, else hook session) and Agent Instance as real OCSF fields, and the rv.audit.v1 export is unchanged",
+      "artifact": "rv for Teams console: which person, machine, agent and run (rv-console PR 5)",
+      "paths": [
+        "Sources/RVHistory/AuditOCSF.swift",
+        "Sources/RVHistory/AuditEvent.swift",
+        "Sources/RVHistory/AuditLedger.swift",
+        "Scripts/audit-run-proof.py"
+      ],
+      "proof": {
+        "run": [
+          "python3",
+          "Scripts/audit-run-proof.py",
+          "{rv}"
+        ],
+        "platforms": [
+          "linux",
+          "macos"
+        ]
+      }
     }
   ]
 }

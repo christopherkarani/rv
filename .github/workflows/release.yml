@@ -387,6 +387,10 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      # Build provenance: a Sigstore-signed statement that these assets came
+      # from this workflow run and commit.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
 
@@ -417,6 +421,15 @@ jobs:
           set -euo pipefail
           Scripts/release-sign-sums.sh assets install.sh
           ls -l assets
+
+      # Anyone can check a download with
+      #   gh attestation verify <file> --repo christopherkarani/rv
+      # It never blocks a release: the assets are already signed and summed.
+      - name: Attest build provenance
+        continue-on-error: true
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: assets/*
 
       - name: Create or update GitHub release
         env:

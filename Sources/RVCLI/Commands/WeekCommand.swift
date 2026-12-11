@@ -169,7 +169,7 @@ struct WeekReport: Equatable, Sendable {
         if let saved {
             lines.append("  \(glyph.done.rawValue) Saved \(DisplayedText.field(saved))")
         } else {
-            lines.append("  \(glyph.next.rawValue) \(CommandVocabulary.Command.week.invocation) --card   save it as an image")
+            lines.append("  \(glyph.next.rawValue) \(CommandVocabulary.Alias.logWeek.invocation) --card   save it as an image")
         }
         return lines.joined(separator: "\n") + "\n"
     }

@@ -73,6 +73,8 @@ Available checks:
   corpus-landmines-full All 17 near-miss landmines stay allow; corpus row floors
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
   unwired-api           No Sources API whose only callers are tests (allowlist: Scripts/unwired-api.allow)
+  test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
+  disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
 EOF
 }
 
@@ -688,6 +690,8 @@ ALL_CHECKS=(
   corpus-landmines-full
   agent-text-refs
   unwired-api
+  test-force-unwrap
+  disabled-tests
 )
 
 run_check() {
@@ -722,6 +726,8 @@ run_check() {
     corpus-landmines-full) check_agent_rule corpus-landmines-full ;;
     agent-text-refs) check_agent_rule agent-text-refs ;;
     unwired-api) check_unwired_api ;;
+    test-force-unwrap) check_agent_rule test-force-unwrap ;;
+    disabled-tests) check_agent_rule disabled-tests ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
