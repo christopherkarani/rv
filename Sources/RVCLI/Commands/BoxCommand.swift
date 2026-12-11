@@ -351,8 +351,10 @@ enum BoxRun {
     /// The machine, as `BoxPlan` reads it; nil when the current folder
     /// can no longer be resolved.
     static func live() -> BoxSurroundings? {
-        guard var workingDirectory = canonical(FileManager.default.currentDirectoryPath) else { return nil }
         let environment = CLIProcess.environment()
+        guard var workingDirectory = workingDirectory(
+            current: FileManager.default.currentDirectoryPath, shellPWD: environment["PWD"], resolve: canonical)
+        else { return nil }
         let pathDirectories = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
             .map(String.init).filter { $0.hasPrefix("/") && $0.contains("\0") == false }
         // The passwd home, as the workspace host reads it: `$HOME` can be
@@ -465,6 +467,16 @@ enum BoxRun {
     }
 
     /// `realpath(3)`: the path the workspace host and profiles use.
+    /// The folder rv runs in. When a box start recovers a dead box, it
+    /// unmounts the volume a shell may still be standing in. `getcwd` then
+    /// fails for good in that shell, but its `$PWD` still names the
+    /// project, so `rv box done` from the shell that ran `rv claude` works.
+    static func workingDirectory(
+        current: String, shellPWD: String?, resolve: (String) -> String?
+    ) -> String? {
+        resolve(current) ?? shellPWD.flatMap(resolve)
+    }
+
     static func canonical(_ path: String) -> String? {
         guard path.hasPrefix("/"), path.contains("\0") == false, let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
