@@ -121,12 +121,6 @@ public struct TermTally: Equatable, Sendable {
         prune(now: now)
     }
 
-    /// Marks for the Glance river: the last 30 minutes, oldest first.
-    public func river(now: Date) -> [TermMark] {
-        let from = now.addingTimeInterval(-Self.riverWindow)
-        return week.filter { $0.time >= from && $0.time <= now }
-    }
-
     /// Rules by how often they fired this week with `verdict`, most first;
     /// ties go to the most recent.
     public func weekByRule(_ verdict: TermVerdict = .watched) -> [TermRuleCount] {
