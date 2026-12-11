@@ -43,7 +43,7 @@ mkdir -p "$OUT"
 CFLAGS=(-Os -std=c11 -Wall -Wextra -Werror)
 if [[ "${RV_C_SANITIZE:-0}" == "1" ]]; then
   CFLAGS=(-O1 -g -std=c11 -Wall -Wextra -Werror
-    -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer)
+    "-fsanitize=address,undefined" -fno-sanitize-recover=all -fno-omit-frame-pointer)
   export ASAN_OPTIONS="${ASAN_OPTIONS:-abort_on_error=1:detect_leaks=1}"
   export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1:halt_on_error=1}"
 fi
