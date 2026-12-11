@@ -18,6 +18,7 @@ extension MCPRun {
         _ plan: MCPImportPlan, base: MCPStoredConfiguration, secrets: SecretsConfiguration,
         environment: MCPEnvironment, toolModeForFreshConfig: MCPToolMode?, routes: [String] = [],
         stillConfirmed: () -> CommandFailure? = { nil },
+        keepReview: (@Sendable (String) -> Void)? = nil,
         show: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         let configuration = base.configuration
@@ -40,7 +41,9 @@ extension MCPRun {
         guard reviewShowsEveryLiteral(plan, review.shown) else {
             return .failure(CommandFailure("import review omitted a literal value; nothing imported"))
         }
-        show(review.shown)
+        // `rv mcp add` keeps the whole review (it is in --details, and saved
+        // once confirmed) instead of printing it; the owner confirms its digest.
+        if let keepReview { keepReview(review.shown) } else { show(review.shown) }
         let outcome = await environment.presence.confirm(review.reason, .deviceOwner)
         guard case .confirmed = outcome else {
             let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }

@@ -6,9 +6,12 @@ import Glibc
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVFileStore
+import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import Synchronization
 
 /// `rv mcp add [<host>]`: find the MCP servers every agent host already
 /// has, show what rv would take and what it would leave (one line each),
@@ -25,6 +28,11 @@ enum MCPAdoptRun {
         var servers: [String] = []
         var project: URL?
         var preview = false
+        /// One row per server, and the file each app keeps, before confirming.
+        var details = false
+        /// Keep each app's own list, one rv entry per server, instead of
+        /// one `rv` entry per app that serves every server.
+        var keepLists = false
         /// The rv the hosts launch.
         var rvPath: String
         /// The rv that counts as already governing an entry.
@@ -32,8 +40,13 @@ enum MCPAdoptRun {
     }
 
     static func add(
-        _ request: Request, environment: MCPEnvironment, show: @escaping @Sendable (String) -> Void
+        _ request: Request, environment: MCPEnvironment, show: @escaping @Sendable (String) -> Void,
+        ask: @escaping @Sendable (MCPAdoptQuestion) -> Int? = { _ in nil },
+        restarter: MCPAppRestarter = .none,
+        confirmRestart: @escaping @Sendable () -> Bool = { false },
+        clock: @escaping @Sendable () -> Date = Date.init
     ) async -> Result<String, CommandFailure> {
+        let started = clock()
         let again = MCPAdoptText.command("add", typed: request.typed)
         // Owner-only: checked before anything is read, so an agent's shell
         // gets the refusal instead of a Touch ID prompt nobody asked for.
@@ -53,18 +66,20 @@ enum MCPAdoptRun {
         let inventory = MCPInventory.discover(
             home: environment.home, project: request.project, environment: environment.processEnvironment)
         let files = MCPHostFile.all(home: environment.home, project: request.project, environment: environment.processEnvironment)
-        let planned: MCPAdoptionPlan
-        switch MCPAdoption.plan(
-            entries: inventory.entries, configuration: base.configuration, secrets: secrets,
-            rvExecutable: request.rvExecutable, hosts: request.hosts,
-            servers: request.servers.isEmpty ? nil : Set(request.servers), files: files, rvPath: request.rvPath)
-        {
-        case .failure(let error):
-            return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \(error.message); nothing changed"))
-        case .success(let plan): planned = plan
+        func plan(_ choices: MCPAdoptionChoices) -> Result<MCPAdoptionPlan, CommandFailure> {
+            MCPAdoption.plan(
+                entries: inventory.entries, configuration: base.configuration, secrets: secrets,
+                rvExecutable: request.rvExecutable, hosts: request.hosts,
+                servers: request.servers.isEmpty ? nil : Set(request.servers), files: files, rvPath: request.rvPath,
+                choices: choices, oneEntry: request.keepLists == false
+            ).mapError { CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \($0.message); nothing changed") }
         }
-        let (survey, preview) = (planned.survey, planned.preview)
-        let missing = request.servers.filter { name in survey.rows.contains { $0.name == name } == false }
+        var planned: MCPAdoptionPlan
+        switch plan(MCPAdoptionChoices()) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let first): planned = first
+        }
+        let missing = request.servers.filter { name in planned.survey.rows.contains { $0.name == name } == false }
         guard missing.isEmpty else {
             let shown = missing.map(MCPDisplayedText.field).joined(separator: ", ")
             return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) no host has an MCP server named \(shown)"))
@@ -73,31 +88,116 @@ enum MCPAdoptRun {
         let problems = inventory.problems.filter { problem in
             request.hosts == nil || files.contains { $0.path.path == problem.path && request.hosts?.contains($0.host) == true }
         }
-        let heading = MCPAdoptText.survey(
-            survey, asked: asked, problems: problems, rvPath: request.rvPath, home: environment.home)
-        guard survey.adopting > 0 else {
-            return .success((heading + [MCPAdoptText.nothingToAdd(survey)]).joined(separator: "\n") + "\n")
+        let heading = MCPAdoptText.summary(
+            planned.survey, asked: asked, problems: problems, home: environment.home,
+            took: request.preview ? nil : clock().timeIntervalSince(started), joining: planned.preview.joining)
+        let questions = MCPAdoptQuestions.build(
+            planned.survey, configuration: base.configuration, configDirectory: environment.configDirectory, home: environment.home)
+        let total = { (survey: MCPAdoptionSurvey) in base.configuration.servers.count + survey.imports.servers.count }
+        guard planned.survey.adopting > 0 || questions.isEmpty == false || planned.preview.changes.isEmpty == false else {
+            let more = request.details ? details(planned, home: environment.home) : []
+            let serving = planned.preview.serving
+            let last = request.keepLists == false && serving.isEmpty == false
+                ? MCPAdoptText.alreadyServing(apps: serving.count, servers: total(planned.survey))
+                : MCPAdoptText.nothingToAdd(planned.survey)
+            return .success((heading + more + [last]).joined(separator: "\n") + "\n")
         }
-        let rewrites = MCPAdoptText.diff(preview.changes, relaid: preview.relaid, home: environment.home)
         if request.preview {
+            let more = request.details
+                ? details(planned, home: environment.home) + MCPAdoptText.diff(planned.preview.changes, relaid: planned.preview.relaid, home: environment.home)
+                : []
             let next = ["  nothing changed yet", "\(CommandVocabulary.Glyph.next.rawValue) \(again)"]
-            return .success((heading + rewrites + next).joined(separator: "\n") + "\n")
+            return .success((heading + more + next).joined(separator: "\n") + "\n")
         }
-        // The import's own review lists the rewrites it confirms, so they
-        // are shown once, inside it, when there is anything to import.
-        show((survey.imports.servers.isEmpty ? heading + rewrites : heading).joined(separator: "\n") + "\n")
+        show((heading + (request.details ? details(planned, home: environment.home) : [])).joined(separator: "\n") + "\n")
+        // One question per conflict rv can fix, before the one confirmation.
+        if questions.isEmpty == false {
+            var picks: [MCPAdoptQuestions.Pick] = []
+            for question in questions {
+                if let index = ask(question), question.picks.indices.contains(index) { picks.append(question.picks[index]) }
+            }
+            let choices = MCPAdoptQuestions.choices(picks)
+            if choices.isEmpty == false {
+                switch plan(choices) {
+                case .failure(let failure): return .failure(failure)
+                case .success(let answered): planned = answered
+                }
+            }
+        }
+        let (survey, preview) = (planned.survey, planned.preview)
+        guard survey.adopting > 0 || preview.changes.isEmpty == false else { return .success(MCPAdoptText.nothingToAdd(survey) + "\n") }
+        let rewrites = MCPAdoptText.diff(preview.changes, relaid: preview.relaid, home: environment.home)
+        let apps = MCPHost.allCases.filter { host in preview.changes.contains { $0.host == host } || preview.serving.contains(host) }
+        if survey.imports.servers.isEmpty == false || rewrites.isEmpty == false {
+            show(MCPAdoptText.confirmLine(survey, details: request.details, again: again, apps: apps.count) + "\n")
+        }
         // The owner confirms these bytes: a host file that changes before
         // rv writes is not rewritten at all.
         let unchanged = { () -> CommandFailure? in
             preview.changedPath().map { CommandFailure(changedSinceConfirmed($0, again: again, home: environment.home)) }
         }
+        let review = Mutex<String?>(nil)
         if case .failure(let failure) = await confirmAndImport(
             survey, base: base, secrets: secrets, rewrites: rewrites, unchanged: unchanged,
-            environment: environment, show: show)
+            environment: environment, keepReview: { text in review.withLock { $0 = text } }, show: show)
         {
             return .failure(failure)
         }
-        return route(survey, preview: preview, request: request, environment: environment)
+        let routed = route(
+            survey, preview: preview, request: request, environment: environment,
+            reach: (apps: apps.count, servers: total(survey)), took: { clock().timeIntervalSince(started) })
+        guard case .success(let done) = routed else { return routed }
+        if let text = review.withLock({ $0 }) { keep(review: text, survey: survey, environment: environment) }
+        // Restart only the open apps rv changed, and only on ⏎.
+        let changed = MCPHost.allCases.filter { host in preview.changes.contains { $0.host == host } }
+        let open = restarter.running(changed)
+        guard open.isEmpty == false else { return .success(done) }
+        show(done)
+        let names = MCPAdoptText.spelledList(open.map(\.displayName))
+        show("  \(names) \(open.count == 1 ? "is" : "are") open · ⏎ restart \(open.count == 1 ? "it" : "them") · esc later\n")
+        guard confirmRestart() else { return .success("  restart \(names) when you're ready\n") }
+        let failed = restarter.restart(open)
+        let back = open.filter { failed.contains($0) == false }
+        var lines: [String] = []
+        if back.isEmpty == false {
+            lines.append("\(CommandVocabulary.Glyph.done.rawValue) \(MCPAdoptText.spelledList(back.map(\.displayName))) restarted")
+        }
+        if failed.isEmpty == false {
+            lines.append("\(CommandVocabulary.Glyph.watched.rawValue) restart \(MCPAdoptText.spelledList(failed.map(\.displayName))) yourself")
+        }
+        return .success(lines.joined(separator: "\n") + "\n")
+    }
+
+    /// The per-server table for `--details`, with the file each app keeps.
+    static func details(_ planned: MCPAdoptionPlan, home: URL) -> [String] {
+        var files: [MCPHost: String] = [:]
+        for change in planned.preview.changes where files[change.host] == nil { files[change.host] = change.path }
+        return MCPAdoptText.details(planned.survey, changedFiles: files, home: home)
+    }
+
+    /// The whole review the owner confirmed (every server's command,
+    /// policy, sandbox and every host rewrite), kept owner-only beside the
+    /// backups, and named in the audit log with its digest.
+    static func keep(review: String, survey: MCPAdoptionSurvey, environment: MCPEnvironment) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let file = URL(fileURLWithPath: MCPHostSetup.backupDirectory(environment.configDirectory))
+            .appendingPathComponent("mcp-add-\(formatter.string(from: Date())).review.txt")
+        try? FileManager.default.createDirectory(
+            at: file.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let saved = OwnerOnlyFile.write(Data(review.utf8), to: file)
+        let names = survey.rows.filter(\.isAdopted).map(\.name)
+        var detail = [
+            "servers": ConfigChangeAudit.list(Array(Set(names)).sorted()),
+            "sha256": RVDigest.sha256Hex(Array(review.utf8)),
+        ]
+        if saved { detail["review"] = file.path }
+        MCPRun.auditOrLog(
+            AuditEvent(
+                time: Date(), kind: .mcpApproval, decision: .allowed, subject: "mcp.add",
+                reason: "owner confirmed rv mcp add", source: "rv mcp add", detail: detail),
+            configDirectory: environment.configDirectory)
     }
 
     static func changedSinceConfirmed(_ path: String, again: String, home: URL) -> String {
@@ -129,12 +229,13 @@ enum MCPAdoptRun {
     static func confirmAndImport(
         _ survey: MCPAdoptionSurvey, base: MCPRun.MCPStoredConfiguration, secrets: SecretsConfiguration,
         rewrites: [String], unchanged: () -> CommandFailure?, environment: MCPEnvironment,
+        keepReview: (@Sendable (String) -> Void)? = nil,
         show: @escaping @Sendable (String) -> Void
     ) async -> Result<Void, CommandFailure> {
         guard survey.imports.servers.isEmpty else {
             return await MCPRun.commitImport(
                 survey.imports, base: base, secrets: secrets, environment: environment,
-                toolModeForFreshConfig: .search, routes: rewrites, stillConfirmed: unchanged, show: show
+                toolModeForFreshConfig: .search, routes: rewrites, stillConfirmed: unchanged, keepReview: keepReview, show: show
             ).mapError { failure in
                 failure.message.hasPrefix(CommandVocabulary.Glyph.stopped.rawValue)
                     ? failure : CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) \(failure.message)")
@@ -150,6 +251,7 @@ enum MCPAdoptRun {
                     + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Command.mcp.invocation) trust"))
         }
         if case .failure(let failure) = await confirm("route", rewrites, environment: environment) { return .failure(failure) }
+        keepReview?(rewrites.joined(separator: "\n") + "\n")
         return unchanged().map { .failure($0) } ?? .success(())
     }
 
@@ -168,19 +270,27 @@ enum MCPAdoptRun {
     /// a backup of every file first, and the manifest `rv mcp remove`
     /// undoes from), or none when a file changed since.
     static func route(
-        _ survey: MCPAdoptionSurvey, preview: MCPRoutePreview, request: Request, environment: MCPEnvironment
+        _ survey: MCPAdoptionSurvey, preview: MCPRoutePreview, request: Request, environment: MCPEnvironment,
+        reach: (apps: Int, servers: Int), took: () -> TimeInterval
     ) -> Result<String, CommandFailure> {
         let undo = MCPAdoptText.command("remove", typed: request.typed)
         let again = MCPAdoptText.command("add", typed: request.typed)
         switch MCPAdoption.route(preview, configDirectory: environment.configDirectory) {
         case .success(let result):
-            var lines = MCPAdoptText.done(survey, undo: undo, rvPath: request.rvPath)
+            // Codex entries rv could not rewrite as their own table.
+            let rewritten = Set(preview.changes.filter { $0.host == .codex }.map(\.name))
+            let manual = Set(survey.rows.filter { $0.host == .codex && $0.isAdopted && rewritten.contains($0.name) == false }.map(\.name))
+            var lines = MCPAdoptText.hostLines(survey, manual: manual, joined: preview.joining)
+            lines += MCPAdoptText.manualLines(preview.manualSteps)
+            lines.append(request.keepLists
+                ? MCPAdoptText.success(survey, manual: manual, took: took())
+                : MCPAdoptText.success(apps: reach.apps, servers: reach.servers, took: took()))
+            var undoLine = "  undo  \(undo)"
             if let backup = result.backups.first {
-                let count = result.backups.count == 1 ? "1 file" : "\(result.backups.count) files"
                 let folder = MCPRun.abbreviate((backup as NSString).deletingLastPathComponent, home: environment.home)
-                lines.append("  \(count) backed up first, in " + MCPDisplayedText.field(folder))
-                lines.append("  the backups and rv's undo record keep the original entries, keys included; only you can read them")
+                undoLine += " · backups in " + MCPDisplayedText.field(folder)
             }
+            lines.append(undoLine)
             return .success(lines.joined(separator: "\n") + "\n")
         case .failure(.changed(let path)):
             return .failure(CommandFailure(changedAfterImport(path, survey.imports, again: again, home: environment.home)))
@@ -294,6 +404,9 @@ struct MCPAdd: AsyncParsableCommand {
     @Option(help: "Project directory for project-scoped configs. Default: current directory.") var project: String?
     @Option(help: "rv path the hosts should launch. Default: this rv.") var rvPath: String?
     @Flag(help: "Show what would change; change nothing.") var preview = false
+    @Flag(help: "One row per server, with what it runs and what its seal lets it reach.") var details = false
+    @Flag(help: "Keep each app's own server list (one rv entry per server) instead of one rv entry that serves them all.")
+    var keepLists = false
 
     func validate() throws { _ = try MCPAdoptRun.host(host) }
 
@@ -302,9 +415,12 @@ struct MCPAdd: AsyncParsableCommand {
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         let request = MCPAdoptRun.Request(
             hosts: try MCPAdoptRun.host(host), typed: host, servers: servers, project: MCPRun.projectURL(project),
-            preview: preview, rvPath: rvPath ?? MCPRun.rvExecutablePath(environment: environment.processEnvironment),
+            preview: preview, details: details, keepLists: keepLists,
+            rvPath: rvPath ?? MCPRun.rvExecutablePath(environment: environment.processEnvironment),
             rvExecutable: MCPExecutable.currentPath())
-        switch await MCPAdoptRun.add(request, environment: environment, show: { ctx.writeStdout(MCPAdoptRun.paint($0)) })
+        switch await MCPAdoptRun.add(
+            request, environment: environment, show: { ctx.writeStdout(MCPAdoptRun.paint($0)) },
+            ask: { MCPTerminalPicker.ask($0) }, restarter: .live, confirmRestart: { MCPTerminalPicker.confirmKey() })
         {
         case .failure(let failure): try ctx.fail(MCPAdoptRun.paint(failure.message + "\n", fd: STDERR_FILENO), exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(MCPAdoptRun.paint(text))
