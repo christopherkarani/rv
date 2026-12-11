@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVIsolation
+import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
@@ -171,13 +172,14 @@ struct BoxDoneFlowTests {
         let run = try Self.agentWork()
         let outcome = BoxDoneFlow.run(run.machine(answers: ["y"]))
         #expect(run.output == """
-            ◆ rv claude changed 3 files · 4 min in the box
+            ◆ rv claude finished · 4m 05s in the box
               src/checkout/clock.ts   +38 −1
               README.md               removed · −1
               test/checkout.spec.ts   +1 −0
-              ◐ notes.md · you changed it outside the box · yours stays
-              Bring it home? Y yes  p pick  d drop  n keep in box y
-              ✓ Home. 3 files · nothing left behind
+              ◐ notes.md you changed it outside the box · yours stays
+
+              Bring 3 files home? [Y/n/pick/drop] y
+            ✓ Home. 3 files, nothing left behind [0ms]
 
             """)
         guard case .home(let plan) = outcome else {
@@ -194,11 +196,11 @@ struct BoxDoneFlowTests {
         let run = try Self.agentWork()
         let outcome = BoxDoneFlow.run(run.machine(answers: ["p", "y", "n", "n"]))
         #expect(run.output.hasSuffix("""
-              Bring it home? Y yes  p pick  d drop  n keep in box p
-              keep src/checkout/clock.ts  +38 −1? y/n y
-              keep README.md  removed · −1? y/n n
-              keep test/checkout.spec.ts  +1 −0? y/n n
-              ✓ Home. 1 file · 2 in the trash for 7 days
+              Bring 3 files home? [Y/n/pick/drop] p
+              Keep src/checkout/clock.ts +38 −1? [y/N] y
+              Keep README.md removed · −1? [y/N] n
+              Keep test/checkout.spec.ts +1 −0? [y/N] n
+            ✓ Home. 1 file, 2 in the trash for 7 days [0ms]
 
             """))
         #expect(outcome != .keptInBox)
@@ -210,7 +212,7 @@ struct BoxDoneFlowTests {
     @Test func dropPutsTheProjectBack() throws {
         let run = try Self.agentWork()
         _ = BoxDoneFlow.run(run.machine(answers: ["d"]))
-        #expect(run.output.hasSuffix("  ✓ Dropped. 3 files in the trash for 7 days · nothing came home\n"))
+        #expect(run.output.hasSuffix("✓ Dropped. 3 files in the trash for 7 days, nothing came home [0ms]\n"))
         #expect(run.text("src/checkout/clock.ts") == Self.original["src/checkout/clock.ts"])
         #expect(run.text("README.md") == "hello\n")
         #expect(run.closed == 1)
@@ -236,7 +238,7 @@ struct BoxDoneFlowTests {
     func noOrNoAnswerKeepsItInTheBox(answers: [String]) throws {
         let run = try Self.agentWork()
         #expect(BoxDoneFlow.run(run.machine(answers: answers)) == .keptInBox)
-        #expect(run.output.hasSuffix("  Kept in the box.\n  → bring it home later: rv box done\n"))
+        #expect(run.output.hasSuffix("◐ Kept in the box.\n> Bring it home later: rv box done\n"))
         #expect(run.closed == 0)
         #expect(run.text("README.md") == nil)
     }
@@ -244,8 +246,8 @@ struct BoxDoneFlowTests {
     @Test func withoutATerminalItOnlyShows() throws {
         let run = try Self.agentWork()
         #expect(BoxDoneFlow.run(run.machine(answers: ["y"], terminal: false, agent: nil)) == .keptInBox)
-        #expect(run.output.hasPrefix("◆ rv 3 files changed in the box · 4 min\n"))
-        #expect(run.output.hasSuffix("  → bring it home at your terminal: rv box done\n"))
+        #expect(run.output.hasPrefix("◆ rv box done 3 files changed · 4m 05s in the box\n"))
+        #expect(run.output.hasSuffix("\n\n> Bring it home at your terminal: rv box done\n"))
         #expect(run.closed == 0)
     }
 
@@ -254,7 +256,7 @@ struct BoxDoneFlowTests {
         #expect(BoxDoneFlow.run(run.machine(answers: ["y"], running: [1])) == .keptInBox)
         #expect(run.output == """
             ◐ An agent is still running in this box.
-              → bring it home once it's done: rv box done
+            > Bring it home once it's done: rv box done
 
             """)
         #expect(run.closed == 0)
@@ -267,9 +269,9 @@ struct BoxDoneFlowTests {
             you: ["src/app.ts": "app edited outside\n"])
         _ = BoxDoneFlow.run(run.machine(answers: []))
         #expect(run.output == """
-            ◆ rv nothing to bring home · 4 min in the box
-              ◐ src/app.ts · changed in the box and outside it · both kept, the box's is src/app.ts.from-box
-              ✓ Closed · yours stayed, and 1 file from the box is beside it
+            ◆ rv nothing to bring home · 4m 05s in the box
+              ◐ src/app.ts changed in the box and outside it · both kept, the box's is src/app.ts.from-box
+            ✓ Closed. Yours stayed, and 1 file from the box is beside it [0ms]
 
             """)
         #expect(run.text("src/app.ts") == "app edited outside\n")
@@ -322,7 +324,7 @@ struct BoxDoneFlowTests {
               → keep yours and set the box's work aside in a disk image: rv workspace close
 
             """))
-        #expect(run.output.contains("Bring it home?") == false)
+        #expect(run.output.contains("home? [Y/n/pick/drop]") == false)
         #expect(run.closed == 0)
         #expect(run.text("README.md") == nil)
     }
@@ -341,12 +343,12 @@ struct BoxDoneFlowTests {
             return
         }
         #expect(run.output.contains("""
-              Bring it home? Y yes  p pick  d drop  n keep in box y
+              Bring 3 files home? [Y/n/pick/drop] y
               ◐ Something changed while you chose, so here it is again.
-            ◆ rv claude changed 2 files · 4 min in the box
+            ◆ rv claude finished · 4m 05s in the box
             """))
         #expect(run.output.contains(
-            "◐ test/checkout.spec.ts · changed in the box and outside it · both kept, the box's is test/checkout.spec.ts.from-box"))
+            "◐ test/checkout.spec.ts changed in the box and outside it · both kept, the box's is test/checkout.spec.ts.from-box"))
         #expect(run.text("test/checkout.spec.ts") == "it('ticks')\nit('mine, typed while rv asked')\n")
         #expect(run.text("test/checkout.spec.ts.from-box") == "it('ticks')\nit('stops sharing a clock')\n")
         #expect(run.closed == 1)
@@ -421,11 +423,25 @@ struct BoxDoneFlowTests {
 
     @Test func theNumbersRead() {
         let start = Date(timeIntervalSince1970: 0)
-        #expect(BoxDoneRender.duration(from: start, to: start.addingTimeInterval(20)) == "under a minute")
-        #expect(BoxDoneRender.duration(from: start, to: start.addingTimeInterval(125 * 60)) == "2 h 5 min")
+        #expect(BoxDoneRender.duration(from: start, to: start.addingTimeInterval(20)) == "20s")
+        #expect(BoxDoneRender.duration(from: start, to: start.addingTimeInterval(252)) == "4m 12s")
+        #expect(BoxDoneRender.duration(from: start, to: start.addingTimeInterval(125 * 60)) == "2h 05m")
         #expect(BoxDoneRender.duration(from: start, to: start.addingTimeInterval(3 * 86_400)) == "3 days")
         #expect(BoxDoneRender.grouped(1_204) == "1,204")
         #expect(BoxDoneRender.grouped(31_204_000) == "31,204,000")
         #expect(BoxDoneRender.count(1, "file") == "1 file")
+    }
+
+    /// rv ink: + green, − red, the rest of a review grey; colour off is
+    /// the same words with no escapes.
+    @Test func theReviewInColour() throws {
+        let run = try Self.agentWork()
+        let colour = Palette(for: ColorCapability(colorsEnabled: true))
+        var machine = run.machine(answers: ["n"])
+        machine.ink = Ink(colour)
+        _ = BoxDoneFlow.run(machine)
+        #expect(run.output.contains(colour.fact + "◆ rv claude" + colour.reset + " finished"))
+        #expect(run.output.contains(colour.allow + "+38" + colour.reset + " " + colour.deny + "−1" + colour.reset))
+        #expect(run.output.contains(colour.silver + "[Y/n/pick/drop]" + colour.reset))
     }
 }

@@ -10,7 +10,7 @@ import Testing
 /// `events` through `ServiceRuntime`: what a hook decision publishes, who
 /// may read it, hello skew, and that stuck subscribers leave the hook path
 /// alone.
-@Suite("Live events dispatch", .serialized)
+@Suite("Live events dispatch", .serialized, .timeLimit(.minutes(3)))
 struct LiveEventsDispatchTests {
     // MARK: - Decisions
 

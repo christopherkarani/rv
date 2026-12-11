@@ -9,7 +9,7 @@ import Testing
 
 /// Synthetic evidence exercises registry logic only. These tests do not prove
 /// platform role assignment, transport authenticity or a product journey.
-@Suite("Live workspace host registry logic")
+@Suite("Live workspace host registry logic", .timeLimit(.minutes(3)))
 struct LiveWorkspaceHostRegistryTests {
     private func peer(
         role: TrustedRVComponentRole? = .workspaceHost,

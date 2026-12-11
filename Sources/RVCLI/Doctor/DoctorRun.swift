@@ -90,6 +90,9 @@ struct DoctorOutcome: Equatable, Sendable {
     var stdout: String
     var stderr: String
     var exitCode: Int32
+    /// What doctor can fix by itself after one yes at a terminal; nil for
+    /// robot output, a healthy run, or nothing it can fix.
+    var repair: DoctorRepair? = nil
 }
 
 enum DoctorRun {
@@ -101,20 +104,28 @@ enum DoctorRun {
     static func collect(
         environment: () -> DoctorEnvironment?,
         client: ServiceClient,
-        appearance: CLIAppearance
+        appearance: CLIAppearance,
+        details: Bool = true,
+        clock: () -> Date = Date.init
     ) async -> DoctorOutcome? {
+        let started = clock()
         async let diagnostics = client.diagnostics()
         guard let environment = environment() else {
             _ = await diagnostics
             return nil
         }
-        return run(environment: environment, diagnostics: await diagnostics, appearance: appearance)
+        let result = await diagnostics
+        return run(
+            environment: environment, diagnostics: result, appearance: appearance,
+            details: details, seconds: clock().timeIntervalSince(started))
     }
 
     static func run(
         environment: DoctorEnvironment,
         diagnostics: ServiceDiagnosticResult,
-        appearance: CLIAppearance
+        appearance: CLIAppearance,
+        details: Bool = true,
+        seconds: Double? = nil
     ) -> DoctorOutcome {
         let model: DoctorViewModel
         do {
@@ -143,13 +154,32 @@ enum DoctorRun {
                 )
             }
         case .pretty(let palette):
-            stdout = PrettyWriter.join(DoctorRenderer().render(model, palette: palette))
+            // rv ink: the glance by default, every fact with --details.
+            let lines = details
+                ? DoctorRenderer().render(model, palette: palette)
+                : DoctorGlanceRenderer(
+                    machine: Self.machine, seconds: palette.colorsEnabled ? seconds : nil,
+                    version: "\(CommandVocabulary.program) \(ProductVersion.semver)"
+                ).render(model, palette: palette)
+            stdout = PrettyWriter.join(lines)
         }
+        var repair: DoctorRepair?
+        if case .pretty = appearance { repair = DoctorRepair.plan(model) }
         return DoctorOutcome(
             stdout: stdout,
             stderr: "",
-            exitCode: model.isHealthy ? 0 : 1
+            exitCode: model.isHealthy ? 0 : 1,
+            repair: repair
         )
+    }
+
+    /// `this Mac` or `this machine`, as the verdict names it.
+    static var machine: String {
+        #if os(macOS)
+        "this Mac"
+        #else
+        "this machine"
+        #endif
     }
 
     private static func inspect(

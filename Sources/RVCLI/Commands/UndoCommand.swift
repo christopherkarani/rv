@@ -89,23 +89,31 @@ struct Undo: AsyncParsableCommand {
             print("  Nothing changed.")
             return
         }
+        let restoring = ContinuousClock.now
         do throws(UndoRestoreRefusal) {
             let outcome = try UndoRestore.restore(manifest, from: store, into: repository, now: manifest.createdAt)
-            screen.restored(outcome, store: store, manifest: manifest).forEach { print($0) }
+            let took = ContinuousClock.now - restoring
+            let seconds = Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
+            screen.restored(outcome, store: store, manifest: manifest, seconds: seconds).forEach { print($0) }
         } catch {
-            print("  " + screen.paint("\(CommandVocabulary.Glyph.stopped.rawValue) \(UndoText.plain(error.note))", palette.deny))
+            print("\(screen.ink.stopped) \(UndoText.plain(error.note))")
             throw ExitCode(1)
         }
     }
 }
 
-/// The words of `rv undo`: the v3 "Kept a copy first" frame.
+/// The words of `rv undo`: the v3 "Kept a copy first" frame, in rv ink.
+///
+///     ◆ rv undo nothing kept for ~/code/app in the last 7 days
+///     ✓ Back, 14 files. Nothing was overwritten. [0.3s]
 struct UndoScreen {
     private typealias Glyph = CommandVocabulary.Glyph
 
     let palette: Palette
     let home: String
     var timeZone: TimeZone = .current
+
+    var ink: Ink { Ink(palette) }
 
     func paint(_ text: String, _ ink: String) -> String {
         palette.colorsEnabled ? ink + text + palette.reset : text
@@ -164,16 +172,19 @@ struct UndoScreen {
         "  Restore into \(shown(repository))?  \(paint("[y/N]", palette.muted)) "
     }
 
-    func restored(_ outcome: UndoRestoreOutcome, store: UndoStore, manifest: UndoManifest) -> [String] {
-        let done = paint("\(Glyph.done.rawValue) Back,", palette.allow)
+    /// `✓ Back, 14 files. Nothing was overwritten. [0.3s]`
+    func restored(
+        _ outcome: UndoRestoreOutcome, store: UndoStore, manifest: UndoManifest, seconds: Double? = nil
+    ) -> [String] {
         switch outcome {
         case .branch(let branch):
-            return ["  \(done) on branch \(paint(plain(branch), palette.heading)). Nothing was overwritten."]
+            return [ink.doneLine("Back, on branch \(ink.name(plain(branch))). Nothing was overwritten.", seconds: seconds)]
         case .files(let restored, let left):
-            var lines = ["  \(done) \(restored == 1 ? "1 file" : "\(TryScreen.grouped(restored)) files"). Nothing was overwritten."]
+            let files = restored == 1 ? "1 file" : "\(TryScreen.grouped(restored)) files"
+            var lines = [ink.doneLine("Back, \(files). Nothing was overwritten.", seconds: seconds)]
             if left.isEmpty == false {
-                lines.append("  Already there, so left alone: \(left.map(plain).joined(separator: ", ")).")
-                lines.append("  Their copy is in \(shown(store.dataDirectory(of: manifest).path)).")
+                lines.append("  " + ink.detail("Already there, so left alone: \(left.map(plain).joined(separator: ", "))."))
+                lines.append("  " + ink.detail("Their copy is in \(shown(store.dataDirectory(of: manifest).path))."))
             }
             return lines
         }
@@ -188,15 +199,16 @@ struct UndoScreen {
         }
     }
 
+    /// `◆ rv undo nothing kept for ~/code/app in the last 7 days`
     func none(repository: String?) -> [String] {
-        let place = repository.map { " for \(shown($0))" } ?? " here"
-        return ["  \(paint(Glyph.rv.rawValue, palette.heading)) rv has no copies\(place) from the last 7 days."]
+        let place = repository.map { "for \(shown($0))" } ?? "here"
+        return [ink.rv("undo") + ink.detail(" nothing kept \(place) in the last 7 days")]
     }
 
     func needsTerminal() -> [String] {
         [
-            "  Restoring is the person's call, at a terminal.",
-            "  " + paint("\(Glyph.next.rawValue) \(CommandVocabulary.Command.undo.invocation)", palette.heading),
+            "Restoring is the person's call, at a terminal.",
+            ink.hint("", command: CommandVocabulary.Command.undo.invocation),
         ]
     }
 }

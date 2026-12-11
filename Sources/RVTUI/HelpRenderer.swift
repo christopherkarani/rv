@@ -10,6 +10,7 @@ public struct HelpRenderer: FrameRenderer {
     public init() {}
 
     public func render(_ model: HelpViewModel, palette: Palette) -> [String] {
+        if model.front { return renderFront(model, palette: palette) }
         var lines: [String] = []
         if model.title.isEmpty == false || model.blurb.isEmpty == false {
             lines.append(brandLine(model, palette: palette))
@@ -100,5 +101,55 @@ public struct HelpRenderer: FrameRenderer {
         let name = padRight(row.name, to: nameWidth)
         let paintedName = paint(name, slot: nameInk, reset: palette.reset)
         return ["  \(paintedName)  \(desc)"]
+    }
+
+    /// rv ink's front door, Vercel's `--help` shape:
+    ///
+    ///     rv 0.4.0
+    ///
+    ///     ◆ rv [command]
+    ///       Your agent gets its own computer. You keep yours.
+    ///
+    ///     Every day:
+    ///       claude        Start Claude in its own box, signed in
+    ///
+    ///     One door down:
+    ///       log  why  protect  mcp  doctor
+    ///
+    ///     Examples:
+    ///       Start Claude in its own box, in this folder
+    ///         rv claude
+    ///
+    ///     Every command, old names too: rv help all
+    func renderFront(_ model: HelpViewModel, palette: Palette) -> [String] {
+        let ink = Ink(palette)
+        var lines: [String] = []
+        if model.version.isEmpty == false { lines += [ink.detail(model.version), ""] }
+        lines.append(ink.name(model.title) + " [command]")
+        if model.blurb.isEmpty == false { lines.append("  " + model.blurb) }
+        for section in model.sections where section.rows.isEmpty == false {
+            lines.append("")
+            if section.compact {
+                lines.append(ink.detail(section.heading + ":"))
+                lines.append(ink.detail("  " + section.rows.map(\.name).joined(separator: "  ")))
+                continue
+            }
+            lines.append(section.heading + ":")
+            let width = min(section.rows.map(\.name.count).max() ?? 0, Self.nameColumnCap)
+            for row in section.rows {
+                lines.append("  " + padRight(row.name, to: width) + "  " + row.description)
+            }
+        }
+        if model.next.isEmpty == false {
+            lines += ["", "Examples:"]
+            for item in model.next {
+                lines.append("  " + ink.detail(item.description))
+                lines.append("    " + ink.command(item.command))
+            }
+        }
+        if let footer = model.footer {
+            lines += ["", ink.detail(footer.description + ":") + " " + ink.command(footer.command)]
+        }
+        return lines
     }
 }
