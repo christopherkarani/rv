@@ -40,7 +40,7 @@ public func selfProtectionStopNotice(
         why: selfProtectionWhy,
         safer: voice.offersSelfProtectionHelp ? command.flatMap(selfProtectionSaferCommand) : nil,
         who: words.flatMap(ownerPasteable).map { ownerRunsLine($0, owner: voice.owner) }
-            ?? asOneCommand(ownTerminalLine(owner: voice.owner)),
+            ?? ownTerminalLine(owner: voice.owner),
         again: stopStreakNote(voice.streak),
         cause: cause?.line
     )

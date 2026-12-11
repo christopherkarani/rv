@@ -6,14 +6,13 @@ import RVDomain
 /// command whole, so the agent neither guesses nor routes around it.
 @Suite("Stop text: cause line")
 struct StopCauseTextTests {
-    @Test("self-protection: cause line, and the owner runs it whole")
+    @Test("self-protection: cause line")
     func selfProtectionCause() {
         let command = ShellCommand(rawValue: "python3 - <<'PY'")
         let result = EvaluationResult(outcome: .indeterminate(.selfProtection))
             .causedBy(.content("the program python3 reads from stdin names rv"))
         let text = hostDenyText(from: result, command: command) ?? ""
         #expect(text.contains("cause   content · the program python3 reads from stdin names rv"))
-        #expect(text.contains("don't split or reword it"))
         let lines = text.split(separator: "\n")
         #expect(lines.count >= 3 && lines[1].hasPrefix("cause"))
     }
