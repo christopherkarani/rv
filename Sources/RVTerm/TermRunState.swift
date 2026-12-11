@@ -42,9 +42,10 @@ extension TermState {
         // A folder holds one box: an earlier run in a folder whose box runs
         // now did not lose anything. Its work comes home with the live run.
         let liveFolders = Set(live.map(\.facts.project))
-        let stranded = week.filter { $0.facts.stranded && !liveFolders.contains($0.facts.project) }
+        let shown = week.filter { !closedRuns.contains($0.facts.runtime) }
+        let stranded = shown.filter { $0.facts.stranded && !liveFolders.contains($0.facts.project) }
         return TermGlanceGroups(live: live, stranded: Array(stranded.prefix(TermGlance.strandedShown)),
-                                strandedTotal: stranded.count, earlier: Array(week.filter { !$0.facts.stranded || liveFolders.contains($0.facts.project) }.prefix(3)))
+                                strandedTotal: stranded.count, earlier: Array(shown.filter { !$0.facts.stranded || liveFolders.contains($0.facts.project) }.prefix(3)))
     }
 
     /// What ↑↓ moves through on Glance, in order.
@@ -52,7 +53,7 @@ extension TermState {
 
     /// Whether a spinner is on screen, so the loop redraws between reads.
     public var animating: Bool {
-        reveal.moving(now: now) || runs.contains { $0.isRunning && $0.status != .idle }
+        reveal.moving(now: now) || TermActivity.moving(self) || runs.contains { $0.isRunning && $0.status != .idle }
     }
 
     /// The run page's run.
@@ -94,6 +95,25 @@ extension TermState {
             message = TermMessage(text: "Bring it home at your own terminal", command: "cd \(run.facts.project) && rv box done",
                                   at: now, hold: Self.instructionWindow)
         }
+    }
+
+    /// `x`: a running run can't be closed; one whose box may still hold
+    /// work asks first; a run that came home just goes.
+    mutating func askToClose(_ run: TermRun) {
+        if run.isRunning {
+            message = TermMessage(text: "\(run.facts.agent) is still running; it closes when it finishes", at: now)
+        } else if run.facts.stranded && !runs.contains(where: { $0.isRunning && $0.facts.project == run.facts.project }) {
+            confirmingClose = run.id
+        } else {
+            close(run)
+        }
+    }
+
+    /// Hides a run from Glance. Its box and any work in it stay as they are.
+    mutating func close(_ run: TermRun) {
+        closedRuns.insert(run.facts.runtime)
+        glanceRunIndex = max(0, min(glanceRunIndex, glanceRuns.count - 1))
+        message = TermMessage(text: "Closed \(run.id)", at: now)
     }
 
     /// What came of `rv box done`.

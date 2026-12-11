@@ -182,7 +182,7 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv term", description: "Glance: whether anything needs you, the live box run beside its wall, the last 30 minutes and the last stop"),
+                HelpRow(name: "rv term", description: "Glance: whether anything needs you, the live box run beside its wall, a pulse of the last 30 minutes and what rv would have stopped, in words"),
                 HelpRow(name: "rv term --view stream", description: "Open on Stream (or needs-you)"),
                 HelpRow(name: "rv term box", description: "Open the newest running box run (or rv term cc8a1 for one run by its short id)"),
                 HelpRow(name: "rv term --once", description: "Print one frame and exit"),
@@ -196,12 +196,14 @@ enum HelpCatalog {
                 HelpRow(name: "↑↓ ⏎", description: "Glance: pick a box run and open its page"),
                 HelpRow(name: "u", description: "Run page: rewind the newest turn, after ⏎ to confirm, with its owner check"),
                 HelpRow(name: "h", description: "A finished run, or one that never came home: rv box done in its folder, which shows the review"),
+                HelpRow(name: "x", description: "Glance: close a run that has stopped (asks first if its box may still hold work; closing only hides it)"),
+                HelpRow(name: "w", description: "Glance: why the latest risky command in the last 30 minutes"),
                 HelpRow(name: "a d", description: "Allow or deny the first request: runs the rv command for it, with its owner check"),
                 HelpRow(name: "?", description: "Every key"),
                 HelpRow(name: "esc / q", description: "Back / quit"),
             ]),
             HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the requests waiting; never writes them"),
+                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the requests waiting; never writes them (it keeps only the runs you closed with x)"),
                 HelpRow(name: "asks", description: "Needs you is the one queue: agents' proposals, commands stopped with a code, host and network asks, and MCP tool calls rv paused"),
                 HelpRow(name: "answering", description: "A proposal runs rv \(CommandVocabulary.Command.proposals.rawValue) approve or reject at your own terminal, and both ask for \(OwnerAuthWording.method) first. Anything else, or an agent's terminal, shows the command to type"),
                 HelpRow(name: "commands checked", description: "Needs an rvd that keeps the decision log; an older one shows only would-stops and stops"),

@@ -137,3 +137,33 @@ struct TermRunAccuracyTests {
         #expect(after.contains { $0.contains("✓ turn 1  1 file · a · 1 site · 1 key · gh ×1") })
     }
 }
+
+@Suite("rv term closing runs")
+struct TermCloseTests {
+    @Test func xClosesAStoppedRunAndAsksFirstWhenItsBoxMayHoldWork() {
+        var state = TermGlanceTests.withStranded()
+        state.navigation.open(.glance)
+        // Live run first: it can't be closed.
+        state.press(.close, width: 132)
+        #expect(state.closedRuns.isEmpty)
+        #expect(state.message?.text.contains("still running") == true)
+        // The run that never came home asks first.
+        state.press(.down, width: 132)
+        #expect(state.glanceRuns[state.glanceRunIndex].id == "0b3c9")
+        state.press(.close, width: 132)
+        #expect(state.confirmingClose == "0b3c9")
+        #expect(TermRunTests.text(state, width: 132, height: 30)[29].contains("Close 0b3c9?"))
+        state.press(.navigation(.escape), width: 132)
+        #expect(state.closedRuns.isEmpty)
+        state.press(.close, width: 132)
+        state.press(.enter, width: 132)
+        #expect(state.closedRuns == ["0b3c9000-0000-4000-8000-000000000005"])
+        #expect(!state.glanceRuns.contains { $0.id == "0b3c9" })
+        // An earlier run in the live box's folder just goes.
+        let earlier = state.glanceRuns.firstIndex { $0.id == "0a3c9" } ?? -1
+        while state.glanceRunIndex < earlier { state.press(.down, width: 132) }
+        state.press(.close, width: 132)
+        #expect(state.confirmingClose == nil)
+        #expect(!state.glanceRuns.contains { $0.id == "0a3c9" })
+    }
+}

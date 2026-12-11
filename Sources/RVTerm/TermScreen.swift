@@ -98,6 +98,13 @@ public enum TermScreen {
     }
 
     static func hints(_ canvas: inout TermCanvas, _ state: TermState, row: Int) {
+        if let closing = state.confirmingClose {
+            canvas.segs(1, row, [TermSpan("Close \(closing)?", .fg, bold: true),
+                                 TermSpan(" Its box may still hold work (h brings it home). Closing only hides it.  ", .mute),
+                                 TermSpan("⏎", .soft, bold: true), TermSpan(" close  ", .mute),
+                                 TermSpan("esc", .soft, bold: true), TermSpan(" keep", .mute)], limit: canvas.width - 2)
+            return
+        }
         var keys: [(String, String)]
         let asking = !state.waiting.isEmpty
         switch state.navigation.current {
@@ -107,7 +114,7 @@ public enum TermScreen {
             } else if !state.glanceRuns.isEmpty {
                 let picked = state.glanceRuns[safe: state.glanceRunIndex]
                 keys = picked?.isRunning == false
-                    ? [("h", "bring home"), ("⏎", "open run"), ("↑↓", "pick"), ("space", "stream")]
+                    ? [("h", "bring home"), ("x", "close"), ("⏎", "open run"), ("↑↓", "pick")]
                     : [("⏎", "open run"), ("↑↓", "pick"), ("space", "stream")]
             } else if state.mode == .guarding || state.guardOffer == .closed {
                 keys = [("space", "stream"), ("3", "needs you")]
@@ -404,8 +411,10 @@ public enum TermScreen {
         ("a  d", "allow, deny the request"),
         ("↑↓  ⏎", "move, why"),
         ("f", "would-stops only"),
+        ("w", "why the latest risky command"),
         ("b", "box runs only"),
         ("h  u", "bring a run home, undo a turn"),
+        ("x", "close a run that has stopped"),
         ("G  W", "start guarding, back to watching"),
         ("esc", "back"),
         ("q", "quit"),

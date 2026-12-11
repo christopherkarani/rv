@@ -59,7 +59,8 @@ struct TermCommandTests {
         #expect(lines.allSatisfy { $0.count <= 80 })
         #expect(lines.contains { $0.contains("Nothing needs you.") })
         #expect(lines.contains { $0.contains("5 commands checked today  ·  1 stopped") })
-        #expect(lines.contains { $0.contains("Last stop     ✕ 11:55  git reset --hard · claude · stopped") })
+        #expect(lines.contains { $0.contains("Stopped       ✕ ") })
+        #expect(lines.contains { $0.contains("latest 11:55  git reset --hard") && $0.hasSuffix("w why") })
     }
 
     @Test func streamPairsTheWouldStopWithItsCommand() throws {

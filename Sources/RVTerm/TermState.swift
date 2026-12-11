@@ -77,6 +77,9 @@ public struct TermRow: Equatable, Sendable {
     public var rule: String?
     /// The box run it crossed the wall of; nil for a command on the Mac.
     public var run: String?
+    /// When rv term first showed it, for a row that was new then (nil for
+    /// history read at start): Glance lights it for a moment.
+    public var arrived: Date?
 
     public init(
         id: Int = 0, time: Date, event: TermEvent, agent: String, text: String, cwd: String? = nil, rule: String? = nil,
@@ -164,6 +167,10 @@ public enum TermInput: Equatable, Sendable {
     case boxOnly
     /// `h`: bring a run that has finished home (`rv box done` in its folder).
     case bringHome
+    /// `w`: why the latest risky command in Glance's strip.
+    case why
+    /// `x`: close a run that is not running, so Glance stops listing it.
+    case close
     /// `q` (closes a sheet first).
     case quit
 }
@@ -229,6 +236,12 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var confirmingUndo: String?
     /// The undo the command should run next (`takeUndo`).
     public internal(set) var undoRequest: TermUndoRequest?
+    /// Runs closed with `x` (runtime ids): Glance no longer lists them.
+    /// The command remembers them between launches.
+    public var closedRuns: Set<String> = []
+    /// `x` was pressed on this run (short id), whose box may still hold
+    /// work: ⏎ closes it.
+    public internal(set) var confirmingClose: String?
     /// `rv box done` to run in a finished run's folder, once.
     public internal(set) var homeRequest: TermHomeRequest?
     /// Stream's agent, from the agents column; nil is every agent.
@@ -395,6 +408,11 @@ public struct TermState: Equatable, Sendable {
     @discardableResult
     public mutating func press(_ input: TermInput, width: Int) -> Bool {
         if openRun != nil { return pressOnRun(input, width: width) }
+        if let closing = confirmingClose {
+            confirmingClose = nil
+            if input == .enter, let run = runs.first(where: { $0.id == closing }) { close(run) }
+            return true
+        }
         if sheet != nil {
             switch input {
             case .navigation(.escape), .navigation(.space), .enter, .quit, .keys:
@@ -439,6 +457,10 @@ public struct TermState: Equatable, Sendable {
             navigation.open(.stream)
             boxOnly.toggle()
             selectedRowID = nil
+        case .close:
+            if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { askToClose(run) }
+        case .why:
+            if let row = TermActivity.whyRow(self) ?? recentRisk(within: TermTally.riverWindow) { sheet = .why(rowID: row.id) }
         case .enter:
             if view == .glance, let run = glanceRuns[safe: glanceRunIndex] {
                 openRun = run.id
@@ -492,6 +514,7 @@ public struct TermState: Equatable, Sendable {
 
     private mutating func insert(_ new: TermRow) {
         var row = new
+        if now.timeIntervalSince(row.time) < 10 { row.arrived = now }
         row.id = nextRowID
         nextRowID += 1
         if let last = rows.last, last.time > row.time {

@@ -57,21 +57,37 @@ struct TermScreenTests {
         #expect(headline?.trimmingCharacters(in: .whitespaces) == "Nothing needs you.")
         #expect(headline.map { $0.prefix(while: { $0 == " " }).count } == 3)
         #expect(lines.contains { $0.contains("3 commands checked today  ·  1 would have been stopped") })
-        #expect(lines.contains { $0.hasPrefix("   ✓ ran") && $0.contains("2 in 30 min · peak 1/min at 07:59") })
-        #expect(lines.contains { $0.hasPrefix("   ◐ would stop") && $0.hasSuffix("1 in 30 min") })
-        #expect(lines.contains { $0.contains("07:30") && $0.contains("07:45") && $0.contains("08:00") })
-        #expect(lines.contains { $0.hasPrefix("   Last stop     ◐ 07:55  git reset --hard") && $0.contains("· claude · would stop") })
+        #expect(lines.contains { $0.hasPrefix("   Last 30 min   ··") && $0.hasSuffix("◐···•·  2 ran · 1 ◐ · 0 ✕") })
+        #expect(lines.contains { $0.contains("07:30") && $0.contains("07:45") && $0.hasSuffix("now") })
+        #expect(lines.contains { $0 == "   Would stop    ◐ rewriting git history" })
+        #expect(lines.contains { $0.contains("latest 07:55  git reset --hard HEAD~3   w why") })
         #expect(lines.contains { $0.contains("◐ Ready to guard   rv would have stopped 1 command this week") })
         #expect(lines[23].contains("space stream   G start guarding   ? keys"))
     }
 
-    @Test func theChartHasTwoRowsOfBarsOnATimeAxis() {
-        let lines = Self.text(Self.watchingDay())
-        let ran = lines.first { $0.hasPrefix("   ✓ ran") }
-        let risky = lines.first { $0.hasPrefix("   ◐ would stop") }
-        #expect(ran.map { $0.contains("█") } == true)
-        #expect(risky.map { $0.contains("█") } == true)
-        #expect(!lines.contains { $0.unicodeScalars.contains { (0x2800...0x28FF).contains($0.value) } })
+    @Test func thePulseIsOneDotPerMinuteAndReasonsAreWords() {
+        var state = Self.watchingDay()
+        let wide = Self.text(state, width: 132, height: 30)
+        #expect(wide.contains { $0.contains("· ◐ · · · • ·   2 ran · ◐ 1 would stop · ✕ 0 stopped") })
+        #expect(!wide.contains { $0.unicodeScalars.contains { (0x2800...0x28FF).contains($0.value) } })
+        // A new would-stop lights up, then settles; w explains it.
+        state.absorb(decisions: [Self.decision(-1, "cp a ~/elsewhere", rule: "builtin.action:out-of-repo-write")],
+                     now: Self.now, calendar: Self.calendar)
+        state.absorb(audit: [Self.observed(-1, "builtin.action:out-of-repo-write")], now: Self.now, calendar: Self.calendar)
+        #expect(TermActivity.moving(state))
+        #expect(state.animating)
+        let reasons = TermActivity.reasons(state).map(\.words)
+        #expect(reasons == ["writing outside ~/src/rv", "rewriting git history"])
+        state.press(.why, width: 80)
+        #expect(state.sheet == .why(rowID: TermActivity.whyRow(state)?.id ?? -1))
+        state.tick(Self.now.addingTimeInterval(TermActivity.lit + 0.1), calendar: Self.calendar)
+        #expect(!TermActivity.moving(state))
+    }
+
+    @Test func aQuietHalfHourSaysSo() {
+        let state = TermState(now: Self.now, calendar: Self.calendar)
+        let lines = Self.text(state)
+        #expect(!lines.contains { $0.contains("Last 30 min") } || lines.contains { $0.contains("Nothing risky in 30 minutes.") })
     }
 
     @Test func anAskChangesTheSentenceAndShowsItsCard() {

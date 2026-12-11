@@ -51,6 +51,7 @@ struct Term: AsyncParsableCommand {
         var sources = TermSources(home: home)
         var state = TermState(now: Date(), mode: sources.mode(), start: start)
         state.pausedUntil = sources.pausedUntil()
+        state.closedRuns = sources.closedRuns()
         state.guardOffer = sources.guardOffer()
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
@@ -106,6 +107,21 @@ struct TermSources: Sendable {
     init(home: HomeDirectory) {
         self.home = home
         self.configDirectory = RVPolicyPaths.configDirectory(home: home)
+    }
+
+    /// Runs closed with `x`, one runtime id a line, newest last.
+    var closedRunsFile: URL { configDirectory.appendingPathComponent("term-closed-runs") }
+
+    func closedRuns() -> Set<String> {
+        guard let text = try? String(contentsOf: closedRunsFile, encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").map { String($0).lowercased() }.filter { !$0.isEmpty && $0.count <= 64 })
+    }
+
+    /// Keeps the newest 200; a failed write only means they show again
+    /// next launch.
+    func saveClosedRuns(_ runs: Set<String>) {
+        let lines = runs.sorted().suffix(200).joined(separator: "\n") + "\n"
+        try? Data(lines.utf8).write(to: closedRunsFile, options: .atomic)
     }
 
     /// Watching while paused, else the stored machine-wide mode.
@@ -249,7 +265,9 @@ enum TermLoop {
                 continue
             case .key(.input(let key), _):
                 let width = TermTerminal.size()?.columns ?? 80
+                let closed = state.closedRuns
                 guard state.press(key, width: width) else { return }
+                if state.closedRuns != closed { sources.saveClosedRuns(state.closedRuns) }
                 if let request = state.takeRequest() {
                     let outcome = await answer(request)
                     state.finish(request, ok: outcome.ok, line: outcome.line)
@@ -353,7 +371,6 @@ enum TermKey: Equatable, Sendable {
             case 0x0D, 0x0A: return .input(.enter)
             case UInt8(ascii: "j"): return .input(.down)
             case UInt8(ascii: "k"): return .input(.up)
-            case UInt8(ascii: "h"): return .input(.left)
             case UInt8(ascii: "l"): return .input(.right)
             case UInt8(ascii: "f"): return .input(.filter)
             case UInt8(ascii: "?"): return .input(.keys)
@@ -364,6 +381,8 @@ enum TermKey: Equatable, Sendable {
             case UInt8(ascii: "u"): return .input(.undo)
             case UInt8(ascii: "b"): return .input(.boxOnly)
             case UInt8(ascii: "h"): return .input(.bringHome)
+            case UInt8(ascii: "w"): return .input(.why)
+            case UInt8(ascii: "x"): return .input(.close)
             case 0x03, 0x04: return .exit
             default: return .other
             }
