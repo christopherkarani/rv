@@ -145,6 +145,9 @@ extension BoxAgentHeldLogin {
         case .claude: candidates = []
         case .codex: candidates = (codexAccount.map { [.codexChatGPT($0)] } ?? []) + [.codexAPIKey]
         case .agy: candidates = [.geminiAPIKey]
+        case .opencode:
+            let keys = OpenCodeProviderKey.chosen { lease[$0] != nil }
+            return keys.isEmpty ? nil : .openCodeKeys(keys)
         case .pi: candidates = []
         }
         return candidates.first { lease[$0.secretName] != nil }

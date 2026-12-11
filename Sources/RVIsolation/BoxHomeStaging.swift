@@ -68,6 +68,8 @@ public enum BoxHomeStaging {
         case claudeMCP
         case codexConfig
         case jsonSettings
+        /// OpenCode's `opencode.json(c)`: JSONC, credentials and Mac-only MCP servers out (``BoxOpenCodeHome``).
+        case openCodeConfig
         /// Pi's `models.json`: per-provider `apiKey`, `authHeader`, `oauth`
         /// and secret-named headers go (a `$VAR` reference stays).
         case piModels
@@ -94,6 +96,12 @@ public enum BoxHomeStaging {
             // Mac-only servers and masks keys.
             [.file(".gemini/GEMINI.md", .asIs), .file(".gemini/antigravity-cli/settings.json", .jsonSettings),
              .file(BoxMCPStandIns.agyConfigPath, .claudeMCP)]
+        case .opencode:
+            // Not `plugins/`: the Mac's hold rv's host plugin, which would
+            // refuse every call in a box with no rv binary.
+            [.file(BoxOpenCodeHome.configPath, .openCodeConfig), .file(BoxOpenCodeHome.configJSONCPath, .openCodeConfig),
+             .file(".config/opencode/AGENTS.md", .asIs), .tree(".config/opencode/agents"),
+             .tree(".config/opencode/commands"), .tree(".config/opencode/skills")]
         case .pi:
             // Never `auth.json` (keys and sign-ins), sessions or the Mac's
             // extensions (rv's host-mode package among them).
@@ -109,6 +117,7 @@ public enum BoxHomeStaging {
         ".config/rv", ".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".docker", ".kube", ".azure",
         ".config/gcloud", ".claude/.credentials.json", ".claude/projects", ".claude/todos", ".claude/statsig",
         ".codex/auth.json", ".codex/sessions", ".codex/history.jsonl", ".codex/log",
+        ".config/opencode/plugins", ".local/share/opencode",
         ".pi/agent/auth.json", ".pi/agent/sessions", ".pi/agent/extensions",
     ]
 
@@ -297,6 +306,8 @@ public enum BoxHomeStaging {
                 }
             }
             return (Data(kept.joined(separator: "\n").utf8), masked)
+        case .openCodeConfig:
+            return BoxOpenCodeHome.filtered(data)
         }
     }
 
