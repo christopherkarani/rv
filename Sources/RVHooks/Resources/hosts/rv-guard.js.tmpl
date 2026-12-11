@@ -1,4 +1,7 @@
 import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const RV_BINARY = "__RV_BINARY__";
 const RV_HOOK_TIMEOUT_MS = 15000;
@@ -36,6 +39,15 @@ export const RvGuard = async (ctx) => {
       rememberGated(input && input.callID);
     },
   };
+};
+
+// One module for both OpenCode generations. OpenCode 1 (`opencode-ai`)
+// reads `server`, exactly the hooks above; OpenCode 2 (`@opencode/cli`)
+// refuses a module without a default `{ id, setup }` and runs `setup`.
+export default {
+  id: "rv",
+  server: RvGuard,
+  setup: (ctx) => setupOpenCodeV2(ctx),
 };
 
 function isShellTool(tool) {
@@ -182,7 +194,7 @@ function wireTool(tool) {
   return tool === "session.shell" ? "session.shell" : "bash";
 }
 
-function spawnRvHook(host, stdin) {
+function spawnRvHook(host, stdin, binary = RV_BINARY) {
   return new Promise((resolve) => {
     let settled = false;
     const done = (value) => {
@@ -190,12 +202,12 @@ function spawnRvHook(host, stdin) {
         return;
       }
       settled = true;
-      resolve(mapRvHookResult(value));
+      resolve(mapRvHookResult(value, binary));
     };
 
     let child;
     try {
-      child = spawn(RV_BINARY, ["hook", "--host", host], {
+      child = spawn(binary, ["hook", "--host", host], {
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (error) {
@@ -233,16 +245,16 @@ function spawnRvHook(host, stdin) {
 }
 
 // Every block says what broke and what to run; never a bare "rv failed".
-function transportFailureReason(value) {
+function transportFailureReason(value, binary = RV_BINARY) {
   if (value.error && value.error.code === "ENOENT") {
-    return `rv is not installed at ${RV_BINARY}. Reinstall rv or run \`rv setup\`.`;
+    return `rv is not installed at ${binary}. Reinstall rv or run \`rv setup\`.`;
   }
   if (value.timedOut) {
     return `rv did not answer within ${RV_HOOK_TIMEOUT_MS / 1000}s; the daemon may be busy or stopped. Run \`rv doctor\`.`;
   }
   if (value.error) {
     const why = value.error.code || value.error.message || "spawn error";
-    return `rv at ${RV_BINARY} could not be started: ${why}. Run \`rv doctor\`.`;
+    return `rv at ${binary} could not be started: ${why}. Run \`rv doctor\`.`;
   }
   return undefined;
 }
@@ -254,8 +266,8 @@ function badOutputReason(exitCode) {
   return `rv exited with code ${exitCode} without a usable decision. Run \`rv doctor\`.`;
 }
 
-function mapRvHookResult(value) {
-  const failure = transportFailureReason(value);
+function mapRvHookResult(value, binary = RV_BINARY) {
+  const failure = transportFailureReason(value, binary);
   if (failure) {
     return { action: "block", reason: failure };
   }
@@ -438,4 +450,505 @@ async function invokeShowToast(ctx, payload) {
   } catch {
     await showToast(payload);
   }
+}
+
+// ---------------------------------------------------------------------------
+// OpenCode 2 (`@opencode/cli`): `setup(ctx)` registers hooks on ctx domains.
+//
+// Host mode (the default) gates every agent tool call that runs a command or
+// touches a file through `rv hook --host opencode`, exactly like OpenCode 1:
+// a missing rv, a spawn error, a timeout or output rv did not write rejects
+// the call. Host dialogs never authorize; an rv ask rejects like a deny.
+//
+// Box mode (an `rv-context.json` beside this file saying so, written into an
+// rv box) has no rv binary to ask: the box is the wall. It runs the box's
+// start and turn hooks, adds the box's MCP servers and writes run receipts.
+// ---------------------------------------------------------------------------
+
+const RV_CONTEXT_FILE = "rv-context.json";
+const RV_V2_BLOCKED = "rv blocked this call. Run `rv why` to see the stop.";
+const RV_V2_SHELL_TOOLS = new Set(["shell", "bash"]);
+const RV_V2_FILE_TOOLS = new Set(["read", "write", "edit", "patch", "grep", "glob"]);
+const RV_V2_APPROVED_TTL_MS = 30000;
+const RV_V2_HOOK_ENV = "OPENCODE_SESSION_ID";
+const RV_V2_EVENT_TYPES = [
+  "session.created",
+  "session.execution.started",
+  "session.step.started",
+  "session.step.ended",
+  "session.usage.updated",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.deleted",
+];
+const RV_V2_TURN_ENDS = new Set([
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+]);
+
+async function setupOpenCodeV2(ctx) {
+  const context = readRvContext();
+  if (context.mode === "box") {
+    return await setupBox(ctx, context);
+  }
+  return await setupHost(ctx, context.rvBinary);
+}
+
+function isRecord(value) {
+  return value != null && typeof value === "object" && !Array.isArray(value);
+}
+
+function contextPath() {
+  try {
+    return fileURLToPath(new URL(RV_CONTEXT_FILE, import.meta.url));
+  } catch {
+    return undefined;
+  }
+}
+
+function binaryPresent(file) {
+  try {
+    return existsSync(file);
+  } catch {
+    return true;
+  }
+}
+
+function absoluteString(value) {
+  return typeof value === "string" && value.length > 0 && path.isAbsolute(value) ? value : undefined;
+}
+
+function hookCommand(value) {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+// Missing, unreadable or unknown context is host mode with the baked rv.
+// A context is never trusted to loosen a host where rv is installed: with
+// the baked rv present, box mode and another rv binary are ignored.
+function readRvContext() {
+  const host = { mode: "host", rvBinary: RV_BINARY };
+  const file = contextPath();
+  if (!file) {
+    return host;
+  }
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return host;
+  }
+  if (!isRecord(raw) || binaryPresent(RV_BINARY)) {
+    return host;
+  }
+  if (raw.mode === "host") {
+    return { mode: "host", rvBinary: absoluteString(raw.rvBinary) ?? RV_BINARY };
+  }
+  if (raw.mode !== "box") {
+    return host;
+  }
+  return {
+    mode: "box",
+    wall: typeof raw.wall === "string" ? raw.wall : undefined,
+    turnHook: hookCommand(raw.turnHook),
+    startHook: hookCommand(raw.startHook),
+    mcp: isRecord(raw.mcp) ? raw.mcp : undefined,
+    receipts: absoluteString(raw.receipts),
+  };
+}
+
+// ---- host mode ------------------------------------------------------------
+
+async function setupHost(ctx, binary) {
+  const base = locationDirectory(ctx);
+  const approved = new Map();
+  await ctx.tool.hook("execute.before", async (event) => {
+    await gateToolCall(event, binary, base, approved);
+  });
+  // Every shell OpenCode starts passes here: the agent's tool (already
+  // gated above, matched by its exact command text), the person's `!`
+  // shell, automations, and a call another hook renamed or rewrote.
+  if (ctx.shell && typeof ctx.shell.hook === "function") {
+    await ctx.shell.hook("create.before", async (invocation) => {
+      await gateShellCreate(invocation, binary, base, approved);
+    });
+  }
+}
+
+function locationDirectory(ctx) {
+  const directory = ctx && ctx.location && ctx.location.directory;
+  return absoluteString(directory) ?? pickCwd(undefined);
+}
+
+function toolKey(tool) {
+  return typeof tool === "string" ? tool.trim().toLowerCase() : "";
+}
+
+// A model can send a tool's input as a JSON string; OpenCode repairs it.
+function toolInput(input) {
+  if (isRecord(input)) {
+    return input;
+  }
+  if (typeof input === "string") {
+    try {
+      const parsed = JSON.parse(input);
+      return isRecord(parsed) ? parsed : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function resolveCwd(base, dir) {
+  const requested = stringCommand(dir);
+  if (!requested) {
+    return base;
+  }
+  if (path.isAbsolute(requested)) {
+    return requested;
+  }
+  return base ? path.resolve(base, requested) : requested;
+}
+
+async function gateToolCall(event, binary, base, approved) {
+  const tool = toolKey(event && event.tool);
+  const sessionID = stringCommand(event && event.sessionID);
+  if (RV_V2_SHELL_TOOLS.has(tool)) {
+    const input = toolInput(event.input);
+    const command = input && stringCommand(input.command);
+    if (!command) {
+      throw new Error(RV_MISSING_COMMAND);
+    }
+    const cwd = resolveCwd(base, input.workdir ?? input.cwd);
+    const mapped = await askRv(binary, { tool: "bash", args: { command } }, cwd, sessionID);
+    rejectUnlessAllowed(mapped);
+    remember(approved, command);
+    return;
+  }
+  if (RV_V2_FILE_TOOLS.has(tool)) {
+    const input = toolInput(event.input) ?? {};
+    for (const request of fileRequests(tool, input)) {
+      const mapped = await askRv(binary, request, base, sessionID);
+      rejectUnlessAllowed(mapped);
+    }
+  }
+}
+
+// One rv request per path the call names. A call that names none still
+// asks (with an empty path), and rv refuses it.
+function fileRequests(tool, input) {
+  if (tool === "patch") {
+    return patchRequests(input);
+  }
+  if (tool === "grep") {
+    return [{ tool, args: { path: stringField(input.path), include: stringField(input.include) } }];
+  }
+  if (tool === "glob") {
+    return [{ tool, args: { path: stringField(input.path), pattern: stringField(input.pattern) } }];
+  }
+  const paths = distinct([input.path, input.filePath, input.file_path].map(stringField));
+  if (paths.length === 0) {
+    return [{ tool, args: { path: "" } }];
+  }
+  return paths.map((file) => ({ tool, args: { path: file } }));
+}
+
+function stringField(value) {
+  return typeof value === "string" ? value : undefined;
+}
+
+function distinct(values) {
+  return [...new Set(values.filter((value) => typeof value === "string" && value.trim().length > 0))];
+}
+
+const RV_PATCH_HEADER = /^\*\*\*\s*(add file|update file|delete file|move to)\s*:\s*(.*?)\s*$/i;
+
+// OpenCode's patch grammar names files on `*** Add File:`, `*** Update
+// File:`, `*** Delete File:` and `*** Move to:` lines. Any line shaped
+// like one counts, so rv sees at least every file the patch can touch.
+function patchRequests(input) {
+  const text = stringField(input.patchText) ?? stringField(input.patch) ?? stringField(input.input);
+  const requests = [];
+  for (const line of (text ?? "").split(/\r?\n/)) {
+    const match = line.trim().match(RV_PATCH_HEADER);
+    if (!match) {
+      continue;
+    }
+    const tool = match[1].toLowerCase() === "add file" ? "write" : "edit";
+    requests.push({ tool, args: { path: match[2] } });
+  }
+  if (requests.length === 0) {
+    return [{ tool: "edit", args: { path: "" } }];
+  }
+  return requests;
+}
+
+function askRv(binary, request, cwd, sessionID) {
+  const payload = { tool: request.tool, args: request.args };
+  if (cwd) payload.cwd = cwd;
+  if (sessionID) payload.sessionID = sessionID;
+  return spawnRvHook("opencode", JSON.stringify(payload), binary);
+}
+
+function rejectUnlessAllowed(mapped) {
+  if (mapped.action === "allow") {
+    return;
+  }
+  throw new Error(
+    typeof mapped.reason === "string" && mapped.reason.length > 0 ? mapped.reason : RV_V2_BLOCKED,
+  );
+}
+
+function remember(approved, command) {
+  const now = Date.now();
+  for (const [key, entry] of approved) {
+    if (entry.expires <= now) approved.delete(key);
+  }
+  const entry = approved.get(command);
+  approved.set(command, {
+    count: (entry ? entry.count : 0) + 1,
+    expires: now + RV_V2_APPROVED_TTL_MS,
+  });
+}
+
+function consume(approved, command) {
+  const entry = approved.get(command);
+  if (!entry || entry.expires <= Date.now()) {
+    approved.delete(command);
+    return false;
+  }
+  if (entry.count <= 1) approved.delete(command);
+  else entry.count -= 1;
+  return true;
+}
+
+// A shell hook cannot reject, so a stopped shell runs a refusal instead.
+async function gateShellCreate(invocation, binary, base, approved) {
+  try {
+    const command = stringCommand(invocation && invocation.command);
+    if (!command) {
+      refuseShell(invocation, RV_MISSING_COMMAND);
+      return;
+    }
+    if (consume(approved, command)) {
+      return;
+    }
+    const cwd = resolveCwd(base, invocation.cwd);
+    const mapped = await askRv(binary, { tool: "session.shell", args: { command } }, cwd, undefined);
+    if (mapped.action !== "allow") {
+      refuseShell(
+        invocation,
+        typeof mapped.reason === "string" && mapped.reason.length > 0 ? mapped.reason : RV_V2_BLOCKED,
+      );
+    }
+  } catch {
+    refuseShell(invocation, RV_V2_BLOCKED);
+  }
+}
+
+const RV_POSIX_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "busybox"]);
+
+function refuseShell(invocation, reason) {
+  if (!invocation || typeof invocation !== "object") {
+    return;
+  }
+  const shell = typeof invocation.shell === "string" ? path.basename(invocation.shell) : "";
+  invocation.command = RV_POSIX_SHELLS.has(shell)
+    ? `printf '%s\\n' '${String(reason).replace(/'/g, "'\\''")}' >&2; exit 126`
+    : "exit 126";
+}
+
+// ---- box mode -------------------------------------------------------------
+
+async function setupBox(ctx, box) {
+  if (box.mcp && ctx.mcp && typeof ctx.mcp.transform === "function") {
+    const servers = Object.entries(box.mcp).filter(
+      ([name, config]) =>
+        name.length > 0 && isRecord(config) && (config.type === "local" || config.type === "remote"),
+    );
+    if (servers.length > 0) {
+      await ctx.mcp.transform((editor) => {
+        for (const [name, config] of servers) {
+          editor.set(name, config);
+        }
+      });
+    }
+  }
+  const run = createRunState(box);
+  if (ctx.tool && typeof ctx.tool.hook === "function") {
+    await ctx.tool.hook("execute.after", (event) => {
+      try {
+        run.toolCall(event);
+      } catch {
+        // receipts never fail a call
+      }
+    });
+  }
+  const controller = new AbortController();
+  void pumpEvents(ctx, controller.signal, run);
+  const onExit = () => run.endAll("exit");
+  process.once("exit", onExit);
+  return () => {
+    controller.abort();
+    process.removeListener("exit", onExit);
+    run.endAll("unload");
+  };
+}
+
+async function pumpEvents(ctx, signal, run) {
+  const events = ctx.event;
+  if (!events || typeof events.subscribe !== "function") {
+    return;
+  }
+  while (!signal.aborted) {
+    try {
+      for await (const event of events.subscribe({ types: RV_V2_EVENT_TYPES, signal })) {
+        try {
+          run.event(event);
+        } catch {
+          // one bad event never stops the stream
+        }
+      }
+    } catch {
+      // the stream dropped; resubscribe below
+    }
+    if (signal.aborted) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
+function runShellHook(command, sessionID) {
+  if (!command) {
+    return;
+  }
+  try {
+    const env = { ...process.env };
+    if (sessionID) env[RV_V2_HOOK_ENV] = sessionID;
+    const child = spawn("/bin/sh", ["-c", command], { detached: true, stdio: "ignore", env });
+    child.on("error", () => undefined);
+    child.unref();
+  } catch {
+    // a hook never blocks or fails the agent
+  }
+}
+
+function eventData(event) {
+  if (!isRecord(event)) {
+    return {};
+  }
+  const data = event.data ?? event.properties;
+  return isRecord(data) ? data : {};
+}
+
+function modelName(model) {
+  if (!isRecord(model)) {
+    return undefined;
+  }
+  const id = stringCommand(model.id) ?? stringCommand(model.modelID);
+  const provider = stringCommand(model.providerID);
+  if (!id) return undefined;
+  return provider ? `${provider}/${id}` : id;
+}
+
+function createRunState(box) {
+  const sessions = new Map();
+
+  const receiptFile = (sessionID) => {
+    if (!box.receipts) return undefined;
+    const safe = sessionID.replace(/[^A-Za-z0-9_.-]/g, "_");
+    return path.join(box.receipts, `opencode-${safe}.jsonl`);
+  };
+
+  const write = (sessionID, row) => {
+    const file = receiptFile(sessionID);
+    if (!file) return;
+    try {
+      mkdirSync(path.dirname(file), { recursive: true });
+      appendFileSync(file, JSON.stringify({ ...row, sessionID, time: new Date().toISOString() }) + "\n");
+    } catch {
+      // receipts are best effort
+    }
+  };
+
+  // A subagent's session (one with a parent) gets receipts but not the
+  // box's start and turn hooks: those follow the person's session.
+  const session = (sessionID, parentID) => {
+    let state = sessions.get(sessionID);
+    if (!state) {
+      state = { model: undefined, tools: {}, started: Date.now(), ended: false, child: Boolean(parentID) };
+      sessions.set(sessionID, state);
+      write(sessionID, { type: "start", host: "opencode", wall: box.wall, parentID });
+      if (!state.child) runShellHook(box.startHook, sessionID);
+    }
+    return state;
+  };
+
+  return {
+    event(event) {
+      const type = isRecord(event) ? event.type : undefined;
+      const data = eventData(event);
+      const sessionID = stringCommand(data.sessionID);
+      if (!sessionID || typeof type !== "string") {
+        return;
+      }
+      if (type === "session.deleted") {
+        this.end(sessionID, "deleted");
+        return;
+      }
+      const state = session(sessionID, stringCommand(data.parentID));
+      if (type === "session.created" || type === "session.step.started") {
+        state.model = modelName(data.model) ?? state.model;
+        return;
+      }
+      if (type === "session.step.ended") {
+        write(sessionID, {
+          type: "step",
+          model: state.model,
+          finish: data.finish,
+          cost: data.cost,
+          tokens: data.tokens,
+        });
+        return;
+      }
+      if (type === "session.usage.updated") {
+        write(sessionID, { type: "usage", model: state.model, cost: data.cost, tokens: data.tokens });
+        return;
+      }
+      if (RV_V2_TURN_ENDS.has(type)) {
+        write(sessionID, {
+          type: "turn",
+          outcome: type.slice("session.execution.".length),
+          model: state.model,
+          toolCalls: { ...state.tools },
+        });
+        if (!state.child) runShellHook(box.turnHook, sessionID);
+      }
+    },
+    toolCall(event) {
+      const sessionID = stringCommand(event && event.sessionID);
+      const tool = stringCommand(event && event.tool);
+      if (!sessionID || !tool) return;
+      const state = session(sessionID);
+      state.tools[tool] = (state.tools[tool] ?? 0) + 1;
+    },
+    end(sessionID, reason) {
+      const state = sessions.get(sessionID);
+      if (!state || state.ended) return;
+      state.ended = true;
+      write(sessionID, {
+        type: "end",
+        reason,
+        model: state.model,
+        toolCalls: { ...state.tools },
+        startedAt: new Date(state.started).toISOString(),
+      });
+    },
+    endAll(reason) {
+      for (const sessionID of sessions.keys()) this.end(sessionID, reason);
+    },
+  };
 }
