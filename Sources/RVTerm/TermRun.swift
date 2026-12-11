@@ -23,6 +23,13 @@ public struct TermRunFacts: Equatable, Sendable {
     public var turns: [TermTurn]
     /// The turn in progress, from the guest; nil when it could not be asked.
     public var current: TermTurnNow?
+    /// Whether the box's holder answered the last time rv term asked; nil
+    /// before it asked (or where it can't ask).
+    public var reachable: Bool?
+    /// Never wrote an end row, but is no longer running: a newer run took
+    /// its folder, its box stopped answering, or it is days old. Its work
+    /// may still wait inside the box.
+    public var stranded = false
 
     public init(
         runtime: String, workspace: String? = nil, agent: String, project: String, wall: String, started: Date,

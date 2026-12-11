@@ -102,7 +102,6 @@ struct TermSources: Sendable {
     private var auditCursor = AuditCursor()
     private var decisionCursor: DecisionLogCursor?
     private var sawDecisionLog = false
-    private var askedBoxes = Date.distantPast
 
     init(home: HomeDirectory) {
         self.home = home
@@ -152,10 +151,8 @@ struct TermSources: Sendable {
         state.absorb(audit: audit, now: now)
         state.guardOffer = guardOffer()
         state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
-        if askBoxes || now.timeIntervalSince(askedBoxes) >= TermBox.askEvery {
-            askedBoxes = now
-            TermBox.refresh(&state)
-        }
+        // The interactive loop asks boxes itself, off its thread.
+        if askBoxes { TermBox.refresh(&state) }
     }
 }
 
@@ -166,8 +163,15 @@ enum TermLoop {
         /// A key, and the reader's generation when it was read.
         case key(TermKey, generation: UInt64)
         case tick
+        /// A spinner frame: redraw only, read nothing.
+        case frame
+        /// What the boxes answered, asked off this loop.
+        case boxes([TermBox.Answer])
         case resize
     }
+
+    /// How often a spinner moves while something on screen is working.
+    static let frameMilliseconds = 100
 
     static func run(state initial: TermState, sources initialSources: TermSources, palette: TermPaint.Palette) async throws {
         guard TermTerminal.engage() else {
@@ -198,8 +202,27 @@ enum TermLoop {
                 continuation.yield(.tick)
             }
         }
+        let frames = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(Self.frameMilliseconds))
+                continuation.yield(.frame)
+            }
+        }
+        var asking: Task<Void, Never>?
+        var askedBoxes = Date.distantPast
+        /// Boxes are asked off this loop: their helpers can take seconds,
+        /// and the screen and keys must not wait on them.
+        func askBoxes(_ state: TermState) {
+            guard asking == nil else { return }
+            let targets = TermBox.targets(state)
+            guard !targets.isEmpty else { return }
+            askedBoxes = Date()
+            asking = Task.detached { continuation.yield(.boxes(TermBox.ask(targets))) }
+        }
         defer {
             ticker.cancel()
+            frames.cancel()
+            asking?.cancel()
             stops.forEach { $0.cancel() }
         }
         var state = initial
@@ -208,6 +231,13 @@ enum TermLoop {
             switch input {
             case .tick:
                 sources.refresh(&state)
+                if Date().timeIntervalSince(askedBoxes) >= TermBox.askEvery { askBoxes(state) }
+            case .frame:
+                guard state.animating else { continue }
+                state.tick(Date())
+            case .boxes(let answers):
+                asking = nil
+                TermBox.apply(answers, to: &state)
             case .resize:
                 break
             case .key(.exit, _):

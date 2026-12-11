@@ -20,25 +20,50 @@ enum TermBox {
         UndoTurns.target(cwd: project)
     }
 
-    /// Reads turns for every running run into `state`. Only the first
-    /// agent in a workspace is asked: a joining agent's seat is not known
-    /// from the run, and showing the main seat's turns as its own would be
-    /// wrong.
-    static func refresh(_ state: inout TermState) {
-        var seen = Set<String>()
-        let running = state.runLedger.facts.values.filter { $0.ended == nil }.sorted { $0.started < $1.started }
-        for run in running {
-            let workspace = run.workspace ?? run.runtime
-            guard !seen.contains(workspace) else { continue }
-            seen.insert(workspace)
-            guard let target = target(project: run.project) else {
-                state.runLedger.setTurns(runtime: run.runtime, turns: nil, current: nil)
-                continue
+    /// One box's answer: the run it is for, whether its holder answered,
+    /// and its turns.
+    struct Answer: Sendable {
+        var runtime: String
+        var reachable: Bool?
+        var turns: [TermTurn]?
+        var current: TermTurnNow?
+    }
+
+    /// What to ask: per folder only the newest run that may still be
+    /// running (`TermRunLedger.candidates`), as (runtime, project).
+    static func targets(_ state: TermState) -> [(runtime: String, project: String)] {
+        state.runLedger.candidates(now: state.now).map { ($0.runtime, $0.project) }
+    }
+
+    /// Asks each box. It runs helper processes and can take seconds, so
+    /// the interactive loop calls it off the thread that draws and reads
+    /// keys. A holder that does not answer means the box is not running
+    /// (only on a Mac, where boxes have holders).
+    static func ask(_ targets: [(runtime: String, project: String)]) -> [Answer] {
+        targets.map { runtime, project in
+            guard let target = target(project: project) else {
+                #if os(macOS)
+                return Answer(runtime: runtime, reachable: false)
+                #else
+                return Answer(runtime: runtime, reachable: nil)
+                #endif
             }
             let turns = BoxTurnQuery.list(project: target.project, id: target.id, seat: nil).map(Self.turns)
             let now = BoxTurnQuery.now(project: target.project, id: target.id, seat: nil).map(Self.now)
-            state.runLedger.setTurns(runtime: run.runtime, turns: turns, current: now)
+            return Answer(runtime: runtime, reachable: true, turns: turns, current: now)
         }
+    }
+
+    static func apply(_ answers: [Answer], to state: inout TermState) {
+        for answer in answers {
+            state.runLedger.setTurns(runtime: answer.runtime, turns: answer.turns, current: answer.current,
+                                     reachable: answer.reachable)
+        }
+    }
+
+    /// Asks and applies in one go, for `--once` and right after an undo.
+    static func refresh(_ state: inout TermState) {
+        apply(ask(targets(state)), to: &state)
     }
 
     /// The guest lists newest first, numbered from 1; rv term counts from

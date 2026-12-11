@@ -28,6 +28,11 @@ extension TermState {
         return running + recent.prefix(3)
     }
 
+    /// Whether a spinner is on screen, so the loop redraws between reads.
+    public var animating: Bool {
+        runs.contains { $0.isRunning && $0.status != .idle }
+    }
+
     /// The run page's run.
     public var shownRun: TermRun? {
         guard let openRun else { return nil }

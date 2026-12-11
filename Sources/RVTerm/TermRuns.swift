@@ -44,23 +44,48 @@ public struct TermRunLedger: Equatable, Sendable {
         trim()
     }
 
-    /// The guest's turns for a running run.
-    public mutating func setTurns(runtime: String, turns: [TermTurn]?, current: TermTurnNow?) {
+    /// The guest's turns for a running run. `reachable` false means the
+    /// box's holder did not answer, so the run is not running any more.
+    public mutating func setTurns(runtime: String, turns: [TermTurn]?, current: TermTurnNow?, reachable: Bool? = nil) {
         let key = runtime.lowercased()
         guard facts[key] != nil else { return }
         if let turns { facts[key]?.turns = turns }
         facts[key]?.current = current
+        if let reachable { facts[key]?.reachable = reachable }
+    }
+
+    /// The runs that may still be running: per folder, only the newest
+    /// run without an end row (one folder holds one box), younger than
+    /// `staleAfter`, and not one of rv's own self-test boxes. These are
+    /// the ones worth asking the box about.
+    public func candidates(now: Date) -> [TermRunFacts] {
+        var newest: [String: TermRunFacts] = [:]
+        for fact in facts.values where fact.ended == nil && !Self.isSelfTest(fact)
+            && now.timeIntervalSince(fact.started) <= Self.staleAfter {
+            if let seen = newest[fact.project], seen.started >= fact.started { continue }
+            newest[fact.project] = fact
+        }
+        return newest.values.sorted { $0.started < $1.started }
+    }
+
+    /// rv's own containment tests start boxes with no named agent in a
+    /// temporary folder; they are not anyone's run.
+    public static func isSelfTest(_ fact: TermRunFacts) -> Bool {
+        guard fact.agent == "agent" else { return false }
+        return ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { fact.project.hasPrefix($0) }
     }
 
     /// Runs, running first, then newest first. `asks` are the requests
     /// waiting; a box's ask names its folder, which ties it to its run.
     public func runs(asks: [TermAsk] = [], now: Date) -> [TermRun] {
-        facts.values.map { fact -> TermRun in
+        let live = Set(candidates(now: now).filter { $0.reachable != false }.map(\.runtime))
+        return facts.values.filter { !Self.isSelfTest($0) }.map { fact -> TermRun in
             var fact = fact
             let lines = (wall.lines(for: fact.runtime) + (fact.workspace.map { wall.lines(for: $0) } ?? []))
                 .sorted { $0.time < $1.time }
-            if fact.ended == nil, now.timeIntervalSince(fact.started) > Self.staleAfter {
+            if fact.ended == nil, !live.contains(fact.runtime) {
                 fact.ended = max(lines.last?.time ?? fact.started, fact.turns.last?.ended ?? fact.started)
+                fact.stranded = true
             }
             let mine = fact.ended == nil ? asks.filter { Self.ask($0, belongsTo: fact.project) } : []
             return TermRun(facts: fact, lines: lines, asks: mine)

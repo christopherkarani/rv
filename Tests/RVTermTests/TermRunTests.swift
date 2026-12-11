@@ -48,6 +48,48 @@ struct TermRunTests {
 
     // MARK: - The ledger
 
+    @Test func onlyTheNewestOpenRunInAFolderIsRunning() throws {
+        let older = "0A3C9000-0000-4000-8000-000000000003"
+        var state = Self.busyRun()
+        state.absorb(audit: [Self.started(-7_200, runtime: older, workspace: "BBBB0000-0000-4000-8000-000000000004")],
+                     now: Self.now, calendar: Self.calendar)
+        let runs = state.runs
+        #expect(runs.filter(\.isRunning).map(\.id) == ["cc8a1"])
+        let stranded = try #require(runs.first { $0.id == "0a3c9" })
+        #expect(stranded.facts.stranded)
+        #expect(state.runLedger.candidates(now: Self.now).map(\.runtime) == [Self.runtime.lowercased()])
+    }
+
+    @Test func aBoxThatStopsAnsweringIsNotRunning() {
+        var state = Self.busyRun()
+        state.runLedger.setTurns(runtime: Self.runtime, turns: nil, current: nil, reachable: false)
+        #expect(state.runs.first?.isRunning == false)
+        #expect(state.runs.first?.facts.stranded == true)
+        #expect(!state.animating)
+        // It is still asked again: a box that answers later runs again.
+        #expect(state.runLedger.candidates(now: Self.now).count == 1)
+        state.runLedger.setTurns(runtime: Self.runtime, turns: nil, current: nil, reachable: true)
+        #expect(state.runs.first?.isRunning == true)
+    }
+
+    @Test func rvsOwnSelfTestBoxesAreNotRuns() {
+        var state = TermState(now: Self.now, mode: .guarding, calendar: Self.calendar)
+        state.absorb(audit: [
+            Self.event(-30, .runtimeSession, "/private/tmp/rv-containment-8B0396CF", decision: .info,
+                       detail: ["backend": "microvm"]),
+        ], now: Self.now, calendar: Self.calendar)
+        #expect(state.runs.isEmpty)
+        #expect(state.runLedger.candidates(now: Self.now).isEmpty)
+    }
+
+    @Test func aWorkingRunAnimatesAndAnIdleOneDoesNot() {
+        var state = Self.busyRun()
+        #expect(state.animating)
+        state.runLedger.setTurns(runtime: Self.runtime, turns: nil,
+                                 current: TermTurnNow(state: .idle, since: Self.now, files: 0, names: []))
+        #expect(!state.animating)
+    }
+
     @Test func aRunComesFromTheAuditLogAndItsWallLinesFold() {
         let state = Self.busyRun()
         let run = state.runs.first
