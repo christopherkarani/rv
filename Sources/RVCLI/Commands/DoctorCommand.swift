@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVPolicy
 import RVPresentation
+import RVTheme
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -17,13 +18,17 @@ struct Doctor: AsyncParsableCommand {
     @OptionGroup
     var format: FormatFlags
 
+    @Flag(name: .long, help: "Every fact: each agent, the service, rules, settings and box leftovers.")
+    var details = false
+
     func run() async throws {
         let ctx = CommandContext.current(command: "doctor", format: format)
         let collect = {
             await DoctorRun.collect(
                 environment: { DoctorEnvironment.live() },
                 client: ServiceClient.probing(home: ctx.home),
-                appearance: ctx.appearance
+                appearance: ctx.appearance,
+                details: details
             )
         }
         guard let outcome = await collect() else {
@@ -34,7 +39,7 @@ struct Doctor: AsyncParsableCommand {
         // (`rv setup` or `rv service restart`), then doctor checks again.
         if let repair = outcome.repair, Self.mayAsk(environment: CLIProcess.environment()) {
             CommandContext.writeStdout(outcome.stdout)
-            CommandContext.writeStderr(repair.question)
+            CommandContext.writeStderr(Self.question(repair, palette: ctx.appearance.palette))
             guard DoctorRepair.accepts(readLine()) else {
                 throw ExitCode(outcome.exitCode)
             }
@@ -47,6 +52,12 @@ struct Doctor: AsyncParsableCommand {
             stderr: outcome.stderr,
             exitCode: outcome.exitCode
         )
+    }
+
+    /// `  Fix it? rv runs rv service restart [Y/n] `, the command blue.
+    static func question(_ repair: DoctorRepair, palette: Palette) -> String {
+        let ink = Ink(palette)
+        return "\n  Fix it? rv runs \(ink.command(repair.command)) \(ink.detail("[Y/n]")) "
     }
 
     /// Both ends a terminal, no agent markers, not CI (`KeysGate`).
