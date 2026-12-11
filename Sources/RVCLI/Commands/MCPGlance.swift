@@ -93,7 +93,10 @@ enum MCPGlance {
     static func glance(_ input: Input, home: URL) -> Glance {
         var names: [String] = []
         var entries: [String: [MCPRun.Row]] = [:]
-        for row in input.rows {
+        // rv's one entry for an app serves every server: it counts as that
+        // app's row under each of them, not as a server called "rv".
+        let everyServer = input.rows.filter(\.servesAll)
+        for row in input.rows where row.servesAll == false {
             let name = row.governedServer ?? row.name
             if entries[name] == nil { names.append(name) }
             entries[name, default: []].append(row)
@@ -101,6 +104,13 @@ enum MCPGlance {
         for server in input.servers where entries[server.name] == nil {
             names.append(server.name)
             entries[server.name] = []
+        }
+        for server in input.servers {
+            entries[server.name, default: []] += everyServer.map { row in
+                var shared = row
+                shared.governedServer = server.name
+                return shared
+            }
         }
         let servers = Dictionary(input.servers.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
         let rows = names.map { name in
@@ -306,4 +316,10 @@ enum MCPGlance {
         while line.hasSuffix(" ") { line.removeLast() }
         return line
     }
+}
+
+extension MCPRun.Row {
+    /// rv's one entry for an app (`rv mcp serve`, no server named): the
+    /// only governed entry that names no server.
+    var servesAll: Bool { status == MCPEntryStatus.governed.rawValue && governedServer == nil }
 }
