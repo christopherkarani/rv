@@ -13,6 +13,7 @@ FROM ${BASE}
 
 ARG CLAUDE_CODE_VERSION
 ARG CODEX_VERSION
+ARG OPENCODE_PACKAGE
 ARG OPENCODE_VERSION
 ARG PI_VERSION
 ARG RV_IMAGE_VERSION
@@ -53,7 +54,7 @@ RUN node -e 'const [a,b]=process.versions.node.split(".").map(Number); if (a<22|
 RUN npm install -g --no-fund --no-audit \
       "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
       "@openai/codex@${CODEX_VERSION}" \
-      "opencode-ai@${OPENCODE_VERSION}" \
+      "${OPENCODE_PACKAGE}@${OPENCODE_VERSION}" \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" \
  && npm cache clean --force \
  && claude --version && codex --version && opencode --version \
