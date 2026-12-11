@@ -33,6 +33,17 @@
 #       undone <TAB> <unix time> <TAB> <kind> <TAB> <files> <TAB> <names>
 #       and, when something was set aside, aside <TAB> <files> first.
 #       Exit 0 rewound, 3 nothing to undo, 1 failed.
+#   rv-box-turns [--seat <seat>] mark busy
+#       Notes that an agent turn began (Claude Code's UserPromptSubmit
+#       hook): the seat is busy since now. No checkpoint, no git. Finds
+#       the seat like checkpoint; always exits 0. A checkpoint marks the
+#       seat idle since its time, whether or not the tree changed.
+#   rv-box-turns now
+#       One line about the seat as it is, without recording anything:
+#       now <TAB> <busy|idle|unknown> <TAB> <unix time or empty> <TAB> <files> <TAB> <names>
+#       <files> changed since the newest checkpoint (0 when there is none
+#       yet), <names> up to three of them, as list shows them. unknown:
+#       no turn was marked busy or checkpointed since the image had this.
 #
 # What a checkpoint holds: what git would track in the tree. Names the
 # project's .gitignore ignores and the box-only build folders
@@ -133,6 +144,17 @@ prepare() {
         || fail "cannot write the attributes"
 }
 
+# The seat's busy or idle mark, beside its lock: "<busy|idle> <time>".
+# Written by rename, so a reader never sees half a line and a link left
+# in its place is replaced, not followed. Never fails a hook.
+mark() {
+    mkdir -p "${dir%/*}" 2>/dev/null
+    printf '%s %s\n' "$1" "$(date +%s)" > "$dir.state.$$" 2>/dev/null \
+        && mv -f "$dir.state.$$" "$dir.state" 2>/dev/null
+    rm -f "$dir.state.$$" 2>/dev/null
+    return 0
+}
+
 # One lock for every call: a checkpoint never interleaves an undo.
 lock() {
     command -v flock >/dev/null 2>&1 || fail "flock is missing"
@@ -203,7 +225,47 @@ checkpoint() {
         fi
         shadow update-ref refs/heads/turns "$made" || fail "cannot move the checkpoint branch"
     ) </dev/null >/dev/null
+    mark idle
     return 0
+}
+
+mark_verb() {
+    [ "${1:-}" = busy ] || { echo "rv-box-turns: mark takes busy" >&2; return 0; }
+    if [ -z "$seat" ]; then
+        seat=$(seat_of_cwd) || return 0
+    fi
+    use_seat "$seat" || return 0
+    mark busy
+}
+
+# Reads only: no lock, no index write (GIT_OPTIONAL_LOCKS=0), no commit.
+now() {
+    state=unknown
+    since=
+    if [ -f "$dir.state" ] && [ ! -L "$dir.state" ]; then
+        line=$(head -c 64 "$dir.state" 2>/dev/null | head -n 1)
+        word=${line%% *}
+        when=${line#* }
+        case "$word" in busy|idle) ;; *) word= ;; esac
+        case "$when" in ''|*[!0-9]*) word= ;; esac
+        [ -n "$word" ] && state=$word since=$when
+    fi
+    count=0
+    shown=
+    if [ -d "$dir/objects" ] && [ -d "$tree" ] && [ ! -L "$tree" ] && has_head; then
+        names=$(cd "$tree" && {
+            GIT_OPTIONAL_LOCKS=0 shadow diff --name-only HEAD -- 2>/dev/null
+            GIT_OPTIONAL_LOCKS=0 shadow ls-files --others --exclude-standard 2>/dev/null
+        } | sort -u) || names=
+        old_ifs=$IFS
+        IFS=$newline
+        for name in $names; do
+            count=$((count + 1))
+            [ "$count" -le 3 ] && shown="${shown:+$shown, }$name"
+        done
+        IFS=$old_ifs
+    fi
+    printf 'now\t%s\t%s\t%s\t%s\n' "$state" "$since" "$count" "$shown"
 }
 
 list() {
@@ -247,7 +309,9 @@ if [ "${1:-}" = --seat ]; then
 fi
 case "${1:-}" in
     checkpoint) shift; checkpoint "$@" ;;
+    mark) shift; mark_verb "$@" ;;
+    now) use_seat "${seat:-main}"; now ;;
     list) use_seat "${seat:-main}"; list ;;
     undo) use_seat "${seat:-main}"; undo ;;
-    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | list | undo" ;;
+    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | mark busy | list | undo | now" ;;
 esac

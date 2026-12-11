@@ -33,6 +33,34 @@ package struct BoxTurn: Equatable, Sendable {
     }
 }
 
+/// A seat as `rv-box-turns now` reports it (``BoxTurnVerb/now``), for
+/// `rv term`: busy (a turn began) or idle (a turn ended) since when, and
+/// what changed since the newest checkpoint. The names come from the
+/// guest: show them through a terminal-safe filter.
+package struct BoxTurnNow: Equatable, Sendable {
+    package enum State: String, Equatable, Sendable {
+        case busy
+        case idle
+        /// No turn began or ended since the box's image could say.
+        case unknown
+    }
+
+    package var state: State
+    /// Nil when the state is unknown.
+    package var since: Date?
+    /// Files changed since the newest checkpoint.
+    package var files: Int
+    /// Up to three of them, as ``BoxTurn/names``.
+    package var names: [String]
+
+    package init(state: State, since: Date?, files: Int, names: [String]) {
+        self.state = state
+        self.since = since
+        self.files = files
+        self.names = names
+    }
+}
+
 /// What one `rv undo` in a box came to.
 package enum BoxTurnOutcome: Equatable, Sendable {
     case listed([BoxTurn])
@@ -117,6 +145,33 @@ package enum BoxTurns {
             let said = stderr.split(separator: "\n").last.map(String.init) ?? ""
             return .failed(said.isEmpty ? "the box's turn record answered \(status)" : said)
         }
+    }
+
+    /// The helper's answer to ``BoxTurnVerb/now``, read as untrusted: one
+    /// `now <state> <time or empty> <files> <names>` line, tab-separated,
+    /// and status 0. Nil for anything else: a box that is not running, an
+    /// older image, a refusal or a line that does not read.
+    package static func now(status: Int32, stdout: String) -> BoxTurnNow? {
+        guard status == 0 else { return nil }
+        let lines = stdout.split(separator: "\n", omittingEmptySubsequences: true)
+        guard lines.count == 1 else { return nil }
+        let fields = lines[0].split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        guard fields.count == 5, fields[0] == "now", let state = BoxTurnNow.State(rawValue: fields[1]),
+            let files = Int(fields[3]), files >= 0, fields[4].count <= maximumNameLength
+        else { return nil }
+        let since: Date?
+        switch (state, Int64(fields[2])) {
+        case (.unknown, _):
+            guard fields[2].isEmpty else { return nil }
+            since = nil
+        case (_, let time?) where time >= 0:
+            since = Date(timeIntervalSince1970: TimeInterval(time))
+        default:
+            return nil
+        }
+        let names = fields[4].isEmpty ? [] : fields[4].components(separatedBy: ", ")
+        guard names.count <= 3, names.count <= files else { return nil }
+        return BoxTurnNow(state: state, since: since, files: files, names: names)
     }
 
     /// `<tag> [<n>] <time> <kind> <files> <names>`, tab-separated.

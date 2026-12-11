@@ -106,5 +106,34 @@ check "a seat name that is not rv's is refused" sh -c "! '$turns' --seat ../x li
 check "a folder in the worktrees that is no seat records nothing" sh -c \
     "mkdir -p '$RV_TURNS_WORKTREES/odd' && cd '$RV_TURNS_WORKTREES/odd' && '$turns' checkpoint turn && [ ! -e '$RV_TURNS_SEATS/odd' ]"
 
+# Busy and idle, and what changed since the newest checkpoint.
+check "now with no record yet is unknown and empty" sh -c \
+    "[ \"\$(RV_TURNS_DIR='$work/fresh/.rv-turns' '$turns' now)\" = \"\$(printf 'now\tunknown\t\t0\t')\" ]"
+"$turns" checkpoint turn
+check "a checkpoint leaves the seat idle with nothing changed" sh -c \
+    "'$turns' now | grep -q '^now	idle	[0-9][0-9]*	0	\$'"
+"$turns" mark busy
+check "mark busy makes the seat busy" sh -c "'$turns' now | grep -q '^now	busy	[0-9][0-9]*	0	\$'"
+check "mark busy records no checkpoint" sh -c "[ \$('$turns' list | wc -l) -eq $((before + 1)) ]"
+echo now-a > "$tree/src/n1.txt"
+echo now-b > "$tree/src/n2.txt"
+echo now-c > "$tree/src/n3.txt"
+echo changed > "$tree/src/a.txt"
+echo ignored > "$tree/secret.log"
+echo dep3 > "$tree/node_modules/pkg/index.js"
+check "now counts new and changed files, names three, skips ignored ones" sh -c \
+    "'$turns' now | grep -q '^now	busy	[0-9][0-9]*	4	src/a.txt, src/n1.txt, src/n2.txt\$'"
+check "now records nothing" sh -c "[ \$('$turns' list | wc -l) -eq $((before + 1)) ]"
+check "the seat's own state is apart" sh -c "'$turns' --seat codex-1 now | grep -q '^now	idle	[0-9][0-9]*	0	\$'"
+(cd "$work" && "$turns" mark busy)
+check "mark busy outside every seat's tree marks nothing" sh -c "'$turns' --seat codex-1 now | grep -q '^now	idle	'"
+"$turns" checkpoint turn
+check "the next checkpoint makes the seat idle again" sh -c "'$turns' now | grep -q '^now	idle	[0-9][0-9]*	0	\$'"
+rm -f "$RV_TURNS_DIR.state"; ln -s /etc/hostname "$RV_TURNS_DIR.state"
+check "a linked mark reads as unknown" sh -c "'$turns' now | grep -q '^now	unknown		0	\$'"
+"$turns" mark busy
+check "mark replaces a link rather than write through it" sh -c "[ ! -L '$RV_TURNS_DIR.state' ] && '$turns' now | grep -q '^now	busy	'"
+check "mark takes busy only, and never fails a hook" sh -c "'$turns' mark idle 2>/dev/null && '$turns' now | grep -q '^now	busy	'"
+
 [ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
 echo "all passed"

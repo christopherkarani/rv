@@ -9,12 +9,16 @@
 /// in `Packages/rv-microvm` is a symlink to it. Keep it pure: no imports,
 /// no I/O.
 
-/// What `rv-box-turns` is asked to do. The Mac may ask for ``list`` and
-/// ``undo`` only; ``start`` is the holder's own, at a session's start.
+/// What `rv-box-turns` is asked to do. The Mac may ask for ``list``,
+/// ``undo`` and ``now`` only; ``start`` is the holder's own, at a session's
+/// start.
 package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     case list
     case undo
     case start
+    /// Busy or idle since when, and what changed since the newest
+    /// checkpoint (`rv term`). Reads only: records nothing.
+    case now
 
     /// Where the agent image installs the script.
     package static let guestPath = "/usr/local/bin/rv-box-turns"
@@ -41,6 +45,7 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
         switch self {
         case .list: return [Self.guestPath] + chosen + ["list"]
         case .undo: return [Self.guestPath] + chosen + ["undo"]
+        case .now: return [Self.guestPath] + chosen + ["now"]
         case .start: return [Self.guestPath, "checkpoint", "start"]
         }
     }
@@ -56,6 +61,10 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     package static let hookCommand = "[ ! -x \(guestPath) ] || \(guestPath) checkpoint turn"
     /// The same, for a session's start (Claude Code's SessionStart).
     package static let startHookCommand = "[ ! -x \(guestPath) ] || \(guestPath) checkpoint start"
+    /// A turn began (Claude Code's UserPromptSubmit): the seat is busy. An
+    /// image whose script has no `mark` prints its usage and the test
+    /// keeps the hook from failing the prompt.
+    package static let busyHookCommand = "[ ! -x \(guestPath) ] || \(guestPath) mark busy 2>/dev/null || true"
 }
 
 extension BoxAttachRequest {
