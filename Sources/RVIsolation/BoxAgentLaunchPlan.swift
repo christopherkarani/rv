@@ -309,6 +309,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             }
             // Merged into rv's opencode.json above: one global config file.
             home.files.removeAll { $0.path == BoxOpenCodeHome.configJSONCPath }
+        }
         if input.agent == .pi {
             let pi = BoxPiHome.Input(
                 staged: input.piStaged, wall: input.wall, bridge: input.mcpBridge, packageSource: input.piPackage)

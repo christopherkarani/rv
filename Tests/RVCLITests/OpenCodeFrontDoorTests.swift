@@ -78,7 +78,7 @@ struct OpenCodeFrontDoorTests {
     }
 
     @Test func mcpPickupReadsOpenCodesUserConfig() {
-        #expect(BoxMCPPickup.Source.of(.opencode).host == .opencode)
-        #expect(BoxMCPPickup.Source.of(.opencode).name == "OpenCode")
+        #expect(BoxMCPPickup.Source.of(.opencode)?.host == .opencode)
+        #expect(BoxMCPPickup.Source.of(.opencode)?.name == "OpenCode")
     }
 }

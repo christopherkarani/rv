@@ -128,6 +128,8 @@ public struct AgentLoginRecipe: Sendable, Equatable {
         userSessionFiles: [".local/share/opencode/auth.json", ".local/share/opencode/opencode.db"],
         signInIntro: "OpenCode uses the API keys rv holds. Paste an OpenAI or Anthropic API key; "
             + "rv holds it and boxes get a placeholder.",
+        allow: [])
+
     /// Pi on the API keys rv holds for its providers. No single provider
     /// or secret: `providerID` and `secretName` are empty, so no one login
     /// is bound or listed for it; each key is its provider's own secret

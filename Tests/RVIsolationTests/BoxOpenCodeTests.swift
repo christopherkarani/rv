@@ -43,7 +43,7 @@ struct BoxOpenCodeTests {
         let login = BoxAgentHeldLogin.leased(.opencode, lease: lease, codexAccount: nil)
         var input = BoxAgentLaunchPlanTests.input(.opencode, login: login, lease: lease)
         input.mcpBridge = bridge
-        input.linuxVM = linuxVM
+        input.wall = linuxVM ? "linux" : "cage"
         return BoxAgentLaunchPlan.plan(input, source: BoxAgentLaunchPlanTests.source(files))
     }
 
