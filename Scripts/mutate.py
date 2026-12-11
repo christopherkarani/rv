@@ -292,7 +292,9 @@ def find_mutants(rel: str, text: str) -> list[Mutant]:
     for m in re.finditer(r"^[ \t]*(?:\}[ \t]*else[ \t]+)?if[ \t]+(.+?)[ \t]*\{[ \t]*return\b[^\n]*\}[ \t]*$",
                          text, re.M):
         cond_s, cond_e = m.span(1)
-        if _balanced(m.group(1)):
+        # A bound name (`if let x = y { return x }`) is used in the body, so
+        # replacing the condition cannot compile; skip it rather than spend a build.
+        if _balanced(m.group(1)) and not re.search(r"\b(let|var|case)\b", m.group(1)):
             add("drop-early-return", cond_s, cond_e, "false", anchor=_kw(text, m))
     for m in re.finditer(r"^[ \t]*guard[ \t]+(.+?)[ \t]+else[ \t]*\{[ \t]*return\b[^\n]*\}[ \t]*$",
                          text, re.M):
