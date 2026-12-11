@@ -151,6 +151,19 @@ public struct AuditEvent: Sendable, Equatable, Codable {
         self.source = source
         self.detail = detail
     }
+
+    /// The agent run this event belongs to: the runtime of a contained
+    /// launch, else the hook session of a host agent. Derived, never
+    /// encoded, so an event's OCSF uid and its ledger line are unchanged.
+    public var agentRun: String? {
+        runtime ?? detail["session"]
+    }
+
+    /// The Agent Instance rv minted for the run, when the ledger recorded
+    /// one (`agentInstance` on admissions, `instance` on instance lines).
+    public var agentInstance: String? {
+        detail["agentInstance"] ?? detail["instance"]
+    }
 }
 
 public struct AuditFilter: Sendable, Equatable {

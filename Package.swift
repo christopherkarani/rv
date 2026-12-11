@@ -106,8 +106,13 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
     ? [.define("RV_TEST_OWNER_PRESENCE", .when(configuration: .debug))]
     : []
 
+// The decision core builds warning-free: a warning there (a deprecated call,
+// an unused result, a dead branch) fails the build. Widen this list as other
+// modules reach zero warnings on both platforms.
+let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
+
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain"),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
@@ -128,11 +133,12 @@ let coreLibraryTargets: [Target] = [
         resources: [.embedInCode("Resources/providers")]
     ),
     .target(name: "RVTheme"),
-    .target(name: "RVEngine", dependencies: ["RVDomain"]),
+    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: warningFree),
     .target(
         name: "RVPacks",
         dependencies: ["RVDomain"],
-        resources: [.copy("Resources/packs")]
+        resources: [.copy("Resources/packs")],
+        swiftSettings: warningFree
     ),
     .target(
         name: "RVScan",
@@ -141,12 +147,14 @@ let coreLibraryTargets: [Target] = [
     ),
     .target(
         name: "RVPolicy",
-        dependencies: policyTargetDependencies
+        dependencies: policyTargetDependencies,
+        swiftSettings: warningFree
     ),
     .target(
         name: "RVHooks",
         dependencies: ["RVDomain"],
-        resources: [.embedInCode("Resources/hosts")]
+        resources: [.embedInCode("Resources/hosts")],
+        swiftSettings: warningFree
     ),
     .target(
         name: "RVLaya",
@@ -172,7 +180,7 @@ let coreLibraryTargets: [Target] = [
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.
     .target(name: "RVJudgePool", dependencies: ["RVIPC", "RVIsolation"]),
-    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"]),
+    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: warningFree),
     .target(name: "RVTUI", dependencies: ["RVDomain", "RVTheme", "RVPresentation"]),
     .target(
         name: "RVWorkspaceTUI",

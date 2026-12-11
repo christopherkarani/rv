@@ -22,7 +22,7 @@ extension HelpCatalog {
                 HelpRow(name: "forget", description: "Removes a key from rv, as the owner, in your own terminal. Running agents lose a key rv stored on their next call (macOS); a name rv does not keep exits 2"),
             ]),
             HelpSection(heading: "One door down", rows: [
-                HelpRow(name: "rv auth login <provider>", description: "Sign in to an app or agent once (github, vercel, claude, codex, agy); it is listed here as a key"),
+                HelpRow(name: "rv auth login <provider>", description: "Sign in to an app or agent once (github, vercel, claude, codex, agy, pi); it is listed here as a key"),
                 HelpRow(name: "rv secrets", description: "Every option: where a key goes, its allow rules, the commit check"),
             ]),
         ],

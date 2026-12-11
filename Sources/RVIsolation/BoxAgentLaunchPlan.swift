@@ -13,12 +13,23 @@ import Foundation
 /// - Antigravity CLI (antigravity.google/docs/cli/reference):
 ///   `--dangerously-skip-permissions` ("auto-approve all tool permission
 ///   requests"); `--mode accept-edits|auto|plan` is the user's own choice.
+/// - Pi has no permission prompts. Its start flag is `--offline` (Pi's
+///   cli.md: "same as PI_OFFLINE=1"; Pi then sets PI_OFFLINE=1 and
+///   PI_SKIP_VERSION_CHECK=1 for its process), so a session never calls
+///   pi.dev through rv's egress at start.
 public enum BoxAgentMode {
-    /// The flag that turns the agent's prompts and own sandbox off.
-    public static func noPromptFlag(_ agent: BoxAgentLogin) -> String {
+    /// The flag that turns the agent's prompts and own sandbox off; nil
+    /// for Pi, which has none.
+    public static func noPromptFlag(_ agent: BoxAgentLogin) -> String? {
+        agent == .pi ? nil : startFlag(agent)
+    }
+
+    /// The flag rv puts first in a session's argv.
+    static func startFlag(_ agent: BoxAgentLogin) -> String {
         switch agent {
         case .claude, .agy: "--dangerously-skip-permissions"
         case .codex: "--dangerously-bypass-approvals-and-sandbox"
+        case .pi: "--offline"
         }
     }
 
@@ -31,6 +42,7 @@ public enum BoxAgentMode {
             ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--sandbox", "-s",
              "--ask-for-approval", "-a"]
         case .agy: ["--dangerously-skip-permissions", "--mode"]
+        case .pi: ["--offline"]
         }
     }
 
@@ -47,6 +59,9 @@ public enum BoxAgentMode {
         case .agy:
             ["help", "install", "update", "mcp", "plugin", "models", "usage", "changelog", "conversations", "agents",
              "acp", "remote-control", "mic-serve"]
+        case .pi:
+            // Pi recognizes these only as the first word (`pi --help`).
+            ["install", "remove", "uninstall", "update", "list", "config", "auth", "mcp"]
         }
     }
 
@@ -64,7 +79,7 @@ public enum BoxAgentMode {
             return user
         }
         if let first = user.first, housekeeping(agent).contains(first) { return user }
-        return [noPromptFlag(agent)] + user
+        return [startFlag(agent)] + user
     }
 }
 
@@ -111,6 +126,9 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
             return defined(AgentLoginRecipe.codex.secretName) ? .codexAPIKey : nil
         case .agy:
             return defined(AgentLoginRecipe.agy.secretName) ? .geminiAPIKey : nil
+        case .pi:
+            // Many keys, not one login: `PiProviders.heldSecrets`.
+            return nil
         }
     }
 }
@@ -146,6 +164,12 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         /// The project's Mac-only MCP bridge, for Codex's and Antigravity's
         /// stand-ins (``BoxMCPStandIns``); Claude's go on its command line.
         var mcpBridge: BoxMCPBridge.Endpoint?
+        /// `linux` (the micro-VM) or `cage`, for Pi's `rv-context.json`.
+        var wall = "linux"
+        /// Pi's providers the lease holds placeholders for (``BoxPiHome``).
+        var piStaged: [BoxPiHome.Staged] = []
+        /// rv's Pi package source (``BoxPiHome/packageSource()``).
+        var piPackage: String?
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -206,6 +230,10 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             } else {
                 notes.append("\(held.secretName) is not in this box's profile; add it: rv auth login \(input.agent.rawValue)")
             }
+        } else if input.agent == .pi {
+            if input.piStaged.isEmpty {
+                notes.append("rv holds no model key Pi can use; add one: rv login connect pi (or /login inside Pi)")
+            }
         } else if input.agent.recipe.holdsLogin {
             notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv auth login \(input.agent.rawValue)")
         }
@@ -229,6 +257,15 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         for file in BoxTurnHooks.files(input.agent, over: home) {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
+        }
+        if input.agent == .pi {
+            let pi = BoxPiHome.Input(
+                staged: input.piStaged, wall: input.wall, bridge: input.mcpBridge, packageSource: input.piPackage)
+            for file in BoxPiHome.files(pi, over: home) {
+                home.files.removeAll { $0.path == file.path }
+                home.files.append(file)
+            }
+            if input.piPackage == nil { notes.append("this rv build lacks its Pi package; Pi starts without rv's turn hooks") }
         }
         if input.agent == .claude { home.declarePluginMarketplaces(known: source.readFile(BoxPluginMarketplaces.knownPath)) }
         if let socket = input.githubAPISocket, let placeholder = input.lease[BoxGitHubAPI.secretName] {
@@ -268,6 +305,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
             let trusted = CodexConfigFile.trusting(CodexConfigFile.acknowledgingFullAccess(text), project: project)
             return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(trusted.utf8))]
+        case .pi:
+            // Pi's project trust is answered by rv's package in the box (Q5).
+            return []
         case .agy:
             // Antigravity CLI records the folders you trusted when it asked
             // in `trustedWorkspaces`: the box's project is one already.

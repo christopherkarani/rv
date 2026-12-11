@@ -155,7 +155,7 @@ public enum JudgeRuntime {
         // No selected bundle. If an install dir exists at all, it is a
         // broken install, not an absence. Check the explicit engine,
         // else FT (production default) before stock.
-        for engine in config.judgeEngine.map { [$0] } ?? [JudgeEngine.ft, .laya] {
+        for engine in config.judgeEngine.map({ [$0] }) ?? [JudgeEngine.ft, .laya] {
             if let expected = expectedBundleDir(engine: engine, home: home),
                BundleFilePresence.of(expected) != .absent {
                 return .invalid(
