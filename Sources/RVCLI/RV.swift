@@ -12,6 +12,7 @@ public struct RV: AsyncParsableCommand {
             ClaudeCommand.self,
             CodexCommand.self,
             AgyCommand.self,
+            PiCommand.self,
             Workspace.self,
             BoxCommand.self,
             Test.self,

@@ -59,7 +59,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case report
     case run
     case opencode
-    /// `rv claude`, `rv codex`, `rv agy`.
+    /// `rv claude`, `rv codex`, `rv agy`, `rv pi`.
     case agents
     case workspace
     case box
@@ -102,6 +102,7 @@ public enum HelpDispatch {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         stdoutIsTTY: Bool? = nil
     ) -> Bool {
+        let search = HelpSearch.query(arguments: arguments)
         guard let topic = topic(arguments: arguments) else { return false }
         let ttyOut = stdoutIsTTY ?? CLIProcess.stdoutIsTTY()
         let probe = ThemeProbeFactory.make(
@@ -125,6 +126,10 @@ public enum HelpDispatch {
             palette = colorOffPalette
         case .pretty(let painted):
             palette = painted
+        }
+        if let search {
+            CommandContext.writeStdout(HelpSearch.text(search, palette: palette))
+            return true
         }
         CommandContext.writeStdout(text(topic, palette: palette))
         return true
@@ -226,7 +231,7 @@ extension HelpTopic {
         case .report: [ReportCommand.self]
         case .run: [Run.self]
         case .opencode: [OpenCode.self]
-        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self]
+        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self, PiCommand.self]
         case .workspace: [Workspace.self]
         case .box: [BoxCommand.self]
         case .`operator`: [Operator.self]

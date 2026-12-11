@@ -46,6 +46,8 @@ struct ProviderCatalogTests {
             "anthropic", "openai", "openrouter", "codex-chatgpt", "gemini", "github", "vercel",
             "stripe", "npm", "pypi", "groq", "together", "cerebras", "fireworks", "perplexity", "cohere",
             "replicate", "huggingface", "cloudflare", "resend", "exa", "firecrawl", "langsmith",
+            "xai", "deepseek", "mistral", "moonshot", "kimi-coding", "zai", "minimax", "opencode",
+            "vercel-ai-gateway",
         ])
         for profile in catalog.profiles {
             #expect(profile.endpoints.isEmpty == false, "\(profile.id)")
@@ -256,6 +258,52 @@ struct ProviderCatalogTests {
             let profile = try #require(try Self.shipped().profile(id: id))
             #expect(profile.endpoints.allSatisfy { $0.allow.isEmpty }, "\(id)")
         }
+    }
+
+    /// Pi's providers (pi-ai 1.9.1): the upstream is Pi's base URL, and the
+    /// key is spent only on the model call Pi makes there.
+    @Test func piModelProvidersSpendTheKeyOnlyOnModelCalls() throws {
+        let cases: [(id: String, variable: String, upstream: String, calls: [String])] = [
+            ("xai", "XAI_API_KEY", "https://api.x.ai/v1", ["/responses"]),
+            ("deepseek", "DEEPSEEK_API_KEY", "https://api.deepseek.com", ["/chat/completions"]),
+            ("mistral", "MISTRAL_API_KEY", "https://api.mistral.ai", ["/v1/chat/completions"]),
+            ("moonshot", "MOONSHOT_API_KEY", "https://api.moonshot.ai/v1", ["/chat/completions"]),
+            ("kimi-coding", "KIMI_API_KEY", "https://api.kimi.com/coding/v1", ["/chat/completions"]),
+            ("zai", "ZAI_API_KEY", "https://api.z.ai/api/coding/paas/v4", ["/chat/completions"]),
+            ("minimax", "MINIMAX_API_KEY", "https://api.minimax.io/anthropic", ["/v1/messages", "/v1/messages?beta=true"]),
+            ("opencode", "OPENCODE_API_KEY", "https://opencode.ai/inference", [
+                "/openai/v1/chat/completions", "/openai/v1/responses", "/anthropic/v1/messages?beta=true",
+                "/google/v1beta/models/gemini-3-pro:streamGenerateContent?alt=sse", "/systemone/v1/systemone",
+                "/go/openai/v1/chat/completions", "/go/openai/v1/responses", "/go/anthropic/v1/messages",
+                "/go/google/v1beta/models/gemini-3-flash:streamGenerateContent?alt=sse", "/go/systemone/v1/systemone",
+            ]),
+            ("vercel-ai-gateway", "AI_GATEWAY_API_KEY", "https://ai-gateway.vercel.sh", [
+                "/v1/messages?beta=true", "/typesafe/v1/systemone",
+            ]),
+        ]
+        let catalog = try Self.shipped()
+        for item in cases {
+            let api = try endpoint(item.id, "api")
+            #expect(api.upstream.absoluteString == item.upstream, "\(item.id)")
+            #expect(api.surfaces == [.header], "\(item.id)")
+            #expect(api.allow.isEmpty == false, "\(item.id): a model key is never open scope")
+            #expect(catalog.credential(for: item.variable)?.profile.id == item.id, "\(item.id)")
+            #expect(KnownSecretDefaults.gateway(for: item.variable) == nil, "\(item.id): scoped by --provider only")
+            for call in item.calls {
+                #expect(permits(api, "POST", call), "\(item.id) POST \(call)")
+                for method in ["GET", "PUT", "PATCH", "DELETE"] {
+                    #expect(permits(api, method, call) == false, "\(item.id) \(method) \(call)")
+                }
+            }
+            for other in ["/", "/models", "/v1/models", "/files", "/v1/files", "/batches", "/../v1/files"] {
+                #expect(permits(api, "POST", other) == false, "\(item.id) POST \(other)")
+                #expect(permits(api, "GET", other) == false, "\(item.id) GET \(other)")
+            }
+        }
+        // OpenCode's Gemini route takes one model segment, not any path below models/.
+        let opencode = try endpoint("opencode", "api")
+        #expect(permits(opencode, "POST", "/google/v1beta/models/x/y:streamGenerateContent") == false)
+        #expect(permits(opencode, "POST", "/google/v1beta/models/x:countTokens") == false)
     }
 
     // MARK: - Expansion

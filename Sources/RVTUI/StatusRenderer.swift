@@ -9,8 +9,6 @@ public struct StatusRenderer: FrameRenderer {
     static let pad = "  "
     /// Label column (`secrets` and three spaces).
     static let labelWidth = 10
-    /// The header's version sits flush with this column.
-    static let headerWidth = 56
 
     public init() {}
 
@@ -29,13 +27,12 @@ public struct StatusRenderer: FrameRenderer {
 
     // MARK: - Lines
 
+    /// `◆ rv  ● guarding 2 agents · 0.4.0`: rv bold, the version grey
+    /// right after the state (rv ink, 2026-12-11).
     private func header(_ model: StatusViewModel, palette: Palette) -> String {
         let rv = CommandVocabulary.Glyph.rv
-        let lead = [(rv.rawValue, palette.heading), (" " + rv.word, palette.fact), ("   ", "")]
-            + coverage(model.coverage, palette: palette)
-        let plainWidth = lead.reduce(0) { $0 + $1.0.count }
-        let gap = String(repeating: " ", count: max(2, Self.headerWidth - plainWidth - model.version.count))
-        return painted(lead, palette: palette) + gap + paint(model.version, slot: palette.silver, reset: palette.reset)
+        let lead = [("\(rv.rawValue) \(rv.word)", palette.fact), ("  ", "")] + coverage(model.coverage, palette: palette)
+        return painted(lead, palette: palette) + paint(" · \(model.version)", slot: palette.silver, reset: palette.reset)
     }
 
     private func coverage(_ coverage: StatusViewModel.Coverage, palette: Palette) -> [(String, String)] {
@@ -94,9 +91,10 @@ public struct StatusRenderer: FrameRenderer {
         return "\(model.secrets) locked" + dot(palette) + console
     }
 
+    /// `> Cover your agents: rv setup`, the command in blue.
     private func next(_ next: StatusViewModel.Next, palette: Palette) -> String {
-        paint("\(CommandVocabulary.Glyph.next.rawValue) \(next.command)", slot: palette.heading, reset: palette.reset)
-            + "   " + paint(next.hint, slot: palette.silver, reset: palette.reset)
+        let hint = next.hint.hasPrefix("rv ") ? next.hint : next.hint.prefix(1).uppercased() + next.hint.dropFirst()
+        return Ink(palette).hint(hint.isEmpty ? "" : hint + ":", command: next.command)
     }
 
     // MARK: - Parts

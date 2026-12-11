@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import RVService
 
+@Suite(.timeLimit(.minutes(2)))
 struct LaunchdPlistTests {
     /// rvd is always on: launchd starts it at load and relaunches it after
     /// any exit (a crash, or the clean exit once its binary was replaced)

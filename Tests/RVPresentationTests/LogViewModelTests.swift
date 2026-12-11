@@ -34,6 +34,25 @@ struct LogViewModelTests {
         #expect(rows.map(\.verdict) == [.stopped, .wouldStop])
     }
 
+    @Test("a run's rows stay together under one run line; rows with no session keep their place")
+    func groupedByRun() {
+        func at(_ minutesAgo: Double, _ session: String?, agent: String = "claude") -> LogEntry {
+            var entry = Self.entry(minutesAgo: minutesAgo, agent: agent, stopped: true)
+            entry.session = session
+            return entry
+        }
+        // Two runs interleaved in time, one row with no session between.
+        let entries = [
+            at(1, "aaaaaaaa-1111"), at(2, "bbbbbbbb-2222", agent: "codex"), at(3, nil),
+            at(4, "aaaaaaaa-1111"), at(5, "bbbbbbbb-2222", agent: "codex"),
+        ]
+        let rows = model(entries).rows
+        #expect(rows.map { Int(Self.now.timeIntervalSince($0.time) / 60) } == [1, 4, 2, 5, 3])
+        #expect(rows.map(\.runLabel) == ["run aaaaaaaa · claude", nil, "run bbbbbbbb · codex", nil, nil])
+        // Rows without a session carry no run line at all.
+        #expect(model([Self.entry(minutesAgo: 1, stopped: true)]).rows.first?.runLabel == nil)
+    }
+
     @Test("newest first, the newest 20 by default, every row with --all")
     func limitAndOrder() {
         let entries = (0..<25).map { Self.entry(minutesAgo: Double($0), stopped: $0 % 2 == 0) }.shuffled()

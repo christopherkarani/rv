@@ -34,8 +34,27 @@ struct LoginProvider: Equatable, Sendable {
             upstream: "https://api.github.com", baseURLEnv: "GITHUB_API_URL"),
     ] + BoxAgentLogin.allCases.compactMap(agentLogin) + [codexChatGPT].compactMap { $0 }
 
+    /// Pi's provider keys: connected by name (`rv login connect groq`),
+    /// kept out of `rv login list`, which lists app and agent logins.
+    static let pi: [LoginProvider] = piKeys(after: all)
+
+    /// One login per Pi provider key rv routes (`rv login connect groq`),
+    /// pinned to the provider's host with Pi's model paths only. A key
+    /// another login already holds (OpenAI for Codex, Gemini for agy) is
+    /// left to that login.
+    static func piKeys(after logins: [LoginProvider]) -> [LoginProvider] {
+        var taken = Set(logins.map(\.secretName) + ["VERCEL_TOKEN", "GITHUB_TOKEN"])
+        return LoginPiSignIn.routes().compactMap { route in
+            guard taken.insert(route.provider.variable).inserted else { return nil }
+            return LoginProvider(
+                id: route.provider.profileID, displayName: route.provider.displayName,
+                secretName: route.provider.variable, upstream: route.upstream.absoluteString,
+                baseURLEnv: route.baseURLEnv, placeholderPrefix: route.placeholderPrefix, allow: route.provider.allow)
+        }
+    }
+
     /// Codex's ChatGPT sign-in, held by rv and refreshed by it. Listed and
-    /// checked like the others; `rv login connect codex` signs it in
+    /// checked like the others; `rv auth login codex` signs it in
     /// (`LoginCodexChatGPT`), never `LoginRun.connect`.
     static let codexChatGPT: LoginProvider? = CodexChatGPTLogin.definition().flatMap { definition in
         guard case .gateway(let binding) = definition.delivery else { return nil }
@@ -60,7 +79,7 @@ struct LoginProvider: Equatable, Sendable {
 
     static func named(_ raw: String) -> LoginProvider? {
         let key = raw.lowercased()
-        return all.first { $0.id == key || $0.secretName.lowercased() == key }
+        return (all + pi).first { $0.id == key || $0.secretName.lowercased() == key }
     }
 }
 
@@ -119,7 +138,7 @@ enum LoginRun {
         return report.logins.map { row -> String in
             let name = row.displayName.padding(toLength: width, withPad: " ", startingAt: 0)
             guard row.connected else {
-                return "\(name)  not connected  run: rv login connect \(row.provider)"
+                return "\(name)  not connected  run: rv auth login \(row.provider)"
             }
             var line = "\(name)  connected  \(row.delivery ?? "")"
             if let checkOK = row.checkOK {
@@ -234,6 +253,11 @@ enum LoginAcquire {
         provider: LoginProvider, home: URL, variables: [String: String]
     ) -> (value: Data, origin: String)? {
         if let agent = provider.agent { return agentValue(agent.recipe, variables: variables) }
+        if PiProviders.variables.contains(provider.secretName), let raw = variables[provider.secretName],
+            let value = BoxAgentLogin.pi.recipe.acceptedValue(raw)
+        {
+            return (Data(value.utf8), "imported from $\(provider.secretName)")
+        }
         switch provider.id {
         case "vercel":
             if let token = variables["VERCEL_TOKEN"], isRealToken(token) {
@@ -327,7 +351,7 @@ struct LoginList: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv login list: \(failure.message)\n")
+            try ctx.fail("rv auth: \(failure.message)\n")
         case .success(let configuration):
             let report = LoginRun.list(
                 configuration, profiles: SecretsRun.profiles(environment), environment: environment)
@@ -349,7 +373,7 @@ struct LoginCheck: AsyncParsableCommand {
         var names: [String] = []
         for raw in providers {
             guard let provider = LoginProvider.named(raw) else {
-                try ctx.fail("rv login check: \(LoginRun.unknownProvider(raw))\n")
+                try ctx.fail("rv auth status: \(LoginRun.unknownProvider(raw))\n")
                 return
             }
             names.append(provider.secretName)
@@ -358,7 +382,7 @@ struct LoginCheck: AsyncParsableCommand {
         switch SecretsRun.configuration(environment).flatMap({
             LoginRun.check($0, providers: names, environment: environment)
         }) {
-        case .failure(let failure): try ctx.fail("rv login check: \(failure.message)\n")
+        case .failure(let failure): try ctx.fail("rv auth status: \(failure.message)\n")
         case .success(let checked): rows = checked
         }
         let text = ctx.explicitRobot
@@ -379,14 +403,14 @@ struct LoginConnect: AsyncParsableCommand {
         discussion: """
             rv first looks for a login you already have (the provider's CLI
             auth file, its token environment variable, or `gh auth token`).
-            Agent logins are rv's own: `rv login connect codex` signs in to
+            Agent logins are rv's own: `rv auth login codex` signs in to
             ChatGPT in rv's own folder; rv never reads Codex's own login
             files. Claude is not connected here: it signs in inside the
             box when you run `rv claude`, and rv never holds that login.
             If none is found, the token is read from a hidden prompt, or
             from stdin when piped:
-              rv login connect vercel
-              printf %s "$VERCEL_TOKEN" | rv login connect vercel --stdin
+              rv auth login vercel
+              printf %s "$VERCEL_TOKEN" | rv auth login vercel --stdin
             The value is stored in the Keychain (macOS) or the Secret
             Service keyring through secret-tool (Linux) as the provider's
             secret with gateway delivery; agents receive a placeholder,
@@ -394,7 +418,8 @@ struct LoginConnect: AsyncParsableCommand {
             """
     )
 
-    @Argument(help: "Provider: vercel, github, codex or agy.") var provider: String
+    @Argument(help: "Provider: vercel, github, codex, agy, pi, or a model provider Pi uses (anthropic, groq, ...).")
+    var provider: String
     @Flag(name: .customLong("stdin"), help: "Skip importing; read the token from stdin (hidden prompt on a terminal).")
     var readStdin = false
     @Flag(name: .customLong("api-key"), help: "Codex: hold an OpenAI API key instead of the ChatGPT sign-in.")
@@ -405,6 +430,12 @@ struct LoginConnect: AsyncParsableCommand {
     var profile: String?
 
     func validate() throws {
+        if BoxAgentLogin(agentName: provider) == .pi {
+            if apiKey || deviceCode || readStdin || profile != nil {
+                throw ValidationError("rv auth login pi takes no flags; it asks which provider's key to hold")
+            }
+            return
+        }
         if let agent = BoxAgentLogin(agentName: provider), agent.recipe.holdsLogin == false {
             throw ValidationError(BoxClaudeLoginHost.connectRefusal)
         }
@@ -416,7 +447,7 @@ struct LoginConnect: AsyncParsableCommand {
         }
     }
 
-    /// `rv login connect codex` (or `codex-chatgpt`) signs in to ChatGPT
+    /// `rv auth login codex` (or `codex-chatgpt`) signs in to ChatGPT
     /// unless an API key was asked for, by flag or by piping one in.
     static func signsInToChatGPT(provider: LoginProvider, apiKey: Bool, readStdin: Bool) -> Bool {
         if provider.id == "codex-chatgpt" { return true }
@@ -427,18 +458,22 @@ struct LoginConnect: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "login connect", json: false, robot: false, plain: true, noColor: true)
         let home = try ctx.requireHome()
         let environment = SecretsEnvironment.live(home: home)
+        if BoxAgentLogin(agentName: provider) == .pi {
+            LoginPiSignIn.run(home: home, forced: true, say: { ctx.writeStderr($0) })
+            return
+        }
         guard let known = LoginProvider.named(provider) else {
-            try ctx.fail("rv login connect: \(LoginRun.unknownProvider(provider))\n")
+            try ctx.fail("rv auth login: \(LoginRun.unknownProvider(provider))\n")
             return
         }
         if let profile {
             switch RuntimeResourcePolicyStore.load(from: environment.configDirectory) {
             case .failure(let error):
-                try ctx.fail("rv login connect: \(RuntimeResourcePolicyFile.message(error))\n")
+                try ctx.fail("rv auth login: \(RuntimeResourcePolicyFile.message(error))\n")
             case .success(let policy):
                 if policy.profiles.contains(where: { $0.id == profile }) == false {
                     try ctx.fail(
-                        "rv login connect: profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it\n")
+                        "rv auth login: profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it\n")
                 }
             }
         }
@@ -447,7 +482,7 @@ struct LoginConnect: AsyncParsableCommand {
             switch LoginCodexChatGPT.connect(
                 environment: environment, deviceCode: deviceCode, atTerminal: atTerminal, say: { ctx.writeStderr($0) })
             {
-            case .failure(let failure): try ctx.fail("rv login connect: \(failure.message)\n")
+            case .failure(let failure): try ctx.fail("rv auth login: \(failure.message)\n")
             case .success(var text):
                 if let profile {
                     switch InitRun.attachSecret(
@@ -475,7 +510,7 @@ struct LoginConnect: AsyncParsableCommand {
                 say: { ctx.writeStderr($0) })
             {
             case .failure(let failure):
-                try ctx.fail("rv login connect: \(failure.message)\n")
+                try ctx.fail("rv auth login: \(failure.message)\n")
                 return
             case .success(let found): acquired = found
             }
@@ -491,13 +526,13 @@ struct LoginConnect: AsyncParsableCommand {
                 .map { (value: $0, origin: "pasted token") }
         }
         guard let acquired, acquired.value.isEmpty == false else {
-            try ctx.fail("rv login connect: no token found for \(known.displayName); log in with its CLI first, or paste one\n")
+            try ctx.fail("rv auth login: no token found for \(known.displayName); log in with its CLI first, or paste one\n")
             return
         }
         switch LoginRun.connect(
             provider: provider, value: acquired.value, origin: acquired.origin, environment: environment)
         {
-        case .failure(let failure): try ctx.fail("rv login connect: \(failure.message)\n")
+        case .failure(let failure): try ctx.fail("rv auth login: \(failure.message)\n")
         case .success(var text):
             if known.id == "github" { BoxGitHubPickup.clearDeclined(configDirectory: environment.configDirectory) }
             if let profile {
@@ -531,7 +566,7 @@ struct LoginLogout: AsyncParsableCommand {
         // an earlier rv kept.
         if BoxAgentLogin(agentName: provider) == .claude {
             switch BoxClaudeLoginHost.logout(environment: environment) {
-            case .failure(let failure): try ctx.fail("rv login logout: \(failure.message)\n")
+            case .failure(let failure): try ctx.fail("rv auth logout: \(failure.message)\n")
             case .success(let line): ctx.writeStdout(line)
             }
             return
@@ -540,7 +575,7 @@ struct LoginLogout: AsyncParsableCommand {
         let known = LoginProvider.named(provider)
         if known?.agent == .codex || known?.id == "codex-chatgpt" {
             switch LoginCodexChatGPT.logout(environment: environment) {
-            case .failure(let failure): try ctx.fail("rv login logout: \(failure.message)\n")
+            case .failure(let failure): try ctx.fail("rv auth logout: \(failure.message)\n")
             case .success(let line): text += line ?? ""
             }
             var apiKeyHeld = false
@@ -553,7 +588,7 @@ struct LoginLogout: AsyncParsableCommand {
             }
         }
         switch LoginRun.logout(provider: provider, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv login logout: \(failure.message)\n")
+        case .failure(let failure): try ctx.fail("rv auth logout: \(failure.message)\n")
         case .success(let line):
             if known?.id == "github" { BoxGitHubPickup.markDeclined(configDirectory: environment.configDirectory) }
             ctx.writeStdout(text + line)

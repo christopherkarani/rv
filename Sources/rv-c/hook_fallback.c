@@ -248,6 +248,10 @@ static int render_ask(const char *host, const char *msg, struct RvHookFallback *
         n = snprintf(out->out, sizeof out->out,
                      "{\"permission\":\"ask\",\"user_message\":\"%s\",\"agent_message\":\"%s\"}\n",
                      msg, msg);
+    } else if (strcmp(host, "pi") == 0) {
+        /* rv's Pi package asks inline when it has a screen; with none it
+         * blocks (PiHostCodec.encodeNativeAsk). */
+        n = snprintf(out->out, sizeof out->out, "{\"decision\":\"ask\",\"reason\":\"%s\"}\n", msg);
     } else {
         return 0;
     }
