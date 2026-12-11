@@ -135,18 +135,22 @@ struct BoxListCommand: ParsableCommand {
         #if os(macOS)
         let home = try ctx.requireHome()
         let boxes = BoxRun.listings(home: home)
+        let stranded = BoxRun.strandedMounts()
         let shownHome = BoxRun.canonical(home.rawValue)
         let platformNote: String? = nil
         #else
         let boxes: [BoxListing] = []
+        let stranded: [StrandedBoxMount] = []
         let shownHome: String? = nil
         let platformNote: String? = "boxes run on macOS only today"
         #endif
         if ctx.explicitRobot {
-            ctx.writeStdout(try RobotJSON.encode(BoxListRender.document(boxes), options: .compactISO8601) + "\n")
+            ctx.writeStdout(
+                try RobotJSON.encode(BoxListRender.document(boxes, stranded: stranded), options: .compactISO8601) + "\n")
         } else {
             ctx.writeStdout(BoxInk.paint(
-                BoxListRender.text(boxes, home: shownHome, platformNote: platformNote), palette: ctx.appearance.palette))
+                BoxListRender.text(boxes, home: shownHome, platformNote: platformNote, stranded: stranded),
+                palette: ctx.appearance.palette))
         }
     }
 }
@@ -416,6 +420,19 @@ enum BoxRun {
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes),
                 agents: BoxSharedBox.roster(
                     configDirectory: RVPolicyPaths.configDirectory(home: home), project: found.project)?.seats ?? [])
+        }
+    }
+
+    /// rv images mounted over folders with no host and no record: a box
+    /// that died mid-start, which `listings` cannot see.
+    static func strandedMounts() -> [StrandedBoxMount] {
+        let disk = WorkspaceHosts.diskLeftovers()
+        return disk.strandedMounts.compactMap { image in
+            guard let folder = image.mountPoint,
+                let mount = WorkspaceHosts.strandedMount(over: folder, disk: disk)
+            else { return nil }
+            return StrandedBoxMount(
+                folder: folder, device: image.device ?? image.imagePath, restoresOnStart: mount.restoresOnStart)
         }
     }
     #endif

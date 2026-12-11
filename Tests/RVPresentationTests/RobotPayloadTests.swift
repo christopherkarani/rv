@@ -201,6 +201,12 @@ private let readyService = DoctorServiceView(
     #expect(found["sessions"] as? Int == 1)
     #expect(found["stranded_images"] == nil)
     #expect(found["unattached_image_files"] as? Int == 4)
+    #expect(found["hidden_folders"] == nil)
+
+    model.leftovers = .summary(DoctorLeftoversSummary(
+        sessions: 0, strandedImages: 1, unattachedImageFiles: 0, hiddenFolders: ["/Users/chris/code/rv"]))
+    let hidden = try #require(try object(from: doctorRobotPayload(from: model))["leftovers"] as? [String: Any])
+    #expect(hidden["hidden_folders"] as? [String] == ["/Users/chris/code/rv"])
 
     model.leftovers = .notApplicable
     let linux = try #require(try object(from: doctorRobotPayload(from: model))["leftovers"] as? [String: Any])

@@ -32,6 +32,16 @@ struct BoxListing: Equatable, Sendable {
     var agents: [BoxSeatRoster.Seat] = []
 }
 
+/// An rv image mounted over a folder with no box behind it: a host died
+/// mid-start, and the folder's own files are hidden under the mount.
+struct StrandedBoxMount: Equatable, Sendable {
+    var folder: String
+    var device: String
+    /// The next start detaches it and puts the folder back (an orphan
+    /// marker names it); otherwise it needs a hand detach.
+    var restoresOnStart: Bool
+}
+
 /// `rv box list`: every box, any strength. Pure; `BoxListCommand` reads
 /// the workspace and runtime logs.
 enum BoxListRender {
@@ -51,8 +61,14 @@ enum BoxListRender {
 
     /// `platformNote` replaces the next step when boxes cannot start here.
     static func text(
-        _ boxes: [BoxListing], home: String?, platformNote: String? = nil, timeZone: TimeZone = .current
+        _ boxes: [BoxListing], home: String?, platformNote: String? = nil, timeZone: TimeZone = .current,
+        stranded: [StrandedBoxMount] = []
     ) -> String {
+        guard stranded.isEmpty else {
+            let listed = text(boxes, home: home, platformNote: platformNote, timeZone: timeZone)
+            let head = boxes.isEmpty ? String(listed.prefix { $0 != "\n" }) + "\n" : listed
+            return head + strandedRows(stranded, home: home).joined(separator: "\n") + "\n"
+        }
         guard boxes.isEmpty == false else {
             if let platformNote { return "\(Glyph.rv.rawValue) rv · no boxes · \(platformNote)\n" }
             return "\(Glyph.rv.rawValue) rv · no boxes\n  \(Glyph.next.rawValue) rv box claude\n"
@@ -75,6 +91,17 @@ enum BoxListRender {
             lines += BoxSeatText.agentRows(box.agents)
         }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// Loud on purpose: nothing else on the machine says the folder is hidden.
+    static func strandedRows(_ mounts: [StrandedBoxMount], home: String?) -> [String] {
+        mounts.sorted { $0.folder < $1.folder }.map { mount in
+            let place = DisplayedText.field(BoxPlan.displayPath(mount.folder, home: home))
+            let next = mount.restoresOnStart
+                ? "rv workspace start --workspace \(BoxPlan.shellPath(mount.folder, home: home))"
+                : "hdiutil detach \(mount.device)"
+            return "  \(Glyph.stopped.rawValue) \(place)   stranded mount · files hidden · \(next)"
+        }
     }
 
     static func mark(_ state: BoxListing.State) -> String {
@@ -131,14 +158,44 @@ enum BoxListRender {
         }
     }
 
+    struct StrandedRow: Encodable, Equatable {
+        let folder: String
+        let device: String
+        let restoresOnStart: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case folder, device
+            case restoresOnStart = "restores_on_start"
+        }
+    }
+
     struct Document: Encodable, Equatable {
         let schema = "rv.boxes.v1"
         let boxes: [Row]
+        var stranded: [StrandedRow] = []
+
+        enum CodingKeys: String, CodingKey {
+            case schema, boxes
+            case stranded = "stranded_mounts"
+        }
+
+        /// `stranded_mounts` only when there is one: rv.boxes.v1 reads as before.
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(schema, forKey: .schema)
+            try container.encode(boxes, forKey: .boxes)
+            if !stranded.isEmpty { try container.encode(stranded, forKey: .stranded) }
+        }
     }
 
-    static func document(_ boxes: [BoxListing]) -> Document {
-        Document(boxes: boxes.sorted { $0.lastActive > $1.lastActive }.map {
-            Row(project: $0.project, state: $0.state, walls: $0.walls, lastActive: $0.lastActive, agents: $0.agents)
-        })
+    static func document(_ boxes: [BoxListing], stranded: [StrandedBoxMount] = []) -> Document {
+        Document(
+            boxes: boxes.sorted { $0.lastActive > $1.lastActive }.map {
+                Row(project: $0.project, state: $0.state, walls: $0.walls, lastActive: $0.lastActive, agents: $0.agents)
+            },
+            stranded: stranded.sorted { $0.folder < $1.folder }.map {
+                StrandedRow(folder: $0.folder, device: $0.device, restoresOnStart: $0.restoresOnStart)
+            }
+        )
     }
 }

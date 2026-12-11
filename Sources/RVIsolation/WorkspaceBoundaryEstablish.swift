@@ -47,7 +47,13 @@ func establishWorkspaceInodeBoundary(
     let savedPath = (parent as NSString).appendingPathComponent(".rv-saved-\(token)")
     let quarantinePath = (parent as NSString).appendingPathComponent(".rv-quarantine-\(token)")
     let byteCount = captured.values.reduce(UInt64(0)) { $0 + $1.bytes }
+    // The trail a killed host leaves: no cleanup runs and no `.created`
+    // record exists yet, so this marker is all that says where the project went.
+    guard writeOrphanMarker(savedPath: savedPath, workspacePath: workspacePath) else {
+        return .failure(.workspaceInodeBoundaryFailed)
+    }
     guard renamePath(workspacePath, savedPath) else {
+        retireOrphanMarker(savedPath: savedPath)
         return .failure(.workspaceInodeBoundaryFailed)
     }
     switch diskImageMkdirWithinCopyClock(workspacePath, 0o700) {
