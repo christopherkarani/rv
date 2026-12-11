@@ -20,6 +20,7 @@ struct RVWiringPathsTests {
         "/Users/me/.pi/agent/extensions/rv-guard.ts",
         "/Users/me/.config/opencode/plugins/rv-guard.js",
         "/Users/me/.config/opencode/plugins/rv-guard-tui.js",
+        "/Users/me/.config/opencode/plugins/rv-context.json",
         "/Users/me/.config/opencode/rv-guard-tui-ask/package.json",
         "/Users/me/.config/opencode/opencode.json",
         "/Users/me/.openclaw/extensions/rv-guard/index.js",
