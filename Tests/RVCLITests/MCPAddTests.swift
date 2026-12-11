@@ -71,11 +71,12 @@ struct MCPAddTests {
 
     static func request(
         _ fixture: MCPCommandTests.Fixture, hosts: Set<MCPHost>? = [.cursor], typed: String? = "cursor",
-        preview: Bool = false
+        preview: Bool = false, details: Bool = false, keepLists: Bool = false
     ) throws -> MCPAdoptRun.Request {
         let rv = try rv(fixture)
         return MCPAdoptRun.Request(
-            hosts: hosts, typed: typed, project: nil, preview: preview, rvPath: rv, rvExecutable: rv)
+            hosts: hosts, typed: typed, project: nil, preview: preview, details: details, keepLists: keepLists,
+            rvPath: rv, rvExecutable: rv)
     }
 
     static func mcpJSON(_ fixture: MCPCommandTests.Fixture) -> URL {
@@ -90,17 +91,33 @@ struct MCPAddTests {
             Self.request(fixture, preview: true), environment: fixture.environment(presence: presence.presence, hasTerminal: false), show: { _ in }
         ).get()
         print("=== rv mcp add cursor --preview\n" + text)
-        let lines = text.split(separator: "\n").map(String.init)
-        #expect(lines.first == "◆ rv found 3 MCP servers in Cursor, 3 not governed")
-        #expect(lines.contains("  ◐ github  npx -y @modelcontextprotocol/server-github · sealed · registry.npmjs.org only"))
-        #expect(lines.contains("  ◐ wax     https://wax.example.com/… · remote"))
-        #expect(lines.contains {
-            $0.hasPrefix("  ✕ linear  url must be given without credentials")
-        })
+        // Counts, not rows: one line per group.
+        #expect(text == """
+            ◆ rv found 3 MCP servers in Cursor
+              2  come in now  Cursor 2
+              1  app gets rv  Cursor · one entry serves every server
+              1  stay out     linear · url must be given without credentials (send them as headers with ${secret:NAME})
+              nothing changed yet
+            → rv mcp add cursor
+
+            """)
+        // --details: one row per server, and the exact rewrite.
+        let detailed = try await MCPAdoptRun.add(
+            Self.request(fixture, preview: true, details: true),
+            environment: fixture.environment(presence: presence.presence, hasTerminal: false), show: { _ in }
+        ).get()
+        print("=== rv mcp add cursor --preview --details\n" + detailed)
+        let lines = detailed.split(separator: "\n").map(String.init)
+        #expect(lines.contains("  Cursor  ~/.cursor/mcp.json"))
+        #expect(lines.contains("    ◐ github  npx -y @modelcontextprotocol/server-github · sealed · registry.npmjs.org only · key to \(SecretKeychain.storeName)"))
+        #expect(lines.contains("    ◐ wax     https://wax.example.com/… · remote · key to \(SecretKeychain.storeName)"))
+        #expect(lines.contains { $0.hasPrefix("    ✕ linear  url must be given without credentials") })
         #expect(lines.contains("  2 keys move to \(SecretKeychain.storeName): GITHUB_PERSONAL_ACCESS_TOKEN, WAX_AUTHORIZATION"))
-        #expect(lines.contains("  ~/.cursor/mcp.json"))
-        #expect(lines.contains(#"  + "wax": {"command":"\#(try Self.rv(fixture))","args":["mcp","serve","--server","wax"]}"#))
+        #expect(lines.contains(#"  - "wax": {"url":"https://wax.example.com/…","headers":{"Authorization":"<redacted>"}}"#))
+        #expect(lines.contains(#"  + "wax": (none)"#))
+        #expect(lines.contains(#"  + "rv": {"command":"\#(try Self.rv(fixture))","args":["mcp","serve"]}"#))
         #expect(lines.suffix(2) == ["  nothing changed yet", "→ rv mcp add cursor"])
+        #expect(detailed.contains(Self.token) == false && detailed.contains(Self.waxToken) == false)
         #expect(text.contains(Self.token) == false && text.contains(Self.waxToken) == false && text.contains("hunter2") == false)
         #expect(fixture.text(".cursor/mcp.json") == Self.cursor)
         #expect(FileManager.default.fileExists(atPath: Self.mcpJSON(fixture).path) == false)
@@ -140,9 +157,15 @@ struct MCPAddTests {
         // The one confirmation covers the import and every host rewrite.
         let first = presence.reasons.withLock { $0.first }
         let reason = try #require(first)
-        #expect(reason.contains(#"  + "github": {"command":"#))
-        #expect(text.hasPrefix("✓ 2 servers through rv. Restart Cursor once.\n  undo: rv mcp remove cursor\n"))
-        #expect(text.contains("  1 file backed up first, in ~/.config/rv/backups"))
+        // Touch ID signs the whole review, rewrites included, even though
+        // the screen shows only counts.
+        #expect(reason.contains(#"  + "rv": {"command":"#))
+        #expect(reason.contains("github: \"npx\""))
+        #expect(shown.value.contains("◆ \(OwnerAuthWording.short) to bring 2 servers under rv"))
+        #expect(shown.value.contains("tools: ask before every tool") == false)
+        #expect(text.hasPrefix("✓ Cursor  2  GITHUB_PERSONAL_ACCESS_TOKEN, WAX_AUTHORIZATION moved to \(SecretKeychain.storeName)\n"))
+        #expect(text.contains("✓ 1 app runs all 2 MCP servers through rv."))
+        #expect(text.hasSuffix("  undo  rv mcp remove cursor · backups in ~/.config/rv/backups\n"))
         let configuration = try MCPRun.configuration(fixture.environment()).get()
         #expect(configuration.servers.map(\.name).sorted() == ["github", "wax"])
         let host = fixture.text(".cursor/mcp.json")
@@ -151,8 +174,13 @@ struct MCPAddTests {
         #expect(host.contains("hunter2"))
         let stored = fixture.keychain.items.withLock { $0 }
         #expect(stored["\(SecretKeychain.service)/GITHUB_PERSONAL_ACCESS_TOKEN"] == Data(Self.token.utf8))
+        // One backup of the host file, and the full review the owner signed.
         let backups = try FileManager.default.contentsOfDirectory(atPath: fixture.config.appendingPathComponent("backups").path)
-        #expect(backups.count == 1)
+        #expect(backups.count == 2)
+        let review = try #require(backups.first { $0.hasPrefix("mcp-add-") && $0.hasSuffix(".review.txt") })
+        let kept = try String(contentsOf: fixture.config.appendingPathComponent("backups/" + review), encoding: .utf8)
+        #expect(kept.contains("tools: ask before every tool"))
+        #expect(kept.contains(Self.token) == false)
         let everything = shown.value + text + presence.reasons.withLock { $0.joined() }
         #expect(everything.contains(Self.token) == false && everything.contains(Self.waxToken) == false)
     }
@@ -186,6 +214,7 @@ struct MCPAddTests {
         ).get()
         print("=== rv mcp remove cursor --preview\n" + preview)
         #expect(preview.hasPrefix("◆ rv puts back 2 servers in Cursor\n  ~/.cursor/mcp.json\n"))
+        #expect(preview.contains(#"  + "rv": (none)"#))
         #expect(preview.contains(Self.token) == false)
         let refused = await MCPAdoptRun.remove(
             hosts: [.cursor], typed: "cursor", preview: false, environment: fixture.environment(presence: presence.presence, hasTerminal: false), show: { _ in })
@@ -214,10 +243,72 @@ struct MCPAddTests {
             Self.request(fixture, hosts: nil, typed: nil, preview: true), environment: fixture.environment(hasTerminal: false), show: { _ in }
         ).get()
         print("=== rv mcp add --preview\n" + text)
-        #expect(text.hasPrefix("◆ rv found 5 MCP servers in 3 hosts, 5 not governed\n  Claude Code\n"))
-        let rv = try Self.rv(fixture)
-        #expect(text.contains("    ◐ todo    needs you: codex mcp remove 'todo' && codex mcp add 'todo' -- '\(rv)' mcp serve --server 'todo' · sealed · no network"))
+        #expect(text.hasPrefix("""
+            ◆ rv found 5 MCP servers in 3 apps
+              4  come in now  Claude Code 1 · Cursor 2 · Codex 1
+              3  apps get rv  Claude Code · Cursor · Codex · one entry serves every server
+
+            """))
+        #expect(text.contains("codex mcp") == false)
         #expect(text.hasSuffix("  nothing changed yet\n→ rv mcp add\n"))
+    }
+
+    /// `--keep-lists`: each app keeps its own list, one rv entry per server.
+    @Test func keepListsPointsEachEntryAtRv() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        try fixture.write(".cursor/mcp.json", Self.cursor)
+        let text = try await MCPAdoptRun.add(
+            Self.request(fixture, keepLists: true), environment: fixture.environment(), show: { _ in }
+        ).get()
+        print("=== rv mcp add cursor --keep-lists\n" + text)
+        let host = try JSONValue.parse(fixture.text(".cursor/mcp.json"))
+        let rv = try Self.rv(fixture)
+        #expect(host["mcpServers"]?["wax"] == .object([
+            "command": .string(rv), "args": .array(["mcp", "serve", "--server", "wax"].map(JSONValue.string)),
+        ]))
+        #expect(host["mcpServers"]?["rv"] == nil)
+        #expect(text.contains("✓ 2 more servers go through rv. 2 of 3 now."))
+    }
+
+    /// Run again: nothing to do, and it says every app already has rv.
+    @Test func aSecondRunSaysEveryAppAlreadyRunsThroughRv() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        try fixture.write(".cursor/mcp.json", Self.cursor)
+        _ = try await MCPAdoptRun.add(Self.request(fixture), environment: fixture.environment(), show: { _ in }).get()
+        let again = try await MCPAdoptRun.add(
+            Self.request(fixture, preview: true), environment: fixture.environment(hasTerminal: false), show: { _ in }
+        ).get()
+        print("=== rv mcp add cursor (again)\n" + again)
+        #expect(again.hasSuffix("✓ 1 app already runs all 2 MCP servers through rv.\n"))
+    }
+
+    /// The one question for a name clash: picking rv's server routes the
+    /// app's entry to it, with no import of the app's own definition.
+    @Test func aClashIsOneQuestionAndRvsServerCanWin() async throws {
+        let fixture = MCPCommandTests.Fixture()
+        try fixture.write(".claude.json", #"{"mcpServers": {"wax": {"command": "wax-mcp"}}}"#)
+        _ = try await MCPAdoptRun.add(
+            Self.request(fixture, hosts: [.claudeCode], typed: "claude"), environment: fixture.environment(), show: { _ in }
+        ).get()
+        try fixture.write(".cursor/mcp.json", #"{"mcpServers": {"wax": {"command": "other-wax"}}}"#)
+        let asked = Mutex<[MCPAdoptQuestion]>([])
+        let text = try await MCPAdoptRun.add(
+            Self.request(fixture), environment: fixture.environment(), show: { _ in },
+            ask: { question in
+                asked.withLock { $0.append(question) }
+                return 0
+            }
+        ).get()
+        print("=== rv mcp add cursor (clash)\n" + text)
+        let question = try #require(asked.withLock { $0.first })
+        print(question.lines.joined(separator: "\n") + "\n" + question.options.joined(separator: "\n"))
+        #expect(asked.withLock { $0.count } == 1)
+        let host = try JSONValue.parse(fixture.text(".cursor/mcp.json"))
+        #expect(host["mcpServers"]?["wax"] == nil)
+        #expect(host["mcpServers"]?["rv"] != nil)
+        let configuration = try MCPRun.configuration(fixture.environment()).get()
+        #expect(configuration.servers.map(\.name) == ["wax"])
+        #expect(configuration.servers.first?.command == "wax-mcp")
     }
 
     @Test func nothingToAddSaysSo() async throws {

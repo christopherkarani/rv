@@ -5,8 +5,8 @@ import RVIsolation
 /// what the person sees and confirms, and the exact bytes rv will write.
 public struct MCPRoutePreview: Sendable, Equatable {
     public var changes: [MCPRouteChange] = []
-    /// Codex keeps servers in TOML, which rv does not rewrite: the command
-    /// the person runs instead, one per server.
+    /// Codex servers rv could not rewrite in config.toml (not their own
+    /// table): the command the person runs instead, one per server.
     public var manualSteps: [String] = []
     /// Files rv writes back in its own two-space layout (their bytes were
     /// laid out another way), so a `diff` of the backup shows more lines.
@@ -14,6 +14,10 @@ public struct MCPRoutePreview: Sendable, Equatable {
     /// Host files rv will not rewrite, by path, and why. Their entries are
     /// left as they are; the other files still are planned.
     public var unwritable: [String: String] = [:]
+    /// Apps that get rv's one entry, serving every server, in this run.
+    public var joining: [MCPHost] = []
+    /// Apps whose config already has rv's one entry.
+    public var serving: [MCPHost] = []
     /// The writes the person confirms, planned once.
     var plan = MCPSetupPlan(prior: [], writes: [], report: MCPSetupResult())
     /// What each file rv writes held when it was planned.
@@ -55,22 +59,31 @@ extension MCPAdoption {
         servers: Set<String>? = nil,
         files: [MCPHostFile],
         rvPath: String,
+        choices: MCPAdoptionChoices = MCPAdoptionChoices(),
+        oneEntry: Bool = false,
         read: (URL) -> MCPInventory.HostFile = MCPInventory.readFile
     ) -> Result<MCPAdoptionPlan, MCPSetupError> {
         var unwritable: [String: String] = [:]
+        var links: [String: String] = [:]
         // Each pass leaves the entries of files the last one could not
         // rewrite; a pass that finds no new such file is the plan.
         for _ in 0...files.count {
             let surveyed = survey(
                 entries: entries, configuration: configuration, secrets: secrets, rvExecutable: rvExecutable,
-                hosts: hosts, servers: servers, unwritable: unwritable)
-            switch routePreview(surveyed, files: files, configuration: configuration, rvPath: rvPath, excluding: unwritable, read: read) {
+                hosts: hosts, servers: servers, unwritable: unwritable, links: links, choices: choices, oneEntry: oneEntry)
+            switch routePreview(
+                surveyed, files: files, configuration: configuration, rvPath: rvPath, excluding: unwritable,
+                followLinks: choices.followLinks, oneEntry: oneEntry ? (hosts ?? Set(MCPHost.allCases)) : nil, read: read)
+            {
             case .failure(let error): return .failure(error)
             case .success(let preview):
                 if preview.unwritable.keys.allSatisfy({ unwritable[$0] != nil }) {
                     return .success(MCPAdoptionPlan(survey: surveyed, preview: preview))
                 }
                 unwritable.merge(preview.unwritable) { first, _ in first }
+                for path in preview.unwritable.keys where MCPHostSetup.isSymbolicLink(URL(fileURLWithPath: path)) {
+                    links[path] = linkTarget(path)
+                }
             }
         }
         return .failure(.unreadable(files.first?.path.path ?? ""))
@@ -85,21 +98,38 @@ extension MCPAdoption {
         configuration: MCPConfiguration,
         rvPath: String,
         excluding: [String: String] = [:],
+        followLinks: Set<String> = [],
+        oneEntry: Set<MCPHost>? = nil,
         read: (URL) -> MCPInventory.HostFile = MCPInventory.readFile
     ) -> Result<MCPRoutePreview, MCPSetupError> {
         var after = configuration
         after.servers += survey.imports.servers
         var preview = MCPRoutePreview(unwritable: excluding)
         for host in MCPHost.allCases {
-            guard let names = survey.routes[host], names.isEmpty == false else { continue }
-            var snapshots = files.filter { $0.host == host && excluding[$0.path.path] == nil }.map { file in
-                MCPHostSnapshot(
+            let names = survey.routes[host] ?? []
+            // One entry: every app asked about gets rv's entry once rv has
+            // a server, even an app with no server of its own to bring in.
+            let joins = oneEntry?.contains(host) == true && after.servers.isEmpty == false
+            guard names.isEmpty == false || joins else { continue }
+            var snapshots = files.filter { $0.host == host && excluding[$0.path.path] == nil }.map { linked in
+                // A link the person chose to write through is planned, and
+                // written, at its target: the link itself stays.
+                var file = linked
+                if followLinks.contains(linked.path.path), let target = linkTarget(linked.path.path) {
+                    file.path = URL(fileURLWithPath: target)
+                }
+                return MCPHostSnapshot(
                     file: file,
                     state: MCPFileState(contents: read(file.path), isSymbolicLink: MCPHostSetup.isSymbolicLink(file.path)))
             }
             var planned: MCPSetupPlan?
+            var entry: (path: String, has: Bool)?
             while planned == nil {
-                switch MCPHostSetup.plan(snapshots: snapshots, manifest: [], configuration: after, servers: names, rvPath: rvPath) {
+                entry = joins ? oneEntryFile(snapshots, rvPath: rvPath) : nil
+                switch MCPHostSetup.plan(
+                    snapshots: snapshots, manifest: [], configuration: after, servers: names, rvPath: rvPath,
+                    aliases: survey.aliases[host] ?? [:], oneEntry: oneEntry == nil ? nil : Set([entry?.path].compactMap { $0 }))
+                {
                 case .success(let plan): planned = plan
                 case .failure(let error):
                     guard let (path, reason) = fileReason(error), snapshots.contains(where: { $0.file.path.path == path }) else {
@@ -110,6 +140,9 @@ extension MCPAdoption {
                 }
             }
             guard let plan = planned else { continue }
+            if let entry {
+                if entry.has { preview.serving.append(host) } else { preview.joining.append(host) }
+            }
             preview.manualSteps += plan.report.manualSteps
             preview.plan.writes += plan.writes
             preview.plan.report.changed += plan.report.changed
@@ -118,14 +151,36 @@ extension MCPAdoption {
             for write in plan.writes {
                 preview.planned[write.path.path] = snapshots.first { $0.file.path == write.path }?.state
                 for record in write.records {
+                    let codex = record.keyPath == MCPCodexRewrite.recordKeyPath
+                    let original = codex ? record.original["entry"] ?? .object(JSONObject()) : record.original
+                    let written = codex ? record.written["entry"] ?? .object(JSONObject()) : record.written
                     preview.changes.append(MCPRouteChange(
                         host: host, path: write.path.path, name: record.name,
-                        before: shownEntry(record.name, record.original), after: rvEntry(record.name, record.written)))
+                        before: shownEntry(record.name, original), after: rvEntry(record.name, written)))
                 }
                 if isRelaid(write.path, read: read) { preview.relaid.append(write.path.path) }
             }
         }
         return .success(preview)
+    }
+
+    /// The user config of an app that holds rv's one entry: the one that
+    /// already has it, else the first that exists. Nil when none exists.
+    static func oneEntryFile(_ snapshots: [MCPHostSnapshot], rvPath: String) -> (path: String, has: Bool)? {
+        var first: String?
+        for snapshot in snapshots where snapshot.file.scope == .user {
+            switch snapshot.file.format {
+            case .json, .codexTOML: break
+            case .pluginServers, .pluginManifest: continue
+            }
+            guard case .data(let data) = snapshot.state.contents else { continue }
+            let entries = (try? MCPInventory.entries(in: data, file: snapshot.file).get()) ?? []
+            if entries.contains(where: { $0.servesAll && MCPHostSetup.isRVEntry($0, rvPath: rvPath) }) {
+                return (snapshot.file.path.path, true)
+            }
+            first = first ?? snapshot.file.path.path
+        }
+        return first.map { ($0, false) }
     }
 
     /// The path a setup error is about, and the one line its entries get,
@@ -135,6 +190,7 @@ extension MCPAdoption {
         case .unreadable(let path): (path, "rv could not read its config file, so left it alone")
         case .hasComments(let path): (path, "its config has comments or trailing commas rv would lose; point it at rv by hand")
         case .symbolicLink(let path): (path, "its config is a symbolic link rv will not replace; edit the target by hand")
+        case .taken(let path): (path, "its config already has another server named rv; rename that one, then rv mcp add")
         case .writeFailed, .manifest, .changed, .partial: nil
         }
     }
@@ -160,6 +216,16 @@ extension MCPAdoption {
         return MCPHostSetup.apply(
             plan, write: MCPHostSetup.diskWriter(configDirectory),
             saveManifest: { MCPHostSetup.saveManifest($0, configDirectory) })
+    }
+
+    /// Where the link at `path` finally points, when that is a regular file.
+    public static func linkTarget(_ path: String) -> String? {
+        let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+        var isDirectory: ObjCBool = false
+        guard target.path != path, FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory),
+            isDirectory.boolValue == false, MCPHostSetup.isSymbolicLink(target) == false
+        else { return nil }
+        return target.path
     }
 
     /// The command a Codex server needs the person to run.

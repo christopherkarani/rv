@@ -24,6 +24,17 @@ extension MCPAdoption {
         var changes: [MCPRouteChange] = []
         for record in records where host == nil || record.host == host?.rawValue {
             guard let recordHost = MCPHost(rawValue: record.host) else { continue }
+            if record.keyPath == MCPCodexRewrite.recordKeyPath {
+                guard case .data(let bytes) = read(URL(fileURLWithPath: record.configPath)),
+                    let written = record.written["text"]?.stringValue,
+                    String(decoding: bytes, as: UTF8.self).components(separatedBy: written).count == 2
+                else { continue }
+                changes.append(MCPRouteChange(
+                    host: recordHost, path: record.configPath, name: record.name,
+                    before: rvEntry(record.name, record.written["entry"] ?? .object(JSONObject())),
+                    after: shownEntry(record.name, record.original["entry"] ?? .object(JSONObject()))))
+                continue
+            }
             if roots[record.configPath] == nil {
                 let url = URL(fileURLWithPath: record.configPath)
                 if case .data(let bytes) = read(url) {
@@ -33,7 +44,7 @@ extension MCPAdoption {
                 }
             }
             guard let root = roots[record.configPath] ?? nil,
-                MCPHostSetup.value(at: record.keyPath + [record.name], in: root) == record.written
+                (MCPHostSetup.value(at: record.keyPath + [record.name], in: root) ?? .null) == record.written
             else { continue }
             changes.append(MCPRouteChange(
                 host: recordHost, path: record.configPath, name: record.name,
@@ -49,13 +60,21 @@ extension MCPAdoption {
 
     /// `"name": {…}` on one line, with no secret value in it.
     public static func shownEntry(_ name: String, _ entry: JSONValue) -> String {
-        MCPDisplayedText.field(JSONValue.string(name).compactText + ": " + masked(entry).compactText)
+        guard entry != .null else { return absent(name) }
+        return MCPDisplayedText.field(JSONValue.string(name).compactText + ": " + masked(entry).compactText)
     }
 
     /// The gateway entry rv writes, exactly: rv's path, `mcp serve` and the
     /// server name hold nothing secret.
     static func rvEntry(_ name: String, _ entry: JSONValue) -> String {
-        MCPDisplayedText.field(JSONValue.string(name).compactText + ": " + entry.compactText)
+        guard entry != .null else { return absent(name) }
+        return MCPDisplayedText.field(JSONValue.string(name).compactText + ": " + entry.compactText)
+    }
+
+    /// No entry by this name: rv's one entry before it was added, or an
+    /// app's own entry once rv serves it.
+    static func absent(_ name: String) -> String {
+        MCPDisplayedText.field(JSONValue.string(name).compactText + ": (none)")
     }
 
     /// Entry keys whose values hosts use for plain settings. Any other

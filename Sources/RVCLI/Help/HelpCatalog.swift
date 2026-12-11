@@ -1030,18 +1030,18 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv login [list] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv login check [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv login connect <provider> [--stdin] [--resource-profile <id>]"),
-                HelpRow(name: "rv login connect codex [--api-key | --device-code]"),
-                HelpRow(name: "rv login logout <provider>"),
+                HelpRow(name: "rv auth [list] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv auth status [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv auth login <provider> [--stdin] [--resource-profile <id>]"),
+                HelpRow(name: "rv auth login codex [--api-key | --device-code]"),
+                HelpRow(name: "rv auth logout <provider>"),
             ]),
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
-                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv login logout claude signs out every box"),
+                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv auth logout claude signs out every box"),
                 HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
-                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv login logout codex-chatgpt keeps an API key"),
+                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv auth logout codex-chatgpt keeps an API key"),
                 HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),
             ]),
             HelpSection(heading: "Flags", rows: [
@@ -1052,23 +1052,24 @@ enum HelpCatalog {
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(
-                    name: "connect",
+                    name: "login",
                     description: "Imports an existing CLI login, token environment variable, or `gh auth token`; otherwise reads a hidden prompt or piped stdin"
                 ),
                 HelpRow(
                     name: "storage",
                     description: "Kept in the Keychain (macOS) or the Secret Service keyring via secret-tool (Linux) as the provider's secret; a new login gets gateway delivery, so agents get a placeholder, never the value"
                 ),
-                HelpRow(name: "check", description: "Resolves the named (default: connected) logins and shows fingerprints, never values; exit 1 if any fails"),
+                HelpRow(name: "status", description: "Resolves the named (default: connected) logins and shows fingerprints, never values; exit 1 if any fails"),
                 HelpRow(name: "logout", description: "Removes the login definition and the rv-stored Keychain value"),
+                HelpRow(name: "old names", description: "rv login, rv login connect, rv login logout and rv login check still work and do the same"),
             ]),
         ],
         examples: [
-            "rv login",
-            "rv login connect vercel",
-            "printf %s \"$VERCEL_TOKEN\" | rv login connect vercel --stdin",
-            "rv login connect claude",
-            "rv login check github",
+            "rv auth",
+            "rv auth login vercel",
+            "printf %s \"$VERCEL_TOKEN\" | rv auth login vercel --stdin",
+            "rv auth login claude",
+            "rv auth status github",
         ]
     )
 
@@ -1189,11 +1190,13 @@ enum HelpCatalog {
                 HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
                 HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
                 HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+                HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
             ]),
         ],
         examples: [
             "rv protect redis",
             "rv protect terraform",
+            "rv protect \"never force-push to main\"",
         ]
     )
 

@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVTheme
 
 /// What `rv keep` will do with one value, decided before anything is sent
 /// or stored. Pure: a function of the value, the name asked for, and what
@@ -96,7 +97,7 @@ enum KeepScreen {
     }
 
     /// `✓ Kept as STRIPE_SECRET_KEY · works (200) · clipboard wiped`.
-    static func kept(_ plan: KeepPlan, check: KeyCheck?, wiped: Bool?) -> String {
+    static func kept(_ plan: KeepPlan, check: KeyCheck?, wiped: Bool?, seconds: Double? = nil) -> String {
         var line = "✓ Kept as \(DisplayedText.field(plan.name))"
         if plan.replaces { line += ", replacing the old one" }
         if let check { line += " · \(check.label)" }
@@ -105,14 +106,15 @@ enum KeepScreen {
         case false?: line += " · clipboard changed since, left alone"
         case nil: break
         }
+        if let seconds { line += " " + Ink.timing(seconds) }
         return line + "\n"
     }
 
     static func refusal(_ refusal: KeepPlan.Refusal, source: KeepSource) -> String {
         switch refusal {
         case .notAKey:
-            let place = source == .clipboard ? "Your clipboard doesn't" : "That doesn't"
-            return "✕ \(place) hold a key · nothing kept\n→ copy the key, then rv keys add\n"
+            let place = source == .clipboard ? "Your clipboard has" : "That has"
+            return "✕ \(place) no key in it. Nothing kept.\n\n  Copy the key, then run:\n    rv keys add\n"
         case .unknownProvider(let name):
             let target = name.map(DisplayedText.field) ?? "NAME"
             return "✕ rv can't tell whose key this is · nothing kept\n→ "
@@ -140,7 +142,7 @@ enum KeepScreen {
         "✕ \(line) · nothing kept\n"
     }
 
-    static let emptyClipboard = "✕ Your clipboard is empty · nothing kept\n→ copy the key, then rv keys add\n"
+    static let emptyClipboard = "✕ Your clipboard is empty. Nothing kept.\n\n  Copy the key, then run:\n    rv keys add\n"
 
     static func noClipboard(_ why: String) -> String {
         "✕ rv can't read the clipboard: \(why) · nothing kept\n→ rv keys add < key.txt\n"

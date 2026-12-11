@@ -165,6 +165,18 @@ public enum CommandVocabulary {
         case keysAdd = "keys add"
         /// The five-word cut: one history. `rv log --week` is `rv week`.
         case logWeek = "log --week"
+        /// The second cut (Chris, 2026-12-10): words, not flags.
+        /// `rv log week` is `rv week` too.
+        case logWeekWord = "log week"
+        /// Chris (2026-12-11): app and agent sign-ins read as `rv auth`,
+        /// like gh. `rv auth login <app>` is `rv login connect <app>`.
+        case authLogin = "auth login"
+        /// `rv auth logout <app>` is `rv login logout <app>`.
+        case authLogout = "auth logout"
+        /// `rv auth status [<app>...]` is `rv login check`.
+        case authStatus = "auth status"
+        /// Bare `rv auth` (and `rv auth list`) is `rv login`.
+        case auth
 
         /// The words a person types after `rv`: `["secrets", "add"]`.
         public var words: [String] {
@@ -183,7 +195,11 @@ public enum CommandVocabulary {
             case .secretsAdd: [Command.secrets.rawValue, "set"]
             case .auditForwardStatus: [Command.connect.rawValue, "status"]
             case .keysAdd: [Command.keep.rawValue]
-            case .logWeek: [Command.week.rawValue]
+            case .logWeek, .logWeekWord: [Command.week.rawValue]
+            case .authLogin: [Command.login.rawValue, "connect"]
+            case .authLogout: [Command.login.rawValue, "logout"]
+            case .authStatus: [Command.login.rawValue, "check"]
+            case .auth: [Command.login.rawValue]
             }
         }
 
