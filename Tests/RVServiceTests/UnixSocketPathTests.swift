@@ -7,7 +7,7 @@ import Foundation
 import Testing
 @testable import RVService
 
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(2)))
 struct UnixSocketPathTests {
     @Test func injectedXDGResolvesUnderRuntimeDir() throws {
         let xdg = "/run/user/1000"

@@ -8,7 +8,7 @@ import RVIPC
 import RVPolicy
 @testable import RVService
 
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(3)))
 struct UnixSocketListenerTests {
     @Test func listenerOnIsolatedHomeDeniesResetHardAndModesAreOwnerOnly() async throws {
         let home = try makeIsolatedHome("listener")

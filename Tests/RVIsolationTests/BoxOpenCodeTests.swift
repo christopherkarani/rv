@@ -209,8 +209,8 @@ struct BoxOpenCodeTests {
 
     @Test func noKeyStillStagesThePluginAndSaysHowToAddOne() throws {
         let plan = Self.plan(lease: [:], files: [:])
-        #expect(plan.notes == ["rv holds no API key OpenCode can use; add one: rv login connect anthropic, "
-            + "or rv login connect codex for an OpenAI key"])
+        #expect(plan.notes == ["rv holds no API key OpenCode can use; add one: rv auth login anthropic, "
+            + "or rv auth login codex for an OpenAI key"])
         let config = try #require(BoxAgentLaunchPlanTests.json(plan.home.file(BoxOpenCodeHome.configPath)))
         #expect(config["plugins"] as? [String] == ["./plugins/rv"])
         #expect(config["providers"] == nil)

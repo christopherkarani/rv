@@ -210,7 +210,7 @@ struct BoxPiTests {
 
     @Test func noKeyIsANoteAndStillStagesThePackage() throws {
         let plan = try Self.plan(lease: [:])
-        #expect(plan.notes.contains { $0.contains("rv login connect pi") })
+        #expect(plan.notes.contains { $0.contains("rv auth login pi") })
         let context = try #require(Self.json(plan.home.file(BoxPiHome.contextPath)))
         #expect(context["keys"] as? [String] == [])
     }

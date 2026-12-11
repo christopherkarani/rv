@@ -64,7 +64,7 @@ enum LoginFirstRun {
             switch LoginCodexChatGPT.connect(environment: environment, deviceCode: false, atTerminal: true, say: say) {
             case .failure(let failure):
                 say(BoxFrontDoorLines.notSignedInLines(
-                    "Codex", why: failure.message, later: "rv login connect codex (or --api-key)", palette: palette))
+                    "Codex", why: failure.message, later: "rv auth login codex (or --api-key)", palette: palette))
                 return false
             case .success(let text):
                 say(text)
@@ -89,7 +89,7 @@ enum LoginFirstRun {
         }) {
         case .failure(let failure):
             say(BoxFrontDoorLines.notSignedInLines(
-                shownName, why: failure.message, later: "rv login connect \(agent.rawValue)", palette: palette))
+                shownName, why: failure.message, later: "rv auth login \(agent.rawValue)", palette: palette))
             return false
         case .success:
             say(BoxFrontDoorLines.signedInLine(shownName, seconds: seconds(), palette: palette))

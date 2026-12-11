@@ -4,6 +4,7 @@ import Testing
 @testable import RVService
 import RVXPC
 
+@Suite(.timeLimit(.minutes(3)))
 struct OnceResumeTests {
     @Test func secondResumeIsIgnored() async throws {
         let value = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int, Error>) in

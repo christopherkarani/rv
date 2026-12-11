@@ -92,9 +92,11 @@ enum BoxAgentFrontDoor {
     ) -> BoxStartSummary {
         let github: Set<String> = [BoxGitAccess.secretName, BoxGitHubAPI.secretName]
         let place = project.flatMap { project in project == directory ? nil : BoxPlan.displayPath(project, home: home) }
+        let logins = held.filter { github.contains($0) == false }
         return BoxStartSummary(
             agent: agent, place: place, servers: wall == .linux ? servers : [], github: held.contains { github.contains($0) },
-            logins: held.filter { github.contains($0) == false }.count, maskedKeys: keys, started: started)
+            logins: logins.count, maskedKeys: keys, started: started,
+            folder: project.map { BoxPlan.displayPath($0, home: home) }, loginNames: logins)
     }
 
     /// What a VM launch runs: the image, and the command inside it.
@@ -175,6 +177,8 @@ enum BoxAgentFrontDoor {
             }
             let palette = BoxInk.palette(
                 isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
+            // Never set up on this machine: setup runs itself first.
+            await AgentFirstSetup.runIfNeeded(home: home, palette: palette)
             // One line once the box is up (`BoxStartLine`); `--verbose`
             // keeps the header and every step.
             if verbose {
@@ -256,7 +260,7 @@ extension BoxAgentFrontDoor {
         case .success(false):
             break
         case .failure(let failure):
-            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv login logout claude\n")
+            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth logout claude\n")
         }
     }
 
@@ -369,7 +373,7 @@ extension HelpCatalog {
                 HelpRow(name: "arguments", description: "Every word after the name goes to the agent; rv claude -- --help shows the agent's own help"),
                 HelpRow(name: "prompts", description: "The agent starts without asking before shell commands or edits (Claude and agy: --dangerously-skip-permissions; Codex: --dangerously-bypass-approvals-and-sandbox; OpenCode: --auto). Pi has no prompts; it starts with --offline, so it never calls pi.dev. rv's box is the wall. A mode you pass yourself wins"),
                 HelpRow(name: "wall", description: "The Linux micro-VM when this machine can run it, else the cage; Mac-only projects take the cage. One line says which and why"),
-                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv login connect codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv login logout claude signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv login connect pi). Pi's /login signs in inside the box"),
+                HelpRow(name: "login", description: "Codex and agy: rv holds it and the box gets a stand-in; the first run signs you in (later: rv auth login codex|agy). Claude: signs in inside the box and keeps its own login there; rv never holds it. rv auth logout claude signs out every box. OpenCode: a stand-in for each API key rv holds; with none, the first run takes an OpenAI or Anthropic key, and sign-ins OpenCode does itself stay in the box. Pi: every key rv holds for a provider Pi uses (Anthropic, OpenAI, Gemini, OpenRouter, Groq, ...); the first run takes them from your environment, offers Pi's own auth.json once, or asks for one (later: rv auth login pi). Pi's /login signs in inside the box"),
                 HelpRow(name: "git", description: "Your name and email come along; a GitHub remote works through rv, for this project's repository only"),
                 HelpRow(name: "platform", description: "macOS only today; on Linux rv refuses rather than use a weaker wall"),
             ]),

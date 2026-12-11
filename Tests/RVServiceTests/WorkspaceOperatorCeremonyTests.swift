@@ -9,7 +9,7 @@ import Testing
 /// Ceremony logic against a closure-backed host registry. No XPC, no UI, no
 /// LocalAuthentication: the registry's `prepare` closure stands in for the
 /// authenticated host bridge.
-@Suite("Workspace operator ceremony")
+@Suite("Workspace operator ceremony", .timeLimit(.minutes(3)))
 struct WorkspaceOperatorCeremonyTests {
     private static let digest = String(repeating: "a", count: 64)
     private static let envDigest = String(repeating: "b", count: 64)

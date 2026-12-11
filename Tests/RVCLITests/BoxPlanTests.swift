@@ -724,7 +724,7 @@ struct BoxInkTests {
     @Test("rv's ◆ and the ✓ lines")
     func headerAndList() {
         #expect(BoxInk.paint(BoxListRender.text([], home: nil), palette: Self.color)
-            == "\u{1B}[1;36m◆\u{1B}[0m rv · no boxes\n  \u{1B}[1;34m→\u{1B}[0m rv box claude\n")
+            == "\u{1B}[1m◆\u{1B}[0m rv · no boxes\n  \u{1B}[1;34m→\u{1B}[0m rv box claude\n")
         #expect(BoxInk.paint("  ✓ sealed    writes stay in the box\n", palette: Self.color)
             == "  \u{1B}[1;32m✓\u{1B}[0m sealed    writes stay in the box\n")
         // A glyph that is not a line's lead, or not followed by a space, stays plain.
