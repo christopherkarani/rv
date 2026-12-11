@@ -232,7 +232,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             }
         } else if input.agent == .pi {
             if input.piStaged.isEmpty {
-                notes.append("rv holds no model key Pi can use; add one: rv login connect pi (or /login inside Pi)")
+                notes.append("rv holds no model key Pi can use; add one: rv auth login pi (or /login inside Pi)")
             }
         } else if input.agent.recipe.holdsLogin {
             notes.append("rv holds no \(input.agent.recipe.displayName) login; sign in once: rv auth login \(input.agent.rawValue)")

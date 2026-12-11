@@ -432,7 +432,7 @@ struct LoginConnect: AsyncParsableCommand {
     func validate() throws {
         if BoxAgentLogin(agentName: provider) == .pi {
             if apiKey || deviceCode || readStdin || profile != nil {
-                throw ValidationError("rv login connect pi takes no flags; it asks which provider's key to hold")
+                throw ValidationError("rv auth login pi takes no flags; it asks which provider's key to hold")
             }
             return
         }

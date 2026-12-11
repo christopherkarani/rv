@@ -6,6 +6,7 @@ import RVPolicy
 import Testing
 @testable import RVService
 
+@Suite(.timeLimit(.minutes(3)))
 struct ServiceRuntimeAnalyticsTests {
     @Test func evaluateSnapshotsEnabledPackIDsBeforeAsyncWork() async throws {
         let fixture = try makeAnalyticsFixture()
@@ -254,6 +255,7 @@ private func grokHookFixture(_ name: String) throws -> String {
 
 /// rvd's idle and replaced-binary exits call `exit(0)`, which would drop
 /// decision counts still waiting for the coordinator's deferred write.
+@Suite(.timeLimit(.minutes(3)))
 struct RVDExitAnalyticsTests {
     @Test func anOrderlyExitWritesPendingCounts() async throws {
         let root = FileManager.default.temporaryDirectory

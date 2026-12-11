@@ -188,7 +188,7 @@ enum PiLines {
     /// `◐ Pi starts with no key from rv` and the two ways to add one.
     static func noKey(palette: Palette) -> String {
         Ink(palette).watched + " Pi starts with no key from rv  "
-            + grey("sign in inside Pi with /login, or later:", palette) + "\n" + hint("rv login connect pi", palette)
+            + grey("sign in inside Pi with /login, or later:", palette) + "\n" + hint("rv auth login pi", palette)
     }
 
     /// The one auth.json question.
