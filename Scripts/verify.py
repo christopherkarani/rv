@@ -6,7 +6,8 @@ that proves it by driving the built binary the way a user would. See
 VERIFY.md for the rules this enforces.
 
   Scripts/verify.py list                 every row, its proof, where it runs
-  Scripts/verify.py check                validate the ledger (preflight runs this)
+  Scripts/verify.py check                validate the ledger, and that every Sources
+                                         module is in a row or listed as unledgered
   Scripts/verify.py run BOX-01 STOP-01   run those rows' proofs
   Scripts/verify.py run --changed        run the rows whose paths this branch touches
 
@@ -26,7 +27,8 @@ Results, per row:
   UNPROVED      the row has no proof yet. It is a promise nobody has proved.
 
 Exit status: 0 when every requested row is PROVED; 1 when one FAILED;
-3 when none failed but one could not be verified here or has no proof.
+3 when none failed but one could not be verified here or has no proof,
+or (--changed) when a module listed as an unledgered gap changed.
 Stdlib only, Python 3.8+, so it runs on any CI image and on a stock Mac.
 """
 from __future__ import annotations
@@ -54,9 +56,55 @@ PLAIN_SKIP = re.compile(r"^\s*(SKIP|SKIPPED|NOT-TESTED)\b")
 
 
 def load_ledger(path: Path = LEDGER) -> list:
+    return load_data(path)["rows"]
+
+
+def load_data(path: Path = LEDGER) -> dict:
     with path.open() as handle:
-        data = json.load(handle)
-    return data["rows"]
+        return json.load(handle)
+
+
+UNLEDGERED_KINDS = ("gap", "test-only")
+
+
+def source_modules() -> list:
+    sources = ROOT / "Sources"
+    return sorted(p.name for p in sources.iterdir() if p.is_dir())
+
+
+def module_rows(rows: list, module: str) -> list:
+    """Rows whose paths match at least one file in Sources/<module>."""
+    files = [rel(p) for p in (ROOT / "Sources" / module).rglob("*") if p.is_file()]
+    return [row["id"] for row in rows
+            if any(fnmatch.fnmatch(name, pattern) for pattern in row.get("paths", []) for name in files)]
+
+
+def check_coverage(data: dict) -> list:
+    """Every Sources module is claimed by a row or listed as unledgered with a reason."""
+    rows, unledgered = data["rows"], data.get("unledgered", {})
+    problems = []
+    for module in source_modules():
+        covered = module_rows(rows, module)
+        entry = unledgered.get(module)
+        if covered and entry:
+            problems.append("unledgered.%s: rows %s now cover it; drop the entry" % (module, ", ".join(covered)))
+        elif not covered and not entry:
+            problems.append("Sources/%s: no row's paths match it. Add it to the row whose proof drives it, "
+                            "or list it under 'unledgered' with kind (%s) and why" % (module, " | ".join(UNLEDGERED_KINDS)))
+        elif entry and (entry.get("kind") not in UNLEDGERED_KINDS or not entry.get("why")):
+            problems.append("unledgered.%s: needs kind (%s) and why" % (module, " | ".join(UNLEDGERED_KINDS)))
+    for module in sorted(set(unledgered) - set(source_modules())):
+        problems.append("unledgered.%s: no such Sources module" % module)
+    return problems
+
+
+def unledgered_touched(data: dict, files: list) -> list:
+    """(module, entry) for changed files in modules no row proves."""
+    out = []
+    for module, entry in sorted(data.get("unledgered", {}).items()):
+        if any(name.startswith("Sources/%s/" % module) for name in files):
+            out.append((module, entry))
+    return out
 
 
 def check_ledger(rows: list) -> list:
@@ -261,15 +309,17 @@ def main(argv=None) -> int:
     run.add_argument("--summary")
     args = parser.parse_args(argv)
 
-    rows = load_ledger()
+    data = load_data()
+    rows = data["rows"]
     if args.command == "list":
         return command_list(rows, args.json)
     if args.command == "check":
-        problems = check_ledger(rows)
+        problems = check_ledger(rows) + check_coverage(data)
         for problem in problems:
             print("verify/ledger.json: " + problem, file=sys.stderr)
         if not problems:
-            print("verify/ledger.json: %d rows ok" % len(rows))
+            gaps = sum(1 for e in data.get("unledgered", {}).values() if e.get("kind") == "gap")
+            print("verify/ledger.json: %d rows ok; %d Sources modules have no proof row (unledgered gap)" % (len(rows), gaps))
         return 1 if problems else 0
 
     problems = check_ledger(rows)
@@ -280,9 +330,19 @@ def main(argv=None) -> int:
     if unknown:
         sys.exit("verify: no such row: %s (see Scripts/verify.py list)" % ", ".join(unknown))
     picked = [by_id[name] for name in args.ids]
+    unproved_changes = []
     if args.changed:
-        picked += [row for row in touched_rows(rows, changed_files(args.base)) if row not in picked]
+        files = changed_files(args.base)
+        picked += [row for row in touched_rows(rows, files) if row not in picked]
+        for module, entry in unledgered_touched(data, files):
+            print("verify: Sources/%s changed and no row proves it (%s: %s)" % (module, entry["kind"], entry["why"]))
+            if entry["kind"] == "gap":
+                unproved_changes.append(module)
     if not picked:
+        if unproved_changes:
+            # Not a pass: shipped code changed and nothing here can prove it.
+            print("verify: nothing to run, and %s changed with no proof row (exit 3)" % ", ".join(unproved_changes))
+            return 3
         print("verify: no rows requested or touched; nothing to prove")
         return 0
 
@@ -310,7 +370,9 @@ def main(argv=None) -> int:
     print("transcripts → %s" % out)
     if counts["FAILED"]:
         return 1
-    return 3 if counts["CANT-VERIFY"] or counts["UNPROVED"] else 0
+    if unproved_changes:
+        print("also changed with no proof row: %s" % ", ".join(unproved_changes))
+    return 3 if counts["CANT-VERIFY"] or counts["UNPROVED"] or unproved_changes else 0
 
 
 if __name__ == "__main__":
