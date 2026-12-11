@@ -43,7 +43,7 @@ struct LoginCommandTests {
         #expect(binding.allow == [.preset(.readOnly)])
 
         let report = LoginRun.list(configuration, profiles: [], environment: environment)
-        #expect(report.logins.map(\.provider) == ["vercel", "github", "codex", "agy", "codex-chatgpt"])
+        #expect(report.logins.map(\.provider) == ["vercel", "github", "codex", "agy", "anthropic", "codex-chatgpt"])
         #expect(report.logins[0].connected)
         #expect(report.logins[0].checkOK == true)
         #expect(report.logins[0].fingerprint != nil)

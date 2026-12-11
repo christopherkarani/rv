@@ -32,7 +32,23 @@ struct LoginProvider: Equatable, Sendable {
         LoginProvider(
             id: "github", displayName: "GitHub", secretName: "GITHUB_TOKEN",
             upstream: "https://api.github.com", baseURLEnv: "GITHUB_API_URL"),
-    ] + BoxAgentLogin.allCases.compactMap(agentLogin) + [codexChatGPT].compactMap { $0 }
+    ] + BoxAgentLogin.allCases.compactMap(agentLogin) + [anthropic, codexChatGPT].compactMap { $0 }
+
+    /// An Anthropic API key (never a Claude.ai login: Claude signs in inside
+    /// the box). OpenCode boxes use it; stored with the curated model-API
+    /// rules for its name, pinned to Anthropic's host.
+    static let anthropic: LoginProvider? = KnownSecretDefaults.gateway(for: "ANTHROPIC_API_KEY").map { gateway in
+        LoginProvider(
+            id: "anthropic", displayName: "Anthropic API key", secretName: "ANTHROPIC_API_KEY",
+            upstream: gateway.upstream, baseURLEnv: gateway.baseURLEnv, placeholderPrefix: gateway.placeholderPrefix,
+            allow: gateway.allow)
+    }
+
+    /// Where an API key pasted for OpenCode goes: `sk-ant-` is Anthropic's,
+    /// any other `sk-` OpenAI's (stored as Codex's key, `OPENAI_API_KEY`).
+    static func openCodeKey(_ value: Data) -> LoginProvider? {
+        String(decoding: value, as: UTF8.self).hasPrefix("sk-ant-") ? anthropic : agentLogin(.codex)
+    }
 
     /// Codex's ChatGPT sign-in, held by rv and refreshed by it. Listed and
     /// checked like the others; `rv login connect codex` signs it in

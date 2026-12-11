@@ -50,6 +50,7 @@ enum BoxAgentProfileWiring: Equatable {
             names.insert(CodexChatGPTLogin.secretName)
             names.insert(BoxAgentHeldLogin.codexAPIKey.secretName)
         case .agy?: names.insert(BoxAgentHeldLogin.geminiAPIKey.secretName)
+        case .opencode?: names.formUnion(OpenCodeProviderKey.secretNames)
         case nil: break
         }
         return names
