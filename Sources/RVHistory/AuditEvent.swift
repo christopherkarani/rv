@@ -2,66 +2,116 @@ import Foundation
 
 /// Open vocabulary so newer writers never break older readers.
 /// Dotted names filter by prefix: `egress` matches `egress.denied`.
-public struct AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: String
+public enum AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
+    case fixed(Fixed)
+    /// `workspace.<phase>`, one per workspace lifecycle phase.
+    case workspace(String)
+    /// `agent.<phase>`, one per agent instance lifecycle phase.
+    case agent(String)
+    /// A kind read from a newer writer; the raw string as read.
+    case unrecognized(String)
+
+    public enum Fixed: String, Sendable, Hashable, CaseIterable {
+        case commandDenied = "command.denied"
+        /// An observe-mode would-be deny: enforcement would have blocked, the
+        /// door allowed.
+        case commandObserved = "command.observed"
+        /// A deny the Policy gate overrode (allow-once, allowlist, rebase
+        /// recovery, contained delete).
+        case commandOverride = "command.override"
+        case egressDenied = "egress.denied"
+        /// An audit-mode would-be deny (`sandbox.enforcement: audit`): the egress
+        /// allowlist would have refused, and the proxy admitted the request past
+        /// it, after every other check and before dialing. A later `egress.denied`
+        /// for the same host means the request still failed (dial filter, DNS).
+        case egressObserved = "egress.observed"
+        /// The upload meter (plan piece 4.5) about a site rv hasn't seen: first
+        /// bytes counted, asked past the limit, allowed, refused. `detail.bytes`
+        /// is the count at that moment; never content.
+        case egressUpload = "egress.upload"
+        case admission = "admission"
+        case runtimeSession = "runtime.session"
+        case runtimeStarted = "runtime.started"
+        case runtimeEnded = "runtime.ended"
+        case secretUse = "secret.use"
+        /// A gateway request the secret's own policy refused; alert-worthy.
+        case secretMisuse = "secret.misuse"
+        case mcpCall = "mcp.call"
+        /// Approvals granted, refused, or rejected as forged; trust of mcp.json.
+        case mcpApproval = "mcp.approval"
+        /// An upstream MCP tool listed with a definition the user did not
+        /// trust (changed, new, or unverifiable pins); its calls ask.
+        case mcpToolChanged = "mcp.tool.changed"
+        /// `rv mcp serve` started while host configs run MCP servers around
+        /// the gateway or hold unreviewed ones; counts only.
+        case mcpHostsUngoverned = "mcp.hosts.ungoverned"
+        /// A new machine or repo policy revision (`ConfigChangeAudit.policy`).
+        case policyChanged = "policy.changed"
+        /// The organization bundle: a new serial accepted, or a bundle that
+        /// stopped verifying, went away, or verified again.
+        case policyManaged = "policy.managed"
+        /// One gate setting: safety, a host mode, guard mode, packs, the
+        /// allowlist, secret definitions, an egress review.
+        case configChanged = "config.changed"
+        /// An owner-authentication attempt (`OwnerPresence`), passed or not.
+        case ownerAction = "owner.action"
+        /// Rows that should be in the chain and are not: `detail.lost` audit
+        /// rows the hook-local evaluator could not write or spool.
+        case auditGap = "audit.gap"
+    }
+
+    private static let workspacePrefix = "workspace."
+    private static let agentPrefix = "agent."
 
     public init(rawValue: String) {
-        self.rawValue = rawValue
+        if let fixed = Fixed(rawValue: rawValue) {
+            self = .fixed(fixed)
+        } else if rawValue.hasPrefix(Self.workspacePrefix) {
+            self = .workspace(String(rawValue.dropFirst(Self.workspacePrefix.count)))
+        } else if rawValue.hasPrefix(Self.agentPrefix) {
+            self = .agent(String(rawValue.dropFirst(Self.agentPrefix.count)))
+        } else {
+            self = .unrecognized(rawValue)
+        }
     }
 
-    public static let commandDenied = AuditEventKind(rawValue: "command.denied")
-    /// An observe-mode would-be deny: enforcement would have blocked, the
-    /// door allowed.
-    public static let commandObserved = AuditEventKind(rawValue: "command.observed")
-    /// A deny the Policy gate overrode (allow-once, allowlist, rebase
-    /// recovery, contained delete).
-    public static let commandOverride = AuditEventKind(rawValue: "command.override")
-    public static let egressDenied = AuditEventKind(rawValue: "egress.denied")
-    /// An audit-mode would-be deny (`sandbox.enforcement: audit`): the egress
-    /// allowlist would have refused, and the proxy admitted the request past
-    /// it, after every other check and before dialing. A later `egress.denied`
-    /// for the same host means the request still failed (dial filter, DNS).
-    public static let egressObserved = AuditEventKind(rawValue: "egress.observed")
-    /// The upload meter (plan piece 4.5) about a site rv hasn't seen: first
-    /// bytes counted, asked past the limit, allowed, refused. `detail.bytes`
-    /// is the count at that moment; never content.
-    public static let egressUpload = AuditEventKind(rawValue: "egress.upload")
-    public static let admission = AuditEventKind(rawValue: "admission")
-    public static let runtimeSession = AuditEventKind(rawValue: "runtime.session")
-    public static let runtimeStarted = AuditEventKind(rawValue: "runtime.started")
-    public static let runtimeEnded = AuditEventKind(rawValue: "runtime.ended")
-    public static let secretUse = AuditEventKind(rawValue: "secret.use")
-    /// A gateway request the secret's own policy refused; alert-worthy.
-    public static let secretMisuse = AuditEventKind(rawValue: "secret.misuse")
-    public static let mcpCall = AuditEventKind(rawValue: "mcp.call")
-    /// Approvals granted, refused, or rejected as forged; trust of mcp.json.
-    public static let mcpApproval = AuditEventKind(rawValue: "mcp.approval")
-    /// An upstream MCP tool listed with a definition the user did not
-    /// trust (changed, new, or unverifiable pins); its calls ask.
-    public static let mcpToolChanged = AuditEventKind(rawValue: "mcp.tool.changed")
-    /// `rv mcp serve` started while host configs run MCP servers around
-    /// the gateway or hold unreviewed ones; counts only.
-    public static let mcpHostsUngoverned = AuditEventKind(rawValue: "mcp.hosts.ungoverned")
-    /// A new machine or repo policy revision (`ConfigChangeAudit.policy`).
-    public static let policyChanged = AuditEventKind(rawValue: "policy.changed")
-    /// The organization bundle: a new serial accepted, or a bundle that
-    /// stopped verifying, went away, or verified again.
-    public static let policyManaged = AuditEventKind(rawValue: "policy.managed")
-    /// One gate setting: safety, a host mode, guard mode, packs, the
-    /// allowlist, secret definitions, an egress review.
-    public static let configChanged = AuditEventKind(rawValue: "config.changed")
-    /// An owner-authentication attempt (`OwnerPresence`), passed or not.
-    public static let ownerAction = AuditEventKind(rawValue: "owner.action")
-    /// Rows that should be in the chain and are not: `detail.lost` audit
-    /// rows the hook-local evaluator could not write or spool.
-    public static let auditGap = AuditEventKind(rawValue: "audit.gap")
-
-    public static func workspace(_ phase: String) -> AuditEventKind {
-        AuditEventKind(rawValue: "workspace.\(phase)")
+    public var rawValue: String {
+        switch self {
+        case .fixed(let fixed): fixed.rawValue
+        case .workspace(let phase): Self.workspacePrefix + phase
+        case .agent(let phase): Self.agentPrefix + phase
+        case .unrecognized(let raw): raw
+        }
     }
 
-    public static func agent(_ phase: String) -> AuditEventKind {
-        AuditEventKind(rawValue: "agent.\(phase)")
+    public static let commandDenied: AuditEventKind = .fixed(.commandDenied)
+    public static let commandObserved: AuditEventKind = .fixed(.commandObserved)
+    public static let commandOverride: AuditEventKind = .fixed(.commandOverride)
+    public static let egressDenied: AuditEventKind = .fixed(.egressDenied)
+    public static let egressObserved: AuditEventKind = .fixed(.egressObserved)
+    public static let egressUpload: AuditEventKind = .fixed(.egressUpload)
+    public static let admission: AuditEventKind = .fixed(.admission)
+    public static let runtimeSession: AuditEventKind = .fixed(.runtimeSession)
+    public static let runtimeStarted: AuditEventKind = .fixed(.runtimeStarted)
+    public static let runtimeEnded: AuditEventKind = .fixed(.runtimeEnded)
+    public static let secretUse: AuditEventKind = .fixed(.secretUse)
+    public static let secretMisuse: AuditEventKind = .fixed(.secretMisuse)
+    public static let mcpCall: AuditEventKind = .fixed(.mcpCall)
+    public static let mcpApproval: AuditEventKind = .fixed(.mcpApproval)
+    public static let mcpToolChanged: AuditEventKind = .fixed(.mcpToolChanged)
+    public static let mcpHostsUngoverned: AuditEventKind = .fixed(.mcpHostsUngoverned)
+    public static let policyChanged: AuditEventKind = .fixed(.policyChanged)
+    public static let policyManaged: AuditEventKind = .fixed(.policyManaged)
+    public static let configChanged: AuditEventKind = .fixed(.configChanged)
+    public static let ownerAction: AuditEventKind = .fixed(.ownerAction)
+    public static let auditGap: AuditEventKind = .fixed(.auditGap)
+
+    public static func == (lhs: AuditEventKind, rhs: AuditEventKind) -> Bool {
+        lhs.rawValue == rhs.rawValue
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(rawValue)
     }
 
     public func matches(_ filter: String) -> Bool {
@@ -69,7 +119,7 @@ public struct AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
     }
 
     public init(from decoder: Decoder) throws {
-        rawValue = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -80,15 +130,8 @@ public struct AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
 
 extension AuditEventKind: CaseIterable {
     /// Every fixed kind. The `workspace.*` and `agent.*` families are open
-    /// (one per lifecycle phase) and not listed. `AuditOCSFSchemaTests`
-    /// checks this list against the declarations above, so a new kind must
-    /// be added here and get an OCSF fixture.
-    public static let allCases: [AuditEventKind] = [
-        .commandDenied, .commandObserved, .commandOverride, .egressDenied, .egressObserved, .egressUpload, .admission,
-        .runtimeSession, .runtimeStarted, .runtimeEnded, .secretUse, .secretMisuse, .mcpCall, .mcpApproval,
-        .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged, .ownerAction,
-        .auditGap,
-    ]
+    /// (one per lifecycle phase) and not listed.
+    public static var allCases: [AuditEventKind] { Fixed.allCases.map(AuditEventKind.fixed) }
 }
 
 public enum AuditDecision: String, Sendable, Hashable, Codable {
