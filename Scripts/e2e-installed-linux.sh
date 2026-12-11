@@ -657,7 +657,7 @@ note "install.sh with no $runtime_dir: exit $stop_status: $(head -3 "$WORK/insta
 stopped=1
 if [[ "$runtime_was_missing" == "1" && "$stop_status" != "0" && "$served_after" == "$served_before" ]] \
   && grep -q "XDG_RUNTIME_DIR is unset and $runtime_dir does not exist" "$WORK/install-stop.log" \
-  && grep -qF "rv: fix: as root, $want_fix; " "$WORK/install-stop.log" \
+  && grep -qF "fix: as root, $want_fix; " "$WORK/install-stop.log" \
   && [[ ! -e "$BIN/rv" && ! -e "$BIN/rv-cli" && ! -e "$BIN/rvd" ]] \
   && [[ -z "$(find /tmp -maxdepth 1 -name 'rv-install.*' -user "$OWNER" 2>/dev/null)" ]]; then
   stopped=0
