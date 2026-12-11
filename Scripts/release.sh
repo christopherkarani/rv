@@ -365,7 +365,7 @@ copied=0
 for bundle in "$BIN_DIR"/*_RVPacks.bundle "$BIN_DIR"/*_RVPacks.resources; do
   [[ -d "$bundle" ]] || continue
   name="$(basename "$bundle")"
-  rm -rf "$STAGE/$name"
+  rm -rf "${STAGE:?}/$name"
   cp -R "$bundle" "$STAGE/$name"
   copied=1
 done

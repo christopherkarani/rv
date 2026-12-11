@@ -241,7 +241,8 @@ def decode_response(data: bytes, *, request_id: uuid.UUID, method: str) -> dict[
         raise_for_ipc_error(decode_ipc_error(result["error"]))
     if method not in result or not isinstance(result[method], dict):
         raise UnexpectedResult(f"response is not a {method} reply")
-    return result[method]
+    reply: dict[str, Any] = result[method]
+    return reply
 
 
 def decode_result_object(value: Any) -> WireResult:
@@ -260,6 +261,8 @@ def _single_key(value: Any, what: str) -> str:
     if not isinstance(value, dict) or len(value) != 1:
         raise DecodeError(f"{what} is not a single-key object")
     (key,) = value.keys()
+    if not isinstance(key, str):
+        raise DecodeError(f"{what} key is not a string")
     return key
 
 
