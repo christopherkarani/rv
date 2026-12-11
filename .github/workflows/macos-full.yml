@@ -9,13 +9,16 @@ name: macos full
 #   - once on a PR when the `ci:full` label is added (remove and add it
 #     again to grade a newer push; pushes alone never start it, so a busy
 #     PR does not re-queue seven macOS jobs on every push),
+#   - once when a PR that touches risky Darwin paths (isolation, the MCP
+#     sandbox, the C hook, the micro-VM, release staging) is opened or
+#     marked ready, so nobody has to remember the label,
 #   - by hand (Actions > macos full > Run workflow, any branch).
 on:
   schedule:
     - cron: "23 23 * * *"
   workflow_dispatch:
   pull_request:
-    types: [labeled]
+    types: [labeled, opened, ready_for_review]
 
 permissions:
   contents: read
@@ -31,11 +34,47 @@ jobs:
   # check instead of queueing seven macOS runners.
   gate:
     name: macos full gate
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci:full'
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.label.name == 'ci:full'
+      || github.event.action == 'opened'
+      || github.event.action == 'ready_for_review'
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
     steps:
-      - run: echo "full macOS grade for ${{ github.event_name }} on ${{ github.ref }}"
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          LABEL: ${{ github.event.label.name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          run=false
+          if [[ "$EVENT" != "pull_request" || "$LABEL" == "ci:full" ]]; then
+            run=true
+          elif [[ "$ACTION" != "labeled" && "$DRAFT" != "true" ]]; then
+            # Risky Darwin paths: the same list CONTRIBUTING asks a human
+            # to label for.
+            risky='^(Sources/(RVIsolation|rv-c|rv-pty-claim|rv-workspace-host|rv-isolation-exec)/|Sources/RVMCP/MCPSandbox|Packages/rv-microvm/|Scripts/(release|sign-macos|build-microvm|build-guest-relay))'
+            page=1
+            while :; do
+              names="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename')"
+              [[ -n "$names" ]] || break
+              if grep -Eq "$risky" <<<"$names"; then run=true; break; fi
+              page=$((page + 1))
+            done
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "full macOS grade for $EVENT/$ACTION on $GITHUB_REF: $run"
 
   # Darwin isolation only, sharded by suite/test initial: A-E (142),
   # F-M (137), N-Z (319). 598 tests in one process collapse shared-runner
@@ -47,6 +86,7 @@ jobs:
   macos-isolation-a-e:
     name: macos isolation (A-E)
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -116,6 +156,7 @@ jobs:
   macos-isolation-f-m:
     name: macos isolation (F-M)
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -185,6 +226,7 @@ jobs:
   macos-isolation-n-z:
     name: macos isolation (N-Z)
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -265,6 +307,7 @@ jobs:
   macos-mcp:
     name: macos mcp
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -346,6 +389,7 @@ jobs:
   hook-grade:
     name: macos hook grade
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -561,7 +605,7 @@ jobs:
   macos-peer-trust:
     name: macos peer trust (draft)
     needs: gate
-    if: vars.RV_CI_PEER_TRUST == '1'
+    if: needs.gate.outputs.run == 'true' && vars.RV_CI_PEER_TRUST == '1'
     runs-on: macos-26
     timeout-minutes: 60
     continue-on-error: true
@@ -644,6 +688,7 @@ jobs:
   macos-microvm:
     name: macos micro-VM backend
     needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:

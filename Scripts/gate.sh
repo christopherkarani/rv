@@ -13,6 +13,7 @@ cd "$ROOT"
 PREFLIGHT="$ROOT/Scripts/preflight.sh"
 SWIFT_WRAP="$ROOT/Scripts/swift-6.4"
 QUIET=0
+JSON=0
 EXPLICIT=0
 FILTERS=""
 RUN_C_UNITS=0
@@ -21,9 +22,14 @@ RUN_MICROVM_PACKAGE=0
 
 usage() {
   cat <<'EOF'
-Usage: Scripts/gate.sh [--quiet] [--filter NAME] [FilterName ...]
+Usage: Scripts/gate.sh [--quiet | --json] [--filter NAME] [FilterName ...]
 
   --quiet           Pass --quiet to preflight; less gate chatter
+  --json            Only JSON lines on stdout: one per preflight check, one
+                    per test stage (failed tests with file:line, skips,
+                    compile errors), the proof rows this branch touches
+                    (not run), then {"verdict": ...}. Logs go to a temp dir
+                    named in each record. See Scripts/gate-report.py.
   --filter NAME     Explicit swift test --filter (repeatable / also positional)
   FilterName        Same as --filter (e.g. RVEngineTests)
 
@@ -51,6 +57,11 @@ while [[ $# -gt 0 ]]; do
       exit 0
       ;;
     --quiet)
+      QUIET=1
+      shift
+      ;;
+    --json)
+      JSON=1
       QUIET=1
       shift
       ;;
@@ -93,7 +104,36 @@ if [[ ! -x "$PREFLIGHT" ]]; then
   exit 1
 fi
 
-if [[ "$QUIET" -eq 1 ]]; then
+REPORT="$ROOT/Scripts/gate-report.py"
+if [[ "$JSON" -eq 1 ]]; then
+  LOGS="$(mktemp -d "${TMPDIR:-/tmp}/rv-gate.XXXXXX")"
+  RECORDS="$LOGS/records.jsonl"
+  : >"$RECORDS"
+fi
+
+# --json: print a record and keep it for the verdict.
+record() { tee -a "$RECORDS"; }
+
+# --json: a stage that did not run, then the verdict line; exits with $1.
+json_finish() {
+  local code="$1"
+  python3 "$REPORT" proofs origin/main | record
+  if ! python3 "$REPORT" verdict "$RECORDS" && [[ "$code" -eq 0 ]]; then
+    code=1
+  fi
+  exit "$code"
+}
+
+not_run() { # stage why
+  python3 -c 'import json,sys; print(json.dumps({"stage": sys.argv[1], "status": "NOT-RUN", "why": sys.argv[2]}))' "$1" "$2" | record
+}
+
+if [[ "$JSON" -eq 1 ]]; then
+  if ! "$PREFLIGHT" --json | record; then  # pipefail: preflight's own status
+    not_run swift-test "preflight failed; fix it first"
+    json_finish 1
+  fi
+elif [[ "$QUIET" -eq 1 ]]; then
   "$PREFLIGHT" --quiet
 else
   "$PREFLIGHT"
@@ -222,8 +262,25 @@ if [[ -z "$FILTERS" && "$RUN_GUEST_RELAY_UNITS" -eq 0 && "$RUN_MICROVM_PACKAGE" 
   else
     printf "gate: no test filters inferred; pass e.g. Scripts/gate.sh RVDomainTests\n" >&2
   fi
+  if [[ "$JSON" -eq 1 ]]; then
+    not_run swift-test "no test filters inferred from the changed files; pass e.g. Scripts/gate.sh --json RVDomainTests"
+    json_finish 2
+  fi
   exit 2
 fi
+
+# run_stage NAME COMMAND...: plain mode streams; --json logs and records.
+run_stage() {
+  local name="$1" code=0
+  shift
+  if [[ "$JSON" -eq 1 ]]; then
+    "$@" >"$LOGS/$name.log" 2>&1 || code=$?
+    python3 "$REPORT" stage "$name" "$code" "$LOGS/$name.log" | record
+  else
+    "$@" || code=$?
+  fi
+  return "$code"
+}
 
 # One invocation: each `swift test --filter` re-plans and re-typechecks the
 # graph, so a dozen filters cost a dozen plannings. The alternation matches
@@ -234,21 +291,27 @@ if [[ -n "$FILTERS" ]]; then
   if [[ "$QUIET" -eq 0 ]]; then
     printf "gate: Scripts/swift-6.4 test --filter %s\n" "$FILTER_REGEX"
   fi
-  if ! "$SWIFT_WRAP" test --filter "$FILTER_REGEX"; then
+  if [[ "$JSON" -eq 1 ]]; then
+    code=0
+    # A file, not a pipe: test children that outlive the runner hold a pipe open.
+    "$SWIFT_WRAP" test --filter "$FILTER_REGEX" >"$LOGS/swift-test.log" 2>&1 || code=$?
+    python3 "$REPORT" swift-test "$LOGS/swift-test.log" "$code" "$FILTER_REGEX" | record
+    tail -n 1 "$RECORDS" | grep -q '"status":"PASS"' || fail=1
+  elif ! "$SWIFT_WRAP" test --filter "$FILTER_REGEX"; then
     fail=1
   fi
 fi
 
 if [[ "$RUN_GUEST_RELAY_UNITS" -eq 1 ]]; then
   [[ "$QUIET" -eq 1 ]] || printf "gate: Sources/rv-guest-relay/tests/run.sh\n"
-  if ! "$ROOT/Sources/rv-guest-relay/tests/run.sh"; then
+  if ! run_stage guest-relay-units "$ROOT/Sources/rv-guest-relay/tests/run.sh"; then
     fail=1
   fi
 fi
 
 if [[ "$RUN_MICROVM_PACKAGE" -eq 1 ]]; then
   [[ "$QUIET" -eq 1 ]] || printf "gate: Scripts/swift-6.4 test --package-path Packages/rv-microvm\n"
-  if ! "$SWIFT_WRAP" test --package-path "$ROOT/Packages/rv-microvm"; then
+  if ! run_stage rv-microvm-tests "$SWIFT_WRAP" test --package-path "$ROOT/Packages/rv-microvm"; then
     fail=1
   fi
 fi
@@ -257,9 +320,12 @@ if [[ "$RUN_C_UNITS" -eq 1 ]]; then
   if [[ "$QUIET" -eq 0 ]]; then
     printf "gate: Sources/rv-c/tests/run.sh\n"
   fi
-  if ! "$ROOT/Sources/rv-c/tests/run.sh"; then
+  if ! run_stage c-hook-units "$ROOT/Sources/rv-c/tests/run.sh"; then
     fail=1
   fi
 fi
 
+if [[ "$JSON" -eq 1 ]]; then
+  json_finish "$fail"
+fi
 exit "$fail"

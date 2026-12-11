@@ -43,8 +43,7 @@ bootout_label() {
 }
 
 wait_unloaded() {
-  local i
-  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     if ! /bin/launchctl print "${DOMAIN}/${LABEL}" >/dev/null 2>&1; then
       return 0
     fi
@@ -206,7 +205,7 @@ stage_from_debug() {
   for b in "$srcdir"/*_RVPacks.bundle "$srcdir"/*_RVPacks.resources; do
     [[ -d "$b" ]] || continue
     name="$(basename "$b")"
-    rm -rf "$STAGE/$name"
+    rm -rf "${STAGE:?}/$name"
     cp -R "$b" "$STAGE/$name"
     copied=1
   done
@@ -238,7 +237,7 @@ cp "$STAGE/rvd" "$BIN/rvd"
 chmod 755 "$BIN/rv" "$BIN/rv-cli" "$BIN/rvd"
 for b in "$STAGE"/*_RVPacks.bundle "$STAGE"/*_RVPacks.resources; do
   [[ -d "$b" ]] || continue
-  rm -rf "$BIN/$(basename "$b")"
+  rm -rf "${BIN:?}/$(basename "$b")"
   cp -R "$b" "$BIN/$(basename "$b")"
 done
 
@@ -576,7 +575,6 @@ if obj.get("decision") not in ("deny", "ask"):
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 PY
 
-SDK="$OPENCLAW_JS"
 SDK_DIR="$(dirname "$OPENCLAW_JS")"
 mkdir -p "$SDK_DIR/node_modules/openclaw/plugin-sdk"
 printf '%s\n' '{"name":"openclaw","type":"module","exports":{"./plugin-sdk/plugin-entry":"./plugin-sdk/plugin-entry.js"}}' \

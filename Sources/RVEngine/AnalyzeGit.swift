@@ -66,6 +66,7 @@ private func parseGitInvocation(
     guard index < tokens.count else { return nil }
     let subcommand = tokens[index].lowercased()
     let args = resolveGitLongOptions(subcommand: subcommand, args: Array(tokens[(index + 1)...]))
+    let argv = Argv(program: "git", args: args)
     if subcommand == "push" {
         // Push is authority-expanding with no allow arm: a recognized
         // push verb that fails to parse fails closed as an unproven
@@ -73,7 +74,7 @@ private func parseGitInvocation(
         // tokens, trailing words). Dry-run stays unparsed — preview
         // sends nothing, so the pack floor governs (textual force
         // patterns still deny).
-        if let push = parsePush(args, context: context) {
+        if let push = parsePush(argv, context: context) {
             return push
         }
         if pushArgsAreDryRun(args) {
@@ -86,23 +87,23 @@ private func parseGitInvocation(
     }
     switch subcommand {
     case "checkout":
-        return parseCheckout(args)
+        return parseCheckout(argv)
     case "switch":
-        return parseSwitch(args)
+        return parseSwitch(argv)
     case "restore":
-        return parseRestore(args)
+        return parseRestore(argv)
     case "reset":
-        return parseReset(args)
+        return parseReset(argv)
     case "clean":
-        return parseClean(args)
+        return parseClean(argv)
     case "branch":
-        return parseBranch(args)
+        return parseBranch(argv)
     case "tag":
-        return parseTag(args)
+        return parseTag(argv)
     case "stash":
-        return parseStash(args)
+        return parseStash(argv)
     case "rebase":
-        return parseRebase(args)
+        return parseRebase(argv)
     default:
         return nil
     }

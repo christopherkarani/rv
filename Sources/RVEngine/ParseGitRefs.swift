@@ -247,33 +247,3 @@ private let rebaseSkipLongs: Set<String> = [
     "keep-empty", "rebase-merges", "no-keep-empty",
     "apply", "merge",
 ]
-
-// MARK: - `[String]` adapters
-//
-// `AnalyzeGit` and the existing goldens still thread `[String]`; T4 moves
-// the call sites onto `Argv` and deletes these.
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parsePush(_ args: [String], context: GitAnalysisContext) -> GitAction? {
-    parsePush(Argv(program: "git", args: args), context: context)
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseBranch(_ args: [String]) -> GitAction? {
-    parseBranch(Argv(program: "git", args: args))
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseTag(_ args: [String]) -> GitAction? {
-    parseTag(Argv(program: "git", args: args))
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseStash(_ args: [String]) -> GitAction? {
-    parseStash(Argv(program: "git", args: args))
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseRebase(_ args: [String]) -> GitAction? {
-    parseRebase(Argv(program: "git", args: args))
-}

@@ -25,7 +25,7 @@ struct WiringPathsDriftTests {
         paths += [
             layout.claudeSettings, layout.codexHook, layout.codexHooksJSON, layout.cursorHook,
             layout.cursorHooksJSON, layout.antigravityHooksJSON, layout.museSettings, layout.museHooks,
-            layout.grokHook, layout.piExtension, layout.openCodePlugin, layout.openCodeTuiPlugin,
+            layout.grokHook, layout.piExtension, layout.piPackageManifest, layout.piPackageContext, layout.piLegacyGuard, layout.openCodePlugin, layout.openCodeTuiPlugin,
             layout.openCodeTuiAskPackage, layout.openCodeConfig, layout.openClawPlugin, layout.hermesPlugin,
             layout.launchAgent, layout.custodianLaunchAgent, layout.auditForwardLaunchAgent, layout.judgeLaunchAgent,
             layout.custodianAppExecutable, layout.systemdUserUnit,

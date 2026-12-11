@@ -31,6 +31,53 @@ jobs:
       # The feature ledger must parse, every proof script must exist, and
       # every unproved row must say why (VERIFY.md).
       - run: python3 Scripts/verify.py check
+      # The JSON reporter agents read from Scripts/gate.sh --json.
+      - run: python3 Scripts/gate-report.py --self-test
+      # Every tracked shell script, install.sh included, clean at warning
+      # level. Pinned through PyPI so the runner image can't move the rules.
+      - name: shellcheck
+        run: |
+          python3 -m venv "$RUNNER_TEMP/shellcheck"
+          "$RUNNER_TEMP/shellcheck/bin/pip" install --quiet "shellcheck-py==0.11.0.1"
+          PATH="$RUNNER_TEMP/shellcheck/bin:$PATH" Scripts/shellcheck.sh
+
+  # rv inside Pi with no API key and no Swift: the pinned Pi, a stub model,
+  # rv's Pi package and a fake rv (Scripts/pi-e2e.sh). Then the package's
+  # own tests once Scripts/test-pi-package.sh exists.
+  pi-e2e:
+    name: pi e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: rv in Pi, end to end
+        run: Scripts/pi-e2e.sh
+      - name: rv Pi package tests
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -x Scripts/test-pi-package.sh ]; then
+            Scripts/test-pi-package.sh
+          else
+            echo "Scripts/test-pi-package.sh not present; skipped"
+          fi
+
+  # The C hook sees every agent command first. Its units again, built with
+  # AddressSanitizer + UndefinedBehaviorSanitizer; the first report fails.
+  c-hook-sanitizers:
+    name: c hook sanitizers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sanitizer runtimes for clang 18
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang-18 libclang-rt-18-dev
+      - name: C hook units (ASan + UBSan)
+        run: RV_C_SANITIZE=1 Sources/rv-c/tests/run.sh < /dev/null
 
   # Gate: official Swift 6.4 Linux tarball, then unfiltered `swift test`.
   # Not apt swift. Not Scripts/gate.sh --filter. Not swift test --filter

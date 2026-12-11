@@ -67,7 +67,7 @@ struct BoxStartLineTests {
         #expect(BoxKeyCount.start(project: folder + "/missing").value(waitingMilliseconds: 5000) == nil)
     }
 
-    @Test func codexAndAgyPickUpTheirOwnConfigsServers() {
+    @Test func codexAndAgyPickUpTheirOwnConfigsServers() throws {
         func entry(_ name: String, host: MCPHost, path: String) -> MCPHostEntry {
             MCPHostEntry(host: host, scope: .user, configPath: path, name: name, transport: .stdio(command: "/Users/me/bin/\(name)", args: []))
         }
@@ -77,9 +77,11 @@ struct BoxStartLineTests {
             entry("cli", host: .antigravity, path: "/Users/me/.gemini/config/mcp_config.json"),
             entry("app", host: .antigravity, path: "/Users/me/.gemini/antigravity/mcp_config.json"),
         ]
-        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: .of(.codex)) == ["wax"])
-        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: .of(.agy)) == ["cli"])
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: try #require(.of(.codex))) == ["wax"])
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: try #require(.of(.agy))) == ["cli"])
         #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: []) == ["cl"])
-        #expect(BoxMCPPickup.bridged(entries: entries, configured: ["cli"], source: .of(.agy)) == ["cli"])
+        #expect(BoxMCPPickup.bridged(entries: entries, configured: ["cli"], source: try #require(.of(.agy))) == ["cli"])
+        // rv's MCP inventory does not read Pi's mcp.json yet: no pickup.
+        #expect(BoxMCPPickup.Source.of(.pi) == nil)
     }
 }

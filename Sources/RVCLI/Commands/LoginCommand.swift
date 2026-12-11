@@ -34,6 +34,25 @@ struct LoginProvider: Equatable, Sendable {
             upstream: "https://api.github.com", baseURLEnv: "GITHUB_API_URL"),
     ] + BoxAgentLogin.allCases.compactMap(agentLogin) + [codexChatGPT].compactMap { $0 }
 
+    /// Pi's provider keys: connected by name (`rv auth login groq`),
+    /// kept out of `rv auth`, which lists app and agent logins.
+    static let pi: [LoginProvider] = piKeys(after: all)
+
+    /// One login per Pi provider key rv routes (`rv auth login groq`),
+    /// pinned to the provider's host with Pi's model paths only. A key
+    /// another login already holds (OpenAI for Codex, Gemini for agy) is
+    /// left to that login.
+    static func piKeys(after logins: [LoginProvider]) -> [LoginProvider] {
+        var taken = Set(logins.map(\.secretName) + ["VERCEL_TOKEN", "GITHUB_TOKEN"])
+        return LoginPiSignIn.routes().compactMap { route in
+            guard taken.insert(route.provider.variable).inserted else { return nil }
+            return LoginProvider(
+                id: route.provider.profileID, displayName: route.provider.displayName,
+                secretName: route.provider.variable, upstream: route.upstream.absoluteString,
+                baseURLEnv: route.baseURLEnv, placeholderPrefix: route.placeholderPrefix, allow: route.provider.allow)
+        }
+    }
+
     /// Codex's ChatGPT sign-in, held by rv and refreshed by it. Listed and
     /// checked like the others; `rv auth login codex` signs it in
     /// (`LoginCodexChatGPT`), never `LoginRun.connect`.
@@ -60,7 +79,7 @@ struct LoginProvider: Equatable, Sendable {
 
     static func named(_ raw: String) -> LoginProvider? {
         let key = raw.lowercased()
-        return all.first { $0.id == key || $0.secretName.lowercased() == key }
+        return (all + pi).first { $0.id == key || $0.secretName.lowercased() == key }
     }
 }
 
@@ -234,6 +253,11 @@ enum LoginAcquire {
         provider: LoginProvider, home: URL, variables: [String: String]
     ) -> (value: Data, origin: String)? {
         if let agent = provider.agent { return agentValue(agent.recipe, variables: variables) }
+        if PiProviders.variables.contains(provider.secretName), let raw = variables[provider.secretName],
+            let value = BoxAgentLogin.pi.recipe.acceptedValue(raw)
+        {
+            return (Data(value.utf8), "imported from $\(provider.secretName)")
+        }
         switch provider.id {
         case "vercel":
             if let token = variables["VERCEL_TOKEN"], isRealToken(token) {
@@ -394,7 +418,8 @@ struct LoginConnect: AsyncParsableCommand {
             """
     )
 
-    @Argument(help: "Provider: vercel, github, codex or agy.") var provider: String
+    @Argument(help: "Provider: vercel, github, codex, agy, pi, or a model provider Pi uses (anthropic, groq, ...).")
+    var provider: String
     @Flag(name: .customLong("stdin"), help: "Skip importing; read the token from stdin (hidden prompt on a terminal).")
     var readStdin = false
     @Flag(name: .customLong("api-key"), help: "Codex: hold an OpenAI API key instead of the ChatGPT sign-in.")
@@ -405,6 +430,12 @@ struct LoginConnect: AsyncParsableCommand {
     var profile: String?
 
     func validate() throws {
+        if BoxAgentLogin(agentName: provider) == .pi {
+            if apiKey || deviceCode || readStdin || profile != nil {
+                throw ValidationError("rv auth login pi takes no flags; it asks which provider's key to hold")
+            }
+            return
+        }
         if let agent = BoxAgentLogin(agentName: provider), agent.recipe.holdsLogin == false {
             throw ValidationError(BoxClaudeLoginHost.connectRefusal)
         }
@@ -427,6 +458,10 @@ struct LoginConnect: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "login connect", json: false, robot: false, plain: true, noColor: true)
         let home = try ctx.requireHome()
         let environment = SecretsEnvironment.live(home: home)
+        if BoxAgentLogin(agentName: provider) == .pi {
+            LoginPiSignIn.run(home: home, forced: true, say: { ctx.writeStderr($0) })
+            return
+        }
         guard let known = LoginProvider.named(provider) else {
             try ctx.fail("rv auth login: \(LoginRun.unknownProvider(provider))\n")
             return

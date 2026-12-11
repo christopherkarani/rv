@@ -1,0 +1,9 @@
+# .disabled(...) / withKnownIssue(...) per test file
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Tests/RVCLITests/CHookPipeTests.swift 1
+Tests/RVCLITests/HookDispatchTests.swift 1
+Tests/RVCLITests/OpenCodeCommandTests.swift 2
+Tests/RVEngineTests/ApplyFilesystemSemanticsTests.swift 3
+Tests/RVEngineTests/MCPHostSpellingTests.swift 3
+Tests/RVIsolationTests/SecretRewriteFuzzTests.swift 1
+Tests/RVServiceTests/SecretsPinBehindPackDenyTests.swift 2
