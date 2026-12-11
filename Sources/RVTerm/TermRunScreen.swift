@@ -75,12 +75,21 @@ public enum TermRunScreen {
     static func stepLines(_ run: TermRun, state: TermState, width: Int) -> [[TermSpan]] {
         var out: [[TermSpan]] = []
         let filter = state.wouldStopsOnly
-        for turn in run.facts.turns {
-            let took = turn.ended.timeIntervalSince(run.began(turn))
+        let earlier = run.earlierTurns
+        if let first = earlier.first, let last = earlier.last {
+            let files = earlier.reduce(0) { $0 + $1.files }
+            let which = earlier.count == 1 ? "turn \(first.number)" : "turns \(first.number)–\(last.number)"
+            out.append([TermSpan("▸ ", .ghost), TermSpan("· ", .ghost), TermSpan(which, .mute),
+                        TermSpan("  from earlier runs in this box · \(files == 1 ? "1 file" : "\(files) files")", .ghost)])
+        }
+        for turn in run.ownTurns {
+            let start = max(run.began(turn), run.facts.started)
+            let took = turn.ended.timeIntervalSince(start)
             let label = turn.kind == .start ? "start" : "turn \(turn.number)"
+            let wall = wallSummary(run.lines(in: turn))
             out.append(aligned([
                 TermSpan("▸ ", .ghost), TermSpan("✓ ", .ok), TermSpan(label, .fg),
-                TermSpan("  " + turn.summary, .mute),
+                TermSpan("  " + turn.summary + (wall.isEmpty ? "" : " · " + wall), .mute),
             ], right: [TermSpan("[\(duration(took))]", .mute)], width: width))
             for line in run.lines(in: turn) where line.verdict != .ran {
                 out.append(wallLine(line, state: state, width: width))
@@ -92,14 +101,17 @@ public enum TermRunScreen {
             let busy = run.status == .working || run.status == .running
             var words = run.status == .idle ? "waiting for your prompt" : "working"
             if let files = now?.files, files > 0 { words += " · \(files == 1 ? "1 file" : "\(files) files") so far" }
-            let since = run.facts.turns.last?.ended ?? run.facts.started
+            // The guest's busy mark says when this turn began; otherwise
+            // the last turn's end, never before the run.
+            let since = (now?.state == .busy ? now?.since : nil)
+                ?? max(run.facts.turns.last?.ended ?? run.facts.started, run.facts.started)
             out.append(aligned([
                 TermSpan("▾ ", .ghost), busy ? TermSpan(spin(state.now) + " ", .watch) : TermSpan("○ ", .mute),
                 TermSpan("turn \((run.facts.turns.last?.number ?? 0) + 1)", .fg), TermSpan("  " + words, .mute),
             ], right: [TermSpan(duration(state.now.timeIntervalSince(since)), .mute)], width: width))
             for line in current { out.append(wallLine(line, state: state, width: width)) }
             for ask in run.asks.prefix(2) {
-                out.append([TermSpan("  ⏺ ", .agent, bold: true), TermSpan(TermScreen.clock(ask.since, calendar: .current, seconds: true), .mute),
+                out.append([TermSpan("  ⏺ ", .agent, bold: true), TermSpan(TermScreen.clock(ask.since, calendar: state.calendar, seconds: true), .mute),
                             TermSpan("  " + TermScreen.fit(ask.summary, width - 24), .fg)])
                 out.append([TermSpan("        "), TermSpan("a", .soft, bold: true), TermSpan(" allow  ", .mute),
                             TermSpan("d", .soft, bold: true), TermSpan(" deny", .mute)])
@@ -110,6 +122,18 @@ public enum TermRunScreen {
         }
         if out.isEmpty { out.append([TermSpan("  Nothing crossed the box wall yet.", .mute)]) }
         return out
+    }
+
+    /// `2 sites · 1 key · gh ×3`: what crossed the wall in a folded turn.
+    static func wallSummary(_ lines: [TermWallLine]) -> String {
+        var parts: [String] = []
+        let sites = Set(lines.filter { $0.kind == .net || $0.kind == .upload }.map(\.subject)).count
+        let keys = Set(lines.filter { $0.kind == .key }.map(\.subject)).count
+        let gh = lines.filter { $0.kind == .gh }.reduce(0) { $0 + $1.count }
+        if sites > 0 { parts.append(sites == 1 ? "1 site" : "\(sites) sites") }
+        if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }
+        if gh > 0 { parts.append("gh ×\(gh)") }
+        return parts.joined(separator: " · ")
     }
 
     /// `  ✕ 20:33:11  net   paste.rs · stopped        18 KB`
@@ -123,7 +147,7 @@ public enum TermRunScreen {
         var detail = line.detail ?? ""
         if line.count > 1 { detail += detail.isEmpty ? "×\(line.count)" : " · ×\(line.count)" }
         if !detail.isEmpty { right = [TermSpan(detail, .mute)] }
-        var left = [TermSpan("  "), mark, TermSpan(TermScreen.clock(line.time, calendar: .current, seconds: true), .mute),
+        var left = [TermSpan("  "), mark, TermSpan(TermScreen.clock(line.time, calendar: state.calendar, seconds: true), .mute),
                     TermSpan("  " + TermScreen.pad(line.kind.rawValue, 4) + "  ", .mute), TermSpan(line.subject, .fg)]
         if let note = line.note { left.append(TermSpan(" " + note, .mute)) }
         return aligned(left, right: right, width: width)

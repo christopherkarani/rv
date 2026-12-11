@@ -37,6 +37,17 @@ package struct BoxTurn: Equatable, Sendable {
 /// `rv term`: busy (a turn began) or idle (a turn ended) since when, and
 /// what changed since the newest checkpoint. The names come from the
 /// guest: show them through a terminal-safe filter.
+/// One busy (a turn began) or idle (a turn ended) mark from the guest.
+package struct BoxTurnMark: Equatable, Sendable {
+    package var busy: Bool
+    package var at: Date
+
+    package init(busy: Bool, at: Date) {
+        self.busy = busy
+        self.at = at
+    }
+}
+
 package struct BoxTurnNow: Equatable, Sendable {
     package enum State: String, Equatable, Sendable {
         case busy
@@ -172,6 +183,25 @@ package enum BoxTurns {
         let names = fields[4].isEmpty ? [] : fields[4].components(separatedBy: ", ")
         guard names.count <= 3, names.count <= files else { return nil }
         return BoxTurnNow(state: state, since: since, files: files, names: names)
+    }
+
+    /// `rv-box-turns log`: `mark <TAB> <busy|idle> <TAB> <time>` lines,
+    /// oldest first. Nil when it failed or a line does not read.
+    package static func marks(status: Int32, stdout: String) -> [BoxTurnMark]? {
+        guard status == 0 else { return nil }
+        var marks: [BoxTurnMark] = []
+        for line in stdout.split(separator: "\n", omittingEmptySubsequences: true) {
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 3, fields[0] == "mark", let time = Int64(fields[2]), time >= 0 else { return nil }
+            let busy: Bool
+            switch fields[1] {
+            case "busy": busy = true
+            case "idle": busy = false
+            default: return nil
+            }
+            marks.append(BoxTurnMark(busy: busy, at: Date(timeIntervalSince1970: TimeInterval(time))))
+        }
+        return marks
     }
 
     /// `<tag> [<n>] <time> <kind> <files> <names>`, tab-separated.

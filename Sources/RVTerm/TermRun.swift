@@ -57,6 +57,51 @@ public enum TermRunID {
     }
 }
 
+/// Every turn, built from the guest's busy/idle marks and its file
+/// checkpoints. A turn that changed no files leaves no checkpoint, so
+/// the marks are what count turns; a checkpoint gives a turn its files
+/// when it was recorded at that turn's end. Without marks (an older
+/// image) the checkpoints are the turns, as before.
+public enum TermTurns {
+    /// How far a checkpoint's time may sit from the idle mark it goes with.
+    static let matchWindow: TimeInterval = 5
+
+    public static func merge(checkpoints: [TermTurn], marks: [(busy: Bool, at: Date)]?) -> [TermTurn] {
+        guard let marks, marks.contains(where: { !$0.busy }) else { return checkpoints }
+        var unused = checkpoints
+        var out: [TermTurn] = []
+        var began: Date?
+        let firstMark = marks.first?.at ?? .distantFuture
+        // Checkpoints from before the marks began keep their place.
+        let older = unused.filter { $0.ended < firstMark.addingTimeInterval(-matchWindow) }
+        unused.removeAll { $0.ended < firstMark.addingTimeInterval(-matchWindow) }
+        out += older
+        for mark in marks {
+            if mark.busy {
+                if began == nil { began = mark.at }
+                continue
+            }
+            var turn = TermTurn(number: 0, ended: mark.at, files: 0, names: [], began: began)
+            if let index = unused.indices.min(by: { abs(unused[$0].ended.timeIntervalSince(mark.at)) < abs(unused[$1].ended.timeIntervalSince(mark.at)) }),
+                abs(unused[index].ended.timeIntervalSince(mark.at)) <= matchWindow {
+                let checkpoint = unused.remove(at: index)
+                turn.files = checkpoint.files
+                turn.names = checkpoint.names
+                turn.kind = checkpoint.kind
+            } else if began == nil {
+                // An idle with no busy before it and no change: nothing to show.
+                continue
+            }
+            out.append(turn)
+            began = nil
+        }
+        out += unused
+        out.sort { $0.ended < $1.ended }
+        for index in out.indices { out[index].number = index + 1 }
+        return out
+    }
+}
+
 /// One finished turn.
 public struct TermTurn: Equatable, Sendable {
     public enum Kind: Equatable, Sendable {
@@ -73,17 +118,21 @@ public struct TermTurn: Equatable, Sendable {
     public var files: Int
     /// Up to three changed names.
     public var names: [String]
+    /// When the turn began (the guest's busy mark), when known.
+    public var began: Date?
 
-    public init(number: Int, ended: Date, kind: Kind = .turn, files: Int, names: [String]) {
+    public init(number: Int, ended: Date, kind: Kind = .turn, files: Int, names: [String], began: Date? = nil) {
         self.number = number
         self.ended = ended
         self.kind = kind
         self.files = files
         self.names = names
+        self.began = began
     }
 
-    /// `3 files · clock.ts, clock.spec.ts +1`.
+    /// `3 files · clock.ts, clock.spec.ts +1`; `no files changed`.
     public var summary: String {
+        if files == 0 { return "no files changed" }
         let count = files == 1 ? "1 file" : "\(files) files"
         guard !names.isEmpty else { return count }
         let more = files > names.count ? " +\(files - names.count)" : ""
@@ -177,8 +226,16 @@ public struct TermRun: Equatable, Sendable {
 
     /// When turn `number` began: the previous turn's end, or the start.
     public func began(_ turn: TermTurn) -> Date {
-        facts.turns.last { $0.number < turn.number }?.ended ?? facts.started
+        if let began = turn.began { return began }
+        return facts.turns.last { $0.number < turn.number }?.ended ?? facts.started
     }
+
+    /// Turns that ended before this run started: the box keeps its turns
+    /// across runs, so an earlier run's turns come back with it.
+    public var earlierTurns: [TermTurn] { facts.turns.filter { $0.ended < facts.started } }
+
+    /// This run's own turns.
+    public var ownTurns: [TermTurn] { facts.turns.filter { $0.ended >= facts.started } }
 
     /// The lines that happened during `turn`.
     public func lines(in turn: TermTurn) -> [TermWallLine] {
@@ -193,7 +250,8 @@ public struct TermRun: Equatable, Sendable {
     }
 
     /// Changed files over the run: finished turns plus the one in progress.
-    public var files: Int { facts.turns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0) }
+    /// This run's own files: turns from earlier runs in the box are not counted.
+    public var files: Int { ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0) }
     public var stops: Int { lines.filter { $0.verdict == .stopped }.count }
     public var sites: Int { Set(lines.filter { $0.kind == .net }.map(\.subject)).count }
     public var keys: Int { Set(lines.filter { $0.kind == .key }.map(\.subject)).count }

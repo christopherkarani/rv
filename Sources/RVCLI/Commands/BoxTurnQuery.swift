@@ -21,6 +21,13 @@ enum BoxTurnQuery {
         return BoxTurns.now(status: ran.status, stdout: ran.stdout)
     }
 
+    /// Every busy and idle mark, oldest first (`rv-box-turns log`); nil
+    /// from an image without it.
+    static func marks(project: String, id: BoxProjectID, seat: String?) -> [BoxTurnMark]? {
+        guard let ran = ask(.log, project: project, id: id, seat: seat) else { return nil }
+        return BoxTurns.marks(status: ran.status, stdout: ran.stdout)
+    }
+
     private static func ask(
         _ verb: BoxTurnVerb, project: String, id: BoxProjectID, seat: String?
     ) -> (status: Int32, stdout: String, stderr: String)? {

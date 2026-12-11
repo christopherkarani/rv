@@ -134,6 +134,15 @@ check "a linked mark reads as unknown" sh -c "'$turns' now | grep -q '^now	unkno
 "$turns" mark busy
 check "mark replaces a link rather than write through it" sh -c "[ ! -L '$RV_TURNS_DIR.state' ] && '$turns' now | grep -q '^now	busy	'"
 check "mark takes busy only, and never fails a hook" sh -c "'$turns' mark idle 2>/dev/null && '$turns' now | grep -q '^now	busy	'"
+check "log lists every mark, oldest first, busy and idle" sh -c \
+    "'$turns' log | grep -q '^mark	busy	[0-9][0-9]*\$' && '$turns' log | grep -q '^mark	idle	[0-9][0-9]*\$' && ! '$turns' log | grep -qv '^mark	'"
+log_before=$("$turns" log | wc -l)
+"$turns" checkpoint turn
+check "a turn that changed nothing still logs its end" sh -c "[ \$('$turns' log | wc -l) -eq $((log_before + 1)) ] && '$turns' log | tail -1 | grep -q '^mark	idle	'"
+check "the seat's log is apart" sh -c "! '$turns' --seat codex-1 log | grep -q busy"
+rm -f "$RV_TURNS_DIR.log"; ln -s /etc/hostname "$RV_TURNS_DIR.log"
+check "a linked log reads as empty and is not written through" sh -c "'$turns' mark busy; [ -z \"\$('$turns' log)\" ] && ! grep -q busy /etc/hostname"
+rm -f "$RV_TURNS_DIR.log"
 
 [ "$failures" -eq 0 ] || { echo "$failures failed"; exit 1; }
 echo "all passed"

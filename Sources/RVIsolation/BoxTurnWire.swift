@@ -19,6 +19,9 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     /// Busy or idle since when, and what changed since the newest
     /// checkpoint (`rv term`). Reads only: records nothing.
     case now
+    /// Every busy and idle mark (`rv term`): a turn that changed no
+    /// files leaves no checkpoint. Reads only.
+    case log
 
     /// Where the agent image installs the script.
     package static let guestPath = "/usr/local/bin/rv-box-turns"
@@ -46,6 +49,7 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
         case .list: return [Self.guestPath] + chosen + ["list"]
         case .undo: return [Self.guestPath] + chosen + ["undo"]
         case .now: return [Self.guestPath] + chosen + ["now"]
+        case .log: return [Self.guestPath] + chosen + ["log"]
         case .start: return [Self.guestPath, "checkpoint", "start"]
         }
     }

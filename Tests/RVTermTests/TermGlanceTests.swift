@@ -69,3 +69,58 @@ struct TermGlanceTests {
         #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Nothing is running." })
     }
 }
+
+@Suite("rv term run page accuracy")
+struct TermRunAccuracyTests {
+    static let now = TermRunTests.now
+
+    @Test func turnsWithoutFileChangesStillCount() {
+        let at = { (offset: TimeInterval) in Self.now.addingTimeInterval(offset) }
+        let checkpoints = [
+            TermTurn(number: 1, ended: at(-500), files: 2, names: ["a", "b"]),
+            TermTurn(number: 2, ended: at(-100), files: 1, names: ["c"]),
+        ]
+        let marks: [(busy: Bool, at: Date)] = [
+            (true, at(-600)), (false, at(-499)),  // turn with files
+            (true, at(-400)), (false, at(-300)),  // a turn that changed nothing
+            (true, at(-200)), (false, at(-101)),  // turn with files
+        ]
+        let turns = TermTurns.merge(checkpoints: checkpoints, marks: marks)
+        #expect(turns.map(\.number) == [1, 2, 3])
+        #expect(turns.map(\.files) == [2, 0, 1])
+        #expect(turns[1].summary == "no files changed")
+        #expect(turns.map(\.began) == [at(-600), at(-400), at(-200)])
+    }
+
+    @Test func withoutMarksTheCheckpointsAreTheTurns() {
+        let checkpoints = [TermTurn(number: 1, ended: Self.now, files: 2, names: [])]
+        #expect(TermTurns.merge(checkpoints: checkpoints, marks: nil) == checkpoints)
+    }
+
+    @Test func turnsFromAnEarlierRunFoldAndDoNotStretchThisRunsTimes() {
+        var state = TermRunTests.busyRun()  // started 724 s ago
+        state.runLedger.setTurns(runtime: TermRunTests.runtime, turns: [
+            TermTurn(number: 1, ended: Self.now.addingTimeInterval(-7_000), files: 4, names: ["app.js"]),
+            TermTurn(number: 2, ended: Self.now.addingTimeInterval(-600), files: 1, names: ["index.html"]),
+        ], current: TermTurnNow(state: .busy, since: Self.now.addingTimeInterval(-60), files: 0, names: []))
+        _ = state.press(.enter, width: 80)
+        let page = TermRunTests.text(state)
+        #expect(page.contains { $0.contains("· turn 1  from earlier runs in this box · 4 files") })
+        // Turn 2 began when this run did, not when turn 1 ended two hours ago.
+        #expect(page.contains { $0.contains("✓ turn 2  1 file · index.html") && $0.contains("[2m 04s]") })
+        #expect(page.contains { $0.contains("turn 3  working") && $0.hasSuffix("1m 00s") })
+        #expect(state.runs.first?.files == 1)
+    }
+
+    @Test func aFoldedTurnSaysWhatCrossedTheWall() {
+        var state = TermRunTests.busyRun()
+        _ = state.press(.enter, width: 80)
+        let page = TermRunTests.text(state)
+        #expect(page.contains { $0.contains("✓ turn 1") })
+        state.runLedger.setTurns(runtime: TermRunTests.runtime, turns: [
+            TermTurn(number: 1, ended: Self.now.addingTimeInterval(-10), files: 1, names: ["a"]),
+        ], current: nil)
+        let after = TermRunTests.text(state)
+        #expect(after.contains { $0.contains("✓ turn 1  1 file · a · 1 site · 1 key · gh ×1") })
+    }
+}

@@ -109,7 +109,7 @@ enum TermGlance {
         guard run.facts.stranded else {
             return [home + [TermSpan("rv box done", .go), TermSpan("  in " + TermRunScreen.home(run.facts.project), .mute)]]
         }
-        let ended = run.facts.ended.map { TermScreen.clock($0, calendar: .current, seconds: false) } ?? "—"
+        let ended = run.facts.ended.map { TermScreen.clock($0, calendar: state.calendar, seconds: false) } ?? "—"
         return [
             [TermSpan("The box stopped about \(ended) without coming home; its work may still wait inside it.", .mute)],
             [TermSpan("Bringing it home shows the review: keep or drop each file.", .mute)],
@@ -159,12 +159,16 @@ enum TermGlance {
                                                          right: [TermSpan(TermRunScreen.duration(run.duration(now: state.now)), .mute)],
                                                          width: inner), limit: inner)
         let files = run.facts.current?.files ?? 0
-        var now: [TermSpan] = [TermSpan("now  ", .mute)]
+        var now: [TermSpan] = []
         if let last = run.lines.last {
-            now += [TermSpan(last.kind.rawValue + " ", .mute), TermSpan(last.subject, .fg),
-                    TermSpan(" · " + TermScreen.clock(last.time, calendar: .current, seconds: false), .mute)]
+            // "now" only while it is fresh; an older line says how old.
+            let age = state.now.timeIntervalSince(last.time)
+            now += [TermSpan(age < 180 ? "now  " : "last ", .mute), TermSpan(last.kind.rawValue + " ", .mute),
+                    TermSpan(last.subject, .fg),
+                    TermSpan(" · " + (age < 180 ? TermScreen.clock(last.time, calendar: state.calendar, seconds: false)
+                        : TermScreen.ago(last.time, state.now)), .mute)]
         } else {
-            now.append(TermSpan("nothing has crossed the box wall yet", .mute))
+            now.append(TermSpan("now  nothing has crossed the box wall yet", .mute))
         }
         canvas.segs(x + 2, y + 2, TermRunScreen.aligned(
             now, right: files > 0 ? [TermSpan("\(files) \(files == 1 ? "file" : "files") so far", .mute)] : [], width: inner),
@@ -218,7 +222,7 @@ enum TermGlance {
     static func chart(_ canvas: inout TermCanvas, _ state: TermState, y: Int) {
         let width = canvas.width
         let barX = 17
-        let bars = max(10, min(60, width - barX - 34))
+        let bars = max(10, min(60, width - barX - 40))
         let window = TermTally.riverWindow
         var ran = Array(repeating: 0, count: bars)
         var risky = Array(repeating: 0, count: bars)
@@ -244,27 +248,27 @@ enum TermGlance {
             // The busiest minute; on a tie, the latest.
             let peak = perMinute.max { ($0.value, $0.key) < ($1.value, $1.key) }
             let peakText = peak.map {
-                "peak \(TermScreen.format($0.value)) a minute · "
-                    + TermScreen.clock(Date(timeIntervalSinceReferenceDate: Double($0.key) * 60), calendar: .current, seconds: false)
+                "peak \(TermScreen.format($0.value))/min at "
+                    + TermScreen.clock(Date(timeIntervalSinceReferenceDate: Double($0.key) * 60), calendar: state.calendar, seconds: false)
             } ?? ""
             canvas.segs(3, y, [TermSpan(TermScreen.pad("✓ ran", barX - 3), .mute), TermSpan(line(ran), .mute),
-                               TermSpan("  " + peakText, .mute)])
+                               TermSpan("  \(TermScreen.format(ran.reduce(0, +))) in 30 min · " + peakText, .mute)])
             canvas.segs(3, y + 1, [TermSpan(TermScreen.pad("◐ would stop", barX - 3), .mute), TermSpan(line(risky), .watch),
-                                   TermSpan("  \(TermScreen.format(state.tally.watchedToday + state.tally.stoppedToday)) today", .mute)])
-            let start = TermScreen.clock(state.now.addingTimeInterval(-window), calendar: .current, seconds: false)
-            let mid = TermScreen.clock(state.now.addingTimeInterval(-window / 2), calendar: .current, seconds: false)
-            let end = TermScreen.clock(state.now, calendar: .current, seconds: false)
+                                   TermSpan("  \(TermScreen.format(risky.reduce(0, +))) in 30 min", .mute)])
+            let start = TermScreen.clock(state.now.addingTimeInterval(-window), calendar: state.calendar, seconds: false)
+            let mid = TermScreen.clock(state.now.addingTimeInterval(-window / 2), calendar: state.calendar, seconds: false)
+            let end = TermScreen.clock(state.now, calendar: state.calendar, seconds: false)
             var axis = Array(repeating: Character(" "), count: bars + 5)
             for (at, text) in [(0, start), (bars / 2 - 2, mid), (bars - 5, end)] {
                 for (offset, char) in text.enumerated() where at + offset < axis.count { axis[at + offset] = char }
             }
             canvas.put(barX, y + 2, String(axis), .ghost)
         }
-        let today = Calendar.current.startOfDay(for: state.now)
+        let today = state.calendar.startOfDay(for: state.now)
         if let stop = state.rows.last(where: { $0.event != .ran && $0.time >= today }) {
             canvas.segs(3, y + 3, [
                 TermSpan(TermScreen.pad("Last stop", barX - 3), .mute), TermScreen.glyph(stop.event, ranMark: "✓"),
-                TermSpan(" " + TermScreen.clock(stop.time, calendar: .current, seconds: false) + "  ", .mute),
+                TermSpan(" " + TermScreen.clock(stop.time, calendar: state.calendar, seconds: false) + "  ", .mute),
                 TermSpan(TermScreen.fit(stop.display, max(22, width - 58)), .fg),
                 TermSpan(" · \(stop.agent)" + (stop.event == .stopped ? " · stopped" : " · would stop"), .mute),
                 TermSpan("   ⏎", .soft, bold: true), TermSpan(" why", .ghost),

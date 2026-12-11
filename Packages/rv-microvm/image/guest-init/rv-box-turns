@@ -38,6 +38,11 @@
 #       hook): the seat is busy since now. No checkpoint, no git. Finds
 #       the seat like checkpoint; always exits 0. A checkpoint marks the
 #       seat idle since its time, whether or not the tree changed.
+#   rv-box-turns log
+#       Every busy and idle mark, oldest first, the newest 400:
+#       mark <TAB> <busy|idle> <TAB> <unix time>
+#       A turn that changed no files leaves no checkpoint, so rv term
+#       counts turns from these marks. Reads only.
 #   rv-box-turns now
 #       One line about the seat as it is, without recording anything:
 #       now <TAB> <busy|idle|unknown> <TAB> <unix time or empty> <TAB> <files> <TAB> <names>
@@ -149,10 +154,29 @@ prepare() {
 # in its place is replaced, not followed. Never fails a hook.
 mark() {
     mkdir -p "${dir%/*}" 2>/dev/null
-    printf '%s %s\n' "$1" "$(date +%s)" > "$dir.state.$$" 2>/dev/null \
+    stamp=$(date +%s)
+    printf '%s %s\n' "$1" "$stamp" > "$dir.state.$$" 2>/dev/null \
         && mv -f "$dir.state.$$" "$dir.state" 2>/dev/null
     rm -f "$dir.state.$$" 2>/dev/null
+    # Every mark, for `log`: a link left in its place is not followed.
+    if [ ! -L "$dir.log" ]; then
+        printf '%s %s\n' "$1" "$stamp" >> "$dir.log" 2>/dev/null
+        if [ "$(wc -l < "$dir.log" 2>/dev/null || echo 0)" -gt 1000 ]; then
+            tail -n 500 "$dir.log" > "$dir.log.$$" 2>/dev/null && mv -f "$dir.log.$$" "$dir.log" 2>/dev/null
+            rm -f "$dir.log.$$" 2>/dev/null
+        fi
+    fi
     return 0
+}
+
+# Reads only.
+log_marks() {
+    [ -f "$dir.log" ] && [ ! -L "$dir.log" ] || return 0
+    tail -n 400 "$dir.log" 2>/dev/null | while read -r word when rest; do
+        case "$word" in busy|idle) ;; *) continue ;; esac
+        case "$when" in ''|*[!0-9]*) continue ;; esac
+        printf 'mark\t%s\t%s\n' "$word" "$when"
+    done
 }
 
 # One lock for every call: a checkpoint never interleaves an undo.
@@ -311,7 +335,8 @@ case "${1:-}" in
     checkpoint) shift; checkpoint "$@" ;;
     mark) shift; mark_verb "$@" ;;
     now) use_seat "${seat:-main}"; now ;;
+    log) use_seat "${seat:-main}"; log_marks ;;
     list) use_seat "${seat:-main}"; list ;;
     undo) use_seat "${seat:-main}"; undo ;;
-    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | mark busy | list | undo | now" ;;
+    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | mark busy | list | undo | now | log" ;;
 esac

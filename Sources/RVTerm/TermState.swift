@@ -241,11 +241,14 @@ public struct TermState: Equatable, Sendable {
     /// count instead of a wrong zero.
     public private(set) var checkedToday: Int?
     public private(set) var now: Date
+    /// The calendar clocks on screen are drawn in (the person's own).
+    public private(set) var calendar: Calendar
     private var countedDay: Date
     private var nextRowID = 1
 
     public init(now: Date, mode: TermMode = .guarding, start: TermView = .glance, calendar: Calendar = .current) {
         self.now = now
+        self.calendar = calendar
         self.mode = mode
         self.tally = TermTally(now: now, calendar: calendar)
         self.navigation = TermNavigation(start: start)

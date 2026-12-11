@@ -48,7 +48,9 @@ enum TermBox {
                 return Answer(runtime: runtime, reachable: nil)
                 #endif
             }
-            let turns = BoxTurnQuery.list(project: target.project, id: target.id, seat: nil).map(Self.turns)
+            let listed = BoxTurnQuery.list(project: target.project, id: target.id, seat: nil).map(Self.turns)
+            let marks = BoxTurnQuery.marks(project: target.project, id: target.id, seat: nil)?.map { (busy: $0.busy, at: $0.at) }
+            let turns = listed.map { TermTurns.merge(checkpoints: $0, marks: marks) }
             let now = BoxTurnQuery.now(project: target.project, id: target.id, seat: nil).map(Self.now)
             return Answer(runtime: runtime, reachable: true, turns: turns, current: now)
         }

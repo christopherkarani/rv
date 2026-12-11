@@ -212,6 +212,17 @@ struct BoxTurnsTests {
         #expect(BoxTurns.outcome(verb: .undo, status: 69, stdout: "", stderr: "") == .notRunning)
     }
 
+    @Test func logReadsEveryBusyAndIdleMark() {
+        #expect(BoxTurns.marks(status: 0, stdout: "mark\tbusy\t1800000000\nmark\tidle\t1800000060\n")
+            == [BoxTurnMark(busy: true, at: Date(timeIntervalSince1970: 1_800_000_000)),
+                BoxTurnMark(busy: false, at: Date(timeIntervalSince1970: 1_800_000_060))])
+        #expect(BoxTurns.marks(status: 0, stdout: "") == [])
+        #expect(BoxTurns.marks(status: 0, stdout: "mark\tmaybe\t1\n") == nil)
+        #expect(BoxTurns.marks(status: 0, stdout: "mark\tbusy\t-4\n") == nil)
+        #expect(BoxTurns.marks(status: 1, stdout: "") == nil)
+        #expect(BoxTurnVerb.log.guestArguments == [BoxTurnVerb.guestPath, "log"])
+    }
+
     @Test func nowReadsBusyIdleAndWhatChanged() {
         #expect(BoxTurns.now(status: 0, stdout: "now\tbusy\t1800000000\t5\tsrc/a.swift, src/b.swift, README\n")
             == BoxTurnNow(state: .busy, since: Date(timeIntervalSince1970: 1_800_000_000), files: 5,
