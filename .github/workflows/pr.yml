@@ -31,6 +31,8 @@ jobs:
       # The feature ledger must parse, every proof script must exist, and
       # every unproved row must say why (VERIFY.md).
       - run: python3 Scripts/verify.py check
+      # The JSON reporter agents read from Scripts/gate.sh --json.
+      - run: python3 Scripts/gate-report.py --self-test
       # Every tracked shell script, install.sh included, clean at warning
       # level. Pinned through PyPI so the runner image can't move the rules.
       - name: shellcheck
