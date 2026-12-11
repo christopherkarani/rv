@@ -200,7 +200,13 @@ public struct DoctorRenderer: FrameRenderer {
             ].joined(separator: " · ")
             body = paint(text, slot: palette.mark, reset: palette.reset)
         }
-        return [heading("Workspaces", palette: palette), "  \(body)"]
+        var lines = [heading("Workspaces", palette: palette), "  \(body)"]
+        if case .summary(let summary) = leftovers {
+            lines += summary.hiddenFolders.map { folder in
+                "  " + paint("✕ \(folder) is hidden under a stranded rv image", slot: palette.deny, reset: palette.reset)
+            }
+        }
+        return lines
     }
 
     private func counted(_ count: Int, _ noun: String) -> String {
@@ -245,7 +251,10 @@ public struct DoctorRenderer: FrameRenderer {
         case (false, false):
             actions.append("rv setup --force    Wire \(fixNames); replace occupied \(occupiedNames)")
         }
-        if case .summary(let summary) = model.leftovers, summary.isEmpty == false {
+        if case .summary(let summary) = model.leftovers, let folder = summary.hiddenFolders.first {
+            let more = summary.hiddenFolders.count > 1 ? " and \(summary.hiddenFolders.count - 1) more" : ""
+            actions.append("rv workspace leftovers    Detach the rv image hiding \(folder)\(more)")
+        } else if case .summary(let summary) = model.leftovers, summary.isEmpty == false {
             actions.append("rv workspace leftovers    Review unfinished sessions and stranded images")
         }
         return actions

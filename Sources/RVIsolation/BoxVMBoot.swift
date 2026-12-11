@@ -158,6 +158,10 @@ package struct BoxVMBootPlan: Equatable, Sendable {
     /// ``BoxHomeStage/guestDirectory`` for the whole boot: each launch adds
     /// its own folder there and the guest home takes it at agent start.
     package let homeStageShare: String
+    /// ``BoxClaudeLogin/hostFolder(stateRoot:)``, shared read-write at
+    /// ``BoxClaudeLogin/guestDirectory``: where Claude Code keeps its own
+    /// login, one for every box on this Mac.
+    package let claudeLoginShare: String
     /// The guest init run as root before any agent.
     package let initArguments: [String]
     /// Host loopback ports the guest reaches at its own 127.0.0.1: rv's
@@ -253,12 +257,52 @@ package enum BoxVMBoot {
             bootDirectory: "\(layout.directory)/boot",
             planText: BoxGuestPlan.render(steps),
             homeStageShare: layout.homeStage,
+            claudeLoginShare: BoxClaudeLogin.hostFolder(stateRoot: layout.stateRoot),
             initArguments: [initPath, "\(guestBootDirectory)/\(planFileName)"],
             relayPorts: relayPorts,
             publishPorts: request.publishPorts,
             home: home,
             user: user
         ))
+    }
+}
+
+// MARK: - Claude's own login
+
+/// Where Claude Code keeps its subscription login in a box. Claude signs
+/// itself in inside the box (`/login`, Anthropic's own flow) and writes
+/// its login file to this folder; rv never reads, keeps or swaps it.
+/// Anthropic's terms bar developers from collecting, storing or
+/// intermediating Claude.ai credentials, and allow an end user signing in
+/// to the unmodified Claude Code binary where a platform hosts it.
+///
+/// One folder for every box on the Mac, so a second project starts signed
+/// in. `CLAUDE_SECURESTORAGE_CONFIG_DIR` moves only Claude's login file
+/// there; its settings, history and memory stay in each box's own home.
+/// Should Claude stop reading that variable, it keeps the login in the
+/// box's home disk instead: one sign-in per project, nothing worse.
+package enum BoxClaudeLogin {
+    /// Read by Claude Code: the folder for its login file alone.
+    package static let storageVariable = "CLAUDE_SECURESTORAGE_CONFIG_DIR"
+    /// Under `/rv`, which ``BoxGuestPlan`` reserves.
+    package static let guestDirectory = "/rv/claude-login"
+    /// The file Claude writes there. rv only checks that it exists and
+    /// deletes it on sign-out, never opening it.
+    package static let fileName = ".credentials.json"
+
+    /// The owner-only host folder under the micro-VM state root.
+    package static func hostFolder(stateRoot: String) -> String {
+        var root = stateRoot
+        while root.count > 1, root.hasSuffix("/") { root.removeLast() }
+        return "\(root)/claude-login"
+    }
+
+    /// Set on every session of a box booted with the share.
+    package static var environment: [String] { ["\(storageVariable)=\(guestDirectory)"] }
+
+    /// `entries` with rv's value for ``storageVariable`` in place of any other.
+    package static func applied(to entries: [String]) -> [String] {
+        entries.filter { $0.hasPrefix(storageVariable + "=") == false } + environment
     }
 }
 

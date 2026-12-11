@@ -84,6 +84,10 @@ struct BoxVMBootTests {
             "seed\t/run/rv/source\t/rv/project/tree\t/rv/project/.seeded\nunmount\t/run/rv/source\n"))
         #expect(plan.homeStageShare == "\(Self.layout.directory)/home-stage")
         #expect(plan.homeStageShare == Self.layout.homeStage)
+        // One Claude login folder for every box on this Mac, outside any
+        // one project's directory, so each project is signed in already.
+        #expect(plan.claudeLoginShare == "/state/claude-login")
+        #expect(plan.claudeLoginShare.hasPrefix(Self.layout.directory) == false)
     }
 
     @Test func laterBootsShareTheFolderToRefreshNotToCopy() throws {

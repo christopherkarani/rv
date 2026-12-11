@@ -7,17 +7,16 @@ import Foundation
 import RVDomain
 import RVIsolation
 
-/// The sign-in half of an agent login (piece 3.1): the agent's own sign-in
-/// runs in the user's terminal, and rv takes the value at a hidden prompt.
-/// rv never reads the agent's login files or Keychain entries.
+/// The sign-in half of an agent API-key login (piece 3.1): the key comes
+/// from rv's own environment or a hidden prompt. rv never reads an agent's
+/// login files or Keychain entries, and never takes a Claude login: Claude
+/// signs itself in inside the box (`BoxClaudeLogin`).
 enum LoginAgentSignIn {
     enum Step: Equatable {
         /// Take the value from stdin or the hidden prompt now.
         case prompt
         /// The value came from rv's own environment.
         case imported(value: Data, origin: String)
-        /// Run the agent's command in this terminal first, then prompt.
-        case runThenPrompt(executable: String, arguments: [String])
         case refuse(String)
     }
 
@@ -25,21 +24,15 @@ enum LoginAgentSignIn {
     static func step(
         _ recipe: AgentLoginRecipe, readStdin: Bool, atTerminal: Bool, variables: [String: String]
     ) -> Step {
-        if readStdin { return .prompt }
         switch recipe.signIn {
+        case .insideBox:
+            return .refuse(BoxClaudeLoginHost.connectRefusal)
         case .apiKey:
+            if readStdin { return .prompt }
             if let found = LoginAcquire.agentValue(recipe, variables: variables) {
                 return .imported(value: found.value, origin: found.origin)
             }
             return .prompt
-        case .printedToken(let executable, let arguments):
-            guard atTerminal else {
-                return .refuse(
-                    "\(recipe.displayName) signs in in a browser, which needs a terminal; run `\(executable) "
-                        + "\(arguments.joined(separator: " "))` yourself and pipe the token to `rv login connect "
-                        + "\(recipe.agent.rawValue) --stdin`")
-            }
-            return .runThenPrompt(executable: executable, arguments: arguments)
         }
     }
 
@@ -55,7 +48,7 @@ enum LoginAgentSignIn {
     /// Runs the whole sign-in. `prompt` reads the value (hidden on a terminal).
     static func acquire(
         _ recipe: AgentLoginRecipe, readStdin: Bool, atTerminal: Bool, variables: [String: String],
-        run: (String, [String]) -> SignInRun? = runInTerminal, prompt: () -> Data?, say: (String) -> Void
+        prompt: () -> Data?, say: (String) -> Void
     ) -> Result<(value: Data, origin: String), CommandFailure> {
         switch step(recipe, readStdin: readStdin, atTerminal: atTerminal, variables: variables) {
         case .refuse(let reason):
@@ -66,25 +59,6 @@ enum LoginAgentSignIn {
             if readStdin == false, case .apiKey = recipe.signIn { say(recipe.signInIntro + "\n") }
             guard let data = prompt() else { return .failure(CommandFailure("no value was entered; nothing was stored")) }
             return accept(data, recipe: recipe).map { (value: $0, origin: "pasted") }
-        case .runThenPrompt(let executable, let arguments):
-            say(recipe.signInIntro + "\n")
-            guard let ran = run(executable, arguments) else {
-                return .failure(CommandFailure("\(executable) is not on your PATH; install it, then run this again"))
-            }
-            guard ran.status == 0 else {
-                return .failure(CommandFailure("`\(executable) \(arguments.joined(separator: " "))` did not finish (exit \(ran.status)); nothing was stored"))
-            }
-            let origin = "signed in with \(executable) \(arguments.joined(separator: " "))"
-            // The token read from what the sign-in showed: nothing to paste.
-            if let output = ran.output, let prefix = recipe.valuePrefix,
-                let token = LoginPrintedToken.find(prefix: prefix, in: output),
-                case .success(let value) = accept(Data(token.utf8), recipe: recipe)
-            {
-                return .success((value: value, origin: origin))
-            }
-            say("? Paste the token \(executable) printed.\n")
-            guard let data = prompt() else { return .failure(CommandFailure("no token was entered; nothing was stored")) }
-            return accept(data, recipe: recipe).map { (value: $0, origin: origin) }
         }
     }
 
@@ -95,28 +69,5 @@ enum LoginAgentSignIn {
     static func searchDirectories(path: String) -> [String] {
         path.split(separator: ":").map(String.init).filter { $0.hasPrefix("/") }
             + ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
-    }
-
-    /// What the agent's own sign-in left: its exit status and, where rv
-    /// could keep a copy, what it showed on the terminal.
-    struct SignInRun: Equatable {
-        var status: Int32
-        var output: Data?
-    }
-
-    /// The agent's own command with this terminal's stdio. Nil when it is not on PATH.
-    static func runInTerminal(_ executable: String, _ arguments: [String]) -> SignInRun? {
-        let variables = ProcessInfo.processInfo.environment
-        let searched = searchDirectories(path: variables["PATH"] ?? "")
-        guard let path = searched.lazy.map({ ($0 as NSString).appendingPathComponent(executable) })
-            .first(where: { access($0, X_OK) == 0 })
-        else { return nil }
-        #if canImport(Darwin)
-        if let captured = LoginCapturedRun.run(path: path, arguments: arguments, environment: variables) {
-            return SignInRun(status: captured.status, output: captured.output)
-        }
-        #endif
-        return LoginForegroundSpawn.run(path: path, arguments: arguments, environment: variables)
-            .map { SignInRun(status: $0, output: nil) }
     }
 }

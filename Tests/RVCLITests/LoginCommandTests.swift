@@ -43,7 +43,7 @@ struct LoginCommandTests {
         #expect(binding.allow == [.preset(.readOnly)])
 
         let report = LoginRun.list(configuration, profiles: [], environment: environment)
-        #expect(report.logins.map(\.provider) == ["vercel", "github", "claude", "codex", "agy", "codex-chatgpt"])
+        #expect(report.logins.map(\.provider) == ["vercel", "github", "codex", "agy", "codex-chatgpt"])
         #expect(report.logins[0].connected)
         #expect(report.logins[0].checkOK == true)
         #expect(report.logins[0].fingerprint != nil)
@@ -162,45 +162,33 @@ struct LoginCommandTests {
     // MARK: - Agent logins (box-first 3.1)
 
     @Test func agentLoginsComeFromTheirRecipes() throws {
-        let claude = try #require(LoginProvider.named("claude"))
-        #expect(claude.secretName == "CLAUDE_CODE_OAUTH_TOKEN")
-        #expect(claude.upstream == "https://api.anthropic.com")
-        #expect(claude.baseURLEnv == "ANTHROPIC_BASE_URL")
-        #expect(claude.placeholderPrefix == "sk-ant-oat01-")
-        #expect(claude.agent == .claude)
+        // Claude signs in inside the box: rv offers no Claude login to hold.
+        #expect(LoginProvider.named("claude") == nil)
+        #expect(LoginProvider.named("CLAUDE_CODE_OAUTH_TOKEN") == nil)
         #expect(LoginProvider.named("codex")?.secretName == "OPENAI_API_KEY")
         #expect(LoginProvider.named("agy")?.secretName == "GEMINI_API_KEY")
     }
 
-    @Test func claudeLoginIsStoredAsAPlaceholderBoundToAnthropic() throws {
+    @Test func rvRefusesToHoldAClaudeLogin() throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }
         let environment = fixture.environment()
         let token = "sk-ant-oat01-" + String(repeating: "Zx9_", count: 20)
-        _ = try LoginRun.connect(
-            provider: "claude", value: Data(token.utf8), origin: "signed in with claude setup-token",
-            environment: environment).get()
-        let secret = try #require(try SecretsRun.configuration(environment).get().secret(named: "CLAUDE_CODE_OAUTH_TOKEN"))
-        guard case .gateway(let binding) = secret.delivery else {
-            Issue.record("expected gateway delivery")
-            return
-        }
-        #expect(binding.upstream.absoluteString == "https://api.anthropic.com")
-        #expect(binding.placeholderPrefix == "sk-ant-oat01-")
-        #expect(binding.allow == BoxAgentLogin.claude.recipe.allow)
-        #expect(fixture.keychain.items.withLock { $0["rv.secrets/CLAUDE_CODE_OAUTH_TOKEN"] } == Data(token.utf8))
+        guard case .failure = LoginRun.connect(
+            provider: "claude", value: Data(token.utf8), origin: "pasted", environment: environment)
+        else { Issue.record("rv must not store a Claude login"); return }
+        #expect(try SecretsRun.configuration(environment).get().secret(named: "CLAUDE_CODE_OAUTH_TOKEN") == nil)
+        #expect(fixture.keychain.items.withLock { $0.isEmpty })
+        #expect(throws: (any Error).self) { try LoginConnect.parse(["claude"]).validate() }
+        #expect(throws: (any Error).self) { try LoginConnect.parse(["claude", "--stdin"]).validate() }
     }
 
     @Test func agentLoginsAreNeverImportedFromTheAgentsOwnLogin() throws {
-        let claude = try #require(LoginProvider.named("claude"))
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-login-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
         try Data(#"{"claudeAiOauth":{"accessToken":"sk-ant-oat01-REALREALREALREALREAL"}}"#.utf8)
             .write(to: home.appendingPathComponent(".claude/.credentials.json"))
-        #expect(LoginAcquire.value(
-            provider: claude, home: home,
-            variables: ["CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-" + String(repeating: "a", count: 40)]) == nil)
         let codex = try #require(LoginProvider.named("codex"))
         let key = "sk-proj-" + String(repeating: "k", count: 40)
         #expect(LoginAcquire.value(provider: codex, home: home, variables: ["OPENAI_API_KEY": key])?.value == Data(key.utf8))
@@ -208,74 +196,85 @@ struct LoginCommandTests {
             provider: codex, home: home, variables: ["OPENAI_API_KEY": "sk-rvph_" + String(repeating: "0", count: 32)]) == nil)
     }
 
-    @Test func claudeSignInReadsTheTokenItPrintedSoNothingIsPasted() throws {
+    @Test func claudeSignInIsNeverRunOrPastedByRv() {
         let recipe = BoxAgentLogin.claude.recipe
-        let token = "sk-ant-oat01-" + String(repeating: "Qw3_", count: 20) + "AA"
-        let shown = "\u{1B}[2K\u{1B}[1m✓ Long-lived authentication token created\u{1B}[22m\r\n"
-            + "Your OAuth token (valid for 1 year):\r\n\r\n\u{1B}[33m\(token)\u{1B}[39m\r\n\r\n"
-            + "Store this token securely. You won't be able to see it again.\r\n"
-        var said = ""
-        let found = try LoginAgentSignIn.acquire(
-            recipe, readStdin: false, atTerminal: true, variables: [:],
-            run: { _, _ in .init(status: 0, output: Data(shown.utf8)) },
-            prompt: { Issue.record("no paste when the token was read"); return nil }, say: { said += $0 }).get()
-        #expect(found.value == Data(token.utf8))
-        #expect(said.contains("Paste") == false)
-        #expect(said.contains(token) == false)
+        for (stdin, terminal) in [(false, true), (true, false), (true, true), (false, false)] {
+            let step = LoginAgentSignIn.step(recipe, readStdin: stdin, atTerminal: terminal, variables: [
+                "CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-" + String(repeating: "a", count: 40),
+                "ANTHROPIC_API_KEY": "sk-ant-api03-" + String(repeating: "b", count: 40),
+            ])
+            guard case .refuse(let reason) = step else { Issue.record("expected a refusal"); continue }
+            #expect(reason.contains("rv claude"))
+            #expect(reason.contains("setup-token") == false)
+        }
+        let acquired = LoginAgentSignIn.acquire(
+            recipe, readStdin: true, atTerminal: true, variables: [:],
+            prompt: { Issue.record("rv never prompts for a Claude login"); return nil }, say: { _ in })
+        #expect((try? acquired.get()) == nil)
     }
 
-    @Test func aWrappedTokenIsJoinedAndAnUnclearOneFallsBackToThePaste() {
-        let head = "sk-ant-oat01-" + String(repeating: "a", count: 60)
-        let tail = String(repeating: "b", count: 37) + "AA"
-        let wrapped = "Your OAuth token:\n  \(head)\n  \(tail)\nStore this token securely.\n"
-        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(wrapped.utf8)) == head + tail)
-        let other = "sk-ant-oat01-" + String(repeating: "z", count: 90)
-        let two = "\(head)\(tail)\n\(other)\n"
-        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(two.utf8)) == nil)
-        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data("no token here\n".utf8)) == nil)
-        let cut = "│ sk-ant-oat01-" + String(repeating: "c", count: 40) + " │\n"
-        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(cut.utf8)) == nil)
-        let twice = "\(head)\(tail)\nexport CLAUDE_CODE_OAUTH_TOKEN=\(head)\(tail)\n"
-        #expect(LoginPrintedToken.find(prefix: "sk-ant-oat", in: Data(twice.utf8)) == head + tail)
+    @Test func claudeLogoutDeletesTheSharedLoginUnopenedAndAnOldToken() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        let folder = BoxClaudeLoginHost.folder(configDirectory: fixture.directory)
+        #expect(folder == fixture.directory.path + "/microvm/claude-login")
+        #expect(try BoxClaudeLoginHost.logout(environment: environment).get() == "No Claude login was in rv's boxes.\n")
+
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        // Unreadable: rv must not need to open it to remove it.
+        let file = folder + "/.credentials.json"
+        #expect(FileManager.default.createFile(atPath: file, contents: Data(#"{"claudeAiOauth":{}}"#.utf8)))
+        chmod(file, 0o000)
+        #expect(BoxClaudeLoginHost.hasLogin(configDirectory: fixture.directory))
+        // A token an earlier rv kept, written the way `login connect` did.
+        _ = try SecretsRun.set(
+            name: "CLAUDE_CODE_OAUTH_TOKEN", value: Data(("sk-ant-oat01-" + String(repeating: "q", count: 40)).utf8),
+            definition: .gateway(
+                upstream: "https://api.anthropic.com", baseURLEnv: "ANTHROPIC_BASE_URL",
+                placeholderPrefix: "sk-ant-oat01-", allow: []),
+            agents: [], description: "Claude Code (subscription) login (signed in with claude setup-token)",
+            environment: environment).get()
+
+        let said = try BoxClaudeLoginHost.logout(environment: environment).get()
+        #expect(said.contains("Signed out of Claude in every box"))
+        #expect(said.contains("Removed the Claude token an earlier rv kept."))
+        #expect(FileManager.default.fileExists(atPath: file) == false)
+        #expect(FileManager.default.fileExists(atPath: folder), "the folder stays; only the login goes")
+        #expect(BoxClaudeLoginHost.hasLogin(configDirectory: fixture.directory) == false)
+        #expect(try SecretsRun.configuration(environment).get().secret(named: "CLAUDE_CODE_OAUTH_TOKEN") == nil)
     }
 
-    @Test func claudeSignInRunsItsOwnCommandThenTakesThePastedToken() throws {
-        let recipe = BoxAgentLogin.claude.recipe
-        let token = "sk-ant-oat01-" + String(repeating: "Qw3_", count: 20)
-        var ran: [String] = []
-        var said = ""
-        let found = try LoginAgentSignIn.acquire(
-            recipe, readStdin: false, atTerminal: true, variables: [:],
-            run: { executable, arguments in ran = [executable] + arguments; return .init(status: 0, output: nil) },
-            prompt: { Data("\(token)\n".utf8) }, say: { said += $0 }).get()
-        #expect(ran == ["claude", "setup-token"])
-        #expect(found.value == Data(token.utf8))
-        #expect(found.origin == "signed in with claude setup-token")
-        #expect(said.contains("Paste the token claude printed."))
-        #expect(said.contains(token) == false)
-
-        let failed = LoginAgentSignIn.acquire(
-            recipe, readStdin: false, atTerminal: true, variables: [:], run: { _, _ in .init(status: 130, output: nil) },
-            prompt: { Issue.record("no prompt after a failed sign-in"); return nil }, say: { _ in })
-        #expect((try? failed.get()) == nil)
-        let missing = LoginAgentSignIn.acquire(
-            recipe, readStdin: false, atTerminal: true, variables: [:], run: { _, _ in nil }, prompt: { nil }, say: { _ in })
-        guard case .failure(let failure) = missing else { Issue.record("expected failure"); return }
-        #expect(failure.message.contains("not on your PATH"))
-        let wrongShape = LoginAgentSignIn.acquire(
-            recipe, readStdin: true, atTerminal: false, variables: [:], prompt: { Data("sk-ant-api03-abcdefghijklmnopqrstuvwxyz".utf8) },
-            say: { _ in })
-        guard case .failure(let shape) = wrongShape else { Issue.record("an API key is not a setup token"); return }
-        #expect(shape.message.contains("sk-ant-oat"))
-        #expect(shape.message.contains("abcdefghijkl") == false)
+    @Test func aSecretTheUserNamedLikeTheOldTokenIsLeftAlone() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let environment = fixture.environment()
+        _ = try SecretsRun.set(
+            name: "CLAUDE_CODE_OAUTH_TOKEN", value: Data(("sk-ant-oat01-" + String(repeating: "u", count: 40)).utf8),
+            definition: .gateway(
+                upstream: "https://api.anthropic.com", baseURLEnv: "ANTHROPIC_BASE_URL",
+                placeholderPrefix: "sk-ant-oat01-", allow: []),
+            agents: [], description: "my CI token", environment: environment).get()
+        #expect(try BoxClaudeLoginHost.forgetHeldToken(environment: environment).get() == false)
+        #expect(try SecretsRun.configuration(environment).get().secret(named: "CLAUDE_CODE_OAUTH_TOKEN") != nil)
     }
 
-    @Test func claudeSignInNeedsATerminalOrStdin() {
-        let step = LoginAgentSignIn.step(BoxAgentLogin.claude.recipe, readStdin: false, atTerminal: false, variables: [:])
-        guard case .refuse(let reason) = step else { Issue.record("expected a refusal"); return }
-        #expect(reason.contains("claude setup-token"))
-        #expect(reason.contains("rv login connect claude --stdin"))
-        #expect(LoginAgentSignIn.step(BoxAgentLogin.claude.recipe, readStdin: true, atTerminal: false, variables: [:]) == .prompt)
+    @Test func theSignInHintShowsOnlyForClaudeInTheVMBeforeItSignsIn() throws {
+        let fixture = try SecretsCLIFixture()
+        defer { fixture.tearDown() }
+        let config = fixture.directory
+        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .linux, configDirectory: config) == BoxClaudeLoginHost.signInHint)
+        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .cage, configDirectory: config) == nil)
+        #expect(BoxClaudeLoginHost.hint(agent: .codex, wall: .linux, configDirectory: config) == nil)
+        #expect(BoxClaudeLoginHost.hint(agent: nil, wall: .linux, configDirectory: config) == nil)
+        let folder = BoxClaudeLoginHost.folder(configDirectory: config)
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        // A link is not Claude's login.
+        try FileManager.default.createSymbolicLink(atPath: folder + "/.credentials.json", withDestinationPath: "/etc/hosts")
+        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .linux, configDirectory: config) != nil)
+        try FileManager.default.removeItem(atPath: folder + "/.credentials.json")
+        #expect(FileManager.default.createFile(atPath: folder + "/.credentials.json", contents: Data("{}".utf8)))
+        #expect(BoxClaudeLoginHost.hint(agent: .claude, wall: .linux, configDirectory: config) == nil)
     }
 
     @Test func firstBoxRunOffersTheSignInOnlyWhenNoLoginIsHeld() throws {
@@ -283,14 +282,15 @@ struct LoginCommandTests {
         defer { fixture.tearDown() }
         let environment = fixture.environment()
         let empty = try SecretsRun.configuration(environment).get()
-        #expect(LoginFirstRun.offer(agentName: "claude", executable: "/usr/local/bin/claude", configuration: empty, atTerminal: true) == .claude)
+        // Claude is never offered: it signs itself in inside the box.
+        #expect(LoginFirstRun.offer(agentName: "claude", executable: "/usr/local/bin/claude", configuration: empty, atTerminal: true) == nil)
         #expect(LoginFirstRun.offer(agentName: nil, executable: "/opt/bin/agy", configuration: empty, atTerminal: true) == .agy)
-        #expect(LoginFirstRun.offer(agentName: "claude", executable: "claude", configuration: empty, atTerminal: false) == nil)
+        #expect(LoginFirstRun.offer(agentName: "agy", executable: "agy", configuration: empty, atTerminal: false) == nil)
         #expect(LoginFirstRun.offer(agentName: nil, executable: "/usr/bin/vim", configuration: empty, atTerminal: true) == nil)
         _ = try LoginRun.connect(
-            provider: "claude", value: Data(("sk-ant-oat01-" + String(repeating: "a", count: 40)).utf8), origin: "pasted",
+            provider: "agy", value: Data(("AIza" + String(repeating: "a", count: 35)).utf8), origin: "pasted",
             environment: environment).get()
         let held = try SecretsRun.configuration(environment).get()
-        #expect(LoginFirstRun.offer(agentName: "claude", executable: "claude", configuration: held, atTerminal: true) == nil)
+        #expect(LoginFirstRun.offer(agentName: "agy", executable: "agy", configuration: held, atTerminal: true) == nil)
     }
 }
