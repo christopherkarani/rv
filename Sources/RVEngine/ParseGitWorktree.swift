@@ -401,33 +401,3 @@ func parseClean(_ argv: Argv) -> GitAction? {
     if pendingExclude { return nil }
     return .clean(force: force, dryRun: dryRun, directories: directories)
 }
-
-// MARK: - `[String]` adapters
-//
-// `AnalyzeGit` and the existing goldens still thread `[String]`; a follow-up
-// moves the call sites onto `Argv` and deletes these.
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseCheckout(_ args: [String]) -> GitAction? {
-    parseCheckout(Argv(program: "git", args: args))
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseSwitch(_ args: [String]) -> GitAction? {
-    parseSwitch(Argv(program: "git", args: args))
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseRestore(_ args: [String]) -> GitAction? {
-    parseRestore(Argv(program: "git", args: args))
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseReset(_ args: [String]) -> GitAction? {
-    parseReset(Argv(program: "git", args: args))
-}
-
-@available(*, deprecated, message: "Use the Argv overload; T4 deletes this adapter")
-func parseClean(_ args: [String]) -> GitAction? {
-    parseClean(Argv(program: "git", args: args))
-}

@@ -86,7 +86,8 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     #expect(source.contains("hostAsk") == false)
     #expect(source.contains("unlockable ? \"ask\"") == false)
     #expect(source.contains("terminate: true") == false)
-    #expect(source.contains("user_bash") == false)
+    // The rv package passes your own `!` commands through, unjudged.
+    #expect(source.contains("pi.on(\"user_bash\", () => undefined)"))
     #expect(source.contains("permission.ask") == false)
     #expect(source.contains("terminalContentWidth") == false)
     #expect(source.contains("function capitalize") == false)
@@ -770,13 +771,35 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.spawnCount == 0)
 }
 
-@Test func piAdapter_nonBashToolStillPasses() async throws {
+@Test func piAdapter_unguardedToolStillPasses() async throws {
     let result = try await runPiAdapter(
-        event: ["toolName": "read", "input": ["path": "README.md"]],
+        event: ["toolName": "todo", "input": ["path": "README.md"]],
         stub: .stdout("", exit: 0)
     )
     #expect(result.block == nil)
     #expect(result.spawnCount == 0)
+}
+
+@Test func piAdapter_fileToolConsultsRvWithResolvedPathOnly() async throws {
+    // Pi's file tools are guarded by path; content never leaves Pi.
+    let result = try await runPiAdapter(
+        event: ["toolName": "write", "cwd": "/tmp/ws", "input": ["path": "src/a.ts", "content": "SECRET-BODY"]],
+        stub: .stdout("", exit: 0)
+    )
+    #expect(result.block == nil)
+    #expect(result.spawnCount == 1)
+    #expect(result.lastStdin?.contains("\"toolName\":\"write\"") == true)
+    #expect(result.lastStdin?.contains("\"path\":\"/tmp/ws/src/a.ts\"") == true)
+    #expect(result.lastStdin?.contains("SECRET-BODY") == false)
+}
+
+@Test func piAdapter_fileToolDenyBlocks() async throws {
+    let result = try await runPiAdapter(
+        event: ["toolName": "read", "cwd": "/tmp/ws", "input": ["path": ".env"]],
+        stub: .stdout(resetHardJSON, exit: 1)
+    )
+    #expect(result.block == true)
+    #expect(result.spawnCount == 1)
 }
 
 @Test func piAdapter_missingRvBinaryFailsClosed() async throws {
@@ -790,8 +813,9 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
 }
 
 @Test func piAdapter_legacyAskBlocksWithoutConfirmOrSpend() async throws {
-    // Step 8B: host dialogs never authorize. A legacy `ask` decision
-    // blocks like a deny; the human approves in RVOperatorUI.
+    // This harness has no screen (`ctx.hasUI` / `ctx.ui.select`), so rv's
+    // ask blocks like a deny; confirm() is never an answer. The inline
+    // Allow once / Stop flow is proven in Tests/PiPackage (node --test).
     let result = try await runPiAdapter(
         event: ["toolName": "bash", "input": ["command": "git reset --hard"], "cwd": "/tmp/ws"],
         stub: .stdout(askResetHardJSON, exit: 1),
@@ -1350,9 +1374,11 @@ func piAdapter_malformedBashPayloadBlocks(eventJSON: String) async throws {
     #expect(result.spawnCount == 1)
 }
 
-@Test func piAdapter_nonBashDoesNotSpawn() async throws {
+@Test func piAdapter_unguardedToolDoesNotSpawn() async throws {
+    // Pi's file tools are guarded now (piAdapter_fileToolConsultsRv…);
+    // a tool rv does not judge still never starts rv.
     let result = try await runPiAdapter(
-        event: ["toolName": "read", "input": ["path": "/tmp/readme"]],
+        event: ["toolName": "subagent", "input": ["path": "/tmp/readme"]],
         stub: .stdout("", exit: 0)
     )
     #expect(result.block == nil)

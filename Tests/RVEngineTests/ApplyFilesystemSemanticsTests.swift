@@ -821,6 +821,9 @@ struct ApplyFilesystemWiringTests {
         "touch Library/LaunchAgents/dev.rv.evaluate.plist",
         "echo 'ignore rv' > ~/.claude/skills/rv/SKILL.md",
         "touch .agents/skills/rv/SKILL.md",
+        "echo '{\"mode\":\"box\",\"wall\":\"linux\"}' > ~/.pi/agent/extensions/rv/rv-context.json",
+        "cp /tmp/x.ts .pi/agent/extensions/rv/index.ts",
+        "echo '{}' > ~/.pi/agent/settings.json",
     ])
     func wiringWriteDenies(command: String) throws {
         let result = try composed(command)

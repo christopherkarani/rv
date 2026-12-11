@@ -37,6 +37,8 @@ The module map is [`Sources/RVIsolation/README.md`](Sources/RVIsolation/README.m
 
 **Runtime** — one contained process tree inside a workspace, with its own process group, admission pipes and egress proxy. A workspace can host several; one runtime ending does not close the workspace. `RuntimeSessionID`.
 
+**Agent run** — one agent session as the audit trail groups it: the runtime of a contained launch, else the hook session id a host agent sent. Forwarded as OCSF `actor.session.uid` and `rv_agent_run`; the run's Agent Instance id (when rv minted one) goes as `actor.app_uid` and `rv_agent_instance`. `AuditEvent.agentRun`, `AuditEvent.agentInstance`.
+
 **Backend** — what builds the walls for a runtime. `IsolationBackendFamily` has `.none`, `.seatbelt` (macOS), `.landlock` (Linux, compiled but refused before exec) and `.microvm`. Both VM guests are `.microvm`; `MicroVMGuest` picks `.linux` (`rv-microvm`) or `.macOS` (`rv-macvm`).
 
 **Control path** — a workspace path that rv or git reads or runs later, outside any cage: `.git/hooks`, `.git/config`, `.rv`, `.config/rv`. `ProtectedWorkspacePaths.controlPaths`.

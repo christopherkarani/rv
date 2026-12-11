@@ -62,7 +62,8 @@ trap cleanup EXIT
 
 PASSWORD="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
 export HOME="$WORK/home" XDG_RUNTIME_DIR="$WORK/xdg"
-mkdir -p -m 0700 "$HOME" "$XDG_RUNTIME_DIR"
+mkdir -p "$HOME" "$XDG_RUNTIME_DIR"
+chmod 0700 "$HOME" "$XDG_RUNTIME_DIR"
 umask 022
 SOCKET="$XDG_RUNTIME_DIR/rv/evaluate.sock"
 # Nothing of the caller's reaches rv but what each command is given.

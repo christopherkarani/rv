@@ -59,9 +59,15 @@ public enum AuditOCSF {
         var actorObject: [String: Any]? = event.agent.map { ["app_name": $0] }
         // API and Process Activity require an actor; rv may not know the agent.
         if actorObject == nil, mapped.uid == 6003 || mapped.uid == 1007 { actorObject = ["app_name": "unknown"] }
-        // The agent session a hook deny came from (also kept in `rv_detail`).
-        if let session = event.detail["session"] {
-            actorObject = (actorObject ?? [:]).merging(["session": ["uid": session]]) { $1 }
+        // The agent run (a runtime, else a hook session; the hook session
+        // also stays in `rv_detail`) and the Agent Instance rv minted for it.
+        if let run = event.agentRun {
+            var session: [String: Any] = ["uid": run]
+            if let hookSession = event.detail["session"], hookSession != run { session["uid_alt"] = hookSession }
+            actorObject = (actorObject ?? [:]).merging(["session": session]) { $1 }
+        }
+        if let instance = event.agentInstance {
+            actorObject = (actorObject ?? [:]).merging(["app_uid": instance]) { $1 }
         }
         if let actorObject { object["actor"] = actorObject }
         if let code = AuditReasonCode(event) { object["status_code"] = code.rawValue }
@@ -105,6 +111,8 @@ public enum AuditOCSF {
         if let reason = event.reason { unmapped["rv_reason"] = reason }
         if let workspace = event.workspace { unmapped["rv_workspace"] = workspace }
         if let runtime = event.runtime { unmapped["rv_runtime"] = runtime }
+        if let run = event.agentRun { unmapped["rv_agent_run"] = run }
+        if let instance = event.agentInstance { unmapped["rv_agent_instance"] = instance }
         if event.detail.isEmpty == false { unmapped["rv_detail"] = event.detail }
         if let prev = event.prev { unmapped["rv_prev"] = prev }
         if let head = event.chainHead { unmapped["rv_chain_head"] = head }

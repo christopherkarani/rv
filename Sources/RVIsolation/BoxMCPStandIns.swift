@@ -13,6 +13,11 @@ import Foundation
 ///   dropped, keys masked) plus the stand-ins. A server added inside the
 ///   box with `agy mcp add` lasts for that launch only.
 ///
+/// - Pi: `~/.pi/agent/mcp.json` (its user-level MCP file, `mcpServers` as
+///   in `.mcp.json`) is rv's every launch, like Antigravity's. rv's
+///   package also gets the stand-ins in `rv-context.json`; a mcp.json
+///   entry of the same name wins over one the package registers.
+///
 /// The stand-ins name a port and token that change with the host process,
 /// so they are never left as a copied file the box keeps.
 package enum BoxMCPStandIns {
@@ -47,6 +52,16 @@ package enum BoxMCPStandIns {
             }
             object["mcpServers"] = entries
             return BoxHomeStaging.json(object).map { [BoxHomeFile(path: agyConfigPath, contents: $0)] } ?? []
+        case .pi:
+            var object = home.file(BoxPiHome.mcpPath)
+                .flatMap { (try? JSONSerialization.jsonObject(with: $0.contents)) as? [String: Any] } ?? [:]
+            var entries = object["mcpServers"] as? [String: Any] ?? [:]
+            if let bridge {
+                // Pi's server names: letters, digits, `_` and `-` only.
+                for name in servers where name.contains(".") == false { entries[name] = BoxMCPBridge.standIn(name, bridge) }
+            }
+            object["mcpServers"] = entries
+            return BoxHomeStaging.json(object).map { [BoxHomeFile(path: BoxPiHome.mcpPath, contents: $0)] } ?? []
         }
     }
 }

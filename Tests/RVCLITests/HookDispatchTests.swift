@@ -118,7 +118,7 @@ import Synchronization
     #expect(outcome.exitCode == 0)
 }
 
-@Test(.disabled("KILL-SWITCH: C hook denies every call until mutual daemon auth lands (rv.c main); re-enable with hook-grade")) func hookDispatch_process_allowDenyAndHelp() async throws {
+@Test(.disabled("NEEDS-MAC: the old kill switch is gone (mutual daemon auth landed in daemon_trust.c), but on Linux the built hook cannot reach withIsolatedEvaluateService and stops as rv.hook/unreachable (checked 2026-12-11); revive on a Mac")) func hookDispatch_process_allowDenyAndHelp() async throws {
     let rv = try #require(
         builtRVExecutable(),
         "build --product rv to prove the process hook path"

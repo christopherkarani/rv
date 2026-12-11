@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2319  # `[[ ... ]]; check NAME LABEL $?` records the test's own status on purpose.
 # Scripts/e2e-installed-linux.sh — rv as an installed, running product on
 # Linux, end to end (docs/e2e/linux-installed-report.md).
 #
@@ -711,7 +712,6 @@ pkill -TERM -u "$OWNER" -x rvd; for _ in $(seq 30); do pgrep -u "$OWNER" -x rvd 
 # rv service status exits 1 while rvd is down; read its text, not its status.
 out=$(as_owner rv service status || true); [[ $out == *state=down* ]]
 check install "stopping rvd (no 'rv service stop' exists: kill it) shows state=down" $?
-STOPPED_FOR_GATE=1
 
 # ================================================================ 2. gate
 log "2. the gate through the hook entry point"
@@ -841,7 +841,7 @@ else
   ! grep -q "$FAKE_SECRET" "$OWNER_HOME/.config/rv/secrets.json"
   check secrets "secrets.json holds no value" $?
   mkdir -p "$WORK/certs"
-  ( cd "$WORK/certs"
+  ( cd "$WORK/certs" || exit 1
     openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 2 -subj "/CN=rv e2e throwaway CA" 2>/dev/null
     openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=localhost" 2>/dev/null
     printf 'subjectAltName=DNS:localhost,IP:127.0.0.1\n' > san.cnf
@@ -978,7 +978,7 @@ check uninstall "rv uninstall with the owner's password completes" $? "$(tail -3
 ! pgrep -u "$OWNER" -x rvd >/dev/null
 check uninstall "rvd is stopped" $?
 left_bin="$(ls -A "$BIN" 2>/dev/null | tr '\n' ' ')"
-[[ -z "$left_bin" ]]; check uninstall "~/.local/bin holds nothing of rv" $? "$left_bin"
+[[ -z "$left_bin" ]]; check uninstall "\$HOME/.local/bin holds nothing of rv" $? "$left_bin"
 ! grep -q rv-guard "$OWNER_HOME/.claude/settings.json" 2>/dev/null
 check uninstall "Claude Code's hooks are removed" $?
 leftovers=""
@@ -987,7 +987,7 @@ for p in .config/rv .local/state/rv .cache/rv-mcp .claude/hooks .config/systemd/
 done
 [[ -e "/run/user/$OWNER_UID/rv" ]] && leftovers="$leftovers /run/user/$OWNER_UID/rv"
 note "left in the account after rv uninstall:${leftovers:- nothing}"
-[[ -n "$(ls -A "$OWNER_HOME/.config/rv" 2>/dev/null)" ]] && note "~/.config/rv keeps: $(ls -A "$OWNER_HOME/.config/rv" | tr '\n' ' ')"
+[[ -n "$(ls -A "$OWNER_HOME/.config/rv" 2>/dev/null)" ]] && note "\$HOME/.config/rv keeps: $(ls -A "$OWNER_HOME/.config/rv" | tr '\n' ' ')"
 [[ ! -e "$OWNER_HOME/.config/rv/secrets.json" && ! -e "$OWNER_HOME/.config/rv/mcp.json" ]]
 check uninstall "rv's config (secrets.json, mcp.json, pins) is removed, as the README says" $? "$leftovers"
 if [[ "$SECRETS_OK" == "1" ]]; then
