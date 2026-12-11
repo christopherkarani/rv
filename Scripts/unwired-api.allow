@@ -1,0 +1,186 @@
+# Scripts/unwired-api.allow: APIs under Sources/ that no production code calls.
+# Checked by `Scripts/preflight.sh --check unwired-api` (Scripts/unwired-api.py).
+#
+# One entry per line:   <Type or file stem>.<symbol>  # reason
+# The reason is required. An entry that no longer matches a finding (the
+# symbol was deleted, or production now calls it) fails the check: delete it.
+# `UNWIRED:` marks a finding that looks like missing wiring or dead code, not
+# intentional test or API surface. Each one is a to-do: wire it or delete it.
+
+# ── UNWIRED: missing wiring or dead code ────────────────────────────────────
+
+LiveSeatbeltChild.releaseAbandoned  # UNWIRED: dead; superseded by abandonIfUnwatched(), which WorkspaceSessionSupervisor.retireUnrecorded calls on the same spawn-then-not-registered path
+ActionApprovalCeremonyService.principalLost  # UNWIRED: no caller; hostConnectionLost is pushed from XPCListener, but nothing pushes agent death (runtime finish / instance invalidation in rvd should call this); today death is only noticed lazily in resolveAndMatch
+Argv.isRedacted  # UNWIRED: dead; nothing in production marks or reads argv redaction
+Argv.markingRedacted  # UNWIRED: dead; nothing in production marks or reads argv redaction
+UTF8Scan.newlineWidth  # UNWIRED: dead; no caller anywhere (tests mention it only in text)
+UTF8Scan.whitespaceLength  # UNWIRED: dead; no caller anywhere (tests mention it only in text)
+GlanceGlyph.meaning  # UNWIRED: no caller anywhere; GlancePopover shows the glyph without its meaning line; wire it into the popover or delete it
+HostDenyText.isAllowOnceUnlockCode  # UNWIRED: dead; callers use AllowOnceUnlockCode(validating:) directly
+BoxPathChange.isChoosable  # UNWIRED: dead; BoxHomecoming's plan builder repeats the same kind switch inline
+ContainedCredentialBroker.credentialNames  # UNWIRED: documented "names-only audit surface", but no audit or status path reads it
+TermState.showingKeys  # UNWIRED: dead; TermScreen switches on `sheet` directly
+TermTally.weekByRule  # UNWIRED: documented for the Week view, but TermScreen renders only wouldStopThisWeek; wire into the week sheet or delete
+TermTally.weekByDay  # UNWIRED: documented "for the Week bars", but no screen draws them
+PlatformSnapshot.osReleaseField  # UNWIRED: duplicate; the live snapshot reads /etc/os-release inline (PlatformSnapshot.swift ~line 50) although the doc says it uses this
+CommandContext.isRobot  # UNWIRED: dead; callers read appearance / explicitRobot instead
+GrokEventName.init  # UNWIRED: GrokHostCodec matches event names with HookWireName.isPreToolEvent strings instead of this typed vocabulary (Cursor's codec uses its own); type is used only by tests
+ClaudeEventName.init  # UNWIRED: ClaudeHostCodec matches "PreToolUse" via HookWireName.isPreToolEvent instead of this typed vocabulary; type is used only by tests
+MuseEventName.init  # UNWIRED: MuseHostCodec matches "PreToolUse" via HookWireName.isPreToolEvent instead of this typed vocabulary; type is used only by tests
+Isolation.compileIsolationPlan  # UNWIRED: production launches build plans from ExecutableAction.plan.isolationPlan() (LocalExecutor); this pure compiler is exercised only by tests
+Isolation.compileContainedIsolation  # UNWIRED: same as compileIsolationPlan; only tests compile through it
+IsolationPlan.containedIsolation  # UNWIRED: no production narrowing of a compiled plan; only tests use it
+NormalizeAgentRequest.normalizeAgentRequest  # UNWIRED: typed AgentRequest -> ProposedAction normalization is not on the hook path; HookDoor evaluates without it
+AgentRequestBridge.agentRequest  # UNWIRED: HookRequest -> AgentRequest bridge is not called by HookDoor; only tests drive it
+AgentInstanceRegistry.delegateChild  # UNWIRED: child-agent delegation is never invoked by the runtime; feature built and tested but not wired
+AgentInstanceRegistry.instances  # UNWIRED: no production caller; workspace close does not enumerate a workspace's instances through it
+EgressBinaryPinCache.pinExpected  # UNWIRED: EgressProxy only admits/verifies; nothing pins a binary against an expected digest
+TypedRuleStore.reinitializeMachineLog  # UNWIRED: docs/security/runtime-boundary.md names it the only recovery for a deleted machine log, but no rv command exposes it
+LiveEventBus.addSink  # UNWIRED: documented for rvd during ServiceRuntime.init, but rvd registers no sink; publish iterates an empty list
+AgentDefinitionStore.loadFromOperatorConfig  # UNWIRED: dead; WorkspaceHostProcess calls AgentDefinitionStore.load(from:) with an explicit directory
+AgentDefinitionStore.defaultConfigFile  # UNWIRED: dead; only loadFromOperatorConfig-style tests use it
+AllowOnceStore.processHomeConfigDirectory  # UNWIRED: documented as the production config dir but nothing in production calls it
+WorkspaceSessionSupervisor.invalidatePreparedLaunch  # UNWIRED: no cancel path invalidates a prepared launch explicitly; production relies on expiry only
+ServiceClient.liveFeed  # UNWIRED: LiveEventFeed (RVIPC) has no production consumer; no CLI command reads the live events channel through it
+WorkspacePublishOutcome.isContentPolicyRejection  # UNWIRED: documented as deciding when the volume is worth keeping, but WorkspaceSessionSupervisor never consults it
+EgressBinaryPolicy.sortedRules  # UNWIRED: documented as the deterministic audit order, but no audit/log path uses it
+SecretsRun.scanText  # UNWIRED: superseded; `rv secrets scan` runs SecretsScanTargets.run, so this renderer is dead
+SecretsRun.scanNotADirectory  # UNWIRED: superseded by SecretsScanTargets (`rv secrets scan`); dead
+RulePinStore.init  # UNWIRED: RulePinStore is never constructed in production; rule pins are not persisted through it
+FoundationModelsActionReviewer.init  # UNWIRED: the on-device FoundationModels reviewer is never constructed in production
+GraphQLRequestSummary.mutationFields  # UNWIRED: dead accessor; GitHubEdgeRules reads operations directly
+ActionReview.hasConflictingRationale  # UNWIRED: dead accessor; production switches on ActionReview.body
+JudgeNote.worried  # UNWIRED: dead accessor; TuneCommand compares action itself
+Argument.isHelp  # UNWIRED: dead accessor in the help grammar; only HelpGrammarSupport (tests) reads it
+OwnedPaths.museSettings  # UNWIRED: Muse setup resolves its settings path elsewhere; this OwnedPaths entry is only read by drift tests
+HostDenyText.allowOnceUnlockCode  # UNWIRED: parses `rv unlock <code>` back out of stop text; no production reader, only tests
+
+# ── Intentional: test seams and observers (counters, waits, injected faults) ─
+
+PreparedLaunchStore.resultCount  # test observer: "For tests and debugging"
+PreparedLaunchStore.pruneExpired  # test seam; insert() already prunes expired entries in production
+RuntimeTerminal.replayByteCount  # test observer of the replay buffer
+URLSessionStreamingTransport.peakQueuedBytes  # documented test seam
+URLSessionStreamingTransport.sessionCounts  # documented test seam
+EventBoard.queuedTerminalBytes  # test observer of the client terminal queue
+EventBoard.queuedTerminalFrames  # test observer of the client terminal queue
+EventBoard.hasOverflowNotice  # test observer of the client terminal queue
+DiskImageSyscallPool.wedgedCount  # test observer of pool state
+DiskImageSyscallPool.idleCount  # test observer of pool state
+EgressProxy.currentSupplementGeneration  # test observer: proves the proxy enforces the pushed generation
+NetworkRuleLiveChannel.currentGeneration  # test observer of the live channel generation
+NetworkReviewQueue.liveChannel  # test access to the queue's live channel
+FrameStreamDecoder.pendingBytes  # test observer of the incomplete-frame buffer
+MCPGatewayRuntime.remoteGeneration  # documented test seam
+MCPGatewayRuntime.unsentOnQueue  # documented test seam
+MCPGatewayRuntime.remoteRequestsInFlight  # documented test seam
+MCPGatewayRuntime.remoteBytesInFlight  # documented test seam
+MCPGatewayRuntime.performOnQueue  # documented test seam: drives the runtime past the core
+MCPRemoteUpstream.postSessionsLive  # documented test seam
+MCPLogRelay.waitUntilIdle  # test synchronisation over the outbox
+MCPApprovalStore.hasCode  # test observer: proves a code MAC is stored
+FirstSaveNotice.runningCount  # test observer of held notification runs
+LiveEventBus.wireWaiters  # test observer of wire poll waiters
+LiveWorkspaceHostRegistry.retiredConnectionCount  # test observer: "For tests"
+HookLocalSpoolDrainer.drainNow  # test seam: one awaited drain ("(tests)")
+ServiceRuntime.insertGranted  # documented test seam; production plants arrive only via ceremony completions
+JudgeRuntime.judgeContextLines  # documented RVServiceTests string seam over judgeContext
+JudgeRuntime.judgeContextPartial  # documented RVServiceTests seam over contextIsPartial
+JudgeRuntime.warmingOutcomeSeam  # documented RVServiceTests seam over failClosed(.warming)
+WorkspaceSessionSupervisor.abandonForCrashSimulation  # test seam: simulates process death
+WorkspaceSessionSupervisor.savedFile  # test observer of the saved tree
+WorkspaceSessionSupervisor.setEgressConstructionHook  # documented test seam
+WorkspaceSessionSupervisor.closeFailureIsTerminal  # test seam over WorkspaceCloseState.failureIsTerminal
+WorkspaceTUIModel.waitForRoutedEffects  # documented test seam
+WorkspaceTUIModel.waitForReviewWork  # documented test seam
+SecretPlaceholderGroup.waitUntilFinished  # test synchronisation: polls until the leader is reaped
+JSONLAppendLog.holdingProcessLock  # test seam: hold the writer lock as a contending writer ("(tests)")
+WorkspaceDiskHelperProcess.cancellableHelperProbe  # test probe for helper cancellation
+RollbackInterlock.policyLockIsHeld  # test probe: proves rollback holds .policy.lock
+ReviewSession.selectionInvariantHolds  # SEC-001 invariant checked by tests
+ApprovalKeychain.liveUsesSilentCopy  # test pin that the live keychain policy forbids silent copy
+WorkspaceHostServer.launchIdentity  # documented: internal so tests pin the requiresOperatorPermit denial (defence in depth behind the fence)
+UnixFrameTransport.retryUnixConnect  # test helper: connect with retry while the listener starts
+UnixSocketListener.retryDarwinConnect  # test helper: connect with retry while the listener starts
+LocalTerminalRestorer.restoreInstalledSignal  # test seam: run the signal restore without exiting
+LandlockApply.interpretIsolationExecExit  # documented: kept for the helper's own exit codes; production launch does not exec the helper
+
+# ── Intentional: test-facing wrappers over a wired implementation ───────────
+
+IsolationBackends.applyOffPool  # off-pool wrapper over apply(), which production calls; used by async tests
+IsolationBackends.applyLaunchOffPool  # off-pool wrapper over applyLaunch(), which production calls
+IsolationBackend.applyOffPool  # off-pool wrapper over prepare/run, which production calls
+IsolationApply.runSeatbeltLaunchOffPool  # off-pool wrapper over runSeatbeltLaunch, which production calls
+LandlockApply.runLandlockOffPool  # off-pool wrapper over runLandlock
+OpaqueExecution.runsOpaqueProgram  # Bool view of scanOpaqueProgram, which production calls
+SecretsScanGuard.movesHooksPath  # whole-command view of movesHooks(), which the guard calls in production
+ShellPipeline.stripAssignmentPrefixesAllSegments  # test view of mapTopLevelPieces + stripLeadingAssignmentPrefixes, both wired
+TerminalStream.planClientTerminalFrame  # plan view of admitClientTerminalBytes, which production calls
+HostDenyText.malformedHookSentence  # text view of hookCallStopNotice(.malformed), which HookDoor uses
+HostDenyText.hostFileDenyLine  # text view of fileStopNotice, which HookMapper uses
+MCPRun.upstreamLaunches  # CommandFailure-mapping wrapper over upstreamPlan, which production calls
+BoxPlan.hostRefusal  # wrapper over BoxStartFailure.refusal, which production calls
+ServiceClient.evaluateResult  # documented diagnostic convenience; product paths use authenticated hookEvaluate
+SetupRun.writeHost  # wrapper over writeArtifacts(HostArtifacts.attach), which setup calls
+HookHost.adapterResource  # wrapper over HostAdapterResources.load, which setup calls
+AllowOnceCLI.interactiveTTY  # wrapper over CommandContext.current, which the command calls
+Setup.helpText  # colour-off help text for tests; the CLI prints through HelpDispatch
+Uninstall.helpText  # colour-off help text for tests; the CLI prints through HelpDispatch
+LaunchdDomain.agentPrintTarget  # launchctl print target pinned by tests; production builds the gui domain inline
+MCPIntegrity.signCurrent  # read-then-sign wrapper over MCPIntegrity.sign, which production calls
+ApprovalKeyAccess.adoptedSigner  # disposition+signer composition pinned by custody tests; production calls both parts
+MCPSandbox.createCheckedDirectory  # pinExistingAncestors+createPinned composition; production calls createPinned
+MCPSandbox.createRelative  # mkdirat walk proven against swaps by MCPSandboxCreateTests
+PolicyWorkspace.documentAllowPaths  # document-only allow-path view for tests; production uses SecretAllowPaths.loadEffective
+TypedRuleStore.machineHistory  # alias of listMachineRevisions, which production calls
+TypedRuleStore.loadRepo  # typed-rule view of loadRepoDocument, which production uses
+TypedRuleStore.saveRepo  # repo save over commitRepo, which production uses
+GatedEvaluate.exemptionDropsFileURL  # test helper locating the drops file; production paths come from RVPolicyPaths.exemptionDropsFile
+Manifest.unmask  # inverse of the copy mask, used to prove masking round-trips
+ContainedCredentialBroker.preparedEntries  # pure projection proven by RuntimeAdmissionTests
+
+# ── Intentional: spec-named or pure-core API kept for tests and callers ─────
+
+DecisionWord.decisionWord  # spec-named free function (CLAUDE.md: spec-named symbols are constraints)
+DecisionWord.testResultWord  # spec-named free function
+ExplainViewModel.decisionWord  # spec-named view-model field
+PacksViewModel.packsViewModel  # spec-named free function over PacksViewModel.make
+TestViewModel.remapMatchSpan  # spec-named free function over MatchSpan.projected
+Display.displayRuleID  # spec-named free function over RuleID.slashDisplay
+ScanBrowse.scanBrowseState  # spec-named reducer API; ScanCommand uses ScanBrowseState directly
+ScanBrowse.scanBrowseReduce  # spec-named reducer API
+ScanBrowse.scanBrowseRender  # spec-named reducer API; ScanCommand uses ScanBrowseRenderer directly
+ColorCapability.colorCapability  # deprecated spec name kept for source compatibility
+OutputMode.resolveOutputMode  # deprecated spec name kept for source compatibility
+RegexPaint.paintedRegex  # pure renderer of regex spans proven by render tests
+FlagToken.singleDashWord  # pure parser reading proven by parse tests
+WorkspaceLaunchVM.isDigestPinned  # pure launch-wall predicate proven by tests
+BoxAttachRequest.turnVerb  # wire accessor; BoxHolder uses turnTarget directly
+BoxHomePlan.trashed  # plan count proven by homecoming tests
+WorkspacePaneRenderPlan.visiblePaneIDs  # pure render-plan view proven by tests
+WorkspaceView.focusedPane  # pure reducer view proven by tests
+XPCIPCWire.setStdin  # wire encoder used by XPC peer tests
+WorkspaceClient.watchClose  # public client API exercised by host tests
+LandlockEgress.validatedHostProxy  # validated constructor proven by tests
+DiskImageCancelBudget.wholeSequenceStaysUnderReturnBound  # budget proof predicate (DiskImageCancellationTests)
+DiskImageCancelBudget.cancelReturnWithClippedCopy  # budget proof model
+DiskImageCancelBudget.detachStillFits  # budget proof predicate
+DiskImageCancelBudget.waiterCanUnmount  # budget proof predicate
+DiskImageCancelBudget.withinReturnBound  # budget proof predicate
+DiskImageCancellation.diskImageMayDropSerializationLock  # cancellation rule proven by DiskImageCancellationTests
+DiskImageCancellation.diskImageRecheckMayStat  # cancellation rule proven by DiskImageCancellationTests
+DiskImageSavedFileReplace.savedTreePublishOutcome  # publish rule proven by DiskImageCancellationTests
+DiskImageSavedFileReplace.savedTreeMayRenameOntoWorkspace  # publish rule proven by DiskImageCancellationTests
+DiskImageSavedFileReplace.unlinkTruncatedSaved  # wrapper over diskImageUnlinkWithinCopyClock for tests
+DiskImageXattrCopy.copyXattrBytesObservingClock  # clock-observing chunk walk proven by tests
+DiskImageXattrCopy.copyXattrsWithFcopyfile  # fcopyfile path proven by tests
+
+# ── Intentional: reserved or system-invoked ─────────────────────────────────
+
+AnalyticsNotice.setupLine  # reserved: returns nil until disclosure is product-approved
+RVFocusFilter.init  # SetFocusFilterIntent requirement; the system instantiates the filter
+OwnedPaths.piPackageManifest  # Test view of the Pi package layout; HostArtifacts builds the same path from PiPackage.manifestFileName (WiringPathsDriftTests checks they agree)
+OwnedPaths.piPackageContext  # Test view of the Pi package layout; HostArtifacts builds the same path from PiPackage.contextFileName (WiringPathsDriftTests checks they agree)
+OwnedPaths.piLegacyGuard  # Test view of the retired single-file Pi guard; production retires it via PiPackage.legacyGuardComponents in RVWiringPaths
+BoxAgentMode.noPromptFlag  # Public spec of which agents have a no-prompt flag; the launch plan uses startFlag directly (BoxPiTests pins Pi has none)
+Ink.doneLine  # UNWIRED: new rv ink API (9a3f1291); BoxFrontDoorLines still builds the done line by hand with its own timing(), so it should call this

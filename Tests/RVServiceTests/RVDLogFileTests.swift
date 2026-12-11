@@ -9,7 +9,7 @@ import Testing
 
 /// rvd's own log: where stderr lands when launchd hands the daemon
 /// /dev/null, so launch failures and degraded transports stay visible.
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(2)))
 struct RVDLogFileTests {
     @Test func pathFollowsThePlatformLogConvention() {
         #if os(macOS)

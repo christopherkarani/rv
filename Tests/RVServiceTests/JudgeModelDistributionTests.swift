@@ -6,7 +6,7 @@ import Testing
 /// (docs/plans/laya-hf-distribution.md). The manifest is the single source
 /// of truth the fetch script verifies against; these tests keep it parsable,
 /// well-formed, and consistent with the bundle layout JudgeRuntime validates.
-@Suite("Judge model distribution manifest")
+@Suite("Judge model distribution manifest", .timeLimit(.minutes(2)))
 struct JudgeModelDistributionTests {
     static var repoRoot: URL {
         URL(fileURLWithPath: #filePath, isDirectory: false)
@@ -138,7 +138,7 @@ struct JudgeModelDistributionTests {
 /// fetch-models.sh runs for real against a local file tree (the script's
 /// HF_BASE_URL hook) with a fixture manifest, so the download, verify, and
 /// atomic-swap paths are executed — not just pinned by the tests above.
-@Suite("fetch-models.sh execution")
+@Suite("fetch-models.sh execution", .timeLimit(.minutes(2)))
 struct FetchModelsScriptTests {
     /// Tiny ft-shaped payloads (rel path, v2 bytes).
     static let payloads: [(String, Data)] = [

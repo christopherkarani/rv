@@ -38,7 +38,7 @@ private extension JudgeAdmission.Outcome {
 /// The judge model answers one request at a time. Without a bound, requests
 /// the hook client already gave up on keep queueing behind it and every new
 /// request waits longer than the last (seen live: 10 s → 107 s).
-@Suite("Judge admission bounds the serialized model queue")
+@Suite("Judge admission bounds the serialized model queue", .timeLimit(.minutes(3)))
 struct JudgeAdmissionTests {
     /// Holds the admission's model slot on a private thread until released.
     private func occupy(
