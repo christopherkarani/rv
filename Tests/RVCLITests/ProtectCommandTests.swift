@@ -22,6 +22,23 @@ struct ProtectCommandTests {
         #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")))
     }
 
+    /// Two names for one pack (`terraform`, `tofu`): the undo names the
+    /// one typed, never the other.
+    @Test func protect_undoNamesTheToolTyped() async throws {
+        for word in ["terraform", "tofu"] {
+            let home = try isolatedHome()
+            let capture = CLIOutputCapture()
+            try await withCLIProcess(home: home, output: capture) { try await Protect.parse([word]).run() }
+            #expect(capture.stdout.hasSuffix("  → Undo: rv protect \(word) off\n"), "\(word): \(capture.stdout)")
+        }
+        let tools = try ProtectTools.bundled()
+        guard case .nearest(let near) = tools.resolve("terrafrom") else {
+            Issue.record("terrafrom got no suggestion")
+            return
+        }
+        #expect(near.tool == "terraform")
+    }
+
     @Test func protect_again_saysAlreadyProtected() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home) { try await Protect.parse(["terraform"]).run() }

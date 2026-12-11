@@ -75,15 +75,23 @@ public struct ProtectTools: Sendable {
             documents: PackRegistry.loadAllDocuments(), custom: library.customDocuments + library.failClosedDocuments)
     }
 
+    /// The next command names the tool the way it was typed (or the
+    /// nearest name), so `rv protect terraform` offers `rv protect
+    /// terraform off`, not another name for the same pack.
     public func resolve(_ typed: String) -> ProtectResolution {
         let word = typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let id = table[word] ?? documents[PackID(rawValue: word)]?.id, let target = target(id) {
+        if let id = table[word], var target = target(id) {
+            target.tool = word
+            return .found(target)
+        }
+        if let id = documents[PackID(rawValue: word)]?.id, let target = target(id) {
             return .found(target)
         }
         guard word.isEmpty == false,
               let near = PacksConfigStore.nearestSelection(to: word, in: Array(table.keys).sorted()),
-              let id = table[near], let target = target(id)
+              let id = table[near], var target = target(id)
         else { return .unknown }
+        target.tool = near
         return .nearest(target)
     }
 
