@@ -59,6 +59,9 @@ struct BareRVTests {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).dropLast()
         #expect(lines.count < 30)
         #expect(lines.allSatisfy { $0.count <= 80 })
-        #expect(text.contains("term, status, prompt, news"))
+        // The five-word cut: bare rv is one of the five words; term and
+        // status are on rv help all as its other spellings.
+        #expect(text.contains("\n  rv  "))
+        #expect(HelpDispatch.text(.all, palette: colorOffPalette).contains("rv, term, status"))
     }
 }

@@ -198,7 +198,7 @@ enum LeakKeep {
             case .kept: kept.insert(offer.name)
             case .rejected(let check):
                 return .success((KeepScreen.rejected(offer.key, check: check)
-                    .replacingOccurrences(of: "\n→ copy a fresh key, then rv keep\n", with: "\n") + stopped.text, true))
+                    .replacingOccurrences(of: "\n→ copy a fresh key, then rv keys add\n", with: "\n") + stopped.text, true))
             case .failed(let reason):
                 return .success((KeepScreen.notStored(offer.name, reason: reason) + stopped.text, true))
             }

@@ -32,7 +32,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -e "./sdk/python[test]"
-          python -m pip install "ruff==0.16.9"
+          python -m pip install "ruff==0.16.9" "mypy==1.15.0"
 
       - name: Unit tests
         run: python -m pytest sdk/python/tests -m "not integration" -q
@@ -41,6 +41,10 @@ jobs:
         run: |
           ruff check sdk/python
           ruff format --check sdk/python
+
+      - name: Type check (mypy --strict)
+        working-directory: sdk/python
+        run: mypy
 
   wheel:
     name: python wheel

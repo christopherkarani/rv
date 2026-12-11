@@ -102,6 +102,41 @@ def check_unsafe_concurrency(rebaseline: bool) -> list[str]:
     return [e + " — add a // comment on the line or the line above saying why it is safe" for e in errs]
 
 
+# ─── test-style: no force unwrap inside #expect / #require ──────────────────
+# A `!` inside an expectation crashes the whole test process instead of
+# failing one test. Use `try #require(x)` and compare the result.
+
+TESTS = ROOT / "Tests"
+EXPECT_BANG = re.compile(r"#(?:expect|require)\(.*[\w\)\]]!(?!=)")
+
+
+def check_test_force_unwrap(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(TESTS):
+        n = sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                if EXPECT_BANG.search(line.split("//", 1)[0]))
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("test-force-unwrap", "force unwrap (x!) inside #expect / #require", counts, 0, rebaseline)
+    return [e + " — bind with `let x = try #require(...)` instead of `!` inside an expectation" for e in errs]
+
+
+# ─── disabled-tests: switched-off tests are visible and can't quietly grow ──
+
+DISABLED = re.compile(r"\.disabled\(|withKnownIssue\(")
+
+
+def check_disabled_tests(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(TESTS):
+        n = sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                if DISABLED.search(line.split("//", 1)[0]))
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("disabled-tests", ".disabled(...) / withKnownIssue(...) per test file", counts, 0, rebaseline)
+    return [e + " — fix the test, or rebaseline in the same PR and say why in its description" for e in errs]
+
+
 # ─── core-imports: hexagonal law for the functional core ────────────────────
 
 CORE_IMPORTS = {
@@ -410,6 +445,8 @@ CHECKS = {
     "agent-text-refs": check_agent_text_refs,
     "allow-sites": check_allow_sites,
     "unsafe-total": check_unsafe_total,
+    "test-force-unwrap": check_test_force_unwrap,
+    "disabled-tests": check_disabled_tests,
 }
 
 

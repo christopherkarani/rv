@@ -140,6 +140,7 @@ func carriesWeakeningRV(_ text: String) -> Bool {
     let views = scriptViews(text)
     let namingRV = views.filter { scriptTokens($0).contains(where: namesRVBinary) }
     if namingRV.contains(where: { scriptTokens($0).contains(where: holdsWeakeningWord) }) { return true }
+    if namingRV.contains(where: { holdsWeakeningAlias(scriptTokens($0)) }) { return true }
     // Named characters (`\N{…}`) and Perl case escapes (`\L…`, `\l`) are not
     // decoded: with rv named, they may spell a verb. Fail closed.
     return namingRV.isEmpty == false && undecodedEscapes.contains(where: text.contains)
@@ -243,6 +244,23 @@ private func namesRVBinary(_ token: String) -> Bool {
 /// words to slashes (`s/.*/rv uninstall/e`).
 private func holdsWeakeningWord(_ token: String) -> Bool {
     token.split(separator: "/").contains { scriptWeakeningWords.contains(trimmingDots(String($0))) }
+}
+
+/// The new names (`CommandVocabulary.Alias`) whose spelling runs a
+/// weakening command but carries no word of `scriptWeakeningWords`:
+/// `rv unlock` (allow-once), `rv watch <host>` (observe mode), `rv keys
+/// add` (keep), `rv secrets add` (set). A script that names rv and holds
+/// one of them, as consecutive tokens, is caught like `rv keep` is.
+/// `SelfProtectionScriptAliasTests` pins this list to every alias whose
+/// expansion `weakensPolicy` flags.
+let scriptWeakeningAliases: [[String]] = [["unlock"], ["watch"], ["keys", "add"], ["secrets", "add"]]
+
+private func holdsWeakeningAlias(_ tokens: [String]) -> Bool {
+    let words = tokens.map(trimmingDots)
+    return scriptWeakeningAliases.contains { alias in
+        guard alias.count <= words.count else { return false }
+        return (0...(words.count - alias.count)).contains { Array(words[$0..<($0 + alias.count)]) == alias }
+    }
 }
 
 private func trimmingDots(_ word: String) -> String {

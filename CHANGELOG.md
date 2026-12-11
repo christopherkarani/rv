@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- `rv --help` leads with the box ("Your agent gets its own computer. You keep yours.") and shows five everyday words (`rv claude|codex|agy`, `rv`, `rv undo`, `rv why`, `rv keys`) and ten commands one door down. `rv help all` lists every command; nothing was removed and every old name still works.
+- `rv keys add [NAME]` keeps the key on your clipboard (it is `rv keep`'s new name), and `rv log --week` is the weekly recap (`rv week`). Bare `rv`'s Needs you also lists MCP tool calls rv paused, so every ask waits in one place.
 - `rv claude`: Claude signs itself in inside the box, with its own `/login`, and rv no longer reads, keeps or swaps a Claude login. One sign-in serves every box on this Mac: Claude keeps its login in one folder rv shares into each micro-VM (`~/.config/rv/microvm/claude-login`), which rv never opens. `rv login connect claude` now says to sign in inside the box; `rv login logout claude` signs every box out by deleting that login unopened. A Claude token an earlier rv kept is removed on the next `rv claude`. Codex and Antigravity are unchanged. In the cage (Mac-only projects) Claude asks to sign in per box.
 
 ### Fixed
@@ -22,6 +24,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 - `rv claude|codex|agy` takes your existing GitHub login (gh CLI, `GH_TOKEN` or `GITHUB_TOKEN`) when rv holds none, so git and gh in the box work with no `rv login connect github`; `rv login logout github` stops it until you connect again.
 
 ### Added
+
+- Audit forwarding names the agent run each event came from (the runtime of a contained launch, else the host agent's hook session) as OCSF `actor.session.uid` and `unmapped.rv_agent_run`, and the Agent Instance rv minted for it as `actor.app_uid` and `unmapped.rv_agent_instance`, so an rv Console or SIEM can group a run and tell which agent did what. The `rv.audit.v1` export and every event's OCSF uid are unchanged.
 
 - Box: `rv undo` rewinds what the agent did in its last turn, in place, while the agent runs (in another terminal, or after a detach with Ctrl-] d); `rv undo` again goes one more turn back, and `rv undo --list` shows the turns with the files each changed. After every turn the box records a checkpoint of the project tree in a git repository of its own beside the tree, so the project's `.git` is never touched and nothing is added to the project; changes made since the last turn are set aside, never lost. Claude Code records each turn (Stop hook), Codex too (`notify`); for Antigravity, which has no end-of-turn hook rv relies on, `rv undo` goes back to where the session began. Names `.gitignore` ignores and the box's build folders are not rewound. The real folder doesn't change: work still reaches it through `rv box done`. Needs the agent image rebuilt.
 

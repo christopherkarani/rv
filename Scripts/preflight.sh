@@ -75,6 +75,8 @@ Available checks:
   agent-text-refs       Agent-facing text (CLAUDE.md, CONTEXT.md, any skills) names only real paths
   allow-sites           Every file that writes an allow verdict is on record with a reason (fail closed)
   unsafe-total          Count of @unchecked Sendable/nonisolated(unsafe)/@preconcurrency only goes down
+  test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
+  disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
 EOF
 }
 
@@ -679,6 +681,8 @@ ALL_CHECKS=(
   agent-text-refs
   allow-sites
   unsafe-total
+  test-force-unwrap
+  disabled-tests
 )
 
 run_check() {
@@ -714,6 +718,8 @@ run_check() {
     agent-text-refs) check_agent_rule agent-text-refs ;;
     allow-sites) check_agent_rule allow-sites ;;
     unsafe-total) check_agent_rule unsafe-total ;;
+    test-force-unwrap) check_agent_rule test-force-unwrap ;;
+    disabled-tests) check_agent_rule disabled-tests ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

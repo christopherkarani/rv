@@ -406,8 +406,16 @@ struct RVDLifecycleGuardTests {
     }
 
     /// `rv keep` stores a key in rv: owner only, like `rv secrets set`;
-    /// its help page stays readable.
+    /// its help page stays readable. `rv keys add` is its new name (the
+    /// five-word cut) and is judged as `rv keep`.
     @Test("rv keep is owner-only", arguments: [
+        ("rv keys add", true),
+        ("rv keys add STRIPE_KEY", true),
+        ("pbpaste | rv keys add", true),
+        ("sh -c 'rv keys add'", true),
+        ("rv-cli keys add OPENAI_API_KEY", true),
+        ("rv keys add --help", false),
+        ("rv help keys add", false),
         ("rv keep", true),
         ("rv keep STRIPE_KEY", true),
         ("rv-cli keep", true),
