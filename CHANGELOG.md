@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- A copy before an outside overwrite. When an agent's `cp`, `mv`, `install`, `tee`, `>` or the like, which the lean stop list (or watch mode) lets run, replaces an existing file outside the project, rv keeps the old file first, with the same limits as in-project deletes (256 MB, 20,000 entries, 1 GB free, within the hook's 1.5 s, 50 copies / 2 GB, owner-only `~/.config/rv/undo`). It never follows a link, never copies a secrets file, a file with other hard links or anything in rv's own folder, and a new file needs no copy. Over a limit it keeps a one-line note and the command still runs; protected paths still stop. `rv undo` shows it anywhere (`✓ Newest copy: cp report.pdf ~/Downloads/report.pdf  codex · 1m ago`), asks `Put the old ~/Downloads/report.pdf back?  [y/N]`, and puts it back without overwriting: the agent's version is renamed beside it (`✓ Put back report.pdf  the new one is report.pdf.from-agent [0.1s]`). A copy record that points at a secrets file, rv's own folder, a `.git` folder or a relative path is refused. The copy never lets a stop run: the ask tier's way back does not count it.
 ### Changed
 
 - The box boots the published agent image by digest: `ghcr.io/christopherkarani/rv-agent:2026.12.0` (Claude Code, Codex, OpenCode, Antigravity, Pi) is pinned at `sha256:54c1790d…`.
