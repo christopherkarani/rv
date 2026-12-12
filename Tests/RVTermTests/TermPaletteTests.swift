@@ -112,4 +112,27 @@ struct TermPaletteTests {
         #expect(lines[21].hasSuffix("a allow   d deny"))
         #expect(lines[23].contains("esc back"))
     }
+
+    @Test func nListsEachAgentForThePickedFolderAndStartsOne() {
+        var state = Self.finished()
+        state.canAnswer = true
+        state.folder = "/Users/chris/elsewhere"
+        _ = state.press(.character("n"), width: 80)
+        guard case .palette(let palette) = state.sheet else { Issue.record("n did not open the palette"); return }
+        let titles = TermPalette.shown(state, palette).map(\.title)
+        #expect(titles.prefix(5) == ["New claude in ~/code/app", "New codex in ~/code/app", "New agy in ~/code/app",
+                                     "New pi in ~/code/app", "New opencode in ~/code/app"])
+        _ = state.press(.down, width: 80)
+        _ = state.press(.enter, width: 80)
+        #expect(state.sheet == nil)
+        #expect(state.takeEnter() == TermEnterRequest(run: "", agent: "codex", project: "/Users/chris/code/app", arguments: []))
+    }
+
+    @Test func nWithNoRunStartsInTheFolderRvTermOpenedInAndOffTerminalShowsTheCommand() {
+        var state = TermState(now: Self.now, calendar: Self.calendar)
+        state.folder = "/Users/chris/code/site"
+        _ = state.press(.newAgent("claude"), width: 80)
+        #expect(state.takeEnter() == nil)
+        #expect(state.message?.command == "cd /Users/chris/code/site && rv claude")
+    }
 }

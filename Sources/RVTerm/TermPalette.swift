@@ -80,6 +80,13 @@ public enum TermPalette {
                 }
             }
         }
+        if let folder = state.newAgentFolder {
+            let place = TermRunScreen.home(folder)
+            for agent in TermEnter.agents {
+                items.append(TermPaletteItem(key: agent == TermEnter.agents[0] ? "n" : " ", title: "New \(agent) in \(place)",
+                                             detail: "in its own box", input: .newAgent(agent), words: "new start agent box"))
+            }
+        }
         if let ask = state.waiting.first {
             let more = state.waiting.count > 1 ? "\(state.waiting.count) waiting" : nil
             items.append(TermPaletteItem(key: "a", title: "Allow: \(ask.summary)", detail: more ?? ask.agent,
@@ -169,6 +176,7 @@ extension TermInput {
         case "U": .rewind
         case "r": .redo
         case "y": .yes
+        case "n": .newAgent(nil)
         default: nil
         }
     }

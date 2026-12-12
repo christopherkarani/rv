@@ -56,6 +56,7 @@ struct Term: AsyncParsableCommand {
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
         state.hostName = Self.hostName()
+        state.folder = FileManager.default.currentDirectoryPath
         sources.refresh(&state, askBoxes: true)
         if let run {
             let id = run.lowercased() == "box" ? (state.runs.first(where: \.isRunning) ?? state.runs.first)?.id : run

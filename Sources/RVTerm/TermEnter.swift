@@ -22,6 +22,9 @@ public struct TermEnterRequest: Equatable, Sendable {
 }
 
 public enum TermEnter {
+    /// The agents `rv <agent>` starts in a box, in the order `n` lists them.
+    public static let agents = ["claude", "codex", "agy", "pi", "opencode"]
+
     /// The words each agent's own CLI uses to pick up its newest
     /// conversation in a folder; nil for an agent rv can't reopen yet.
     public static func arguments(for agent: String) -> [String]? {
@@ -54,6 +57,29 @@ extension TermState {
             enterRequest = request
         } else {
             message = TermMessage(text: "Reopen it at your own terminal", command: request.command, at: now,
+                                  hold: Self.instructionWindow)
+        }
+    }
+
+    /// Where `n` starts an agent: the picked run's folder, else the folder
+    /// rv term was started in.
+    var newAgentFolder: String? {
+        let run = shownRun ?? (navigation.current == .glance ? glanceRuns[safe: glanceRunIndex] : nil)
+        return run?.facts.project ?? folder
+    }
+
+    /// `n` with an agent picked: hands the terminal to `rv <agent>` in
+    /// that folder; off the owner's terminal, shows the command.
+    mutating func startAgent(_ agent: String) {
+        guard let project = newAgentFolder else {
+            message = TermMessage(text: "Start an agent in its folder", command: "rv \(agent)", at: now, hold: Self.instructionWindow)
+            return
+        }
+        let request = TermEnterRequest(run: "", agent: agent, project: project, arguments: [])
+        if canAnswer {
+            enterRequest = request
+        } else {
+            message = TermMessage(text: "Start it at your own terminal", command: request.command, at: now,
                                   hold: Self.instructionWindow)
         }
     }

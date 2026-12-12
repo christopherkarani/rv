@@ -30,6 +30,9 @@ public enum TermScreen {
             } else if let page = state.rewind {
                 TermChangesScreen.rewind(&canvas, state, page, calendar: calendar)
             }
+            if state.sheet == nil, state.changes?.confirming != true, let ask = state.waiting.first {
+                askBar(&canvas, ask, waiting: state.waiting.count, row: height - 3)
+            }
             if case .palette(let palette) = state.sheet {
                 canvas.fadeAll()
                 paletteSheet(&canvas, state, palette, bottom: height)
@@ -444,6 +447,7 @@ public enum TermScreen {
         ("b", "box runs only"),
         ("h  u", "bring a run home, undo a turn"),
         ("e", "reopen a finished run"),
+        ("n", "start a new agent in a box"),
         ("ctrl-k", "every action, by name"),
         ("x", "close a run that has stopped"),
         ("G  W", "start guarding, back to watching"),
