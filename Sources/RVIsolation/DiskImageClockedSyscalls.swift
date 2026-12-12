@@ -210,10 +210,15 @@ final class DiskImageResultSlot<Value: Sendable>: Sendable {
         }
         if let stored {
             let hook = abandoned
-            DispatchQueue.global().async { hook(stored) }
+            // A labeled serial queue is overcommit: it gets a thread even
+            // when the global pool is saturated by blocked workers.
+            diskImageAbandonedQueue.async { hook(stored) }
         }
     }
 }
+
+/// Cleanup for values that arrive just as a caller's clock stops.
+private let diskImageAbandonedQueue = DispatchQueue(label: "rv.disk-syscall.abandoned")
 
 /// Runs `body` through one of the Bool clock helpers and hands back its
 /// value. `nil` is a stop (or a refused or never-started call), never a

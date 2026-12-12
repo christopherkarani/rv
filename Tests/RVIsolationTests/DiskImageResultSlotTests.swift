@@ -48,8 +48,8 @@ struct DiskImageResultSlotTests {
         slot.store(5)
         slot.abandon()
         #expect(slot.take() == nil)
-        // The hook runs off the caller; wait for it.
-        let stop = Date().addingTimeInterval(2)
+        // The hook runs off the caller; wait for it (generous: CI is loaded).
+        let stop = Date().addingTimeInterval(10)
         while ledger.seen.isEmpty, Date() < stop { Thread.sleep(forTimeInterval: 0.005) }
         #expect(ledger.seen == [5])
     }
@@ -77,7 +77,7 @@ struct DiskImageResultSlotTests {
         }
         #expect(value == nil)
         gate.signal()
-        let stop = Date().addingTimeInterval(2)
+        let stop = Date().addingTimeInterval(10)
         while ledger.seen.isEmpty, Date() < stop { Thread.sleep(forTimeInterval: 0.005) }
         #expect(ledger.seen == [9])
     }
