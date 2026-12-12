@@ -488,15 +488,35 @@ jobs:
   # it, the macOS pool has five runners, and every merge burst used to hold
   # one for 26 minutes while open PRs waited. Main gets the whole Darwin
   # grade (macos-full.yml, which runs these suites in hook grade) nightly.
+  #
+  # Self-hosted Mac (repo variable RV_MAC_RUNNER=1): the job goes to the
+  # runner labelled `rv-mac` instead of the GitHub queue, but only for PRs
+  # from this repository's own branches; a fork PR always gets a GitHub
+  # Mac (and fork workflows need a maintainer's approval). On that runner
+  # the job keeps `.build` between runs (a symlink outside the checkout),
+  # uses the toolchain already installed there, and skips the box door
+  # steps that need sudo. Set RV_MAC_RUNNER to 0 to go back to GitHub.
   macos-essentials:
     name: macos essentials
     if: github.event_name == 'pull_request'
-    runs-on: macos-26
+    runs-on: ${{ (vars.RV_MAC_RUNNER == '1' && github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","rv-mac"]') || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
+      # Self-hosted: an incremental build in a directory that outlives the
+      # checkout's clean (one runner, one job at a time).
+      - name: Persistent build directory (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          set -euo pipefail
+          keep="${RV_RUNNER_BUILD_DIR:?RV_RUNNER_BUILD_DIR is set in the runner .env}"
+          mkdir -p "$keep"
+          rm -rf .build
+          ln -s "$keep" .build
+
       - name: Cache Swift toolchain
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
@@ -511,6 +531,7 @@ jobs:
       # the Metal toolchain cryptex path, which is random per runner, so an
       # incremental rebuild fails spawning `metal` (SwiftTerm shaders).
       - name: Cache SwiftPM packages
+        if: runner.environment == 'github-hosted'
         uses: actions/cache@v4
         with:
           path: |
@@ -573,8 +594,10 @@ jobs:
       # tests so the development trust they install cannot colour them, and
       # the trust is always removed. Micro-VM walls need nested
       # virtualization, which hosted runners lack: this proves the cage.
+      # Needs sudo and writes /Library/Application Support/RV: GitHub
+      # Macs only, never a developer's own Mac.
       - name: Install development peer trust
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
         run: |
           set -euo pipefail
           bin="$(Scripts/swift-6.4 build --show-bin-path)"
@@ -582,7 +605,7 @@ jobs:
             --host "$bin/rv-workspace-host" --service "$bin/rvd" --cli "$bin/rv"
 
       - name: Box door, breakout suite and start time
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
         run: |
           python3 Scripts/box-door-proof.py \
             --cli "/Library/Application Support/RV/phase2a-development/rv" \
@@ -597,7 +620,7 @@ jobs:
           retention-days: 30
 
       - name: Remove development peer trust
-        if: always()
+        if: ${{ always() && runner.environment == 'github-hosted' }}
         run: |
           if [ -e "/Library/Application Support/RV/peer-trust.json" ]; then
             sudo Scripts/phase2a-development-trust.sh uninstall
