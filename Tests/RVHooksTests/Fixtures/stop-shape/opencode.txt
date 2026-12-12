@@ -1,6 +1,6 @@
 == reset-hard, minted code
 exit 1
-stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nYou:     rv unlock a7c835  runs it once; rv keeps a copy first","rule":"core.git/reset-hard","next":"rv unlock a7c835  runs it once; rv keeps a copy first"}
+stdout {"decision":"deny","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nNever ask for --always on this one.\nYou:     rv unlock a7c835  runs it once; rv keeps a copy first\n         no always for this one: it loses work","rule":"core.git/reset-hard","next":"rv unlock a7c835  runs it once; rv keeps a copy first; no always for this one: it loses work"}
 
 == rm -rf home, who_acts
 exit 1

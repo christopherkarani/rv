@@ -83,7 +83,8 @@ public struct AllowlistStore: Sendable {
         }
     }
 
-    /// The menu bar's Always allow (K2): leaves `entry`'s exact command
+    /// The menu bar's Always allow (K2), and `rv unlock CODE --always` with
+    /// a repo-scoped entry: leaves `entry`'s exact command
     /// allowed from now on, with `entry`'s bindings, and returns the entries
     /// as written. An entry with the same selector and bindings that never
     /// expires is kept as it is. One with the same selector that expires
@@ -101,10 +102,13 @@ public struct AllowlistStore: Sendable {
                 $0.selector == entry.selector && $0.expiresAt == nil
                     && $0.maskedPayloadDigest == entry.maskedPayloadDigest
                     && $0.invocationDigest == entry.invocationDigest
+                    && $0.repo == entry.repo
             }
             if current == false {
+                // Only a row for the same place: an exception in another
+                // repo (or everywhere) stays as it is.
                 next.removeAll {
-                    $0.selector == entry.selector
+                    $0.selector == entry.selector && $0.repo == entry.repo
                         && ($0.expiresAt != nil || ($0.maskedPayloadDigest == nil && $0.invocationDigest == nil))
                 }
                 next.append(entry)
