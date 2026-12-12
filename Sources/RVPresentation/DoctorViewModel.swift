@@ -301,6 +301,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var checks: [DoctorMoreCheck] = []
     /// The last 7 days of doctor history in one line; nil when nothing broke.
     public var week: DoctorWeekSummary? = nil
+    /// rvd's own health log over the last day in one line (`1 hang
+    /// (restarted itself); 1204 calls, 3 over 1 s`); nil when it was quiet.
+    public var rvdHealth: String? = nil
 
     /// Creates a complete doctor health model.
     public init(

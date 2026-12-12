@@ -42,6 +42,8 @@ struct DoctorEnvironment {
     var more: ((ServiceDiagnosticResult, Bool) -> DoctorMoreFacts)? = nil
     /// The last 7 days of doctor history in one line (`DoctorHistoryRun`).
     var week: DoctorWeekSummary? = nil
+    /// rvd's health log over the last day, when it was not quiet.
+    var rvdHealth: String? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -80,8 +82,16 @@ struct DoctorEnvironment {
                     paths: paths, pathEntries: pathEntries, install: install, diagnostics: diagnostics,
                     judgeEnabled: judgeEnabled, unattachedImageFiles: unattached)
             },
-            week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970))
+            week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970)),
+            rvdHealth: rvdHealthLine(RVDHealthLog.live(home: home.rawValue).read(), now: Date())
         )
+    }
+
+    /// The last day of rvd's own health log in one line; nil when nothing
+    /// suggests rvd was unavailable.
+    static func rvdHealthLine(_ events: [RVDHealthEvent], now: Date) -> String? {
+        let summary = RVDHealthSummary.make(events, since: now.addingTimeInterval(-86_400))
+        return summary.isQuiet ? nil : summary.line
     }
 
     #if os(Linux)
@@ -337,6 +347,7 @@ enum DoctorRun {
             model.problems.removeAll { superseded.contains($0.id) }
         }
         model.week = environment.week
+        model.rvdHealth = environment.rvdHealth
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment

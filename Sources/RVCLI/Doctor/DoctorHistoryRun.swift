@@ -33,10 +33,10 @@ enum DoctorHistoryRun {
         URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
     }
 
-    /// `~/Library/Logs/rv/health.jsonl`, where rvd notes its own starts,
-    /// stalls and restarts.
+    /// `RVDHealthLog`'s file, where rvd notes its own starts, stalls,
+    /// hangs and restarts.
     static func healthLog(home: String) -> URL {
-        URL(fileURLWithPath: home + "/Library/Logs/rv/health.jsonl", isDirectory: false)
+        URL(fileURLWithPath: RVDHealthLog.live(home: home).path, isDirectory: false)
     }
 
     /// Every story of the last week: rv's history, rvd's health log, and
@@ -107,7 +107,7 @@ enum DoctorHealthLog {
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
         else { return nil }
         let word = ["event", "kind", "type"].lazy.compactMap { object[$0] as? String }.first?.lowercased() ?? ""
-        let stall = word.contains("stall")
+        let stall = word.contains("stall") || word.contains("hang")
         guard stall || word.contains("restart") else { return nil }
         var at: Int64?
         for key in ["at", "ts", "time", "timestamp"] {

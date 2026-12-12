@@ -35,6 +35,16 @@ struct DoctorGlanceRendererTests {
         ])
     }
 
+    @Test func rvdsHealthLogShowsUnderItsRowOnlyWhenNotQuiet() {
+        var model = Self.healthy
+        model.rvdHealth = "1 hang (restarted itself); 40 calls, 2 over 1 s"
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(model, palette: colorOffPalette)
+        let row = lines.firstIndex(of: "  rvd       running")
+        #expect(row.map { lines[$0 + 1] } == "            last day: 1 hang (restarted itself); 40 calls, 2 over 1 s")
+        let quiet = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.healthy, palette: colorOffPalette)
+        #expect(quiet.contains { $0.contains("last day") } == false)
+    }
+
     @Test func aDownServiceLeadsWithItsFix() {
         let model = Self.model(service: .down, hosts: [
             DoctorHostView(host: .claude, state: .wired), DoctorHostView(host: .cursor, state: .absentFile),

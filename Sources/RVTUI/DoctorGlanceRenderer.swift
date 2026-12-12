@@ -124,6 +124,9 @@ public struct DoctorGlanceRenderer: Sendable {
         } else {
             lines.append(row("rvd", Self.noted(service, model.checks, .rvd)))
         }
+        if let health = model.rvdHealth {
+            lines.append(String(repeating: " ", count: 12) + ink.detail("last day: " + health))
+        }
         let wired = Self.ordered(model.hosts.filter { $0.state == .wired }.map(\.host))
         if let proofs = model.proofs, proofs.isEmpty == false {
             lines.append(row("Agents", Self.provedRow(proofs)))
