@@ -56,6 +56,7 @@ struct Term: AsyncParsableCommand {
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
         state.hostName = Self.hostName()
+        state.folder = FileManager.default.currentDirectoryPath
         sources.refresh(&state, askBoxes: true)
         if let run {
             let id = run.lowercased() == "box" ? (state.runs.first(where: \.isRunning) ?? state.runs.first)?.id : run
@@ -206,6 +207,8 @@ enum TermLoop {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
             source.setEventHandler {
+                // Ctrl-C while an agent has the terminal is the agent's.
+                if number == SIGINT, TermTerminal.handingOver.withLock({ $0 }) { return }
                 TermTerminal.restore()
                 exit(0)
             }
@@ -278,6 +281,21 @@ enum TermLoop {
                     state.finishHome(ok: outcome.ok, line: outcome.line)
                     sources.refresh(&state)
                 }
+                if let enter = state.takeEnter() {
+                    let outcome = await enterAgent(enter)
+                    state.finishEnter(ok: outcome.ok, line: outcome.line)
+                    sources.refresh(&state, askBoxes: true)
+                }
+                // A box answer can ask for the next one (a file list, then
+                // the first file's diff): each is drawn for before it runs.
+                while let call = state.takeBoxCall() {
+                    draw(state, palette: palette)
+                    TermBoxCalls.perform(call, on: &state)
+                    switch call {
+                    case .restore, .rewind, .redo: sources.refresh(&state, askBoxes: true)
+                    default: break
+                    }
+                }
                 if let undo = state.takeUndo() {
                     draw(state, palette: palette)
                     let outcome = TermBox.undo(undo)
@@ -332,6 +350,30 @@ enum TermLoop {
         return (ok, line)
     }
 
+    /// Hands the terminal to `rv <agent> --continue` (or the agent's own
+    /// words for it) in the run's folder, and takes the screen back when
+    /// the agent exits.
+    static func enterAgent(_ request: TermEnterRequest) async -> (ok: Bool, line: String) {
+        await TermTerminal.pauseKeys()
+        TermTerminal.restore()
+        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  \(request.command)\n\n")
+        TermTerminal.handingOver.withLock { $0 = true }
+        let status = TermBox.runAgent(request)
+        TermTerminal.handingOver.withLock { $0 = false }
+        let folder = (request.project as NSString).lastPathComponent
+        let ok = status != nil
+        let line = ok ? "Back from \(request.agent) in \(folder)" : "Could not start rv \(request.agent) in \(request.project)"
+        if !ok {
+            TermTerminal.write("\n\(CommandVocabulary.Glyph.stopped.rawValue) \(line)\n"
+                + "\(CommandVocabulary.Glyph.next.rawValue) press return to go back to rv term\n")
+            await TermTerminal.waitForReturn()
+        }
+        _ = TermTerminal.engage()
+        TermTerminal.dropTypedAhead()
+        TermTerminal.resumeKeys()
+        return (ok, line)
+    }
+
     static func draw(_ state: TermState, palette: TermPaint.Palette) {
         let size = TermTerminal.size() ?? (columns: 80, rows: 24)
         let frame = TermScreen.render(state, width: size.columns, height: size.rows)
@@ -362,28 +404,17 @@ enum TermKey: Equatable, Sendable {
             default: return [.other]
             }
         }
+        // Printable keys stay characters: TermState says what each means
+        // (`TermInput.command(for:)`), so the ctrl-k palette can take text.
         return bytes.map { byte in
             switch byte {
-            case UInt8(ascii: "1"), UInt8(ascii: "2"), UInt8(ascii: "3"):
-                return .input(.navigation(.digit(Int(byte - UInt8(ascii: "0")))))
             case UInt8(ascii: " "): return .input(.navigation(.space))
             case 0x09: return .input(.navigation(.tab))
             case 0x0D, 0x0A: return .input(.enter)
-            case UInt8(ascii: "j"): return .input(.down)
-            case UInt8(ascii: "k"): return .input(.up)
-            case UInt8(ascii: "l"): return .input(.right)
-            case UInt8(ascii: "f"): return .input(.filter)
-            case UInt8(ascii: "?"): return .input(.keys)
-            case UInt8(ascii: "G"): return .input(.startGuarding)
-            case UInt8(ascii: "a"): return .input(.allow)
-            case UInt8(ascii: "d"): return .input(.deny)
-            case UInt8(ascii: "q"): return .input(.quit)
-            case UInt8(ascii: "u"): return .input(.undo)
-            case UInt8(ascii: "b"): return .input(.boxOnly)
-            case UInt8(ascii: "h"): return .input(.bringHome)
-            case UInt8(ascii: "w"): return .input(.why)
-            case UInt8(ascii: "x"): return .input(.close)
+            case 0x0B: return .input(.palette)
+            case 0x08, 0x7F: return .input(.backspace)
             case 0x03, 0x04: return .exit
+            case 0x21...0x7E: return .input(.character(Character(Unicode.Scalar(byte))))
             default: return .other
             }
         }
@@ -563,6 +594,8 @@ enum TermTerminal {
     }
 
     private static let reader = Mutex(TermKeyReader())
+    /// An agent has the terminal (`e`): its Ctrl-C must not end rv term.
+    static let handingOver = Mutex(false)
 
     /// Reads stdin on its own thread, so a blocking read never holds a
     /// Swift concurrency thread. It polls, so `pauseKeys` can park it while

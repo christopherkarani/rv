@@ -118,6 +118,8 @@ public enum TermSheet: Equatable, Sendable {
     case keys
     /// `⏎`: why one row ran or stopped.
     case why(rowID: Int)
+    /// `ctrl-k`: every action, by name.
+    case palette(TermPaletteState)
 }
 
 /// Which Stream column the arrows move in, on a screen wide enough for
@@ -173,6 +175,26 @@ public enum TermInput: Equatable, Sendable {
     case close
     /// `q` (closes a sheet first).
     case quit
+    /// `e`: reopen a finished run's conversation.
+    case enterAgent
+    /// `ctrl-k`: the palette.
+    case palette
+    /// A printable key as typed. Outside the palette it means what
+    /// `TermInput.command(for:)` says, so the palette can take text.
+    case character(Character)
+    /// Backspace, in the palette's query.
+    case backspace
+    /// `c`: a box run's changes, file by file.
+    case changes
+    /// `U`: rewind a box run to any turn.
+    case rewind
+    /// `r`: bring back what the last undo or rewind took back.
+    case redo
+    /// `y`: yes, to a question on screen.
+    case yes
+    /// `n`: start an agent. Nil opens the palette at "new"; a name hands
+    /// the terminal to `rv <agent>` in the folder rv term is about.
+    case newAgent(String?)
 }
 
 /// Everything rv term draws, as a value. The command feeds it what it read
@@ -213,6 +235,9 @@ public struct TermState: Equatable, Sendable {
     /// for a request. False (a pipe, CI, `--once`): the keys only say what
     /// to type.
     public var canAnswer = false
+    /// The folder rv term was started in; `n` starts agents here when no
+    /// run is picked.
+    public var folder: String?
     /// Whether `G` and the "Ready to guard" card may show.
     public var guardOffer: TermGuardOffer = .closed
     /// The request the command should run next (`takeRequest`).
@@ -244,6 +269,14 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var confirmingClose: String?
     /// `rv box done` to run in a finished run's folder, once.
     public internal(set) var homeRequest: TermHomeRequest?
+    /// `rv <agent> --continue` to run in a finished run's folder, once.
+    public internal(set) var enterRequest: TermEnterRequest?
+    /// The changes page (`c`), over everything else.
+    public internal(set) var changes: TermChanges?
+    /// The rewind page (`U`), over everything else.
+    public internal(set) var rewind: TermRewind?
+    /// What the command should ask or do in a box next (`takeBoxCall`).
+    public internal(set) var boxCall: TermBoxCall?
     /// Stream's agent, from the agents column; nil is every agent.
     public var agentFilter: String?
     public var streamFocus: TermStreamFocus = .rows
@@ -407,6 +440,29 @@ public struct TermState: Equatable, Sendable {
     /// says which Stream columns are on screen.
     @discardableResult
     public mutating func press(_ input: TermInput, width: Int) -> Bool {
+        if case .palette(let palette) = sheet { return pressPalette(palette, input, width: width) }
+        if case .character(let character) = input {
+            guard let command = TermInput.command(for: character) else { return true }
+            return press(command, width: width)
+        }
+        if input == .palette || input == .newAgent(nil) {
+            confirmingClose = nil
+            confirmingUndo = nil
+            sheet = .palette(TermPaletteState(query: input == .palette ? "" : "new "))
+            return true
+        }
+        if case .newAgent(let agent?) = input {
+            startAgent(agent)
+            return true
+        }
+        // A request waiting is answered from any page, as on Stream.
+        if changes != nil || rewind != nil, !waiting.isEmpty, input == .allow || input == .deny,
+            changes?.confirming != true {
+            answer(input == .allow ? .allow : .deny)
+            return true
+        }
+        if changes != nil { return pressOnChanges(input) }
+        if rewind != nil { return pressOnRewind(input) }
         if openRun != nil { return pressOnRun(input, width: width) }
         if let closing = confirmingClose {
             confirmingClose = nil
@@ -459,6 +515,17 @@ public struct TermState: Equatable, Sendable {
             selectedRowID = nil
         case .close:
             if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { askToClose(run) }
+        case .enterAgent:
+            if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { enterAgent(run) }
+        case .changes, .rewind, .redo:
+            guard view == .glance, let run = glanceRuns[safe: glanceRunIndex] else { break }
+            switch input {
+            case .changes: openChanges(run)
+            case .rewind: openRewind(run)
+            default: redo(run)
+            }
+        case .palette, .character, .backspace, .yes, .newAgent:
+            break
         case .why:
             if let row = TermActivity.whyRow(self) ?? recentRisk(within: TermTally.riverWindow) { sheet = .why(rowID: row.id) }
         case .enter:

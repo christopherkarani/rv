@@ -28,13 +28,62 @@ enum BoxTurnQuery {
         return BoxTurns.marks(status: ran.status, stdout: ran.stdout)
     }
 
+    /// A unified diff of `span`, of one path when given (`rv-box-turns
+    /// diff`). Its text is the guest's: show it through a terminal-safe
+    /// filter.
+    static func diff(
+        project: String, id: BoxProjectID, seat: String?, span: BoxTurnSpan, path: BoxTurnPath? = nil
+    ) -> BoxTurnDiff? {
+        guard let ran = ask(.diff(span, path: path), project: project, id: id, seat: seat) else { return nil }
+        return BoxTurns.diff(status: ran.status, stdout: ran.stdout)
+    }
+
+    /// The files `span` changed with line counts (`rv-box-turns stat`).
+    static func stat(project: String, id: BoxProjectID, seat: String?, span: BoxTurnSpan) -> BoxTurnStat? {
+        guard let ran = ask(.stat(span), project: project, id: id, seat: seat) else { return nil }
+        return BoxTurns.stat(status: ran.status, stdout: ran.stdout)
+    }
+
+    /// What rewinding to the end of `turn` would take back
+    /// (`rv-box-turns preview`). Changes nothing.
+    static func preview(project: String, id: BoxProjectID, seat: String?, turn: BoxTurnNumber) -> BoxTurnPreview? {
+        guard let ran = ask(.preview(turn), project: project, id: id, seat: seat) else { return nil }
+        return BoxTurns.preview(status: ran.status, stdout: ran.stdout)
+    }
+
+    /// Puts `path` back as it was before `turn`, the newer state set aside
+    /// first (`rv-box-turns restore`). The person's call, never automatic.
+    static func restore(
+        project: String, id: BoxProjectID, seat: String?, turn: BoxTurnNumber, path: BoxTurnPath
+    ) -> BoxTurnChange {
+        change(.restore(turn, path: path), project: project, id: id, seat: seat)
+    }
+
+    /// Rewinds to the end of `turn` in one step (`rv-box-turns rewind`).
+    static func rewind(project: String, id: BoxProjectID, seat: String?, turn: BoxTurnNumber) -> BoxTurnChange {
+        change(.rewind(turn), project: project, id: id, seat: seat)
+    }
+
+    /// Brings back what the most recent undo or rewind took back
+    /// (`rv-box-turns redo`).
+    static func redo(project: String, id: BoxProjectID, seat: String?) -> BoxTurnChange {
+        change(.redo, project: project, id: id, seat: seat)
+    }
+
+    private static func change(_ call: BoxTurnCall, project: String, id: BoxProjectID, seat: String?) -> BoxTurnChange {
+        guard let ran = ask(call, project: project, id: id, seat: seat) else {
+            return .failed("\(MicroVMHelper.executableName) did not answer")
+        }
+        return BoxTurns.change(call: call, status: ran.status, stdout: ran.stdout, stderr: ran.stderr)
+    }
+
     private static func ask(
-        _ verb: BoxTurnVerb, project: String, id: BoxProjectID, seat: String?
+        _ call: BoxTurnCall, project: String, id: BoxProjectID, seat: String?
     ) -> (status: Int32, stdout: String, stderr: String)? {
         #if os(macOS)
         guard let helper = MicroVMHelper.locate(workspace: project) else { return nil }
         return BoxTurnHelper.run(
-            BoxTurns.helperArguments(helper: helper, id: id, project: project, verb: verb, seat: seat))
+            BoxTurns.helperArguments(helper: helper, id: id, project: project, call: call, seat: seat))
         #else
         return nil
         #endif

@@ -53,7 +53,7 @@ extension TermState {
 
     /// Whether a spinner is on screen, so the loop redraws between reads.
     public var animating: Bool {
-        reveal.moving(now: now) || TermActivity.moving(self) || runs.contains { $0.isRunning && $0.status != .idle }
+        reveal.moving(now: now) || popping || TermActivity.moving(self) || runs.contains { $0.isRunning && $0.status != .idle }
     }
 
     /// The run page's run.
@@ -159,6 +159,14 @@ extension TermState {
             wouldStopsOnly.toggle()
         case .bringHome:
             if let run = shownRun { bringHome(run) }
+        case .enterAgent:
+            if let run = shownRun { enterAgent(run) }
+        case .changes:
+            if let run = shownRun { openChanges(run) }
+        case .rewind:
+            if let run = shownRun { openRewind(run) }
+        case .redo:
+            if let run = shownRun { redo(run) }
         case .allow, .deny:
             if let ask = shownRun?.asks.first, let index = waiting.firstIndex(of: ask) {
                 // `answer` takes the first waiting request: put this run's first.
