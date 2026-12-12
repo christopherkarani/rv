@@ -29,6 +29,16 @@ public enum UndoTarget: Sendable, Equatable {
     /// Only those that exist as plain files when the copy is made are kept;
     /// a new file loses nothing.
     case outsidePaths([UndoPath])
+    /// The working-tree files a checkout or restore of named paths
+    /// overwrites (`git checkout -- Package.resolved`, `git checkout
+    /// origin/x -- Sources`, `git restore Package.resolved`), each
+    /// pathspec as written, relative to the request's `cwd`. `source` is
+    /// the tree the files come from (nil: the index). Kept as
+    /// `gitWorkingTree` keeps them, and whole only when every path is a
+    /// plain path strictly inside the repository and, with a source, no
+    /// untracked file there would be overwritten (`UndoPathspecs`). The
+    /// lean stop list runs such a command only once this copy is whole.
+    case gitPathspecs([String], source: String?)
 }
 
 /// One path a delete names.

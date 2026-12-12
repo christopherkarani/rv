@@ -24,6 +24,9 @@ public enum UndoSkip: Error, Sendable, Equatable {
     case gitUnavailable
     case gitFailed(String)
     case io(String, errno: Int32)
+    /// An untracked file a checkout from another tree would overwrite:
+    /// a working-tree copy keeps tracked files only.
+    case untrackedOverwrite(String)
 
     /// One plain line.
     public var note: String {
@@ -60,6 +63,8 @@ public enum UndoSkip: Error, Sendable, Equatable {
             "git could not keep a copy (\(what))."
         case .io(let path, let code):
             "Could not copy \(path) (\(String(cString: strerror(code))))."
+        case .untrackedOverwrite(let path):
+            "Not copied: \(path) is not tracked, and the command would overwrite it."
         }
     }
 }
