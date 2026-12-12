@@ -10,6 +10,14 @@ public actor PendingApprovalStore: PendingApprovalCoordinating {
     private let reasons: FileLockedJSONLStore<RejectionReasonRecord>
     private var subscribers: [UUID: AsyncStream<PendingApprovalEvent>.Continuation] = [:]
 
+    /// The longest wait for the ledger's (or the reasons file's) lock
+    /// another process holds; past it the call throws `lockFailed` (store
+    /// unavailable, fail closed). This actor runs on the cooperative pool
+    /// and rvd records a host ask here on the hook path, so a lock held by
+    /// a stopped process holds a pool thread (sleeping between non-blocking
+    /// tries) for at most this long, never indefinitely.
+    nonisolated static let lockTimeout: Duration = .seconds(2)
+
     public init(baseDirectory: URL) {
         self.baseDirectory = baseDirectory
         self.store = FileLockedJSONLStore(
@@ -187,7 +195,7 @@ public actor PendingApprovalStore: PendingApprovalCoordinating {
     public func rejectionReason(for id: ApprovalID) -> String? {
         let loaded: [RejectionReasonRecord]
         do {
-            loaded = try reasons.withLock(nonBlocking: false) {
+            loaded = try reasons.withLock(timeout: Self.lockTimeout) {
                 reasons.load().filter { $0.schemaVersion == 1 }
             }
         } catch {
@@ -538,7 +546,7 @@ public actor PendingApprovalStore: PendingApprovalCoordinating {
         now: Date
     ) throws(PendingApprovalError) {
         do {
-            try reasons.withLock(nonBlocking: false) {
+            try reasons.withLock(timeout: Self.lockTimeout) {
                 var loaded = reasons.load().filter { $0.schemaVersion == 1 }
                 loaded.removeAll(where: { $0.id == id.rawValue })
                 loaded.append(
@@ -571,7 +579,7 @@ public actor PendingApprovalStore: PendingApprovalCoordinating {
 
     private func withFileLock<T>(_ body: () throws -> T) throws -> T {
         do {
-            return try store.withLock(nonBlocking: false, body)
+            return try store.withLock(timeout: Self.lockTimeout, body)
         } catch let error as FileLockedJSONLStoreError {
             // Only FileLockedJSONLStoreError-originated failures are caught here:
             // the body throws domain errors (writeRecords translates save

@@ -20,8 +20,33 @@ public func evaluateWithSemantics<E: PatternEngine>(
     policy: EffectiveActionPolicy = .empty,
     patternBudget: PatternBudget = PatternBudget()
 ) -> EvaluationResult {
+    var memo = EvaluationMemo()
+    return evaluateWithSemantics(
+        request, packs: packs, secretPaths: secretPaths, engine: engine, compiled: compiled,
+        workingDirectory: workingDirectory, gitProbe: gitProbe, filesystemProbe: filesystemProbe,
+        policy: policy, patternBudget: patternBudget, memo: &memo
+    )
+}
+
+/// The evaluation door with a caller-held `memo`: a caller that runs the
+/// door more than once for one call (the shell door's typed and
+/// alias-resolution passes) shares one memo so the parses and scans both
+/// passes need run once. Same packs and compiled packs on every pass.
+public func evaluateWithSemantics<E: PatternEngine>(
+    _ request: EvaluationRequest,
+    packs: [PackSnapshot],
+    secretPaths: SecretPathDecider = .dayOne,
+    engine: E,
+    compiled: CompiledPacks<E.Compiled>,
+    workingDirectory: WorkingDirectory? = nil,
+    gitProbe: (UnwrapOutcome) -> GitAnalysisWorld = { _ in .unprobed },
+    filesystemProbe: (UnwrapOutcome) -> FilesystemAnalysisWorld = { _ in .unprobed },
+    policy: EffectiveActionPolicy = .empty,
+    patternBudget: PatternBudget = PatternBudget(),
+    memo: inout EvaluationMemo
+) -> EvaluationResult {
     var budget = patternBudget
-    let request = request.strippingInertComments()
+    let request = request.strippingInertComments(memo: &memo)
     func judge(_ request: EvaluationRequest) -> EvaluationResult {
         evaluateSemanticsOnce(
             request,
@@ -33,12 +58,16 @@ public func evaluateWithSemantics<E: PatternEngine>(
             gitProbe: gitProbe,
             filesystemProbe: filesystemProbe,
             policy: policy,
-            patternBudget: &budget
+            patternBudget: &budget,
+            memo: &memo
         )
     }
     // An alias body is judged by the same door: `git -c alias.p=push p`
     // is a remote push only the semantic stage can see.
-    return gateAliases(judge(request), command: request.command, packs: packs, enabledPacks: request.enabledPacks) { expansion in
+    return gateAliases(
+        judge(request), command: request.command, packs: packs, enabledPacks: request.enabledPacks,
+        expand: { memo.aliasExpansion($0) }
+    ) { expansion in
         var inner = request
         inner.command = expansion
         return judge(inner)
@@ -55,7 +84,8 @@ private func evaluateSemanticsOnce<E: PatternEngine>(
     gitProbe: (UnwrapOutcome) -> GitAnalysisWorld,
     filesystemProbe: (UnwrapOutcome) -> FilesystemAnalysisWorld,
     policy: EffectiveActionPolicy,
-    patternBudget: inout PatternBudget
+    patternBudget: inout PatternBudget,
+    memo: inout EvaluationMemo
 ) -> EvaluationResult {
     // The unresolved-invocation ask waits for the door's own gate, so a
     // semantic deny below still wins over it.
@@ -66,20 +96,15 @@ private func evaluateSemanticsOnce<E: PatternEngine>(
         engine: engine,
         compiled: compiled,
         patternBudget: &patternBudget,
-        floorUnresolved: false
+        floorUnresolved: false,
+        memo: &memo
     )
-    let unwrapped = unwrapCommand(
-        request.command,
-        workingDirectory: workingDirectory
-    )
+    let unwrapped = memo.unwrap(request.command, workingDirectory: workingDirectory)
+    // The probes read the filesystem and git: they run on every pass.
     let gitWorld = gitProbe(unwrapped)
     let filesystemWorld = filesystemProbe(unwrapped)
-    let analysis = analyzeSemantics(
-        unwrapped: unwrapped,
-        gitWorld: gitWorld,
-        filesystemWorld: filesystemWorld
-    )
-    return applySemantics(
+    let analysis = memo.analysis(unwrapped: unwrapped, gitWorld: gitWorld, filesystemWorld: filesystemWorld)
+    return memo.applying(ApplyEntry.Key(
         pack: pack,
         analysis: analysis,
         command: request.command,
@@ -87,5 +112,5 @@ private func evaluateSemanticsOnce<E: PatternEngine>(
         filesystemWorld: filesystemWorld,
         enabledPacks: request.enabledPacks,
         policy: policy
-    )
+    ))
 }

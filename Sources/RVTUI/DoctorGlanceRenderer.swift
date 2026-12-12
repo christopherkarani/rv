@@ -124,6 +124,9 @@ public struct DoctorGlanceRenderer: Sendable {
         } else {
             lines.append(row("rvd", Self.noted(service, model.checks, .rvd)))
         }
+        if let uptime = model.rvdUptime {
+            lines.append(String(repeating: " ", count: 12) + ink.detail(uptime))
+        }
         if let health = model.rvdHealth {
             lines.append(String(repeating: " ", count: 12) + ink.detail("last day: " + health))
         }

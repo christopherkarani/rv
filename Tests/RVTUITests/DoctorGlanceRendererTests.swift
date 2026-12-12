@@ -45,6 +45,16 @@ struct DoctorGlanceRendererTests {
         #expect(quiet.contains { $0.contains("last day") } == false)
     }
 
+    @Test func rvdsUptimeShowsUnderItsRow() {
+        var model = Self.healthy
+        model.rvdUptime = "rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart"
+        model.rvdHealth = "2 stalls (longest 4.0 s)"
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(model, palette: colorOffPalette)
+        let row = lines.firstIndex(of: "  rvd       running")
+        #expect(row.map { lines[$0 + 1] } == "            rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart")
+        #expect(row.map { lines[$0 + 2] } == "            last day: 2 stalls (longest 4.0 s)")
+    }
+
     @Test func aDownServiceLeadsWithItsFix() {
         let model = Self.model(service: .down, hosts: [
             DoctorHostView(host: .claude, state: .wired), DoctorHostView(host: .cursor, state: .absentFile),

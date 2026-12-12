@@ -71,6 +71,15 @@ public final class HookDeadline: Sendable {
         }
     }
 
+    /// True once the budget has passed: the hook has stopped waiting. Unlike
+    /// `permitsSideEffects` it trips nothing, so it is safe to ask from the
+    /// Dispatch thread a check runs on (`HookCutoff`).
+    var hasPassed: Bool { now() >= expiresAt }
+
+    /// The deadline this work serves: bound on the request's task, or
+    /// rebound by `JudgeOffload` on the Dispatch thread that runs its checks.
+    static var serving: HookDeadline? { current ?? JudgeOffload.hookCall }
+
     /// True once any check found the budget spent: the reply must not claim
     /// effects (pending row, unlock code) that were skipped.
     public var hasTripped: Bool { state.withLock { $0.tripped } }

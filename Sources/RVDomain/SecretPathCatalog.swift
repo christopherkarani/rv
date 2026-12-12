@@ -60,10 +60,20 @@ public struct SecretPathMatch: Sendable, Equatable, Codable {
 }
 
 public struct SecretPathCatalog: Sendable, Equatable {
-    public var rules: [SecretPathRule]
+    public var rules: [SecretPathRule] {
+        didSet { folded = rules.map { FoldedSecretPathKind($0.kind) } }
+    }
+    /// `rules`' kinds with their names folded once, in rule order: the
+    /// catalog is asked about many paths per evaluation.
+    private var folded: [FoldedSecretPathKind]
 
     package init(rules: [SecretPathRule]) {
         self.rules = rules
+        self.folded = rules.map { FoldedSecretPathKind($0.kind) }
+    }
+
+    public static func == (lhs: SecretPathCatalog, rhs: SecretPathCatalog) -> Bool {
+        lhs.rules == rhs.rules
     }
 
     public static let empty = SecretPathCatalog(rules: [])
@@ -72,8 +82,14 @@ public struct SecretPathCatalog: Sendable, Equatable {
 
     /// First configured rule that matches `path`. Reused by the secret-path
     /// guard and the filesystem analyzer — not a second scanner.
+    /// Same answer as `rules.first { $0.kind.matches(path) }`; the path is
+    /// folded and split once, not once per rule.
     public func firstMatch(of path: String) -> SecretPathRule? {
-        rules.first { $0.kind.matches(path) }
+        var probe = FoldedSecretPath(path)
+        for index in rules.indices where folded[index].matches(&probe) {
+            return rules[index]
+        }
+        return nil
     }
 }
 
