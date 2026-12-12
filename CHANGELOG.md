@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- A quiet log. Commands the lean stop list lets run (a plain `git push`, cleanup inside the project, writes outside it that delete nothing, the disk-admin rules that lose no data) are no longer counted or listed as near misses: `rv log`, bare `rv`'s status, rv term and the week leave them out, so "would stop" again means watch mode let something through. `rv log --all` still lists every one. New rows carry `"lean": true` in the denial ledger and the decision log's `would_be`, and `detail.lean: "true"` on their `command.observed` audit event (the chain still records each one); rows written before this are shown as before.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed

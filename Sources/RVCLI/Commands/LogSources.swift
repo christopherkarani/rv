@@ -15,11 +15,17 @@ import RVPresentation
 /// before the log began. With no decision log (an older rvd, or
 /// `decisions.enabled: false`) the ledger is the source, without commands.
 enum LogSources {
+    ///
+    /// Commands the lean stop list let run under guard (`LeanStops`) are
+    /// not near misses: they are left out unless `leanCuts` (`rv log --all`).
     static func entries(
-        ledger: [DenialLedgerRecord], decisions: DecisionLogStops?, home: HomePath?
+        ledger: [DenialLedgerRecord], decisions: DecisionLogStops?, home: HomePath?, leanCuts: Bool = true
     ) -> [LogEntry] {
+        let ledger = leanCuts ? ledger : ledger.filter { $0.lean == false }
         guard let decisions else { return ledger.map { entry($0) } }
-        let listed = decisions.records.compactMap { entry($0, home: home) }
+        let listed = decisions.records
+            .filter { leanCuts || $0.wouldBe?.isLeanCut != true }
+            .compactMap { entry($0, home: home) }
         let ids = Set(decisions.records.compactMap(\.id))
         let missing = ledger.filter { record in
             if let id = record.id { return ids.contains(id) == false }
