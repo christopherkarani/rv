@@ -155,7 +155,7 @@ struct ClaudeAdapterHookTests {
             spend: ("", 0),
             confirm: "yes"
         )
-        try expectClaudeDeny(result, reason: resetHardReason)
+        try expectClaudeDeny(result, reason: resetHardAgentText)
         #expect(result.spawnCount == 1)
         #expect(result.stdout.contains("ruleId") == false)
         #expect(result.stdout.contains("packId") == false)
@@ -174,7 +174,8 @@ struct ClaudeAdapterHookTests {
             confirm: "yes",
             environment: ["CLAUDE_CODE_SESSION_ATTENDED": "1"]
         )
-        try expectClaudeDeny(result, reason: resetHardReason)
+        // The fixture is rv's own Claude reply: the agent's voice.
+        try expectClaudeDeny(result, reason: resetHardAgentText)
         #expect(result.stdout.contains("rv could not check this call") == false)
     }
 

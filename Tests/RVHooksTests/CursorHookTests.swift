@@ -310,12 +310,11 @@ func cursorDecode_grepCwdWideBenignIsForeign(input: String) {
         using: CursorHostCodec(),
         intent: .firstCall(verdict: .ask, unlockCode: nil)
     )
-    try assertCursorHonorPath(
-        wire,
-        reason: hostDenyLine(command: command, deny: deny, kind: .ask(recorded: true))
-    )
+    let card = stopCard(
+        command: command, deny: deny, kind: .ask(recorded: true), unlock: nil, voice: .plain, host: .cursor)
+    try assertCursorHonorPath(wire, reason: card.personText, agentMessage: card.agentText)
     #expect(HostNativeAsk.leftoverAskIsPermit == false)
-    #expect(wire.stdout.contains("\\nwho     ask "))
+    #expect(hasOwnerStep(wire.stdout))
     #expect(wire.stdout.contains("\"permission\":\"ask\"") == false)
     #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
 }
@@ -335,7 +334,7 @@ func cursorDecode_grepCwdWideBenignIsForeign(input: String) {
         command: ShellCommand(rawValue: "git reset --hard"),
         using: CursorHostCodec()
     )
-    try assertCursorHonorPath(wire, reason: resetHardHostDeny)
+    try assertCursorHonorPath(wire, reason: resetHardPersonText, agentMessage: resetHardAgentText)
 }
 
 @Test func cursorHookWire_malformedDenies() async throws {
@@ -375,8 +374,8 @@ func cursorDecode_grepCwdWideBenignIsForeign(input: String) {
     #expect(json["permission"] as? String == "deny")
     #expect(wire.exitCode == 0)
     #expect(wire.stdout.contains("\"permission\":\"ask\"") == false)
-    #expect(json["agent_message"] as? String == json["user_message"] as? String)
-    #expect((json["user_message"] as? String)?.contains("\nwho     ask ") == true)
+    #expect(json["agent_message"] as? String != json["user_message"] as? String)
+    #expect(hasOwnerStep((json["user_message"] as? String) ?? ""))
 }
 
 @Test func cursorDecode_readsCwdSessionAndProposedAction() throws {

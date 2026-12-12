@@ -137,20 +137,23 @@ struct SaferCommandModeTests {
         let mdadm = try #require(try Self.saferCommands().first { $0.rule == "system.disk:mdadm-zero-superblock" })
         #expect(await Self.allowsInBothModes(mdadm.command, cwd: cwd, home: home) == false)
         let zero = try await stop("mdadm --zero-superblock /dev/sdb1")
-        #expect(zero.contains("system.disk/mdadm-zero-superblock"), "\(zero)")
-        #expect(zero.contains("\\nsafer   ") == false, "\(zero)")
+        #expect(zero.contains("\"ruleId\":\"system.disk:mdadm-zero-superblock\""), "\(zero)")
+        #expect(zero.contains("Do now:") == false && zero.contains("Safer  ") == false, "\(zero)")
         let reset = try await stop("git reset --hard")
-        #expect(reset.contains("core.git/reset-hard"), "\(reset)")
-        #expect(reset.contains("\\nsafer   git status\\n"), "\(reset)")
+        #expect(reset.contains("\"ruleId\":\"core.git:reset-hard\""), "\(reset)")
+        #expect(reset.contains("\\n  Safer  git stash\\n"), "\(reset)")
+        #expect(reset.contains("Do now:  git stash  ("), "\(reset)")
     }
 
     @Test func liveVoiceReadsTheBundledAdvice() throws {
         let resetHard = try #require(RuleID(rawValue: "core.git:reset-hard"))
-        #expect(StopVoice.live.advice(resetHard)?.saferCommand == "git status")
+        #expect(StopVoice.live.advice(resetHard)?.saferCommand == "git stash")
         let rmRf = try #require(RuleID(rawValue: "core.filesystem:rm-rf-root-home"))
         #expect(StopVoice.live.advice(rmRf)?.whoActs?.hasPrefix("you") == true)
-        // A builtin, an indeterminate id or an unknown pack has no pack JSON.
-        #expect(StopVoice.live.advice(ActionPolicyEngine.Builtin.remoteBranchAsk.ruleID) == nil)
+        // A builtin has no pack JSON: rv's own advice gives only its harm.
+        #expect(StopVoice.live.advice(ActionPolicyEngine.Builtin.remoteBranchAsk.ruleID)?.saferCommand == nil)
+        #expect(StopVoice.live.advice(ActionPolicyEngine.Builtin.remoteBranchAsk.ruleID)?.harm != nil)
+        // An indeterminate id or an unknown pack has none.
         #expect(StopVoice.live.advice(RuleID(pack: PackID(rawValue: "no.such-pack"), pattern: "x")) == nil)
         #expect(StopVoice.live.advice(RuleID(pack: PackID(rawValue: "../core.git"), pattern: "reset-hard")) == nil)
     }

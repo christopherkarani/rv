@@ -20,7 +20,7 @@ struct StopStreakTests {
     @Test func firstAndSecondStops_carryNoNote() throws {
         for streak in [0, 1, 2] {
             let text = try #require(Self.text(streak: streak))
-            #expect(text.contains("\nagain ") == false)
+            #expect(text.contains("\nagain ") == false && text.contains("\nAgain:") == false)
         }
         #expect(stopStreakNote(2) == nil)
     }
@@ -28,9 +28,10 @@ struct StopStreakTests {
     @Test func thirdStop_saysSoCalmlyBeforeWho() throws {
         let text = try #require(Self.text(streak: 3))
         let lines = text.split(separator: "\n").map(String.init)
-        #expect(lines.suffix(2).first == "again   3 tries stopped by this rule. Rephrasing won't get through.")
-        #expect(lines.last?.hasPrefix("who     ") == true)
-        #expect(try #require(Self.text(streak: 7)).contains("again   7 tries stopped by this rule."))
+        // The card: headline, the agent's first line, then the note.
+        #expect(lines[2] == "Again:   3 tries stopped by this rule. Rephrasing won't get through.")
+        #expect(text.contains("\nYou:     "))
+        #expect(try #require(Self.text(streak: 7)).contains("Again:   7 tries stopped by this rule."))
     }
 
     /// Acceptance: still one instruction, the rule id, and no way past.
@@ -41,19 +42,22 @@ struct StopStreakTests {
     ])
     func noteAddsNoSecondInstruction(_ result: EvaluationResult) throws {
         let text = try #require(Self.text(streak: 3, result: result, command: "rv uninstall"))
-        #expect(text.components(separatedBy: "\nwho ").count == 2)
-        #expect(text.contains("\nagain ") == true)
-        let again = try #require(text.split(separator: "\n").first { $0.hasPrefix("again") })
+        // A rule's stop is a card (one `You:` line); an unfinished check
+        // keeps one `who` line.
+        let steps = text.components(separatedBy: "\nwho ").count + text.components(separatedBy: "\nYou:  ").count
+        #expect(steps == 3)
+        #expect(text.contains("\nagain ") || text.contains("\nAgain:  "))
+        let again = try #require(text.split(separator: "\n").first { $0.lowercased().hasPrefix("again") })
         #expect(again.contains("rv ") == false)
         #expect(again.contains("allow-once") == false && again.contains("unlock") == false)
     }
 
     @Test func fileStop_carriesTheNoteToo() {
-        let text = fileStopNotice(
+        let text = hostFileDenyLine(
             path: FileToolPath(rawValue: "/Users/c/.ssh/id_ed25519"),
             deny: Deny(ruleID: RuleID(pack: .coreSecrets, pattern: "ssh-key"), reason: "x"),
-            voice: StopVoice(owner: .unknown, streak: 4)).text
-        #expect(text.contains("\nagain   4 tries stopped by this rule."))
+            voice: StopVoice(owner: .unknown, streak: 4))
+        #expect(text.contains("\nAgain:   4 tries stopped by this rule."))
     }
 
     // MARK: - Counting through the hook door

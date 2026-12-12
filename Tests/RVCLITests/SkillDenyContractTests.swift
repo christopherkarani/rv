@@ -80,15 +80,14 @@ private func cannedDenyResult(command: String, ruleID: RuleID, reason: String) -
             #expect(vm.fact.contains(needle) == true, Comment(rawValue: row.id))
         }
 
-        // B1: every stop is one shape: verdict + command + rule id, why,
-        // and one who line that never names an unlock.
+        // The launch stop card, as a host that shows one text reads it: the
+        // harm, the agent's instructions, and one `You:` line for the
+        // person; with no code minted, no unlock anywhere.
         let text = try #require(hostDenyText(from: result, command: shell), Comment(rawValue: row.id))
         let stopLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        #expect(stopLines.count == 3, Comment(rawValue: row.id))
-        #expect(stopLines.first?.hasPrefix("✕ Stopped   ") == true, Comment(rawValue: row.id))
-        #expect(stopLines.first?.hasSuffix(" (\(ruleID.slashDisplay))") == true, Comment(rawValue: row.id))
-        #expect(stopLines.dropFirst().first?.hasPrefix("why     ") == true, Comment(rawValue: row.id))
-        #expect(stopLines.last?.hasPrefix("who     ask ") == true, Comment(rawValue: row.id))
+        #expect(stopLines.first?.hasPrefix("✕ Stopped · ") == true, Comment(rawValue: row.id))
+        #expect(stopLines.contains { $0.hasPrefix("rv stopped this") }, Comment(rawValue: row.id))
+        #expect(stopLines.filter { $0.hasPrefix("You:     ") }.count == 1, Comment(rawValue: row.id))
         #expect(text.contains("═") == false, Comment(rawValue: row.id))
         #expect(text.contains("┌") == false, Comment(rawValue: row.id))
         let body = stopLines.dropFirst().joined(separator: "\n")

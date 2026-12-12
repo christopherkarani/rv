@@ -21,13 +21,14 @@ struct HostAskHookTests {
         #expect(json["decision"] as? String != "allow")
         #expect(wire.exitCode == host.denyExitCode, "\(host)")
         #expect(wire.stdout.isEmpty == false)
-        #expect(wire.stdout.contains("\\nwho     ask "), "\(host)")
+        #expect(hasOwnerStep(wire.stdout), "\(host)")
         #expect(wire.stdout.contains("\"continuation\":\"hostNative\"") == false)
         if host == .codex {
             #expect(json["decision"] as? String == "block")
         } else if host == .cursor {
             #expect(json["permission"] as? String == "deny")
-            #expect(json["agent_message"] as? String == json["user_message"] as? String)
+            #expect(json["agent_message"] as? String != json["user_message"] as? String)
+            #expect((json["agent_message"] as? String)?.hasPrefix("rv stopped this") == true)
         } else if host == .claude {
             let specific = json["hookSpecificOutput"] as? [String: Any]
             #expect(specific?["permissionDecision"] as? String == "deny")
@@ -57,7 +58,7 @@ struct HostAskHookTests {
         )
         #expect(wire.exitCode == host.denyExitCode, "\(host)")
         #expect(wire.stdout.isEmpty == false)
-        #expect(wire.stdout.contains("\\nwho     ask "), "\(host)")
+        #expect(hasOwnerStep(wire.stdout), "\(host)")
         #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
         #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
         #expect(wire.stdout.contains("\"continuation\":\"hostNative\"") == false)
@@ -75,7 +76,7 @@ struct HostAskHookTests {
         #expect(json["decision"] as? String == "deny")
         #expect(wire.exitCode == 1)
         #expect(wire.stdout.isEmpty == false)
-        #expect(wire.stdout.contains("\\nwho     ask "))
+        #expect(hasOwnerStep(wire.stdout))
         #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
         #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
         #expect(wire.stdout.contains("\"continuation\":\"hostNative\"") == false)
@@ -94,7 +95,7 @@ struct HostAskHookTests {
         #expect(specific?["permissionDecision"] as? String == "deny")
         #expect(wire.exitCode == 0)
         #expect(wire.stdout.isEmpty == false)
-        #expect((json["systemMessage"] as? String)?.contains("\nwho     ask ") == true)
+        #expect(hasOwnerStep((json["systemMessage"] as? String) ?? ""))
         #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
         #expect(wire.stdout.contains("\"permissionDecision\":\"allow\"") == false)
         #expect(wire.stdout.contains("stopReason") == false)
@@ -111,9 +112,9 @@ struct HostAskHookTests {
         )
         #expect(json["decision"] as? String == "deny")
         #expect(wire.exitCode == 0)
-        #expect(wire.stdout.contains("\\nwho     ask "))
+        #expect(hasOwnerStep(wire.stdout))
         let text = json["reason"] as? String ?? ""
-        #expect(text.contains("\nwhy     destroys uncommitted changes\n"))
+        #expect(text.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
         #expect(text.contains("Terminal") == false)
     }
 

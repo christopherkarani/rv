@@ -254,9 +254,52 @@ struct RuleGuidanceTests {
         for document in try PackRegistry.loadAllDocuments() {
             for guidance in document.guidance {
                 guard let safer = guidance.saferCommand else { continue }
+                if Self.approvedWritingSafer[guidance.ruleID.rawValue] == safer { continue }
                 #expect(writes(safer) == false, "\(guidance.ruleID.rawValue) suggests \(safer), which writes")
             }
         }
+    }
+
+    /// Safer commands that write, each approved by name for the launch stop
+    /// card: `git stash` sets uncommitted work aside instead of throwing it
+    /// away (`git stash pop` brings it back). They still pass the gate
+    /// above (packs and door allow them). Pinned so the set cannot grow
+    /// silently. (The card's other new entry, `curl -fsSL URL -o
+    /// install.sh`, is read off the stopped command, not pack JSON:
+    /// `DownloadPipeStopTests` vets it through the door.)
+    static let approvedWritingSafer: [String: String] = [
+        "core.git:reset-hard": "git stash",
+    ]
+
+    @Test func approvedWritingSafer_isExactlyWhatThePacksCarry() throws {
+        let catalog = try PackRegistry.loadRuleGuidance()
+        for (rule, safer) in Self.approvedWritingSafer {
+            let guidance = try #require(RuleID(rawValue: rule).flatMap { catalog[$0] })
+            #expect(guidance.saferCommand == safer)
+            #expect(guidance.saferNote?.isEmpty == false, "\(rule) says what its writing safer command does")
+        }
+    }
+
+    /// A stop card's headline: a few plain words saying what would have
+    /// happened, never a rule id or a way past rv.
+    @Test func everyHarm_isShortAndPlain() throws {
+        var count = 0
+        for document in try PackRegistry.loadAllDocuments() {
+            for guidance in document.guidance {
+                for text in [guidance.harm, guidance.saferNote].compactMap({ $0 }) {
+                    count += 1
+                    let id = guidance.ruleID.rawValue
+                    #expect(text.split(separator: " ").count <= 9, "\(id): \(text)")
+                    #expect(text.first?.isLowercase == true, "\(id): \(text)")
+                    #expect(text.hasSuffix(".") == false, "\(id): \(text)")
+                    #expect(text.contains("unlock") == false && text.contains(":") == false, "\(id): \(text)")
+                }
+                if guidance.saferNote != nil {
+                    #expect(guidance.saferCommand != nil, "\(guidance.ruleID.rawValue) notes a safer command it lacks")
+                }
+            }
+        }
+        #expect(count >= 19)
     }
 
     static let ownFiles = "you, in your own terminal, after checking what is in it"

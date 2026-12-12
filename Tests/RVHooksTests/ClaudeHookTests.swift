@@ -182,11 +182,14 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     let parsed = try claudeDenyObject(wire.stdout)
     #expect(wire.stdout.contains("\"permissionDecision\":\"deny\""))
     #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
-    #expect(parsed.systemMessage == resetHardHostDeny)
-    #expect(parsed.permissionDecisionReason == resetHardHostDeny)
+    // Two voices: the person's card in systemMessage, the agent's
+    // instructions in permissionDecisionReason.
+    #expect(parsed.systemMessage == resetHardPersonText)
+    #expect(parsed.permissionDecisionReason == resetHardAgentText)
+    #expect(parsed.systemMessage != parsed.permissionDecisionReason)
     #expect(parsed.systemMessage.hasPrefix("Error:") == false)
     #expect(parsed.systemMessage.components(separatedBy: "✕ Stopped").count == 2)
-    #expect(parsed.permissionDecisionReason.components(separatedBy: "\nwho     ").count == 2)
+    #expect(parsed.permissionDecisionReason.contains("✕") == false)
     assertHookDenyHasNoBypassOrEssay(wire.stdout)
 }
 
