@@ -13,7 +13,7 @@ and `rv audit forward` emit, exported by the OCSF schema server for OCSF
 | `application_lifecycle@host.json` | 6002 Application Lifecycle | `runtime.*`, `admission`, `workspace.*`, `agent.*`, `mcp.tool.changed`, `mcp.hosts.ungoverned`, `egress.upload`, `command.override`, `owner.action` |
 | `detection_finding@host+security_control.json` | 2004 Detection Finding | `secret.misuse` |
 | `device_config_state_change@host.json` | 5019 Device Config State Change | `policy.changed`, `policy.managed`, `config.changed` |
-| `network_activity@host+security_control.json` | 4001 Network Activity | `egress.denied`, `egress.observed` |
+| `network_activity@host+security_control.json` | 4001 Network Activity | `egress.denied`, `egress.observed`, `egress.allowed` |
 | `process_activity@host+security_control.json` | 1007 Process Activity | `command.denied`, `command.observed` |
 
 Each file is a class export: the class, every object it references

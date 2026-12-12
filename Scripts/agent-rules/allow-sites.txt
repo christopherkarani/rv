@@ -29,4 +29,5 @@ Sources/RVService/JudgePoolPort.swift 1 | enumeration of judge actions; not a ve
 Sources/RVService/PackProbe.swift 1 | label for a pack's own allow example in a probe failure; not a verdict
 Sources/RVTUI/PacksRenderer.swift 1 | UI emphasis colour for an enabled pack; not a verdict
 Sources/RVTerm/TermState.swift 1 | the owner pressed allow on a pending ask in rv term
+Sources/RVTerm/TermRunState.swift 1 | the owner pressed allow on this box run's pending ask on its run page in rv term
 Sources/RVHooks/HookProofWire.swift 5 | reads a hook's answer to rv's own rm -rf ~ proof; an allow here is a failed proof (not proved), never a verdict

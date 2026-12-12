@@ -9,9 +9,15 @@ import Testing
 struct BoxTurnsTests {
     // MARK: wire
 
-    @Test func theMacMayAskForListAndUndoOnly() {
+    @Test func theMacMayAskForListUndoAndNowOnly() {
         #expect(BoxTurnVerb.requested("list") == .list)
         #expect(BoxTurnVerb.requested("undo") == .undo)
+        #expect(BoxTurnVerb.requested("now") == .now)
+        #expect(BoxTurnVerb.requested("mark") == nil)
+        #expect(BoxTurnVerb.now.guestArguments == ["/usr/local/bin/rv-box-turns", "now"])
+        #expect(BoxTurnVerb.now.guestArguments(seat: "codex-1") == ["/usr/local/bin/rv-box-turns", "--seat", "codex-1", "now"])
+        let request = BoxAttachRequest.turn(project: "/p", verb: .now, seat: "codex-1")
+        #expect(request.turnTarget?.verb == .now && request.turnTarget?.seat == "codex-1")
         #expect(BoxTurnVerb.requested("start") == nil)
         #expect(BoxTurnVerb.requested("checkpoint") == nil)
         #expect(BoxTurnVerb.requested(nil) == nil)
@@ -78,8 +84,11 @@ struct BoxTurnsTests {
 
     // MARK: hooks
 
-    @Test func claudeGetsStopAndSessionStartHooksOnce_besideTheUsersOwn() throws {
-        let user: [String: Any] = ["hooks": ["Stop": [["hooks": [["type": "command", "command": "say done"]]]]]]
+    @Test func claudeGetsStopSessionStartAndPromptHooksOnce_besideTheUsersOwn() throws {
+        let user: [String: Any] = ["hooks": [
+            "Stop": [["hooks": [["type": "command", "command": "say done"]]]],
+            "UserPromptSubmit": [["hooks": [["type": "command", "command": "say go"]]]],
+        ]]
         let once = BoxTurnHooks.claude(user)
         let twice = BoxTurnHooks.claude(once)
         let stop = try #require((twice["hooks"] as? [String: Any])?["Stop"] as? [[String: Any]])
@@ -87,6 +96,12 @@ struct BoxTurnsTests {
         #expect(commands == ["say done", BoxTurnVerb.hookCommand])
         let start = try #require((twice["hooks"] as? [String: Any])?["SessionStart"] as? [[String: Any]])
         #expect(start.count == 1)
+        let prompt = try #require((twice["hooks"] as? [String: Any])?["UserPromptSubmit"] as? [[String: Any]])
+        let promptHooks = prompt.flatMap { $0["hooks"] as? [[String: Any]] ?? [] }
+        #expect(promptHooks.compactMap { $0["command"] as? String } == ["say go", BoxTurnVerb.busyHookCommand])
+        #expect(promptHooks.last?["timeout"] as? Int == 10)
+        #expect(BoxTurnVerb.busyHookCommand
+            == "[ ! -x /usr/local/bin/rv-box-turns ] || /usr/local/bin/rv-box-turns mark busy 2>/dev/null || true")
         #expect(BoxTurnVerb.hookCommand.hasPrefix("[ ! -x /usr/local/bin/rv-box-turns ] ||"))
     }
 
@@ -148,6 +163,8 @@ struct BoxTurnsTests {
             BoxAgentLaunchPlanTests.input(.codex, login: nil, lease: [:]), source: BoxAgentLaunchPlanTests.source())
         let config = String(decoding: try #require(codex.home.file(".codex/config.toml")).contents, as: UTF8.self)
         #expect(config.hasPrefix(BoxTurnHooks.codexNotifyLine + "\n"))
+        // Codex has no prompt hook: busy and idle come from checkpoints.
+        #expect(config.contains("mark busy") == false)
         #expect(config.hasSuffix("[projects.\"/Users/ada/app\"]\ntrust_level = \"trusted\"\n"))
 
         let agy = BoxAgentLaunchPlan.plan(
@@ -193,6 +210,43 @@ struct BoxTurnsTests {
             setAside: 2))
         #expect(BoxTurns.outcome(verb: .undo, status: 3, stdout: "nothing\n", stderr: "") == .nothing)
         #expect(BoxTurns.outcome(verb: .undo, status: 69, stdout: "", stderr: "") == .notRunning)
+    }
+
+    @Test func logReadsEveryBusyAndIdleMark() {
+        #expect(BoxTurns.marks(status: 0, stdout: "mark\tbusy\t1800000000\nmark\tidle\t1800000060\n")
+            == [BoxTurnMark(busy: true, at: Date(timeIntervalSince1970: 1_800_000_000)),
+                BoxTurnMark(busy: false, at: Date(timeIntervalSince1970: 1_800_000_060))])
+        #expect(BoxTurns.marks(status: 0, stdout: "") == [])
+        #expect(BoxTurns.marks(status: 0, stdout: "mark\tmaybe\t1\n") == nil)
+        #expect(BoxTurns.marks(status: 0, stdout: "mark\tbusy\t-4\n") == nil)
+        #expect(BoxTurns.marks(status: 1, stdout: "") == nil)
+        #expect(BoxTurnVerb.log.guestArguments == [BoxTurnVerb.guestPath, "log"])
+    }
+
+    @Test func nowReadsBusyIdleAndWhatChanged() {
+        #expect(BoxTurns.now(status: 0, stdout: "now\tbusy\t1800000000\t5\tsrc/a.swift, src/b.swift, README\n")
+            == BoxTurnNow(state: .busy, since: Date(timeIntervalSince1970: 1_800_000_000), files: 5,
+                          names: ["src/a.swift", "src/b.swift", "README"]))
+        #expect(BoxTurns.now(status: 0, stdout: "now\tidle\t1800000000\t0\t\n")
+            == BoxTurnNow(state: .idle, since: Date(timeIntervalSince1970: 1_800_000_000), files: 0, names: []))
+        #expect(BoxTurns.now(status: 0, stdout: "now\tunknown\t\t2\ta, b\n")
+            == BoxTurnNow(state: .unknown, since: nil, files: 2, names: ["a", "b"]))
+    }
+
+    /// Fail closed: a `now` answer that does not read is no answer.
+    @Test func nowRefusesAnythingElse() {
+        for (status, out) in [
+            (Int32(0), ""), (0, "now\tbusy\t1\t0\t\nnow\tbusy\t1\t0\t\n"), (1, "now\tbusy\t1\t0\t\n"),
+            (69, ""), (0, "now\tbusy\t\t0\t\n"), (0, "now\tunknown\t5\t0\t\n"), (0, "now\tasleep\t1\t0\t\n"),
+            (0, "now\tidle\t-1\t0\t\n"), (0, "now\tidle\t1\t-2\t\n"), (0, "now\tidle\t1\tmany\t\n"),
+            (0, "now\tidle\t1\t0\n"), (0, "turn\t1\t1\tturn\t1\tx\n"), (0, "now\tidle\t1\t1\ta, b\n"),
+            (0, "now\tidle\t1\t9\ta, b, c, d\n"),
+            (0, "now\tidle\t1\t1\t" + String(repeating: "x", count: 513) + "\n"),
+        ] {
+            #expect(BoxTurns.now(status: status, stdout: out) == nil, "\(status) \(out.debugDescription)")
+        }
+        #expect(BoxTurns.outcome(verb: .now, status: 0, stdout: "now\tidle\t1\t0\t\n", stderr: "")
+            == .failed("the box's turn record answered 0"))
     }
 
     /// Fail closed: nothing reads as success the guest did not report.

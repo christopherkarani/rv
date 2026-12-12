@@ -1,0 +1,159 @@
+import Foundation
+import RVHistory
+
+/// One thing that crossed the box wall: a site reached, a key used through
+/// rv's gateway, a GitHub call, an upload stopped. Repeats fold into one
+/// line that counts (`×14`), so a busy run stays readable.
+public struct TermWallLine: Equatable, Sendable {
+    public enum Kind: String, Equatable, Sendable {
+        case net
+        case key
+        case gh
+        case upload
+    }
+
+    public enum Verdict: Equatable, Sendable {
+        /// ✓ It went through.
+        case ran
+        /// ◐ It went through, and rv would stop it once it enforces.
+        case wouldStop
+        /// ✕ rv stopped it.
+        case stopped
+    }
+
+    /// The runtime it belongs to, else its workspace session (an upload
+    /// row names only the workspace). Lowercased.
+    public var owner: String
+    /// The newest time it happened.
+    public var time: Date
+    public var kind: Kind
+    public var verdict: Verdict
+    /// Shown bright: the host, the key's name, `GET /repos/…`.
+    public var subject: String
+    /// Shown grey after the subject: `→ api.openai.com`, `upload stopped`.
+    public var note: String?
+    /// Shown grey at the right: `200`, `first call`, `18 KB`.
+    public var detail: String?
+    /// How many times it happened.
+    public var count: Int
+    /// Lines with the same key fold into one; nil never folds.
+    public var foldKey: String?
+
+    public init(
+        owner: String, time: Date, kind: Kind, verdict: Verdict = .ran, subject: String, note: String? = nil,
+        detail: String? = nil, count: Int = 1, foldKey: String? = nil
+    ) {
+        self.owner = owner.lowercased()
+        self.time = time
+        self.kind = kind
+        self.verdict = verdict
+        self.subject = subject
+        self.note = note
+        self.detail = detail
+        self.count = count
+        self.foldKey = foldKey
+    }
+}
+
+/// Audit events, read as wall lines. Only rows rv wrote for a contained
+/// runtime or workspace count; a host agent's rows stay in Stream. An
+/// egress denial names neither (rv's denial log has no ids): the ledger
+/// credits it to the one box running then, or to none.
+public enum TermWall {
+    /// The secret rv's GitHub relay uses for `gh` in the box.
+    public static let githubSecret = "RV_GH_GITHUB"
+
+    public static func line(_ event: AuditEvent) -> TermWallLine? {
+        let owner = (event.runtime ?? event.workspace ?? "").lowercased()
+        // An untagged denial counts only from rv's proxy denial log, never
+        // from an MCP server's sandbox.
+        guard !owner.isEmpty || (event.kind == .egressDenied && event.source.hasPrefix("egress-denials")) else {
+            return nil
+        }
+        let runtime = owner
+        let denied = event.decision == .denied
+        let subject = TermText.clean(event.subject)
+        switch event.kind {
+        case .egressAllowed:
+            return TermWallLine(owner: runtime, time: event.time, kind: .net, subject: subject,
+                                detail: "first call", foldKey: "net:\(subject)")
+        case .egressDenied:
+            return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .stopped, subject: subject,
+                                note: "stopped")
+        case .egressObserved:
+            return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .wouldStop, subject: subject,
+                                note: "would stop", foldKey: "observed:\(subject)")
+        case .egressUpload:
+            guard denied else { return nil }
+            return TermWallLine(owner: runtime, time: event.time, kind: .upload, verdict: .stopped, subject: subject,
+                                note: "upload stopped", detail: event.detail["bytes"].flatMap(Int.init).map(bytes))
+        case .secretUse:
+            guard event.detail["event"] != "refresh", event.detail["stage"] != "forward",
+                event.detail["event"] != "forward"
+            else { return nil }
+            let status = event.detail["upstreamStatus"] ?? event.detail["status"]
+            if event.subject == githubSecret {
+                let method = event.detail["method"] ?? "GET"
+                let path = TermText.clean(event.detail["path"] ?? "/")
+                return TermWallLine(owner: runtime, time: event.time, kind: .gh, verdict: denied ? .stopped : .ran,
+                                    subject: "\(method) \(path)", note: denied ? "stopped" : nil,
+                                    detail: denied ? nil : status, foldKey: denied ? nil : "gh:\(method) \(path)")
+            }
+            let upstream = event.detail["upstream"].map { "→ \(TermText.clean($0))" }
+            return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: denied ? .stopped : .ran,
+                                subject: subject, note: denied ? "refused" : upstream,
+                                detail: denied ? nil : status, foldKey: denied ? nil : "key:\(subject)")
+        case .secretMisuse:
+            return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: .stopped, subject: subject,
+                                note: "misuse stopped")
+        default:
+            return nil
+        }
+    }
+
+    /// `18 KB`.
+    static func bytes(_ count: Int) -> String {
+        if count < 1_024 { return "\(count) B" }
+        if count < 1_048_576 { return "\(count / 1_024) KB" }
+        return "\(count / 1_048_576) MB"
+    }
+}
+
+/// Wall lines per owner, folded and bounded.
+public struct TermWallStore: Equatable, Sendable {
+    /// Lines kept per owner.
+    public static let limit = 400
+    public private(set) var byOwner: [String: [TermWallLine]] = [:]
+
+    public init() {}
+
+    public mutating func add(_ line: TermWallLine) {
+        var lines = byOwner[line.owner] ?? []
+        if let key = line.foldKey, let index = lines.lastIndex(where: { $0.foldKey == key }) {
+            var folded = lines.remove(at: index)
+            folded.count += line.count
+            folded.time = max(folded.time, line.time)
+            if line.kind != .net { folded.detail = line.detail ?? folded.detail }
+            lines.append(folded)
+        } else {
+            lines.append(line)
+        }
+        lines.sort { $0.time < $1.time }
+        if lines.count > Self.limit { lines.removeFirst(lines.count - Self.limit) }
+        byOwner[line.owner] = lines
+    }
+
+    public func lines(for owner: String) -> [TermWallLine] {
+        byOwner[owner.lowercased()] ?? []
+    }
+}
+
+/// Text from records, made safe for a terminal cell: no control
+/// characters, no escapes.
+public enum TermText {
+    public static func clean(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.map {
+            $0.properties.generalCategory == .control || $0.properties.generalCategory == .format ? " " : $0
+        }))
+    }
+}
