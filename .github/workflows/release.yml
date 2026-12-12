@@ -202,7 +202,7 @@ jobs:
         run: |
           set -euo pipefail
           stage/rv-cli --help > /tmp/rv-cli-help.txt
-          grep -q 'setup' /tmp/rv-cli-help.txt
+          grep -q 'undo' /tmp/rv-cli-help.txt
           stage/rvd --version > /tmp/rvd-version.txt
           grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' /tmp/rvd-version.txt
           set +e
@@ -301,7 +301,7 @@ jobs:
             esac
           done
           "$stage/rv-cli" --help > /tmp/rv-cli-help.txt || { echo "::error::rv-cli --help exited $?"; cat /tmp/rv-cli-help.txt; exit 1; }
-          grep -q 'setup' /tmp/rv-cli-help.txt || { echo '::error::smoke check failed: grep -q setup /tmp/rv-cli-help.txt'; cat /tmp/rv-cli-help.txt; exit 1; }
+          grep -q 'undo' /tmp/rv-cli-help.txt || { echo '::error::smoke check failed: grep -q undo /tmp/rv-cli-help.txt'; cat /tmp/rv-cli-help.txt; exit 1; }
           "$stage/rvd" --version > /tmp/rvd-version.txt || { echo "::error::rvd --version exited $?"; exit 1; }
           grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' /tmp/rvd-version.txt || { echo '::error::smoke check failed: rvd --version is not a bare version (a test build says more)'; cat /tmp/rvd-version.txt; exit 1; }
           # No daemon beside the stage: the hook fails closed. With XDG_RUNTIME_DIR
