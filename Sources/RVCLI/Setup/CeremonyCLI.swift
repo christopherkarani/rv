@@ -24,7 +24,7 @@ enum CeremonyCLI {
         return (appearance, animate)
     }
 
-    static func stdoutWriter() -> (String) -> Void {
+    static func stdoutWriter() -> @Sendable (String) -> Void {
         { chunk in
             CommandContext.writeStdout(chunk)
         }

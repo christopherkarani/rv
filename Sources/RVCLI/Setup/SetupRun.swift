@@ -36,11 +36,24 @@ enum SetupRun {
         guardRequest: SetupGuardRequest = .keep,
         clock: any SetupCeremonyClock = ZeroSetupCeremonyClock(),
         animate: Bool = false,
-        write: ((String) -> Void)? = nil,
-        json: Bool = false
+        write: (@Sendable (String) -> Void)? = nil,
+        json: Bool = false,
+        startedAt: Date? = nil
     ) -> SetupOutcome {
+        if ceremonyKind == .rollback {
+            return quietSetup(env, force: force, guardRequest: guardRequest)
+        }
+        if json == false, case .pretty(let palette) = appearance {
+            return prettySetup(
+                env, palette: palette, kind: ceremonyKind, force: force, guardRequest: guardRequest,
+                animate: animate, write: write, startedAt: startedAt)
+        }
         do {
-            let report = try perform(env, force: force, guardRequest: guardRequest)
+            var quiet = QuietSetupPhases()
+            let report = try perform(env, force: force, guardRequest: guardRequest, phases: &quiet).report
+            GuardedAgents.write(
+                Set(HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }),
+                layout: OwnedPaths(home: env.home), files: FileOps(fileManager: env.fileManager))
             let formatted = SetupFormat.stdout(
                 report: report,
                 appearance: appearance,
@@ -70,8 +83,15 @@ enum SetupRun {
             )
         } catch {
             let output = setupFailureOutput(error, command: .setup)
-            return failureOutcome(stderr: output.stderr, exitCode: output.exitCode, json: json)
+            return failureOutcome(stderr: output.stderr, exitCode: setupExitCode(error, output.exitCode), json: json)
         }
+    }
+
+    /// 75 when rvd never answered (install.sh rolls an upgrade back on it),
+    /// otherwise the failure's own code. Setup only: `rv service restart`
+    /// keeps its 69.
+    static func setupExitCode(_ error: SetupError, _ code: Int32) -> Int32 {
+        error.rvdDidNotAnswer ? EX_TEMPFAIL : code
     }
 
     /// `rv.setup.v1` for `rv setup --json`, newline-terminated.
@@ -180,7 +200,7 @@ enum SetupRun {
 
     /// Hooks wired with no service behind them deny every tool call (under
     /// observe they let every call run unchecked); say so.
-    private static func serviceWarning(_ report: SetupReport, observing: Bool) -> String {
+    static func serviceWarning(_ report: SetupReport, observing: Bool) -> String {
         guard let missing = report.serviceSkippedMissingRvd else { return "" }
         let effect = observing ? "hooks will let tool calls run unchecked" : "hooks will deny tool calls"
         return """
@@ -195,7 +215,7 @@ enum SetupRun {
     private static let observeNoticeLine =
         "rv setup: observe mode on: rv logs what it would block instead of blocking (rv blocks lists them)"
 
-    private static func observeNotice(_ request: SetupGuardRequest, env: SetupEnvironment) -> String {
+    static func observeNotice(_ request: SetupGuardRequest, env: SetupEnvironment) -> String {
         guard case .observe = request else { return "" }
         // An unreadable config pins no host: rvd reads it as enforce.
         guard case .entries(let stored) = hostModeStore(env).read() else {
@@ -283,11 +303,13 @@ enum SetupRun {
         )
     }
 
-    private static func perform(
+    static func perform<Phases: SetupPhases>(
         _ env: SetupEnvironment,
         force: Bool,
-        guardRequest: SetupGuardRequest
-    ) throws(SetupError) -> SetupReport {
+        guardRequest: SetupGuardRequest,
+        startsService: Bool = true,
+        phases: inout Phases
+    ) throws(SetupError) -> SetupPerformed {
         var env = env
         try requireInstalledCopy(env)
         try requireTrustedDaemon(env)
@@ -318,7 +340,16 @@ enum SetupRun {
             missingInterpreters: pinInterpreters(
                 installations: installations, offHosts: offHosts, force: force, env: &env)
         )
-        return try HostLifecycle.attach(plan, env: env, layout: layout, files: files)
+        var steps = plan
+        if startsService == false {
+            // The agent watch's run: rvd is already answering; never restart it.
+            steps.steps.removeAll { [.createConfigDirectory, .writeLaunchAgent, .skipLaunchAgent].contains($0) }
+        }
+        let report = try HostLifecycle.attach(steps, env: env, layout: layout, files: files, phases: &phases)
+        if startsService, env.managesService {
+            AgentWatch.install(env: env, layout: layout, files: files)
+        }
+        return SetupPerformed(report: report, before: installations)
     }
 
     /// Interpreters a host's hook this run writes needs that do not run.
@@ -371,8 +402,15 @@ enum SetupRun {
         appearance: CLIAppearance = .robot,
         clock: any SetupCeremonyClock = ZeroSetupCeremonyClock(),
         animate: Bool = false,
-        write: ((String) -> Void)? = nil
+        write: (@Sendable (String) -> Void)? = nil,
+        askDelete: (() -> Bool)? = nil,
+        startedAt: Date? = nil
     ) -> SetupOutcome {
+        if case .pretty(let palette) = appearance {
+            return prettyUninstall(
+                env, removeModels: removeModels, purge: purge, palette: palette, animate: animate, write: write,
+                askDelete: askDelete, startedAt: startedAt ?? Date())
+        }
         do {
             let formatted = try uninstallPerform(
                 env,
