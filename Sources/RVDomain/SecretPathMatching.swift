@@ -73,6 +73,68 @@ extension SecretPathKind {
     }
 }
 
+// MARK: - Pre-folded matching
+
+/// A `SecretPathKind` with its names folded and joined ahead of time.
+/// `matches` answers exactly what `SecretPathKind.matches` answers.
+struct FoldedSecretPathKind: Sendable {
+    private enum Shape: Sendable {
+        case basename(String)
+        case envVariant
+        case homeSuffix(parts: [String], prefixes: [String], isRVConfig: Bool)
+    }
+
+    private let shape: Shape
+
+    init(_ kind: SecretPathKind) {
+        switch kind {
+        case .basename(let name):
+            shape = .basename(foldedPathComponent(name))
+        case .envVariant:
+            shape = .envVariant
+        case .homeSuffix(let parts), .hostAuth(let parts):
+            let folded = parts.map(foldedPathComponent)
+            let joined = folded.joined(separator: "/")
+            let prefixes = ["~/" + joined] + ["$HOME/", "${HOME}/"].map(foldedPathComponent).map { $0 + joined }
+            shape = .homeSuffix(parts: folded, prefixes: prefixes, isRVConfig: folded == rvConfigParts)
+        }
+    }
+
+    func matches(_ path: inout FoldedSecretPath) -> Bool {
+        switch shape {
+        case .basename(let name):
+            return path.last == name
+        case .envVariant:
+            return isEnvVariant(path.last)
+        case .homeSuffix(let parts, let prefixes, let isRVConfig):
+            if isRVConfig, isCageScratchPath(path.folded) { return false }
+            if prefixes.contains(where: { hasPathPrefix(path.folded, prefix: $0) }) { return true }
+            return containsContiguous(path.components, parts)
+        }
+    }
+}
+
+/// One candidate path, folded and split once for every catalog rule.
+struct FoldedSecretPath {
+    let folded: String
+    let last: String
+    private var split: [String]?
+
+    init(_ path: String) {
+        folded = foldedPathComponent(path)
+        last = lastPathComponent(folded)
+    }
+
+    var components: [String] {
+        mutating get {
+            if let split { return split }
+            let made = folded.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            split = made
+            return made
+        }
+    }
+}
+
 // MARK: - Private helpers
 
 private let envVariantExemptions: Set<String> = [

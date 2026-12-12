@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- rvd's hook check does each parse and scan once per call instead of up to eight times: the command's views, alias expansions, unwrap, pack scan, secret-path candidates and the commit check's own scan are shared between the typed pass and the symlink pass, and the secret-path table is folded once instead of per path. An identical command repeated within a minute reuses those derivations too. Every verdict is the same as before, and everything rv reads from disk for a decision (git state, symlinks, cwd, config, rules, grants, the judge) is still read on every call, with every log row written as before.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed
