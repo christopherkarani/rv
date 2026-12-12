@@ -8,6 +8,7 @@ secret gateway's rewrites of them:
 | `rv-fuzz-gateway-request` (`Fuzz/GatewayRequest`) | Secret gateway request head, route, body framing, socket head/chunk reader | `RVIsolationTests` `GatewayRequestFuzzTests` |
 | `rv-fuzz-tls-client-hello` (`Fuzz/TLSClientHello`) | Egress proxy ClientHello record reader, SNI `tlsServerName`, `checkSNI`, CONNECT / absolute-URI request lines | `RVIsolationTests` `ClientHelloFuzzTests` |
 | `rv-fuzz-normalize` (`Fuzz/Normalize`) | `Normalize`, pin `evaluate`, and the door `evaluateWithSemantics` over day-one packs | `RVCorpusTests` `NormalizeFuzzTests` |
+| `rv-fuzz-shell-parse` (`Fuzz/ShellParse`) | The typed shell parse `ShellSyntax.parse` (RVDomain), its word readings and its canonical render | `RVCorpusTests` `ShellParseFuzzTests` |
 | `rv-fuzz-mcp-json` (`Fuzz/MCPJSON`) | MCP gateway line framing (`MCPGatewayRuntime.readLines`) and `JSONValue.parse` (`JSONSpellingParser`) in the gateway, `mcp.json`, and lenient host-config modes | `RVMCPTests` `MCPJSONFuzzTests` |
 | `rv-fuzz-secret-rewrite` (`Fuzz/SecretRewrite`) | Secret gateway placeholder substitution (header, Basic user and password, path, query) and the streaming response scrubber | `RVIsolationTests` `SecretRewriteFuzzTests` |
 | `rv-fuzz-procfs` (`Fuzz/ProcFS`) | The Linux `/proc` readers behind the secrets gateway's peer binding (`ProcFSParse`): `stat`, `status`, `net/tcp` and `tcp6`, `mountinfo`, an io_uring `fdinfo`, `fd` links | `RVIsolationTests` `ProcFSFuzzTests` |
@@ -18,7 +19,9 @@ head must reparse to itself and its route must stay on the binding's host;
 a server name must not change when bytes follow the record; a command past
 the byte cap is indeterminate; and a denied command on line one stays
 non-allow whatever later lines hold (bash runs line one before it parses
-line two).
+line two). The shell parse must keep every span inside the input, cap each
+word's readings, and, when it read the whole command, render to a fixed
+point that reads back with no syntax or budget site.
 
 An accepted MCP JSON document must serialise to one line and parse back
 to an equal value that serialises identically, a stricter parse mode's
@@ -129,7 +132,7 @@ ICU regex allocation as leaked even while its `NSRegularExpression` is
 alive (the normalize harness's compiled packs, Foundation's pattern cache).
 Any other leak fails the run.
 
-Replace `normalize` with `gateway-request`, `tls-client-hello`, `mcp-json`,
+Replace `normalize` with `shell-parse`, `gateway-request`, `tls-client-hello`, `mcp-json`,
 `secret-rewrite`, or `procfs`. Pass a crash file instead of a directory to replay it:
 `.build/fuzz/debug/rv-fuzz-normalize crash-<sha>`.
 
