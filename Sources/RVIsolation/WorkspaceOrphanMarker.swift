@@ -65,7 +65,7 @@ func recoverOrphanedSavedTree(
             contentsOfFile: orphanMarkerPath(forSaved: savedPath),
             encoding: .utf8
         ) else { continue }
-        guard text.trimmingCharacters(in: .whitespacesAndNewlines) == workspacePath else { continue }
+        guard sameWorkspacePath(text.trimmingCharacters(in: .whitespacesAndNewlines), workspacePath) else { continue }
         guard FileManager.default.fileExists(atPath: savedPath) else {
             retireOrphanMarker(savedPath: savedPath)
             continue
@@ -124,7 +124,20 @@ func orphanMarkerClaims(imagePath: String, workspacePath: String) -> Bool {
     guard let text = try? String(contentsOfFile: orphanMarkerPath(forSaved: saved), encoding: .utf8) else {
         return false
     }
-    return text.trimmingCharacters(in: .whitespacesAndNewlines) == workspacePath
+    return sameWorkspacePath(text.trimmingCharacters(in: .whitespacesAndNewlines), workspacePath)
+}
+
+/// A marker records the path its establish was given, which may be `/tmp/…`
+/// while the kernel's mount table says `/private/tmp/…`. Both name one
+/// folder when their parents resolve to the same directory. The parent is
+/// resolved, not the path: the path itself may be a mount, or missing.
+func sameWorkspacePath(_ lhs: String, _ rhs: String) -> Bool {
+    func canonical(_ path: String) -> String {
+        let standard = (path as NSString).standardizingPath
+        let parent = resolvedMountPath((standard as NSString).deletingLastPathComponent)
+        return (parent as NSString).appendingPathComponent((standard as NSString).lastPathComponent)
+    }
+    return lhs == rhs || canonical(lhs) == canonical(rhs)
 }
 
 /// `/dev/disk20s2` → `/dev/disk20`: detach takes the whole image.
