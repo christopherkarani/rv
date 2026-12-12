@@ -58,7 +58,15 @@ jobs:
           TSAN_OPTIONS: "halt_on_error=0 second_deadlock_stack=1"
         run: |
           set -o pipefail
-          swift test --sanitize=thread --filter "${{ matrix.suite }}" 2>&1 | tee tsan.log
+          # The TSan runtime carries libdispatch interceptors. A C-only
+          # executable (rv-isolation-exec) does not link libdispatch on its
+          # own, so the sanitized link fails with undefined dispatch_* and
+          # _Block_* symbols. Link the toolchain's copies explicitly.
+          lib="$(dirname "$(dirname "$(command -v swift)")")/lib/swift/linux"
+          swift test --sanitize=thread \
+            -Xlinker -L"$lib" -Xlinker -rpath -Xlinker "$lib" \
+            -Xlinker -ldispatch -Xlinker -lBlocksRuntime \
+            --filter "${{ matrix.suite }}" 2>&1 | tee tsan.log
 
       - name: Race summary
         if: ${{ always() }}
