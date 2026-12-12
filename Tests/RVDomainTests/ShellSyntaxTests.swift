@@ -264,6 +264,7 @@ struct ShellSyntaxReadingTests {
         ("f() ( )", [.syntax]),
         ("while true; do done", [.syntax]),
         ("'f'() { :; }", [.syntax]),
+        ("function $'a b' { :; }", [.syntax]),
         ("ls )", [.syntax]),
         ("cSe((1))", [.syntax]),
         // Option layouts that still end in a dynamic `-c` payload.

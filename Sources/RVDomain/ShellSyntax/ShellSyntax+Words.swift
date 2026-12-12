@@ -437,6 +437,10 @@ extension ShellSyntax.Parser {
         // the final fill reaches them through the child's parts.
         bodies.merge(sub.bodies) { first, _ in first }
         if sub.pending.isEmpty == false { recordSyntax(at: index) }
+        // A heredoc left open at the end of a backtick body ends there for
+        // bash (with a warning); `$(…)` has no such end, so this text has
+        // no faithful rendering.
+        if sub.bodies.values.contains(where: { $0.terminated == false }) { recordSyntax(at: index) }
         if sub.exhausted {
             exhausted = true
             index = end

@@ -516,8 +516,11 @@ extension ShellSyntax.Parser {
         let start = index
         index += "function".utf8.count
         skipBlanks()
-        let name = parseWord(.command).map { $0.staticText ?? ShellSyntax.renderParts($0.parts) } ?? ""
-        if name.isEmpty { recordSyntax(at: index) }
+        let nameStart = index
+        let nameWord = parseWord(.command)
+        let name = nameWord.map { $0.staticText ?? ShellSyntax.renderParts($0.parts) } ?? ""
+        // Bash refuses a quoted or expanded name when the definition runs.
+        if name.isEmpty || nameWord?.parts != [.literal(name)] { recordSyntax(at: nameStart) }
         skipBlanks()
         if peek(index) == Self.openParen {
             var at = index + 1
