@@ -135,9 +135,8 @@ func splitSegments(_ text: String) -> [String] {
 /// spans may hide a `>` inside the expansion, so those words stay glued
 /// for the analyze-layer guards. Plain `$VAR` words DO split — a variable
 /// name can never contain the operator, so `echo hi>$F` must read exactly
-/// like the spaced form (M-03). Git call sites do not use this: an
-/// attached redirect in git position already fails closed via
-/// `.pushUnparsed` / unknown subcommands.
+/// like the spaced form (M-03). Git call sites read through `gitWords`,
+/// which splits the same way and then leaves the redirects out.
 func tokenizeFilesystemWords(_ text: String) -> [String] {
     splitMidWordRedirects(tokenizeCommand(text)).map(\.decoded)
 }

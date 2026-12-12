@@ -8,7 +8,7 @@ public func analyzeGit(
     let view = Normalize.matchingView(of: command.rawValue).rawValue
     if view.isEmpty { return .unknown }
     guard let single = singleEffectiveSegment(view) else { return .unknown }
-    let tokens = tokenizeCommand(single).map(\.decoded)
+    let tokens = gitWords(single)
     guard let parsed = parseGitInvocation(tokens, context: context) else {
         return .unknown
     }
@@ -34,8 +34,36 @@ func parseGitSegments(
     splitSegments(view).flatMap { splitSegments(ShellPipeline.stripLeadingAssignmentPrefixes($0)) }
         .flatMap(peeledSegments)
         .compactMap { segment in
-            parseGitInvocation(tokenizeCommand(segment).map(\.decoded), context: context)
+            parseGitInvocation(gitWords(segment), context: context)
         }
+}
+
+/// The words git itself receives: the shell's redirects and their targets
+/// left out (`2>&1`, `> out.log`, `2>/dev/null`, `main>&2` is `main`), so
+/// `git checkout --detach X 2>&1` never reads `2>&1` as a path to discard
+/// and `git push origin x 2>&1` is the push it is. Only unquoted operators
+/// go: a quoted `'>x'` stays a word. The writes a redirect makes are read
+/// on their own (`gitClaimRedirectResult`).
+func gitWords(_ text: String) -> [String] {
+    let tokens = splitMidWordRedirects(tokenizeCommand(text))
+    var words: [String] = []
+    var index = 0
+    while index < tokens.count {
+        let token = tokens[index]
+        if token.wasQuoted == false, token.wasAnsiC == false {
+            if RedirectOperatorLexer.classify(token.decoded) != nil {
+                index += 2
+                continue
+            }
+            if RedirectOperatorLexer.isAttachedRedirectWord(token.decoded) {
+                index += 1
+                continue
+            }
+        }
+        words.append(token.decoded)
+        index += 1
+    }
+    return words
 }
 
 private func parseGitInvocation(
