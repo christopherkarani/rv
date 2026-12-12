@@ -47,6 +47,8 @@ struct BoxAgentLaunchCanaryTests {
     static let lease: [String: (secret: String, base: String)] = [
         "codex": ("RV_CODEX_ACCESS_TOKEN", "RV_CODEX_BASE_URL"),
         "agy": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
+        // OpenCode takes every key rv holds; this fixture holds Gemini's.
+        "opencode": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
         // Pi holds every key it can use; here the Gemini one.
         "pi": ("GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL"),
     ]
