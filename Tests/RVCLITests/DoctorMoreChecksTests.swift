@@ -454,3 +454,46 @@ import RVIsolation
         #expect(outcome.stdout.contains("boxes"))
     }
 }
+
+/// rvd's launch agent without `ProcessType` Interactive is throttled by launchd.
+@Suite struct RvdThrottleCheckTests {
+    static let paths = OwnedPaths(home: testHomeDirectory("/Users/c"))
+
+    static func plist(_ processType: String?) -> Data {
+        var dict: [String: Any] = ["Label": "dev.rv.evaluate"]
+        if let processType { dict["ProcessType"] = processType }
+        return (try? PropertyListSerialization.data(fromPropertyList: dict, format: .xml, options: 0)) ?? Data()
+    }
+
+    @Test func aPlistWithoutProcessTypeIsFlaggedWithSetupAsTheFix() throws {
+        let facts = try #require(DoctorMoreProbes.rvdLaunchAgent(plist: Self.plist(nil)))
+        let check = try #require(DoctorMoreChecks.rvdThrottled(facts, paths: Self.paths))
+        #expect(check.id == "rvd-throttled")
+        #expect(check.row == .rvd)
+        #expect(check.fix == "rv setup")
+        #expect(check.detail.contains("no ProcessType"))
+    }
+
+    @Test func backgroundIsFlagged() throws {
+        let facts = try #require(DoctorMoreProbes.rvdLaunchAgent(plist: Self.plist("Background")))
+        #expect(DoctorMoreChecks.rvdThrottled(facts, paths: Self.paths)?.detail.contains("ProcessType Background") == true)
+    }
+
+    @Test func interactiveIsFine() throws {
+        let facts = try #require(DoctorMoreProbes.rvdLaunchAgent(plist: Self.plist("Interactive")))
+        #expect(DoctorMoreChecks.rvdThrottled(facts, paths: Self.paths) == nil)
+    }
+
+    @Test func noPlistMeansNoCheck() {
+        #expect(DoctorMoreProbes.rvdLaunchAgent(path: "/nonexistent/dev.rv.evaluate.plist") == nil)
+        var facts = DoctorMoreFacts()
+        facts.rvdLaunchAgent = nil
+        #expect(DoctorMoreChecks.checks(facts, paths: Self.paths, minimumMacOS: 15).contains { $0.id == "rvd-throttled" } == false)
+    }
+
+    @Test func theShippedTemplateIsInteractive() throws {
+        let text = try LaunchAgentTemplate.rendered(rvdPath: "/Users/c/.local/bin/rvd")
+        let facts = try #require(DoctorMoreProbes.rvdLaunchAgent(plist: Data(text.utf8)))
+        #expect(facts.processType == "Interactive")
+    }
+}

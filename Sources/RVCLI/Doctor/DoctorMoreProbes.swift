@@ -28,6 +28,7 @@ enum DoctorMoreProbes {
         facts.logins = expiredLogins(configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true))
         #if os(macOS)
         facts.repin = TrustRepinProbe.live(paths: paths, install: install)
+        facts.rvdLaunchAgent = rvdLaunchAgent(path: paths.launchAgent)
         facts.approvals = approvals(paths: paths, install: install)
         let microVM = microVM(home: paths.home.rawValue, unattachedImageFiles: unattachedImageFiles)
         facts.microVM = microVM
@@ -44,6 +45,22 @@ enum DoctorMoreProbes {
         }
         #endif
         return facts
+    }
+
+    // MARK: - rvd launch agent
+
+    /// The installed rvd plist's `ProcessType`; nil when there is no
+    /// readable plist (not installed: other rows say so).
+    static func rvdLaunchAgent(path: String) -> DoctorMoreFacts.RvdLaunchAgent? {
+        guard let data = FileManager.default.contents(atPath: path) else { return nil }
+        return rvdLaunchAgent(plist: data)
+    }
+
+    static func rvdLaunchAgent(plist data: Data) -> DoctorMoreFacts.RvdLaunchAgent? {
+        guard let object = try? PropertyListSerialization.propertyList(from: data, format: nil),
+              let dict = object as? [String: Any]
+        else { return nil }
+        return DoctorMoreFacts.RvdLaunchAgent(processType: dict["ProcessType"] as? String)
     }
 
     // MARK: - PATH

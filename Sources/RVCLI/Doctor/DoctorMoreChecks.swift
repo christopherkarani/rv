@@ -76,7 +76,14 @@ struct DoctorMoreFacts: Equatable {
         var canRestart: Bool
     }
 
+    /// rvd's installed launch agent (`dev.rv.evaluate.plist`), when present.
+    struct RvdLaunchAgent: Equatable {
+        /// Its `ProcessType`; nil when the key is missing.
+        var processType: String?
+    }
+
     var repin: Repin?
+    var rvdLaunchAgent: RvdLaunchAgent?
     var approvals: Approvals?
     var microVM: MicroVM?
     var agentImage: AgentImage?
@@ -94,6 +101,7 @@ enum DoctorMoreChecks {
     static func checks(_ facts: DoctorMoreFacts, paths: OwnedPaths, minimumMacOS: Int) -> [DoctorMoreCheck] {
         [
             facts.repin.flatMap { repin($0, paths: paths) },
+            facts.rvdLaunchAgent.flatMap { rvdThrottled($0, paths: paths) },
             facts.path.map(pathOrder),
             facts.openCode.flatMap(openCode),
             facts.judge.flatMap(judge),
@@ -133,6 +141,21 @@ enum DoctorMoreChecks {
             check.tier = .you
         }
         return check
+    }
+
+    // MARK: - rvd launch agent
+
+    /// rvd's plist without `ProcessType` Interactive: launchd throttles
+    /// rvd under load and 30 ms checks take seconds (11 Dec outage).
+    static func rvdThrottled(_ facts: DoctorMoreFacts.RvdLaunchAgent, paths: OwnedPaths) -> DoctorMoreCheck? {
+        guard facts.processType != "Interactive" else { return nil }
+        let found = facts.processType.map { "ProcessType \($0)" } ?? "no ProcessType"
+        return DoctorMoreCheck(
+            id: "rvd-throttled", row: .rvd, severity: .warn, what: "macOS may slow rvd down under load",
+            body: ["rvd's launch agent has \(found), so launchd can throttle it and checks wait seconds.",
+                   "rv setup writes it again with ProcessType Interactive and reloads rvd."],
+            detail: "\(paths.launchAgent): \(found)", rowNote: "can be throttled",
+            fix: "\(CommandVocabulary.program) setup", fixIsCommand: true, tier: .you)
     }
 
     static func order(_ role: String) -> Int { TrustRepinRule.roles.firstIndex(of: role) ?? 9 }
