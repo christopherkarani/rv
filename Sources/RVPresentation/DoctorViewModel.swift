@@ -281,11 +281,29 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var leftovers: DoctorLeftoversView?
     /// The box wall this machine gets, when the caller probed for it.
     public var box: DoctorBoxView? = nil
+    /// Running box helpers, when the caller probed for them. A stale one
+    /// (an older rv's, still running) keeps every box from opening.
+    public var boxHelpers: DoctorBoxHelpersView? = nil
+    /// How fast rvd answers hooks and what hooks noted when it did not,
+    /// when the caller timed it.
+    public var speed: DoctorSpeedView? = nil
     /// Install/runtime problems in display order; empty when none were found.
     public var problems: [DoctorProblem]
     /// The machine-wide guard mode in rv's words, `guarding` (enforce) or
     /// `watching` (observe), when doctor read it.
     public var modeWord: String? = nil
+    /// Proof calls through each wired agent's own hook (`HookProof`), when
+    /// doctor ran them. A proof that is not a stop fails doctor.
+    public var proofs: [HookProofResult]? = nil
+    /// Agents rv wired before (`WiredAgentsRecord`) that it no longer finds.
+    public var lostHooks: [HookHost] = []
+    /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.
+    public var checks: [DoctorMoreCheck] = []
+    /// The last 7 days of doctor history in one line; nil when nothing broke.
+    public var week: DoctorWeekSummary? = nil
+    /// rvd's own health log over the last day in one line (`1 hang
+    /// (restarted itself); 1204 calls, 3 over 1 s`); nil when it was quiet.
+    public var rvdHealth: String? = nil
 
     /// Creates a complete doctor health model.
     public init(
@@ -318,13 +336,19 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// the worst component: the service must be running (down, skew, and
     /// not-installed all fail: hooks have no in-process fallback), local
     /// core packs must load, packs must be ready, config readable, and no
-    /// install problem may be failing. Host wiring alone does not grade
-    /// health (setup is the remedy).
+    /// install problem may be failing, and no stale box helper may be
+    /// running. Host wiring alone does not grade health (setup is the
+    /// remedy); a helper scan that could not run does not either.
     public var isHealthy: Bool {
         service.state == .running
             && service.fallback == .ready
             && config == .readable
             && packs.areDayOnePacksReady
             && problems.allSatisfy { $0.severity != .fail }
+            && (boxHelpers?.stale.isEmpty ?? true)
+            && (proofs?.allSatisfy(\.isProved) ?? true)
+            && lostHooks.isEmpty
+            && (speed?.isHealthy ?? true)
+            && checks.allSatisfy { $0.severity != .fail }
     }
 }

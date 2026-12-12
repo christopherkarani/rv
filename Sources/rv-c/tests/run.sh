@@ -132,12 +132,15 @@ mkdir -p "$OBSERVE_CONFIG_DIR"
 RUNTIME_ROOT="$(mktemp -d /tmp/rv-c-run.XXXXXX)"
 trap 'rm -rf "$RUNTIME_ROOT"' EXIT
 OWNER_RUNTIME="$RUNTIME_ROOT/$(id -u)"
+# Hook miss notes land here, never in the operator's ~/.config/rv.
+MISS_NOTES="$RUNTIME_ROOT/hook-misses.jsonl"
 clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -I "$SRC" \
   -DRV_HOOK_OBSERVE_CONFIG_PATH="\"$OBSERVE_CONFIG\"" \
   -DRV_HOOK_MANAGED_POLICY_DIR="\"$OBSERVE_MANAGED\"" \
   -DRV_HOOK_RVD_STATE_PATH="\"$RVD_STATE\"" \
   -DRV_HOOK_USER_RUNTIME_ROOT="\"$RUNTIME_ROOT\"" \
+  -DRV_HOOK_MISS_PATH="\"$MISS_NOTES\"" \
   -o "$OUT/rv" \
   "$SRC/json_escape.c" \
   "$SRC/json_reply.c" \
@@ -312,6 +315,9 @@ if not reason or want not in reason:
 lines = reason.split("\n")
 if not lines[0].startswith("\u2715 Stopped   (rv.hook/") or not lines[0].endswith(")"):
     raise SystemExit("%s: stop must name its rule id, got %r" % (host, lines[0]))
+# A down or slow rvd adds one `again` line: the stop is temporary, retry.
+if len(lines) == 4 and lines[2] == "again   rv is restarting itself. Run the same command again in about 5 seconds.":
+    lines = lines[:2] + lines[3:]
 if len(lines) != 3 or not lines[1].startswith("why     ") or not lines[2].startswith("who     ask "):
     raise SystemExit("%s: stop shape mismatch %r" % (host, reason))
 if "allow-once" in reason or "unlock" in reason or "\x1b" in reason:
@@ -322,10 +328,10 @@ PY
 # Substrings of the hook_fallback.c messages (classified, not a generic sentence).
 REASON_INPUT="rv could not read this hook request"
 REASON_OVERSIZE="rv could not read this hook request"
-REASON_UNREACHABLE="rv's daemon is not running"
+REASON_UNREACHABLE="rv's daemon was down, so this command was stopped."
 REASON_CONNECTION='rv lost its daemon before a verdict'
 REASON_REJECTED="rv's daemon failed its identity check"
-REASON_TIMEOUT="rv's daemon did not answer in time"
+REASON_TIMEOUT="rv's daemon was slow, so this command was stopped."
 REASON_STOPPED='rvd stopped or crashed after it last ran'
 
 # Every host denies malformed input directly; an executable CLI sibling must
@@ -378,6 +384,20 @@ for host in $HOSTS; do
   cat "$OUT/down-$host.json" >&2
   exit 1
 done
+
+# Each of those stops left one miss note: time, agent and reason, never
+# a byte of the request.
+python3 - "$MISS_NOTES" $HOSTS <<'PY'
+import json, sys
+path, hosts = sys.argv[1], sys.argv[2:]
+rows = [json.loads(line) for line in open(path, encoding="utf-8")]
+if sorted(r["agent"] for r in rows) != sorted(hosts):
+    raise SystemExit("rv-c tests: one miss note per stopped host, got %r" % rows)
+for r in rows:
+    if set(r) - {"at", "agent", "reason", "waited_ms"} or not r["reason"].startswith("rv.hook/"):
+        raise SystemExit("rv-c tests: miss note holds more than time, agent and reason: %r" % r)
+PY
+rm -f "$MISS_NOTES"
 
 # Oversized input must also deny without invoking a replay child.
 set +e

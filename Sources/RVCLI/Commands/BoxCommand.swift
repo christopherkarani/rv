@@ -219,7 +219,7 @@ enum BoxRun {
     #if os(macOS)
     private static func runLaunch(
         _ launch: BoxLaunch, surroundings: BoxSurroundings, verbose: Bool, presentation: BoxPresentation,
-        offerSignIn: Bool = true, elapsed: () -> Double
+        offerSignIn: Bool = true, mayRetry: Bool = true, elapsed: () -> Double
     ) throws {
         let vm = BoxAgentFrontDoor.vmLaunch(
             wall: launch.wall, executable: launch.executable, arguments: launch.arguments)
@@ -355,11 +355,25 @@ enum BoxRun {
             spinner?.stop()
             // A refused trust pin can look like an unreachable host: ask
             // the installed helper's peer-trust check only then. A helper
-            // from before the last rv update is refused the same way.
+            // from an older rv still running reads the same way; look for
+            // one first, and offer to stop it at a terminal.
             let mayBeTrust = BoxStartFailure.mayBeTrust(error.message)
-            let trust = mayBeTrust ? WorkspaceCommandRun.currentHostTrustReason() : nil
-            let stale = mayBeTrust ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
-            try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stale),
+            let stale = mayBeTrust
+                ? BoxHelperFix.view(BoxHelperFix.scan(), home: home, now: Date()).stale : []
+            if stale.isEmpty == false, mayRetry,
+               try BoxHelperFix.offerStop(stale, agent: launch.hook?.displayName, palette: stderrPalette) {
+                try runLaunch(
+                    launch, surroundings: surroundings, verbose: verbose, presentation: presentation,
+                    offerSignIn: false, mayRetry: false, elapsed: elapsed)
+                return
+            }
+            let trust = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.currentHostTrustReason() : nil
+            // The project's own host from before the last update (main's
+            // check) still names its pid when the scan found nothing.
+            let stalePID = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
+            try refuse(stale.isEmpty
+                ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
+                : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
             spinner?.stop()

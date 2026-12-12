@@ -42,6 +42,7 @@ extension SetupRun {
         // Stop the service before deleting anything it runs from: a failed
         // bootout must leave a whole install (rv, rvd, packs) behind, never
         // a running rvd whose binaries are half gone.
+        stopKeeperAgent(env: env, layout: layout, files: files)
         try stopServices(
             env: env,
             custodianAgentExisted: custodianAgentExisted,
@@ -101,6 +102,7 @@ extension SetupRun {
                 servicePath, layout.custodianLaunchAgent, layout.judgeLaunchAgent, layout.auditForwardLaunchAgent,
             ]
         )
+        removedPaths.append(contentsOf: [keeperLaunchAgent(layout)] + keeperSystemdUnits(layout))
         removedPaths.append(contentsOf: binPaths)
         removedPaths.append(layout.approvalsApp)
         if entersConfig {

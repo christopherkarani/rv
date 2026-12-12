@@ -21,6 +21,29 @@ struct DoctorEnvironment {
     var install: DoctorInstallProbes? = nil
     /// The box wall this machine gets. Nil where doctor does not probe it.
     var box: DoctorBoxView? = nil
+    /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
+    var boxHelpers: DoctorBoxHelpersView? = nil
+    /// Proves each wired agent through its own hook (`DoctorHookEntrypoints`).
+    /// Nil skips proofs; `proofs` holds what it found once `collect` ran it.
+    var prove: (@Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult])? = nil
+    var proofs: [HookProofResult]? = nil
+    /// Agents rv remembers wiring (`WiredAgentsRecord`).
+    var wiredMemory: Set<HookHost> = []
+    /// Hook miss notes from the last week (`HookMissNotes`). Nil skips
+    /// rvd's speed section entirely.
+    var missNotes: [HookMissNote]? = nil
+    /// This user's rvd processes and socket. Nil where doctor did not look.
+    var rvdInstances: DoctorRvdInstances? = nil
+    /// The timed speed check, filled in by `DoctorRun.collect` when rvd answered.
+    var speedTiming: DoctorSpeedTiming? = nil
+    var now: Date = Date()
+    /// The rest of doctor's checks (`DoctorMoreProbes`), given rvd's
+    /// answer and whether the judge is on. Nil skips them.
+    var more: ((ServiceDiagnosticResult, Bool) -> DoctorMoreFacts)? = nil
+    /// The last 7 days of doctor history in one line (`DoctorHistoryRun`).
+    var week: DoctorWeekSummary? = nil
+    /// rvd's health log over the last day, when it was not quiet.
+    var rvdHealth: String? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -30,16 +53,45 @@ struct DoctorEnvironment {
         let install = DoctorInstallProbes.live(
             home: home, pathEntries: pathEntries, xdgRuntimeDir: environment["XDG_RUNTIME_DIR"]
         )
+        let leftovers = liveLeftovers()
+        let unattached: Int
+        if case .summary(let summary) = leftovers { unattached = summary.unattachedImageFiles } else { unattached = 0 }
+        let paths = OwnedPaths(home: home)
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
             fileManager: .default,
             launchAgentLoaded: install.launchd.map { $0.loadedInGui || $0.loadedInUser }
                 ?? LaunchAgentProbe.isLoaded(label: SetupRun.launchAgentLabel),
-            leftovers: liveLeftovers(),
+            leftovers: leftovers,
             install: install,
-            box: liveBox(environment: environment)
+            box: liveBox(environment: environment),
+            boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
+            prove: { snapshot, paths in
+                await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+            },
+            wiredMemory: WiredAgentsRecord(
+                configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
+            ).read(),
+            missNotes: HookMissNotes.read(
+                url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory)),
+                now: Int64(Date().timeIntervalSince1970)),
+            rvdInstances: RvdInstanceProbe.live(home: home.rawValue).instances(),
+            more: { diagnostics, judgeEnabled in
+                DoctorMoreProbes.live(
+                    paths: paths, pathEntries: pathEntries, install: install, diagnostics: diagnostics,
+                    judgeEnabled: judgeEnabled, unattachedImageFiles: unattached)
+            },
+            week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970)),
+            rvdHealth: rvdHealthLine(RVDHealthLog.live(home: home.rawValue).read(), now: Date())
         )
+    }
+
+    /// The last day of rvd's own health log in one line; nil when nothing
+    /// suggests rvd was unavailable.
+    static func rvdHealthLine(_ events: [RVDHealthEvent], now: Date) -> String? {
+        let summary = RVDHealthSummary.make(events, since: now.addingTimeInterval(-86_400))
+        return summary.isQuiet ? nil : summary.line
     }
 
     #if os(Linux)
@@ -92,7 +144,11 @@ struct DoctorOutcome: Equatable, Sendable {
     var exitCode: Int32
     /// What doctor can fix by itself after one yes at a terminal; nil for
     /// robot output, a healthy run, or nothing it can fix.
-    var repair: DoctorRepair? = nil
+    var repair: DoctorRepairPlan? = nil
+    /// The helper scan ran and found no stale box helper.
+    var boxHelpersClean: Bool = false
+    /// What doctor found, for the keeper and doctor history.
+    var model: DoctorViewModel? = nil
 }
 
 enum DoctorRun {
@@ -106,15 +162,29 @@ enum DoctorRun {
         client: ServiceClient,
         appearance: CLIAppearance,
         details: Bool = true,
-        clock: () -> Date = Date.init
+        clock: () -> Date = Date.init,
+        speed: (ServiceClient) async -> DoctorSpeedTiming = { await DoctorSpeedCheck.live(client: $0) }
     ) async -> DoctorOutcome? {
         let started = clock()
         async let diagnostics = client.diagnostics()
-        guard let environment = environment() else {
+        guard var environment = environment() else {
             _ = await diagnostics
             return nil
         }
+        // Proof calls run beside rvd's snapshot, every agent at once.
+        if let prove = environment.prove {
+            let paths = OwnedPaths(home: environment.home)
+            if let snapshot = try? HostAdapterInstallation.inspect(
+                paths: paths, pathEntries: environment.pathEntries, fileManager: environment.fileManager) {
+                environment.proofs = await prove(snapshot, paths)
+            }
+        }
         let result = await diagnostics
+        // Timed only once rvd answered: 20 hook-shaped calls, well under
+        // 0.3 s on a healthy rvd, bounded at a few seconds on a sick one.
+        if case .xpc = result, environment.missNotes != nil {
+            environment.speedTiming = await speed(client)
+        }
         return run(
             environment: environment, diagnostics: result, appearance: appearance,
             details: details, seconds: clock().timeIntervalSince(started))
@@ -163,14 +233,27 @@ enum DoctorRun {
                 ).render(model, palette: palette)
             stdout = PrettyWriter.join(lines)
         }
-        var repair: DoctorRepair?
-        if case .pretty = appearance { repair = DoctorRepair.plan(model) }
+        var repair: DoctorRepairPlan?
+        if case .pretty = appearance { repair = DoctorRepairPlan.plan(model) }
+        var clean = false
+        if case .checked = model.boxHelpers, model.boxHelpers?.stale.isEmpty == true { clean = true }
         return DoctorOutcome(
             stdout: stdout,
             stderr: "",
             exitCode: model.isHealthy ? 0 : 1,
-            repair: repair
+            repair: repair,
+            boxHelpersClean: clean,
+            model: model
         )
+    }
+
+    /// The oldest macOS the micro-VM runs on.
+    static var minimumMacOS: Int {
+        #if os(macOS) || os(Linux)
+        BoxAgentPreflight.minimumMacOS
+        #else
+        26
+        #endif
     }
 
     /// `this Mac` or `this machine`, as the verdict names it.
@@ -247,6 +330,24 @@ enum DoctorRun {
                 + packsConfigProblems(home: environment.home)
         )
         model.box = environment.box
+        model.boxHelpers = environment.boxHelpers
+        model.proofs = environment.proofs
+        model.lostHooks = HookHost.setupSlotOrder.filter {
+            environment.wiredMemory.contains($0) && snapshot.hosts.installation(for: $0).state == .missing
+        }
+        if let notes = environment.missNotes {
+            model.speed = DoctorSpeedCheck.view(
+                timing: environment.speedTiming, notes: notes, instances: environment.rvdInstances,
+                now: environment.now)
+        }
+        if let more = environment.more {
+            model.checks = DoctorMoreChecks.checks(
+                more(diagnostics, model.judgeEnabled), paths: paths, minimumMacOS: minimumMacOS)
+            let superseded = model.checks.reduce(into: Set<String>()) { $0.formUnion($1.supersedes) }
+            model.problems.removeAll { superseded.contains($0.id) }
+        }
+        model.week = environment.week
+        model.rvdHealth = environment.rvdHealth
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment
