@@ -650,7 +650,8 @@ public struct GatedEvaluate: Sendable {
                 : unfloored
             if verb.recordsDenial, case .indeterminate = floored.decision, let row = Self.denialRow(
                 for: floored, path: nil, host: host, tool: tool, now: now, observed: true,
-                wouldBe: Self.ledgerWouldBe(HookAuthorization.project(result: floored, cwd: cwd))
+                wouldBe: Self.ledgerWouldBe(HookAuthorization.project(result: floored, cwd: cwd)),
+                lean: guardMode == .enforce
             ) {
                 // An unfinished evaluation enforcement would refuse. It never
                 // reaches the Policy gate as a ledger row, not even a preview.
@@ -670,7 +671,7 @@ public struct GatedEvaluate: Sendable {
             let authorization = HookAuthorization.project(result: previewed.result, cwd: cwd)
             if recordsDenial, let row = Self.denialRow(
                 for: previewed.result, path: nil, host: host, tool: tool, now: now, observed: true,
-                wouldBe: Self.ledgerWouldBe(authorization)
+                wouldBe: Self.ledgerWouldBe(authorization), lean: guardMode == .enforce
             ) {
                 effects.append(row)
             }
@@ -1409,16 +1410,18 @@ public struct GatedEvaluate: Sendable {
         tool: LedgerTool,
         now: Date,
         observed: Bool = false,
-        wouldBe: LedgerWouldBe = .deny
+        wouldBe: LedgerWouldBe = .deny,
+        lean: Bool = false
     ) -> GatedEffect? {
         let call = DecisionCall.current
+        let lean = observed && lean
         if case .indeterminate(let reason) = result.outcome {
             let ruleID = indeterminateRuleID(reason)
-            if observed { call?.note(DecisionWouldBe(verdict: .refused, rule: ruleID.rawValue)) }
+            if observed { call?.note(DecisionWouldBe(verdict: .refused, rule: ruleID.rawValue, lean: lean)) }
             return .denialRow(GatedEffect.DenialRow(
                 at: now, host: host, tool: tool, ruleID: ruleID, category: .pack(ruleID.pack), path: path ?? "",
                 observed: observed, wouldBe: wouldBe, indeterminate: reason, session: attributedSession(),
-                id: call?.id
+                id: call?.id, lean: lean
             ))
         }
         guard case .deny(let deny, let matched) = result.outcome else { return nil }
@@ -1443,11 +1446,11 @@ public struct GatedEvaluate: Sendable {
         // Watch mode let it run: the decision-log row for this call says
         // what guarding would have done (`DecisionLogRecorder`).
         if observed {
-            call?.note(DecisionWouldBe(verdict: .denied, rule: deny.ruleID.rawValue, ask: wouldBe == .ask))
+            call?.note(DecisionWouldBe(verdict: .denied, rule: deny.ruleID.rawValue, ask: wouldBe == .ask, lean: lean))
         }
         return .denialRow(GatedEffect.DenialRow(
             at: now, host: host, tool: tool, ruleID: deny.ruleID, category: category, path: rawPath,
-            observed: observed, wouldBe: wouldBe, session: attributedSession(), id: call?.id
+            observed: observed, wouldBe: wouldBe, session: attributedSession(), id: call?.id, lean: lean
         ))
     }
 
@@ -1621,6 +1624,7 @@ public struct GatedEvaluate: Sendable {
         let path = DenialPathRedaction.redact(row.path, home: home)
         if path.isEmpty == false { detail["path"] = path }
         if row.observed { detail["would_be"] = row.wouldBe.rawValue }
+        if row.observed, row.lean { detail[AuditEventKind.leanDetailKey] = "true" }
         if row.indeterminate != nil { detail["verdict"] = "indeterminate" }
         if let session = row.session { detail["session"] = session }
         let recorded = AuditLog.append(
@@ -1694,7 +1698,8 @@ public struct GatedEvaluate: Sendable {
             observed: row.observed,
             wouldBe: row.wouldBe,
             session: row.session,
-            id: row.id
+            id: row.id,
+            lean: row.lean
         )
         let ledger = DenialLedger(configDirectory: configDir)
         if let wait, wait.expired { return false }
@@ -1808,6 +1813,7 @@ extension HookLocalSpool.Audit {
             category: row.category.rawValue,
             path: path.isEmpty || path.utf8.count > HookLocalSpool.maxPathBytes ? nil : path,
             wouldBe: row.observed ? row.wouldBe.rawValue : nil,
-            at: row.at.timeIntervalSince1970)
+            at: row.at.timeIntervalSince1970,
+            lean: row.observed && row.lean ? true : nil)
     }
 }

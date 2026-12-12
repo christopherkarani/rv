@@ -13,6 +13,9 @@ public struct AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
     /// An observe-mode would-be deny: enforcement would have blocked, the
     /// door allowed.
     public static let commandObserved = AuditEventKind(rawValue: "command.observed")
+    /// `detail["lean"]` on a `command.observed` the lean stop list let run
+    /// under guard (`LeanStops`), not watch mode.
+    public static let leanDetailKey = "lean"
     /// A deny the Policy gate overrode (allow-once, allowlist, rebase
     /// recovery, contained delete).
     public static let commandOverride = AuditEventKind(rawValue: "command.override")
@@ -184,5 +187,14 @@ public struct AuditFilter: Sendable, Equatable {
         if let since, event.time < since { return false }
         if kinds.isEmpty { return true }
         return kinds.contains { event.kind.matches($0) }
+    }
+}
+
+extension AuditEvent {
+    /// A `command.observed` the lean stop list let run under guard
+    /// (`detail["lean"]`), not a watch-mode near miss. The person's views
+    /// (rv term, the week) leave it out.
+    public var isLeanCut: Bool {
+        kind == .commandObserved && detail[AuditEventKind.leanDetailKey] == "true"
     }
 }

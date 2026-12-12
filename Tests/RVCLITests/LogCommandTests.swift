@@ -492,6 +492,31 @@ struct LogCommandTests {
         #expect(LogSources.entry(allow, home: nil) == nil)
     }
 
+    @Test("lean cuts (the short stop list let them run) are left out unless --all")
+    func leanCutsOnlyWithAll() {
+        let at = Self.now
+        var cut = Self.decision(at, .allowed, "touch /tmp/x", rule: "builtin.action:out-of-repo-write", id: "1ea100000001")
+        cut.wouldBe = DecisionWouldBe(verdict: .denied, rule: "builtin.action:out-of-repo-write", lean: true)
+        let decisions = DecisionLogStops(records: [
+            cut,
+            Self.decision(at.addingTimeInterval(1), .allowed, "rm -rf ./dist", rule: "core.filesystem:rm-rf-general",
+                          id: "0b5e00000002"),
+            Self.decision(at.addingTimeInterval(2), .denied, "git reset --hard", rule: "core.git:reset-hard",
+                          id: "a7c835000003"),
+        ], startedAt: at.addingTimeInterval(-3600))
+        var leanRow = Self.ledgerRow(at, rule: "builtin.action:out-of-repo-write", observed: true, id: "1ea100000001")
+        leanRow.lean = true
+        var lostLean = Self.ledgerRow(at.addingTimeInterval(-60), rule: "builtin.action:out-of-repo-write", observed: true,
+                                      id: "1ea100000009")
+        lostLean.lean = true
+        let ledger = [leanRow, lostLean]
+        let quiet = LogSources.entries(ledger: ledger, decisions: decisions, home: nil, leanCuts: false)
+        #expect(quiet.map(\.command) == ["rm -rf ./dist", "git reset --hard"])
+        let all = LogSources.entries(ledger: ledger, decisions: decisions, home: nil, leanCuts: true)
+        #expect(all.count == 4)
+        #expect(LogSources.entries(ledger: ledger, decisions: nil, home: nil, leanCuts: false).isEmpty)
+    }
+
     @Test("a decision-log day too large to read is named in one dim line")
     func oversizedDayWarns() throws {
         let home = try tempHome()
