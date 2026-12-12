@@ -169,6 +169,10 @@ public struct DenialLedgerRecord: Sendable, Equatable, Codable {
     /// row carries. Nil for the TTY and rows written before it existed;
     /// encoded only when set.
     public var id: String?
+    /// Observed rows the lean stop list let run under guard (`LeanStops`),
+    /// not watch mode. `rv log`, status and rv term leave them out unless
+    /// asked for everything (`rv log --all`). Encoded only when true.
+    public var lean: Bool
 
     public init(
         timestamp: Date,
@@ -180,7 +184,8 @@ public struct DenialLedgerRecord: Sendable, Equatable, Codable {
         observed: Bool = false,
         wouldBe: LedgerWouldBe = .deny,
         session: String? = nil,
-        id: String? = nil
+        id: String? = nil,
+        lean: Bool = false
     ) {
         self.timestamp = timestamp
         self.host = host
@@ -192,6 +197,7 @@ public struct DenialLedgerRecord: Sendable, Equatable, Codable {
         self.wouldBe = wouldBe
         self.session = session
         self.id = id
+        self.lean = lean
     }
 
     /// Longest session id a row keeps.
@@ -230,6 +236,7 @@ public struct DenialLedgerRecord: Sendable, Equatable, Codable {
         case wouldBe = "would_be"
         case session
         case id
+        case lean
     }
 
     public init(from decoder: Decoder) throws {
@@ -253,6 +260,8 @@ public struct DenialLedgerRecord: Sendable, Equatable, Codable {
         session = try container.decodeIfPresent(String.self, forKey: .session)
         // Only an id as rv mints it: anything else would reach a terminal.
         id = try container.decodeIfPresent(String.self, forKey: .id).flatMap(DecisionStamp.validID)
+        let leanCut = try container.decodeIfPresent(Bool.self, forKey: .lean) ?? false
+        lean = observed && leanCut
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -266,6 +275,7 @@ public struct DenialLedgerRecord: Sendable, Equatable, Codable {
         if observed {
             try container.encode(true, forKey: .observed)
             try container.encode(wouldBe, forKey: .wouldBe)
+            if lean { try container.encode(true, forKey: .lean) }
         }
         try container.encodeIfPresent(session, forKey: .session)
         try container.encodeIfPresent(id, forKey: .id)
