@@ -26,14 +26,22 @@ struct Hook: AsyncParsableCommand {
         )
     }
 
-    /// The live writer uses the passwd home, as the C hook does. An
-    /// in-process run (tests) writes under its own home instead, never the
-    /// real ~/.config/rv.
-    static func missNotes() -> @Sendable (HookMissNote) -> Void {
-        guard CLIProcess.context != nil else { return HookMissNotes.live }
-        guard let home = CLIProcess.home() else { return { _ in } }
-        let directory = URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
-        return { note in HookMissNotes.append(note, configDirectory: directory, now: note.at) }
+    /// Notes go under the passwd home, as the C hook writes them, and only
+    /// when HOME is that home: a run under another HOME (a test, a box
+    /// probe) never writes into the real ~/.config/rv. An in-process run
+    /// writes under its own home.
+    static func missNotes() -> (@Sendable (HookMissNote) -> Void)? {
+        if CLIProcess.context != nil {
+            guard let home = CLIProcess.home() else { return nil }
+            let directory = URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
+            return { note in HookMissNotes.append(note, configDirectory: directory, now: note.at) }
+        }
+        guard let passwd = HookMissNotes.passwdConfigDirectory(),
+              let home = CLIProcess.home(),
+              URL(fileURLWithPath: OwnedPaths(home: home).configDirectory).standardizedFileURL.path
+                == passwd.standardizedFileURL.path
+        else { return nil }
+        return HookMissNotes.live
     }
 
     func run(stdin: String, client: ServiceClient) async -> (stdout: String, stderr: String, exitCode: Int32) {
