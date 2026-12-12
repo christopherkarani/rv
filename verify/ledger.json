@@ -426,17 +426,9 @@
       "kind": "gap",
       "why": "operator review UI (macOS); no promise row yet"
     },
-    "RVPresentation": {
-      "kind": "gap",
-      "why": "words and tones on screen; checked only where a row's proof reads output"
-    },
     "RVScan": {
       "kind": "gap",
       "why": "rv scan of past agent sessions; no promise row yet"
-    },
-    "RVTUI": {
-      "kind": "gap",
-      "why": "terminal renderers; no promise row yet"
     },
     "RVTerm": {
       "kind": "gap",
