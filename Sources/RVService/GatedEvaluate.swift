@@ -1264,8 +1264,13 @@ public struct GatedEvaluate: Sendable {
             allowPaths: store.allowPaths.effective,
             home: home
         )
+        // One memo for both passes: they differ only in how secret-path candidates
+        // resolve. A recent identical call's derivations seed it (`EvaluationMemoCache`).
+        let session = resolvedSession()
+        var memo = EvaluationMemoCache.checkOut(request, cwd: cwd, packs: session.memoVersion)
+        defer { EvaluationMemoCache.checkIn(memo, request, cwd: cwd, packs: session.memoVersion) }
         func run(_ secretPaths: SecretPathDecider) -> EvaluationResult {
-            resolvedSession().evaluateWithSemantics(
+            session.evaluateWithSemantics(
                 request,
                 secretPaths: secretPaths,
                 workingDirectory: cwd,
@@ -1289,7 +1294,8 @@ public struct GatedEvaluate: Sendable {
                 // evaluation it has given up on stops pattern search. Not
                 // the judge deadline: a non-hook door's judge bound must not
                 // turn its rule verdict indeterminate.
-                patternBudget: PatternBudget(hardDeadline: JudgeOffload.hookDeadline)
+                patternBudget: PatternBudget(hardDeadline: JudgeOffload.hookDeadline),
+                memo: &memo
             )
         }
         // First pass without resolution: packs and semantics own their
