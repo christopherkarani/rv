@@ -2,7 +2,7 @@ import Foundation
 
 /// File-write / print heredocs are data. Executing sinks keep the body so
 /// `cat <<EOF | bash` stays a pin true-positive.
-func maskNonExecutingHeredocBodies(_ text: String) -> String {
+package func maskNonExecutingHeredocBodies(_ text: String) -> String {
     maskNonExecutingHeredocBodiesDetailed(text).view
 }
 
@@ -566,6 +566,28 @@ private func peelGrouping(_ segment: String) -> String? {
 /// substitution anyway, so past this many the segment fails closed.
 let maxUnmatchedSubstitutionOpeners = 16
 
+/// The expression of an arithmetic expansion `$(( … ))`, given the text
+/// inside its outer `$( )`: one `( … )` whose opening paren closes at the
+/// very end, with no `;` or backtick. bash reads that as arithmetic and runs
+/// no command from it; `$((a);(b))` (the first paren closes early) and
+/// `$((a) )` are command substitutions, and stay one.
+private func arithmeticBody(_ inner: String) -> String? {
+    let chars = Array(inner)
+    guard chars.count >= 2, chars.first == "(", chars.last == ")",
+          chars.contains(";") == false, chars.contains("`") == false,
+          chars.contains("'") == false, chars.contains("\"") == false, chars.contains("\\") == false
+    else { return nil }
+    var depth = 0
+    for (offset, char) in chars.enumerated() {
+        if char == "(" { depth += 1 }
+        if char == ")" {
+            depth -= 1
+            if depth == 0 { return offset == chars.count - 1 ? String(chars[1..<offset]) : nil }
+        }
+    }
+    return nil
+}
+
 private func substitutionInners(_ segment: String) -> [String] {
     var inners: [String] = []
     let chars = Array(segment)
@@ -603,7 +625,13 @@ private func substitutionInners(_ segment: String) -> [String] {
         }
         if char == "$", index + 1 < chars.count, chars[index + 1] == "(" {
             if let (inner, next) = matchDollarParen(chars, open: index + 1) {
-                inners.append(inner)
+                // `$(( $(date +%s) - start ))` is arithmetic: the expression
+                // runs nothing, only the substitutions inside it do.
+                if let body = arithmeticBody(inner) {
+                    inners.append(contentsOf: substitutionInners(body))
+                } else {
+                    inners.append(inner)
+                }
                 index = next
                 continue
             }

@@ -17,7 +17,11 @@ struct SedScriptEffects: Equatable {
 /// the script is unknown, so callers fail closed rather than assume it is
 /// harmless.
 func sedScriptEffects(_ script: String) -> SedScriptEffects {
-    var scanner = SedScanner(chars: Array(script))
+    // Shell arithmetic (`"$((L+1)),$((L+9))p"`) expands to a number before
+    // sed reads the script, so it reads as one.
+    let numbered = script.replacingOccurrences(
+        of: #"\$\(\([A-Za-z0-9_+\-*/% ]*\)\)"#, with: "1", options: .regularExpression)
+    var scanner = SedScanner(chars: Array(numbered))
     scanner.run()
     return scanner.effects
 }

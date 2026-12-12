@@ -49,6 +49,7 @@ public enum RVInstallPathGuard {
             let bases = trackedBases(launched, raw: raw, cwd: cwd, model: model)
             for command in destructive {
                 let operands = command.guardArgv.dropFirst().filter { isAssignmentWord($0) == false }
+                if copiesNamedFilesInto(command.guardArgv, model: model, bases: bases) { continue }
                 if operands.contains(where: { model.touches(word: $0, bases: bases) }) { return true }
             }
             // A redirect writes its exact target, even with no command (`> rvd`).
@@ -79,6 +80,35 @@ public enum RVInstallPathGuard {
 }
 
 // MARK: commands
+
+/// A plain `cp a.plist b.plist ~/Library/LaunchAgents/` (or `install`):
+/// it writes only `<folder>/<name of each source>`. The folder holds rv's
+/// install, but none of those names is rv's, so the install is untouched.
+/// Only bare short flags that change no landing name (`-f -p -v -n -i`),
+/// literal sources with a plain last name, and the folder last; anything
+/// else (`-t`, `-r`, a glob, a variable, `.`) is read as before.
+private func copiesNamedFilesInto(_ argv: [String], model: InstallPathModel, bases: [[Comp]]?) -> Bool {
+    guard let program = argv.first, program == "cp" || program == "install" else { return false }
+    var words = Array(argv.dropFirst())
+    while let flag = words.first, flag.hasPrefix("-") {
+        guard flag.count > 1, flag.hasPrefix("--") == false, flag.dropFirst().allSatisfy({ "fpvni".contains($0) })
+        else { return false }
+        words.removeFirst()
+    }
+    // The last word names a folder holding the install, never an install file.
+    guard words.count >= 2, let folder = words.last, model.isProtected(word: folder, bases: bases) == false
+    else { return false }
+    let sources = words.dropLast()
+    for source in sources {
+        guard source.contains(where: { "$`*?[]{}\\~\n".contains($0) }) == false, source.hasSuffix("/") == false,
+              let name = source.split(separator: "/").last.map(String.init),
+              name != ".", name != "..", model.touches(word: source, bases: bases) == false
+        else { return false }
+        let landing = (folder.hasSuffix("/") ? folder : folder + "/") + name
+        if model.isProtected(word: landing, bases: bases) || model.touches(word: landing, bases: bases) { return false }
+    }
+    return true
+}
 
 /// Programs that write, move or remove a path operand (directories too), so
 /// a hit on an install file or a directory holding one is a mutation.

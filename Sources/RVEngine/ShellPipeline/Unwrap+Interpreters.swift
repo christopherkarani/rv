@@ -141,7 +141,7 @@ private func peelCapturedInterpreterPayload(
     return interpreterPeel(extract(payload.lexeme), kind: kind, cwd: cwd)
 }
 
-private func interpreterPeel(
+func interpreterPeel(
     _ extract: InterpreterExtract,
     kind: WrapperKind,
     cwd: WorkingDirectory?

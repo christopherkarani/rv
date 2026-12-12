@@ -8,7 +8,7 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { return nil }
 
-    let heredoc = extractHeredoc(trimmed)
+    let heredoc = locateHeredoc(trimmed)
     let header = heredoc?.header ?? trimmed
     let heredocBody = heredoc?.body
 
@@ -28,6 +28,7 @@ func peelExecutingSink(_ text: String, workingDirectory: WorkingDirectory?) -> P
         consumer: consumer,
         producer: producer,
         heredocBody: heredocBody,
+        bodyIsLiteral: heredoc?.delimiterQuoted == true,
         cwd: workingDirectory
     )
 }
@@ -125,6 +126,7 @@ private func peelStdinExecuting(
     consumer: String,
     producer: String?,
     heredocBody: String?,
+    bodyIsLiteral: Bool,
     cwd: WorkingDirectory?
 ) -> Peel? {
     let tokens = ShellPipeline.tokenize(consumer)
@@ -196,12 +198,28 @@ private func peelStdinExecuting(
         return .next(program, kind, cwd)
     }
     if let heredocBody, heredocBody.isEmpty == false {
+        if sawScriptFile == false, let extract = interpreterExtractor(kind),
+            bodyIsLiteral || (heredocBody.contains("$") == false && heredocBody.contains("`") == false)
+        {
+            // The body is the interpreter's own program, read by the same
+            // extractor as a quoted `-c`/`-e` payload; it is not shell text.
+            return interpreterPeel(extract(heredocBody), kind: kind, cwd: cwd)
+        }
         return .next(heredocBody, kind, cwd)
     }
     if let producer, let program = peelProducerProgram(producer) {
         return .next(program, kind, cwd)
     }
     return .limited(kind)
+}
+
+private func interpreterExtractor(_ kind: WrapperKind) -> ((String) -> InterpreterExtract)? {
+    switch kind {
+    case .python: return extractPython
+    case .node: return extractNode
+    case .ruby: return extractRuby
+    default: return nil
+    }
 }
 
 private func classifyOperand(
