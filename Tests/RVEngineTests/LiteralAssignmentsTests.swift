@@ -76,6 +76,23 @@ struct LiteralAssignmentsTests {
             "cd /x && X=/tmp/a; rm -rf $X",
             "git log | X=/tmp/a && rm -rf $X",
             "cd /x && X=/tmp/a && for f in a; do :; done; rm -rf $X",
+            // A lone carriage return is an ordinary character to bash and zsh.
+            "X=/tmp/a\r rm -rf $X",
+            "HOME=/tmp/a\r rm -rf $HOME",
+            // An option glued to the name assigns it.
+            "X=/tmp/a; printf -vX %s ~; rm -rf $X",
+            "X=/tmp/a; compgen -VX; rm -rf $X",
+            "X=/tmp/a; print -vX ~; rm -rf $X",
+            "X=/tmp/a; wait -pX; rm -rf $X",
+            // zsh assignments, modifiers, subscripts and glob qualifiers.
+            "X=/tmp/a; : ${X::=/home}; rm -rf $X",
+            "X=/tmp/a; rm -rf ${X:-/}",
+            "X=/tmp/a/b; rm -rf $X:h/..",
+            "X=/tmp/a/b/c; rm -rf $X:h:h:h",
+            "X=/tmp/a; rm -rf $X:A",
+            "X=/tmp/a; rm -rf $X:a",
+            "X=/tmp/a; rm -rf $X[1]",
+            "X=/tmp/a; rm -rf $X(/)",
         ]
     )
     func staysAsWritten(raw: String) {

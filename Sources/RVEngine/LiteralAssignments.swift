@@ -21,7 +21,11 @@ import RVDomain
 /// assignment and in single quotes stay as written.
 public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) -> ShellCommand {
     let raw = command.rawValue
-    guard raw.contains("$"), raw.contains("="), assignsOnlyVisibly(raw) else { return command }
+    // bash and zsh read a lone `\r` as an ordinary character, never as a
+    // separator: `HOME=/tmp/x\r rm -rf $HOME` is a prefix assignment.
+    guard raw.contains("$"), raw.contains("="), raw.unicodeScalars.contains("\r") == false,
+          assignsOnlyVisibly(raw)
+    else { return command }
     let (prefix, parts) = splitTopLevelWithGaps(raw)
     var pieces = parts.map(\.piece)
     let operators = parts.map { separatorOperator($0.gap) }
@@ -167,8 +171,12 @@ private let hiddenAssigners: Set<String> = [
     "let", "getopts", "unset",
 ]
 
-/// Whether `name` occurs in `raw` only as `$name` / `${name...}` uses, apart
-/// from exactly `assignments` bare occurrences (its assignment).
+/// Whether `name` occurs in `raw` only as exactly `$name` or `${name}`
+/// uses, apart from exactly `assignments` bare occurrences (its
+/// assignment). Every other occurrence is bare: one glued to an option
+/// (`printf -vX`, `wait -pX`, `compgen -VX`), a zsh assignment or modifier
+/// form (`${X::=v}`, `${X:-v}`, `$X:h`, `$X:A`), a subscript or glob
+/// qualifier (`$X[1]`, `$X(/)`), so nothing resolves.
 private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: Int) -> Bool {
     let chars = Array(raw)
     let target = Array(name)
@@ -178,9 +186,10 @@ private func nameAppearsOnlyAsUses(_ name: String, in raw: String, assignments: 
         let matches = Array(chars[index..<index + target.count]) == target
         let before: Character? = index > 0 ? chars[index - 1] : nil
         let after: Character? = index + target.count < chars.count ? chars[index + target.count] : nil
-        if matches, before.map(isNameCharacter) != true, after.map(isNameCharacter) != true {
-            let isUse = before == "$" || (before == "{" && index > 1 && chars[index - 2] == "$")
-            if isUse == false { bare += 1 }
+        if matches, after.map(isNameCharacter) != true {
+            let plain = before == "$" && after.map { ":[(".contains($0) } != true
+            let braced = before == "{" && index > 1 && chars[index - 2] == "$" && after == "}"
+            if plain == false, braced == false { bare += 1 }
         }
         index += 1
     }
