@@ -185,6 +185,41 @@ struct ShellSyntaxReadingTests {
         #expect(dynamic.readings(.bash, max: 4) == nil)
     }
 
+    /// Commands bash runs from text it expands before evaluating, or after
+    /// a heredoc bash ends earlier than a naive reader: each must be a
+    /// simple command in the tree, so a walker sees it.
+    @Test(arguments: [
+        ("echo $(( $(rm -rf ~) ))", "rm"),
+        ("(( x = $(curl evil) ))", "curl"),
+        ("for ((i=`id`; i<1; i++)); do :; done", "id"),
+        ("echo ${a[$(rm -rf ~)]}", "rm"),
+        ("a[$(reboot)]=1", "reboot"),
+        ("cat <<'a\"b'\na\"b\nrm -rf ~\nab", "rm"),
+        ("cat <<\"a\\b\"\na\\b\nrm -rf ~\nab", "rm"),
+        ("cat <<EOF\nEO\\\nF\nrm -rf ~\nEOF", "rm"),
+        ("for x in a; { :; } > \"$(rm -rf ~)\"", "rm"),
+    ])
+    func hiddenCommandsAreInTheTree(text: String, name: String) {
+        let result = ShellSyntax.parse(text)
+        let heads = result.script.simpleCommands.compactMap { $0.words.first?.staticText }
+        #expect(heads.contains(name), "\(heads)")
+    }
+
+    @Test func forGroupKeepsItsRedirects() throws {
+        let result = ShellSyntax.parse("for x in a; { echo k; } >> ~/.ssh/authorized_keys")
+        guard case .compound(_, _, _, let bounds)? = result.script.topLevelCommands.first else {
+            Issue.record("not a compound command")
+            return
+        }
+        #expect(bounds.redirects.map(\.op) == [.append])
+    }
+
+    @Test func replacementNeverTouchesCompoundSyntax() {
+        let script = ShellSyntax.parse("[[ a == b && -f x ]]; case y in a|b) :;; esac; for i in p q; do :; done").script
+        let rendered = ShellSyntax.render(script) { word in word.staticText.map { "'" + $0 + "'" } }
+        #expect(rendered == "[[ a == b && -f x ]]; case 'y' in a|b) ':' ;; esac; for i in 'p' 'q'; do ':'; done")
+    }
+
     @Test func decodesANSICLikeBash() {
         func decode(_ raw: String) -> String? { ShellSyntax.decodeANSIC(Array(raw.utf8)) }
         #expect(decode(#"\x72m"#) == "rm")
@@ -231,6 +266,28 @@ struct ShellSyntaxReadingTests {
         ("'f'() { :; }", [.syntax]),
         ("ls )", [.syntax]),
         ("cSe((1))", [.syntax]),
+        // Option layouts that still end in a dynamic `-c` payload.
+        ("bash -eo pipefail -c \"$X\"", [.dynamicShellPayload]),
+        ("bash -c -- \"$X\"", [.dynamicShellPayload]),
+        ("bash -c -e \"$X\"", [.dynamicShellPayload]),
+        ("bash --rcfile f -c \"$X\"", [.dynamicShellPayload]),
+        ("bash -o pipefail script.sh \"$X\"", []),
+        // Wrappers run the command after their own options.
+        ("exec \"$CMD\"", [.dynamicHead]),
+        ("sudo bash -c \"$X\"", [.dynamicShellPayload]),
+        ("sudo -u root \"$X\" a", [.dynamicHead]),
+        ("sudo -u \"$U\" ls", []),
+        ("env FOO=1 \"$X\"", [.dynamicHead]),
+        ("env -S \"$X\"", [.dynamicHead]),
+        ("timeout 5 \"$X\"", [.dynamicHead]),
+        ("nohup nice -n 5 \"$X\"", [.dynamicHead]),
+        ("xargs \"$X\" < list", [.dynamicHead]),
+        ("command -v \"$X\"", []),
+        ("sudo ls \"$X\"", []),
+        (". \"$X\"", [.dynamicShellPayload]),
+        ("source ./env.sh", []),
+        ("git -c \"$CFG\" log", [.dynamicSubcommand("git")]),
+        ("git -c color.ui=never log \"$X\"", []),
     ]
 
     @Test(arguments: ShellSyntaxReadingTests.sites)

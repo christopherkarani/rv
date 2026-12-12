@@ -321,6 +321,14 @@ struct ShellParseShadow {
             if result.unresolved.contains(where: { $0.site == .limit }) {
                 return Verdict(base: base, decision: .indeterminate(.commandTooLarge), why: "parse budget")
             }
+            // A command the parse could not read, or that bash and zsh read
+            // differently, is not "read it, nothing matched".
+            if let site = result.unresolved.first(where: { $0.site == .syntax }) {
+                return Verdict(base: base, decision: .indeterminate(.unresolvedInvocation), why: "syntax at byte \(site.span.utf8.lowerBound)")
+            }
+            if result.ambiguous {
+                return Verdict(base: base, decision: .indeterminate(.unresolvedInvocation), why: "ambiguous")
+            }
             if let site = result.unresolved.first(where: { Self.isDecisive($0.site) }) {
                 let utf8 = Array(command.utf8)
                 let text = String(decoding: utf8[site.span.utf8.clamped(to: 0..<utf8.count)], as: UTF8.self)

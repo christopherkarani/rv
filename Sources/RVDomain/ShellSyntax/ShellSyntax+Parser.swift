@@ -634,7 +634,9 @@ extension ShellSyntax.Parser {
         if peek(index) == Self.openParen, peek(index + 1) == Self.openParen {
             let open = index
             if let close = arithmeticClose(from: index + 2) {
-                words.append(ShellSyntax.Word(parts: [.arithmetic(text(open + 2, close))], span: span(open, close + 2)))
+                let arithmetic = ShellSyntax.WordPart.arithmetic(
+                    text(open + 2, close), expansions: expansions(from: open + 2, to: close))
+                words.append(ShellSyntax.Word(parts: [arithmetic], span: span(open, close + 2)))
                 index = close + 2
             } else {
                 recordSyntax(at: open)
@@ -663,16 +665,21 @@ extension ShellSyntax.Parser {
         if peek(index) == Self.semicolon { index += 1 }
         skipLinebreaks()
         var parts: [ShellSyntax.Script] = []
+        var groupRedirects: [ShellSyntax.Redirect] = []
         if reservedWord() == "do" {
             index += 2
             parts.append(script(until: ["done"]))
             _ = expect("done")
-        } else if reservedWord() == "{", case .group(let body, _) = parseGroup() {
+        } else if reservedWord() == "{", case .group(let body, let bounds) = parseGroup() {
+            // `parseGroup` already read the redirects after `}`.
             parts.append(body)
+            groupRedirects = bounds.redirects
         } else {
             recordSyntax(at: index)
         }
-        return .compound(keyword: keyword, words: words, parts: parts, trailingRedirects(start: start))
+        var bounds = trailingRedirects(start: start)
+        bounds.redirects = groupRedirects + bounds.redirects
+        return .compound(keyword: keyword, words: words, parts: parts, bounds)
     }
 
     mutating func parseCase() -> ShellSyntax.Command {
@@ -784,7 +791,9 @@ extension ShellSyntax.Parser {
     /// `(( … ))` at `index`, its closing `))` at `close`.
     mutating func arithmeticCommand(closingAt close: Int) -> ShellSyntax.Command {
         let start = index
-        let word = ShellSyntax.Word(parts: [.arithmetic(text(start + 2, close))], span: span(start, close + 2))
+        let arithmetic = ShellSyntax.WordPart.arithmetic(
+            text(start + 2, close), expansions: expansions(from: start + 2, to: close))
+        let word = ShellSyntax.Word(parts: [arithmetic], span: span(start, close + 2))
         index = close + 2
         return .compound(keyword: "((", words: [word], parts: [], trailingRedirects(start: start))
     }

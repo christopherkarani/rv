@@ -33,6 +33,7 @@ extension ShellSyntax {
         case .simple(let simple):
             body(simple)
             for assignment in simple.assignments {
+                visit(assignment.expansions, body)
                 visit(assignment.value.parts, body)
                 for word in assignment.array ?? [] {
                     visit(word.parts, body)
@@ -69,14 +70,17 @@ extension ShellSyntax {
             case .doubleQuoted(let inner):
                 visit(inner, body)
             case .parameter(let parameter):
+                visit(parameter.expansions, body)
                 visit(parameter.operand, body)
+            case .arithmetic(_, let expansions):
+                visit(expansions, body)
             case .commandSubstitution(let script, _), .processSubstitution(let script, _):
                 visit(script, body)
             case .brace(let alternatives):
                 for alternative in alternatives {
                     visit(alternative, body)
                 }
-            case .literal, .singleQuoted, .escaped, .lineContinuation, .ansiC, .arithmetic, .glob, .tilde:
+            case .literal, .singleQuoted, .escaped, .lineContinuation, .ansiC, .glob, .tilde:
                 break
             }
         }
@@ -102,6 +106,7 @@ extension ShellSyntax {
         switch command {
         case .simple(var simple):
             for index in simple.assignments.indices {
+                rewrite(&simple.assignments[index].expansions, body)
                 rewrite(&simple.assignments[index].value.parts, body)
                 if var array = simple.assignments[index].array {
                     for word in array.indices {
@@ -160,8 +165,12 @@ extension ShellSyntax {
                 rewrite(&inner, body)
                 parts[index] = .doubleQuoted(inner)
             case .parameter(var parameter):
+                rewrite(&parameter.expansions, body)
                 rewrite(&parameter.operand, body)
                 parts[index] = .parameter(parameter)
+            case .arithmetic(let expression, var expansions):
+                rewrite(&expansions, body)
+                parts[index] = .arithmetic(expression, expansions: expansions)
             case .commandSubstitution(var script, let backtick):
                 rewriteRedirects(in: &script, body)
                 parts[index] = .commandSubstitution(script, backtick: backtick)
@@ -173,7 +182,7 @@ extension ShellSyntax {
                     rewrite(&alternatives[alternative], body)
                 }
                 parts[index] = .brace(alternatives)
-            case .literal, .singleQuoted, .escaped, .lineContinuation, .ansiC, .arithmetic, .glob, .tilde:
+            case .literal, .singleQuoted, .escaped, .lineContinuation, .ansiC, .glob, .tilde:
                 break
             }
         }

@@ -193,6 +193,34 @@ extension ShellSyntax.Parser {
         return .literal("\\")
     }
 
+    /// The parameters and substitutions in raw text bash expands before it
+    /// evaluates it (an arithmetic expression, an array subscript), read in
+    /// place between `start` and `stop`. The scan leaves `index` as it was.
+    mutating func expansions(from start: Int, to stop: Int) -> [ShellSyntax.WordPart] {
+        let saved = index
+        defer { index = saved }
+        index = start
+        var found: [ShellSyntax.WordPart] = []
+        while index < stop, exhausted == false {
+            switch bytes[index] {
+            case Self.dollar:
+                let part = scanDollar(quoted: true)
+                if case .literal = part { continue }
+                found.append(part)
+            case Self.backtick:
+                found.append(scanBacktick(quoted: true))
+            case Self.backslash:
+                index += 2
+            default:
+                index += 1
+            }
+        }
+        // An expansion that reads past the end of its text was cut by the
+        // outer scan: the parse does not know where bash ends it.
+        if index > stop { recordSyntax(at: start) }
+        return found
+    }
+
     mutating func scanDollar(quoted: Bool) -> ShellSyntax.WordPart {
         let open = index
         let after = skippingContinuations(index + 1)
@@ -213,7 +241,7 @@ extension ShellSyntax.Parser {
             let second = skippingContinuations(after + 1)
             if peek(second) == Self.openParen, let close = arithmeticClose(from: second + 1) {
                 index = close + 2
-                return .arithmetic(text(second + 1, close))
+                return .arithmetic(text(second + 1, close), expansions: expansions(from: second + 1, to: close))
             }
             index = after + 1
             return .commandSubstitution(parseNestedScript(open: open), backtick: false)
@@ -308,7 +336,9 @@ extension ShellSyntax.Parser {
                 index += 1
             }
         }
+        var subscriptExpansions: [ShellSyntax.WordPart] = []
         if peek(index) == Self.openBracket {
+            let open = index
             var depth = 0
             while index < end {
                 if bytes[index] == Self.openBracket { depth += 1 }
@@ -321,6 +351,7 @@ extension ShellSyntax.Parser {
                 }
                 index += 1
             }
+            subscriptExpansions = expansions(from: open + 1, to: max(open + 1, index - 1))
         }
         let name = text(nameStart, index)
         var op: String?
@@ -340,7 +371,8 @@ extension ShellSyntax.Parser {
         } else {
             recordSyntax(at: open)
         }
-        return .parameter(ShellSyntax.Parameter(name: name, op: op, operand: ShellSyntax.coalesced(operand), quoted: quoted))
+        return .parameter(ShellSyntax.Parameter(
+            name: name, op: op, operand: ShellSyntax.coalesced(operand), quoted: quoted, expansions: subscriptExpansions))
     }
 
     /// `` `…` ``: the body with its `\$`, `` \` ``, `\\` (and inside double
@@ -559,7 +591,9 @@ extension ShellSyntax.Parser {
         while at < end, Self.isNameByte(bytes[at]) {
             at += 1
         }
+        var subscriptText: Range<Int>?
         if peek(at) == Self.openBracket {
+            let open = at
             var depth = 0
             while at < end {
                 let byte = bytes[at]
@@ -571,6 +605,7 @@ extension ShellSyntax.Parser {
                     if depth == 0 { break }
                 }
             }
+            subscriptText = (open + 1)..<max(open + 1, at - 1)
         }
         var appends = false
         if peek(at) == Self.plus {
@@ -580,6 +615,7 @@ extension ShellSyntax.Parser {
         guard peek(at) == Self.equals else { return nil }
         countNode()
         let name = text(start, appends ? at - 1 : at)
+        let subscriptExpansions = subscriptText.map { expansions(from: $0.lowerBound, to: $0.upperBound) } ?? []
         index = at + 1
         if peek(index) == Self.openParen {
             let open = index
@@ -603,12 +639,15 @@ extension ShellSyntax.Parser {
                 words.append(word)
             }
             let value = ShellSyntax.Word(parts: [], span: span(open, index))
-            return ShellSyntax.Assignment(name: name, appends: appends, value: value, array: words, span: span(start, index))
+            return ShellSyntax.Assignment(
+                name: name, appends: appends, value: value, array: words, span: span(start, index),
+                expansions: subscriptExpansions)
         }
         let valueStart = index
         let parts = scanParts(.assignment) ?? []
         let value = ShellSyntax.Word(parts: ShellSyntax.coalesced(parts), span: span(valueStart, index))
-        return ShellSyntax.Assignment(name: name, appends: appends, value: value, span: span(start, index))
+        return ShellSyntax.Assignment(
+            name: name, appends: appends, value: value, span: span(start, index), expansions: subscriptExpansions)
     }
 
     // MARK: Redirects and heredocs
@@ -696,20 +735,44 @@ extension ShellSyntax.Parser {
     }
 
     /// The delimiter after quote removal, and whether any quoting was used.
+    /// Single-quoted text is kept as written; inside double quotes a
+    /// backslash escapes only `$`, `` ` ``, `"`, `\` and newline.
     static func heredocDelimiter(_ raw: ArraySlice<UInt8>) -> ([UInt8], Bool) {
         var out: [UInt8] = []
         var quoted = false
         var at = raw.startIndex
         while at < raw.endIndex {
             let byte = raw[at]
-            if byte == singleQuote || byte == doubleQuote {
+            if byte == singleQuote {
                 quoted = true
+                at += 1
+                while at < raw.endIndex, raw[at] != singleQuote {
+                    out.append(raw[at])
+                    at += 1
+                }
+                at += 1
+                continue
+            }
+            if byte == doubleQuote {
+                quoted = true
+                at += 1
+                while at < raw.endIndex, raw[at] != doubleQuote {
+                    if raw[at] == backslash, at + 1 < raw.endIndex,
+                       [dollar, backtick, doubleQuote, backslash, newline].contains(raw[at + 1])
+                    {
+                        if raw[at + 1] != newline { out.append(raw[at + 1]) }
+                        at += 2
+                        continue
+                    }
+                    out.append(raw[at])
+                    at += 1
+                }
                 at += 1
                 continue
             }
             if byte == backslash {
                 quoted = true
-                if at + 1 < raw.endIndex { out.append(raw[at + 1]) }
+                if at + 1 < raw.endIndex, raw[at + 1] != newline { out.append(raw[at + 1]) }
                 at += 2
                 continue
             }
@@ -729,18 +792,36 @@ extension ShellSyntax.Parser {
             var terminated = false
             var bodyEnd = index
             while index < end {
-                var lineEnd = index
-                while lineEnd < end, bytes[lineEnd] != Self.newline {
-                    lineEnd += 1
-                }
                 var lineStart = index
                 if heredoc.stripsTabs {
-                    while lineStart < lineEnd, bytes[lineStart] == Self.tab {
+                    while lineStart < end, bytes[lineStart] == Self.tab {
                         lineStart += 1
                     }
                 }
+                // The line bash compares: for an unquoted delimiter, `\`
+                // + newline joins the next line on first.
+                var logical: [UInt8] = []
+                var segment = lineStart
+                var lineEnd = lineStart
+                while true {
+                    lineEnd = segment
+                    while lineEnd < end, bytes[lineEnd] != Self.newline {
+                        lineEnd += 1
+                    }
+                    var backslashes = 0
+                    while lineEnd - backslashes > segment, bytes[lineEnd - backslashes - 1] == Self.backslash {
+                        backslashes += 1
+                    }
+                    if heredoc.quoted == false, lineEnd < end, backslashes % 2 == 1 {
+                        logical += bytes[segment..<(lineEnd - 1)]
+                        segment = lineEnd + 1
+                        continue
+                    }
+                    logical += bytes[segment..<lineEnd]
+                    break
+                }
                 let next = lineEnd < end ? lineEnd + 1 : lineEnd
-                if bytes[lineStart..<lineEnd].elementsEqual(heredoc.delimiter) {
+                if logical.elementsEqual(heredoc.delimiter) {
                     index = next
                     terminated = true
                     break

@@ -5,7 +5,9 @@
 /// rendering again gives the same text.
 ///
 /// `word` may replace any word's text (a resolved reading); words inside
-/// substitutions are offered to it too.
+/// substitutions are offered to it too. Words that are a compound
+/// command's syntax (`[[` operands and operators, case patterns, a `for`
+/// name) are never offered.
 extension ShellSyntax {
     public static func render(_ script: Script, word: @escaping (Word) -> String? = { _ in nil }) -> String {
         var renderer = Renderer(replace: word)
@@ -134,34 +136,36 @@ extension ShellSyntax {
                     + (parts.dropFirst().first.map { body($0) } ?? "; ") + "done"
             case "for", "select":
                 var header = keyword + " "
-                if words.count == 1, case .arithmetic(let expression)? = words[0].parts.first {
+                if words.count == 1, case .arithmetic(let expression, _)? = words[0].parts.first {
                     header += "((" + expression + "))"
                 } else {
-                    header += self.words(words)
+                    // The loop name and `in` are syntax; the list is words.
+                    header += self.words(Array(words.prefix(2)), context: .syntax)
+                    if words.count > 2 { header += " " + self.words(Array(words.dropFirst(2))) }
                 }
                 return header + "; do " + (parts.first.map { body($0) } ?? "; ") + "done"
             case "case":
                 var text = "case " + (words.first.map { self.word($0) } ?? "''") + " in"
                 for (index, part) in parts.enumerated() {
-                    let pattern = words.dropFirst().dropFirst(index).first.map { self.word($0) } ?? "''"
+                    let pattern = words.dropFirst().dropFirst(index).first.map { self.word($0, context: .syntax) } ?? "''"
                     let rendered = self.script(part)
                     text += " " + pattern + ") " + rendered.text + (rendered.endsWithBody ? "\n" : " ") + ";;"
                 }
                 return text + " esac"
             case "[[":
-                return "[[ " + self.words(words) + " ]]"
+                return "[[ " + self.words(words, context: .syntax) + " ]]"
             case "((":
-                if case .arithmetic(let expression)? = words.first?.parts.first { return "((" + expression + "))" }
+                if case .arithmetic(let expression, _)? = words.first?.parts.first { return "((" + expression + "))" }
                 return "(( ))"
             default:
                 return keyword + " " + self.words(words)
             }
         }
 
-        mutating func words(_ words: [Word]) -> String {
+        mutating func words(_ words: [Word], context: Context = .command) -> String {
             var pieces: [String] = []
             for word in words {
-                pieces.append(self.word(word))
+                pieces.append(self.word(word, context: context))
             }
             return pieces.joined(separator: " ")
         }
@@ -210,6 +214,10 @@ extension ShellSyntax {
             case command
             case assignment
             case delimiter
+            /// A word that is part of a compound command's syntax: a `[[`
+            /// operand or operator, a case pattern, a `for` name. Never
+            /// offered to the replacement.
+            case syntax
         }
 
         mutating func word(_ word: Word, context: Context = .command) -> String {
@@ -252,7 +260,7 @@ extension ShellSyntax {
                 return "${" + parameter.name + (parameter.op ?? "") + parts(parameter.operand, quoted: quoted) + "}"
             case .commandSubstitution(let script, _):
                 return "$( " + nested(script) + ")"
-            case .arithmetic(let expression):
+            case .arithmetic(let expression, _):
                 return "$((" + expression + "))"
             case .processSubstitution(let script, let out):
                 return (out ? ">( " : "<( ") + nested(script) + ")"

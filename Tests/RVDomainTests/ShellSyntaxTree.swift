@@ -50,7 +50,8 @@ enum ShellSyntaxTree {
 
     static func assignment(_ assignment: ShellSyntax.Assignment) -> String {
         let value = assignment.array.map { "(" + $0.map(word).joined(separator: " ") + ")" } ?? word(assignment.value)
-        return assignment.name + (assignment.appends ? "+=" : "=") + value
+        let expansions = assignment.expansions.isEmpty ? "" : "{" + parts(assignment.expansions) + "}"
+        return assignment.name + expansions + (assignment.appends ? "+=" : "=") + value
     }
 
     static func redirect(_ redirect: ShellSyntax.Redirect) -> String {
@@ -79,10 +80,12 @@ enum ShellSyntaxTree {
         case .lineContinuation: "C"
         case .ansiC(let raw, let decoded): "A" + raw.debugDescription + "=" + (decoded?.debugDescription ?? "nil")
         case .parameter(let parameter):
-            "P{" + parameter.name + (parameter.op.map { " " + $0 } ?? "")
+            "P{" + parameter.name + (parameter.expansions.isEmpty ? "" : "{" + parts(parameter.expansions) + "}")
+                + (parameter.op.map { " " + $0 } ?? "")
                 + (parameter.operand.isEmpty ? "" : " " + parts(parameter.operand)) + "}" + (parameter.quoted ? "q" : "")
         case .commandSubstitution(let body, let backtick): (backtick ? "`(" : "$(") + script(body) + ")"
-        case .arithmetic(let expression): "M" + expression.debugDescription
+        case .arithmetic(let expression, let expansions):
+            "M" + expression.debugDescription + (expansions.isEmpty ? "" : "{" + parts(expansions) + "}")
         case .processSubstitution(let body, let out): (out ? ">(" : "<(") + script(body) + ")"
         case .brace(let alternatives): "B{" + alternatives.map { $0.isEmpty ? "''" : parts($0) }.joined(separator: ",") + "}"
         case .glob(let text): "G" + text.debugDescription

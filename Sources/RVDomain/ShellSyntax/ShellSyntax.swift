@@ -40,8 +40,10 @@ public enum ShellSyntax {
         case parameter(Parameter)
         /// `$(…)` or `` `…` ``: the body, parsed.
         case commandSubstitution(Script, backtick: Bool)
-        /// `$((…))`: the expression text.
-        case arithmetic(String)
+        /// `$((…))`: the expression text, and the parameters and
+        /// substitutions bash expands inside it before evaluating
+        /// (`$(( $(cmd) + 1 ))` runs `cmd`).
+        case arithmetic(String, expansions: [WordPart])
         /// `<(…)` (or zsh `=(…)`), and `>(…)` when `out`.
         case processSubstitution(Script, out: Bool)
         /// `{a,b}` (or a `{1..3}` sequence, spelled out): one part list per
@@ -64,12 +66,19 @@ public enum ShellSyntax {
         public var operand: [WordPart]
         /// Inside double quotes (or a heredoc body): no word splitting.
         public var quoted: Bool
+        /// Parameters and substitutions inside the `[subscript]`, which bash
+        /// expands (`${a[$(cmd)]}` runs `cmd`).
+        public var expansions: [WordPart]
 
-        public init(name: String, op: String? = nil, operand: [WordPart] = [], quoted: Bool = false) {
+        public init(
+            name: String, op: String? = nil, operand: [WordPart] = [], quoted: Bool = false,
+            expansions: [WordPart] = []
+        ) {
             self.name = name
             self.op = op
             self.operand = operand
             self.quoted = quoted
+            self.expansions = expansions
         }
     }
 
@@ -201,13 +210,20 @@ public enum ShellSyntax {
         /// The words of an array value `(a b)`; nil for a scalar value.
         public var array: [Word]?
         public var span: Span
+        /// Parameters and substitutions inside the name's `[subscript]`
+        /// (`a[$(cmd)]=1` runs `cmd`).
+        public var expansions: [WordPart]
 
-        public init(name: String, appends: Bool = false, value: Word, array: [Word]? = nil, span: Span) {
+        public init(
+            name: String, appends: Bool = false, value: Word, array: [Word]? = nil, span: Span,
+            expansions: [WordPart] = []
+        ) {
             self.name = name
             self.appends = appends
             self.value = value
             self.array = array
             self.span = span
+            self.expansions = expansions
         }
     }
 
