@@ -62,7 +62,7 @@ struct TermScreenTests {
         #expect(lines.contains { $0.contains("latest 07:55  git reset --hard HEAD~3   w why") })
         // One posture (0.4.0): no start-guarding card, no G key.
         #expect(!lines.contains { $0.contains("Ready to guard") })
-        #expect(lines[23].contains("space stream   3 needs you   ? keys"))
+        #expect(lines[23].contains("space stream   3 needs you   ctrl-k everything   ? keys"))
     }
 
     @Test func thePulseIsOneDotPerMinuteAndReasonsAreWords() {
@@ -179,7 +179,7 @@ struct TermScreenTests {
         state.tick(Self.now)
         let lines = Self.text(state)
         #expect(lines.contains { $0.contains("✓  Nothing needs you.") })
-        #expect(lines[23].contains("esc back   ? keys"))
+        #expect(lines[23].contains("esc back   ctrl-k everything   ? keys"))
     }
 
     @Test func keysAreASheetOverTheView() {

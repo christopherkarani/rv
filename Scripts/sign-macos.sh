@@ -86,6 +86,11 @@ if [[ -e "$stage/libswiftCompatibilitySpan.dylib" || -L "$stage/libswiftCompatib
   binaries+=(libswiftCompatibilitySpan.dylib)
 fi
 binaries+=(rv rv-cli rvd rv-workspace-host rv-pty-claim)
+# The hook-local door; the C hook trusts only a hardened Developer ID
+# dev.rv.rv-hook-local from rvd's team.
+if [[ -e "$stage/rv-hook-local" || -L "$stage/rv-hook-local" ]]; then
+  binaries+=(rv-hook-local)
+fi
 # The judge pool supervisor/worker; rvd pins it by CDHash, so it must be
 # signed by the same identity as rvd.
 if [[ -e "$stage/rv-judge" || -L "$stage/rv-judge" ]]; then

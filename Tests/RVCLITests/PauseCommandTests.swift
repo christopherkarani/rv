@@ -100,7 +100,7 @@ struct PauseCommandTests {
             #expect(probe.summaries == ["pause rv for 10 min"])
             #expect(outcome.stdout == """
                 ◐ Paused until 14:22.
-                  still stopped   rm -rf ~ and /, rv's own files
+                  still stopped   rm -rf ~ and /, secret files (.env, keys), rv's own files
                   rv comes back on its own. To come back now:
                 → rv pause --end
 

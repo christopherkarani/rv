@@ -430,19 +430,17 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-# B1 stop shape: verdict + command + rule, why, an optional safer
-# command, and one who line naming the owner's unlock code.
+# Stop card (shared text): harm headline, the agent's lines, then
+# one You line naming the owner's unlock code; never the command.
 lines = reason.split("\n")
-if lines[0] != "\u2715 Stopped   git reset --hard (core.git/reset-hard)":
-    raise SystemExit("verdict line=%r" % (lines[0],))
-if "why     destroys uncommitted changes" not in lines:
-    raise SystemExit("reason missing pack why: %r" % (reason,))
-minted_who = re.compile("^who     ask .{1,32} to run  rv unlock ([0-9a-f]{6})  \\(you can wait: rv wait \\1\\)$")
-earlier_who = re.compile("^who     ask .{1,32} to run the earlier code with  rv unlock$")
-if not (minted_who.match(lines[-1]) or earlier_who.match(lines[-1])):
-    raise SystemExit("who line=%r" % (lines[-1],))
-if len(lines) not in (3, 4) or (len(lines) == 4 and not lines[2].startswith("safer   ")):
-    raise SystemExit("reason is not one stop: %r" % (reason,))
+if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "changes you haven't committed" not in lines[0]:
+    raise SystemExit("headline=%r" % (lines[0],))
+if "git reset --hard" in reason:
+    raise SystemExit("reason echoes command: %r" % (reason,))
+you = [l for l in lines if l.startswith("You:     ")]
+minted_you = re.compile("^You:     rv unlock ([0-9a-f]{6})  ")
+if len(you) != 1 or not (minted_you.match(you[0]) or "earlier code" in you[0]):
+    raise SystemExit("You line=%r" % (you,))
 if "hookSpecificOutput" in obj or "updatedInput" in obj or "block" in obj:
     raise SystemExit("extra host keys present")
 PY

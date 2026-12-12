@@ -502,6 +502,9 @@ package struct BoxAttachRequest: Codable, Equatable, Sendable {
     package var gatewayPort: Int?
     /// Schema 2 only: the ``BoxTurnVerb`` `rv undo` asks for. Nil for an agent run.
     package var turn: String?
+    /// With ``turn`` only: the words of a ``BoxTurnCall`` after its verb
+    /// (a span, a turn number, a path). Nil when the verb takes none.
+    package var turnWords: [String]?
 
     package init(
         project: String, image: String, agent: String, command: [String], environment: [String], terminal: Bool,

@@ -119,22 +119,38 @@ struct RVDHealthTests {
             drainLimit: drain, statsEvery: .seconds(60))
     }
 
-    @Test func aPromptPingWritesNothing() throws {
+    /// `round` blocks its thread until the ping answers, as on rvd's own
+    /// watchdog thread. Run it there, not on the test's cooperative thread:
+    /// tests blocking every cooperative thread at once starve the ping's
+    /// task and turn a prompt ping into a 20 s hang.
+    private func offPool<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { done in
+            Thread { done.resume(returning: body()) }.start()
+        }
+    }
+
+    @Test func aPromptPingWritesNothing() async throws {
         let log = try scratchLog()
         let guardian = RVDStallGuard(
             limits: limits(), log: log, stats: RVDCallStats(), ping: {}, isDraining: { false }, exit: { _ in })
-        var draining: ContinuousClock.Instant?
-        #expect(guardian.round(drainingSince: &draining) == nil)
+        let reason = await offPool {
+            var draining: ContinuousClock.Instant?
+            return guardian.round(drainingSince: &draining)
+        }
+        #expect(reason == nil)
         #expect(log.read().isEmpty)
     }
 
-    @Test func aLatePingIsAStall() throws {
+    @Test func aLatePingIsAStall() async throws {
         let log = try scratchLog()
         let guardian = RVDStallGuard(
             limits: limits(report: .milliseconds(150)), log: log, stats: RVDCallStats(),
             ping: { try? await Task.sleep(for: .milliseconds(400)) }, isDraining: { false }, exit: { _ in })
-        var draining: ContinuousClock.Instant?
-        #expect(guardian.round(drainingSince: &draining) == nil)
+        let reason = await offPool {
+            var draining: ContinuousClock.Instant?
+            return guardian.round(drainingSince: &draining)
+        }
+        #expect(reason == nil)
         let events = log.read()
         #expect(events.map(\.event) == [.stall])
         #expect((events.first?.ms ?? 0) >= 400)
@@ -142,14 +158,16 @@ struct RVDHealthTests {
 
     /// A runtime that never answers: the guard gives up at the hang limit
     /// and says why, instead of waiting with every hook.
-    @Test func anUnansweredPingIsAHangExit() throws {
+    @Test func anUnansweredPingIsAHangExit() async throws {
         let log = try scratchLog()
         let never = NeverAnswers()
         let guardian = RVDStallGuard(
             limits: limits(hang: .milliseconds(300)), log: log, stats: RVDCallStats(),
             ping: { await never.wait() }, isDraining: { false }, exit: { _ in })
-        var draining: ContinuousClock.Instant?
-        let reason = guardian.round(drainingSince: &draining)
+        let reason = await offPool {
+            var draining: ContinuousClock.Instant?
+            return guardian.round(drainingSince: &draining)
+        }
         guard case .hang(let ms) = reason else {
             Issue.record("expected a hang, got \(String(describing: reason))")
             return
@@ -159,17 +177,20 @@ struct RVDHealthTests {
         never.release()
     }
 
-    @Test func aDrainPastItsCapExits() throws {
+    @Test func aDrainPastItsCapExits() async throws {
         let log = try scratchLog()
         let guardian = RVDStallGuard(
             limits: limits(drain: .milliseconds(100)), log: log, stats: RVDCallStats(),
             ping: {}, isDraining: { true }, exit: { _ in })
-        var draining: ContinuousClock.Instant?
-        var reason: RVDStallGuard.ExitReason?
-        let giveUp = ContinuousClock.now + .seconds(10)
-        while reason == nil, ContinuousClock.now < giveUp {
-            reason = guardian.round(drainingSince: &draining)
-            if reason == nil { Thread.sleep(forTimeInterval: 0.05) }
+        let reason = await offPool { () -> RVDStallGuard.ExitReason? in
+            var draining: ContinuousClock.Instant?
+            var reason: RVDStallGuard.ExitReason?
+            let giveUp = ContinuousClock.now + .seconds(10)
+            while reason == nil, ContinuousClock.now < giveUp {
+                reason = guardian.round(drainingSince: &draining)
+                if reason == nil { Thread.sleep(forTimeInterval: 0.05) }
+            }
+            return reason
         }
         guard case .drainTimeout(let ms) = reason else {
             Issue.record("expected a drain timeout, got \(String(describing: reason))")

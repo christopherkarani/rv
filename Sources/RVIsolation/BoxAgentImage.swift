@@ -84,7 +84,7 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
     public static let current = BoxAgentImage(
         schema: 1,
         name: "rv-agent",
-        version: "2026.12.0",
+        version: "2026.12.1",
         repository: "ghcr.io/christopherkarani/rv-agent",
         digest: "sha256:54c1790d266a3cc8da5bb5f996c51b6e334c905be5be3c8a59327fd093fc31d0",
         platforms: ["linux/arm64", "linux/amd64"],

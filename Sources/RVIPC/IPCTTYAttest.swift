@@ -34,6 +34,13 @@ public struct AttestTTYRedemptionParams: Sendable, Equatable, Codable {
     /// planting. macOS sends none (rvd prompts itself). Optional for wire
     /// compatibility.
     public var ownerProof: OwnerProof?
+    /// `rv unlock CODE --always`: after the owner check, rvd also saves an
+    /// exception for this exact command in the repository the stop came
+    /// from, then plants the once grant. rvd refuses (`alwaysRefused`) a
+    /// stop `AlwaysAllowRefusal` refuses, before any prompt. Optional for
+    /// wire compatibility; an older rvd ignores it and plants once only,
+    /// which the CLI reports (no `alwaysRepo` in the reply).
+    public var always: Bool?
 
     public init(
         fingerprint: GrantFingerprint,
@@ -41,7 +48,8 @@ public struct AttestTTYRedemptionParams: Sendable, Equatable, Codable {
         codeHash: CodeHash,
         clientSemver: String,
         payloadDigest: ContentPayloadDigest? = nil,
-        ownerProof: OwnerProof? = nil
+        ownerProof: OwnerProof? = nil,
+        always: Bool? = nil
     ) {
         self.fingerprint = fingerprint
         self.cwd = cwd
@@ -49,6 +57,7 @@ public struct AttestTTYRedemptionParams: Sendable, Equatable, Codable {
         self.clientSemver = clientSemver
         self.payloadDigest = payloadDigest
         self.ownerProof = ownerProof
+        self.always = always
     }
 }
 
@@ -77,10 +86,23 @@ public struct AttestTTYRedemptionReply: Sendable, Equatable, Codable {
     /// Set with `planted: true`: how rvd checked the owner before planting.
     /// The CLI refuses a plant without the presence this platform's rvd uses.
     public var presence: ConfirmOwnerActionReply.Presence?
+    /// `always`: why rvd saved no exception. Nothing was planted either.
+    public var alwaysRefused: AlwaysAllowRefusal?
+    /// `always`: the repository root the saved exception is scoped to.
+    /// Set only with the exception written.
+    public var alwaysRepo: String?
+    /// `always`: how long writing the exception took, in seconds.
+    public var alwaysSeconds: Double?
+    /// `always`: the exact command the exception holds (its matching view,
+    /// as `rv allowlist remove` takes it), for the owner who just approved
+    /// it at their terminal. The CLI shows it redacted.
+    public var alwaysCommand: String?
 
     public init(
         planted: Bool, epoch: String, ownerCheck: ConfirmOwnerActionReply? = nil, notShowable: Bool? = nil,
-        promptText: String? = nil, presence: ConfirmOwnerActionReply.Presence? = nil
+        promptText: String? = nil, presence: ConfirmOwnerActionReply.Presence? = nil,
+        alwaysRefused: AlwaysAllowRefusal? = nil, alwaysRepo: String? = nil, alwaysSeconds: Double? = nil,
+        alwaysCommand: String? = nil
     ) {
         self.planted = planted
         self.epoch = epoch
@@ -88,5 +110,9 @@ public struct AttestTTYRedemptionReply: Sendable, Equatable, Codable {
         self.notShowable = notShowable
         self.promptText = promptText
         self.presence = presence
+        self.alwaysRefused = alwaysRefused
+        self.alwaysRepo = alwaysRepo
+        self.alwaysSeconds = alwaysSeconds
+        self.alwaysCommand = alwaysCommand
     }
 }

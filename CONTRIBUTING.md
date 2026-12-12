@@ -77,14 +77,25 @@ write the change. A skipped check counts as a failure.
   user-visible changes.
 - PR CI ([`.github/workflows/pr.yml`](.github/workflows/pr.yml)) runs the
   full suite on Linux, the Linux root end-to-end checks, and one macOS job
-  ("macos essentials": the service and CLI suites). The whole macOS grade
+  ("macos essentials": the service and CLI suites; PRs only, not on
+  merges to main). The whole macOS grade
   (isolation, MCP, release-staged hook grade, macOS 15 smoke, micro-VM)
   is [`.github/workflows/macos-full.yml`](.github/workflows/macos-full.yml):
   nightly on main, by hand, or once on a PR when the `ci:full` label is
   added (pushes alone do not re-run it; remove and add the label again to
   grade a newer push). It also starts on its own, once, when a PR that
   changes Darwin isolation, MCP sandboxing, the C hook, the micro-VM or
-  release staging is opened or marked ready for review.
+  release staging is opened or marked ready for review, with only the jobs
+  for the paths it touches.
+- A failed test in the blocking Swift runs gets one more run alone
+  ([`Scripts/ci-retry-failed.py`](Scripts/ci-retry-failed.py)). If it
+  passes then, the check stays green with a "flaky test" warning naming
+  it; a test that fails twice fails the check. A crash, a watchdog kill or
+  more than 8 failures get no second run.
+- To re-run a PR's failed checks without the Actions page (agents get 403
+  there), add the `ci:retry` label. [`ci-retry.yml`](.github/workflows/ci-retry.yml)
+  re-runs the failed jobs of the PR head's latest failed run of each
+  workflow and takes the label off.
 - Required checks: `preflight`, `swift test`, `linux root e2e` and
   `macos essentials`. Everything else (fuzz, SDK, macos full) informs but
   does not block a merge.
