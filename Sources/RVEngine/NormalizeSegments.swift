@@ -229,6 +229,13 @@ func splitTopLevel(_ text: String) -> [String] {
     splitTopLevelEvents(text).parts.map(\.piece)
 }
 
+/// The top-level pieces with the gap text after each (separator plus
+/// blanks), and the text before the first: they rejoin to `text` exactly.
+func splitTopLevelWithGaps(_ text: String) -> (prefix: String, parts: [(piece: String, gap: String)]) {
+    let events = splitTopLevelEvents(text)
+    return (events.prefix, events.parts.map { ($0.piece, $0.gap) })
+}
+
 /// One top-level piece plus the exact gap text following it (separator plus
 /// surrounding blank runs). The last gap carries the trailing remainder, so
 /// pieces and gaps rejoin to the input byte-for-byte.

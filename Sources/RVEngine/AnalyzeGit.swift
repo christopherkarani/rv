@@ -39,9 +39,10 @@ func parseGitSegments(
 }
 
 private func parseGitInvocation(
-    _ tokens: [String],
+    _ words: [String],
     context: GitAnalysisContext
 ) -> GitAction? {
+    let tokens = droppingStreamPlumbing(words)
     guard let first = tokens.first,
         unescapeBackslashPairs(basename(first)).lowercased() == "git"
     else {
@@ -146,4 +147,51 @@ private let gitGlobalEqualsPrefixes = [
 
 private func isDynamicToken(_ token: String) -> Bool {
     token.contains("$") || token.contains("`")
+}
+
+/// Drops the redirects that open no file: descriptor duplication and
+/// closing (`2>&1`, `>&2`, `2>&-`) and output to `/dev/null` (`2>/dev/null`,
+/// `> /dev/null`, `&>/dev/null`). They are shell plumbing, never a git
+/// argument: `git branch -d x 2>&1` deletes exactly what `git branch -d x`
+/// does. Any other redirect stays a word and keeps failing the parse.
+private func droppingStreamPlumbing(_ words: [String]) -> [String] {
+    var kept: [String] = []
+    var index = 0
+    while index < words.count {
+        let word = words[index]
+        if isDescriptorDuplication(word) || nullRedirect(word) == .attached {
+            index += 1
+            continue
+        }
+        if nullRedirect(word) == .operatorOnly, index + 1 < words.count, words[index + 1] == "/dev/null" {
+            index += 2
+            continue
+        }
+        kept.append(word)
+        index += 1
+    }
+    return kept
+}
+
+/// `N>&M`, `N<&M`, `>&M`, `N>&-`: digits only, so `>&file` (a write) stays.
+private func isDescriptorDuplication(_ word: String) -> Bool {
+    let body = word.drop(while: \.isNumber)
+    guard body.hasPrefix(">&") || body.hasPrefix("<&") else { return false }
+    let target = body.dropFirst(2)
+    return target == "-" || (target.isEmpty == false && target.allSatisfy(\.isNumber))
+}
+
+private enum NullRedirect { case attached, operatorOnly, none }
+
+/// `2>/dev/null` (attached), `2>` (an operator whose target is the next word).
+private func nullRedirect(_ word: String) -> NullRedirect {
+    var body = Substring(word)
+    if body.hasPrefix("&>") { body = body.dropFirst(2) } else {
+        body = body.drop(while: \.isNumber)
+        guard body.hasPrefix(">") else { return .none }
+        body = body.dropFirst()
+    }
+    if body.hasPrefix(">") { body = body.dropFirst() }
+    if body.isEmpty { return .operatorOnly }
+    return body == "/dev/null" ? .attached : .none
 }

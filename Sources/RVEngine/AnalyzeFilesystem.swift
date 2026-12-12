@@ -80,6 +80,7 @@ public func analyzeFilesystem(
         // /outside` parsed nothing and allowed).
         if let head = tokens.first,
             isDynamicToken(head) || isGlobBraceHead(head),
+            possibleCommandWords(ShellCommand(rawValue: command.rawValue)).map({ $0.contains(head) }) != false,
             let outside = dynamicOutsideTarget(head, context: context, head: true)
         {
             return .filesystem(.overwrite(targets: [outside]))
@@ -89,7 +90,9 @@ public func analyzeFilesystem(
     guard let action = filesystemAction(parsed: parsed, context: context) else {
         return .unknown
     }
-    return .filesystem(claimDynamicVerb(action, tokens: tokens, context: context))
+    return .filesystem(claimDynamicVerb(
+        action, tokens: tokens, context: context,
+        commandWords: possibleCommandWords(ShellCommand(rawValue: command.rawValue))))
 }
 
 /// Parses every chain segment as a filesystem command, in order.
@@ -99,10 +102,15 @@ public func analyzeFilesystem(
 /// normally and dynamic mutation paths fail closed as outside. Used by the
 /// apply stage so a benign prefix cannot hide a risky later segment
 /// (Step 8B §24).
+///
+/// `commandWords` (`possibleCommandWords`) bounds that fail-closed read:
+/// a dynamic head that is no word the shell may run is a piece of a quoted
+/// word the view split, not a command. Nil: every head counts.
 func parseFilesystemSegments(
     _ view: String,
     context: FilesystemAnalysisContext,
-    assignmentValues: [String] = []
+    assignmentValues: [String] = [],
+    commandWords: Set<String>? = nil
 ) -> [FilesystemAction] {
     // Straight-line `cd`/`pushd`/`popd` tracking: each segment parses
     // against the pre-segment cwd, then updates the tracker for later
@@ -146,9 +154,11 @@ func parseFilesystemSegments(
         if let parsed = parseFilesystemCommand(tokens),
             let action = filesystemAction(parsed: parsed, context: segmentContext)
         {
-            actions.append(claimDynamicVerb(action, tokens: tokens, context: segmentContext))
+            actions.append(
+                claimDynamicVerb(action, tokens: tokens, context: segmentContext, commandWords: commandWords))
         } else if let head = tokens.first,
             isDynamicToken(head) || isGlobBraceHead(head),
+            commandWords?.contains(head) != false,
             let outside = dynamicOutsideTarget(head, context: segmentContext, head: true)
         {
             // C-F7: a dynamic argv0 (`$(...)`, backticks, `$VAR`) hides the
@@ -286,10 +296,12 @@ private func assignmentValueMatches(_ value: String, _ segment: String) -> Bool 
 private func claimDynamicVerb(
     _ action: FilesystemAction,
     tokens: [String],
-    context: FilesystemAnalysisContext
+    context: FilesystemAnalysisContext,
+    commandWords: Set<String>? = nil
 ) -> FilesystemAction {
     guard let head = tokens.first,
         isDynamicToken(head) || isGlobBraceHead(head),
+        commandWords?.contains(head) != false,
         let outside = dynamicOutsideTarget(head, context: context, head: true)
     else {
         return action
@@ -349,5 +361,6 @@ public func directoryTrackedFilesystemActions(
         ShellPipeline.peelStage(command.rawValue)
     )
     return parseFilesystemSegments(
-        chainSegmentView(of: command), context: context, assignmentValues: assignmentValues)
+        chainSegmentView(of: command), context: context, assignmentValues: assignmentValues,
+        commandWords: possibleCommandWords(command))
 }
