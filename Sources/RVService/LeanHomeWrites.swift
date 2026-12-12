@@ -27,11 +27,42 @@ extension LeanStops {
 
     /// Whether every output redirect in `command` lands where lean may
     /// write (above), and every filesystem action it is read as writes
-    /// without deleting or only reads.
-    static func cutsHomeRedirect(_ command: String, cwd: WorkingDirectory?, home: HomePath?) -> Bool {
+    /// without deleting or only reads (`homeRedirectCut`).
+    static func cutsHomeRedirect(
+        _ command: String, cwd: WorkingDirectory?, home: HomePath?,
+        verdict: ((ShellCommand) -> EvaluationResult)? = nil
+    ) -> Bool {
+        homeRedirectCut(command, cwd: cwd, home: home, verdict: verdict) != nil
+    }
+
+    /// The copies a home-redirect cut of `command` runs only after, or nil
+    /// when it stops. The command with its output redirects taken away
+    /// (`withoutOutputRedirects`, read by `verdict`) must allow, or stop
+    /// only on a write lean cuts and touch no git state: a log redirect
+    /// never carries `git reset --hard > ~/x/a.log` past its own rule.
+    /// Every write outside the repository lands where a redirect may
+    /// (`homeRedirectPath`), and each file it replaces is copied first.
+    static func homeRedirectCut(
+        _ command: String, cwd: WorkingDirectory?, home: HomePath?,
+        verdict: ((ShellCommand) -> EvaluationResult)?
+    ) -> [CopyFirst]? {
         guard let cwd, let home, let targets = homeRedirectTargets(command, cwd: cwd.rawValue, home: home.rawValue),
               targets.isEmpty == false
-        else { return false }
+        else { return nil }
+        if let verdict {
+            guard let bare = withoutOutputRedirects(command) else { return nil }
+            let read = verdict(ShellCommand(rawValue: bare))
+            switch read.decision {
+            case .allow:
+                break
+            case .indeterminate:
+                return nil
+            case .deny(let deny):
+                guard deny.ruleID != homeRedirectRule, read.analysis.gitAction == nil,
+                      isCut(read, command: bare, cwd: cwd, home: home)
+                else { return nil }
+            }
+        }
         let context = FilesystemAnalysisContext(
             workingDirectory: cwd,
             repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue),
@@ -40,10 +71,29 @@ extension LeanStops {
         let read = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command))
         let actions = directoryTrackedFilesystemActions(read, context: context)
         let heads = dynamicSegmentHeads(read)
-        return actions.allSatisfy { action in
-            action.targets.contains(where: { heads.contains($0.apparent) }) == false
-                && (readsOnly(action) || writesWithoutDeleting(action))
+        var written: [String] = []
+        for action in actions {
+            guard action.targets.contains(where: { heads.contains($0.apparent) }) == false else { return nil }
+            if readsOnly(action) { continue }
+            guard writesWithoutDeleting(action) else { return nil }
+            if case .move = action { return nil }
+            for target in action.targets where target.scope != .insideRepository {
+                guard target.resolution != .uncertain,
+                      let path = homeRedirectPath(target.canonical, cwd: cwd.rawValue, home: home.rawValue)
+                else { return nil }
+                written.append(path)
+            }
         }
+        let base = LexicalPath.normalized(home.rawValue)
+        var kept: [String] = []
+        for path in targets + written where path.hasPrefix("/dev/") == false && kept.contains(path) == false {
+            // A temp file (a log) is worth no copy; a test home below a temp
+            // root still is home.
+            if isBelowTemporaryRoot(path), path.hasPrefix(base + "/") == false { continue }
+            kept.append(path)
+        }
+        let paths = kept.map { UndoPath(path: $0, isSecret: false) }
+        return paths.isEmpty ? [] : [CopyFirst(cwd: cwd.rawValue, target: .outsidePaths(paths))]
     }
 
     /// The files the redirects in `command` replace, copied before it runs
@@ -60,43 +110,219 @@ extension LeanStops {
 
     /// Every output redirect target in `command`, resolved and normalized,
     /// or nil when one is not a place lean writes to (or cannot be read).
+    /// The word after a bare operator is always its target, never an
+    /// operator of its own (`> 2 > x` writes `2` and `x`); a digit target
+    /// is a descriptor only after `>&`. Every unquoted `>` in the command
+    /// must be one this read placed, or nothing is cut.
     static func homeRedirectTargets(_ command: String, cwd: String, home: String) -> [String]? {
         var targets: [String] = []
         // A heredoc body the shell feeds as data (`<?xml …?>`) holds no
         // redirect.
-        let tokens = ShellPipeline.tokenize(maskNonExecutingHeredocBodies(command))
+        let masked = maskNonExecutingHeredocBodies(command)
+        let tokens = ShellPipeline.tokenize(masked)
         // A `cd` moves every later relative target: the segments are read
         // one by one in the folders it leaves (`demotion`).
         if tokens.contains(where: { ["cd", "pushd", "popd"].contains($0.lexeme) }) { return nil }
-        var readsNext = false
-        for token in tokens where token.isRedirectStructural {
+        var pending: RedirectWord?
+        var operators = 0
+        for token in tokens {
             let word = token.lexeme
-            // An input redirect (`< f`, `<<EOF`, `<<<w`) and its word are read, not written.
-            if readsNext { readsNext = false; continue }
-            if word.contains(">") == false, let first = word.first, first == "<" || first.isNumber {
-                readsNext = word.drop(while: { $0.isNumber || $0 == "<" || $0 == "-" }).isEmpty
-                if word.contains("<") { continue }
+            if let awaited = pending {
+                pending = nil
+                // The previous operator's word: its file, never an operator.
+                guard token.isNewline == false else { return nil }
+                if awaited == .input { continue }
+                if awaited == .duplicate, word == "-" || (word.isEmpty == false && word.allSatisfy(\.isNumber)) {
+                    continue
+                }
+                guard word.contains(">") == false, word.contains("<") == false,
+                      token.wasQuoted == false || word.hasPrefix("~") == false,
+                      let path = homeRedirectPath(word, cwd: cwd, home: home)
+                else { return nil }
+                targets.append(path)
+                continue
             }
-            var target = word
-            if let last = word.lastIndex(of: ">") {
-                // A quoted `>` beside the real one hides which is the shell's.
-                guard token.wasQuoted == false else { return nil }
-                target = String(word[word.index(after: last)...])
-                if target.hasPrefix("|") || target.hasPrefix("&") { target.removeFirst() }
-                if target.hasPrefix("(") { return nil }
-                // The bare operator: its target is the next structural word.
-                if target.isEmpty { continue }
+            guard token.isRedirectStructural, token.isNewline == false else { continue }
+            if word.contains(">") == false {
+                // An input operator alone (`<`, `3<`, `<<`, `<&`): its word is read.
+                if token.wasQuoted == false, word.contains("<"),
+                   word.drop(while: { $0.isNumber }).allSatisfy({ "<&-".contains($0) }) {
+                    pending = .input
+                }
+                continue
             }
+            // A quoted `>` beside the real one hides which is the shell's.
+            guard token.wasQuoted == false, word.contains("$(") == false, word.contains("`") == false,
+                  let first = word.firstIndex(of: ">")
+            else { return nil }
+            operators += 1
+            var rest = word[word.index(after: first)...]
+            if rest.hasPrefix(">") || rest.hasPrefix("|") { rest = rest.dropFirst() }
+            var duplicate = false
+            if rest.hasPrefix("&") {
+                rest = rest.dropFirst()
+                duplicate = true
+            }
+            // One operator per word; `>(cmd)` runs a command.
+            guard rest.contains(">") == false, rest.contains("<") == false, rest.hasPrefix("(") == false else {
+                return nil
+            }
+            if rest.isEmpty {
+                pending = duplicate ? .duplicate : .output
+                continue
+            }
+            let target = String(rest)
             // `2>&1`, `>&2`, `>&-`: a descriptor, not a file.
-            if target == "-" || target.allSatisfy(\.isNumber) { continue }
+            if duplicate, target == "-" || target.allSatisfy(\.isNumber) { continue }
             guard let path = homeRedirectPath(target, cwd: cwd, home: home) else { return nil }
             targets.append(path)
         }
+        guard pending == nil || pending == .input, operators == unquotedRedirectCount(masked) else { return nil }
         return targets
     }
 
-    private static func homeRedirectPath(_ word: String, cwd: String, home: String) -> String? {
-        guard word.isEmpty == false, word.contains(where: { "$`*?[]{}\\'\"\n".contains($0) }) == false else {
+    private enum RedirectWord { case input, output, duplicate }
+
+    /// Unquoted `>` operators in `text` (`>>`, `>|`, `>&`, `&>` one each).
+    private static func unquotedRedirectCount(_ text: String) -> Int {
+        var count = 0
+        var quote: Character?
+        var previous: Character = " "
+        var escaped = false
+        for char in text {
+            defer { previous = char }
+            if escaped {
+                escaped = false
+                continue
+            }
+            if char == "\\", quote != "'" {
+                escaped = true
+                continue
+            }
+            if let open = quote {
+                if char == open { quote = nil }
+                continue
+            }
+            if char == "'" || char == "\"" {
+                quote = char
+                continue
+            }
+            if char == ">", previous != ">" { count += 1 }
+        }
+        return count
+    }
+
+    /// `command` with every output redirect and its word taken away
+    /// (`git reset --hard > ~/x/a.log 2>&1` → `git reset --hard`), or nil
+    /// when a quote is left open.
+    static func withoutOutputRedirects(_ command: String) -> String? {
+        let chars = Array(maskNonExecutingHeredocBodies(command))
+        var out: [Character] = []
+        var index = 0
+        func skipWord() {
+            while index < chars.count, chars[index] == " " || chars[index] == "\t" { index += 1 }
+            var quote: Character?
+            while index < chars.count {
+                let char = chars[index]
+                if let open = quote {
+                    if char == open { quote = nil }
+                    index += 1
+                    continue
+                }
+                if char == "'" || char == "\"" {
+                    quote = char
+                    index += 1
+                    continue
+                }
+                if char == "\\" {
+                    index += 2
+                    continue
+                }
+                if char.isWhitespace || ";|&<>()".contains(char) { break }
+                index += 1
+            }
+        }
+        var quote: Character?
+        while index < chars.count {
+            let char = chars[index]
+            if let open = quote {
+                if char == "\\", open == "\"", index + 1 < chars.count {
+                    out += [char, chars[index + 1]]
+                    index += 2
+                    continue
+                }
+                if char == open { quote = nil }
+                out.append(char)
+                index += 1
+                continue
+            }
+            if char == "\\", index + 1 < chars.count {
+                out += [char, chars[index + 1]]
+                index += 2
+                continue
+            }
+            if char == "'" || char == "\"" {
+                quote = char
+                out.append(char)
+                index += 1
+                continue
+            }
+            let ampersandOut = char == "&" && index + 1 < chars.count && chars[index + 1] == ">"
+            guard char == ">" || ampersandOut else {
+                out.append(char)
+                index += 1
+                continue
+            }
+            // Descriptor digits written right before the operator are its own.
+            var start = out.count
+            while start > 0, out[start - 1].isNumber { start -= 1 }
+            if start == 0 || out[start - 1].isWhitespace { out.removeSubrange(start...) }
+            if out.last == "<" { out.removeLast() }
+            index += ampersandOut ? 2 : 1
+            if index < chars.count, ">|&".contains(chars[index]) { index += 1 }
+            skipWord()
+            out.append(" ")
+        }
+        return quote == nil && index <= chars.count ? String(out) : nil
+    }
+
+    /// Where a redirect (or a write beside one) lands, when lean may write
+    /// there: `/dev/null` and its kin, below a temp folder, or two levels
+    /// below home outside every startup place; nil otherwise. The deepest
+    /// folder on the way that exists is followed through symlinks, and the
+    /// place it reaches must pass too (`~/w/b` → `~/.local/bin` stops).
+    static func homeRedirectPath(_ word: String, cwd: String, home: String) -> String? {
+        guard let path = lexicalHomeRedirectPath(word, cwd: cwd, home: home) else { return nil }
+        if path.hasPrefix("/dev/") { return path }
+        var parent = (path as NSString).deletingLastPathComponent
+        var rest = [(path as NSString).lastPathComponent]
+        while parent != "/", FileManager.default.fileExists(atPath: parent) == false {
+            rest.insert((parent as NSString).lastPathComponent, at: 0)
+            parent = (parent as NSString).deletingLastPathComponent
+        }
+        guard let real = UndoKeeper.realPath(parent) else { return nil }
+        let reached = LexicalPath.normalized(real + "/" + rest.joined(separator: "/"))
+        if reached == path || reached == "/private" + path { return path }
+        let lexicalHome = LexicalPath.normalized(home)
+        let realHome = UndoKeeper.realPath(home).map(LexicalPath.normalized) ?? lexicalHome
+        for base in Set([lexicalHome, realHome]) {
+            if reached == base || isStartupPlace(reached, home: base) || RVWiringPaths.matches(reached, home: base) {
+                return nil
+            }
+            // Below home, it must be a place a redirect may write as spelled.
+            if reached.hasPrefix(base + "/"), lexicalHomeRedirectPath(reached, cwd: cwd, home: base) == nil {
+                return nil
+            }
+        }
+        if namesStartupPlace(reached) || RVInstallPathGuard.isInstallFile(reached, home: HomePath(validating: home))
+            || RVInstallPathGuard.isInstallFile(reached, home: HomePath(validating: realHome)) {
+            return nil
+        }
+        return path
+    }
+
+    private static func lexicalHomeRedirectPath(_ word: String, cwd: String, home: String) -> String? {
+        guard word.isEmpty == false, word.contains(where: { "$`*?[]{}\\'\"\n()<>;|&".contains($0) }) == false else {
             return nil
         }
         let written: String

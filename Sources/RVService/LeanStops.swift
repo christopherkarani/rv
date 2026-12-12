@@ -88,7 +88,9 @@ enum LeanStops {
         if deny.ruleID.pack == .systemDisk {
             return benignDiskRules.contains(deny.ruleID)
         }
-        if deny.ruleID == homeRedirectRule { return cutsHomeRedirect(command, cwd: cwd, home: home) }
+        if deny.ruleID == homeRedirectRule {
+            return result.analysis.gitAction == nil && cutsHomeRedirect(command, cwd: cwd, home: home)
+        }
         if inRepoCleanupRules.contains(deny.ruleID) {
             guard let action = result.analysis.filesystemAction else { return false }
             return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
@@ -224,13 +226,13 @@ enum LeanStops {
                     // Read in every folder a `cd` before it may leave: a
                     // relative `> .zshrc` after `cd ~` lands in home.
                     let here = movesDirectory ? chain.folders(before: segment) : cwd.map { [$0.rawValue] }
-                    guard let folders = here, folders.isEmpty == false,
-                          folders.allSatisfy({
-                              cutsHomeRedirect(segment, cwd: WorkingDirectory(validating: $0), home: home)
-                          })
-                    else { return nil }
-                    copies += folders.flatMap {
-                        homeRedirectCopies(segment, cwd: WorkingDirectory(validating: $0), home: home)
+                    // Each with what the segment runs besides its redirects.
+                    guard let folders = here, folders.isEmpty == false else { return nil }
+                    for folder in folders {
+                        guard let kept = homeRedirectCut(
+                            segment, cwd: WorkingDirectory(validating: folder), home: home, verdict: segmentVerdict)
+                        else { return nil }
+                        copies += kept
                     }
                     cutSegment = true
                     continue
