@@ -79,7 +79,9 @@ func mintedResetHardHostDeny(_ code: AllowOnceUnlockCode) -> String {
     rv stopped this: destroys uncommitted changes.
     If your user wants it: ask them to run  rv unlock \(code.rawValue),
              then wait with  rv wait \(code.rawValue)  and run it once.
+    Never ask for --always on this one.
     You:     rv unlock \(code.rawValue)  runs it once; rv keeps a copy first
+             no always for this one: it loses work
     """
 }
 
@@ -88,6 +90,7 @@ func mintedResetHardAgentText(_ code: AllowOnceUnlockCode) -> String {
     rv stopped this: destroys uncommitted changes.
     If your user wants it: ask them to run  rv unlock \(code.rawValue),
              then wait with  rv wait \(code.rawValue)  and run it once.
+    Never ask for --always on this one.
     """
 }
 
@@ -96,12 +99,13 @@ func mintedResetHardPersonText(_ code: AllowOnceUnlockCode) -> String {
     ✕ Stopped · destroys uncommitted changes
 
       You    rv unlock \(code.rawValue)  runs it once; rv keeps a copy first
+             no always for this one: it loses work
     """
 }
 
 /// The person's step for a minted code, as a separate `next` field.
 func mintedResetHardNext(_ code: AllowOnceUnlockCode) -> String {
-    "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first"
+    "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first; no always for this one: it loses work"
 }
 
 /// The code a stop text offers the owner, checked to sit only on the
@@ -193,7 +197,9 @@ private func words(_ text: String) -> Int {
         Do now:  git status
         If Christopher wants it: ask them to run  rv unlock a1b2c3,
                  then wait with  rv wait a1b2c3  and run it once.
+        Never ask for --always on this one.
         You:     rv unlock a1b2c3  runs it once; rv keeps a copy first
+                 no always for this one: it loses work
         """)
     let earlier = hostDenyLine(command: resetHard, deny: resetHardDeny, unlock: .earlierPending, voice: voice)
     #expect(earlier.contains("\nIf you need it: ask Christopher to run the earlier code with  rv unlock. Don't reword it.\n"))
