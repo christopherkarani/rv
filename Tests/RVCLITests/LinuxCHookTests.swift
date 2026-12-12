@@ -115,6 +115,9 @@ private func compileCHook() throws -> URL {
     process.arguments = [
         "-Os", "-std=c11", "-Wall",
         "-I", src.path,
+        // The hook notes misses under the passwd home; keep this probe's
+        // notes out of the runner's real ~/.config/rv.
+        "-DRV_HOOK_MISS_PATH=\"\(out.appendingPathComponent("hook-misses.jsonl").path)\"",
         "-o", dest.path,
         src.appendingPathComponent("json_escape.c").path,
         src.appendingPathComponent("json_reply.c").path,

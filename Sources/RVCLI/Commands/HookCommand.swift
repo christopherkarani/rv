@@ -17,13 +17,23 @@ struct Hook: AsyncParsableCommand {
     func run() async throws {
         let stdin = CLIProcess.standardInputText()
         var client = ServiceClient(home: CLIProcess.home())
-        client.missNotes = HookMissNotes.live
+        client.missNotes = Self.missNotes()
         let outcome = await run(stdin: stdin, client: client)
         try CommandContext.emit(
             stdout: outcome.stdout,
             stderr: outcome.stderr,
             exitCode: outcome.exitCode
         )
+    }
+
+    /// The live writer uses the passwd home, as the C hook does. An
+    /// in-process run (tests) writes under its own home instead, never the
+    /// real ~/.config/rv.
+    static func missNotes() -> @Sendable (HookMissNote) -> Void {
+        guard CLIProcess.context != nil else { return HookMissNotes.live }
+        guard let home = CLIProcess.home() else { return { _ in } }
+        let directory = URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
+        return { note in HookMissNotes.append(note, configDirectory: directory, now: note.at) }
     }
 
     func run(stdin: String, client: ServiceClient) async -> (stdout: String, stderr: String, exitCode: Int32) {
