@@ -24,6 +24,11 @@ jobs:
     name: tsan ${{ matrix.suite }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    # Advisory only. TSan slows code 5-15x, so wall-clock-bounded suites
+    # (observe-floor speed checks, hook timeouts, Lean copy deadlines in
+    # RVServiceTests) fail under it without any race. The job summary and
+    # the uploaded log carry what matters: ThreadSanitizer reports.
+    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
