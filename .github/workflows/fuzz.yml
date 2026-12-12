@@ -40,13 +40,15 @@ jobs:
       matrix:
         include:
           # max_len reaches past each parser's cap: the 64 KiB gateway head,
-          # the 16 KiB TLS record (+ split byte), and commandByteCap (65,536).
+          # the 16 KiB TLS record (+ split byte), and commandByteCap (65,536);
+          # shell-parse takes the same command inputs as normalize.
           # mcp-json spans two of readLines' 64 KiB reads; secret-rewrite
           # holds its whole input layout (1 + 256 + 256 + 1,024 bytes).
           # procfs holds a socket table of a few dozen rows.
           - { harness: gateway-request, dir: GatewayRequest, max_len: 66000, dict: Fuzz/GatewayRequest/http.dict }
           - { harness: tls-client-hello, dir: TLSClientHello, max_len: 17100, dict: "" }
           - { harness: normalize, dir: Normalize, max_len: 70000, dict: Fuzz/Normalize/shell.dict }
+          - { harness: shell-parse, dir: ShellParse, max_len: 70000, dict: Fuzz/Normalize/shell.dict }
           - { harness: mcp-json, dir: MCPJSON, max_len: 140000, dict: Fuzz/MCPJSON/json.dict }
           - { harness: secret-rewrite, dir: SecretRewrite, max_len: 1600, dict: Fuzz/SecretRewrite/rewrite.dict }
           - { harness: procfs, dir: ProcFS, max_len: 4096, dict: Fuzz/ProcFS/procfs.dict }
@@ -91,7 +93,7 @@ jobs:
         run: |
           mkdir -p corpus artifacts
           if [ -d "Fuzz/$DIR/seeds" ]; then cp Fuzz/"$DIR"/seeds/* corpus/; fi
-          if [ "$DIR" = Normalize ]; then
+          if [ "$DIR" = Normalize ] || [ "$DIR" = ShellParse ]; then
             # One file per `command` string in the gate corpora.
             python3 -I - Tests/RVEngineTests/Fixtures/corpus corpus <<'PY'
           import json, pathlib, sys
