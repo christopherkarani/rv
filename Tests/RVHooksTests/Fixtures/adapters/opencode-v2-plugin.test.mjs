@@ -36,7 +36,7 @@ let counter = 0;
 
 // Renders the template the way HostAdapterResources.rendered(rvPath:) does
 // (the path as JSON string contents) into its own plugin directory.
-async function load({ rv, context, timeoutMs } = {}) {
+async function load({ rv, context, timeoutMs, askTimeoutMs } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "rv-oc2-"));
   const dir = path.join(root, "plugins");
   mkdirSync(dir);
@@ -54,6 +54,13 @@ async function load({ rv, context, timeoutMs } = {}) {
       "const RV_HOOK_TIMEOUT_MS = 15000;",
       `const RV_HOOK_TIMEOUT_MS = ${timeoutMs};`,
     );
+  }
+  if (askTimeoutMs) {
+    source = source.replace(
+      "const RV_V2_ASK_TIMEOUT_MS = 300000;",
+      `const RV_V2_ASK_TIMEOUT_MS = ${askTimeoutMs};`,
+    );
+    source = source.replace("const RV_V2_REPLY_GRACE_MS = 2000;", "const RV_V2_REPLY_GRACE_MS = 100;");
   }
   const file = path.join(dir, "rv-guard.js");
   writeFileSync(file, source);
@@ -519,5 +526,258 @@ test("V2 box: a failing hook and an unwritable receipt dir never fail the agent"
   hooks.tool["execute.after"]({ tool: "shell", sessionID: "ses_x", status: "completed" });
   hooks.tool["execute.after"](undefined);
   await new Promise((resolve) => setTimeout(resolve, 100));
+  await cleanup();
+});
+
+// ---- host mode: rv's ask in OpenCode's own prompt ---------------------------
+
+// A live event stream: events pushed after subscribe reach the subscriber.
+function liveEvents() {
+  const subscribers = new Set();
+  return {
+    push(event) {
+      for (const subscriber of subscribers) subscriber(event);
+    },
+    subscribe(options) {
+      const types = options && options.types ? new Set(options.types) : undefined;
+      const queue = [];
+      let wake;
+      const subscriber = (event) => {
+        if (types && !types.has(event.type)) return;
+        queue.push(event);
+        if (wake) wake();
+      };
+      subscribers.add(subscriber);
+      return {
+        async *[Symbol.asyncIterator]() {
+          try {
+            while (!options.signal.aborted) {
+              if (queue.length > 0) {
+                yield queue.shift();
+                continue;
+              }
+              await new Promise((resolve) => {
+                wake = resolve;
+                options.signal.addEventListener("abort", resolve, { once: true });
+              });
+              wake = undefined;
+            }
+          } finally {
+            subscribers.delete(subscriber);
+          }
+        },
+      };
+    },
+  };
+}
+
+// OpenCode 2's permission service as rv meets it (core/src/permission.ts):
+// rules give `effect`, the evaluate hook may change it, an ask publishes
+// permission.asked and waits; a reply publishes permission.replied first.
+// `answer(request)` is the person: "once", "reject", "never" (no answer)
+// or "unattended" (OpenCode's unattended rules allow it, nobody asked).
+function fakePermission(events, answer, { rules = "allow" } = {}) {
+  const hooks = {};
+  const asserts = [];
+  const replies = [];
+  const pending = new Map();
+  let next = 0;
+  const permission = {
+    async hook(name, callback) {
+      hooks[name] = callback;
+      return { dispose: async () => undefined };
+    },
+    async assert(input) {
+      asserts.push(input);
+      if (rules === "deny") throw new Error("denied by rule");
+      const evaluation = { ...input, effect: rules };
+      await hooks.evaluate(evaluation);
+      if (evaluation.effect === "deny") throw new Error(evaluation.message ?? "denied");
+      const decision = answer(input);
+      if (evaluation.effect === "allow" || decision === "unattended") return;
+      const id = `per_${++next}`;
+      const request = { id, sessionID: input.sessionID, action: input.action, resources: input.resources, metadata: input.metadata, message: evaluation.message };
+      events.push({ type: "permission.asked", data: request });
+      return await new Promise((resolve, reject) => {
+        pending.set(id, { resolve, reject, request });
+        if (decision === "once" || decision === "reject") {
+          setTimeout(() => permission.reply({ sessionID: input.sessionID, requestID: id, decision }), 20);
+        }
+      });
+    },
+    async reply(input) {
+      replies.push(input);
+      const item = pending.get(input.requestID);
+      if (!item) throw new Error("not found");
+      pending.delete(input.requestID);
+      events.push({ type: "permission.replied", data: { sessionID: input.sessionID, requestID: input.requestID, reply: input.decision } });
+      if (input.decision === "reject") item.reject(new Error("declined"));
+      else item.resolve();
+    },
+    async list() {
+      return [...pending.values()].map((item) => item.request);
+    },
+  };
+  return { permission, permHooks: hooks, asserts, replies, pending };
+}
+
+function fakeRpc() {
+  const registered = {};
+  const emitted = [];
+  return {
+    registered,
+    emitted,
+    rpc: {
+      async register(definition, handlers) {
+        registered[definition.id] = { definition, handlers };
+        return {
+          events: { emit: async (name, data) => emitted.push([name, data]) },
+          dispose: async () => undefined,
+        };
+      },
+    },
+  };
+}
+
+async function askSetup(answer, extra = {}) {
+  const askJSON = JSON.stringify({ decision: "ask", reason: "rv: this rewrites main on GitHub" });
+  const loaded = await load({ rv: { stdout: askJSON, exit: 0 }, askTimeoutMs: extra.askTimeoutMs });
+  const events = liveEvents();
+  const perm = fakePermission(events, answer, extra);
+  const rpc = fakeRpc();
+  const { ctx, hooks } = fakeContext();
+  ctx.event = events;
+  ctx.permission = perm.permission;
+  ctx.rpc = rpc.rpc;
+  const cleanup = await loaded.mod.default.setup(ctx);
+  // let the event pump subscribe
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  return { ...loaded, ...perm, rpc, hooks, cleanup };
+}
+
+const push = shellCall({ command: "git push --force origin main" });
+
+test("V2 host: with OpenCode's prompt rv is asked with prompt ui; Allow once runs the call", async () => {
+  const t = await askSetup(() => "once");
+  await t.hooks.tool["execute.before"](push);
+  assert.equal(calls(t.stubDir)[0].prompt, "ui");
+  assert.equal(t.asserts.length, 1);
+  const [asked] = t.asserts;
+  assert.equal(asked.action, "shell");
+  assert.equal(asked.sessionID, "ses_1");
+  assert.equal(asked.save, undefined, "no Always: rv keeps no repo-wide allow");
+  assert.deepEqual(asked.resources, ["git push --force origin main", "rv: this rewrites main on GitHub"]);
+  assert.equal(typeof asked.metadata.rvAsk, "string");
+  const state = await t.rpc.registered.rv.handlers.state({ sessionID: "ses_1" });
+  assert.equal(state.asks.length, 1);
+  assert.equal(state.asks[0].outcome, "once");
+  assert.equal(state.stops.length, 0);
+  await t.cleanup();
+});
+
+test("V2 host: the person's rules saying allow still get rv's ask", async () => {
+  const t = await askSetup(() => "once", { rules: "allow" });
+  const evaluation = { sessionID: "ses_1", action: "shell", resources: ["x"], metadata: {}, effect: "allow" };
+  await t.permHooks.evaluate(evaluation);
+  assert.equal(evaluation.effect, "allow", "other requests are left alone");
+  await t.hooks.tool["execute.before"](push);
+  assert.equal(t.replies[0].decision, "once");
+  await t.cleanup();
+});
+
+test("V2 host: Reject (Esc) is Stop, with rv's reason", async () => {
+  const t = await askSetup(() => "reject");
+  await assert.rejects(t.hooks.tool["execute.before"](push), (error) => {
+    assert.match(error.message, /^Stopped: rv asked/);
+    assert.match(error.message, /rewrites main/);
+    return true;
+  });
+  const state = await t.rpc.registered.rv.handlers.state({ sessionID: "ses_1" });
+  assert.equal(state.asks[0].outcome, "stopped");
+  await t.cleanup();
+});
+
+test("V2 host: no answer in time is Stop, and the open prompt is rejected", async () => {
+  const t = await askSetup(() => "never", { askTimeoutMs: 80 });
+  await assert.rejects(t.hooks.tool["execute.before"](push), /Stopped: rv asked/);
+  assert.equal(t.replies.length, 1);
+  assert.equal(t.replies[0].decision, "reject");
+  assert.equal(t.pending.size, 0);
+  const state = await t.rpc.registered.rv.handlers.state({ sessionID: "ses_1" });
+  assert.equal(state.asks[0].outcome, "timeout");
+  await t.cleanup();
+});
+
+test("V2 host: allowed with nobody asked (unattended) is Stop", async () => {
+  const t = await askSetup(() => "unattended", { askTimeoutMs: 5000 });
+  await assert.rejects(t.hooks.tool["execute.before"](push), /Stopped: rv asked/);
+  await t.cleanup();
+});
+
+test("V2 host: a deny rule or an assert error is Stop", async () => {
+  const denied = await askSetup(() => "once", { rules: "deny" });
+  await assert.rejects(denied.hooks.tool["execute.before"](push), /Stopped: rv asked/);
+  await denied.cleanup();
+
+  const broken = await askSetup(() => "once");
+  broken.permission.assert = async () => {
+    throw new Error("server went away");
+  };
+  await assert.rejects(broken.hooks.tool["execute.before"](push), /Stopped: rv asked/);
+  await broken.cleanup();
+});
+
+test("V2 host: a request with a token rv did not open is denied", async () => {
+  const t = await askSetup(() => "once");
+  const forged = { sessionID: "ses_1", action: "shell", resources: ["rm -rf ~"], metadata: { rvAsk: "made-up" }, effect: "allow" };
+  await t.permHooks.evaluate(forged);
+  assert.equal(forged.effect, "deny");
+  const odd = { sessionID: "ses_1", action: "shell", resources: [], metadata: { rvAsk: 7 }, effect: "ask" };
+  await t.permHooks.evaluate(odd);
+  assert.equal(odd.effect, "deny");
+  await t.cleanup();
+});
+
+test("V2 host: file tools never ask; a stop is recorded and announced", async () => {
+  const t = await askSetup(() => "once");
+  await assert.rejects(t.hooks.tool["execute.before"]({ ...shellCall({ path: ".env" }), tool: "read" }), /rewrites main/);
+  const file = calls(t.stubDir)[0];
+  assert.equal(file.prompt, undefined);
+  assert.equal(t.asserts.length, 0);
+  const state = await t.rpc.registered.rv.handlers.state({ sessionID: "ses_1" });
+  assert.equal(state.mode, "host");
+  assert.equal(state.stops.length, 1);
+  assert.equal(state.stops[0].subject, "read .env");
+  assert.ok(await waitFor(() => t.rpc.emitted.some(([name, data]) => name === "changed" && data.stop === "read .env")));
+  const undo = await t.rpc.registered.rv.handlers.undo({ step: 1 });
+  assert.equal(undo.done, false);
+  assert.match(undo.message, /rv undo/);
+  await t.cleanup();
+});
+
+test("V2 box: the RPC reports box mode, keys, MCP and usage", async () => {
+  const tokens = { input: 1000, output: 200, reasoning: 0, cache: { read: 37000, write: 0 } };
+  const events = [
+    { type: "session.created", data: { sessionID: "ses_box", model: { id: "claude-sonnet-4.5", providerID: "anthropic" } } },
+    { type: "session.created", data: { sessionID: "ses_kid", parentID: "ses_box" } },
+    { type: "session.usage.updated", data: { sessionID: "ses_box", cost: 0.4, tokens } },
+    { type: "session.usage.updated", data: { sessionID: "ses_kid", cost: 0.01, tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } } } },
+  ];
+  const { mod } = await load({ context: boxContext({ keys: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "bad key"] }) });
+  const { ctx } = fakeContext({ events });
+  const rpc = fakeRpc();
+  ctx.rpc = rpc.rpc;
+  const cleanup = await mod.default.setup(ctx);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const state = await rpc.registered.rv.handlers.state({ sessionID: "ses_kid" });
+  assert.equal(state.mode, "box");
+  assert.equal(state.wall, "linux");
+  assert.deepEqual(state.keys, ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]);
+  assert.deepEqual(state.mcp, ["docs", "tools"]);
+  assert.equal(state.session.id, "ses_box");
+  assert.equal(state.session.model, "anthropic/claude-sonnet-4.5");
+  assert.ok(Math.abs(state.session.cost - 0.41) < 1e-9);
+  assert.equal(state.session.tokens, 38200);
+  assert.deepEqual(state.steps, [], "no rv-box-turns here: no steps");
   await cleanup();
 });

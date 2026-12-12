@@ -330,7 +330,8 @@ static void test_matrix(void) {
     size_t f;
     for (h = 0; h < HOST_COUNT; h++) {
         const char *host = kHosts[h];
-        int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0 || strcmp(host, "pi") == 0;
+        int ask_host = strcmp(host, "claude") == 0 || strcmp(host, "cursor") == 0 || strcmp(host, "pi") == 0
+            || strcmp(host, "opencode") == 0;
         struct RvHookFallback r;
         char name[96];
 

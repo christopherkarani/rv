@@ -26,6 +26,8 @@ struct RVWiringPathsTests {
         "/Users/me/.config/opencode/plugins/rv-guard-tui.js",
         "/Users/me/.config/opencode/plugins/rv-context.json",
         "/Users/me/.config/opencode/rv-guard-tui-ask/package.json",
+        "/Users/me/.config/opencode/plugins/rv-tui/tui.js",
+        "/Users/me/.config/opencode/plugins/rv-tui/index.js",
         "/Users/me/.config/opencode/opencode.json",
         "/Users/me/.openclaw/extensions/rv-guard/index.js",
         "/Users/me/.hermes/plugins/rv-guard/__init__.py",

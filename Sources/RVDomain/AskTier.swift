@@ -69,9 +69,16 @@ public enum AgentPrompt: Sendable, Equatable {
     /// JSON modes send none, so nobody can be asked there.
     public static let piPromptUI = "ui"
 
+    /// The `prompt` rv's OpenCode 2 plugin sends when it can put rv's ask
+    /// to a person in OpenCode's own permission prompt (Allow once /
+    /// Reject; Esc and five minutes without an answer reject). OpenCode 1
+    /// and a plugin with no prompt send none, so nobody can be asked there.
+    public static let opencodePromptUI = "ui"
+
     /// The prompt `host` offers, from the permission mode it reported.
     /// Pi reports through rv's own package: `piPromptUI` means the package
-    /// shows rv's ask inline (Allow once / Stop).
+    /// shows rv's ask inline (Allow once / Stop). OpenCode likewise, through
+    /// rv's plugin (`opencodePromptUI`).
     public static func of(host: HookHost, permissionMode: String?) -> AgentPrompt {
         switch host {
         case .claude:
@@ -82,7 +89,9 @@ public enum AgentPrompt: Sendable, Equatable {
             }
         case .pi:
             return permissionMode == piPromptUI ? .native : .none
-        case .cursor, .grok, .opencode, .openclaw, .hermes, .codex, .antigravity, .muse:
+        case .opencode:
+            return permissionMode == opencodePromptUI ? .native : .none
+        case .cursor, .grok, .openclaw, .hermes, .codex, .antigravity, .muse:
             return .none
         }
     }

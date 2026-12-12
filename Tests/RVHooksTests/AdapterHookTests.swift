@@ -118,7 +118,10 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     #expect(source.contains("unlockable ? \"ask\"") == false)
     #expect(source.contains("onResolution") == false)
     #expect(source.contains("session.permission.create") == false)
-    #expect(source.contains("permission.ask") == false)
+    // OpenCode 1's `permission.ask` hook (a plugin answering prompts) is
+    // never registered; OpenCode 2's `permission.asked` event is only read.
+    #expect(source.contains("\"permission.ask\"") == false)
+    #expect(source.contains("permission.ask\"") == false)
     #expect(source.contains("tool: {") == false)
     #expect(source.contains("console.log") == false)
     #expect(source.contains("console.error") == false)
