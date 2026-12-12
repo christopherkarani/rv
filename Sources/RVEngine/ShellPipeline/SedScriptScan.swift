@@ -17,10 +17,13 @@ struct SedScriptEffects: Equatable {
 /// the script is unknown, so callers fail closed rather than assume it is
 /// harmless.
 func sedScriptEffects(_ script: String) -> SedScriptEffects {
-    // Shell arithmetic (`"$((L+1)),$((L+9))p"`) expands to a number before
-    // sed reads the script, so it reads as one.
+    // Shell arithmetic of plain numbers (`"$((5+1)),$((5+9))p"`) expands
+    // to a number before sed reads the script, so it reads as one. A name
+    // in it is read as arithmetic again (`L='a[$(cmd)]'` runs `cmd`): the
+    // script stays unparseable (the command sets it to a number first:
+    // `resolvingArithmeticLiterals`).
     let numbered = script.replacingOccurrences(
-        of: #"\$\(\([A-Za-z0-9_+\-*/% ]*\)\)"#, with: "1", options: .regularExpression)
+        of: #"\$\(\([0-9+\-*/% ]*\)\)"#, with: "1", options: .regularExpression)
     var scanner = SedScanner(chars: Array(numbered))
     scanner.run()
     return scanner.effects

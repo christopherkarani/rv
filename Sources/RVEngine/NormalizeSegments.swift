@@ -20,6 +20,11 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     guard let range = heredoc.bodyRange else {
         return (text, [])
     }
+    // A script the command writes and then runs (`cat > x.sh <<EOF … EOF
+    // bash x.sh`) is commands: its body stays visible.
+    if runsWrittenFile(header: heredoc.header, after: String(text[range.upperBound...])) {
+        return (text, [])
+    }
     let body = String(text[range])
     // An unquoted delimiter runs the body's `$(...)` and backticks
     // (`cat <<EOF` with `$(cat ~/.ssh/id_rsa)` inside): each one becomes
@@ -123,7 +128,7 @@ private func readsExactly(_ inner: String) -> Bool {
 /// are emitted as extra segments (they execute). Step 8B §24: a benign
 /// prefix must not hide a risky later segment.
 func splitSegments(_ text: String) -> [String] {
-    expandSegment(text, depth: 0)
+    expandSegment(text, depth: 0, numbers: numericShellNames(text))
 }
 
 /// Tokenizes for the filesystem parsers, splitting mid-word redirect
@@ -184,7 +189,7 @@ func singleEffectiveSegment(_ text: String) -> String? {
 /// shortens its input; the depth cap is a backstop.
 private let maxSegmentDepth = 8
 
-private func expandSegment(_ text: String, depth: Int) -> [String] {
+private func expandSegment(_ text: String, depth: Int, numbers: Set<String>) -> [String] {
     let pieces = splitTopLevel(text)
     guard depth < maxSegmentDepth else { return pieces + [unscannableSegment] }
     var out: [String] = []
@@ -197,27 +202,27 @@ private func expandSegment(_ text: String, depth: Int) -> [String] {
         let dropped = stripped.map { rawPiece.hasSuffix($0) ? String(rawPiece.dropLast($0.count)) : rawPiece }
             ?? rawPiece
         if dropped.isEmpty == false {
-            for inner in substitutionInners(dropped) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            for inner in substitutionInners(dropped, numbers: numbers) {
+                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             }
         }
         guard let piece = stripped else { continue }
         if let peeled = peelGrouping(piece) {
-            out.append(contentsOf: expandSegment(peeled, depth: depth + 1))
+            out.append(contentsOf: expandSegment(peeled, depth: depth + 1, numbers: numbers))
         } else if let (inner, redirect) = groupingWithRedirectTail(piece) {
             // `( cmd ) > file`: the group's commands, plus the redirect alone.
-            out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             out.append(": " + redirect)
         } else if startsWithGroupOpener(piece) {
             // A head that is still `{`/`(` but does not peel was not understood.
             out.append(unscannableSegment)
-            for inner in substitutionInners(piece) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            for inner in substitutionInners(piece, numbers: numbers) {
+                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             }
         } else {
             out.append(piece)
-            for inner in substitutionInners(piece) {
-                out.append(contentsOf: expandSegment(inner, depth: depth + 1))
+            for inner in substitutionInners(piece, numbers: numbers) {
+                out.append(contentsOf: expandSegment(inner, depth: depth + 1, numbers: numbers))
             }
         }
     }
@@ -588,7 +593,7 @@ private func arithmeticBody(_ inner: String) -> String? {
     return nil
 }
 
-private func substitutionInners(_ segment: String) -> [String] {
+private func substitutionInners(_ segment: String, numbers: Set<String>) -> [String] {
     var inners: [String] = []
     let chars = Array(segment)
     var index = 0
@@ -626,9 +631,13 @@ private func substitutionInners(_ segment: String) -> [String] {
         if char == "$", index + 1 < chars.count, chars[index + 1] == "(" {
             if let (inner, next) = matchDollarParen(chars, open: index + 1) {
                 // `$(( $(date +%s) - start ))` is arithmetic: the expression
-                // runs nothing, only the substitutions inside it do.
+                // runs nothing, only the substitutions inside it do, when
+                // every name in it holds a number (`numericShellNames`); a
+                // name's value is read as arithmetic again, so any other
+                // name fails closed.
                 if let body = arithmeticBody(inner) {
-                    inners.append(contentsOf: substitutionInners(body))
+                    inners.append(contentsOf: substitutionInners(body, numbers: numbers))
+                    if arithmeticIsStatic(body, numbers: numbers) == false { inners.append(unscannableSegment) }
                 } else {
                     inners.append(inner)
                 }
