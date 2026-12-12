@@ -11,7 +11,12 @@ import Testing
 @Suite("BoxAgentMode")
 struct BoxAgentModeTests {
     @Test func eachAgentStartsWithoutPrompts() {
-        #expect(BoxAgentMode.arguments(.claude, user: []) == ["--dangerously-skip-permissions"])
+        // Claude's mode is in its box settings, not argv: its exit hint
+        // repeats argv, and a host copy of that line would run unboxed.
+        #expect(BoxAgentMode.arguments(.claude, user: []) == [])
+        #expect(BoxAgentMode.arguments(.claude, user: ["--resume"]) == ["--resume"])
+        // With no staged box home (the macOS VM) the flag is the only way.
+        #expect(BoxAgentMode.arguments(.claude, user: [], homeStaged: false) == ["--dangerously-skip-permissions"])
         #expect(BoxAgentMode.arguments(.codex, user: ["fix the build"])
             == ["--dangerously-bypass-approvals-and-sandbox", "fix the build"])
         #expect(BoxAgentMode.arguments(.agy, user: ["--resume"]) == ["--dangerously-skip-permissions", "--resume"])
@@ -35,7 +40,7 @@ struct BoxAgentModeTests {
         #expect(BoxAgentMode.arguments(.codex, user: ["exec", "fix it"])
             == ["--dangerously-bypass-approvals-and-sandbox", "exec", "fix it"])
         // A prompt that says "login" is a prompt, not the subcommand.
-        #expect(BoxAgentMode.arguments(.claude, user: ["-p", "login"]) == ["--dangerously-skip-permissions", "-p", "login"])
+        #expect(BoxAgentMode.arguments(.agy, user: ["-p", "models"]) == ["--dangerously-skip-permissions", "-p", "models"])
         // Words after `--` are the agent's own; a flag-looking prompt there decides nothing.
         #expect(BoxAgentMode.arguments(.codex, user: ["--", "--full-auto"])
             == ["--dangerously-bypass-approvals-and-sandbox", "--", "--full-auto"])
@@ -107,12 +112,15 @@ struct BoxAgentLaunchPlanTests {
         let plan = BoxAgentLaunchPlan.plan(
             Self.input(.claude, login: nil, lease: [:]),
             source: Self.source([
-                ".claude/settings.json": #"{"model":"opus"}"#,
+                ".claude/settings.json": #"{"model":"opus","permissions":{"allow":["Bash(ls:*)"],"defaultMode":"plan"}}"#,
                 ".claude.json": #"{"oauthAccount":{"x":1},"mcpServers":{"fs":{"command":"mcp-fs"}}}"#,
             ]))
         let settings = try #require(Self.json(plan.home.file(".claude/settings.json")))
         #expect(settings["skipDangerousModePermissionPrompt"] as? Bool == true)
         #expect(settings["model"] as? String == "opus")
+        let permissions = try #require(settings["permissions"] as? [String: Any])
+        #expect(permissions["defaultMode"] as? String == "bypassPermissions")
+        #expect(permissions["allow"] as? [String] == ["Bash(ls:*)"], "the user's own rules stay")
         let state = try #require(Self.json(plan.home.file(".claude.json")))
         #expect(state["hasCompletedOnboarding"] as? Bool == true)
         #expect(state["oauthAccount"] == nil)
