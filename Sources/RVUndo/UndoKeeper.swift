@@ -33,6 +33,16 @@ public enum UndoKeeper {
         var manifest = UndoManifest(
             schema: UndoManifest.schema, id: id, createdAt: now, host: request.host, command: request.command,
             reason: request.reason, repoRoot: "", kind: .skipped, git: nil, paths: [], tally: UndoTally(), notes: [])
+        if case .outsidePaths(let paths) = request.target {
+            manifest = UndoOutside.keep(
+                paths, manifest: manifest, store: store, deadline: deadline, maxBytes: maxBytes,
+                maxEntries: maxEntries, clones: clones, secrets: secrets,
+                repository: repositoryRoot(from: request.cwd))
+            if manifest.notes != [UndoOutside.nothingReplacedNote] {
+                prune(store, now: now, deadline: min(deadline, ContinuousClock.now + pruneSlice))
+            }
+            return manifest
+        }
         guard let root = repositoryRoot(from: request.cwd) else {
             manifest.notes = [UndoSkip.notInRepository.note]
             return manifest
@@ -64,6 +74,8 @@ public enum UndoKeeper {
             keepPaths(paths, into: &manifest, copy: copy, store: store, root: root, budget: budget, notes: &notes)
         case .gitBranch(let name):
             keepBranch(name, into: &manifest, root: root, git: git, budget: budget, notes: &notes)
+        case .outsidePaths:
+            break
         }
         manifest.notes = capped(notes)
         if nothingUnsaved {

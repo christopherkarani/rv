@@ -63,7 +63,8 @@ struct Undo: AsyncParsableCommand {
         UndoKeeper.prune(store, now: now)
         let cwd = FileManager.default.currentDirectoryPath
         let repository = UndoKeeper.repositoryRoot(from: cwd)
-        let copies = store.list().filter { repository != nil && $0.repoRoot == repository }
+        // Copies of files outside any repository (no root) show everywhere.
+        let copies = store.list().filter { $0.repoRoot.isEmpty || (repository != nil && $0.repoRoot == repository) }
         let screen = UndoScreen(palette: palette, home: home.rawValue)
         if list {
             screen.list(copies).forEach { print($0) }
@@ -75,9 +76,15 @@ struct Undo: AsyncParsableCommand {
             screen.none(repository: repository).forEach { print($0) }
             throw ExitCode(2)
         }
+        let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
+        if manifest.kind == .outside {
+            try UndoOutsideFlow.run(
+                manifest, store: store, screen: screen, palette: palette, now: now,
+                terminal: allowsInteractiveAllowOnce(tty))
+            return
+        }
         screen.summary(manifest).forEach { print($0) }
         guard manifest.kind != .skipped else { throw ExitCode(1) }
-        let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
         guard allowsInteractiveAllowOnce(tty), let repository else {
             screen.needsTerminal().forEach { print($0) }
             throw ExitCode(1)
@@ -160,7 +167,7 @@ struct UndoScreen {
         case .git where manifest.tally.files == 0:
             let head = manifest.git.map { plain(String($0.head.prefix(7))) } ?? ""
             lines.append(indent + "\(paint(Glyph.rv.rawValue, palette.heading)) rv kept a copy first: HEAD at \(head)")
-        case .git, .files:
+        case .git, .files, .outside:
             lines.append(indent + "\(paint(Glyph.rv.rawValue, palette.heading)) rv kept a copy first: \(Self.amount(manifest.tally))")
         }
         lines += manifest.notes.map { indent + paint(plain($0), palette.muted) }
@@ -187,6 +194,8 @@ struct UndoScreen {
                 lines.append("  " + ink.detail("Their copy is in \(shown(store.dataDirectory(of: manifest).path))."))
             }
             return lines
+        case .putBack(let files):
+            return [ink.doneLine(UndoOutsideFlow.putBackWords(files), seconds: seconds)]
         }
     }
 
