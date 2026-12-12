@@ -31,6 +31,13 @@
 	</dict>
 	<key>ThrottleInterval</key>
 	<integer>5</integer>
+	<!-- Every agent tool call waits on rvd. With no ProcessType, launchd
+	     applies "light resource limits" (CPU and I/O throttling): under a
+	     busy Mac (parallel swift builds) a 30 ms check took 7-17 s and hooks
+	     timed out. Interactive runs rvd with an app's limits, that is none,
+	     as dev.rv.judge already does. -->
+	<key>ProcessType</key>
+	<string>Interactive</string>
 	<key>EnableTransactions</key>
 	<true/>
 	<key>LimitLoadToSessionType</key>

@@ -59,6 +59,7 @@ public struct HookDoor: Sendable {
         defer {
             watchdog.cancel()
             logIfSlow(timing, host: host, deadline: deadline, to: slowLog)
+            RVDCallStats.shared.record(since: deadline.receivedAt)
         }
         guard deadline.permitsSideEffects() else {
             return timeoutReply(host: host, voice: world.voice)

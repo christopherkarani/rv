@@ -113,7 +113,7 @@ struct HookDaemonFallbackTests {
                 // Impersonation, malformed replies and a live-but-failed
                 // daemon never soften.
                 #expect(ask == codecDeny)
-            } else if host == .claude || host == .cursor || host == .pi {
+            } else if host == .claude || host == .cursor || host == .pi || host == .opencode {
                 #expect(ask.stdout.contains("\"ask\""))
                 #expect(ask.stdout.contains(Self.inJSON(message)))
                 #expect(ask.exitCode == 0)

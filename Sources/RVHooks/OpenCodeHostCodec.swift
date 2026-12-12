@@ -35,7 +35,8 @@ public struct OpenCodeHostCodec: HostCodec {
                 host: .opencode,
                 command: envelope.args?.command,
                 cwd: cwd,
-                session: session
+                session: session,
+                permissionMode: envelope.prompt
             )
         }
         let args = envelope.args ?? OpenCodeArgs()
@@ -45,6 +46,17 @@ public struct OpenCodeHostCodec: HostCodec {
             return HookRequest.decoded(host: .opencode, command: nil, cwd: cwd, session: session, file: file)
         }
         return .foreign
+    }
+
+    /// OpenCode 2's ask, put to the person by rv's plugin in OpenCode's own
+    /// permission prompt: `decision: ask`, exit 0. rv sends it only when the
+    /// plugin said it can ask (`AgentPrompt.opencodePromptUI`); OpenCode 1
+    /// and a plugin with no prompt read it as a block.
+    public func encodeNativeAsk(reason: String) -> HookWire? {
+        HookWire(
+            stdout: "{\"decision\":\"ask\",\"reason\":\(jsonQuoted(reason))}\n",
+            exitCode: 0
+        )
     }
 
     public func encodeDeny(_ presentation: HookDenyPresentation) -> HookWire {
@@ -58,6 +70,7 @@ private struct OpenCodeEnvelope: Decodable {
     var cwd: String?
     var sessionID: String?
     var sessionId: String?
+    var prompt: String?
 }
 
 private struct OpenCodeArgs: Decodable {

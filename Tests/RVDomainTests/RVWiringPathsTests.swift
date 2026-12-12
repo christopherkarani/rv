@@ -26,6 +26,8 @@ struct RVWiringPathsTests {
         "/Users/me/.config/opencode/plugins/rv-guard-tui.js",
         "/Users/me/.config/opencode/plugins/rv-context.json",
         "/Users/me/.config/opencode/rv-guard-tui-ask/package.json",
+        "/Users/me/.config/opencode/plugins/rv-tui/tui.js",
+        "/Users/me/.config/opencode/plugins/rv-tui/index.js",
         "/Users/me/.config/opencode/opencode.json",
         "/Users/me/.openclaw/extensions/rv-guard/index.js",
         "/Users/me/.hermes/plugins/rv-guard/__init__.py",
@@ -65,6 +67,10 @@ struct RVWiringPathsTests {
         "/Users/me/Library/Logs/rv/rvd-backoff/rvd-starts.json.Ab12Cd.tmp",
         "/Users/me/.local/state/rv/rvd-backoff/rvd-starts.json",
         "/Users/me/.local/state/rv/rvd-backoff/rvd-starts.json.Ab12Cd.tmp",
+        // rvd's uptime record and alive file (macOS, Linux).
+        "/Users/me/Library/Logs/rv/rvd-health/health.jsonl",
+        "/Users/me/Library/Logs/rv/rvd-health/rvd-alive",
+        "/Users/me/.local/state/rv/rvd-health/health.jsonl.1",
         // The rvd state marker: forging it re-opens the observe step-aside.
         "/Users/me/.config/rv/rvd-state",
         "~/.config/rv/rvd-state",
