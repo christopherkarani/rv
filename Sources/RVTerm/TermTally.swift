@@ -32,6 +32,8 @@ public struct TermMark: Equatable, Hashable, Sendable {
     /// for any other kind.
     public init?(_ event: AuditEvent) {
         let verdict: TermVerdict
+        // The lean stop list let it run: it ran, nothing nearly went wrong.
+        if event.isLeanCut { return nil }
         if event.kind == .commandObserved {
             verdict = .watched
         } else if event.kind == .commandDenied {

@@ -185,7 +185,7 @@ public struct WeekTally: Sendable, Equatable {
             if event.kind == .commandDenied {
                 stopped += 1
                 if event.agent != nil { habits.add(event.subject, stopped: true, at: event.time) }
-            } else if event.kind == .commandObserved, Self.isJudge(event.subject) == false {
+            } else if event.kind == .commandObserved, event.isLeanCut == false, Self.isJudge(event.subject) == false {
                 wouldStop += 1
                 if event.agent != nil { habits.add(event.subject, stopped: false, at: event.time) }
                 countPack(event.subject)
@@ -218,7 +218,8 @@ public struct WeekTally: Sendable, Equatable {
         case .allowed:
             // `rv log`'s predicate (`LogSources.entry`): a would-be that is
             // itself an allow is no would-stop.
-            guard let wouldBe = record.wouldBe, wouldBe.verdict != .allowed, isJudge(wouldBe.rule) == false
+            guard let wouldBe = record.wouldBe, wouldBe.verdict != .allowed, wouldBe.isLeanCut == false,
+                  isJudge(wouldBe.rule) == false
             else { return nil }
             return .wouldStop(rule: wouldBe.rule)
         }

@@ -20,6 +20,7 @@ extension HookLocalSpool.Audit {
             category: row.category.rawValue,
             path: path.isEmpty || path.utf8.count > HookLocalSpool.maxPathBytes ? nil : path,
             wouldBe: row.observed ? row.wouldBe.rawValue : nil,
-            at: row.at.timeIntervalSince1970)
+            at: row.at.timeIntervalSince1970,
+            lean: row.observed && row.lean ? true : nil)
     }
 }
