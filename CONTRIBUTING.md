@@ -77,7 +77,8 @@ write the change. A skipped check counts as a failure.
   user-visible changes.
 - PR CI ([`.github/workflows/pr.yml`](.github/workflows/pr.yml)) runs the
   full suite on Linux, the Linux root end-to-end checks, and one macOS job
-  ("macos essentials": the service and CLI suites). The whole macOS grade
+  ("macos essentials": the service and CLI suites; PRs only, not on
+  merges to main). The whole macOS grade
   (isolation, MCP, release-staged hook grade, macOS 15 smoke, micro-VM)
   is [`.github/workflows/macos-full.yml`](.github/workflows/macos-full.yml):
   nightly on main, by hand, or once on a PR when the `ci:full` label is

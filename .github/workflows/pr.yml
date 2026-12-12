@@ -484,8 +484,13 @@ jobs:
   # the micro-VM backend run in macos-full.yml (nightly, `ci:full` label,
   # or by hand). One job per push keeps PRs off the macOS runner queue.
   # The box door proof rides at the end of this job for the same reason.
+  # PRs only. A merge to main does not queue it again: the PR already ran
+  # it, the macOS pool has five runners, and every merge burst used to hold
+  # one for 26 minutes while open PRs waited. Main gets the whole Darwin
+  # grade (macos-full.yml, which runs these suites in hook grade) nightly.
   macos-essentials:
     name: macos essentials
+    if: github.event_name == 'pull_request'
     runs-on: macos-26
     timeout-minutes: 45
     steps:
