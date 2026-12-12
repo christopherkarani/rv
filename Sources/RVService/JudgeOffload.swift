@@ -40,8 +40,13 @@ enum JudgeOffload {
     /// visible. Never a non-hook judge budget.
     @TaskLocal static var hookDeadline: ContinuousClock.Instant?
 
+    /// The `HookDeadline` itself, for `HookDeadline.serving` on the
+    /// Dispatch thread: checks there stop once the hook stopped waiting.
+    @TaskLocal static var hookCall: HookDeadline?
+
     static func run<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
-        let hook = HookDeadline.current?.expiresAt
+        let serving = HookDeadline.current
+        let hook = serving?.expiresAt
         let budget = judgeBudget
         // `HookTiming` is task-local too: rebind it on the queue thread and
         // count the wait for that thread.
@@ -62,7 +67,9 @@ enum JudgeOffload {
                     DecisionCall.$current.withValue(call) {
                         ManagedGate.$override.withValue(managed) {
                             $hookDeadline.withValue(hook) {
-                                JudgeAdmission.$deadline.withValue(judge) { body() }
+                                $hookCall.withValue(serving) {
+                                    JudgeAdmission.$deadline.withValue(judge) { body() }
+                                }
                             }
                         }
                     }

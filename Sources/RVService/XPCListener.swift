@@ -250,6 +250,9 @@ final class XPCPeerSession: Sendable {
                 let request = incoming.flatMap { try? IPCJSON.decode(IPCRequest.self, from: $0) }
                 let response = IPCResponse(id: request?.id ?? UUID(), result: .error(.authorizationDenied))
                 incomingReply = IncomingReply(frame: (try? IPCJSON.encode(response)) ?? Data(), handshakeAccepted: false)
+            } else if let incoming, let hello = self.runtime.helloReply(incoming) {
+                // Off the actor: a Hello never waits behind evaluations.
+                incomingReply = hello
             } else if let incoming {
                 incomingReply = await self.runtime.handleIncoming(
                     incoming,

@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- Watch mode no longer stops ordinary commands as `observe.floor:unanalyzable` just because the computer was busy: the 2 s limit on reading a command now counts the time rvd actually spent working on it, not time spent waiting for a free core. A command rvd truly can't finish reading before the agent's hook gives up is still stopped, never let through.
+- When an agent's hook has already given up waiting, rvd now stops working on that command (rules, script check, judge) instead of finishing it in the background, so a slow moment no longer piles up behind old commands. Nothing is recorded or unlocked for a reply no one reads.
+- rvd now works on a limited number of hook checks at once (one per core, with a short line behind them). When the line is full a new check gets rvd's usual "rv's daemon was slow" stop right away instead of waiting, and a hook's "are you there" ping is answered at once even while rvd is busy.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed

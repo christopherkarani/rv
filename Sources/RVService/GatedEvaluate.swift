@@ -599,15 +599,19 @@ public struct GatedEvaluate: Sendable {
         // The effects the offloaded steps ask for (exemption audit, judge
         // log) come back out of the closure, in order, with the result;
         // the denial row is appended after the Policy gate, here.
+        // Past the hook's deadline nothing more runs: indeterminate (`HookCutoff`).
+        guard HookDeadline.permitsSideEffects() else {
+            return Decided(result: HookCutoff.result, effects: [], disposition: .enforced)
+        }
         let (screened, safety, guardMode, offloaded) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var effects: [GatedEffect] = []
-            let result = HookTiming.measure(.policy) {
+            let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
                 evaluateWithSemantics(
                     request, cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects
                 )
             }
-            let screened = HookTiming.measure(.screen) {
+            let screened = HookCutoff.passed ? Posture.enforced(HookCutoff.result) : HookTiming.measure(.screen) {
                 posture(
                     result,
                     door: .shell(request, inputs: gathered, isPeek: isPeek),
@@ -846,6 +850,7 @@ public struct GatedEvaluate: Sendable {
     ) -> ((ShellCommand) -> EvaluationResult)? {
         guard case .shell(let request, let inputs, _) = door else { return nil }
         return { segment in
+            if HookCutoff.passed { return HookCutoff.result }
             var inner = request
             inner.command = segment
             var dropped: [GatedEffect] = []
@@ -1104,6 +1109,7 @@ public struct GatedEvaluate: Sendable {
         effects: inout [GatedEffect]
     ) -> PackageScriptGate.Verdict {
         PackageScriptGate.evaluate(command: request.command, cwd: cwd, home: home) { body, packageCwd in
+            if HookCutoff.passed { return HookCutoff.result }
             let bodyRequest = EvaluationRequest(
                 command: body,
                 enabledPacks: request.enabledPacks,
