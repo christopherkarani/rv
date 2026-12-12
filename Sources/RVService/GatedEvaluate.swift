@@ -634,9 +634,9 @@ public struct GatedEvaluate: Sendable {
             // timeout deny.
             var recordsDenial = false
             if verb.recordsDenial, case .deny = unfloored.decision { recordsDenial = true }
-            // Watch mode lets a would-be stop run: keep a copy first.
+            // A would-be stop that runs keeps a copy first, outside the project too.
             if recordsDenial, let keep = UndoHookPoint.request(
-                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched
+                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true
             ) {
                 effects.append(.keepCopy(keep))
             }

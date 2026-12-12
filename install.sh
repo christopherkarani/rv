@@ -488,6 +488,7 @@ tmp_host=""
 tmp_span=""
 tmp_isolation=""
 tmp_custodian=""
+tmp_local=""
 tmp_models=""
 
 # Download progress: bytes so far and expected, shown after the spinner.
@@ -503,6 +504,7 @@ cleanup() {
   [ -n "${tmp_span:-}" ] && rm -f "$tmp_span"
   [ -n "${tmp_isolation:-}" ] && rm -f "$tmp_isolation"
   [ -n "${tmp_custodian:-}" ] && rm -f "$tmp_custodian"
+  [ -n "${tmp_local:-}" ] && rm -f "$tmp_local"
   [ -n "${tmp_models:-}" ] && rm -rf "$tmp_models"
   [ -n "${tmp_fetch:-}" ] && rm -rf "$tmp_fetch"
   :
@@ -1535,6 +1537,9 @@ download_release() {
   size_rvd="$(normalize_size "$(content_length "$release_base/rvd-$target")")"
   size_host="$(normalize_size "$(content_length "$release_base/rv-workspace-host-$target")")"
   size_packs="$(normalize_size "$(content_length "$release_base/rv_RVPacks-$target.tar.gz")")"
+  # The hook-local door: decides a call with rvd's own code when rvd does
+  # not answer. Older releases omit it (the hook then only stops).
+  size_local="$(normalize_size "$(content_length "$release_base/rv-hook-local-$target")")"
   size_span=0
   size_claim=0
   size_judge=0
@@ -1557,7 +1562,7 @@ download_release() {
     size_approvals="$(normalize_size "$(content_length "$release_base/rv-approvals-darwin-arm64.zip")")"
   fi
 
-  progress_total=$((size_rv + size_cli + size_rvd + size_host + size_packs + size_span + size_claim + size_judge + size_microvm + size_relay + size_macvm + size_macvm_agent + size_approvals))
+  progress_total=$((size_rv + size_cli + size_rvd + size_host + size_packs + size_local + size_span + size_claim + size_judge + size_microvm + size_relay + size_macvm + size_macvm_agent + size_approvals))
   size_isolation=0
   size_swiftlibs=0
   size_custodian=0
@@ -1580,6 +1585,10 @@ download_release() {
   download_release_asset "$tmp_fetch" "rvd-$target" "$size_rvd" "rvd"
   download_release_asset "$tmp_fetch" "rv-workspace-host-$target" "$size_host" "rv-workspace-host"
   chmod 755 "$tmp_fetch/rv" "$tmp_fetch/rv-cli" "$tmp_fetch/rvd" "$tmp_fetch/rv-workspace-host"
+  if [ "$size_local" -gt 0 ]; then
+    download_release_asset "$tmp_fetch" "rv-hook-local-$target" "$size_local" "rv-hook-local"
+    chmod 755 "$tmp_fetch/rv-hook-local"
+  fi
   if [ "$os" = "Darwin" ] && [ "$size_span" -gt 0 ]; then
     download_release_asset "$tmp_fetch" "libswiftCompatibilitySpan.dylib" "$size_span"
     chmod 755 "$tmp_fetch/libswiftCompatibilitySpan.dylib"
@@ -1660,7 +1669,7 @@ $verified_assets
 EOF
   if [ "$os" = "Darwin" ]; then
     verify_release_signatures "$src" libswiftCompatibilitySpan.dylib \
-      rv rv-cli rvd rv-workspace-host rv-pty-claim rv-judge rv-microvm rv-macvm rv-macvm-agent RVApprovals.app
+      rv rv-cli rvd rv-workspace-host rv-hook-local rv-pty-claim rv-judge rv-microvm rv-macvm rv-macvm-agent RVApprovals.app
   fi
   check_stage
   if [ "$os" = "Darwin" ]; then
@@ -1773,7 +1782,7 @@ stop_box_helper() {
 # adds, which go when the old one comes back. A later install replaces the
 # directory, and a successful setup deletes it.
 aside="$bin/.rv-previous"
-aside_files="rv rv-cli rv-workspace-host libswiftCompatibilitySpan.dylib rv-isolation-exec rv-mcp-custodian rv-pty-claim rv-judge rv-microvm rv-guest-relay rv-macvm rv-macvm-agent .rv-swiftlibs"
+aside_files="rv rv-cli rv-workspace-host rv-hook-local libswiftCompatibilitySpan.dylib rv-isolation-exec rv-mcp-custodian rv-pty-claim rv-judge rv-microvm rv-guest-relay rv-macvm rv-macvm-agent .rv-swiftlibs"
 
 keep_one() {
   if [ -L "$1" ]; then
@@ -1897,6 +1906,7 @@ install_binaries() {
   tmp_host="$bin/.rv-workspace-host.installing"
   tmp_claim=""
   tmp_judge=""
+  tmp_local=""
   tmp_span=""
   rm -f "$tmp_rv" "$tmp_cli" "$tmp_rvd" "$tmp_host"
   cp "$src/rv" "$tmp_rv"
@@ -1930,6 +1940,14 @@ install_binaries() {
     rm -f "$tmp_claim"
     cp "$src/rv-pty-claim" "$tmp_claim"
     chmod 755 "$tmp_claim"
+  fi
+  # Optional: older stages omit it. The C hook runs the rv-hook-local
+  # beside it only when rvd does not answer, and trusts only that sibling.
+  if [ -x "$src/rv-hook-local" ]; then
+    tmp_local="$bin/.rv-hook-local.installing"
+    rm -f "$tmp_local"
+    cp "$src/rv-hook-local" "$tmp_local"
+    chmod 755 "$tmp_local"
   fi
   # Optional: older stages omit it. rvd routes the judge through the
   # dev.rv.judge pool and pins its supervisor to the rv-judge beside it.
@@ -1970,6 +1988,11 @@ install_binaries() {
     rm -f "$bin/rv-judge"
     mv -f "$tmp_judge" "$bin/rv-judge"
     tmp_judge=""
+  fi
+  if [ -n "$tmp_local" ]; then
+    rm -f "$bin/rv-hook-local"
+    mv -f "$tmp_local" "$bin/rv-hook-local"
+    tmp_local=""
   fi
   # Optional pair: rv-microvm installs rv-guest-relay into each guest from
   # beside itself. rv-guest-relay is a Linux binary and carries no signature.
