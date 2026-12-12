@@ -48,6 +48,8 @@ public enum RVWiringPaths {
         PiPackage.legacyGuardComponents,
         [".config", "opencode", "plugins", "rv-guard.js"],
         [".config", "opencode", "plugins", "rv-guard-tui.js"],
+        // OpenCode 2's rv panel (index.js, tui.js): code the CLI runs.
+        [".config", "opencode", "plugins", "rv-tui"],
         // Read by rv-guard.js beside it: a planted one could name another
         // rv binary or claim box mode (the plugin ignores both while the
         // baked rv exists; this keeps the agent from writing it at all).

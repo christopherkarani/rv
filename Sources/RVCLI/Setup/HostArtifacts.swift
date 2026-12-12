@@ -42,6 +42,11 @@ enum HostCompanionWrite: Equatable, Sendable {
     case packageManifest(path: String)
     case openCodeTuiPlugin(path: String)
     case openCodeAskPackage
+    /// OpenCode 2's rv panel, footer, `/rv` and stop toasts: a plugin
+    /// directory (`index.js` that does nothing, `tui.js`, `package.json`)
+    /// beside `rv-guard.js`, which keeps the guard. OpenCode 1 loads files
+    /// from `plugins/`, never directories, so it is untouched.
+    case openCodeTuiPart(directory: String)
     case codexHooksJSON(adapterPath: String, hooksPath: String)
     case cursorHooksJSON(adapterPath: String, hooksPath: String)
     case museSettingsKey(settingsPath: String, hooksPath: String)
@@ -190,6 +195,9 @@ enum HostArtifacts {
                 .stripOpenCodeAskPlugin,
                 .removeEmptyDirectory(layout.openCodeTuiAskPackage),
             ]
+        case .openCodeTuiPart(let directory):
+            return OpenCodeTuiPart.files.map { .removeFile(directory + "/" + $0) }
+                + [.removeEmptyDirectory(directory)]
         case .codexHooksJSON(_, let hooksPath):
             return [.removeCodexRVHooks(hooksPath)]
         case .cursorHooksJSON(_, let hooksPath):
@@ -248,6 +256,7 @@ enum HostArtifacts {
                 companions: [
                     .openCodeTuiPlugin(path: directory + "/rv-guard-tui.js"),
                     .openCodeAskPackage,
+                    .openCodeTuiPart(directory: directory + "/" + OpenCodeTuiPart.directoryName),
                 ],
                 forcePrelude: .backupAndClearOwnedPath,
                 emptyDirectories: []

@@ -248,9 +248,11 @@ static int render_ask(const char *host, const char *msg, struct RvHookFallback *
         n = snprintf(out->out, sizeof out->out,
                      "{\"permission\":\"ask\",\"user_message\":\"%s\",\"agent_message\":\"%s\"}\n",
                      msg, msg);
-    } else if (strcmp(host, "pi") == 0) {
-        /* rv's Pi package asks inline when it has a screen; with none it
-         * blocks (PiHostCodec.encodeNativeAsk). */
+    } else if (strcmp(host, "pi") == 0 || strcmp(host, "opencode") == 0) {
+        /* rv's Pi package asks inline when it has a screen, and rv's
+         * OpenCode 2 plugin in OpenCode's own prompt; with none, and in
+         * OpenCode 1, it blocks (PiHostCodec / OpenCodeHostCodec
+         * encodeNativeAsk). */
         n = snprintf(out->out, sizeof out->out, "{\"decision\":\"ask\",\"reason\":\"%s\"}\n", msg);
     } else {
         return 0;
