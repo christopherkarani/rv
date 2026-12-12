@@ -128,4 +128,70 @@ struct UndoPathspecTests {
         #expect(UndoKeeper.keptWholly(kept))
         #expect(scratch.store.list().isEmpty)
     }
+
+    @Test("an untracked file where the source has a folder: the copy is not whole")
+    func untrackedFileInAFoldersWay() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try makeRepo(scratch)
+        try scratch.git(["checkout", "-q", "other"])
+        try scratch.write("repo/d/f", "other's d/f\n")
+        try scratch.git(["add", "d"])
+        try scratch.git(["commit", "-q", "-m", "d"])
+        try scratch.git(["checkout", "-q", "main"])
+        try scratch.write("repo/d", "the agent's own file d\n")
+        for pathspecs in [["d"], ["d/f"]] {
+            let kept = UndoKeeper.keep(
+                request(.gitPathspecs(pathspecs, source: "other"), cwd: scratch.path("repo")), in: scratch.store)
+            #expect(UndoKeeper.keptWholly(kept) == false, "\(pathspecs)")
+            #expect(kept.notes == [UndoSkip.untrackedOverwrite("d").note], "\(pathspecs): \(kept.notes)")
+        }
+    }
+
+    @Test("a submodule in the index or the source: the copy is not whole")
+    func submoduleIsNotWhole() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try makeRepo(scratch)
+        let head = try scratch.git(["rev-parse", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try scratch.git(["checkout", "-q", "other"])
+        try scratch.git(["update-index", "--add", "--cacheinfo", "160000,\(head),sub"])
+        try scratch.git(["commit", "-q", "-m", "a submodule"])
+        try scratch.git(["checkout", "-q", "main"])
+        let fromSource = UndoKeeper.keep(
+            request(.gitPathspecs(["sub"], source: "other"), cwd: scratch.path("repo")), in: scratch.store)
+        #expect(UndoKeeper.keptWholly(fromSource) == false, "\(fromSource.notes)")
+        try scratch.git(["checkout", "-q", "other"])
+        let fromIndex = UndoKeeper.keep(
+            request(.gitPathspecs(["sub"], source: nil), cwd: scratch.path("repo")), in: scratch.store)
+        #expect(UndoKeeper.keptWholly(fromIndex) == false, "\(fromIndex.notes)")
+    }
+
+    @Test("submodule.recurse on: the copy is not whole")
+    func submoduleRecurseIsNotWhole() throws {
+        let scratch = try Scratch()
+        defer { scratch.remove() }
+        try makeRepo(scratch)
+        try scratch.write("repo/a.txt", "changed\n")
+        try scratch.git(["config", "submodule.recurse", "true"])
+        let kept = UndoKeeper.keep(
+            request(.gitPathspecs(["a.txt"], source: nil), cwd: scratch.path("repo")), in: scratch.store)
+        #expect(UndoKeeper.keptWholly(kept) == false, "\(kept.notes)")
+    }
+
+    @Test("a skip-worktree or assume-unchanged entry: the copy is not whole")
+    func hiddenEntriesAreNotWhole() throws {
+        for flag in ["--skip-worktree", "--assume-unchanged"] {
+            let scratch = try Scratch()
+            defer { scratch.remove() }
+            try makeRepo(scratch)
+            try scratch.write("repo/a.txt", "changed\n")
+            try scratch.git(["update-index", flag, "a.txt"])
+            for source in [nil, "other"] as [String?] {
+                let kept = UndoKeeper.keep(
+                    request(.gitPathspecs(["a.txt"], source: source), cwd: scratch.path("repo")), in: scratch.store)
+                #expect(UndoKeeper.keptWholly(kept) == false, "\(flag) \(source ?? "index"): \(kept.notes)")
+            }
+        }
+    }
 }

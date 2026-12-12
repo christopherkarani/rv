@@ -35,25 +35,78 @@ enum UndoPathspecs {
             case .failure(let skip): return skip
             }
         }
-        guard let source else { return nil }
         guard let git else { return .gitUnavailable }
-        guard isPlainRevision(source) else { return .gitFailed("an unusual source") }
+        if let source, isPlainRevision(source) == false { return .gitFailed("an unusual source") }
         let runner = UndoGit(executable: git, repository: root, deadline: deadline)
         if let problem = UndoRepository.problem(root: root, runner: runner) { return .unsafeRepository(problem) }
         do throws(UndoSkip) {
-            let tree = try runner.text(["rev-parse", "--verify", "-q", source + "^{tree}"])
-            guard UndoGit.isObjectID(tree) else { return .gitFailed("rev-parse") }
-            let inSource = try names(runner, ["--literal-pathspecs", "ls-tree", "-r", "-z", "--name-only", tree, "--"] + relative)
-            let tracked = Set(try names(runner, ["--literal-pathspecs", "ls-files", "-z", "--"] + relative))
-            for name in inSource where tracked.contains(name) == false {
-                guard ContinuousClock.now < deadline else { return .outOfTime }
-                var info = stat()
-                if lstat(root + "/" + name, &info) == 0 { return .untrackedOverwrite(name) }
+            if try recursesIntoSubmodules(runner) { return .notCovered("submodule.recurse is on") }
+            // The index under the paths: a submodule (gitlink), a
+            // skip-worktree or assume-unchanged entry, or an unmerged one
+            // is a change the copy does not see.
+            var tracked = Set<String>()
+            for entry in try names(runner, ["--literal-pathspecs", "ls-files", "-v", "-s", "-z", "--"] + relative) {
+                guard let tab = entry.firstIndex(of: "\t") else { return .gitFailed("ls-files") }
+                let fields = entry[..<tab].split(separator: " ")
+                let name = String(entry[entry.index(after: tab)...])
+                guard fields.count == 4, fields[0] == "H", fields[3] == "0" else { return .notCovered(name) }
+                if fields[1] == "160000" { return .notCovered(name) }
+                tracked.insert(name)
+            }
+            var written = Array(tracked)
+            if let source {
+                let tree = try runner.text(["rev-parse", "--verify", "-q", source + "^{tree}"])
+                guard UndoGit.isObjectID(tree) else { return .gitFailed("rev-parse") }
+                written = []
+                for entry in try names(runner, ["--literal-pathspecs", "ls-tree", "-r", "-z", tree, "--"] + relative) {
+                    guard let tab = entry.firstIndex(of: "\t") else { return .gitFailed("ls-tree") }
+                    let name = String(entry[entry.index(after: tab)...])
+                    if entry.hasPrefix("160000 ") { return .notCovered(name) }
+                    written.append(name)
+                }
+            }
+            if let problem = untrackedInTheWay(written, tracked: tracked, root: root, deadline: deadline) {
+                return problem
             }
         } catch {
             return error
         }
         return nil
+    }
+
+    /// An untracked file the command would overwrite: the path itself, or
+    /// any folder on its way that is a file or a link in the working tree
+    /// (an untracked file `d` where the source holds `d/f`: git replaces
+    /// it). A tracked one is in the copy.
+    private static func untrackedInTheWay(
+        _ written: [String], tracked: Set<String>, root: String, deadline: ContinuousClock.Instant
+    ) -> UndoSkip? {
+        var checked = Set<String>()
+        for name in written {
+            let parts = name.split(separator: "/")
+            for count in 1...max(1, parts.count) {
+                let path = parts.prefix(count).joined(separator: "/")
+                guard checked.insert(path).inserted else { continue }
+                guard ContinuousClock.now < deadline else { return .outOfTime }
+                var info = stat()
+                guard lstat(root + "/" + path, &info) == 0 else {
+                    if errno == ENOENT || errno == ENOTDIR { break }
+                    return .io(path, errno: errno)
+                }
+                let isFolder = (info.st_mode & S_IFMT) == S_IFDIR
+                if count < parts.count, isFolder { continue }
+                if tracked.contains(path) == false { return .untrackedOverwrite(path) }
+            }
+        }
+        return nil
+    }
+
+    /// `submodule.recurse` set true: a checkout also rewrites submodules.
+    private static func recursesIntoSubmodules(_ runner: UndoGit) throws(UndoSkip) -> Bool {
+        let output = try runner.run(["config", "--type=bool", "--get", "submodule.recurse"])
+        if output.status == 1 { return false }
+        guard output.status == 0 else { throw .gitFailed("config") }
+        return String(decoding: output.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) != "false"
     }
 
     /// The pathspec as a path relative to `root`, or why it is not one

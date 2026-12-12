@@ -125,6 +125,63 @@ struct LeanCopyFirstTests {
         #expect(Self.store(place).list().allSatisfy { $0.kind != .git || $0.repoRoot != worktree.path })
     }
 
+    @Test("kept: submodules, skip-worktree entries and a file in a folder's way stop under lean")
+    func uncoveredChangesStop() async throws {
+        do {
+            let place = try Self.place()
+            defer { LeanStopsTests.remove(place) }
+            for command in [
+                "git checkout --recurse-submodules -- README.md",
+                "git checkout --ignore-skip-worktree-bits -- README.md",
+                "git restore --recurse-submodules README.md",
+            ] {
+                let lean = await Self.apply(command, place: place)
+                #expect(lean.decision != .allow, "\(command) must stop under lean")
+            }
+        }
+        do {
+            let place = try Self.place()
+            defer { LeanStopsTests.remove(place) }
+            try GitFixture.git(["config", "submodule.recurse", "true"], in: place.repo)
+            let lean = await Self.apply("git checkout -- README.md", place: place)
+            #expect(lean.decision != .allow, "submodule.recurse must stop it")
+        }
+        do {
+            let place = try Self.place()
+            defer { LeanStopsTests.remove(place) }
+            let head = try GitFixture.git(["rev-parse", "HEAD"], in: place.repo)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            try GitFixture.git(["update-index", "--add", "--cacheinfo", "160000,\(head),sub"], in: place.repo)
+            let lean = await Self.apply("git checkout -- sub", place: place)
+            #expect(lean.decision != .allow, "a submodule must stop it")
+        }
+        do {
+            let place = try Self.place()
+            defer { LeanStopsTests.remove(place) }
+            try GitFixture.git(["update-index", "--skip-worktree", "README.md"], in: place.repo)
+            let lean = await Self.apply("git checkout -- README.md", place: place)
+            #expect(lean.decision != .allow, "a skip-worktree entry must stop it")
+            #expect(Self.readme(place) == "unsaved work")
+        }
+        do {
+            let place = try Self.place()
+            defer { LeanStopsTests.remove(place) }
+            try GitFixture.git(["-c", "user.name=rv", "-c", "user.email=rv@example.invalid", "stash", "-q"], in: place.repo)
+            try GitFixture.git(["checkout", "-q", "feature"], in: place.repo)
+            try FileManager.default.createDirectory(
+                at: place.repo.appendingPathComponent("d"), withIntermediateDirectories: true)
+            try "feature d/f".write(to: place.repo.appendingPathComponent("d/f"), atomically: true, encoding: .utf8)
+            try GitFixture.git(["add", "d"], in: place.repo)
+            try GitFixture.git(
+                ["-c", "user.name=rv", "-c", "user.email=rv@example.invalid", "commit", "-q", "-m", "d"], in: place.repo)
+            try GitFixture.git(["checkout", "-q", "main"], in: place.repo)
+            try GitFixture.git(["stash", "pop", "-q"], in: place.repo)
+            try "the agent's own d".write(to: place.repo.appendingPathComponent("d"), atomically: true, encoding: .utf8)
+            let lean = await Self.apply("git checkout feature -- d", place: place)
+            #expect(lean.decision != .allow, "an untracked file in d's way must stop it")
+        }
+    }
+
     @Test(
         "kept: the whole tree, the root, globs, magic and every pinned discard stop under lean",
         arguments: [
@@ -222,6 +279,14 @@ struct LeanCopyFirstTests {
             at: scratch.appendingPathComponent("clone/.git"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
         let dir = scratch.path
+        let home = place.lean.rawValue
+        try FileManager.default.createDirectory(atPath: home + "/Documents", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true)
+        try "rv".write(toFile: home + "/.local/bin/rv", atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: dir + "/home", withDestinationPath: home)
+        let link = "/tmp/rv-lean-link-\(UUID().uuidString)"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: home)
+        defer { try? FileManager.default.removeItem(atPath: link) }
         let runs = [
             "cd \(dir) && rm -rf build && mkdir -p build/mnt",
             "cd \(dir) && rm -rf build && mkdir build && echo hi > build/x",
@@ -251,6 +316,12 @@ struct LeanCopyFirstTests {
             "cd \(dir) || rm -rf src",
             "(cd \(dir)) && rm -rf src",
             "cd \(dir) && rm -rf build && git reset --hard",
+            // A symlink inside the temp folder leads out of it.
+            "cd \(dir) && rm -rf home/Documents",
+            "cd \(dir) && rm home/.local/bin/rv",
+            "cd \(dir) && rm -rf home",
+            "cd \(dir)/home && rm -rf Documents",
+            "cd \(link) && rm -rf Documents",
         ]
         for command in stops {
             let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
@@ -280,9 +351,39 @@ struct LeanCopyFirstTests {
             "mv ~/.ssh/id_rsa ~/proj/key",
             "mv ~/proj/a /etc/x",
             "mv $HOME/proj/a ~/proj/b",
+            // Startup files, LaunchAgents, ~/.local/bin, ~/.claude and Claude's folder.
+            "mv ~/proj/a ~/.zshrc",
+            "mv ~/proj/a ~/.bashrc",
+            "mv ~/proj/a ~/.bash_profile",
+            "mv ~/proj/a ~/.profile",
+            "mv ~/proj/a ~/.zprofile",
+            "mv ~/proj/a ~/.zshenv",
+            "mv ~/proj/a ~/.config/fish/config.fish",
+            "mv ~/proj/a ~/.config/fish",
+            "mv ~/proj/a ~/Library/LaunchAgents/x.plist",
+            "mv ~/proj/a ~/Library/launchagents/x.plist",
+            "mv ~/proj/a ~/Library",
+            "mv ~/proj/a ~/.local/bin/x",
+            "mv ~/proj/a ~/.local/bin",
+            "mv ~/proj/a ~/.claude/settings.json",
+            "mv ~/proj/a ~/.claude",
+            "mv ~/proj/a ~/Library/Application\\ Support/Claude/x",
+            #"mv ~/proj/a "$HOME/Library/Application Support/Claude/x""#,
         ] {
             let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
             #expect(lean.result.decision != .allow, "\(command) must stop under lean")
         }
+        // The repository the command runs in never moves away.
+        let code = URL(fileURLWithPath: place.lean.rawValue).appendingPathComponent("code/proj", isDirectory: true)
+        try FileManager.default.createDirectory(
+            at: code.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        try GitFixture.git(["init", "-q", "-b", "main"], in: code)
+        let inside = try #require(WorkingDirectory(validating: code.appendingPathComponent("Sources").path))
+        for command in ["mv ~/code/proj ~/x", "mv ~/code ~/old-code", "mv ~/code/proj/Sources ~/code/elsewhere"] {
+            let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: inside)
+            #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+        }
+        let next = await LeanStopsTests.verdict("mv ~/proj/a ~/proj/set-aside", home: place.lean, cwd: inside)
+        #expect(next.result.decision == .allow, "a move elsewhere in home still runs: \(next.result.decision)")
     }
 }

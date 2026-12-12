@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVDomain
 import RVEngine
@@ -50,7 +55,8 @@ extension LeanStops {
     /// `git checkout …` or `git restore …` itself, with only output
     /// plumbing (`2>/dev/null`, `2>&1`) besides its words: no `git -C`,
     /// `-c`, `--git-dir`, no `GIT_DIR=`, no substitution, no `-p` or
-    /// pathspec file.
+    /// pathspec file, no `--recurse-submodules` or
+    /// `--ignore-skip-worktree-bits`.
     static func isPlainWorktreeCommand(_ segment: String) -> Bool {
         var text = segment
         for plumbing in ["&>/dev/null", "2>/dev/null", "1>/dev/null", ">/dev/null", "2>&1", "1>&2", ">&2"] {
@@ -63,8 +69,10 @@ extension LeanStops {
         guard words.count >= 3, words[0] == "git", words[1] == "checkout" || words[1] == "restore" else {
             return false
         }
+        // Submodules and skip-worktree entries are outside the copy.
         return words.dropFirst(2).contains {
             $0 == "-p" || $0 == "--patch" || $0.hasPrefix("--pathspec") || ($0.hasPrefix("-") && $0.hasPrefix("--") == false && $0.contains("p"))
+                || $0.contains("recurse-submodules") || $0.hasPrefix("--ignore-skip-worktree")
         } == false
     }
 
@@ -291,7 +299,9 @@ enum TempCleanup {
                 for action in actions {
                     guard case .delete = action, LeanStops.cleansTemporary(action, cwd: chain.cwd, base: folder),
                           LeanStops.cleansTemporary(action, cwd: here, base: folder),
-                          action.targets.allSatisfy({ isStrictlyBelow($0, folder: folder) })
+                          action.targets.allSatisfy({
+                              isStrictlyBelow($0, folder: folder) && staysBelowOnDisk($0, folder: folder)
+                          })
                     else { cleans = false; break }
                     targets += action.targets.map { LexicalPath.normalized($0.canonical) }
                 }
@@ -327,6 +337,36 @@ enum TempCleanup {
               words[1].contains(where: { "$`*?[{'\"\\~".contains($0) }) == false
         else { return false }
         return LeanStops.isBelowTemporaryRoot(LexicalPath.normalized(words[1]))
+    }
+
+    /// The target read on disk, not only as written: walked from `/` as
+    /// spelled (the folder, then the target), every part that exists is a
+    /// real folder or file, no symlink but macOS's own `/tmp` and `/var`
+    /// (`/tmp/x/home` → `~` makes `rm -rf home/Documents` a delete in the
+    /// home folder, and `home/../x` one beside it). A `..` steps back only
+    /// over parts proven real. A part rv cannot read stops it.
+    static func staysBelowOnDisk(_ target: FilesystemTarget, folder: String) -> Bool {
+        let spelled = target.apparent.hasPrefix("/") ? target.apparent : folder + "/" + target.apparent
+        var parts: [Substring] = []
+        var missing = false
+        for part in spelled.split(separator: "/") where part != "." {
+            if part == ".." {
+                guard parts.isEmpty == false, missing == false else { return false }
+                parts.removeLast()
+                continue
+            }
+            parts.append(part)
+            if missing { continue }
+            let path = "/" + parts.joined(separator: "/")
+            var info = stat()
+            if lstat(path, &info) != 0 {
+                guard errno == ENOENT else { return false }
+                missing = true
+                continue
+            }
+            if (info.st_mode & S_IFMT) == S_IFLNK, ["/tmp", "/var"].contains(path) == false { return false }
+        }
+        return LeanStops.isBelowTemporaryRoot("/" + parts.joined(separator: "/"))
     }
 
     private static func isStrictlyBelow(_ target: FilesystemTarget, folder: String) -> Bool {

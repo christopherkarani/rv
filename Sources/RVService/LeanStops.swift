@@ -83,7 +83,7 @@ enum LeanStops {
         if movesWithinHomeRules.contains(deny.ruleID) {
             guard let home, case .move(let sources, let destination)? = result.analysis.filesystemAction
             else { return false }
-            return movesWithinHome(sources: sources, destination: destination, home: home)
+            return movesWithinHome(sources: sources, destination: destination, home: home, cwd: cwd)
         }
         if deny.ruleID.pack == .systemDisk {
             return benignDiskRules.contains(deny.ruleID)
@@ -100,8 +100,15 @@ enum LeanStops {
                 workingDirectory: cwd,
                 repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue))
             let actions = directoryTrackedFilesystemActions(ShellCommand(rawValue: command), context: context)
+            // A dynamic command head the reader claims as a write
+            // (`flock f -c 'true; $(printf rm) -rf ~'`) is a program rv
+            // cannot name, never a write to cut.
+            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
             return actions.isEmpty == false
-                && actions.allSatisfy { readsOnly($0) || cutsAction($0, rule: BuiltinRule(deny.ruleID), cwd: cwd) }
+                && actions.allSatisfy { action in
+                    action.targets.contains(where: { heads.contains($0.apparent) }) == false
+                        && (readsOnly(action) || cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd))
+                }
         }
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
@@ -109,7 +116,9 @@ enum LeanStops {
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
             guard let action = result.analysis.filesystemAction else { return false }
-            return cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
+            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
+            return action.targets.contains(where: { heads.contains($0.apparent) }) == false
+                && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
         default:
             return false
         }
@@ -330,8 +339,15 @@ enum LeanStops {
 
     /// Sources at least two levels below `home`, the destination strictly
     /// below it and outside the temp folders; every path spelled out,
-    /// unprotected and not `.git`.
-    static func movesWithinHome(sources: [FilesystemTarget], destination: FilesystemTarget, home: HomePath) -> Bool {
+    /// unprotected and not `.git`. No source is or holds the folder the
+    /// command runs in or its repository (`mv ~/code/proj ~/x` from inside
+    /// it), and the destination is no shell startup file, LaunchAgent,
+    /// `~/.local/bin`, `~/.claude` or Claude's app folder, nor a folder
+    /// above one (`movedIntoStartup`): those keep their stop.
+    static func movesWithinHome(
+        sources: [FilesystemTarget], destination: FilesystemTarget, home: HomePath, cwd: WorkingDirectory?
+    ) -> Bool {
+        guard let cwd else { return false }
         let base = LexicalPath.normalized(home.rawValue)
         func depth(_ target: FilesystemTarget) -> Int? {
             guard isSpelledOut(target), target.protectedMatch == nil, isGitPath(target) == false else { return nil }
@@ -344,7 +360,40 @@ enum LeanStops {
               isBelowTemporaryRoot(LexicalPath.normalized(destination.canonical)) == false
                 || isBelowTemporaryRoot(base)
         else { return false }
-        return true
+        // The folder it runs in and its repository, as written and on disk.
+        let here = LexicalPath.normalized(cwd.rawValue)
+        var kept = [here]
+        if let real = resolveExistingDirectory(here) { kept.append(LexicalPath.normalized(real)) }
+        if let root = FilesystemLiveProbe.discoverRepositoryRoot(from: here) {
+            kept.append(LexicalPath.normalized(root.rawValue))
+        }
+        for source in sources {
+            for path in [source.canonical, source.apparent].map(LexicalPath.normalized) where path.hasPrefix("/") {
+                if kept.contains(where: { $0 == path || $0.hasPrefix(path + "/") }) { return false }
+            }
+        }
+        return movedIntoStartup(destination, home: base) == false
+    }
+
+    /// Whether `destination` is, is inside or is a folder above a shell
+    /// startup file, `~/Library/LaunchAgents`, `~/.local/bin`, `~/.claude`
+    /// or `~/Library/Application Support/Claude`. Compared without case
+    /// (macOS folders ignore it).
+    private static func movedIntoStartup(_ destination: FilesystemTarget, home: String) -> Bool {
+        let files = [".zshrc", ".bashrc", ".bash_profile", ".profile", ".zprofile", ".zshenv", ".config/fish/config.fish",
+                     ".bash_login", ".zlogin", ".zlogout", ".bash_logout"]
+        let folders = ["Library/LaunchAgents", ".local/bin", ".claude", "Library/Application Support/Claude"]
+        let guarded = (files + folders).map { (home + "/" + $0).lowercased() }
+        let insideGuarded = folders.map { (home + "/" + $0).lowercased() }
+        guard destination.canonical.hasPrefix("/") else { return true }
+        var spellings = [destination.canonical]
+        if destination.apparent.hasPrefix("/") { spellings.append(destination.apparent) }
+        if destination.apparent.hasPrefix("~/") { spellings.append(home + destination.apparent.dropFirst()) }
+        return spellings.contains { spelled in
+            let path = LexicalPath.normalized(spelled).lowercased()
+            return guarded.contains { $0 == path || $0.hasPrefix(path + "/") }
+                || insideGuarded.contains { path.hasPrefix($0 + "/") }
+        }
     }
 
     /// A read of unprotected targets that are not `.git`.
