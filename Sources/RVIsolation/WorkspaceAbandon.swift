@@ -210,7 +210,7 @@ enum WorkspaceVolumeDiffer {
                 return .failed
             }
             // A failed duplicate or readlink is `.failed`; only the clock is `.stopped`.
-            let read = diskImageValueWithinCopyClock(duplicating: parent, duplicateFailed: String?.none) {
+            let read = diskImageValueWithinCopyClock(duplicating: parent, duplicateFailed: Optional<String>.none) {
                 copy -> String? in
                 var buffer = [CChar](repeating: 0, count: 4096)
                 let count = leaf.withCString { readlinkat(copy, $0, &buffer, buffer.count - 1) }
@@ -338,7 +338,7 @@ enum WorkspaceVolumeDiffer {
 
     private static func isRegular(_ fd: Int32) -> RegularFile {
         // A failed duplicate or fstat is `.no`; only the clock is `.stopped`.
-        let stated = diskImageValueWithinCopyClock(duplicating: fd, duplicateFailed: stat?.none) {
+        let stated = diskImageValueWithinCopyClock(duplicating: fd, duplicateFailed: Optional<stat>.none) {
             copy -> stat? in
             var status = stat()
             let ok = fstat(copy, &status) == 0
