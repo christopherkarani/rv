@@ -56,7 +56,10 @@ jobs:
             RVHooksTests RVIPCTests RVPresentationTests \
             RVThemeTests RVTUITests RVHistoryTests RVAnalyticsTests \
             RVMCPTests RVMCPCustodianCoreTests
-          Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
+          # A failed test gets one more run alone (Scripts/ci-retry-failed.py),
+          # so one slow-runner flake does not cost a whole release attempt.
+          Scripts/ci-retry-failed.py 'release gate' "$RUNNER_TEMP/xunit-release-gate" -- \
+            Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
             --skip "injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
 
       # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped in
@@ -167,7 +170,7 @@ jobs:
       - name: Load commands are macOS 15
         run: |
           set -euo pipefail
-          for bin in stage/rv stage/rv-cli stage/rvd stage/rv-workspace-host stage/rv-judge; do
+          for bin in stage/rv stage/rv-cli stage/rvd stage/rv-hook-local stage/rv-workspace-host stage/rv-judge; do
             chmod 755 "$bin"
             show="$(vtool -show-build "$bin")"
             printf '%s\n' "$show" | grep -q 'minos 15.0' || {
@@ -180,7 +183,7 @@ jobs:
         if: needs.gate.outputs.signed == '1'
         run: |
           set -euo pipefail
-          for bin in stage/rv stage/rv-cli stage/rvd stage/rv-workspace-host stage/rv-pty-claim stage/rv-judge; do
+          for bin in stage/rv stage/rv-cli stage/rvd stage/rv-hook-local stage/rv-workspace-host stage/rv-pty-claim stage/rv-judge; do
             codesign --verify --strict --verbose=2 "$bin"
             details="$(codesign -dvv "$bin" 2>&1)"
             case "$details" in

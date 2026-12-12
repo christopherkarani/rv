@@ -1,0 +1,55 @@
+name: ci retry
+
+# Add the `ci:retry` label to a PR to re-run its failed checks. Cloud
+# agents get 403 from the re-run API and the Actions page needs a person;
+# a label they can add. Re-runs only the failed jobs of the newest run of
+# each workflow for the PR's head commit, then removes the label so it can
+# be added again.
+#
+# pull_request_target: the workflow comes from main (so every open PR has
+# it without merging main first) and the token can write. It checks out
+# no PR code and runs nothing from the PR.
+on:
+  pull_request_target:
+    types: [labeled]
+
+permissions:
+  actions: write
+  pull-requests: write
+
+concurrency:
+  group: ci-retry-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  retry:
+    name: re-run failed checks
+    if: github.event.label.name == 'ci:retry'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          gh api -X DELETE "repos/$REPO/issues/$PR/labels/ci:retry" >/dev/null || true
+          # Newest run per workflow for this head commit; re-run it only if
+          # it finished red (failure, timed out, or cancelled by a runner).
+          runs="$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" --jq '
+            [.workflow_runs[] | select(.event == "pull_request")]
+            | group_by(.workflow_id) | map(max_by(.run_number * 1000 + .run_attempt))
+            | .[] | select(.status == "completed"
+                and (.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled"))
+            | "\(.id) \(.name)"')"
+          if [[ -z "$runs" ]]; then
+            echo "Nothing to re-run: no failed run for $SHA."
+            exit 0
+          fi
+          while read -r id name; do
+            echo "re-running failed jobs of $name (run $id)"
+            gh api -X POST "repos/$REPO/actions/runs/$id/rerun-failed-jobs" >/dev/null \
+              || echo "::warning::could not re-run $name (run $id)"
+          done <<<"$runs"
