@@ -86,6 +86,9 @@ package enum HookLocalSpool {
         var wouldBe: String?
         /// Seconds since 1970.
         var at: Double
+        /// Observed rows the lean stop list let run (`detail["lean"]`).
+        /// Nil (not written) otherwise.
+        var lean: Bool? = nil
 
         /// The audit event rvd appends at `now`, or nil when any field is
         /// not one the evaluator writes, or the row is not from within a
@@ -114,6 +117,7 @@ package enum HookLocalSpool {
             var detail = ["host": host, "tool": tool, "category": category, "recorded_by": "hook-local"]
             if let path { detail["path"] = path }
             if let wouldBe { detail["would_be"] = wouldBe }
+            if observed, lean == true { detail[AuditEventKind.leanDetailKey] = "true" }
             return AuditEvent(
                 time: Date(timeIntervalSince1970: at),
                 kind: observed ? .commandObserved : .commandDenied,
