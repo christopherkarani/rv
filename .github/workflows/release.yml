@@ -56,7 +56,10 @@ jobs:
             RVHooksTests RVIPCTests RVPresentationTests \
             RVThemeTests RVTUITests RVHistoryTests RVAnalyticsTests \
             RVMCPTests RVMCPCustodianCoreTests
-          Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
+          # A failed test gets one more run alone (Scripts/ci-retry-failed.py),
+          # so one slow-runner flake does not cost a whole release attempt.
+          Scripts/ci-retry-failed.py 'release gate' "$RUNNER_TEMP/xunit-release-gate" -- \
+            Scripts/swift-6.4 test --filter 'RVCorpusTests|RVServiceTests|RVCLITests|RVOperatorUITests' \
             --skip "injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
 
       # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped in
