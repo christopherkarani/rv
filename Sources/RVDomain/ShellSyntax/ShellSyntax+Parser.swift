@@ -334,6 +334,11 @@ extension ShellSyntax.Parser {
                         index += 1
                     } else if index < end, bytes[index] == Self.semicolon, atCloser() == false {
                         index += 1
+                    } else if index < end, bytes[index] != Self.newline, bytes[index] != Self.closeParen,
+                              atCloser() == false
+                    {
+                        // `cmd((…))`: a command starts with no separator.
+                        recordSyntax(at: index)
                     }
                     lists.append(list)
                 }

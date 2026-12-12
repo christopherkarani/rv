@@ -107,7 +107,7 @@ extension ShellSyntax {
             case .function(let name, let script, let bounds):
                 // `x=() {` reads as an array assignment and `x?()` as a
                 // glob; the keyword form keeps any other name a name.
-                let head = ShellSyntax.quoted(name) == name ? name + "() " : "function " + name + " "
+                let head = (ShellSyntax.quoted(name) == name ? "" : "function ") + name + "() "
                 return head + self.script(script).text + redirects(bounds.redirects)
             case .compound(let keyword, let words, let parts, let bounds):
                 return compound(keyword, words, parts) + redirects(bounds.redirects)

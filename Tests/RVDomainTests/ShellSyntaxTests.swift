@@ -113,7 +113,8 @@ struct ShellSyntaxTests {
     /// a redirect, a function name with `=`, an unterminated heredoc.
     @Test(arguments: [
         (">/dev/null }; echo ok", "> /dev/null }; echo ok"),
-        ("function x= { echo hi; }", "function x= { echo hi; }"),
+        ("function x= { echo hi; }", "function x=() { echo hi; }"),
+        ("\u{FFFD}() ( (x); x )", "function \u{FFFD}() ( ( x ); x )"),
         ("(cat <<A) && echo x\nbody", "( cat << A ) && echo x\nbody"),
         ("cmd & }", "cmd & }"),
         ("{ cmd & }", "{ cmd & }"),
@@ -229,6 +230,7 @@ struct ShellSyntaxReadingTests {
         ("while true; do done", [.syntax]),
         ("'f'() { :; }", [.syntax]),
         ("ls )", [.syntax]),
+        ("cSe((1))", [.syntax]),
     ]
 
     @Test(arguments: ShellSyntaxReadingTests.sites)
