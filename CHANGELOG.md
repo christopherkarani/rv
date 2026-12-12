@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Changed
 
 - The box boots the published agent image by digest: `ghcr.io/christopherkarani/rv-agent:2026.12.0` (Claude Code, Codex, OpenCode, Antigravity, Pi) is pinned at `sha256:54c1790d…`.
+- `rv pause` is never stricter than guarding. During a pause, a command guarding would let run is no longer stopped as "rv can't see inside it" (`observe.floor:unanalyzable`): a pause never steps aside when rvd is down, so that floor had nothing to guard. Stored watch mode keeps the floor. The pause screen now lists what still stops: `rm -rf ~ and /, secret files (.env, keys), rv's own files`.
+- Plain reads outside a git repository run. An agent started in a folder that is not a repository (say `~/CodingProjects`) was stopped on `cat /tmp/x.output` as an unresolved path. The lean stop list now lets a read of unprotected files run, as it already did for writes that delete nothing; secret files, rv's own files and deletes still stop, and `guard.stops: full` keeps the old stop.
 - A quiet log. Commands the lean stop list lets run (a plain `git push`, cleanup inside the project, writes outside it that delete nothing, the disk-admin rules that lose no data) are no longer counted or listed as near misses: `rv log`, bare `rv`'s status, rv term and the week leave them out, so "would stop" again means watch mode let something through. `rv log --all` still lists every one. New rows carry `"lean": true` in the denial ledger and the decision log's `would_be`, and `detail.lean: "true"` on their `command.observed` audit event (the chain still records each one); rows written before this are shown as before.
 
 ## [0.3.1] - 2026-12-12

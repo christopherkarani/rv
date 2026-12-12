@@ -75,9 +75,11 @@ enum LeanStops {
             // No repository to measure against (an agent started in `~` or
             // a fresh folder): a write that deletes nothing, to a path rv
             // can spell, is the out-of-repo write above.
+            // A read deletes and writes nothing, wherever it is (secret
+            // files and rv's own stop on their own rules first).
             guard let action = result.analysis.filesystemAction else { return false }
             return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
-                || cleansTemporary(action, cwd: cwd)
+                || readsOnly(action) || cleansTemporary(action, cwd: cwd)
         default:
             return false
         }
@@ -227,6 +229,12 @@ enum LeanStops {
         case .create, .overwrite, .chmod, .move:
             return action.targets.allSatisfy { $0.protectedMatch == nil && isGitPath($0) == false }
         }
+    }
+
+    /// A read of unprotected targets that are not `.git`.
+    private static func readsOnly(_ action: FilesystemAction) -> Bool {
+        guard case .read(let targets) = action, targets.isEmpty == false else { return false }
+        return targets.allSatisfy { $0.protectedMatch == nil && isGitPath($0) == false }
     }
 
     /// Every target is resolved, inside the repository, strictly below the

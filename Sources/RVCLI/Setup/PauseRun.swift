@@ -107,7 +107,7 @@ enum PauseRun {
         return SetupOutcome(
             stdout: [
                 "\(CommandVocabulary.Glyph.watched.rawValue) Paused until \(ClockText.hourMinute(window.until, timeZone: timeZone)).",
-                "  still stopped   rm -rf ~ and /, rv's own files",
+                "  still stopped   rm -rf ~ and /, secret files (.env, keys), rv's own files",
                 "  rv comes back on its own. To come back now:",
                 "\(next) \(endCommand)",
             ].joined(separator: "\n") + "\n",

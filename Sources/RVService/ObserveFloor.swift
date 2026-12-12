@@ -55,10 +55,17 @@ enum ObserveFloor {
         /// catastrophe too. nil: segments are not read (the file door, and
         /// tests of the rule alone).
         let segmentVerdict: ((ShellCommand) -> EvaluationResult)?
+        /// The owner's `rv pause` is the only reason this call is observed
+        /// (`pauseOnly`). A pause never steps the daemon-down fallback
+        /// aside, so the unanalyzable floor (which exists because observe
+        /// does) has nothing to guard: an allow stays an allow, and a
+        /// pause is never stricter than guarding.
+        let pauseOnly: Bool
 
         init(
             home: HomeDirectory?,
             cwd: WorkingDirectory?,
+            now: Date? = nil,
             rvdPIDs: @escaping () -> Set<Int32>? = runningRVDaemonPIDs,
             provesRead: @escaping (ShellCommand, SemanticAnalysis) -> Bool = { ObserveReadProof.proves($0, analysis: $1) },
             budget: Duration = ObserveFloor.lifecycleBudget,
@@ -70,7 +77,18 @@ enum ObserveFloor {
             self.provesRead = provesRead
             self.budget = budget
             self.segmentVerdict = segmentVerdict
+            pauseOnly = now.map { ObserveFloor.pauseOnly(home: home, now: $0) } ?? false
         }
+    }
+
+    /// An open `rv pause` over a config that otherwise guards every host.
+    static func pauseOnly(home: HomeDirectory?, now: Date) -> Bool {
+        guard let home else { return false }
+        var config = GuardConfig.read(home: home)
+        guard config.activePause(at: now) != nil else { return false }
+        config.pause = nil
+        return GuardModeResolution.resolveStored(config, host: nil) == .enforce
+            && config.hosts.values.allSatisfy { $0 == .block }
     }
 
     /// Wall time the shell rule may spend reading one command's texts, a
@@ -156,6 +174,7 @@ enum ObserveFloor {
             guard clock.now < deadline else { return .enforce(unanalyzable(result, .tooLong)) }
             if protection.touched(by: text.raw) { return .enforce(floored(result, .feedsRV)) }
         }
+        if context.pauseOnly, result.decision == .allow { return .observed }
         if invocationIsOpaque(command) { return .enforce(unanalyzable(result, .unresolvedProgram)) }
         if set.opaque { return .enforce(unanalyzable(result, .unreadableCode)) }
         if isUnanalyzable(result) {
