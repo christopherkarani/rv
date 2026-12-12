@@ -9,7 +9,7 @@ import RVIsolation
 import RVPolicy
 import RVTheme
 
-/// `rv pi`'s first run and `rv login connect pi`: Pi runs on the API keys
+/// `rv pi`'s first run and `rv auth login pi`: Pi runs on the API keys
 /// rv holds, one secret per provider (``PiProviders``). At most one
 /// question:
 /// 1. Keys in rv's own environment (`ANTHROPIC_API_KEY`, ...) are taken,
@@ -87,7 +87,7 @@ enum LoginPiSignIn {
         return PiProviders.heldSecrets(configuration: configuration, catalog: catalog).isEmpty == false
     }
 
-    /// Runs the sign-in. `forced` (`rv login connect pi`) runs it even when
+    /// Runs the sign-in. `forced` (`rv auth login pi`) runs it even when
     /// rv already holds a key and offers auth.json again. True when a key
     /// was stored just now. Never fails the launch.
     @discardableResult
@@ -169,7 +169,7 @@ enum PiLines {
 
     static func blue(_ text: String, _ palette: Palette) -> String { Ink(palette).command(text) }
 
-    /// `  > rv login connect pi`
+    /// `  > rv auth login pi`
     static func hint(_ command: String, _ palette: Palette) -> String {
         "  " + grey(">", palette) + " " + blue(command, palette) + "\n"
     }
