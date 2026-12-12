@@ -44,6 +44,8 @@ struct DoctorEnvironment {
     var week: DoctorWeekSummary? = nil
     /// rvd's health log over the last day, when it was not quiet.
     var rvdHealth: String? = nil
+    /// rvd's answer rate over the last week in one line (`RVDUptime`).
+    var rvdUptime: String? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -57,6 +59,10 @@ struct DoctorEnvironment {
         let unattached: Int
         if case .summary(let summary) = leftovers { unattached = summary.unattachedImageFiles } else { unattached = 0 }
         let paths = OwnedPaths(home: home)
+        let health = RVDHealthLog.live(home: home.rawValue).read()
+        let missNotes = HookMissNotes.read(
+            url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: paths.configDirectory)),
+            now: Int64(Date().timeIntervalSince1970))
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
@@ -73,9 +79,7 @@ struct DoctorEnvironment {
             wiredMemory: WiredAgentsRecord(
                 configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
             ).read(),
-            missNotes: HookMissNotes.read(
-                url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory)),
-                now: Int64(Date().timeIntervalSince1970)),
+            missNotes: missNotes,
             rvdInstances: RvdInstanceProbe.live(home: home.rawValue).instances(),
             more: { diagnostics, judgeEnabled in
                 DoctorMoreProbes.live(
@@ -83,7 +87,8 @@ struct DoctorEnvironment {
                     judgeEnabled: judgeEnabled, unattachedImageFiles: unattached)
             },
             week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970)),
-            rvdHealth: rvdHealthLine(RVDHealthLog.live(home: home.rawValue).read(), now: Date())
+            rvdHealth: rvdHealthLine(health, now: Date()),
+            rvdUptime: RVDUptime.make(events: health, misses: missNotes, now: Date()).line
         )
     }
 
@@ -348,6 +353,7 @@ enum DoctorRun {
         }
         model.week = environment.week
         model.rvdHealth = environment.rvdHealth
+        model.rvdUptime = environment.rvdUptime
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment

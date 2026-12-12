@@ -284,6 +284,40 @@ public struct FileLockedJSONLStore<Record: Codable & Sendable>: Sendable {
         }
     }
 
+    /// `withLock`, waiting at most `timeout` for the lock: non-blocking
+    /// attempts against one deadline on the monotonic clock, `pause` apart,
+    /// then `.lockFailed`. A zero or negative timeout is one attempt. For
+    /// callers that answer within a budget (rvd's hook path), where a lock
+    /// another process holds must cost a bounded wait, never a parked
+    /// thread. Body errors rethrow untouched, as in `withLock`.
+    public func withLock<T>(
+        timeout: Duration,
+        pause: Duration = .milliseconds(2),
+        _ body: () throws -> T
+    ) throws -> T {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: max(.zero, timeout))
+        while true {
+            do {
+                // A body's own error is boxed, so only a lock that was not
+                // taken retries: a body never runs twice.
+                return try withLock(nonBlocking: true) {
+                    do {
+                        return try body()
+                    } catch {
+                        throw TimedBodyError(error: error)
+                    }
+                }
+            } catch let failure as TimedBodyError {
+                throw failure.error
+            } catch FileLockedJSONLStoreError.lockFailed {
+                guard clock.now < deadline else { throw FileLockedJSONLStoreError.lockFailed }
+                let (seconds, attoseconds) = max(pause, .microseconds(100)).components
+                usleep(useconds_t(clamping: seconds * 1_000_000 + attoseconds / 1_000_000_000_000))
+            }
+        }
+    }
+
     private func prepareDirectory() throws(FileLockedJSONLStoreError) {
         do {
             try FileManager.default.createDirectory(
@@ -305,6 +339,12 @@ public struct FileLockedJSONLStore<Record: Codable & Sendable>: Sendable {
             ofItemAtPath: url.path
         )
     }
+}
+
+/// Boxes any body-thrown error in `withLock(timeout:)`, so a body that
+/// throws `lockFailed` itself is not mistaken for a lock to retry.
+private struct TimedBodyError: Error {
+    let error: any Error
 }
 
 /// Boxes a body-thrown `LockError` so `withLock` rethrows it untouched

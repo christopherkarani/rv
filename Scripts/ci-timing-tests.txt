@@ -44,3 +44,5 @@ UnixSocketListenerTests.silentIdleConnectionDoesNotDelaySecondClient
 UnixSocketListenerTests.connectionsBeyondCapAreClosedAndSlotsAreReleased
 UnixSocketListenerTests.aClientGoneBeforeItsReplyIsClosedAndTheListenerKeepsServing
 UnixSocketListenerTests.idleConnectionIsClosedAfterReceiveTimeout
+# rvd load: 8 agents at 1 call/s for 25 s with every core spinning; asserts a 300 ms p99 answer time, a wall-clock bar a shared runner can miss for reasons not in rvd.
+RVDLoadTests.eightAgentsOnBusyCoresAreAllAnsweredInTime

@@ -28,7 +28,7 @@ public actor ServiceRuntime {
     /// request a ready door/world for a wanted set; the hook ceremony,
     /// built in `init` before `self` can be captured, shares the same
     /// module reference and reads the same live set at peek time.
-    private let compileSet: LiveCompileSet
+    let compileSet: LiveCompileSet
     let configHome: HomeDirectory?
     let allowOnce: AllowOnceStore
     /// Step 8B.1 sole grant authority: service-held memory, one instance per
@@ -39,7 +39,7 @@ public actor ServiceRuntime {
     /// Drains the hook-local evaluator's spool, one drain at a time off the
     /// cooperative pool; nil without a home.
     let hookLocalSpool: HookLocalSpoolDrainer?
-    private let clock: @Sendable () -> Date
+    let clock: @Sendable () -> Date
     /// Every hook decision, for `rv term` (`DecisionLog`). Nil outside rvd.
     private let decisionLog: DecisionLogRecorder?
     private let pendingApprovals: (any PendingApprovalCoordinating)?
@@ -892,7 +892,7 @@ public actor ServiceRuntime {
             // rv's own proof call (`HookProofGate`): the same decision, out of the records.
             let quiet = HookProofGate.isQuiet(host: params.host, stdin: params.stdin, home: configHome, now: clock())
             let world = HookProofGate.quieting(HookEvaluateWorld.live(
-                world: readyWorld(wanted: EvaluationWorld.walkedPackIDs(home: configHome)),
+                world: await hookReadyWorld(),
                 host: params.host, pending: pendingApprovals, clock: clock,
                 recordDecision: HookProofGate.recording(analyticsRecorder(), quiet: quiet), stdin: params.stdin
             ), quiet: quiet)
