@@ -31,6 +31,14 @@ enum AgentWatch {
         layout.configDirectory + "/" + noteName
     }
 
+    /// Doctor's keeper (`rv doctor --heal`) is set up here: it puts back
+    /// lost hooks, so the watch leaves those to it.
+    static func keeperInstalled(layout: OwnedPaths, files: FileOps) -> Bool {
+        ([SetupRun.keeperLaunchAgent(layout)] + SetupRun.keeperSystemdUnits(layout)).contains {
+            files.fileManager.fileExists(atPath: $0)
+        }
+    }
+
     /// Every file rv writes for the watch, for uninstall.
     static func ownedFiles(layout: OwnedPaths) -> [String] {
         [plistPath(layout: layout), pathUnitPath(layout: layout), serviceUnitPath(layout: layout), notePath(layout: layout)]
@@ -230,13 +238,19 @@ extension SetupRun {
             return SetupOutcome(stdout: "", exitCode: 1)
         }
         // Cheap first: nothing to guard means no rvd round trip at all.
-        let waiting = HookHost.setupSlotOrder.contains { [.absentFile, .broken].contains(before.state(for: $0)) }
-        guard waiting else { return SetupOutcome(stdout: "", exitCode: 0) }
+        let waiting = HookHost.setupSlotOrder.filter { [.absentFile, .broken].contains(before.state(for: $0)) }
+        let recorded = GuardedAgents.read(layout: layout, files: files)?.hosts
+        // With doctor's keeper installed, a lost hook (an agent rv already
+        // guarded) is the keeper's to put back: two background runs writing
+        // the same settings file must never race. The watch then only acts
+        // for an agent rv has not guarded yet.
+        let keeperOwnsLostHooks = AgentWatch.keeperInstalled(layout: layout, files: files)
+        let mine = keeperOwnsLostHooks ? waiting.filter { recorded?.contains($0) != true } : waiting
+        guard mine.isEmpty == false else { return SetupOutcome(stdout: "", exitCode: 0) }
         guard env.serviceAnswersNow() else {
             AgentWatch.Note.record(problem: "rvd wasn't answering, so a new agent waits for rv setup", layout: layout, files: files)
             return SetupOutcome(stdout: "", exitCode: 1)
         }
-        let recorded = GuardedAgents.read(layout: layout, files: files)?.hosts
         let hookFiles = SetupFindings.hookFiles(layout: layout, files: files)
         var quiet = QuietSetupPhases()
         do {

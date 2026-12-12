@@ -54,11 +54,36 @@ import RVDomain
             try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
             _ = SetupRun.setup(env(home: home, launchctl: launchctl))
             try FileManager.default.removeItem(atPath: layout.grokHook)
+            // No keeper on this machine: the watch is the one that heals.
+            for path in [SetupRun.keeperLaunchAgent(layout)] + SetupRun.keeperSystemdUnits(layout) {
+                try? FileManager.default.removeItem(atPath: path)
+            }
             var environment = env(home: home, launchctl: launchctl)
             environment.serviceAnswersNow = { true }
             _ = SetupRun.background(environment)
             #expect(FileManager.default.fileExists(atPath: layout.grokHook))
             #expect(AgentWatch.Note.take(layout: layout, files: files()) == ["Put back Grok's hook"])
+        }
+    }
+
+    @Test func withTheKeeperALostHookIsTheKeepersToPutBack() throws {
+        try withTempHome { home, layout, launchctl in
+            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+            _ = SetupRun.setup(env(home: home, launchctl: launchctl))
+            try FileManager.default.removeItem(atPath: layout.grokHook)
+            let keeper = SetupRun.keeperLaunchAgent(layout)
+            try FileManager.default.createDirectory(
+                atPath: (keeper as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            if FileManager.default.fileExists(atPath: keeper) == false {
+                try "<plist/>".write(toFile: keeper, atomically: true, encoding: .utf8)
+            }
+            var environment = env(home: home, launchctl: launchctl)
+            var asked = false
+            environment.serviceAnswersNow = { asked = true; return true }
+            _ = SetupRun.background(environment)
+            #expect(asked == false, "the watch must not even ask rvd")
+            #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
+            #expect(AgentWatch.Note.take(layout: layout, files: files()).isEmpty)
         }
     }
 
