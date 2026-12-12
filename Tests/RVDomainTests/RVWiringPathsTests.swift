@@ -18,9 +18,16 @@ struct RVWiringPathsTests {
         "/Users/me/.gemini/config/hooks/rv-guard.py",
         "/Users/me/.grok/hooks/rv.json",
         "/Users/me/.pi/agent/extensions/rv-guard.ts",
+        "/Users/me/.pi/agent/extensions/rv/index.ts",
+        "/Users/me/.pi/agent/extensions/rv/package.json",
+        "/Users/me/.pi/agent/extensions/rv/rv-context.json",
+        "/Users/me/.pi/agent/settings.json",
         "/Users/me/.config/opencode/plugins/rv-guard.js",
         "/Users/me/.config/opencode/plugins/rv-guard-tui.js",
+        "/Users/me/.config/opencode/plugins/rv-context.json",
         "/Users/me/.config/opencode/rv-guard-tui-ask/package.json",
+        "/Users/me/.config/opencode/plugins/rv-tui/tui.js",
+        "/Users/me/.config/opencode/plugins/rv-tui/index.js",
         "/Users/me/.config/opencode/opencode.json",
         "/Users/me/.openclaw/extensions/rv-guard/index.js",
         "/Users/me/.hermes/plugins/rv-guard/__init__.py",
@@ -60,6 +67,10 @@ struct RVWiringPathsTests {
         "/Users/me/Library/Logs/rv/rvd-backoff/rvd-starts.json.Ab12Cd.tmp",
         "/Users/me/.local/state/rv/rvd-backoff/rvd-starts.json",
         "/Users/me/.local/state/rv/rvd-backoff/rvd-starts.json.Ab12Cd.tmp",
+        // rvd's uptime record and alive file (macOS, Linux).
+        "/Users/me/Library/Logs/rv/rvd-health/health.jsonl",
+        "/Users/me/Library/Logs/rv/rvd-health/rvd-alive",
+        "/Users/me/.local/state/rv/rvd-health/health.jsonl.1",
         // The rvd state marker: forging it re-opens the observe step-aside.
         "/Users/me/.config/rv/rvd-state",
         "~/.config/rv/rvd-state",
@@ -84,6 +95,10 @@ struct RVWiringPathsTests {
         "/Users/me/.claude/skills/rv-notes/SKILL.md",
         "/Users/me/.agents/skills/other/SKILL.md",
         "/Users/me/.cursor/mcp.json",
+        // Only rv's own Pi package folder; the user's other extensions are not.
+        "/Users/me/.pi/agent/extensions/other.ts",
+        "/Users/me/.pi/agent/extensions/rv-notes/index.ts",
+        "/Users/me/.pi/agent/sessions/s1/log.jsonl",
         "/Users/me/.local/bin/node",
         // Only the marker in rv's config directory is wiring.
         "/Users/me/.config/rv/rvd-state.bak",

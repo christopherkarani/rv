@@ -46,6 +46,10 @@ struct WiringFileDoorTests {
         ".gemini/config/hooks.json", ".local/bin/rvd", ".local/bin/rv-cli", ".local/bin/rv",
         "Library/LaunchAgents/dev.rv.evaluate.plist", ".config/systemd/user/dev.rv.evaluate.service",
         ".claude/skills/rv/SKILL.md", ".agents/skills/rv/SKILL.md", ".config/opencode/skills/rv/SKILL.md",
+        // The rv package for Pi: a box `mode` in rv-context.json would turn
+        // the guard off; Pi's settings can unload the package.
+        ".pi/agent/extensions/rv/index.ts", ".pi/agent/extensions/rv/package.json",
+        ".pi/agent/extensions/rv/rv-context.json", ".pi/agent/settings.json",
         // rvd's Core ML (e5rt) cache: a planted bundle runs in rvd's judge.
         "Library/Caches/rvd/com.apple.e5rt.e5bundlecache/x", "Library/Caches/rvd",
         // The judge pool workers' e5rt cache: with the pool bound, the judge

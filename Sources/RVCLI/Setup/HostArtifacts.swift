@@ -42,9 +42,18 @@ enum HostCompanionWrite: Equatable, Sendable {
     case packageManifest(path: String)
     case openCodeTuiPlugin(path: String)
     case openCodeAskPackage
+    /// OpenCode 2's rv panel, footer, `/rv` and stop toasts: a plugin
+    /// directory (`index.js` that does nothing, `tui.js`, `package.json`)
+    /// beside `rv-guard.js`, which keeps the guard. OpenCode 1 loads files
+    /// from `plugins/`, never directories, so it is untouched.
+    case openCodeTuiPart(directory: String)
     case codexHooksJSON(adapterPath: String, hooksPath: String)
     case cursorHooksJSON(adapterPath: String, hooksPath: String)
     case museSettingsKey(settingsPath: String, hooksPath: String)
+    /// Pi's `rv-context.json` (host mode, the rv binary setup baked).
+    case piHostContext(path: String)
+    /// Removes rv's old single-file Pi guard so Pi loads one rv guard.
+    case retireLegacyPiGuard(path: String)
 }
 
 /// Inverse of one attach row. The executor folds this; it does not recover
@@ -70,6 +79,8 @@ enum HostDetachOperation: Equatable, Sendable {
     case removeEmptyDirectory(String)
     /// Removes the agent skill only when rv's seal still checks out.
     case removeAgentSkill(String)
+    /// Removes rv's old single-file Pi guard when it is rv's (`PiLegacyGuard`).
+    case removeLegacyPiGuard(String)
 }
 
 /// Exhaustive attach recipe for every `HookHost`. Adding a host is a new row here,
@@ -184,12 +195,19 @@ enum HostArtifacts {
                 .stripOpenCodeAskPlugin,
                 .removeEmptyDirectory(layout.openCodeTuiAskPackage),
             ]
+        case .openCodeTuiPart(let directory):
+            return OpenCodeTuiPart.files.map { .removeFile(directory + "/" + $0) }
+                + [.removeEmptyDirectory(directory)]
         case .codexHooksJSON(_, let hooksPath):
             return [.removeCodexRVHooks(hooksPath)]
         case .cursorHooksJSON(_, let hooksPath):
             return [.removeCursorRVHooks(hooksPath)]
         case .museSettingsKey(let settingsPath, let hooksPath):
             return [.removeMuseSettingsKey(settingsPath: settingsPath, hooksPath: hooksPath)]
+        case .piHostContext(let path):
+            return [.removeFile(path)]
+        case .retireLegacyPiGuard(let path):
+            return [.removeLegacyPiGuard(path)]
         }
     }
 
@@ -218,11 +236,19 @@ enum HostArtifacts {
                 emptyDirectories: []
             )
         case .pi:
+            // The rv package folder: index.ts (the adapter), package.json,
+            // rv-context.json; the old single-file guard goes.
             return Row(
                 kind: .writeOwnedRendered,
-                companions: [],
+                companions: [
+                    .packageManifest(path: directory + "/" + PiPackage.manifestFileName),
+                    .piHostContext(path: directory + "/" + PiPackage.contextFileName),
+                    .retireLegacyPiGuard(
+                        path: (directory as NSString).deletingLastPathComponent + "/rv-guard.ts"
+                    ),
+                ],
                 forcePrelude: .backupAndClearOwnedPath,
-                emptyDirectories: []
+                emptyDirectories: [directory]
             )
         case .opencode:
             return Row(
@@ -230,6 +256,7 @@ enum HostArtifacts {
                 companions: [
                     .openCodeTuiPlugin(path: directory + "/rv-guard-tui.js"),
                     .openCodeAskPackage,
+                    .openCodeTuiPart(directory: directory + "/" + OpenCodeTuiPart.directoryName),
                 ],
                 forcePrelude: .backupAndClearOwnedPath,
                 emptyDirectories: []

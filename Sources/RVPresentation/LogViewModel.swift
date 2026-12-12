@@ -63,11 +63,14 @@ public struct LogQuery: Equatable, Sendable {
     public var rule: String?
     /// Only this host, any case.
     public var host: String?
+    /// `rv log <run>`: one run in full, named by its id or a prefix of it.
+    public var run: String?
 
-    public init(all: Bool = false, rule: String? = nil, host: String? = nil) {
+    public init(all: Bool = false, rule: String? = nil, host: String? = nil, run: String? = nil) {
         self.all = all
         self.rule = rule
         self.host = host
+        self.run = run
     }
 
     public var isFiltered: Bool { rule != nil || host != nil }
@@ -129,6 +132,10 @@ public struct LogRow: Equatable, Sendable {
     /// `★ first save · kept 14 files` on the one row that was rv's first
     /// save; nil on every other row.
     public var firstSave: String? = nil
+    /// `run 3f2a9c1e · claude` on the first row of a run (one agent
+    /// session); the renderer puts it on its own line above the run's
+    /// rows. Nil on every other row, and on rows with no session.
+    public var runLabel: String? = nil
 }
 
 /// The first save (C5): the first real stop by a pack rule, which `rv
@@ -183,6 +190,17 @@ public struct LogViewModel: Equatable, Sendable {
     public var commandsRecorded: Bool
     /// Decision-log day files (`yyyy-MM-dd`) not read for their size.
     public var skippedDays: [String]
+    /// `rv log`'s runs table: one line per run (agent session), newest
+    /// first, the newest 20 unless `--all`.
+    public var runs: [LogRunSummary]
+    /// Runs that match the query, shown or not.
+    public var runCount: Int
+    /// Rows with no run, listed under the runs table as they are.
+    public var looseRows: [LogRow]
+    /// Rows with no run that match the query, shown or not.
+    public var looseCount: Int
+    /// `rv log <run>`: which run the id named; nil without one.
+    public var runMatch: LogRunMatch?
 
     /// - Parameters:
     ///   - entries: decisions, any order. Those older than `windowDays`
@@ -197,16 +215,26 @@ public struct LogViewModel: Equatable, Sendable {
         commandsRecorded: Bool = true, skippedDays: [String] = [], firstSave: LogFirstSave? = nil
     ) {
         let windowStart = now.addingTimeInterval(-Double(windowDays) * 86_400)
-        let newestFirst = entries
-            .filter { $0.time >= windowStart && query.matches($0) }
-            .sorted { $0.time > $1.time }
+        let windowed = entries.filter { $0.time >= windowStart }.sorted { $0.time > $1.time }
+        let shortIDs = Self.shortIDs(windowed)
+        let runMatch = query.run.map { Self.match($0, in: windowed, shortIDs: shortIDs) }
+        let newestFirst = windowed.filter { entry in
+            guard query.matches(entry) else { return false }
+            guard let runMatch else { return true }
+            guard case .one(let session, _, _) = runMatch else { return false }
+            return entry.session == session
+        }
         let folds = query.foldsJudgeNotes
         let listed = folds ? newestFirst.filter { $0.isShadowJudgeNote == false } : newestFirst
         let shown = query.all ? listed : Array(listed.prefix(LogQuery.defaultLimit))
         let allToday = listed.allSatisfy { calendar.isDate($0.time, inSameDayAs: now) }
-        self.rows = shown.map { entry in
+        var previousRun: String?
+        self.rows = Self.groupedByRun(shown, calendar: calendar).map { entry in
             var row = Self.row(entry, now: now, calendar: calendar)
             if let firstSave, entry.stopped, entry.id == firstSave.id { row.firstSave = firstSave.text }
+            let run = entry.session.flatMap { $0.isEmpty ? nil : $0 }
+            if let run, run != previousRun { row.runLabel = Self.runLabel(run, agent: entry.agent) }
+            previousRun = run
             return row
         }
         self.matching = listed.count
@@ -224,6 +252,46 @@ public struct LogViewModel: Equatable, Sendable {
         self.ledgerOff = ledgerOff
         self.commandsRecorded = commandsRecorded
         self.skippedDays = skippedDays
+        self.runMatch = runMatch
+        let summaries = Self.runSummaries(newestFirst, folds: folds, shortIDs: shortIDs, now: now, firstSave: firstSave)
+        self.runCount = summaries.count
+        self.runs = query.all ? summaries : Array(summaries.prefix(LogQuery.defaultLimit))
+        let loose = listed.filter { $0.session.map(\.isEmpty) ?? true }
+        self.looseCount = loose.count
+        self.looseRows = (query.all ? loose : Array(loose.prefix(LogQuery.defaultLimit))).map { entry in
+            var row = Self.row(entry, now: now, calendar: calendar)
+            if let firstSave, entry.stopped, entry.id == firstSave.id { row.firstSave = firstSave.text }
+            return row
+        }
+    }
+
+    /// Newest-first entries with each run's rows together: within a day,
+    /// runs come in the order of their newest row, rows newest first
+    /// inside a run. A row with no session stands alone where its time
+    /// puts it. Days stay in order, so day lines stay contiguous.
+    static func groupedByRun(_ newestFirst: [LogEntry], calendar: Calendar) -> [LogEntry] {
+        var order: [String] = []
+        var groups: [String: [LogEntry]] = [:]
+        for (index, entry) in newestFirst.enumerated() {
+            let day = calendar.startOfDay(for: entry.time).timeIntervalSince1970
+            let key: String
+            if let session = entry.session, session.isEmpty == false {
+                key = "\(day) run \(session)"
+            } else {
+                key = "\(day) row \(index)"
+            }
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(entry)
+        }
+        return order.flatMap { groups[$0] ?? [] }
+    }
+
+    /// Characters of a session id a run line shows.
+    static let runIDLength = 8
+
+    /// `run 3f2a9c1e · claude`.
+    static func runLabel(_ session: String, agent: String) -> String {
+        "run " + String(session.prefix(runIDLength)) + " · " + agent
     }
 
     /// Shell rows are listed but rvd recorded no commands for them.
@@ -285,18 +353,29 @@ public struct LogViewModel: Equatable, Sendable {
         return "Nothing stopped, nothing would stop in the \(spanLabel)."
     }
 
-    /// The next command and why, or nil when nothing is hidden.
+    /// The next command and why, or nil when nothing is hidden. For one
+    /// run (`rv log <run>`) it names that run again.
     public var next: (command: String, why: String)? {
-        let log = CommandVocabulary.program + " log"
+        var log = CommandVocabulary.program + " log"
+        let hides: Bool
+        switch runMatch {
+        case nil:
+            hides = runs.count < runCount || looseRows.count < looseCount || judgeNotesHidden > 0
+        case .one(_, let shortID, _)?:
+            log += " " + Self.shellWord(shortID)
+            hides = hidesRows
+        case .none?, .several?:
+            return nil
+        }
         if rows.isEmpty, query.isFiltered { return (log, "every row") }
-        guard hidesRows, query.all == false else { return nil }
+        guard hides, query.all == false else { return nil }
         var all = log + " --all"
         if let rule = query.rule { all += " --rule " + Self.shellWord(rule) }
         if let host = query.host { all += " --host " + Self.shellWord(host) }
         return (all, judgeNotesHidden > 0 ? "every row, judge notes too" : "every row")
     }
 
-    private static func shellWord(_ text: String) -> String {
+    static func shellWord(_ text: String) -> String {
         let plain = text.unicodeScalars.allSatisfy { scalar in
             CharacterSet.alphanumerics.contains(scalar) || ".:_-/".unicodeScalars.contains(scalar)
         }
@@ -305,7 +384,7 @@ public struct LogViewModel: Equatable, Sendable {
 
     /// Cells keep their raw text; the renderer escapes them for the
     /// terminal and `--json` encodes them as they are.
-    private static func row(_ entry: LogEntry, now: Date, calendar: Calendar) -> LogRow {
+    static func row(_ entry: LogEntry, now: Date, calendar: Calendar) -> LogRow {
         let command: String
         if let recorded = entry.command, recorded.isEmpty == false {
             command = recorded

@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVTheme
 import RVUndo
 #if canImport(Darwin)
 import Darwin
@@ -56,6 +57,9 @@ enum UndoTurns {
             throw ExitCode(1)
         }
         let outcome: BoxTurnOutcome
+        // `⠋ Rewinding…` on stderr while the box rewinds, at a terminal only.
+        let spinner = verb == .undo ? InkSpinner.start("Rewinding…", palette: screen.base.palette) : nil
+        let began = ContinuousClock.now
         if let helper = MicroVMHelper.locate(workspace: target.project) {
             let ran = BoxTurnHelper.run(BoxTurns.helperArguments(
                 helper: helper, id: target.id, project: target.project, verb: verb, seat: seat))
@@ -64,21 +68,27 @@ enum UndoTurns {
         } else {
             outcome = .failed("\(MicroVMHelper.executableName) is not installed next to rv")
         }
+        spinner?.stop()
+        let took = ContinuousClock.now - began
+        let seconds = Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
         if fallsBackToCopies(outcome, seat: seat) { return false }
-        screen.lines(outcome).forEach { print($0) }
+        screen.lines(outcome, seconds: seconds).forEach { print($0) }
         let status = UndoTurnScreen.exitStatus(outcome)
         if status != 0 { throw ExitCode(status) }
         return true
     }
 }
 
-/// The words of `rv undo` in a box.
+/// The words of `rv undo` in a box, in rv ink:
+///
+///     ◆ rv undo the last turn · 14:02
+///     ✓ Rewound 3 files clock.ts, clock.spec.ts +1 [0.4s]
+///
+///     > Again goes one more turn back: rv undo
 struct UndoTurnScreen {
-    private typealias Glyph = CommandVocabulary.Glyph
-
     let base: UndoScreen
 
-    private func paint(_ text: String, _ ink: String) -> String { base.paint(text, ink) }
+    private var ink: Ink { base.ink }
 
     static func exitStatus(_ outcome: BoxTurnOutcome) -> Int32 {
         switch outcome {
@@ -91,11 +101,17 @@ struct UndoTurnScreen {
 
     /// `3 files · src/a.swift, src/b.swift, README`.
     static func amount(_ turn: BoxTurn) -> String {
+        let (files, names) = parts(turn)
+        return names.map { "\(files) · \($0)" } ?? files
+    }
+
+    /// `3 files` and `src/a.swift, src/b.swift +1`, the names made safe.
+    static func parts(_ turn: BoxTurn) -> (files: String, names: String?) {
         let files = turn.files == 1 ? "1 file" : "\(TryScreen.grouped(turn.files)) files"
         let names = turn.names.map(UndoText.plain)
-        guard names.isEmpty == false else { return files }
+        guard names.isEmpty == false else { return (files, nil) }
         let more = turn.files > names.count ? " +\(turn.files - names.count)" : ""
-        return "\(files) · \(names.joined(separator: ", "))\(more)"
+        return (files, names.joined(separator: ", ") + more)
     }
 
     static func label(_ turn: BoxTurn) -> String {
@@ -106,45 +122,48 @@ struct UndoTurnScreen {
         }
     }
 
-    func lines(_ outcome: BoxTurnOutcome) -> [String] {
-        let palette = base.palette
+    /// `seconds`: how long the rewind took, for the `✓` line.
+    func lines(_ outcome: BoxTurnOutcome, seconds: Double? = nil) -> [String] {
         switch outcome {
         case .listed(let turns) where turns.isEmpty:
-            return ["  \(paint(Glyph.rv.rawValue, palette.heading)) No turns to rewind in this box yet."]
+            return [ink.rv("undo") + ink.detail(" no turns to rewind in this box yet")]
         case .listed(let turns):
             var lines = turns.map { turn in
-                "  \(paint(base.clock(turn.recordedAt), palette.muted))  \(turn.number)  \(Self.label(turn))  "
-                    + paint(Self.amount(turn), palette.muted)
+                "  \(ink.detail(base.clock(turn.recordedAt)))  \(turn.number)  \(Self.label(turn))  "
+                    + ink.detail(Self.amount(turn))
             }
-            lines.append("  " + paint("\(Glyph.next.rawValue) rv undo", palette.heading) + paint("  rewinds 1, the newest", palette.muted))
+            lines.append("")
+            lines.append(ink.hint("Rewind the newest:", command: "rv undo"))
             return lines
         case .undone(let turn, let aside):
             let what = turn.kind == .start ? "everything since the session began" : "the last turn"
+            let (files, names) = Self.parts(turn)
             var lines = [
-                "  \(paint("\(Glyph.done.rawValue) Rewound", palette.allow)) \(what) "
-                    + paint("(\(base.clock(turn.recordedAt)))", palette.muted) + ": \(Self.amount(turn))",
+                ink.rv("undo") + " \(what)" + ink.detail(" · \(base.clock(turn.recordedAt))"),
+                ink.doneLine("Rewound \(files)" + (names.map { " " + ink.detail($0) } ?? ""), seconds: seconds),
             ]
             if let aside, aside > 0 {
-                lines.append("  " + paint("Changed since then: \(aside == 1 ? "1 file" : "\(aside) files"), kept in the box's turn record.", palette.muted))
+                lines.append("  " + ink.detail("Changed since then: \(aside == 1 ? "1 file" : "\(aside) files"), kept in the box's turn record."))
             }
-            lines.append("  " + paint("\(Glyph.next.rawValue) rv undo", palette.heading) + paint("  goes one more turn back", palette.muted))
+            lines.append("")
+            lines.append(ink.hint("Again goes one more turn back:", command: "rv undo"))
             return lines
         case .nothing:
-            return ["  \(paint(Glyph.rv.rawValue, palette.heading)) No turn to rewind in this box: it is where the record starts."]
+            return [ink.rv("undo") + ink.detail(" no turn to rewind in this box: it is where the record starts")]
         case .notRunning:
             return [
-                "  \(paint(Glyph.rv.rawValue, palette.heading)) No agent runs in this box now; turns rewind while one does.",
-                "  " + paint("Detach with Ctrl-] d, then rv undo. What came home is reviewed by rv box done.", palette.muted),
+                ink.rv("undo") + ink.detail(" no agent runs in this box now; turns rewind while one does"),
+                "  " + ink.detail("Detach with Ctrl-] d, then rv undo. What came home is reviewed by rv box done."),
             ]
         case .failed(let why):
-            return ["  " + paint("\(Glyph.stopped.rawValue) Not rewound: \(UndoText.plain(why)).", palette.deny)]
+            return ["\(ink.stopped) Not rewound: \(UndoText.plain(why))."]
         }
     }
 
     func needsTerminal() -> [String] {
         [
-            "  Rewinding a turn is the person's call, at a terminal.",
-            "  " + paint("\(Glyph.next.rawValue) \(CommandVocabulary.Command.undo.invocation)", base.palette.heading),
+            "Rewinding a turn is the person's call, at a terminal.",
+            ink.hint("", command: CommandVocabulary.Command.undo.invocation),
         ]
     }
 }

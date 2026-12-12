@@ -7,7 +7,7 @@ import Synchronization
 
 /// A hook that runs past its deadline leaves one `rvd.log` line with
 /// per-phase durations and the rule, never the command.
-@Suite struct HookTimingTests {
+@Suite(.timeLimit(.minutes(3))) struct HookTimingTests {
     private static let stdin = """
     {"toolName":"bash","cwd":"/tmp/ws","sessionId":"sess-pi","input":{"command":"git reset --hard"}}
     """

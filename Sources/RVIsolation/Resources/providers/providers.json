@@ -48,7 +48,7 @@
         {"variable": "RV_CODEX_ACCESS_TOKEN", "baseURLEnv": "RV_CODEX_BASE_URL", "endpoint": "api"}
       ],
       "notes": [
-        "rv login connect codex runs codex login in rv's own CODEX_HOME and keeps the refresh token; rv is the only refresher, and boxes get a stand-in auth.json"
+        "rv auth login codex runs codex login in rv's own CODEX_HOME and keeps the refresh token; rv is the only refresher, and boxes get a stand-in auth.json"
       ]
     },
     {
@@ -319,6 +319,163 @@
       ],
       "notes": [
         "langsmith reads $LANGSMITH_ENDPOINT"
+      ]
+    },
+    {
+      "id": "xai",
+      "displayName": "xAI",
+      "description": "xAI API (Grok models), bearer key in the Authorization header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.x.ai/v1", "allow": [
+          {"methods": ["POST"], "path": "/v1/responses"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "XAI_API_KEY", "baseURLEnv": "XAI_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "Pi calls the Responses API at $XAI_BASE_URL/responses"
+      ]
+    },
+    {
+      "id": "deepseek",
+      "displayName": "DeepSeek",
+      "description": "DeepSeek API (OpenAI-compatible), bearer key in the Authorization header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.deepseek.com", "allow": [
+          {"methods": ["POST"], "path": "/chat/completions"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "DEEPSEEK_API_KEY", "baseURLEnv": "DEEPSEEK_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "OpenAI-compatible clients take $DEEPSEEK_BASE_URL as their base URL"
+      ]
+    },
+    {
+      "id": "mistral",
+      "displayName": "Mistral",
+      "description": "Mistral API, bearer key in the Authorization header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.mistral.ai", "allow": [
+          {"methods": ["POST"], "path": "/v1/chat/completions"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "MISTRAL_API_KEY", "baseURLEnv": "MISTRAL_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "Pi posts to $MISTRAL_BASE_URL/v1/chat/completions; the Mistral SDKs take their server URL only in code"
+      ]
+    },
+    {
+      "id": "moonshot",
+      "displayName": "Moonshot AI",
+      "description": "Moonshot AI API on api.moonshot.ai (OpenAI-compatible), bearer key in the Authorization header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.moonshot.ai/v1", "allow": [
+          {"methods": ["POST"], "path": "/v1/chat/completions"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "MOONSHOT_API_KEY", "baseURLEnv": "MOONSHOT_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "OpenAI-compatible clients take $MOONSHOT_BASE_URL as their base URL",
+        "The China endpoint api.moonshot.cn is not covered"
+      ]
+    },
+    {
+      "id": "kimi-coding",
+      "displayName": "Kimi For Coding",
+      "description": "Kimi For Coding API on api.kimi.com (OpenAI-compatible), bearer key in the Authorization header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.kimi.com/coding/v1", "allow": [
+          {"methods": ["POST"], "path": "/coding/v1/chat/completions"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "KIMI_API_KEY", "baseURLEnv": "KIMI_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "OpenAI-compatible clients take $KIMI_BASE_URL as their base URL"
+      ]
+    },
+    {
+      "id": "zai",
+      "displayName": "Z.AI",
+      "description": "Z.AI coding API (OpenAI-compatible), bearer key in the Authorization header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.z.ai/api/coding/paas/v4", "allow": [
+          {"methods": ["POST"], "path": "/api/coding/paas/v4/chat/completions"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "ZAI_API_KEY", "baseURLEnv": "ZAI_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "OpenAI-compatible clients take $ZAI_BASE_URL as their base URL"
+      ]
+    },
+    {
+      "id": "minimax",
+      "displayName": "MiniMax",
+      "description": "MiniMax Anthropic-compatible API on api.minimax.io, key in the x-api-key header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://api.minimax.io/anthropic", "allow": [
+          {"methods": ["POST"], "path": "/anthropic/v1/messages"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "MINIMAX_API_KEY", "baseURLEnv": "MINIMAX_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "Anthropic-compatible clients take $MINIMAX_BASE_URL as their base URL",
+        "The China endpoint api.minimaxi.com is not covered"
+      ]
+    },
+    {
+      "id": "opencode",
+      "displayName": "OpenCode Zen and Go",
+      "description": "OpenCode Zen and Go inference on opencode.ai, bearer key in the Authorization header (x-api-key and x-goog-api-key for the Anthropic and Gemini routes); model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://opencode.ai/inference", "allow": [
+          {"methods": ["POST"], "path": "/inference/openai/v1/chat/completions"},
+          {"methods": ["POST"], "path": "/inference/openai/v1/responses"},
+          {"methods": ["POST"], "path": "/inference/anthropic/v1/messages"},
+          {"methods": ["POST"], "path": "/inference/google/v1beta/models/*:streamGenerateContent"},
+          {"methods": ["POST"], "path": "/inference/systemone/v1/systemone"},
+          {"methods": ["POST"], "path": "/inference/go/openai/v1/chat/completions"},
+          {"methods": ["POST"], "path": "/inference/go/openai/v1/responses"},
+          {"methods": ["POST"], "path": "/inference/go/anthropic/v1/messages"},
+          {"methods": ["POST"], "path": "/inference/go/google/v1beta/models/*:streamGenerateContent"},
+          {"methods": ["POST"], "path": "/inference/go/systemone/v1/systemone"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "OPENCODE_API_KEY", "baseURLEnv": "OPENCODE_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "One key serves both plans: Zen under $OPENCODE_BASE_URL/openai/v1, /anthropic, /google/v1beta; Go under $OPENCODE_BASE_URL/go/..."
+      ]
+    },
+    {
+      "id": "vercel-ai-gateway",
+      "displayName": "Vercel AI Gateway",
+      "description": "Vercel AI Gateway Anthropic-compatible API, key in the x-api-key header; model calls only",
+      "endpoints": [
+        {"name": "api", "upstream": "https://ai-gateway.vercel.sh", "allow": [
+          {"methods": ["POST"], "path": "/v1/messages"},
+          {"methods": ["POST"], "path": "/typesafe/v1/systemone"}
+        ]}
+      ],
+      "credentials": [
+        {"variable": "AI_GATEWAY_API_KEY", "baseURLEnv": "AI_GATEWAY_BASE_URL", "endpoint": "api"}
+      ],
+      "notes": [
+        "Anthropic-compatible clients take $AI_GATEWAY_BASE_URL as their base URL",
+        "The VERCEL_TOKEN profile (vercel) is the REST API, not the AI Gateway"
       ]
     }
   ]

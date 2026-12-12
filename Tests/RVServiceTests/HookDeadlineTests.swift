@@ -8,7 +8,7 @@ import RVPolicy
 import Synchronization
 @testable import RVService
 
-@Suite("Daemon-side hook deadline")
+@Suite("Daemon-side hook deadline", .timeLimit(.minutes(3)))
 struct HookDeadlineTests {
     private static let now = Date(timeIntervalSince1970: 1_700_000_000)
     private static let askStdin = """
@@ -288,7 +288,7 @@ private struct DeadlineEnv {
     }
 }
 
-@Suite("Runtime live-grant query for idle exit")
+@Suite("Runtime live-grant query for idle exit", .timeLimit(.minutes(2)))
 struct RuntimeLiveGrantTests {
     @Test func runtimeReportsLiveAllowOnceGrants() async throws {
         let env = try DeadlineEnv()

@@ -69,7 +69,8 @@ enum HelpCatalog {
 
     /// The command names a root row lists (`allowlist, safety` names two).
     static func commands(in row: HelpRow) -> [String] {
-        row.name.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        // `claude, codex` and the front door's `claude  codex  agy  pi`.
+        row.name.split { $0 == "," || $0 == " " }.map(String.init)
     }
 
     static let helpMeta = HelpViewModel(
@@ -182,8 +183,9 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv term", description: "Glance: whether anything needs you, the last 30 minutes, the latest command"),
+                HelpRow(name: "rv term", description: "Glance: whether anything needs you, the live box run beside its wall, a pulse of the last 30 minutes and what rv would have stopped, in words"),
                 HelpRow(name: "rv term --view stream", description: "Open on Stream (or needs-you)"),
+                HelpRow(name: "rv term box", description: "Open the newest running box run (or rv term cc8a1 for one run by its short id)"),
                 HelpRow(name: "rv term --once", description: "Print one frame and exit"),
             ]),
             HelpSection(heading: "Keys", rows: [
@@ -191,12 +193,18 @@ enum HelpCatalog {
                 HelpRow(name: "space", description: "Swap Glance and Stream"),
                 HelpRow(name: "↑↓ ⏎", description: "Stream: move, and why a command ran or stopped"),
                 HelpRow(name: "f", description: "Stream: would-stops and stops only"),
+                HelpRow(name: "b", description: "Stream: box runs only"),
+                HelpRow(name: "↑↓ ⏎", description: "Glance: pick a box run and open its page"),
+                HelpRow(name: "u", description: "Run page: rewind the newest turn, after ⏎ to confirm, with its owner check"),
+                HelpRow(name: "h", description: "A finished run, or one that never came home: rv box done in its folder, which shows the review"),
+                HelpRow(name: "x", description: "Glance: close a run that has stopped (asks first if its box may still hold work; closing only hides it)"),
+                HelpRow(name: "w", description: "Glance: why the latest risky command in the last 30 minutes"),
                 HelpRow(name: "a d", description: "Allow or deny the first request: runs the rv command for it, with its owner check"),
                 HelpRow(name: "?", description: "Every key"),
                 HelpRow(name: "esc / q", description: "Back / quit"),
             ]),
             HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the requests waiting; never writes them"),
+                HelpRow(name: "read-only", description: "Reads the audit log, the decision log and the requests waiting; never writes them (it keeps only the runs you closed with x)"),
                 HelpRow(name: "asks", description: "Needs you is the one queue: agents' proposals, commands stopped with a code, host and network asks, and MCP tool calls rv paused"),
                 HelpRow(name: "answering", description: "A proposal runs rv \(CommandVocabulary.Command.proposals.rawValue) approve or reject at your own terminal, and both ask for \(OwnerAuthWording.method) first. Anything else, or an agent's terminal, shows the command to type"),
                 HelpRow(name: "commands checked", description: "Needs an rvd that keeps the decision log; an older one shows only would-stops and stops"),
@@ -1030,19 +1038,20 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv login [list] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv login check [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
-                HelpRow(name: "rv login connect <provider> [--stdin] [--resource-profile <id>]"),
-                HelpRow(name: "rv login connect codex [--api-key | --device-code]"),
-                HelpRow(name: "rv login logout <provider>"),
+                HelpRow(name: "rv auth [list] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv auth status [<provider>...] [--json] [--robot] [--plain] [--no-color]"),
+                HelpRow(name: "rv auth login <provider> [--stdin] [--resource-profile <id>]"),
+                HelpRow(name: "rv auth login codex [--api-key | --device-code]"),
+                HelpRow(name: "rv auth logout <provider>"),
             ]),
             HelpSection(heading: "Providers", rows: [
                 HelpRow(name: "vercel", description: "Vercel (VERCEL_TOKEN, api.vercel.com)"),
                 HelpRow(name: "github", description: "GitHub (GITHUB_TOKEN, api.github.com)"),
-                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv login logout claude signs out every box"),
+                HelpRow(name: "claude", description: "Not connected here: Claude signs in inside the box when you run rv claude, and rv never holds that login. rv auth logout claude signs out every box"),
                 HelpRow(name: "codex", description: "Codex with your ChatGPT sign-in: runs `codex login` in rv's own folder, never ~/.codex; rv keeps and refreshes it (chatgpt.com). --api-key holds an OpenAI API key instead (OPENAI_API_KEY)"),
-                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv login logout codex-chatgpt keeps an API key"),
+                HelpRow(name: "codex-chatgpt", description: "The Codex ChatGPT sign-in alone: rv auth logout codex-chatgpt keeps an API key"),
                 HelpRow(name: "agy", description: "Antigravity with a Gemini API key only (GEMINI_API_KEY, generativelanguage.googleapis.com): Google's terms keep its own sign-in inside Antigravity"),
+                HelpRow(name: "anthropic", description: "An Anthropic API key (ANTHROPIC_API_KEY, api.anthropic.com) for rv opencode; never a Claude.ai login"),
             ]),
             HelpSection(heading: "Flags", rows: [
                 HelpRow(name: "--stdin", description: "Skip importing; read the token from stdin (hidden prompt on a terminal)"),
@@ -1052,23 +1061,24 @@ enum HelpCatalog {
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(
-                    name: "connect",
+                    name: "login",
                     description: "Imports an existing CLI login, token environment variable, or `gh auth token`; otherwise reads a hidden prompt or piped stdin"
                 ),
                 HelpRow(
                     name: "storage",
                     description: "Kept in the Keychain (macOS) or the Secret Service keyring via secret-tool (Linux) as the provider's secret; a new login gets gateway delivery, so agents get a placeholder, never the value"
                 ),
-                HelpRow(name: "check", description: "Resolves the named (default: connected) logins and shows fingerprints, never values; exit 1 if any fails"),
+                HelpRow(name: "status", description: "Resolves the named (default: connected) logins and shows fingerprints, never values; exit 1 if any fails"),
                 HelpRow(name: "logout", description: "Removes the login definition and the rv-stored Keychain value"),
+                HelpRow(name: "old names", description: "rv login, rv login connect, rv login logout and rv login check still work and do the same"),
             ]),
         ],
         examples: [
-            "rv login",
-            "rv login connect vercel",
-            "printf %s \"$VERCEL_TOKEN\" | rv login connect vercel --stdin",
-            "rv login connect claude",
-            "rv login check github",
+            "rv auth",
+            "rv auth login vercel",
+            "printf %s \"$VERCEL_TOKEN\" | rv auth login vercel --stdin",
+            "rv auth login claude",
+            "rv auth status github",
         ]
     )
 
@@ -1189,11 +1199,13 @@ enum HelpCatalog {
                 HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
                 HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
                 HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+                HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
             ]),
         ],
         examples: [
             "rv protect redis",
             "rv protect terraform",
+            "rv protect \"never force-push to main\"",
         ]
     )
 

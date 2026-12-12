@@ -43,6 +43,8 @@ enum AuditOCSFSamples {
                   "server": "fs", "rule": "sandbox.hosts", "enforcement": "audit", "would_be": "deny",
                   "because": "evil.example is not in fs sandbox.hosts",
               ]),
+        event(.egressAllowed, .allowed, "api.example.com", workspace: "W1", runtime: "R1", source: "egress-proxy",
+              detail: ["port": "443"]),
         event(.admission, .denied, "https://api.example.com/", reason: "denied", workspace: "W1", runtime: "R1",
               source: "runtime-admission.jsonl",
               detail: ["authorization": "denied", "method": "GET", "executionAttempted": "false"]),

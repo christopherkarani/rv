@@ -25,7 +25,7 @@ struct WiringPathsDriftTests {
         paths += [
             layout.claudeSettings, layout.codexHook, layout.codexHooksJSON, layout.cursorHook,
             layout.cursorHooksJSON, layout.antigravityHooksJSON, layout.museSettings, layout.museHooks,
-            layout.grokHook, layout.piExtension, layout.openCodePlugin, layout.openCodeTuiPlugin,
+            layout.grokHook, layout.piExtension, layout.piPackageManifest, layout.piPackageContext, layout.piLegacyGuard, layout.openCodePlugin, layout.openCodeTuiPlugin,
             layout.openCodeTuiAskPackage, layout.openCodeConfig, layout.openClawPlugin, layout.hermesPlugin,
             layout.launchAgent, layout.custodianLaunchAgent, layout.auditForwardLaunchAgent, layout.judgeLaunchAgent,
             layout.custodianAppExecutable, layout.systemdUserUnit,
@@ -43,6 +43,9 @@ struct WiringPathsDriftTests {
             paths += [home.rawValue + logs + "/rvd-backoff/rvd-starts.json",
                       home.rawValue + logs + "/rvd-backoff/rvd-starts.json.a1B2c3.tmp"]
         }
+        // rvd's uptime record and alive file.
+        let health = RVDHealthLog.live(home: home.rawValue)
+        paths += [health.path, health.path + ".1", health.alivePath]
         for path in paths {
             #expect(RVWiringPaths.matches(path, home: home.rawValue), "\(path)")
         }

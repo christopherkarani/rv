@@ -34,9 +34,12 @@ enum PresenceOutcome: Sendable, Equatable {
 enum OwnerAuthWording {
     #if canImport(LocalAuthentication)
     static let method = "Touch ID or your password"
+    /// The confirmation in one or two words, to start a line with.
+    static let short = "Touch ID"
     static let prompt = "Touch ID or password prompt"
     #else
     static let method = "your login password"
+    static let short = "Your password"
     static let prompt = "password prompt"
     #endif
 }

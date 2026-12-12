@@ -98,3 +98,19 @@ public struct ConfirmOwnerActionCall: IPCCall {
         return nil
     }
 }
+
+/// `explain`: rvd's engine verdict on a command, a peek that never logs a
+/// decision, spends a grant or runs anything (setup's test stop).
+public struct ExplainCall: IPCCall {
+    public var params: ExplainParams
+    public var method: IPCMethod { .explain(params) }
+
+    public init(params: ExplainParams) {
+        self.params = params
+    }
+
+    public static func extract(_ result: IPCResult) -> ExplainReply? {
+        if case .explain(let reply) = result { return reply }
+        return nil
+    }
+}

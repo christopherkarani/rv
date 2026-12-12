@@ -44,7 +44,7 @@ private func request(
     EvaluationRequest(command: command, enabledPacks: dayOnePackIDs, provenance: provenance)
 }
 
-@Suite("Evaluation inputs: guard mode")
+@Suite("Evaluation inputs: guard mode", .timeLimit(.minutes(3)))
 struct EvaluationInputsGuardModeTests {
     @Test("RV_GUARD_MODE=enforce beats config; env never loosens; default enforce")
     func precedence() throws {
@@ -96,7 +96,7 @@ struct EvaluationInputsGuardModeTests {
 /// Structural proof that config and stores are read once, at gather: the
 /// door honours the gathered values even when disk says otherwise, so
 /// nothing downstream re-reads them.
-@Suite("Evaluation inputs: read once")
+@Suite("Evaluation inputs: read once", .timeLimit(.minutes(3)))
 struct EvaluationInputsReadOnceTests {
     @Test("gathered observe wins over config enforce, including the judge-log guard field")
     func gatheredObserveOverridesConfig() async throws {
@@ -294,7 +294,7 @@ struct EvaluationInputsReadOnceTests {
     }
 }
 
-@Suite("Evaluation inputs: judge selection")
+@Suite("Evaluation inputs: judge selection", .timeLimit(.minutes(2)))
 struct EvaluationInputsJudgeSelectionTests {
     /// rvd inherits its environment from launchd/systemd, which a same-user
     /// agent can edit; the judge engine and bundle come from the owner's
@@ -325,7 +325,7 @@ struct EvaluationInputsJudgeSelectionTests {
     }
 }
 
-@Suite("Judge port thresholds")
+@Suite("Judge port thresholds", .timeLimit(.minutes(3)))
 struct JudgePortThresholdTests {
     struct Case: Sendable, CustomTestStringConvertible {
         let risk: Double
@@ -535,7 +535,7 @@ struct JudgePortThresholdTests {
     }
 }
 
-@Suite("Judge port: packs-only floor through the gated door")
+@Suite("Judge port: packs-only floor through the gated door", .timeLimit(.minutes(3)))
 struct JudgePortPacksOnlyFloorTests {
     /// Allowed at the door (the unwrap peel finds no spawn or write in it) but
     /// carrying a filesystem-delete identifier, so

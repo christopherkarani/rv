@@ -4,7 +4,7 @@ import Synchronization
 import Testing
 @testable import RVService
 
-@Suite("Judge work runs off the cooperative pool")
+@Suite("Judge work runs off the cooperative pool", .timeLimit(.minutes(3)))
 struct JudgeOffloadTests {
     @Test func blockedJudgeWaitsDoNotStarveUnrelatedTasks() async throws {
         // More blocked judge waits than the cooperative pool has threads: if

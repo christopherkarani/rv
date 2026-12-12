@@ -7,6 +7,9 @@ export default {
     }
     return {};
   },
+  // OpenCode 2 refuses a module without `setup`; the Ask dialog is an
+  // OpenCode 1 TUI feature, so here it loads and does nothing.
+  setup: () => undefined,
 };
 
 async function confirmOfficial(api, event) {

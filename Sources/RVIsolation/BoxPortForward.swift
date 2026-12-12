@@ -132,6 +132,17 @@ package enum BoxPortForward {
         return .ask
     }
 
+    /// The guest kernel's default `ip_local_port_range`. A listener here
+    /// took a port the kernel picked, as a sign-in's OAuth callback does,
+    /// not a dev server's chosen one: its `/` is usually a blank page.
+    package static let ephemeralPorts = 32768...60999
+
+    package static func isEphemeral(_ port: Int) -> Bool { ephemeralPorts.contains(port) }
+
+    /// Whether a yes opens the browser at the port: a dev server's yes
+    /// does; an ephemeral listener waits for the browser to come back to it.
+    package static func shouldBrowse(port: Int) -> Bool { isEphemeral(port) == false }
+
     package static func url(port: Int) -> String { "http://localhost:\(port)" }
 
     /// The line attached sessions see when a port opens.
@@ -166,10 +177,31 @@ package enum BoxPortForward {
         end run
         """
 
+    /// The question for an ephemeral port (``isEphemeral(_:)``), with the
+    /// same arguments and answers as ``askScript``.
+    package static let listenerAskScript = """
+        on run argv
+          set p to item 2 of argv
+          set q to "A program in the box for " & item 1 of argv & " is listening on port " & p & ¬
+            ", often a sign-in page waiting for your browser to come back." & return & return & ¬
+            "Let this Mac reach it at http://localhost:" & p & "? rv remembers your answer for this project."
+          try
+            set r to display dialog q with title "rv" buttons {"Don't Allow", "Allow"} ¬
+              default button "Allow" cancel button "Don't Allow" giving up after 120
+          on error number -128
+            return "no"
+          end try
+          if gave up of r then return "none"
+          if button returned of r is "Allow" then return "yes"
+          return "no"
+        end run
+        """
+
     /// argv for `/usr/bin/osascript` that asks about `port`.
     package static func askArguments(projectName: String, port: Int) -> [String] {
         let name = projectName.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }
-        return ["-e", askScript, "--", String(String.UnicodeScalarView(name).prefix(80)), String(port)]
+        let script = isEphemeral(port) ? listenerAskScript : askScript
+        return ["-e", script, "--", String(String.UnicodeScalarView(name).prefix(80)), String(port)]
     }
 
     /// The dialog's answer: true for yes, false for no, nil for anything
@@ -213,9 +245,10 @@ package struct BoxPortWatch: Equatable, Sendable {
     package static let closeAfterMisses = 3
 
     package enum Action: Equatable, Sendable {
-        /// Bind the Mac's 127.0.0.1:port into the guest's. `first` is true
-        /// right after the owner's yes (the holder may open the browser).
-        case open(Int, first: Bool)
+        /// Bind the Mac's 127.0.0.1:port into the guest's. `browse` is true
+        /// right after the owner's yes to a dev-server port (the holder
+        /// opens the browser), never for an ephemeral one.
+        case open(Int, browse: Bool)
         case ask(Int)
         case close(Int)
         /// One line for the attached sessions.
@@ -285,7 +318,7 @@ package struct BoxPortWatch: Equatable, Sendable {
             case .open:
                 guard open.count < Self.maxOpen else { continue }
                 open.insert(port)
-                actions.append(.open(port, first: false))
+                actions.append(.open(port, browse: false))
             case .ask:
                 guard pending == nil, !asked.contains(port), asked.count < Self.maxAsks else { continue }
                 pending = port
@@ -307,7 +340,7 @@ package struct BoxPortWatch: Equatable, Sendable {
             BoxPortForward.decide(port, grants: BoxPortGrants(allowed: [port]), reserved: rvPorts) == .open
         else { return [] }
         open.insert(port)
-        return [.open(port, first: true)]
+        return [.open(port, browse: BoxPortForward.shouldBrowse(port: port))]
     }
 
     /// The Mac port was taken: the box port stays in the box until it

@@ -66,12 +66,15 @@ struct KeysGlanceTests {
     @Test func theGlance_matchesTheFrame() {
         let report = KeysGlance.report(Self.fourKeys, events: Self.fourKeysEvents, now: Self.now)
         #expect(KeysGlance.text(report, now: Self.now) == """
-            ◆ rv 4 keys · 2 need you
+            > 4 keys kept by rv · 2 need you
+
+                name               provider   last used
               ✓ OPENAI_API_KEY     openai     codex · 2m ago · 41 calls
               ✓ STRIPE_KEY         stripe     npm test · 1h ago
               ◐ GITHUB_TOKEN       github     gh pr create needs POST /graphql
               ✕ ANTHROPIC_API_KEY  anthropic  rejected (401) · rotated?
-            → rv secrets add ANTHROPIC_API_KEY
+
+            > Fix it: rv secrets add ANTHROPIC_API_KEY
 
             """)
     }
@@ -107,7 +110,12 @@ struct KeysGlanceTests {
         events.append(Self.call("ANTHROPIC_API_KEY", runtime: "r4", at: 10))
         let report = KeysGlance.report([Self.fourKeys[3]], events: events, now: Self.now)
         #expect(report.keys[0].state == .working)
-        #expect(report.next == "rv run --secret ANTHROPIC_API_KEY -- <command>")
+        // With every key working, the next step is an everyday word.
+        #if os(macOS)
+        #expect(report.next == "rv claude")
+        #else
+        #expect(report.next == "rv keys add")
+        #endif
     }
 
     @Test func refusalsMatchTheUpstreamPath() {
@@ -144,15 +152,15 @@ struct KeysGlanceTests {
         let report = KeysGlance.report(keys, events: [], now: Self.now)
         #expect(report.keys.map(\.state) == [.unused, .expired, .expiresSoon])
         let text = KeysGlance.text(report, now: Self.now)
-        #expect(text.contains("✓ A_KEY  acme  no calls yet"))
-        #expect(text.contains("✕ B_KEY  acme  expired "))
-        #expect(text.contains("◐ C_KEY  acme  no calls yet · expires "))
-        #expect(text.hasSuffix("→ rv secrets add B_KEY --expires DATE\n"))
+        #expect(text.contains("✓ A_KEY  acme      no calls yet"))
+        #expect(text.contains("✕ B_KEY  acme      expired "))
+        #expect(text.contains("◐ C_KEY  acme      no calls yet · expires "))
+        #expect(text.hasSuffix("> Fix it: rv secrets add B_KEY --expires DATE\n"))
     }
 
     @Test func noKeys() {
         let report = KeysGlance.report([], events: [], now: Self.now)
-        #expect(KeysGlance.text(report, now: Self.now) == "◆ rv no keys yet\n→ rv setup keys\n")
+        #expect(KeysGlance.text(report, now: Self.now) == "> No keys yet. Copy one, then: rv keys add\n")
     }
 
     @Test func runLabels_neverCarryAValue() {

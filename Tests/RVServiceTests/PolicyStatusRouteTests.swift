@@ -7,7 +7,7 @@ import RVPolicy
 
 /// `policyStatus`: rvd reports the typed-policy load its evaluation runs,
 /// for its own HOME and the caller's cwd.
-@Suite("PolicyStatusRoute")
+@Suite("PolicyStatusRoute", .timeLimit(.minutes(3)))
 struct PolicyStatusRouteTests {
     @Test func cleanLoad_isReportedLoadedFromRvdsHome() async throws {
         try await withRuntime { runtime, home, workspace in

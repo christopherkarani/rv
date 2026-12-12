@@ -108,8 +108,8 @@ final class BoxPortForwarder: Sendable {
             switch action {
             case .ask(let port):
                 Thread.detachNewThread { [self] in ask(port) }
-            case .open(let port, let first):
-                open(port, first: first)
+            case .open(let port, let browse):
+                open(port, browse: browse)
             case .close(let port):
                 _ = state.withLock { $0.listeners.removeValue(forKey: port) }
             case .note(let line):
@@ -157,7 +157,7 @@ final class BoxPortForwarder: Sendable {
 
     // MARK: The Mac side
 
-    private func open(_ port: Int, first: Bool) {
+    private func open(_ port: Int, browse: Bool) {
         guard stopped.load(ordering: .acquiring) == false else { return }
         guard let fd = PublishRelay.bindLoopback(port: port) else {
             perform(state.withLock { $0.watch.openFailed(port) })
@@ -166,7 +166,7 @@ final class BoxPortForwarder: Sendable {
         state.withLock { $0.listeners[port] = fd }
         Thread.detachNewThread { [self] in acceptLoop(port: port, listener: fd) }
         note(BoxPortForward.openedLine(port: port))
-        if first {
+        if browse {
             let browser = Process()
             browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
             browser.arguments = [BoxPortForward.url(port: port)]

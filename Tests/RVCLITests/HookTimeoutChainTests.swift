@@ -50,11 +50,14 @@ struct HookTimeoutChainTests {
     private static let shimTemplates = [
         "rv-guard-claude.py.tmpl", "rv-guard-codex.py.tmpl", "rv-guard-cursor.py.tmpl",
         "rv-guard-hermes.py.tmpl", "rv-guard-antigravity.py.tmpl",
-        "rv-guard.js.tmpl", "rv-guard.ts.tmpl", "rv-guard-openclaw.js.tmpl",
+        "rv-guard.js.tmpl", "rv-guard-openclaw.js.tmpl",
+    ].map { "Sources/RVHooks/Resources/hosts/" + $0 } + [
+        // The rv package for Pi lives below RVHooks (`PiPackage`).
+        "Sources/RVDomain/Resources/pi/rv-pi-index.ts.tmpl",
     ]
 
     private func shimMilliseconds(_ template: String) throws -> Int {
-        let text = try source("Sources/RVHooks/Resources/hosts/\(template)")
+        let text = try source(template)
         if let seconds = number(#"^RV_HOOK_TIMEOUT_S = (\d+)"#, in: text) { return seconds * 1000 }
         return try #require(number(#"^const RV_HOOK_TIMEOUT_MS = (\d+);"#, in: text), "\(template) has no timeout")
     }

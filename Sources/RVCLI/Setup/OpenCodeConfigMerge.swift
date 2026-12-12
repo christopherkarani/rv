@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHooks
 
 /// Merge / strip the owned OpenCode TUI Ask package in `opencode.json`.
 /// Official 1.18.18 file plugins cannot export both `server()` and `tui()`.
@@ -73,6 +74,23 @@ enum OpenCodeConfigMerge {
 
 enum OpenCodeConfigMergeError: Error, Equatable, Sendable {
     case invalidJSON
+}
+
+/// OpenCode 2's TUI part on the host: `plugins/rv-tui/` (`HostCompanionWrite.openCodeTuiPart`).
+enum OpenCodeTuiPart {
+    static let directoryName = "rv-tui"
+    static let files = ["index.js", "tui.js", "package.json"]
+    /// No `name` / `exports`: OpenCode resolves `index.js` and `tui.js` at
+    /// the directory's root (`packages/plugin/src/host.ts`).
+    static let packageJSON = "{\n  \"type\": \"module\"\n}\n"
+
+    static func contents() throws -> [(String, String)] {
+        [
+            ("index.js", try HostAdapterResources.loadOpenCodeTuiServer()),
+            ("tui.js", try HostAdapterResources.loadOpenCodeTui()),
+            ("package.json", packageJSON),
+        ]
+    }
 }
 
 enum OpenCodeTuiAskPackage {

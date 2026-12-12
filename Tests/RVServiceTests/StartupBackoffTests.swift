@@ -9,6 +9,7 @@ import Synchronization
 import Testing
 @testable import RVService
 
+@Suite(.timeLimit(.minutes(2)))
 struct StartupBackoffTests {
     @Test func firstStartAndCleanHistoryStartAtOnceWithPrewarm() {
         for previous in [nil, StartupBackoff.Record.survived] {

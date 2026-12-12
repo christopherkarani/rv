@@ -8,6 +8,7 @@ import RVDomain
 // shape as every other stop:
 //
 //     ✕ rv protects itself   rv secrets set STRIPE_KEY (rv.indeterminate/selfProtection)
+//     cause   content · runs rv secrets set STRIPE_KEY
 //     why     agents can't change rv's own settings
 //     safer   rv secrets set --help
 //     who     ask Chris to run  rv secrets set STRIPE_KEY
@@ -28,7 +29,9 @@ public let selfProtectionVerdict = "rv protects itself"
 public let selfProtectionWhy = "agents can't change rv's own settings"
 
 /// The stop for a command self-protection floored.
-public func selfProtectionStopNotice(command: ShellCommand?, voice: StopVoice = .plain) -> StopNotice {
+public func selfProtectionStopNotice(
+    command: ShellCommand?, cause: StopCause? = nil, voice: StopVoice = .plain
+) -> StopNotice {
     let words = command.flatMap(plainRVInvocation)
     return StopNotice(
         verdict: selfProtectionVerdict,
@@ -38,7 +41,8 @@ public func selfProtectionStopNotice(command: ShellCommand?, voice: StopVoice = 
         safer: voice.offersSelfProtectionHelp ? command.flatMap(selfProtectionSaferCommand) : nil,
         who: words.flatMap(ownerPasteable).map { ownerRunsLine($0, owner: voice.owner) }
             ?? ownTerminalLine(owner: voice.owner),
-        again: stopStreakNote(voice.streak)
+        again: stopStreakNote(voice.streak),
+        cause: cause?.line
     )
 }
 

@@ -73,6 +73,21 @@ struct MCPGlanceTests {
             == "1 server through rv")
     }
 
+    /// rv's one entry for an app serves every server: the glance shows the
+    /// servers, routed, and never a server called "rv".
+    @Test func oneRvEntryRoutesEveryServer() {
+        var entry = Self.row("rv", .governed)
+        entry.governedServer = nil
+        let input = MCPGlance.Input(
+            rows: [entry],
+            servers: [.init(name: "github", kind: .sealed, usesKey: false), .init(name: "wax", kind: .remote, usesKey: false)],
+            keyStore: "Keychain")
+        let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
+        #expect(text.contains("◆ 2 servers through rv\n"))
+        #expect(text.contains("● github") && text.contains("● wax"))
+        #expect(text.contains(" rv ") == false)
+    }
+
     @Test func nothingYetPointsAtAdd() {
         let text = MCPGlance.text(MCPGlance.glance(.init(rows: [], servers: [], keyStore: "Keychain"), home: Self.home))
         #expect(text == "\n  ◆ no MCP servers yet\n\n  → rv mcp add\n")

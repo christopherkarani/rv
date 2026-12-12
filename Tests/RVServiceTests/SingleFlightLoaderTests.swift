@@ -4,7 +4,7 @@ import RVDomain
 import Testing
 @testable import RVService
 
-@Suite("Single-flight judge loader")
+@Suite("Single-flight judge loader", .timeLimit(.minutes(2)))
 struct SingleFlightLoaderTests {
     private let key = URL(fileURLWithPath: "/tmp/rv-judge-bundle")
 
@@ -201,7 +201,7 @@ struct SingleFlightLoaderTests {
     }
 }
 
-@Suite("Judge warming fails to human review")
+@Suite("Judge warming fails to human review", .timeLimit(.minutes(2)))
 struct JudgeWarmingOutcomeTests {
     @Test func warmingRaisesReviewNeverAllow() {
         let allow = EvaluationResult(

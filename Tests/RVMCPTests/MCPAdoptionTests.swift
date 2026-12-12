@@ -86,11 +86,11 @@ struct MCPAdoptionTests {
 
     static func survey(
         _ files: [String: String], rv: String, configuration: MCPConfiguration = MCPConfiguration(),
-        hosts: Set<MCPHost>? = nil
+        hosts: Set<MCPHost>? = nil, oneEntry: Bool = false
     ) -> MCPAdoptionSurvey {
         MCPAdoption.survey(
             entries: inventory(files).entries, configuration: configuration, secrets: SecretsConfiguration(),
-            rvExecutable: rv, hosts: hosts)
+            rvExecutable: rv, hosts: hosts, oneEntry: oneEntry)
     }
 
     static func verdict(_ survey: MCPAdoptionSurvey, _ host: MCPHost, _ name: String) -> MCPAdoptionVerdict? {
@@ -106,16 +106,28 @@ struct MCPAdoptionTests {
         #expect(survey.hosts == [.claudeCode, .cursor, .codex])
         #expect(survey.found == 6)
         #expect(survey.notGoverned == 5)
-        #expect(survey.adopting == 4)
+        #expect(survey.adopting == 5)
         #expect(Self.verdict(survey, .claudeCode, "docs") == .governed)
         #expect(Self.verdict(survey, .claudeCode, "github") == .adopt(.local(sandbox: survey.imports.servers.first?.sandbox)))
         #expect(Self.verdict(survey, .cursor, "wax") == .adopt(.remote))
-        #expect(Self.verdict(survey, .cursor, "old") == .leave("turned off in Cursor; turn it on, then rv mcp add"))
+        // Turned off in its app: it comes in, and stays off there.
+        #expect(survey.rows.first { $0.name == "old" }?.isOff == true)
+        #expect(survey.rows.first { $0.name == "old" }?.isAdopted == true)
         // One reviewed definition per name, however many hosts share it.
-        #expect(survey.imports.servers.map(\.name).sorted() == ["github", "notes", "wax"])
-        #expect(survey.routes == [.claudeCode: ["github"], .cursor: ["github", "wax"], .codex: ["notes"]])
+        #expect(survey.imports.servers.map(\.name).sorted() == ["github", "notes", "old", "wax"])
+        #expect(survey.routes == [.claudeCode: ["github"], .cursor: ["github", "old", "wax"], .codex: ["notes"]])
         #expect(survey.keys.sorted() == ["GITHUB_PERSONAL_ACCESS_TOKEN", "WAX_AUTHORIZATION"])
         #expect(survey.rows.first { $0.name == "wax" }?.keys == ["WAX_AUTHORIZATION"])
+    }
+
+    /// With one rv entry per app, rv serves every server it has to every
+    /// app, so a server an app keeps off stays the app's own.
+    @Test func oneEntryLeavesATurnedOffServerAlone() {
+        let rv = RVBinary()
+        defer { rv.remove() }
+        let survey = Self.survey(Self.files(rv: rv.path), rv: rv.path, oneEntry: true)
+        #expect(Self.verdict(survey, .cursor, "old") == .leave("it's off in Cursor; turn it on there, then rv mcp add"))
+        #expect(survey.imports.servers.map(\.name).sorted() == ["github", "notes", "wax"])
     }
 
     @Test func oneHostAtATime() {
@@ -125,7 +137,7 @@ struct MCPAdoptionTests {
         #expect(survey.hosts == [.cursor])
         #expect(survey.found == 3)
         #expect(survey.notGoverned == 3)
-        #expect(survey.routes == [.cursor: ["github", "wax"]])
+        #expect(survey.routes == [.cursor: ["github", "old", "wax"]])
     }
 
     @Test func noSecretValueReachesAnythingShown() throws {
@@ -154,17 +166,18 @@ struct MCPAdoptionTests {
             survey, files: MCPHostFile.all(home: Self.home, project: nil, environment: [:]),
             configuration: MCPConfiguration(), rvPath: "/usr/local/bin/rv", read: Self.reader(files)
         ).get()
-        #expect(preview.paths == [Self.path(.claudeCodeUser), Self.path(.cursorUser)])
-        #expect(preview.changes.map(\.name) == ["github", "github", "wax"])
+        #expect(preview.paths == [Self.path(.claudeCodeUser), Self.path(.cursorUser), Self.path(.codexUser)])
+        #expect(preview.changes.map(\.name) == ["github", "github", "wax", "old", "notes"])
         let wax = try #require(preview.changes.first { $0.name == "wax" })
         #expect(wax.before == #""wax": {"url":"https://wax.example.com/…","headers":{"Authorization":"<redacted>"}}"#)
         #expect(wax.after == #""wax": {"command":"/usr/local/bin/rv","args":["mcp","serve","--server","wax"]}"#)
         let github = try #require(preview.changes.first { $0.host == .cursor && $0.name == "github" })
         #expect(github.before.contains(#""env":{"GITHUB_PERSONAL_ACCESS_TOKEN":"<redacted>"}"#))
-        // Codex keeps TOML: one command, never a rewrite.
-        #expect(preview.manualSteps == [
-            "codex mcp remove 'notes' && codex mcp add 'notes' -- '/usr/local/bin/rv' mcp serve --server 'notes'",
-        ])
+        // rv rewrites Codex's config.toml itself: no command for the person.
+        #expect(preview.manualSteps.isEmpty)
+        let notes = try #require(preview.changes.first { $0.name == "notes" })
+        #expect(notes.before == #""notes": {"command":"uvx","args":["notes-mcp"]}"#)
+        #expect(notes.after == #""notes": {"command":"/usr/local/bin/rv","args":["mcp","serve","--server","notes"]}"#)
         // ~/.claude.json is compact on disk, so rv writes it back in its own layout.
         #expect(preview.relaid == [Self.path(.claudeCodeUser)])
     }
@@ -179,7 +192,7 @@ struct MCPAdoptionTests {
         #expect(Self.verdict(survey, .claudeCode, "github") == .leave(reason))
         #expect(Self.verdict(survey, .cursor, "github") == .leave(reason))
         #expect(Self.verdict(survey, .gemini, "github") == .leave(reason))
-        #expect(survey.imports.servers.map(\.name).sorted() == ["notes", "wax"])
+        #expect(survey.imports.servers.map(\.name).sorted() == ["notes", "old", "wax"])
         #expect(survey.routes[.claudeCode] == nil)
     }
 
@@ -262,8 +275,8 @@ struct MCPAdoptionTests {
         configuration.servers = [MCPServerDefinition(name: "wax", remote: MCPRemoteServer(url: url, transport: .http))]
         let survey = Self.survey(Self.files(rv: rv.path), rv: rv.path, configuration: configuration, hosts: [.cursor])
         #expect(Self.verdict(survey, .cursor, "wax") == .adopt(.reviewed))
-        #expect(survey.imports.servers.map(\.name) == ["github"])
-        #expect(survey.routes[.cursor] == ["github", "wax"])
+        #expect(survey.imports.servers.map(\.name).sorted() == ["github", "old"])
+        #expect(survey.routes[.cursor] == ["github", "old", "wax"])
     }
 
     @Test func undoPreviewListsOnlyEntriesStillAsRvWroteThem() {

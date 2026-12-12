@@ -571,7 +571,7 @@ jobs:
         run: |
           set -euo pipefail
           stage/rv-cli --help > /tmp/rv-cli-help.txt
-          grep -q 'setup' /tmp/rv-cli-help.txt
+          grep -q 'undo' /tmp/rv-cli-help.txt
           stage/rvd --version > /tmp/rvd-version.txt
           grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' /tmp/rvd-version.txt
           set +e

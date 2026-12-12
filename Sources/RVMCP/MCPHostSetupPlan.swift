@@ -63,7 +63,9 @@ extension MCPHostSetup {
         manifest: [MCPSetupRecord],
         configuration: MCPConfiguration,
         servers filter: Set<String>?,
-        rvPath: String
+        rvPath: String,
+        aliases: [String: String] = [:],
+        oneEntry: Set<String>? = nil
     ) -> Result<MCPSetupPlan, MCPSetupError> {
         var report = MCPSetupResult()
         /// Evolving root per path: entries sharing a path (`~/.claude.json` user and
@@ -79,12 +81,65 @@ extension MCPHostSetup {
                 // Read-only sources: setup never rewrites a plugin.
                 continue
             case .codexTOML:
+                let path = file.path.path
                 let entries = (try? MCPInventory.entries(in: data, file: file).get()) ?? []
-                for entry in entries where wanted(entry.name, filter) && entry.governedServer == nil
-                    && configuration.server(named: entry.name) != nil
-                {
-                    report.manualSteps.append(codexStep(name: entry.name, rvPath: rvPath))
+                let tables = (try? MiniTOML.parse(String(decoding: data, as: UTF8.self)))?["mcp_servers"]?.tableValue ?? [:]
+                if let oneEntry, file.scope == .user {
+                    switch oneEntryCodex(
+                        text: String(decoding: data, as: UTF8.self), file: file, entries: entries, tables: tables,
+                        names: filter ?? [], configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path))
+                    {
+                    case .failure(let error): return .failure(error)
+                    case .success(nil): continue
+                    case .success(let planned?):
+                        guard snapshot.state.isSymbolicLink == false else { return .failure(.symbolicLink(path)) }
+                        report.changed += planned.changed
+                        order.append(path)
+                        pending[path] = MCPSetupPlan.Write(
+                            path: file.path, data: Data(planned.text.utf8), records: planned.records, changed: planned.changed)
+                    }
+                    continue
                 }
+                var text = String(decoding: data, as: UTF8.self)
+                var records: [MCPSetupRecord] = []
+                var changed: [String] = []
+                for entry in entries where wanted(entry.name, filter) {
+                    let shown = MCPDisplayedText.field(entry.name)
+                    guard entry.governedServer == nil else {
+                        report.skipped.append("\(shown) (\(file.host.rawValue)): already routed through rv")
+                        continue
+                    }
+                    let server = aliases[entry.name] ?? entry.name
+                    guard configuration.server(named: server) != nil else {
+                        report.skipped.append("\(shown) (\(file.host.rawValue)): not in mcp.json; `rv mcp import` it first")
+                        continue
+                    }
+                    switch MCPCodexRewrite.rewrite(text, name: entry.name, server: server, rvPath: rvPath) {
+                    case .failure:
+                        // Not its own table (an inline table, a dotted key): the one command instead.
+                        report.manualSteps.append(codexStep(name: entry.name, rvPath: rvPath))
+                    case .success(let rewritten):
+                        text = rewritten.text
+                        let before = tables[entry.name].map(MCPCodexRewrite.json) ?? .object([:])
+                        records.append(MCPSetupRecord(
+                            host: file.host.rawValue, configPath: path, keyPath: MCPCodexRewrite.recordKeyPath, name: entry.name,
+                            original: .object(["text": .string(rewritten.block.original), "entry": before]),
+                            written: .object([
+                                "text": .string(rewritten.block.written),
+                                "entry": .object([
+                                    "command": .string(rvPath),
+                                    "args": .array(["mcp", "serve", "--server", server].map(JSONValue.string)),
+                                ]),
+                            ])))
+                        changed.append("\(shown) (\(file.host.rawValue), \(MCPDisplayedText.field(path)))")
+                    }
+                }
+                guard changed.isEmpty == false else { continue }
+                // Replacing a link would drop it and copy its target's bytes here.
+                guard snapshot.state.isSymbolicLink == false else { return .failure(.symbolicLink(path)) }
+                report.changed += changed
+                order.append(path)
+                pending[path] = MCPSetupPlan.Write(path: file.path, data: Data(text.utf8), records: records, changed: changed)
             case .json(let keyPath, _, let opencode):
                 let path = file.path.path
                 let root: JSONValue
@@ -97,6 +152,25 @@ extension MCPHostSetup {
                     root = parsed
                 }
                 roots[path] = root
+                if let oneEntry, file.scope == .user {
+                    switch oneEntryJSON(
+                        root: root, file: file, keyPath: keyPath, opencode: opencode, names: filter ?? [],
+                        configuration: configuration, rvPath: rvPath, addEntry: oneEntry.contains(path))
+                    {
+                    case .failure(let error): return .failure(error)
+                    case .success(nil): continue
+                    case .success(let planned?):
+                        if let failure = merge(
+                            path: path, file: file, data: data, snapshot: snapshot, updated: planned.root,
+                            records: planned.records, changed: planned.changed, pending: &pending, order: &order)
+                        {
+                            return .failure(failure)
+                        }
+                        roots[path] = planned.root
+                        report.changed += planned.changed
+                    }
+                    continue
+                }
                 guard var servers = value(at: keyPath, in: root)?.objectValue else { continue }
                 var records: [MCPSetupRecord] = []
                 var changed: [String] = []
@@ -111,11 +185,12 @@ extension MCPHostSetup {
                         report.skipped.append("\(shown) (\(file.host.rawValue)): already routed through rv")
                         continue
                     }
-                    guard configuration.server(named: name) != nil else {
+                    let server = aliases[name] ?? name
+                    guard configuration.server(named: server) != nil else {
                         report.skipped.append("\(shown) (\(file.host.rawValue)): not in mcp.json; `rv mcp import` it first")
                         continue
                     }
-                    let written = gatewayEntry(rvPath: rvPath, server: name, original: object, opencode: opencode)
+                    let written = gatewayEntry(rvPath: rvPath, server: server, original: object, opencode: opencode)
                     servers[name] = written
                     records.append(MCPSetupRecord(
                         host: file.host.rawValue, configPath: path, keyPath: keyPath, name: name,
@@ -123,29 +198,42 @@ extension MCPHostSetup {
                     changed.append("\(shown) (\(file.host.rawValue), \(MCPDisplayedText.field(path)))")
                 }
                 guard changed.isEmpty == false else { continue }
-                if pending[path] == nil {
-                    // Replacing a link would drop it and copy its target's bytes here.
-                    guard snapshot.state.isSymbolicLink == false else { return .failure(.symbolicLink(path)) }
-                    guard (try? JSONValue.parse(data, maximumDepth: 128)) != nil else { return .failure(.hasComments(path)) }
-                }
                 guard let updated = replacing(keyPath, in: root, with: .object(servers)) else {
                     return .failure(.writeFailed(path))
                 }
+                if let failure = merge(
+                    path: path, file: file, data: data, snapshot: snapshot, updated: updated, records: records,
+                    changed: changed, pending: &pending, order: &order)
+                {
+                    return .failure(failure)
+                }
                 roots[path] = updated
                 report.changed += changed
-                if var write = pending[path] {
-                    write.records += records
-                    write.changed += changed
-                    write.data = Data(updated.prettyText.utf8)
-                    pending[path] = write
-                } else {
-                    order.append(path)
-                    pending[path] = MCPSetupPlan.Write(
-                        path: file.path, data: Data(updated.prettyText.utf8), records: records, changed: changed)
-                }
             }
         }
         return .success(MCPSetupPlan(prior: manifest, writes: order.compactMap { pending[$0] }, report: report))
+    }
+
+    /// Folds one JSON rewrite of `path` into the plan: entries sharing a
+    /// file make one write. Nil when it fits; the failure otherwise.
+    private static func merge(
+        path: String, file: MCPHostFile, data: Data, snapshot: MCPHostSnapshot, updated: JSONValue,
+        records: [MCPSetupRecord], changed: [String],
+        pending: inout [String: MCPSetupPlan.Write], order: inout [String]
+    ) -> MCPSetupError? {
+        if var write = pending[path] {
+            write.records += records
+            write.changed += changed
+            write.data = Data(updated.prettyText.utf8)
+            pending[path] = write
+            return nil
+        }
+        // Replacing a link would drop it and copy its target's bytes here.
+        guard snapshot.state.isSymbolicLink == false else { return .symbolicLink(path) }
+        guard (try? JSONValue.parse(data, maximumDepth: 128)) != nil else { return .hasComments(path) }
+        order.append(path)
+        pending[path] = MCPSetupPlan.Write(path: file.path, data: Data(updated.prettyText.utf8), records: records, changed: changed)
+        return nil
     }
 
     static func planUndo(
@@ -167,6 +255,14 @@ extension MCPHostSetup {
         var writes: [MCPUndoPlan.Write] = []
         for path in paths {
             let mine = selected.filter { records[$0].configPath == path }
+            if mine.contains(where: { records[$0].keyPath == MCPCodexRewrite.recordKeyPath }) {
+                let undone = undoCodex(records, mine, path: path, contents: snapshots[path]?.contents)
+                retired.formUnion(mine)
+                report.changed += undone.changed
+                report.skipped += undone.skipped
+                if let write = undone.write { writes.append(write) }
+                continue
+            }
             guard case .data(let data)? = snapshots[path]?.contents, var root = try? JSONValue.parse(data, maximumDepth: 128) else {
                 let shownPath = MCPDisplayedText.field(path)
                 report.skipped += mine.map { "\(MCPDisplayedText.field(records[$0].name)): \(shownPath) is missing or unreadable" }
@@ -177,13 +273,15 @@ extension MCPHostSetup {
             for index in mine.reversed() {
                 let record = records[index]
                 retired.insert(index)
-                guard var servers = value(at: record.keyPath, in: root)?.objectValue,
-                    servers[record.name] == record.written
-                else {
+                // `.null` stands for no entry: rv's own `rv` entry had no
+                // original, and an entry the one-entry setup took out has
+                // no written value.
+                let servers = value(at: record.keyPath, in: root)?.objectValue ?? (record.written == .null ? JSONObject() : nil)
+                guard var servers, (servers[record.name] ?? .null) == record.written else {
                     report.skipped.append("\(MCPDisplayedText.field(record.name)) (\(record.host)): changed since setup; left as is")
                     continue
                 }
-                servers[record.name] = record.original
+                servers[record.name] = record.original == .null ? nil : record.original
                 guard let updated = replacing(record.keyPath, in: root, with: .object(servers)) else { continue }
                 root = updated
                 changedLines.append("\(MCPDisplayedText.field(record.name)) (\(record.host), \(MCPDisplayedText.field(path)))")
@@ -194,6 +292,34 @@ extension MCPHostSetup {
             }
         }
         return .success(MCPUndoPlan(records: records, retired: retired, writes: writes, report: report))
+    }
+
+    /// Undo of Codex rewrites in one config.toml: each server's tables go
+    /// back to their original text while the file still holds exactly what
+    /// rv wrote; one that changed since is left as it is.
+    static func undoCodex(
+        _ records: [MCPSetupRecord], _ mine: [Int], path: String, contents: MCPInventory.HostFile?
+    ) -> (write: MCPUndoPlan.Write?, changed: [String], skipped: [String]) {
+        let shownPath = MCPDisplayedText.field(path)
+        guard case .data(let data)? = contents else {
+            return (nil, [], mine.map { "\(MCPDisplayedText.field(records[$0].name)): \(shownPath) is missing or unreadable" })
+        }
+        var text = String(decoding: data, as: UTF8.self)
+        var changed: [String] = []
+        var skipped: [String] = []
+        for index in mine.reversed() {
+            let record = records[index]
+            guard let original = record.original["text"]?.stringValue, let written = record.written["text"]?.stringValue,
+                let restored = MCPCodexRewrite.undo(text, block: .init(original: original, written: written))
+            else {
+                skipped.append("\(MCPDisplayedText.field(record.name)) (\(record.host)): changed since setup; left as is")
+                continue
+            }
+            text = restored
+            changed.append("\(MCPDisplayedText.field(record.name)) (\(record.host), \(shownPath))")
+        }
+        guard changed.isEmpty == false else { return (nil, changed, skipped) }
+        return (.init(path: URL(fileURLWithPath: path), data: Data(text.utf8), changed: changed), changed, skipped)
     }
 
     /// Writes one file; returns the backups it kept, or nil when it could not write.

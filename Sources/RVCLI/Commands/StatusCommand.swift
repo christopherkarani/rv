@@ -28,6 +28,10 @@ public enum BareStatus {
             environment: CLIProcess.environment()
         )
         ctx.writeStdout(StatusRun.text(inputs, palette: ctx.appearance.palette))
+        // What rv's keeper healed, or found waiting, since the person last looked.
+        let since = DoctorHistoryRun.sinceBlock(
+            home: home, now: Int64(Date().timeIntervalSince1970), palette: ctx.appearance.palette)
+        if since.isEmpty == false { ctx.writeStdout("\n" + PrettyWriter.join(since)) }
     }
 }
 

@@ -205,9 +205,12 @@ extension CLIOwnerAuth {
     /// does not. Production probes the real rvd; a seamed test context uses
     /// its `daemonDownConfirmation` seams, or none (rvd assumed reachable,
     /// so `ownerAuthOutcome` alone decides and nothing prompts).
+    /// Returns how the owner was checked: through rvd (Touch ID or the
+    /// password on macOS) or, with rvd down, by the local confirmation.
+    @discardableResult
     static func requireAuthenticatedOrLocalWhenDaemonDown(
         reason: String, action: DaemonDownOwnerConfirmation.Action
-    ) async throws {
+    ) async throws -> OwnerCheckedBy {
         let seams: DaemonDownOwnerConfirmation.Seams
         if let context = CLIProcess.context {
             seams = context.daemonDownConfirmation ?? .daemonAssumedReachable
@@ -217,11 +220,18 @@ extension CLIOwnerAuth {
         switch await DaemonDownOwnerConfirmation.decide(action, reason: reason, seams: seams) {
         case .useDaemonPath:
             try await requireAuthenticated(reason: reason)
+            return .daemon
         case .proceed:
-            return
+            return .localConfirmation
         case .refused(let message):
             seams.notice(message)
             throw AllowOnceAuthError.required
         }
     }
+}
+
+/// How `requireAuthenticatedOrLocalWhenDaemonDown` checked the owner.
+enum OwnerCheckedBy: Equatable, Sendable {
+    case daemon
+    case localConfirmation
 }

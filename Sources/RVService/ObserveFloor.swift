@@ -106,7 +106,9 @@ enum ObserveFloor {
     static func rule(_ result: EvaluationResult, door: Door, context: Context) -> Ruling {
         switch door {
         case .file(let action):
-            if writesInstall(action, context: context) { return .enforce(floored(result)) }
+            if writesInstall(action, context: context) {
+                return .enforce(floored(result, .path("rv's install: \(action.path.rawValue)")))
+            }
             return holds(result) ? .enforce(result) : .observed
         case .shell(let command, let store):
             return rule(result, command: command, store: store, context: context)
@@ -119,13 +121,15 @@ enum ObserveFloor {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: context.budget)
         let set = observeTexts(command)
-        guard set.exhausted == false else { return .enforce(unanalyzable(result)) }
+        guard set.exhausted == false else { return .enforce(unanalyzable(result, .tooLong)) }
         // The process table is read at most once per command, however many
         // texts hold a literal-pid `kill`.
         let rvdPIDs = readingOnce(context.rvdPIDs)
         for text in set.texts {
-            guard clock.now < deadline else { return .enforce(unanalyzable(result)) }
-            if stopsOrInstalls(text, rvdPIDs: rvdPIDs, context: context) { return .enforce(floored(result)) }
+            guard clock.now < deadline else { return .enforce(unanalyzable(result, .tooLong)) }
+            if let cause = stopsOrInstalls(text, rvdPIDs: rvdPIDs, context: context) {
+                return .enforce(floored(result, cause))
+            }
         }
         var protection = OwnProtection(result: result, command: command, store: store, context: context)
         if holds(result) || ObserveCatastrophe.isCatastrophic(result, command: command.rawValue, home: context.home)
@@ -138,10 +142,10 @@ enum ObserveFloor {
         // own, and the first catastrophic one is enforced under its own rule.
         if case .deny = result.decision, let verdict = context.segmentVerdict {
             guard let segments = catastropheSegments(command, inTime: { clock.now < deadline }) else {
-                return .enforce(unanalyzable(result))
+                return .enforce(unanalyzable(result, .tooLong))
             }
             for segment in segments {
-                guard clock.now < deadline else { return .enforce(unanalyzable(result)) }
+                guard clock.now < deadline else { return .enforce(unanalyzable(result, .tooLong)) }
                 let read = verdict(ShellCommand(rawValue: segment))
                 if ObserveCatastrophe.isCatastrophic(read, command: segment, home: context.home) {
                     return .enforce(read)
@@ -149,11 +153,14 @@ enum ObserveFloor {
             }
         }
         for text in set.texts where text.origin != .command {
-            guard clock.now < deadline else { return .enforce(unanalyzable(result)) }
-            if protection.touched(by: text.raw) { return .enforce(floored(result)) }
+            guard clock.now < deadline else { return .enforce(unanalyzable(result, .tooLong)) }
+            if protection.touched(by: text.raw) { return .enforce(floored(result, .feedsRV)) }
         }
-        if invocationIsOpaque(command) || set.opaque || isUnanalyzable(result) {
-            return .enforce(unanalyzable(result))
+        if invocationIsOpaque(command) { return .enforce(unanalyzable(result, .unresolvedProgram)) }
+        if set.opaque { return .enforce(unanalyzable(result, .unreadableCode)) }
+        if isUnanalyzable(result) {
+            let unresolved = result.decision == .indeterminate(.unresolvedInvocation)
+            return .enforce(unanalyzable(result, unresolved ? .unresolvedProgram : .tooLong))
         }
         return .observed
     }
@@ -233,11 +240,20 @@ enum ObserveFloor {
 
     // MARK: rvd and rv's install
 
+    /// Why `text` stops or rewrites rvd, or nil.
     private static func stopsOrInstalls(
         _ text: ObserveTexts.Text, rvdPIDs: @escaping () -> Set<Int32>?, context: Context
-    ) -> Bool {
-        RVDStopGuard.stopsRVD(text.raw, reading: text.origin == .reading, rvdPIDs: rvdPIDs)
-            || RVInstallPathGuard.touchesInstall(ShellCommand(rawValue: text.raw), home: context.home, cwd: context.cwd)
+    ) -> StopCause? {
+        let fed = text.origin == .fed ? " in text it feeds a program" : ""
+        // A heredoc body no shell reads is data, not commands.
+        let raw = selfProtectionLaunchView(text.raw)
+        if RVDStopGuard.stopsRVD(raw, reading: text.origin == .reading, rvdPIDs: rvdPIDs) {
+            return .content("stops or retunes rvd" + fed)
+        }
+        if RVInstallPathGuard.touchesInstall(ShellCommand(rawValue: raw), home: context.home, cwd: context.cwd) {
+            return .path("writes rv's install (~/.local/bin, dev.rv agents)" + fed)
+        }
+        return nil
     }
 
     /// File door: a write or edit of rv's install, typed or resolved.
@@ -390,7 +406,7 @@ enum ObserveFloor {
     /// command stops only because rv cannot see what it runs, so the stop
     /// carries that reason. Never weaker: like the pinned deny it replaces,
     /// the indeterminate takes no allow-once, ask or allowlist entry.
-    private static func unanalyzable(_ result: EvaluationResult) -> EvaluationResult {
+    private static func unanalyzable(_ result: EvaluationResult, _ cause: StopCause) -> EvaluationResult {
         switch result.decision {
         case .allow:
             break
@@ -402,6 +418,7 @@ enum ObserveFloor {
             return result
         }
         return EvaluationResult(outcome: .indeterminate(.observeUnanalyzable), matchingView: result.matchingView)
+            .causedBy(cause)
     }
 
     /// Built-in denies that observe watches (logs as a would-be stop and
@@ -418,9 +435,10 @@ enum ObserveFloor {
     }
 
     /// An allow becomes "run it in Terminal"; anything else is kept.
-    private static func floored(_ result: EvaluationResult) -> EvaluationResult {
+    private static func floored(_ result: EvaluationResult, _ cause: StopCause) -> EvaluationResult {
         guard result.decision == .allow else { return result }
         return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
+            .causedBy(cause)
     }
 
     private static let wordBreaks: Set<Character> = [

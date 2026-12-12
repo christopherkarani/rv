@@ -99,7 +99,7 @@ note.
 
 The curated defaults for well-known names are least privilege. A new
 secret with one of these names (from `rv secrets set NAME` without
-`--gateway`, from `rv login connect`, or from a Varlock `@proxy` whose
+`--gateway`, from `rv auth login`, or from a Varlock `@proxy` whose
 domain is the curated upstream's host) gets these rules:
 
 | name                                | upstream                    | default `allow`  |

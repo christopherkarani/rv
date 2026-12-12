@@ -28,7 +28,10 @@ if (host === "pi") {
     },
   };
   factory(pi);
-  if (registered.length !== 1 || registered[0].name !== "tool_call") {
+  // The rv package registers more than the guard (footer, box hooks,
+  // project trust, user_bash); this harness drives exactly one tool_call.
+  const toolCalls = registered.filter((row) => row.name === "tool_call");
+  if (toolCalls.length !== 1) {
     process.stdout.write(
       JSON.stringify({
         error: "unexpected events",
@@ -48,7 +51,7 @@ if (host === "pi") {
       },
     },
   };
-  const result = await registered[0].fn(event, ctx);
+  const result = await toolCalls[0].fn(event, ctx);
   let rendererProbe = "missing";
   let lines = null;
   let narrowLines = null;

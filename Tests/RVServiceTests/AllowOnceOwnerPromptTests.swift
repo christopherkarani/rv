@@ -15,7 +15,7 @@ import Synchronization
 /// it issued, through the same single slot, timeout and lockout as owner
 /// actions. The caller's role confers nothing. The prompt is always the
 /// injected fake: no test reaches LocalAuthentication.
-@Suite("Allow-once owner prompt in rvd")
+@Suite("Allow-once owner prompt in rvd", .timeLimit(.minutes(3)))
 struct AllowOnceOwnerPromptTests {
     typealias FakeAuthenticator = OwnerPresenceTests.FakeAuthenticator
     typealias FakeChecker = OwnerPresenceTests.FakeChecker

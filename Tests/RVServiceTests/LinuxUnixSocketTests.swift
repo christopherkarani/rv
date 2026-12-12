@@ -10,7 +10,7 @@ import RVPolicy
 import Synchronization
 @testable import RVService
 
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(3)))
 struct LinuxUnixSocketTests {
     @Test func inProcessMissStillDeniesResetHard() async throws {
         let gated = GatedEvaluate()

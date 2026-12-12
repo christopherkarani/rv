@@ -577,8 +577,9 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let outcome = SetupRun.uninstall(environment, purge: true, appearance: .pretty(colorOffPalette))
 
             #expect(outcome.exitCode == EX_UNAVAILABLE)
-            #expect(outcome.stdout.contains("Uninstall complete") == false, "\(outcome.stdout)")
-            #expect(outcome.stdout.contains("Uninstall incomplete"), "\(outcome.stdout)")
+            #expect(outcome.stdout.contains("with everything it kept") == false, "\(outcome.stdout)")
+            #expect(outcome.stdout.contains("◐ Couldn't delete all of it"), "\(outcome.stdout)")
+            #expect(outcome.stderr.contains("GH_TOKEN"), "\(outcome.stderr)")
         }
     }
 

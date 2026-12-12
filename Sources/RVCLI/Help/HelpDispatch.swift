@@ -59,7 +59,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case report
     case run
     case opencode
-    /// `rv claude`, `rv codex`, `rv agy`.
+    /// `rv claude`, `rv codex`, `rv agy`, `rv pi`.
     case agents
     case workspace
     case box
@@ -92,9 +92,23 @@ public enum HelpDispatch {
         return page(before: arguments[..<index])
     }
 
-    public static func text(_ topic: HelpTopic, palette: Palette) -> String {
-        PrettyWriter.join(HelpRenderer().render(HelpCatalog.page(topic), palette: palette))
+    public static func text(_ topic: HelpTopic, palette: Palette, all: Bool = false, standing: HelpStanding? = nil) -> String {
+        let full = HelpCatalog.page(topic)
+        var page = all ? full : (HelpShort.page(topic, full: full) ?? full)
+        if topic == .root { page.standing = standing }
+        return PrettyWriter.join(HelpRenderer().render(page, palette: palette))
     }
+
+    /// `--all` after the help flag (`rv keys --help --all`, `rv help keys
+    /// --all`): the full page, notes and all. A command's own `--all`
+    /// before the help flag (`rv log --all --help`) is not it.
+    static func wantsAll(_ arguments: [String]) -> Bool {
+        if arguments.first == CommandVocabulary.Command.help.rawValue { return arguments.dropFirst().contains(allFlag) }
+        guard let index = arguments.firstIndex(where: isHelpFlag) else { return false }
+        return arguments[(index + 1)...].contains(allFlag)
+    }
+
+    static let allFlag = "--all"
 
     /// Renders help for the live TTY/color probe. Returns `true` when handled.
     public static func tryEmit(
@@ -102,6 +116,7 @@ public enum HelpDispatch {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         stdoutIsTTY: Bool? = nil
     ) -> Bool {
+        let search = HelpSearch.query(arguments: arguments)
         guard let topic = topic(arguments: arguments) else { return false }
         let ttyOut = stdoutIsTTY ?? CLIProcess.stdoutIsTTY()
         let probe = ThemeProbeFactory.make(
@@ -126,7 +141,12 @@ public enum HelpDispatch {
         case .pretty(let painted):
             palette = painted
         }
-        CommandContext.writeStdout(text(topic, palette: palette))
+        if let search {
+            CommandContext.writeStdout(HelpSearch.text(search, palette: palette))
+            return true
+        }
+        let standing = topic == .root ? HelpStandingProbe.live(environment: CLIProcess.context?.environment ?? environment) : nil
+        CommandContext.writeStdout(text(topic, palette: palette, all: wantsAll(arguments), standing: standing))
         return true
     }
 
@@ -226,7 +246,7 @@ extension HelpTopic {
         case .report: [ReportCommand.self]
         case .run: [Run.self]
         case .opencode: [OpenCode.self]
-        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self]
+        case .agents: [ClaudeCommand.self, CodexCommand.self, AgyCommand.self, PiCommand.self]
         case .workspace: [Workspace.self]
         case .box: [BoxCommand.self]
         case .`operator`: [Operator.self]

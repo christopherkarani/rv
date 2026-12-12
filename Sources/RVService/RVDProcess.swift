@@ -14,6 +14,7 @@ public enum RVDProcess {
         try RVDLaunch.requireHome(environment: ProcessInfo.processInfo.environment)
         let socketURL = try UnixSocketPath.production()
         let backoff = RVDLifecycle.beginStartup(environment: ProcessInfo.processInfo.environment)
+        let health = RVDLifecycle.recordStart(environment: ProcessInfo.processInfo.environment)
         let analytics = AnalyticsBootstrap.makeLive(productVersion: ProductVersion.semver)
         let hosts = LiveWorkspaceHostRegistry()
         let ceremonies = WorkspaceOperatorCeremonyService(hosts: hosts)
@@ -42,11 +43,13 @@ public enum RVDProcess {
         // Unreachable pool = review (docs/architecture/judge-pool.md).
         JudgeRuntime.bindClient(XPCJudgeClient())
         let slot = ListenerSlot()
-        let watchdog = RVDLifecycle.watchdog(configuration: configuration, runtime: runtime) {
+        let shutdown: @Sendable () -> Void = {
             slot.listeners?.stop()
             RVDLifecycle.persistAnalytics(analytics)
             Darwin.exit(0)
         }
+        let watchdog = RVDLifecycle.watchdog(
+            configuration: configuration, runtime: runtime, health: health, exit: shutdown)
         let listeners = ListenerPair(
             xpc: XPCEvaluateListener(
                 runtime: runtime, watchdog: watchdog, hostRegistry: hosts, uiSessions: uiSessions),
@@ -67,13 +70,21 @@ public enum RVDProcess {
                 Data(RVDLogFile.line("rvd: unix socket unavailable (\(error)); continuing with XPC only").utf8)
             )
         }
-        RVDLifecycle.waitOutBackoff(backoff)
+        RVDLifecycle.waitOutBackoff(backoff, health: health?.log)
         if backoff.delay > .zero { listeners.unix.dropQueued() }
         listeners.unix.startAccepting()
         listeners.xpc.start()
         watchdog.start()
         RVDLifecycle.armStateMarker()
+        #if os(macOS)
+        if RVDLifecycle.stateMarkerPath() != nil {
+            RVDWorkspaceSweep.start { line in
+                try? FileHandle.standardError.write(contentsOf: Data(RVDLogFile.line(line).utf8))
+            }
+        }
+        #endif
         RVDLifecycle.serving(backoff)
+        RVDLifecycle.startHealth(health, runtime: runtime, watchdog: watchdog, exit: shutdown)
         RunLoop.main.run()
     }
 }
@@ -110,6 +121,7 @@ public enum RVDProcess {
         try RVDLaunch.requireHome(environment: ProcessInfo.processInfo.environment)
         let socketURL = try UnixSocketPath.production()
         let backoff = RVDLifecycle.beginStartup(environment: ProcessInfo.processInfo.environment)
+        let health = RVDLifecycle.recordStart(environment: ProcessInfo.processInfo.environment)
         let analytics = AnalyticsBootstrap.makeLive(productVersion: ProductVersion.semver)
         let ceremonies = WorkspaceOperatorCeremonyService()
         let actionCeremonies = ActionApprovalCeremonyService()
@@ -131,11 +143,13 @@ public enum RVDProcess {
         runtime.startHookLocalSpoolTimer()
         JudgeRuntime.bindLoadWait(JudgeRuntime.daemonLoadWait)
         let slot = ListenerSlot()
-        let watchdog = RVDLifecycle.watchdog(configuration: configuration, runtime: runtime) {
+        let shutdown: @Sendable () -> Void = {
             slot.listener?.stop()
             RVDLifecycle.persistAnalytics(analytics)
             Foundation.exit(0)
         }
+        let watchdog = RVDLifecycle.watchdog(
+            configuration: configuration, runtime: runtime, health: health, exit: shutdown)
         let listener = UnixEvaluateListener(
             runtime: runtime,
             watchdog: watchdog,
@@ -146,12 +160,13 @@ public enum RVDProcess {
         // Bound before the backoff wait, accepting after it, so hooks see a
         // slow rvd meanwhile, never a missing socket.
         try listener.bind()
-        RVDLifecycle.waitOutBackoff(backoff)
+        RVDLifecycle.waitOutBackoff(backoff, health: health?.log)
         if backoff.delay > .zero { listener.dropQueued() }
         listener.startAccepting()
         watchdog.start()
         RVDLifecycle.armStateMarker()
         RVDLifecycle.serving(backoff)
+        RVDLifecycle.startHealth(health, runtime: runtime, watchdog: watchdog, exit: shutdown)
         RunLoop.main.run()
     }
 }
@@ -174,10 +189,17 @@ enum RVDLifecycle {
     static func watchdog(
         configuration: RVDConfiguration,
         runtime: ServiceRuntime,
+        health: RVDHealthStart? = nil,
         exit: @escaping @Sendable () -> Void
     ) -> IdleWatchdog {
         let executable = ExecutableChangeProbe.running()
         let announced = OnceFlag()
+        let orderlyExit: @Sendable () -> Void = {
+            let reason: RVDStopReason = announced.isClaimed ? .replaced : .idle
+            health?.log.append(RVDHealthEvent(event: .stop, version: ProductVersion.semver, reason: reason.rawValue))
+            markOrderlyExit()
+            exit()
+        }
         return IdleWatchdog(
             seconds: configuration.idleExitSeconds,
             hasLiveGrants: { await runtime.hasLiveAllowOnceGrants() },
@@ -191,7 +213,7 @@ enum RVDLifecycle {
                 }
                 return true
             },
-            onFire: exit
+            onFire: orderlyExit
         )
     }
 
@@ -227,9 +249,12 @@ enum RVDLifecycle {
     /// listeners bound but not yet accepting.
     static func waitOutBackoff(
         _ plan: StartupBackoff.Plan,
+        health: RVDHealthLog? = nil,
         sleep: (Duration) -> Void = { Thread.sleep(forTimeInterval: Double($0.components.seconds)) }
     ) {
         guard plan.delay > .zero else { return }
+        health?.append(RVDHealthEvent(
+            event: .backoffWait, ms: RVDCallStats.milliseconds(plan.delay), count: plan.record.earlyExits))
         log("rvd: \(plan.record.earlyExits) early exits in a row; waiting "
             + "\(plan.delay.components.seconds)s before serving (rv service restart skips the wait)")
         sleep(plan.delay)
@@ -332,6 +357,8 @@ final class OnceFlag: Sendable {
     func claim() -> Bool {
         flag.exchange(true, ordering: .relaxed) == false
     }
+
+    var isClaimed: Bool { flag.load(ordering: .relaxed) }
 }
 
 private final class TimerSlot: @unchecked Sendable {

@@ -8,31 +8,41 @@ public struct LogFrame: Equatable, Sendable {
     /// Terminal columns, or nil for no limit: piped output keeps every
     /// cell whole, so `rv log | grep` sees full commands.
     public var columns: Int?
+    /// How long reading the logs took, shown grey as `[24ms]`; nil shows
+    /// no time.
+    public var seconds: Double?
 
-    public init(model: LogViewModel, columns: Int? = 80) {
+    public init(model: LogViewModel, columns: Int? = 80, seconds: Double? = nil) {
         self.model = model
         self.columns = columns
+        self.seconds = seconds
     }
 }
 
-/// Paints `rv log`: a `◆` heading with the count, one row per decision in
-/// fixed columns (time, agent, verdict, rule, command, code), a day line
-/// above rows from an earlier day, one summary line, then the next
-/// command. Columns are as wide as their widest cell, in terminal columns
-/// (`TerminalWidth`). When a row is too wide the command is cut first (to
-/// `minimumCommand`), then the rule (to `minimumRule`), then the code
-/// column goes, then the command is cut again; a cut cell ends in `…`. Lines of
-/// prose wrap. Without color the glyphs and words carry the meaning.
+/// Paints `rv log` in rv ink (`RVTheme.Ink`).
 ///
-/// Only the glyphs carry ink, as in v5c's rv term frame, through
-/// `Palette`: `✕` red (`deny`), `◐` amber (`mark`), `→` blue (`trace`),
-/// `◆` in the heading ink. Every word stays plain. `colorOffPalette`
-/// (piped, `NO_COLOR`, `TERM=dumb`) paints nothing.
+/// `rv log`: a grey `>` headline (`3 runs on this Mac, last 7 days`) with
+/// the time the read took, a runs table (run, agent, age, stopped: the
+/// stopped count red, would-stops amber `◐ n`, none a grey `–`), then any
+/// rows with no run in fixed columns, one grey summary line, and hints
+/// whose commands are blue. `rv log <run>`: a `◆ rv log <run> · <agent>`
+/// heading, then that run's rows.
+///
+/// Rows are fixed columns (time, agent, verdict, rule, command, code), a
+/// day line above rows from an earlier day. Columns are as wide as their
+/// widest cell, in terminal columns (`TerminalWidth`). When a row is too
+/// wide the command is cut first (to `minimumCommand`), then the rule (to
+/// `minimumRule`), then the code column goes, then the command is cut
+/// again; a cut cell ends in `…`. Lines of prose wrap. Without color
+/// (piped, `NO_COLOR`, `TERM=dumb`) every ink is the identity: the same
+/// words with no escapes.
 public struct LogRenderer: FrameRenderer {
     public init() {}
 
     static let indent = "  "
     static let gap = "  "
+    /// Between the runs table's columns.
+    static let runGap = "   "
     /// The command keeps this much while anything else can give.
     static let minimumCommand = 18
     /// The rule keeps this much: enough for a pack and the start of a name
@@ -40,62 +50,132 @@ public struct LogRenderer: FrameRenderer {
     static let minimumRule = 12
 
     public func render(_ frame: LogFrame, palette: Palette) -> [String] {
+        let ink = Ink(palette)
         let model = frame.model
-        let widths = Self.widths(model.rows, columns: frame.columns)
         let proseWidth = frame.columns.map { max(1, $0 - Self.indent.count) }
-        func prose(_ text: String) -> [String] {
-            Self.wrapped(text, width: proseWidth).map { Self.indent + $0 }
-        }
-        var lines = [""]
-        lines.append(heading(model, width: frame.columns.map { min($0, widths.total) } ?? widths.total, palette: palette))
-        lines.append("")
-        if let empty = model.emptyMessage {
-            lines += prose(empty)
+        let timing = frame.seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+        var lines: [String] = []
+        if case .one(_, let shortID, let agent)? = model.runMatch {
+            let words = "log " + DisplayedText.field(shortID) + " · " + DisplayedText.field(agent)
+            lines.append(ink.rv(words) + timing)
+            lines.append("")
+            if let empty = model.emptyMessage {
+                lines += Self.wrapped(empty, width: proseWidth).map { Self.indent + $0 }
+            } else {
+                lines += rows(model.rows, columns: frame.columns, palette: palette)
+            }
+        } else if model.runs.isEmpty, model.looseRows.isEmpty {
+            let empty = model.emptyMessage ?? model.runsHeadline + "."
+            lines.append(ink.hintMark + " " + empty + timing)
         } else {
-            var day: String?
-            for row in model.rows {
-                if let label = row.dayLabel, label != day {
-                    day = label
-                    lines.append(Self.indent + label)
-                }
-                lines.append(self.row(for: row, widths: widths, palette: palette))
-                if let star = firstSaveLine(row, widths: widths, columns: frame.columns, palette: palette) {
-                    lines.append(star)
-                }
+            lines.append(ink.hintMark + " " + model.runsHeadline + timing)
+            if model.runs.isEmpty == false {
+                lines.append("")
+                lines += runsTable(model.runs, columns: frame.columns, ink: ink)
+            }
+            if model.looseRows.isEmpty == false {
+                lines.append("")
+                if model.runs.isEmpty == false { lines.append(Self.indent + ink.detail("with no run")) }
+                lines += rows(model.looseRows, columns: frame.columns, palette: palette)
             }
         }
         if model.ledgerOff == false, model.rows.isEmpty == false || model.judgeNotesHidden > 0 {
             lines.append("")
-            lines += Self.summaryLines(model.summaryParts, width: proseWidth).map { Self.indent + $0 }
+            lines += Self.summaryLines(model.summaryParts, width: proseWidth).map { Self.indent + ink.detail($0) }
         }
         if let skipped = model.skippedNote {
-            lines += prose(skipped)
+            lines += Self.wrapped(skipped, width: proseWidth).map { Self.indent + ink.detail($0) }
         }
-        if let next = model.next {
+        let hints = hints(model, ink: ink)
+        if hints.isEmpty == false {
             lines.append("")
-            // v5c: the → glyph blue; the command and the reason plain.
-            let command = CommandVocabulary.Glyph.next.rawValue + " " + next.command
-            let painted = Self.indent
-                + paint(CommandVocabulary.Glyph.next.rawValue, slot: palette.trace, reset: palette.reset) + " "
-                + next.command
-            let oneLine = Self.indent.count + TerminalWidth.of(command) + 3 + TerminalWidth.of(next.why)
-            if let columns = frame.columns, oneLine > columns {
-                lines.append(painted)
-                lines.append(Self.indent + "  " + next.why)
-            } else {
-                lines.append(painted + "   " + next.why)
-            }
+            lines += hints
         }
         return lines
     }
 
-    private func heading(_ model: LogViewModel, width: Int, palette: Palette) -> String {
-        let left = CommandVocabulary.Glyph.rv.rawValue + " " + model.spanLabel
-        let right = model.rows.isEmpty ? "" : model.countLabel
-        let room = max(2, width - Self.indent.count - TerminalWidth.of(left) - TerminalWidth.of(right))
-        let glyph = paint(CommandVocabulary.Glyph.rv.rawValue, slot: palette.heading, reset: palette.reset)
-        return Self.indent + glyph + " " + model.spanLabel
-            + (right.isEmpty ? "" : String(repeating: " ", count: room) + right)
+    /// `> One run in full: rv log cc8a1  · your week: rv log week`, then
+    /// `> Every row, judge notes too: rv log --all` when rows are hidden.
+    private func hints(_ model: LogViewModel, ink: Ink) -> [String] {
+        let log = CommandVocabulary.program + " log"
+        var lines: [String] = []
+        if model.runMatch == nil, model.rows.isEmpty == false || model.judgeNotesHidden > 0 {
+            let week = "your week: " + ink.command(log + " week")
+            if let first = model.runs.first {
+                lines.append(ink.hint("One run in full:", command: log + " " + LogViewModel.runWord(first.shortID))
+                    + "  · " + week)
+            } else {
+                lines.append(ink.hintMark + " Your week: " + ink.command(log + " week"))
+            }
+        }
+        if let next = model.next {
+            let why = next.why.prefix(1).uppercased() + next.why.dropFirst()
+            lines.append(ink.hint(why + ":", command: next.command))
+        }
+        if case .one? = model.runMatch {
+            lines.append(ink.hint("Every run:", command: log))
+        }
+        return lines
+    }
+
+    /// The runs table: a grey header, then one line per run.
+    private func runsTable(_ runs: [LogRunSummary], columns: Int?, ink: Ink) -> [String] {
+        let header = ["run", "agent", "age"]
+        let cells = runs.map { [DisplayedText.field($0.shortID), DisplayedText.field($0.agent), $0.age] }
+        var widths = header.map(TerminalWidth.of)
+        for row in cells {
+            for (index, cell) in row.enumerated() { widths[index] = max(widths[index], TerminalWidth.of(cell)) }
+        }
+        func lead(_ row: [String]) -> String {
+            zip(row, widths).map { TerminalWidth.pad($0, to: $1) }.joined(separator: Self.runGap)
+        }
+        var lines = [Self.indent + ink.detail(lead(header) + Self.runGap + "stopped")]
+        for (run, row) in zip(runs, cells) {
+            var plain: [String] = []
+            var painted: [String] = []
+            if run.stopped > 0 {
+                plain.append("\(run.stopped)")
+                painted.append(ink.bad("\(run.stopped)"))
+            }
+            if run.wouldStop > 0 {
+                plain.append("◐ \(run.wouldStop)")
+                painted.append(ink.warn("◐ \(run.wouldStop)"))
+            }
+            let start = Self.indent + lead(row) + Self.runGap
+            var line = start + (painted.isEmpty ? ink.detail("–") : painted.joined(separator: " "))
+            let used = TerminalWidth.of(start) + (plain.isEmpty ? 1 : TerminalWidth.of(plain.joined(separator: " ")))
+            if let text = run.firstSave {
+                // The star in the heading ink, the words plain, cut to fit.
+                let star = LogFirstSave.star
+                let room = columns.map { $0 - used - Self.runGap.count } ?? Int.max
+                if room > TerminalWidth.of(star) {
+                    let shown = room == Int.max ? text : TerminalWidth.clip(text, to: room)
+                    line += Self.runGap + (shown.hasPrefix(star)
+                        ? paint(star, slot: ink.palette.heading, reset: ink.palette.reset) + shown.dropFirst(star.count)
+                        : shown)
+                }
+            }
+            lines.append(line)
+        }
+        return lines
+    }
+
+    /// Rows in fixed columns, a day line above rows from an earlier day.
+    private func rows(_ rows: [LogRow], columns: Int?, palette: Palette) -> [String] {
+        let widths = Self.widths(rows, columns: columns)
+        var lines: [String] = []
+        var day: String?
+        for row in rows {
+            if let label = row.dayLabel, label != day {
+                day = label
+                lines.append(Self.indent + label)
+            }
+            lines.append(self.row(for: row, widths: widths, palette: palette))
+            if let star = firstSaveLine(row, widths: widths, columns: columns, palette: palette) {
+                lines.append(star)
+            }
+        }
+        return lines
     }
 
     private func row(for row: LogRow, widths: Widths, palette: Palette) -> String {

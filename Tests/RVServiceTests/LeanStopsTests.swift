@@ -7,7 +7,7 @@ import Testing
 
 /// The lean launch stop list (`guard.stops` unset): what runs and is logged
 /// as would-stop, and the consensus core that still stops on every agent.
-@Suite("Lean stop list")
+@Suite("Lean stop list", .timeLimit(.minutes(4)))
 struct LeanStopsTests {
     static let now = Date(timeIntervalSince1970: 1_700_000_000)
 

@@ -89,11 +89,16 @@ const char *rv_hook_failure_rule(enum RvHookFailure failure);
 /* Constant rv command the owner runs for the failure class (`rv doctor`). */
 const char *rv_hook_failure_fix(enum RvHookFailure failure);
 
+/* Constant `again` line for the failure class, or NULL: only UNREACHABLE
+ * and TIMEOUT (rvd down or slow) say the stop is temporary and to retry in
+ * about 5 seconds. The rendering stays a stop either way. */
+const char *rv_hook_failure_again(enum RvHookFailure failure);
+
 /* Longest first name printed, in bytes (`OwnerName.maxBytes`). */
 #define RV_OWNER_NAME_MAX 32
 
 /* Longest plain stop text. */
-#define RV_HOOK_STOP_TEXT_MAX 256
+#define RV_HOOK_STOP_TEXT_MAX 384
 
 /* The first word of `gecos`'s first comma field into `out` when it is a
  * plain name (`OwnerName` in RVDomain: 1-32 bytes, uppercase first
@@ -102,10 +107,17 @@ const char *rv_hook_failure_fix(enum RvHookFailure failure);
 int rv_owner_first_name(const char *gecos, char *out, size_t cap);
 
 /* The plain stop text for `failure` (B1 shape, real newlines):
- * `✕ Stopped   (<rule>)`, `why     <why>`, `who     ask <owner> to run  <fix>`.
+ * `✕ Stopped   (<rule>)`, `why     <why>`, for a down or slow rvd
+ * `again   <again>`, then `who     ask <owner> to run  <fix>`.
  * `owner` must already be a first name the rule accepts; NULL or anything
  * else says "your user". 0 on success, -1 when `cap` is too small. */
 int rv_hook_stop_text(enum RvHookFailure failure, const char *owner, char *out, size_t cap);
+
+/* 1 when the hook stops the command because of rvd itself (down, slow,
+ * dropped, stopped, untrusted, unreadable reply) and so leaves a miss
+ * note (rvd_state.h): every class but INPUT, unless the rendering is the
+ * observe step-aside or a native ask (the person decides). Pure. */
+int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, enum RvWhenDown mode);
 
 /* Fills `out` (stdout text, stderr text, exit code). 0 on success, -1 on
  * a NULL argument or a buffer overflow (callers then fail closed). */

@@ -142,7 +142,9 @@ package enum HostAdapterResources {
         case .grok:
             bytes = PackageResources.rv_json_tmpl
         case .pi:
-            bytes = PackageResources.rv_guard_ts_tmpl
+            // The rv package's index.ts lives in RVDomain (`PiPackage`) so
+            // box staging reads the same text.
+            bytes = Array(PiPackage.indexTemplate.utf8)
         case .opencode:
             bytes = PackageResources.rv_guard_js_tmpl
         case .openclaw:
@@ -183,19 +185,38 @@ package enum HostAdapterResources {
         }
     }
 
-    /// Returns the OpenClaw package manifest (`package.json`).
+    /// Returns the OpenClaw or Pi package manifest (`package.json`).
     package static func loadPackageManifest(
         for host: HookHost
     ) throws(HostAdapterResourceError) -> String {
-        guard host == .openclaw else {
+        switch host {
+        case .openclaw:
+            return try loadCompanion(PackageResources.openclaw_package_json, host: host)
+        case .pi:
+            return try loadCompanion(Array(PiPackage.manifest.utf8), host: host)
+        case .grok, .opencode, .claude, .hermes, .codex, .cursor, .antigravity, .muse:
             throw HostAdapterResourceError.missingTemplate(host)
         }
-        return try loadCompanion(PackageResources.openclaw_package_json, host: host)
     }
 
     /// Returns the OpenCode TUI Ask companion (`rv-guard-tui.js`).
     package static func loadOpenCodeTuiPlugin() throws(HostAdapterResourceError) -> String {
         try loadCompanion(PackageResources.rv_guard_tui_js, host: .opencode)
+    }
+
+    /// rv's OpenCode 2 TUI part (`tui.js`): the rv panel, footer, `/rv`
+    /// and stop toasts, reading the server part's state over the plugin
+    /// RPC `rv`. OpenCode finds it beside a plugin directory's server part
+    /// (`packages/plugin/src/host.ts`, the `tui` entry).
+    package static func loadOpenCodeTui() throws(HostAdapterResourceError) -> String {
+        try loadCompanion(PackageResources.rv_tui_js, host: .opencode)
+    }
+
+    /// The host's `plugins/rv-tui/index.js`: a server part that does
+    /// nothing, so OpenCode 2 lists the directory as a plugin and loads its
+    /// `tui.js`. The guard itself stays `plugins/rv-guard.js`.
+    package static func loadOpenCodeTuiServer() throws(HostAdapterResourceError) -> String {
+        try loadCompanion(PackageResources.rv_tui_server_js, host: .opencode)
     }
 
     private static func loadCompanion(

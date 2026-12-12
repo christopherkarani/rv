@@ -9,7 +9,7 @@ import RVPolicy
 /// The hook-local evaluator writes the decision-log row rvd would write for
 /// a call it answers itself, so `rv term` sees calls rvd never hears about,
 /// and writes none for a call it hands to rvd.
-@Suite("Hook-local decision log")
+@Suite("Hook-local decision log", .timeLimit(.minutes(3)))
 struct LocalHookDecisionLogTests {
     @Test func aLocalAllowIsLogged() async throws {
         let fixture = try LocalHookFixture()

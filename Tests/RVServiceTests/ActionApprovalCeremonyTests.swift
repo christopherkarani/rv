@@ -10,7 +10,7 @@ import Testing
 /// UI completion binding, deny semantics, and consume-once resume. Validity
 /// is driven by controllable fake RPCs; these tests do not prove platform
 /// role assignment or transport authenticity.
-@Suite("Action approval ceremony logic")
+@Suite("Action approval ceremony logic", .timeLimit(.minutes(3)))
 struct ActionApprovalCeremonyTests {
     private func peer(
         role: TrustedRVComponentRole? = .workspaceHost,

@@ -35,6 +35,7 @@ public enum ExitStatus: Int32, CaseIterable, Sendable {
         Kept(code: EX_DATAERR, name: "EX_DATAERR (65)", why: "config.json unreadable and setup data errors; setup and install scripts read sysexits"),
         Kept(code: EX_UNAVAILABLE, name: "EX_UNAVAILABLE (69)", why: "setup and service restart: rvd or launchd unavailable"),
         Kept(code: EX_SOFTWARE, name: "EX_SOFTWARE (70)", why: "setup and host mode internal errors"),
+        Kept(code: EX_TEMPFAIL, name: "EX_TEMPFAIL (75)", why: "rv setup: rvd did not answer within 10 s; install.sh puts the old version back after an upgrade on it"),
         Kept(code: EX_CANTCREAT, name: "EX_CANTCREAT (73)", why: "setup cannot write hooks, plists or config"),
         Kept(code: EX_IOERR, name: "EX_IOERR (74)", why: "a config change rv could not record in the audit log"),
         Kept(code: EX_NOPERM, name: "EX_NOPERM (77)", why: "owner confirmation refused (Touch ID, password, no terminal); OwnerConfirmation, F owns it"),

@@ -116,6 +116,18 @@ package struct LocalHookDecider: Sendable {
     package func decide(
         host: HookHost, stdin: String, started: ContinuousClock.Instant = .now
     ) async -> LocalHookOutcome {
+        // rv's own proof call: the same decision, kept out of the records
+        // when it is a deny (`HookProofGate`).
+        let quiet = HookProofGate.isQuiet(
+            host: host, stdin: stdin, configDirectory: RVPolicyPaths.configDirectory(home: home), now: clock())
+        return await HookProofGate.$quiet.withValue(quiet) {
+            await decideBound(host: host, stdin: stdin, started: started)
+        }
+    }
+
+    private func decideBound(
+        host: HookHost, stdin: String, started: ContinuousClock.Instant
+    ) async -> LocalHookOutcome {
         let codec = productionHostCodec(host)
         switch codec.decode(stdin) {
         case .malformed:
@@ -195,11 +207,14 @@ package struct LocalHookDecider: Sendable {
     /// enforced deny whose audit row could not be written escalates, having
     /// written nothing, so rvd answers and records it.
     private func record(_ live: Run, deadline: ContinuousClock.Instant) -> LocalHookOutcome {
+        // A quiet proof call's deny leaves no denial row, decision-log row
+        // or analytics count; anything else it decided is recorded.
+        let hidden = HookProofGate.quiet && live.decisionRow?.verdict == .denied
         let recorded = GatedEvaluate.performBounded(
-            live.effects, home: home, deadline: deadline, auditFloor: Self.auditFloor,
+            HookProofGate.quieted(live.effects), home: home, deadline: deadline, auditFloor: Self.auditFloor,
             escalateUnrecordedDeny: live.guardMode != .observe)
         if recorded.unrecordedDeny { return .escalate(.auditUnwritten) }
-        let decision = live.analytics.flatMap { kind in
+        let decision = hidden ? nil : live.analytics.flatMap { kind in
             AnalyticsPreferences.load(
                 configData: readRegularFile(AnalyticsPaths(
                     configDirectory: RVPolicyPaths.configDirectory(home: home)).configFile)
@@ -209,7 +224,7 @@ package struct LocalHookDecider: Sendable {
         HookLocalSpool.write(
             HookLocalSpool.Batch(decision: decision, drops: recorded.drops, audits: recorded.audits),
             home: home, lockTimeout: min(HookLocalSpool.lockTimeout, left))
-        if let row = live.decisionRow { logDecision(row, deadline: deadline) }
+        if let row = live.decisionRow, hidden == false { logDecision(row, deadline: deadline) }
         return live.outcome
     }
 

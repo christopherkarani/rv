@@ -4,6 +4,7 @@ import RVDomain
 import RVIPC
 @testable import RVCLI
 
+@Suite(.timeLimit(.minutes(5)))
 struct ServiceClientIPCCallTests {
     private let resetHard = ShellCommand(rawValue: "git reset --hard")
 

@@ -1,5 +1,6 @@
 import Foundation
 import RVIsolation
+import RVTheme
 
 /// Why close published nothing. Any refused publish is the end of the
 /// box: the host keeps its volume as a disk image (`retainedImage`) and
@@ -35,6 +36,8 @@ struct BoxDoneMachine {
     var write: (String) -> Void
     /// Closes the box: publish, then detach. Nil when it closed.
     var close: () -> BoxCloseRefusal?
+    /// rv ink for what `write` and `ask` show; colour off by default.
+    var ink: Ink = Ink(colorOffPalette)
 }
 
 /// The functional shell of the review on the way home: scan, show, ask,
@@ -58,11 +61,11 @@ enum BoxDoneFlow {
     static func run(_ machine: BoxDoneMachine) -> Outcome {
         if stopsForRunning(machine) { return .keptInBox }
         guard var review = scan(machine) else { return .failed }
-        machine.write(BoxDoneRender.review(review, agent: machine.agent, now: machine.now(), home: machine.home))
+        machine.write(BoxDoneRender.review(review, agent: machine.agent, now: machine.now(), home: machine.home, ink: machine.ink))
         machine.write(BoxDoneRender.earlierTrash(earlierTrash(machine)))
         if blocks(review, machine) { return .keptInBox }
         guard machine.isTerminal else {
-            machine.write(BoxDoneRender.notAsked)
+            machine.write(BoxDoneRender.notAsked(machine.ink))
             return .keptInBox
         }
         var choice = BoxHomeChoice.keepAll
@@ -71,8 +74,8 @@ enum BoxDoneFlow {
         // dropped whatever the answer, so close without asking.
         while review.items.isEmpty == false {
             machine.dropTypedAhead()
-            guard let asked = self.choice(review, ask: machine.ask) else {
-                machine.write(BoxDoneRender.keptInBox)
+            guard let asked = self.choice(review, ink: machine.ink, ask: machine.ask) else {
+                machine.write(BoxDoneRender.keptInBox(machine.ink))
                 return .keptInBox
             }
             choice = asked
@@ -87,7 +90,7 @@ enum BoxDoneFlow {
             round += 1
             review = again
             machine.write(BoxDoneRender.changedWhileAsked)
-            machine.write(BoxDoneRender.review(review, agent: machine.agent, now: machine.now(), home: machine.home))
+            machine.write(BoxDoneRender.review(review, agent: machine.agent, now: machine.now(), home: machine.home, ink: machine.ink))
             if blocks(review, machine) { return .keptInBox }
             choice = .keepAll
         }
@@ -100,6 +103,7 @@ enum BoxDoneFlow {
             return .failed
         }
         let plan = BoxHomecoming.plan(review, choice: choice)
+        let applying = machine.now()
         let trash: BoxTrashEntry?
         switch BoxHomecomingApply.apply(
             plan, savedRoot: machine.source.savedRoot, boxRoot: machine.boxRoot,
@@ -140,7 +144,8 @@ enum BoxDoneFlow {
             machine.write(BoxDoneRender.closeRefused(refused, trash: trash))
             return .failed
         }
-        machine.write(BoxDoneRender.done(plan))
+        machine.write(BoxDoneRender.done(
+            plan, seconds: machine.now().timeIntervalSince(applying), ink: machine.ink))
         return .home(plan)
     }
 
@@ -178,7 +183,7 @@ enum BoxDoneFlow {
     private static func stopsForRunning(_ machine: BoxDoneMachine) -> Bool {
         let running = machine.running()
         guard running > 0 else { return false }
-        machine.write(BoxDoneRender.stillRunning(running))
+        machine.write(BoxDoneRender.stillRunning(running, ink: machine.ink))
         return true
     }
 
@@ -208,8 +213,10 @@ enum BoxDoneFlow {
 
     /// The answer to the one question (Enter is yes); nil keeps everything
     /// in the box.
-    static func choice(_ review: BoxReview, ask: (String) -> String?) -> BoxHomeChoice? {
-        switch normalized(ask(BoxDoneRender.question)) {
+    static func choice(
+        _ review: BoxReview, ink: Ink = Ink(colorOffPalette), ask: (String) -> String?
+    ) -> BoxHomeChoice? {
+        switch normalized(ask(BoxDoneRender.question(review, ink: ink))) {
         case "", "y", "yes":
             return .keepAll
         case "d", "drop":
@@ -217,7 +224,7 @@ enum BoxDoneFlow {
         case "p", "pick":
             var kept = Set<String>()
             for item in review.items {
-                switch normalized(ask(BoxDoneRender.pickQuestion(item))) {
+                switch normalized(ask(BoxDoneRender.pickQuestion(item, ink: ink))) {
                 case "y", "yes": kept.insert(item.id)
                 case nil: return nil
                 default: break

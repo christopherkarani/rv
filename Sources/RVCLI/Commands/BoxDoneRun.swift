@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVTheme
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Glibc)
@@ -93,7 +94,8 @@ enum BoxDoneRun {
                 case .failure(let error):
                     return BoxCloseRefusal(reason: WorkspaceCommandRun.text(error), retainedImage: nil)
                 }
-            }
+            },
+            ink: Ink(stdoutPalette)
         )
         switch BoxDoneFlow.run(machine) {
         case .home, .keptInBox: return

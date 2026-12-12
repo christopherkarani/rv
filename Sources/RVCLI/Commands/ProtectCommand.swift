@@ -6,7 +6,9 @@ import RVPolicy
 import RVService
 
 /// `rv protect <tool>` and `rv protect <tool> off` (G6, Packs v6b): the
-/// everyday front door for packs. Plain tool names (`redis`, `terraform`),
+/// everyday front door for packs, and since the second cut (Chris,
+/// 2026-12-10) for rules too: `rv protect "never force push to main"` is
+/// `rv rule "never force push to main"`, which only ever tightens. Plain tool names (`redis`, `terraform`),
 /// typos get the nearest name. Adding protection asks nobody, so an agent
 /// can add it before risky work; the output offers the undo. Turning it
 /// off needs the owner check (Touch ID or the login password), like
@@ -14,10 +16,10 @@ import RVService
 struct Protect: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: CommandVocabulary.Command.protect.rawValue,
-        abstract: "Protect a tool (redis, terraform, docker...). Add off to remove it."
+        abstract: "Protect a tool (redis, terraform...) or say a rule in a sentence. Add off to remove a tool."
     )
 
-    @Argument(help: "A tool name, such as redis or terraform, then off to remove protection.")
+    @Argument(help: "A tool name, such as redis or terraform, then off to remove protection; or a rule in a sentence.")
     var words: [String] = []
 
     @Flag(name: .customLong("propose"), help: "With off: send it to the owner as a proposal instead of asking now.")
@@ -35,6 +37,13 @@ struct Protect: AsyncParsableCommand {
             tools = try ProtectTools.current(home: CLIProcess.home())
         } catch {
             try CommandContext.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+        }
+        // A sentence is a rule: `rv rule` compiles, tests and saves it, and
+        // refuses anything looser. A known tool name always wins.
+        if let sentence = request.sentence(knownTool: { if case .found = tools.resolve($0) { true } else { false } }) {
+            var rule = try RuleAdd.parse([sentence])
+            try await rule.run()
+            return
         }
         // A multi-word name (`docker compose`, `github actions`) must be a
         // name rv knows as written; anything else is two tools.
@@ -111,12 +120,27 @@ struct ProtectRequest: Equatable {
     /// The names joined by a space: what `ProtectTools.resolve` looks up.
     var tool: String { names.joined(separator: " ") }
 
+    /// The words as a rule sentence, or nil when they name a tool: one
+    /// quoted word with a space, or three words or more, that is not a
+    /// tool rv knows (`docker compose` stays a tool). Never with `off`:
+    /// removing goes through the tool path and its owner check.
+    func sentence(knownTool: (String) -> Bool) -> String? {
+        guard off == false, knownTool(tool) == false else { return nil }
+        let quoted = names.count == 1 && names[0].contains(" ")
+        guard quoted || names.count >= Self.sentenceWords else { return nil }
+        return tool
+    }
+
+    /// Unquoted words that read as a sentence, not one tool.
+    static let sentenceWords = 3
+
     init(words: [String]) throws {
         off = words.contains(Self.offWord)
         names = words.filter { $0 != Self.offWord }
         guard names.isEmpty == false else {
             let program = CommandVocabulary.Command.protect.invocation
-            throw Refusal(message: "rv: name a tool to protect, such as redis or terraform.\n→ \(program) TOOL\n")
+            throw Refusal(
+                message: "rv: name a tool to protect, such as redis or terraform, or say a rule.\n→ \(program) TOOL\n")
         }
     }
 }

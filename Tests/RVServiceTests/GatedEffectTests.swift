@@ -12,7 +12,7 @@ import Synchronization
 /// asks for, in what order, with what content. Most cases pass no home, so
 /// nothing touches disk; the one that needs dropped repo literals uses a temp
 /// home and checks that only `perform` writes.
-@Suite("Gated effects as values")
+@Suite("Gated effects as values", .timeLimit(.minutes(3)))
 struct GatedEffectTests {
     private static let now = Date(timeIntervalSince1970: 1_800_000_000)
     // Not `rm -rf ~`: that also removes rv's install, which observe never relaxes.

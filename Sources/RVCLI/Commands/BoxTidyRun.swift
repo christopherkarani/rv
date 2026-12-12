@@ -68,7 +68,7 @@ enum BoxTidyRun {
     #if os(macOS)
     /// `hdiutil detach <device>`, never `-force`: an image something still
     /// uses stays attached. Bounded, since DiskArbitration can wedge.
-    private static func detach(_ device: String) -> Bool {
+    static func detach(_ device: String) -> Bool {
         guard device.hasPrefix("/dev/disk"), device.contains("\0") == false else { return false }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")

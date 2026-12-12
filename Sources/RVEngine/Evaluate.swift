@@ -187,6 +187,7 @@ private func pinBehindPackDeny(
     }
     if SelfProtectionGuard.weakensPolicy(command) {
         return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
+            .causedBy(SelfProtectionGuard.cause(command))
     }
     return result
 }
@@ -467,7 +468,7 @@ private func floorSelfProtection(_ command: ShellCommand, _ result: EvaluationRe
     return EvaluationResult(
         outcome: .indeterminate(.selfProtection),
         matchingView: result.matchingView
-    )
+    ).causedBy(SelfProtectionGuard.cause(command))
 }
 
 private func withMatchingView(_ result: EvaluationResult, _ matchingView: MatchingView) -> EvaluationResult {

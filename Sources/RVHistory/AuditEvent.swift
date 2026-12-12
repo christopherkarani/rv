@@ -29,6 +29,9 @@ public enum AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
         /// bytes counted, asked past the limit, allowed, refused. `detail.bytes`
         /// is the count at that moment; never content.
         case egressUpload = "egress.upload"
+        /// The first call a runtime's proxy dialed to an external host, once per
+        /// host per proxy. `detail.port` only; never a path, header or body.
+        case egressAllowed = "egress.allowed"
         case admission = "admission"
         case runtimeSession = "runtime.session"
         case runtimeStarted = "runtime.started"
@@ -90,6 +93,7 @@ public enum AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
     public static let egressDenied: AuditEventKind = .fixed(.egressDenied)
     public static let egressObserved: AuditEventKind = .fixed(.egressObserved)
     public static let egressUpload: AuditEventKind = .fixed(.egressUpload)
+    public static let egressAllowed: AuditEventKind = .fixed(.egressAllowed)
     public static let admission: AuditEventKind = .fixed(.admission)
     public static let runtimeSession: AuditEventKind = .fixed(.runtimeSession)
     public static let runtimeStarted: AuditEventKind = .fixed(.runtimeStarted)

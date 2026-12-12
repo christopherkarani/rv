@@ -165,12 +165,19 @@ private func fixtureLoginHome() throws -> URL {
         let config = try String(contentsOfFile: layout.openCodeConfig, encoding: .utf8)
         #expect(config.contains("rv-guard-tui-ask"))
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
+        // OpenCode 2's rv panel: a plugin directory beside rv-guard.js.
+        let tuiPart = layout.openCodeDirectory + "/plugins/rv-tui"
+        #expect(try String(contentsOfFile: tuiPart + "/tui.js", encoding: .utf8)
+            == (try HostAdapterResources.loadOpenCodeTui()))
+        #expect(try String(contentsOfFile: tuiPart + "/index.js", encoding: .utf8).contains("id: \"rv-tui\""))
+        #expect(try String(contentsOfFile: tuiPart + "/package.json", encoding: .utf8).contains("\"module\""))
 
         let uninstall = SetupRun.uninstall(env(home: home, launchctl: launchctl))
         #expect(uninstall.exitCode == 0)
         #expect(FileManager.default.fileExists(atPath: layout.openCodePlugin) == false)
         #expect(FileManager.default.fileExists(atPath: layout.openCodeTuiPlugin) == false)
         #expect(FileManager.default.fileExists(atPath: layout.openCodeTuiAskPackage) == false)
+        #expect(FileManager.default.fileExists(atPath: tuiPart) == false)
         #expect(FileManager.default.fileExists(atPath: layout.openCodeConfig) == false)
     }
 }
@@ -199,6 +206,64 @@ private func fixtureLoginHome() throws -> URL {
         #expect(FileManager.default.fileExists(atPath: layout.openClawPlugin) == false)
         #expect(FileManager.default.fileExists(atPath: directory + "/openclaw.plugin.json") == false)
         #expect(FileManager.default.fileExists(atPath: directory + "/package.json") == false)
+    }
+}
+
+@Test func setup_piOnly_writesThePackageFolderAndRetiresTheOldGuard() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
+        // rv's old single-file guard, and a foreign extension beside it.
+        let extensions = (layout.piLegacyGuard as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: extensions, withIntermediateDirectories: true)
+        let legacy = "spawn(RV_BINARY, [\"hook\", \"--host\", host]); const T = \"rv-decision\";\n"
+        try legacy.write(toFile: layout.piLegacyGuard, atomically: true, encoding: .utf8)
+        let foreign = extensions + "/mine.ts"
+        try "export default function () {}\n".write(toFile: foreign, atomically: true, encoding: .utf8)
+
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
+        #expect(outcome.exitCode == 0)
+        let index = try String(contentsOfFile: layout.piExtension, encoding: .utf8)
+        #expect(index == (try HookHost.pi.adapterResource().rendered(rvPath: "/tmp/rv-bin/rv")))
+        #expect(index == PiPackage.index(rvBinary: "/tmp/rv-bin/rv"))
+        #expect(layout.piExtension.hasSuffix("/.pi/agent/extensions/rv/index.ts"))
+        let manifest = try String(contentsOfFile: layout.piPackageManifest, encoding: .utf8)
+        #expect(manifest == PiPackage.manifest)
+        #expect(manifest.contains("\"./index.ts\""))
+        let context = try String(contentsOfFile: layout.piPackageContext, encoding: .utf8)
+        #expect(context == "{\"mode\":\"host\",\"rvBinary\":\"/tmp/rv-bin/rv\"}\n")
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard) == false)
+        #expect(FileManager.default.fileExists(atPath: foreign))
+
+        let uninstall = SetupRun.uninstall(env(home: home, launchctl: launchctl))
+        #expect(uninstall.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: layout.piPackageDirectory) == false)
+        #expect(FileManager.default.fileExists(atPath: foreign))
+    }
+}
+
+@Test func setup_piLeavesAForeignRvGuardTs() throws {
+    try withTempHome { home, layout, launchctl in
+        let extensions = (layout.piLegacyGuard as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: extensions, withIntermediateDirectories: true)
+        try "// someone else's guard\n".write(toFile: layout.piLegacyGuard, atomically: true, encoding: .utf8)
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl))
+        #expect(outcome.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: layout.piExtension))
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard))
+        _ = SetupRun.uninstall(env(home: home, launchctl: launchctl))
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard))
+    }
+}
+
+@Test func uninstall_removesAnOldPiGuardWithNoPackage() throws {
+    try withTempHome { home, layout, launchctl in
+        let extensions = (layout.piLegacyGuard as NSString).deletingLastPathComponent
+        try FileManager.default.createDirectory(atPath: extensions, withIntermediateDirectories: true)
+        let legacy = "spawn(RV_BINARY, [\"hook\", \"--host\", host]); const T = \"rv-decision\";\n"
+        try legacy.write(toFile: layout.piLegacyGuard, atomically: true, encoding: .utf8)
+        let uninstall = SetupRun.uninstall(env(home: home, launchctl: launchctl))
+        #expect(uninstall.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: layout.piLegacyGuard) == false)
     }
 }
 
@@ -1396,7 +1461,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stdout.isEmpty)
         #expect(outcome.stderr == "rv setup failed: rvd did not answer within 10 seconds of starting the service\n"
             + "no hooks were wired: rv wires agent hooks only once rvd answers\n"
@@ -1436,7 +1501,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl, rvPath: rv.path)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
             "no new hooks were wired; hooks already wired before this run (grok) were left in place, "
                 + "so those agents are blocked until rvd answers"))
@@ -1459,7 +1524,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl, rvPath: rv.path)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
             "hooks already wired before this run (grok) were left in place, "
                 + "so in observe mode those agents' tool calls run unchecked until rvd answers"))

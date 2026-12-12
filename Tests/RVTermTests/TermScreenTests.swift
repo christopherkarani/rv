@@ -41,34 +41,53 @@ struct TermScreenTests {
     @Test func theTopRowHasTheTabsTheModeAndTheTime() {
         let lines = Self.text(Self.watchingDay())
         print(lines.joined(separator: "\n"))
-        #expect(lines[0].hasPrefix("  ◆ rv"))
-        #expect(lines[0].contains(" 1 Glance   2 Stream   3 Needs you "))
-        #expect(lines[0].hasSuffix(" ◐ watching   08:00"))
+        #expect(lines[0].hasPrefix(" ◆ rv / this Mac"))
+        #expect(lines[0].contains("Glance    Stream    Needs you"))
+        #expect(lines[0].hasSuffix("● rv on  08:00"))
+        #expect(lines[1].contains("━━━━━━"))
         #expect(lines.count == 24)
         #expect(lines.allSatisfy { $0.count <= 80 })
     }
 
-    @Test func calmGlanceIsOneCentredSentence() {
+    @Test func calmGlanceLeadsWithOneSentence() {
         var state = Self.watchingDay()
         state.guardOffer = .comesNext
         let lines = Self.text(state)
         let headline = lines.first { $0.contains("Nothing needs you.") }
         #expect(headline?.trimmingCharacters(in: .whitespaces) == "Nothing needs you.")
-        #expect(headline.map { $0.prefix(while: { $0 == " " }).count } == (80 - 18) / 2)
+        #expect(headline.map { $0.prefix(while: { $0 == " " }).count } == 3)
         #expect(lines.contains { $0.contains("3 commands checked today  ·  1 would have been stopped") })
-        #expect(lines.contains { $0.contains("1 agent working") })
-        #expect(lines.contains { $0.contains("git reset --har… ◐") })
-        #expect(lines.contains { $0.contains("30 min ago") && $0.hasSuffix("now ●") })
-        #expect(lines.contains { $0.contains("claude   swift build   ✓") })
+        #expect(lines.contains { $0.hasPrefix("   Last 30 min   ··") && $0.hasSuffix("◐···•·  2 ran · 1 ◐ · 0 ✕") })
+        #expect(lines.contains { $0.contains("07:30") && $0.contains("07:45") && $0.hasSuffix("now") })
+        #expect(lines.contains { $0 == "   Would stop    ◐ rewriting git history" })
+        #expect(lines.contains { $0.contains("latest 07:55  git reset --hard HEAD~3   w why") })
         #expect(lines.contains { $0.contains("◐ Ready to guard   rv would have stopped 1 command this week") })
         #expect(lines[23].contains("space stream   G start guarding   ? keys"))
     }
 
-    @Test func theRiverIsBrailleWithABaseline() {
-        let lines = Self.text(Self.watchingDay())
-        let river = lines.filter { $0.unicodeScalars.contains { (0x2800...0x28FF).contains($0.value) } }
-        #expect(river.count >= 1)
-        #expect(river.last.map { $0.trimmingCharacters(in: .whitespaces).count } == 72)
+    @Test func thePulseIsOneDotPerMinuteAndReasonsAreWords() {
+        var state = Self.watchingDay()
+        let wide = Self.text(state, width: 132, height: 30)
+        #expect(wide.contains { $0.contains("· ◐ · · · • ·   2 ran · ◐ 1 would stop · ✕ 0 stopped") })
+        #expect(!wide.contains { $0.unicodeScalars.contains { (0x2800...0x28FF).contains($0.value) } })
+        // A new would-stop lights up, then settles; w explains it.
+        state.absorb(decisions: [Self.decision(-1, "cp a ~/elsewhere", rule: "builtin.action:out-of-repo-write")],
+                     now: Self.now, calendar: Self.calendar)
+        state.absorb(audit: [Self.observed(-1, "builtin.action:out-of-repo-write")], now: Self.now, calendar: Self.calendar)
+        #expect(TermActivity.moving(state))
+        #expect(state.animating)
+        let reasons = TermActivity.reasons(state).map(\.words)
+        #expect(reasons == ["writing outside ~/src/rv", "rewriting git history"])  // newest first
+        state.press(.why, width: 80)
+        #expect(state.sheet == .why(rowID: TermActivity.whyRow(state)?.id ?? -1))
+        state.tick(Self.now.addingTimeInterval(TermActivity.lit + 0.1), calendar: Self.calendar)
+        #expect(!TermActivity.moving(state))
+    }
+
+    @Test func aQuietHalfHourSaysSo() {
+        let state = TermState(now: Self.now, calendar: Self.calendar)
+        let lines = Self.text(state)
+        #expect(!lines.contains { $0.contains("Last 30 min") } || lines.contains { $0.contains("Nothing risky in 30 minutes.") })
     }
 
     @Test func anAskChangesTheSentenceAndShowsItsCard() {
@@ -81,7 +100,7 @@ struct TermScreenTests {
         #expect(lines.contains { $0.contains("⏺ claude asks for: shared branch mutation") })
         #expect(lines.contains { $0.contains("in rv · asked 1m ago") })
         #expect(lines.contains { $0.contains("a  Allow once      d  Deny") })
-        #expect(lines[0].contains("3 Needs you 1"))
+        #expect(lines[0].contains("Needs you 1"))
         #expect(lines[23].contains("a allow   d deny   3 all requests"))
     }
 
@@ -122,11 +141,11 @@ struct TermScreenTests {
         var lines = Self.text(state)
         print(lines.joined(separator: "\n"))
         #expect(lines[2].hasPrefix("  All agents  live ●"))
-        #expect(lines[2].hasSuffix(" everything   ◐ would stop"))
+        #expect(lines[2].hasSuffix(" everything   ◐ would stop   box"))
         #expect(lines[4].trimmingCharacters(in: .whitespaces) == "07:59  ·  claude   swift build")
         #expect(lines[5] == "  07:55  ◐  claude   git reset --hard HEAD~3")
         #expect(lines[6] == "  07:50  ·  claude   git status")
-        #expect(lines[23].contains("↑↓ move   ⏎ why   f would-stops only   esc back   ? keys"))
+        #expect(lines[23].contains("↑↓ move   ⏎ why   f would-stops only   b box only   esc back   ? keys"))
         let pressed127 = state.press(.down, width: 80)
         #expect(pressed127)
         #expect(state.selectedIndex == 1)

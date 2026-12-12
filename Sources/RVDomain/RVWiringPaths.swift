@@ -31,6 +31,9 @@ public enum RVWiringPaths {
         [".gemini", "config", "hooks.json"],
         [".grok", "hooks", "rv.json"],
         [".config", "opencode", "opencode.json"],
+        // Pi's global settings: `extensions` / `packages` load or replace
+        // extensions, so an edit can unload rv's package.
+        PiPackage.settingsComponents,
         [".config", "muse", "settings.json"],
         [".config", "muse", "rv-hooks.json"],
         ["Applications", "RVApprovals.app"],
@@ -38,9 +41,19 @@ public enum RVWiringPaths {
         [".codex", "hooks", "rv-guard.py"],
         [".cursor", "hooks", "rv-guard.py"],
         [".gemini", "config", "hooks", "rv-guard.py"],
-        [".pi", "agent", "extensions", "rv-guard.ts"],
+        // The rv package for Pi (`PiPackage`): index.ts, package.json and
+        // rv-context.json, whose `mode` turns the guard off in a box. The
+        // old single-file guard stays covered until setup retires it.
+        PiPackage.directoryComponents,
+        PiPackage.legacyGuardComponents,
         [".config", "opencode", "plugins", "rv-guard.js"],
         [".config", "opencode", "plugins", "rv-guard-tui.js"],
+        // OpenCode 2's rv panel (index.js, tui.js): code the CLI runs.
+        [".config", "opencode", "plugins", "rv-tui"],
+        // Read by rv-guard.js beside it: a planted one could name another
+        // rv binary or claim box mode (the plugin ignores both while the
+        // baked rv exists; this keeps the agent from writing it at all).
+        [".config", "opencode", "plugins", "rv-context.json"],
         [".config", "opencode", "rv-guard-tui-ask"],
         [".openclaw", "extensions", "rv-guard"],
         [".hermes", "plugins", "rv-guard"],
@@ -64,6 +77,10 @@ public enum RVWiringPaths {
         // holds a supervised rvd in its wait for up to five minutes.
         ["Library", "Logs", "rv", "rvd-backoff"],
         [".local", "state", "rv", "rvd-backoff"],
+        // rvd's uptime record (`RVDHealthLog`) and alive file: a forged one
+        // hides outages from the owner or fakes a clean previous run.
+        ["Library", "Logs", "rv", "rvd-health"],
+        [".local", "state", "rv", "rvd-health"],
         // The rvd state marker: rewriting or deleting it turns a stopped
         // rvd back into "never ran" or "restarting", which re-opens the
         // observe-mode step-aside (`RVDStateMarker`).
@@ -148,6 +165,8 @@ public enum RVWiringPaths {
             ".local/bin/rv", ".local/bin/rv-cli", ".local/bin/rvd", ".local/bin/rv-judge",
             ".config/systemd/user/dev.rv.evaluate.service",
             ".openclaw/extensions/rv-guard/index.js",
+            ".pi/agent/extensions/rv/index.ts", ".pi/agent/extensions/rv/package.json",
+            ".pi/agent/extensions/rv/rv-context.json",
             ".hermes/plugins/rv-guard/__init__.py", ".hermes/plugins/rv-guard/plugin.yaml",
             ".claude/skills/rv/SKILL.md", ".agents/skills/rv/SKILL.md", ".config/opencode/skills/rv/SKILL.md",
         ] + units

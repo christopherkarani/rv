@@ -28,6 +28,10 @@ enum BoxInk {
     private static func paintLine(_ line: String, palette: Palette) -> String {
         let indent = line.prefix { $0 == " " }
         let body = line.dropFirst(indent.count)
+        // rv ink: a way out on its own line, indented four (`    rv keys add`), is blue.
+        if indent.count == 4, body.hasPrefix("\(CommandVocabulary.program) ") {
+            return indent + Ink(palette).command(String(body))
+        }
         guard let first = body.first,
               let glyph = Glyph(rawValue: String(first)),
               body.dropFirst().first.map({ $0 == " " }) ?? true,
@@ -38,7 +42,7 @@ enum BoxInk {
 
     private static func ink(_ glyph: Glyph, palette: Palette) -> String? {
         switch glyph {
-        case .rv: palette.heading
+        case .rv: palette.fact
         case .stopped: palette.deny
         case .watched: palette.mark
         case .done: palette.allow

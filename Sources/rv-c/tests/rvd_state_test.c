@@ -5,7 +5,9 @@
 #include "rvd_state.h"
 
 #include <fcntl.h>
+#include <errno.h>
 #include <stdio.h>
+#include <sys/file.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -183,10 +185,145 @@ static void test_read(void) {
     rmdir(dir);
 }
 
+
+/* ── Hook miss notes ── */
+
+static void test_miss_line(void) {
+    char line[RV_HOOK_MISS_LINE_MAX];
+    if (rv_hook_miss_line(kNow, "claude", "rv.hook/timeout", 8012, line, sizeof line) != 0
+        || strcmp(line, "{\"at\":1800000000,\"agent\":\"claude\",\"reason\":\"rv.hook/timeout\",\"waited_ms\":8012}\n") != 0) {
+        fprintf(stderr, "  got: %s\n", line);
+        fail("miss_line", "mismatch");
+    }
+    if (rv_hook_miss_line(kNow, "codex", "rv.hook/unreachable", -1, line, sizeof line) != 0
+        || strcmp(line, "{\"at\":1800000000,\"agent\":\"codex\",\"reason\":\"rv.hook/unreachable\"}\n") != 0) {
+        fail("miss_line_no_wait", line);
+    }
+    /* Only closed-vocabulary fields: a quote, space or upper case could
+     * smuggle request text, so the note is refused instead. */
+    if (rv_hook_miss_line(kNow, "claude\"", "rv.hook/timeout", 1, line, sizeof line) != -1 || line[0] != '\0') {
+        fail("miss_line_quote", "accepted");
+    }
+    if (rv_hook_miss_line(kNow, "claude", "rm -rf ~", 1, line, sizeof line) != -1) {
+        fail("miss_line_space", "accepted");
+    }
+    if (rv_hook_miss_line(kNow, "", "rv.hook/timeout", 1, line, sizeof line) != -1
+        || rv_hook_miss_line(kNow, NULL, "rv.hook/timeout", 1, line, sizeof line) != -1) {
+        fail("miss_line_empty", "accepted");
+    }
+    if (rv_hook_miss_line(kNow, "claude", "rv.hook/timeout", 1, line, 16) != -1) {
+        fail("miss_line_short", "accepted");
+    }
+}
+
+static void test_miss_retain(void) {
+    char in[1024];
+    char out[1024];
+    size_t kept;
+    int n = snprintf(in, sizeof in,
+                     "{\"at\":%lld,\"agent\":\"claude\",\"reason\":\"rv.hook/timeout\"}\n"   /* 8 days old */
+                     "{\"at\":%lld,\"agent\":\"codex\",\"reason\":\"rv.hook/timeout\"}\n"    /* 6 days old */
+                     "not a note\n"
+                     "{\"at\":%lld,\"agent\":\"cursor\",\"reason\":\"rv.hook/untrusted\"}\n" /* an hour ahead */
+                     "{\"at\":%lld,\"agent\":\"claude\",\"reason\":\"rv.hook/unreachable\"}\n"
+                     "{\"at\":%lld,\"agent\":\"claude\",\"reason\":\"rv.hook/tor",
+                     kNow - 8 * 86400, kNow - 6 * 86400, kNow + 3600, kNow - 10, kNow);
+    kept = rv_hook_miss_retain(in, (size_t)n, kNow, 4096, out);
+    out[kept] = '\0';
+    if (strstr(out, "\"agent\":\"codex\"") == NULL || strstr(out, "rv.hook/unreachable") == NULL
+        || strstr(out, "untrusted") != NULL || strstr(out, "not a note") != NULL
+        || strstr(out, "tor") != NULL || strstr(out, "1799308800") != NULL) {
+        fprintf(stderr, "  kept: %s\n", out);
+        fail("miss_retain_week", "mismatch");
+    }
+    /* Over budget: the oldest whole rows go first. */
+    kept = rv_hook_miss_retain(in, (size_t)n, kNow, 70, out);
+    out[kept] = '\0';
+    if (strstr(out, "codex") != NULL || strstr(out, "rv.hook/unreachable") == NULL || kept > 70) {
+        fprintf(stderr, "  kept: %s\n", out);
+        fail("miss_retain_budget", "mismatch");
+    }
+}
+
+static size_t file_size(const char *path) {
+    struct stat st;
+    return stat(path, &st) == 0 ? (size_t)st.st_size : 0;
+}
+
+static void test_miss_append(void) {
+    char dir[] = "/tmp/rv-miss-test.XXXXXX";
+    char path[256];
+    char lock[256];
+    char line[RV_HOOK_MISS_LINE_MAX];
+    char buf[256];
+    struct stat st;
+    int fd;
+    int i;
+    ssize_t got;
+    if (mkdtemp(dir) == NULL) {
+        fail("miss_append_tmp", "mkdtemp");
+        return;
+    }
+    snprintf(path, sizeof path, "%s/hook-misses.jsonl", dir);
+    snprintf(lock, sizeof lock, "%s.lock", path);
+    (void)rv_hook_miss_line(kNow, "claude", "rv.hook/timeout", 8001, line, sizeof line);
+    if (rv_hook_miss_append(path, line, kNow) != 0 || rv_hook_miss_append(path, line, kNow) != 0) {
+        fail("miss_append", "write failed");
+    }
+    if (stat(path, &st) != 0 || (st.st_mode & 0777) != 0600 || (size_t)st.st_size != 2 * strlen(line)) {
+        fail("miss_append_owner_only", "mode or size");
+    }
+    /* A torn last line is closed before the next row. */
+    fd = open(path, O_WRONLY | O_APPEND);
+    if (fd >= 0) {
+        (void)write(fd, "{\"at\":1", 7);
+        close(fd);
+    }
+    (void)rv_hook_miss_append(path, line, kNow);
+    fd = open(path, O_RDONLY);
+    got = fd >= 0 ? pread(fd, buf, sizeof buf - 1, (off_t)(2 * strlen(line) + 8)) : -1;
+    if (fd >= 0) {
+        close(fd);
+    }
+    if (got < 0 || (buf[got] = '\0', strcmp(buf, line) != 0)) {
+        fail("miss_append_torn", "row not whole");
+    }
+    /* Another writer holds the lock: bounded wait, then give up. */
+    fd = open(lock, O_RDWR);
+    if (fd < 0 || flock(fd, LOCK_EX) != 0 || rv_hook_miss_append(path, line, kNow) != -1) {
+        fail("miss_append_lock_busy", "did not give up");
+    }
+    if (fd >= 0) {
+        close(fd);
+    }
+    /* Never past the cap: old rows go, the newest stay. */
+    for (i = 0; i < 2000; i++) {
+        long long at = i < 1000 ? kNow - 8 * 86400 : kNow;
+        (void)rv_hook_miss_line(at, "codex", "rv.hook/unreachable", i, line, sizeof line);
+        (void)rv_hook_miss_append(path, line, at < kNow ? kNow - 8 * 86400 : kNow);
+    }
+    if (file_size(path) > RV_HOOK_MISS_MAX_BYTES || file_size(path) == 0) {
+        fail("miss_append_cap", "over cap");
+    }
+    /* A symlink at the notes path is refused. */
+    unlink(path);
+    if (symlink("/etc/passwd", path) != 0 || rv_hook_miss_append(path, line, kNow) != -1) {
+        fail("miss_append_symlink", "followed");
+    }
+    unlink(path);
+    unlink(lock);
+    snprintf(buf, sizeof buf, "%s.tmp", path);
+    unlink(buf);
+    rmdir(dir);
+}
+
 int main(void) {
     test_parse();
     test_allows();
     test_read();
+    test_miss_line();
+    test_miss_retain();
+    test_miss_append();
     if (g_fails != 0) {
         fprintf(stderr, "rvd_state tests: %d failure(s)\n", g_fails);
         return 1;

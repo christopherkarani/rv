@@ -6,7 +6,7 @@ import RVPolicy
 @testable import RVService
 import Testing
 
-@Suite("Decision log recorder")
+@Suite("Decision log recorder", .timeLimit(.minutes(3)))
 struct DecisionLogRecorderTests {
     static let now = Date(timeIntervalSince1970: 1_795_356_000)
     static let home = HomeDirectory(validating: "/Users/ann")

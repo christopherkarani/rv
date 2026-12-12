@@ -370,6 +370,8 @@ struct ClaudeAdapterHookTests {
         #expect(source.contains("kDoctor[] = \"rv doctor\";"))
         #expect(source.contains("kRestart[] = \"rv service restart\";"))
         #expect(source.contains(#""\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nwho     ask %s to run  %s""#))
+        #expect(source.contains(#""\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nagain   %s\nwho     ask %s to run  %s""#))
+        #expect(source.contains("    \"\(cRetryAgain)\";"))
     }
 
     @Test(arguments: ["Bash", "Read"])
@@ -417,13 +419,14 @@ struct ClaudeAdapterHookTests {
 /// `kConnectionText` / `kStoppedText` in `Sources/rv-c/hook_fallback.c`,
 /// pinned by `cDownReasons_matchHookFallbackSource`).
 private let cDownTexts: [(name: String, rule: String, why: String, fix: String)] = [
-    ("kUnreachableText", "rv.hook/unreachable", "rv's daemon is not running", "kDoctor"),
-    ("kTimeoutText", "rv.hook/timeout", "rv's daemon did not answer in time", "kDoctor"),
+    ("kUnreachableText", "rv.hook/unreachable", "rv's daemon was down, so this command was stopped.", "kDoctor"),
+    ("kTimeoutText", "rv.hook/timeout", "rv's daemon was slow, so this command was stopped.", "kDoctor"),
     ("kConnectionText", "rv.hook/connection", "rv lost its daemon before a verdict", "kDoctor"),
     ("kStoppedText", "rv.hook/stopped", "rvd stopped or crashed after it last ran", "kRestart"),
 ]
 private let cUnreachableReason = daemonUnreachableMessage
-private let cTimeoutReason = cDownStop("rv.hook/timeout", why: "rv's daemon did not answer in time", fix: "rv doctor")
+private let cTimeoutReason = cDownStop(
+    "rv.hook/timeout", why: "rv's daemon was slow, so this command was stopped.", fix: "rv doctor", again: cRetryAgain)
 private let cConnectionReason =
     cDownStop("rv.hook/connection", why: "rv lost its daemon before a verdict", fix: "rv doctor", owner: "Chris")
 private let cStoppedReason =

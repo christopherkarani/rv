@@ -9,7 +9,7 @@ import Testing
 /// Ceremony redemption against a closure-backed host registry: consume-once,
 /// exact-registration binding, single commit, bounded outcomes, and the
 /// CLI/UI authority ratchets. No XPC, no UI, no LocalAuthentication.
-@Suite("Operator redemption")
+@Suite("Operator redemption", .timeLimit(.minutes(3)))
 struct OperatorRedemptionTests {
     private static let digest = String(repeating: "a", count: 64)
     private static let envDigest = String(repeating: "b", count: 64)

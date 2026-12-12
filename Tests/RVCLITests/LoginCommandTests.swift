@@ -43,7 +43,7 @@ struct LoginCommandTests {
         #expect(binding.allow == [.preset(.readOnly)])
 
         let report = LoginRun.list(configuration, profiles: [], environment: environment)
-        #expect(report.logins.map(\.provider) == ["vercel", "github", "codex", "agy", "codex-chatgpt"])
+        #expect(report.logins.map(\.provider) == ["vercel", "github", "codex", "agy", "anthropic", "codex-chatgpt"])
         #expect(report.logins[0].connected)
         #expect(report.logins[0].checkOK == true)
         #expect(report.logins[0].fingerprint != nil)
@@ -52,7 +52,7 @@ struct LoginCommandTests {
         #expect(listText.contains("Vercel"))
         #expect(listText.contains("connected"))
         #expect(listText.contains("GitHub"))
-        #expect(listText.contains("not connected  run: rv login connect github"))
+        #expect(listText.contains("not connected  run: rv auth login github"))
         #expect(listText.contains("vercel-token-123") == false)
         let json = SecretsRun.robotJSON(report)
         #expect(json.contains("vercel-token-123") == false)

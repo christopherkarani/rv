@@ -191,7 +191,7 @@ private func runPiScan(home: ScanHome) throws -> SessionScanResult {
         #expect(after == before)
         #expect(
             FileManager.default.fileExists(
-                atPath: homeURL.appendingPathComponent(".pi/agent/extensions/rv-guard.ts").path
+                atPath: homeURL.appendingPathComponent(".pi/agent/extensions/rv/index.ts").path
             ) == false
         )
     }

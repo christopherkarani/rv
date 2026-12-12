@@ -87,6 +87,13 @@ public struct MCPHostEntry: Sendable, Equatable {
         return Self.gatewayServerName(args)
     }
 
+    /// `rv mcp serve` with no server named: rv's one entry for a host,
+    /// serving every server in mcp.json (what `rv mcp add` writes).
+    public var servesAll: Bool {
+        guard case .stdio(let command, let args) = transport, command.hasPrefix("/") else { return false }
+        return args == ["mcp", "serve"]
+    }
+
     /// True when this entry's command is the same file as `rvExecutable`.
     /// The installed layout is a shim (`rv`) that execs `rv-cli` next to
     /// it: setup writes the shim path into host configs while the process
@@ -364,7 +371,13 @@ public struct MCPInventory: Sendable, Equatable {
             var node: JSONValue? = root
             for key in keyPath { node = node?[key] }
             guard let servers = node?.objectValue else { return .success([]) }
-            return .success(servers.entries.compactMap { name, value in
+            // OpenCode 2 groups servers under `mcp.servers`; V1's sit in
+            // `mcp` itself. Both are read (`config/normalize.ts`).
+            var listed = servers.entries
+            if opencode, let native = servers["servers"]?.objectValue {
+                listed = native.entries + listed.filter { $0.key != "servers" && $0.key != "timeout" }
+            }
+            return .success(listed.compactMap { name, value in
                 guard let object = value.objectValue else { return nil }
                 return opencode
                     ? opencodeEntry(name: name, object: object, file: file)
@@ -464,7 +477,7 @@ public struct MCPInventory: Sendable, Equatable {
         return MCPHostEntry(
             host: file.host, scope: file.scope, configPath: file.path.path, name: name, transport: transport,
             environment: stringMap(object["environment"]), headers: stringMap(object["headers"]),
-            isDisabled: object["enabled"]?.boolValue == false)
+            isDisabled: object["enabled"]?.boolValue == false || object["disabled"]?.boolValue == true)
     }
 
     static func codexEntry(name: String, table: [String: TOMLValue], file: MCPHostFile) -> MCPHostEntry? {
@@ -588,6 +601,7 @@ public struct MCPInventoryRow: Sendable, Equatable {
             if configuration.isBlocked(server) { return .blocked }
             return configuration.server(named: server) == nil ? .dangling : .governed
         }
+        if entry.servesAll, entry.launches(rvExecutable) { return .governed }
         if configuration.isBlocked(entry.name) { return .blocked }
         if entry.isDisabled { return .disabled }
         if configuration.isDirect(entry.name) { return .direct }

@@ -75,9 +75,18 @@ public struct TermRow: Equatable, Sendable {
     public var text: String
     public var cwd: String?
     public var rule: String?
+    /// The box run it crossed the wall of; nil for a command on the Mac.
+    public var run: String?
+    /// When rv term first showed it, for a row that was new then (nil for
+    /// history read at start): Glance lights it for a moment.
+    public var arrived: Date?
 
-    public init(id: Int = 0, time: Date, event: TermEvent, agent: String, text: String, cwd: String? = nil, rule: String? = nil) {
+    public init(
+        id: Int = 0, time: Date, event: TermEvent, agent: String, text: String, cwd: String? = nil, rule: String? = nil,
+        run: String? = nil
+    ) {
         self.id = id
+        self.run = run
         self.time = time
         self.event = event
         self.agent = agent
@@ -152,6 +161,16 @@ public enum TermInput: Equatable, Sendable {
     /// `a`, `d`.
     case allow
     case deny
+    /// `u`: undo a box run's newest turn (asks first).
+    case undo
+    /// `b`: Stream shows box lines only.
+    case boxOnly
+    /// `h`: bring a run that has finished home (`rv box done` in its folder).
+    case bringHome
+    /// `w`: why the latest risky command in Glance's strip.
+    case why
+    /// `x`: close a run that is not running, so Glance stops listing it.
+    case close
     /// `q` (closes a sheet first).
     case quit
 }
@@ -201,6 +220,30 @@ public struct TermState: Equatable, Sendable {
     public var navigation: TermNavigation
     /// Stream's `f`: only would-stops and stops.
     public var wouldStopsOnly = false
+    /// Stream's `b`: only lines that crossed a box's wall.
+    public var boxOnly = false
+    /// This Mac's name, for the breadcrumb.
+    public var hostName: String?
+    /// Box runs, from the audit log and the guest.
+    public var runLedger = TermRunLedger()
+    /// When each new wall line and turn appears, so none flashes past.
+    public internal(set) var reveal = TermReveal()
+    /// The run page on screen (a run's short id); nil shows the view.
+    public internal(set) var openRun: String?
+    /// Which run Glance's ⏎ opens, counted in `glanceRuns`.
+    public internal(set) var glanceRunIndex = 0
+    /// `u` was pressed on this run: ⏎ undoes its newest turn.
+    public internal(set) var confirmingUndo: String?
+    /// The undo the command should run next (`takeUndo`).
+    public internal(set) var undoRequest: TermUndoRequest?
+    /// Runs closed with `x` (runtime ids): Glance no longer lists them.
+    /// The command remembers them between launches.
+    public var closedRuns: Set<String> = []
+    /// `x` was pressed on this run (short id), whose box may still hold
+    /// work: ⏎ closes it.
+    public internal(set) var confirmingClose: String?
+    /// `rv box done` to run in a finished run's folder, once.
+    public internal(set) var homeRequest: TermHomeRequest?
     /// Stream's agent, from the agents column; nil is every agent.
     public var agentFilter: String?
     public var streamFocus: TermStreamFocus = .rows
@@ -213,11 +256,14 @@ public struct TermState: Equatable, Sendable {
     /// count instead of a wrong zero.
     public private(set) var checkedToday: Int?
     public private(set) var now: Date
+    /// The calendar clocks on screen are drawn in (the person's own).
+    public private(set) var calendar: Calendar
     private var countedDay: Date
     private var nextRowID = 1
 
     public init(now: Date, mode: TermMode = .guarding, start: TermView = .glance, calendar: Calendar = .current) {
         self.now = now
+        self.calendar = calendar
         self.mode = mode
         self.tally = TermTally(now: now, calendar: calendar)
         self.navigation = TermNavigation(start: start)
@@ -236,6 +282,10 @@ public struct TermState: Equatable, Sendable {
     public mutating func absorb(audit events: [AuditEvent], now: Date, calendar: Calendar = .current) {
         tick(now, calendar: calendar)
         tally.absorb(events, now: now, calendar: calendar)
+        let before = runLedger.wall
+        runLedger.absorb(events)
+        insertBoxRows(after: before)
+        reveal.observe(runLedger.runs(asks: waiting, now: now), now: now)
         for event in events {
             guard let mark = TermMark(event) else { continue }
             switch mark.verdict {
@@ -300,10 +350,11 @@ public struct TermState: Equatable, Sendable {
 
     // MARK: - What the views show
 
-    /// Stream's rows, newest first, with `f` and the agent applied.
+    /// Stream's rows, newest first, with `f`, `b` and the agent applied.
     public var streamRows: [TermRow] {
         rows.reversed().filter { row in
-            (!wouldStopsOnly || row.event != .ran) && (agentFilter.map { row.agent == $0 } ?? true)
+            (!wouldStopsOnly || row.event != .ran) && (!boxOnly || row.run != nil)
+                && (agentFilter.map { row.agent == $0 } ?? true)
         }
     }
 
@@ -356,6 +407,12 @@ public struct TermState: Equatable, Sendable {
     /// says which Stream columns are on screen.
     @discardableResult
     public mutating func press(_ input: TermInput, width: Int) -> Bool {
+        if openRun != nil { return pressOnRun(input, width: width) }
+        if let closing = confirmingClose {
+            confirmingClose = nil
+            if input == .enter, let run = runs.first(where: { $0.id == closing }) { close(run) }
+            return true
+        }
         if sheet != nil {
             switch input {
             case .navigation(.escape), .navigation(.space), .enter, .quit, .keys:
@@ -392,8 +449,22 @@ public struct TermState: Equatable, Sendable {
             answer(.allow)
         case .deny:
             answer(.deny)
+        case .undo:
+            break
+        case .bringHome:
+            if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { bringHome(run) }
+        case .boxOnly:
+            navigation.open(.stream)
+            boxOnly.toggle()
+            selectedRowID = nil
+        case .close:
+            if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { askToClose(run) }
+        case .why:
+            if let row = TermActivity.whyRow(self) ?? recentRisk(within: TermTally.riverWindow) { sheet = .why(rowID: row.id) }
         case .enter:
-            if view == .glance, let risk = recentRisk(within: Self.recentRiskWindow) {
+            if view == .glance, let run = glanceRuns[safe: glanceRunIndex] {
+                openRun = run.id
+            } else if view == .glance, let risk = recentRisk(within: Self.recentRiskWindow) {
                 sheet = .why(rowID: risk.id)
             } else if view == .stream {
                 if hasAgentsColumn, streamFocus == .agents {
@@ -402,6 +473,9 @@ public struct TermState: Equatable, Sendable {
                     sheet = .why(rowID: row.id)
                 }
             }
+        case .up where view == .glance, .down where view == .glance:
+            let count = glanceRuns.count
+            if count > 0 { glanceRunIndex = max(0, min(count - 1, glanceRunIndex + (input == .down ? 1 : -1))) }
         case .up, .down:
             guard view == .stream else { break }
             let step = input == .down ? 1 : -1
@@ -433,8 +507,14 @@ public struct TermState: Equatable, Sendable {
         })
     }
 
+    mutating func insertRow(_ row: TermRow) {
+        insert(row)
+        trim()
+    }
+
     private mutating func insert(_ new: TermRow) {
         var row = new
+        if now.timeIntervalSince(row.time) < 10 { row.arrived = now }
         row.id = nextRowID
         nextRowID += 1
         if let last = rows.last, last.time > row.time {

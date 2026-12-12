@@ -3,7 +3,7 @@ import Synchronization
 import Testing
 @testable import RVJudgePool
 
-@Suite("Judge pool supervisor process")
+@Suite("Judge pool supervisor process", .timeLimit(.minutes(1)))
 struct JudgePoolServeTests {
     final class CountingSpawner: WorkerSpawning, Sendable {
         let spawns = Mutex(0)

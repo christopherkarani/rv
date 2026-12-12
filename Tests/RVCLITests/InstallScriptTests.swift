@@ -335,8 +335,6 @@ private func runInstallScript(
 @Test func installSh_replacesRvdLast() throws {
     let text = try String(contentsOf: installScriptURL(), encoding: .utf8)
     let swap = try #require(text.range(of: "mv -f \"$tmp_rvd\" \"$bin/rvd\""))
-    let setup = try #require(text.range(of: "RV_FROM_INSTALL=1 exec \"$bin/rv\" setup"))
-    #expect(swap.upperBound < setup.lowerBound)
     for earlier in [
         "mv -f \"$tmp_rv\" \"$bin/rv\"",
         "mv -f \"$tmp_cli\" \"$bin/rv-cli\"",
@@ -352,13 +350,31 @@ private func runInstallScript(
         let range = try #require(text.range(of: earlier, options: .backwards), "\(earlier)")
         #expect(range.upperBound < swap.lowerBound, "\(earlier) must come before the rvd swap")
     }
-    let between = text[swap.upperBound..<setup.lowerBound]
-    #expect(between.contains("\"$bin/") == false)
+    // The swap ends install_binaries; nothing after it in that function
+    // touches the bin dir.
+    let end = try #require(text.range(of: "\n}\n", range: swap.upperBound..<text.endIndex))
+    #expect(text[swap.upperBound..<end.lowerBound].contains("\"$bin/") == false)
+    // Main: the binaries, then PATH, then setup, which ends the script.
+    #expect(text.hasSuffix("\n  install_step\nfi\nadd_to_path\nfinish_install\n"))
+    let setup = try #require(text.range(of: "RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT=\"$install_started_at\" \"$bin/rv\" \"$@\""))
+    #expect(swap.upperBound < setup.lowerBound)
+    // Putting an old version back also moves rvd last.
+    let restore = try #require(text.range(of: "restore_previous() {"))
+    let restoreEnd = try #require(text.range(of: "\n}\n", range: restore.upperBound..<text.endIndex))
+    let restoreBody = text[restore.upperBound..<restoreEnd.lowerBound]
+    let rvdBack = try #require(restoreBody.range(of: "mv -f \"$aside/rvd\" \"$bin/rvd\""))
+    #expect(restoreBody[rvdBack.upperBound...].contains("mv ") == false)
 }
 
+/// install.sh runs setup (never execs it: an upgrade must see setup's exit
+/// status to put the old version back) and tells it how it was started.
 @Test func installSh_setsRVFromInstallBeforeSetup() throws {
     let text = try String(contentsOf: installScriptURL(), encoding: .utf8)
-    #expect(text.contains("RV_FROM_INSTALL=1 exec \"$bin/rv\" setup"))
+    #expect(text.contains("RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT=\"$install_started_at\" \"$bin/rv\" \"$@\""))
+    #expect(text.contains("RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION=\"$old_version\" RV_INSTALL_STARTED_AT=\"$install_started_at\""))
+    #expect(text.contains("RV_FROM_INSTALL=repair RV_INSTALL_STARTED_AT=\"$install_started_at\" \"$bin/rv\" \"$@\""))
+    #expect(text.contains("RV_FROM_INSTALL=rollback \"$bin/rv\" \"$@\" > /dev/null"))
+    #expect(text.contains("exec \"$bin/rv") == false)
     #expect(text.contains("exec \"$bin/rv-cli\" setup") == false)
     #expect(text.contains("launchctl") == false)
     #expect(text.contains("LaunchAgent") == false)
@@ -452,7 +468,7 @@ private func runInstallScript(
 
     let result = try runInstallScript(home: home, src: src, pathPrefix: shim.path)
     #expect(result.status == 1)
-    #expect(result.stderr.contains("macOS 15 Apple Silicon, or Linux aarch64/x86_64"))
+    #expect(result.stderr.contains("✕ rv needs macOS 15 on Apple Silicon, or Linux on arm64 or x86_64"))
     #expect(result.stderr.localizedCaseInsensitiveContains("windows") == false)
     #expect(FileManager.default.fileExists(atPath: home.path + "/.local/bin/rv") == false)
 }
@@ -498,7 +514,7 @@ func installSh_refusesOlderMacOS(_ productVersion: String) throws {
 
     let result = try runInstallScript(home: home, src: src, pathPrefix: shim.path)
     #expect(result.status == 1)
-    #expect(result.stderr.contains("macOS 15 Apple Silicon, or Linux aarch64/x86_64"))
+    #expect(result.stderr.contains("✕ rv needs macOS 15 on Apple Silicon, or Linux on arm64 or x86_64"))
     #expect(FileManager.default.fileExists(atPath: home.path + "/.local/bin/rv") == false)
 }
 
@@ -898,12 +914,12 @@ private func withUntrustedStageUnderManifest(
             extraEnvironment: ["RV_INSTALL_TRUST_MANIFEST": manifest.path]
         )
         #expect(result.status != 0)
-        #expect(result.stderr.contains("rv: refusing to install: trust manifest \(manifest.path) requires"))
+        #expect(result.stderr.contains("refusing to install: trust manifest \(manifest.path) requires"))
         #expect(result.stderr.contains("hooks would deny every agent tool call"))
         #expect(result.stderr.contains("RV_RELEASE_SIGN=1 Scripts/release.sh"))
         #expect(result.stderr.contains("sudo rm '\(manifest.path)'"))
         #expect(result.stderr.contains("RV_INSTALL_ALLOW_UNSIGNED=1"))
-        #expect(result.stderr.contains("rv: WARNING: RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path \(manifest.path)"))
+        #expect(result.stderr.contains("◐ RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path \(manifest.path)"))
         if FileManager.default.isExecutableFile(atPath: "/usr/bin/plutil") {
             #expect(result.stderr.contains("requires Developer ID dev.rv.rvd (team 5V273URY46)"))
         }
@@ -925,7 +941,7 @@ private func withUntrustedStageUnderManifest(
             extraEnvironment: ["RV_INSTALL_TRUST_MANIFEST": manifest.path, "RV_INSTALL_ALLOW_UNSIGNED": "1"]
         )
         #expect(result.status == 0)
-        #expect(result.stderr.contains("rv: WARNING: trust manifest \(manifest.path) requires"))
+        #expect(result.stderr.contains("◐ trust manifest \(manifest.path) requires"))
         #expect(result.stderr.contains("rv setup will refuse to wire hooks"))
         let rvd = home.appendingPathComponent(".local/bin/rvd")
         #expect(try String(contentsOf: rvd, encoding: .utf8).contains("installed-dummy"))
@@ -948,7 +964,7 @@ func installSh_unsearchableManifestDirectory_refusesLikeInvalidManifest() throws
             extraEnvironment: ["RV_INSTALL_TRUST_MANIFEST": hidden]
         )
         #expect(result.status != 0)
-        #expect(result.stderr.contains("rv: refusing to install: cannot tell whether trust manifest \(hidden) exists (\(locked.path) is not searchable)"))
+        #expect(result.stderr.contains("refusing to install: cannot tell whether trust manifest \(hidden) exists (\(locked.path) is not searchable)"))
         #expect(result.stderr.contains("hooks treat that as an invalid manifest and would deny every agent tool call"))
         let rvd = home.appendingPathComponent(".local/bin/rvd")
         #expect(try String(contentsOf: rvd, encoding: .utf8).contains("installed-v1"))
@@ -967,7 +983,7 @@ func installSh_unsearchableManifestDirectory_refusesLikeInvalidManifest() throws
     try writeDarwinShims(in: shim)
     let result = try runInstallScript(home: home, src: src, pathPrefix: shim.path)
     #expect(result.status == 0)
-    #expect(result.stderr.contains("rv: WARNING: RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path \(absentTrustManifest)"))
+    #expect(result.stderr.contains("◐ RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path \(absentTrustManifest)"))
 }
 
 @Test func installSh_copyFailureLeavesPreviousInstallIntact() throws {
@@ -1060,12 +1076,13 @@ func installSh_unsearchableManifestDirectory_refusesLikeInvalidManifest() throws
     #expect(text.contains("rv-isolation-exec-$target"))
     #expect(text.contains("tar -xzf"))
     #expect(text.contains("curl -fsSL"))
-    #expect(text.contains("Downloading"))
-    #expect(text.contains("━"))
-    #expect(text.contains("─"))
-    #expect(text.contains("progress_width=24"))
-    #expect(text.contains("RV_INSTALL_FORCE_PROGRESS") || text.contains("progress_fd"))
-    #expect(text.contains("Download complete"))
+    #expect(text.contains("step_begin \"Downloading $(release_label)\""))
+    #expect(text.contains("step_done \"Downloaded $(release_label)\""))
+    // rv ink replaced the old progress bar.
+    #expect(text.contains("━") == false)
+    #expect(text.contains("progress_width") == false)
+    #expect(text.contains("Download complete") == false)
+    #expect(text.contains("RV_INSTALL_FORCE_PROGRESS"))
     #expect(text.contains("run rv-cli") == false)
     // Tarball URL contains this prefix; strip it so a directory-asset fetch still fails.
     let withoutTarball = text.replacingOccurrences(
@@ -1277,7 +1294,7 @@ private func writeCurlShim(
     try writeCurlShim(in: shim, assets: assets)
     try writeSignatureShims(in: shim)
 
-    let (status, stderr) = try runInstallScript(
+    let (status, stderr, _) = try runInstallScript(
         script: unpinnedInstallScriptURL,
         environment: [
             "HOME": home.path,
@@ -1347,7 +1364,7 @@ private func writeCurlShim(
     try writeCurlShim(in: shim, assets: assets)
     try writeSignatureShims(in: shim)
 
-    let (status, stderr) = try runInstallScript(
+    let (status, stderr, _) = try runInstallScript(
         script: unpinnedInstallScriptURL,
         environment: [
             "HOME": home.path,
@@ -1613,11 +1630,15 @@ private func shellQuote(_ path: String) -> String {
 /// inside a user namespace. A shim earlier on `PATH` is not `/usr/bin/codesign`.
 private func runInstallScript(
     script: URL, environment: [String: String], systemCodesignShim: URL? = nil
-) throws -> (status: Int32, stderr: String) {
+) throws -> (status: Int32, stderr: String, stdout: String) {
     let process = Process()
     let stderr = Pipe()
     process.standardError = stderr
-    process.standardOutput = Pipe()
+    let stdoutFile = FileManager.default.temporaryDirectory
+        .appendingPathComponent("rv-install-stdout-\(UUID().uuidString)")
+    try Data().write(to: stdoutFile)
+    defer { try? FileManager.default.removeItem(at: stdoutFile) }
+    process.standardOutput = try FileHandle(forWritingTo: stdoutFile)
     process.environment = environment
     if let shim = systemCodesignShim {
         let wrapper = shim.deletingLastPathComponent()
@@ -1646,7 +1667,8 @@ private func runInstallScript(
     try process.run()
     let err = String(decoding: stderr.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
-    return (process.terminationStatus, err)
+    let out = (try? String(contentsOf: stdoutFile, encoding: .utf8)) ?? ""
+    return (process.terminationStatus, err, out)
 }
 
 private func runSignedDownloadInstall(
@@ -1708,7 +1730,7 @@ private func runSignedDownloadInstall(
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scriptURL.path)
     }
     let mounted = (withSignatureShims && mountSystemCodesign) ? shim : nil
-    let (status, err) = try runInstallScript(
+    let (status, err, _) = try runInstallScript(
         script: scriptURL, environment: processEnvironment, systemCodesignShim: mounted)
     return SignedInstallRun(
         status: status,
@@ -1777,8 +1799,8 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
 
     #expect(run.status == 1)
     #expect(run.stderr.contains(
-        "rv: refusing to install: codesign is not available, so a Developer ID signature cannot be checked"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+        "codesign is not available, so a Developer ID signature cannot be checked"))
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     #expect(run.toolLog.contains("codesign") == false)
     try expectPreviousInstallKept(run)
 }
@@ -1791,7 +1813,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     defer { removeTemporaryRoot(of: run) }
 
     #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("warning: release files are not code-signed"))
+    #expect(run.stderr.contains("◐ release files are not code-signed"))
     #expect(run.toolLog.contains("codesign -dvv "))
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
 }
@@ -1807,7 +1829,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
 
     #expect(run.status == 1)
     #expect(run.stderr.contains("is not signed by team TEAMRV1234"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -1823,7 +1845,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     #expect(run.status == 1)
     #expect(run.stderr.contains("is not signed by team TEAMRV1234"))
     #expect(run.toolLog.contains("codesign --verify --strict -R =\(developerIDRequirementPrefix)"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -1847,7 +1869,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     #expect(run.stderr.contains("is not a single path, so its signature cannot be checked"))
     #expect(run.stderr.contains("TeamIdentifier=") == false)
     #expect(run.stderr.contains("source=Notarized Developer ID") == false)
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -1866,7 +1888,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     #expect(run.stderr.contains("libswiftCompatibilitySpan.dylib is not signed by team TEAMRV1234"))
     #expect(run.toolLog.contains("spctl "))
     #expect(run.toolLog.contains("libswiftCompatibilitySpan.dylib"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -1879,7 +1901,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
 
     #expect(run.status == 1)
     #expect(run.stderr.contains("is not signed by team TEAMRV1234"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -1900,7 +1922,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
 
     #expect(run.status == 1)
     #expect(run.stderr.contains("Gatekeeper does not accept"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -1945,8 +1967,8 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
 
     #expect(run.status == 1)
     #expect(run.stderr.contains(
-        "rv: refusing to install: codesign is not available, so a Developer ID signature cannot be checked"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+        "codesign is not available, so a Developer ID signature cannot be checked"))
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     #expect(run.toolLog.contains("codesign") == false)
     try expectPreviousInstallKept(run)
 }
@@ -1956,7 +1978,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     defer { removeTemporaryRoot(of: run) }
 
     #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("warning: release files are not code-signed"))
+    #expect(run.stderr.contains("◐ release files are not code-signed"))
     #expect(run.toolLog.contains("spctl") == false)
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
 }
@@ -1983,7 +2005,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     defer { removeTemporaryRoot(of: run) }
 
     #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("warning: release files are not code-signed"))
+    #expect(run.stderr.contains("◐ release files are not code-signed"))
     #expect(run.toolLog.contains("spctl") == false)
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
 }
@@ -1997,7 +2019,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     defer { removeTemporaryRoot(of: run) }
 
     #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("warning: release files are not code-signed"))
+    #expect(run.stderr.contains("◐ release files are not code-signed"))
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
 }
 
@@ -2009,7 +2031,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     defer { removeTemporaryRoot(of: run) }
 
     #expect(run.status == 0, "\(run.stderr)")
-    #expect(run.stderr.contains("warning: release files are not code-signed"))
+    #expect(run.stderr.contains("◐ release files are not code-signed"))
     #expect(run.stderr.contains("some release files are signed and some are not") == false)
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("rv").path))
     #expect(FileManager.default.isExecutableFile(atPath: run.destBin.appendingPathComponent("libswiftCompatibilitySpan.dylib").path))
@@ -2039,7 +2061,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
 
     #expect(run.status == 1)
     #expect(run.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -2084,7 +2106,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     defer { removeTemporaryRoot(of: slash) }
     #expect(slash.status == 1)
     #expect(slash.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    #expect(slash.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(slash.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(slash)
 
     let west = try runSignedDownloadInstall(
@@ -2097,7 +2119,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     defer { removeTemporaryRoot(of: west) }
     #expect(west.status == 1)
     #expect(west.stderr.contains("Gatekeeper does not accept rv as notarized"))
-    #expect(west.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(west.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(west)
 }
 
@@ -2117,7 +2139,7 @@ private func removeTemporaryRoot(of run: SignedInstallRun) {
     #expect(run.toolLog.contains("spctl "))
     #expect(run.toolLog.contains("libswiftCompatibilitySpan.dylib"))
     #expect(run.stderr.contains("not signed with a Developer ID Application certificate") == false)
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -2234,7 +2256,7 @@ func installSh_genericOrDiskImageFormatDoesNotEndTheIdentifierEarly(_ spec: Stri
     #expect(run.toolLog.contains("spctl "))
     #expect(run.toolLog.contains("libswiftCompatibilitySpan.dylib"))
     #expect(run.stderr.contains("not signed with a Developer ID Application certificate") == false)
-    #expect(run.stderr.contains("warning: release files are not code-signed") == false)
+    #expect(run.stderr.contains("◐ release files are not code-signed") == false)
     try expectPreviousInstallKept(run)
 }
 
@@ -2285,7 +2307,7 @@ func installSh_genericOrDiskImageFormatDoesNotEndTheIdentifierEarly(_ spec: Stri
     #expect(refused.stderr.contains("RV_INSTALL_ALLOW_UNSIGNED=1"))
     try expectPreviousInstallKept(refused)
     #expect(allowed.status == 0, "\(allowed.stderr)")
-    #expect(allowed.stderr.contains("warning: release files are not code-signed"))
+    #expect(allowed.stderr.contains("◐ release files are not code-signed"))
 }
 
 private func flippedSignedReleasesScript() throws -> URL {
@@ -2314,7 +2336,7 @@ private func flippedSignedReleasesScript() throws -> URL {
     #expect(refused.stderr.contains("refusing to install unsigned release files"))
     try expectPreviousInstallKept(refused)
     #expect(allowed.status == 0, "\(allowed.stderr)")
-    #expect(allowed.stderr.contains("warning: release files are not code-signed"))
+    #expect(allowed.stderr.contains("◐ release files are not code-signed"))
 }
 
 @Test(.enabled(if: hostHasUnshare, "mounted signature shims need /usr/bin/unshare")) func installSh_unpinnedTeamRefusesWhileSignedReleasesIsOn() throws {
@@ -2379,6 +2401,7 @@ private func flippedSignedReleasesScript() throws -> URL {
 private struct ChecksumRun {
     let status: Int32
     let stderr: String
+    var stdout = ""
     let destBin: URL
     let curlLog: String
     let root: URL
@@ -2400,6 +2423,7 @@ private func runChecksumInstall(
     lddBanner: String = "ldd (GNU libc) 2.39",
     uid: Int = 0,
     extraShims: [String: String] = [:],
+    previousRV: String = "#!/bin/sh\n# installed-v1\n",
     afterSums: (URL) throws -> Void = { _ in }
 ) throws -> ChecksumRun {
     let root = FileManager.default.temporaryDirectory
@@ -2407,9 +2431,10 @@ private func runChecksumInstall(
     let home = root.appendingPathComponent("home", isDirectory: true)
     let destBin = home.appendingPathComponent(".local/bin", isDirectory: true)
     try FileManager.default.createDirectory(at: destBin, withIntermediateDirectories: true)
-    for name in ["rv", "rv-cli", "rvd"] {
+    for name in ["rv-cli", "rvd"] {
         try writeExecutable(destBin.appendingPathComponent(name), contents: "#!/bin/sh\n# installed-v1\n")
     }
+    try writeExecutable(destBin.appendingPathComponent("rv"), contents: previousRV)
     let assets = root.appendingPathComponent("assets", isDirectory: true)
     let target = darwin ? "darwin-arm64" : "linux-x86_64"
     try writeExecutable(assets.appendingPathComponent("rv-\(target)"), contents: "#!/bin/sh\nexec \"$(dirname \"$0\")/rv-cli\" \"$@\"\n")
@@ -2445,9 +2470,9 @@ private func runChecksumInstall(
         "RV_INSTALL_NO_MODELS": "1",
     ]
     env.merge(environment) { $1 }
-    let (status, err) = try runInstallScript(script: script ?? unpinnedInstallScriptURL, environment: env)
+    let (status, err, out) = try runInstallScript(script: script ?? unpinnedInstallScriptURL, environment: env)
     return ChecksumRun(
-        status: status, stderr: err, destBin: destBin,
+        status: status, stderr: err, stdout: out, destBin: destBin,
         curlLog: (try? String(contentsOf: shim.appendingPathComponent("curl.log"), encoding: .utf8)) ?? "",
         root: root)
 }
@@ -2578,6 +2603,42 @@ private func corrupt(_ assets: URL, _ name: String) throws {
     #expect(run.status != 0)
     #expect(run.stderr.contains("could not resolve a release tag"), "\(run.stderr)")
     try expectOldInstallIntact(run)
+}
+
+/// Running the installer again with the version already installed is a
+/// repair: nothing is downloaded or swapped, and setup checks rv instead.
+@Test func installSh_sameVersionSkipsTheDownloadAndRunsSetupAsARepair() throws {
+    let previous = """
+        #!/bin/sh
+        # installed-v1
+        if [ "$1" = --version ]; then echo 1.2.3; exit 0; fi
+        printf 'from=%s argv=%s\\n' "${RV_FROM_INSTALL-}" "$*" > "$HOME/.rv-setup-marker"
+        exit 0
+        """
+    let run = try runChecksumInstall(previousRV: previous)
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status == 0, "\(run.stderr)")
+    #expect(run.stdout.hasPrefix("rv 1.2.3 is already installed · checking it instead\n"), "\(run.stdout)")
+    #expect(run.stdout.contains("Download") == false, "\(run.stdout)")
+    // Only the tag lookup: no SHA256SUMS, no asset.
+    #expect(run.curlLog.contains("/download/") == false, "\(run.curlLog)")
+    try expectOldInstallIntact(run)
+    let marker = try String(
+        contentsOf: run.root.appendingPathComponent("home/.rv-setup-marker"), encoding: .utf8)
+    #expect(marker == "from=repair argv=setup\n")
+}
+
+/// Another version installed: an upgrade, so the header names both.
+@Test func installSh_olderInstalledVersionIsAnUpgrade() throws {
+    let previous = "#!/bin/sh\n# installed-v1\nif [ \"$1\" = --version ]; then echo 1.2.2; fi\nexit 0\n"
+    let run = try runChecksumInstall(previousRV: previous)
+    defer { try? FileManager.default.removeItem(at: run.root) }
+    #expect(run.status == 0, "\(run.stderr)")
+    #expect(run.stdout.hasPrefix("rv 1.2.2 → 1.2.3 · Linux · x86_64\n"), "\(run.stdout)")
+    #expect(run.stdout.contains("\n✓ Downloaded rv 1.2.3 "), "\(run.stdout)")
+    #expect(run.stdout.contains("\n✓ Matched the release checksums ["), "\(run.stdout)")
+    #expect(run.stdout.contains("\n✓ Swapped in 1.2.3, kept 1.2.2 aside ["), "\(run.stdout)")
+    #expect(run.stdout.contains("notarized") == false)
 }
 
 @Test func installSh_skipChecksumsInstallsAndWarnsLoudly() throws {

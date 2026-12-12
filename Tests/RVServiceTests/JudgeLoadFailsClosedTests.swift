@@ -15,7 +15,7 @@ import RVLaya
 /// come only from genuine absence: no bundle installed, or no model in it
 /// (ENOENT). A selected bundle that is there but cannot be checked, read or
 /// loaded refuses (review).
-@Suite("Judge load fails closed")
+@Suite("Judge load fails closed", .timeLimit(.minutes(2)))
 struct JudgeLoadFailsClosedTests {
     static func describe(_ run: JudgeRuntime.JudgeRun) -> String { "\(run)" }
 

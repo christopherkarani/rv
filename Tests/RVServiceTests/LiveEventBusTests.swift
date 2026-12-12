@@ -7,7 +7,7 @@ import Testing
 
 /// The bus's own contract: cursors, the bounded ring, "missed N", resync,
 /// long-poll waits, and that publishing never waits on a subscriber.
-@Suite("Live event bus")
+@Suite("Live event bus", .timeLimit(.minutes(3)))
 struct LiveEventBusTests {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
 

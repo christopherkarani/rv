@@ -531,7 +531,8 @@ enum RvHookReplyKind rv_parse_hook_reply(
             free(id);
         } else if (key_eq(key, key_len, "result")) {
             free(key);
-            if (parse_result(&c, &local) != 0) {
+            /* A second result would reset and leak the first one's stdout. */
+            if (saw_result || parse_result(&c, &local) != 0) {
                 rv_hook_reply_free(&local);
                 return RV_HOOK_REPLY_MISS;
             }

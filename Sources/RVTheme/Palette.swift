@@ -24,6 +24,8 @@ public struct Palette: Equatable, Sendable {
     public var trace: String
     public var silver: String
     public var regex: RegexInk
+    /// rv ink's blue for a command the person can type (`Ink.command`).
+    public var command: String
 
     public init(
         colorsEnabled: Bool,
@@ -36,7 +38,8 @@ public struct Palette: Equatable, Sendable {
         mark: String,
         trace: String,
         silver: String,
-        regex: RegexInk
+        regex: RegexInk,
+        command: String = ""
     ) {
         self.colorsEnabled = colorsEnabled
         self.reset = reset
@@ -49,6 +52,7 @@ public struct Palette: Equatable, Sendable {
         self.trace = trace
         self.silver = silver
         self.regex = regex
+        self.command = command
     }
 }
 
@@ -89,7 +93,8 @@ extension Palette {
                     meta: "\u{001B}[1;38;5;130m",
                     escape: "\u{001B}[38;5;31m",
                     name: "\u{001B}[35m"
-                )
+                ),
+                command: "\u{001B}[38;5;25m"
             )
             return
         }
@@ -108,7 +113,8 @@ extension Palette {
                 meta: "\u{001B}[1;33m",
                 escape: "\u{001B}[96m",
                 name: "\u{001B}[35m"
-            )
+            ),
+            command: "\u{001B}[38;5;75m"
         )
     }
 }

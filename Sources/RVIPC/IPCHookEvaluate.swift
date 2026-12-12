@@ -1,17 +1,47 @@
 import Foundation
 import RVDomain
 
+/// A hook-shaped request rv itself sends to time rvd (`rv doctor`'s speed
+/// check). The marker only affects how rvd logs the call: rvd tags its
+/// decision-log row `doctor` and leaves it off the live feed, and only when
+/// the command is exactly `command`. It never reaches the evaluation, so
+/// it cannot change a decision; an agent that forges it can only tag that
+/// one harmless command, which is still logged.
+public enum HookProbe: String, Sendable, Equatable, Codable {
+    case doctor
+
+    /// The one command a doctor probe evaluates: benign, and recognisable
+    /// in any log that predates the tag.
+    public static let command = "echo rv-doctor-speed-check"
+
+    /// The log tag for a call that carried `probe` and evaluated `command`;
+    /// nil for every other call. Pure.
+    public static func logTag(probe: HookProbe?, command: String?) -> String? {
+        guard probe == .doctor, command == Self.command else { return nil }
+        return HookProbe.doctor.rawValue
+    }
+
+    /// Claude Code's PreToolUse stdin for `command`, cwd `/`.
+    public static var claudeStdin: String {
+        #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"\#(command)"},"cwd":"/","session_id":"rv-doctor"}"#
+    }
+}
+
 public struct HookEvaluateParams: Sendable, Equatable, Codable {
     /// Closed host family. Unknown strings fail `init(from:)` with `dataCorrupted`.
     public var host: HookHost
     public var stdin: String
     /// Additive `rv.ipc.v1` field. Same implicit-hello rule as `EvaluateParams`.
     public var clientSemver: String?
+    /// Additive: rv's own timing probe (`HookProbe`). Logging only; an
+    /// unknown value decodes as nil.
+    public var probe: HookProbe?
 
-    public init(host: HookHost, stdin: String, clientSemver: String? = nil) {
+    public init(host: HookHost, stdin: String, clientSemver: String? = nil, probe: HookProbe? = nil) {
         self.host = host
         self.stdin = stdin
         self.clientSemver = clientSemver
+        self.probe = probe
     }
 
     public init(from decoder: Decoder) throws {
@@ -19,6 +49,7 @@ public struct HookEvaluateParams: Sendable, Equatable, Codable {
         host = try container.decode(HookHost.self, forKey: .host)
         stdin = try container.decodeIfPresent(String.self, forKey: .stdin) ?? ""
         clientSemver = try container.decodeIfPresent(String.self, forKey: .clientSemver)
+        probe = (try? container.decodeIfPresent(String.self, forKey: .probe)).flatMap(HookProbe.init(rawValue:))
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -26,12 +57,14 @@ public struct HookEvaluateParams: Sendable, Equatable, Codable {
         try container.encode(host, forKey: .host)
         try container.encode(stdin, forKey: .stdin)
         try container.encodeIfPresent(clientSemver, forKey: .clientSemver)
+        try container.encodeIfPresent(probe, forKey: .probe)
     }
 
     private enum CodingKeys: String, CodingKey {
         case host
         case stdin
         case clientSemver
+        case probe
     }
 }
 

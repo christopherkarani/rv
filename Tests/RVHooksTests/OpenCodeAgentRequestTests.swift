@@ -46,8 +46,15 @@ struct OpenCodeAgentRequestTests {
         #expect(process.command.rawValue == "git reset --hard")
     }
 
-    @Test func openCodeNonShell_staysForeignWithoutAgentRequest() throws {
-        #expect(codec.decode(try openCodeFixture("allow-non-shell-read.json")) == .foreign)
+    @Test func openCodeRead_isFileWithoutAgentRequest() throws {
+        guard case .request(let hook) = codec.decode(try openCodeFixture("allow-non-shell-read.json")),
+              case .file = hook
+        else {
+            Issue.record("expected HookRequest.file for read")
+            return
+        }
+        #expect(agentRequest(from: hook) == .failure(.unsupportedKind))
+        #expect(codec.decode(#"{"tool":"todowrite","args":{}}"#) == .foreign)
     }
 
     @Test func hookRequestFile_isUnsupportedKind() {

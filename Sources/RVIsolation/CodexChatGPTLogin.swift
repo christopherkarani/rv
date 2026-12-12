@@ -6,7 +6,7 @@ import Glibc
 import Foundation
 
 /// Codex's ChatGPT sign-in, held by rv (pieces 3.2, 3.3). Offered by
-/// `rv login connect codex` (Chris approved it after the lawyer's read of
+/// `rv auth login codex` (Chris approved it after the lawyer's read of
 /// OpenAI's terms; `docs/plans/box-logins-spike.md`).
 ///
 /// rv's session is its own: rv runs the official `codex login` with

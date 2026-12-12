@@ -16,7 +16,7 @@ import Testing
 /// Every socket read, write and wait runs in `onOwnThread`, off the
 /// cooperative pool: a test blocking a pool thread on rvd's reply starves
 /// the tasks that produce it. Expectations stay on the test's task.
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(3)))
 struct LiveEventsSocketTests {
     /// Measured against a baseline from the same runtime and connection
     /// moments before, with no subscribers: the first evaluation compiles

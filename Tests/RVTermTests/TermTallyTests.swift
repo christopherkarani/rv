@@ -66,16 +66,6 @@ private func event(
     #expect(TermMark(event(.mcpCall, at: noon)) == nil)
 }
 
-@Test func tally_riverIsTheLastHalfHourOldestFirst() {
-    var tally = TermTally(now: noon, calendar: utc)
-    tally.absorb([
-        event(.commandObserved, at: noon.addingTimeInterval(-60), rule: "b"),
-        event(.commandObserved, at: noon.addingTimeInterval(-31 * 60), rule: "old"),
-        event(.commandDenied, at: noon.addingTimeInterval(-600), rule: "a"),
-    ], now: noon, calendar: utc)
-    #expect(tally.river(now: noon).map(\.rule) == ["a", "b"])
-}
-
 @Test func tally_weekByRuleOrdersByCountThenRecency() {
     var tally = TermTally(now: noon, calendar: utc)
     tally.absorb([

@@ -19,9 +19,9 @@ struct BoxAgentImageTests {
         #expect(decoded == BoxAgentImage.current)
     }
 
-    @Test func imageCoversTheFourAgentsOnBothArchitectures() {
+    @Test func imageCoversTheFiveAgentsOnBothArchitectures() {
         let image = BoxAgentImage.current
-        #expect(Set(image.agents.map(\.command)) == ["claude", "codex", "agy", "opencode"])
+        #expect(Set(image.agents.map(\.command)) == ["claude", "codex", "agy", "opencode", "pi"])
         #expect(Set(image.platforms) == ["linux/arm64", "linux/amd64"])
         for tool in ["git", "gh", "node", "python3", "build-essential"] {
             #expect(image.tools.contains(tool), "missing \(tool)")
@@ -58,6 +58,29 @@ struct BoxAgentImageTests {
             platforms: [], base: "b", user: "u", home: "/h", agents: [], tools: [])
         #expect(pinned.reference == "r.io/a@sha256:" + String(repeating: "f", count: 64))
         #expect(MicroVMLaunchOptions(image: image.reference) != nil)
+    }
+
+    @Test func piIsPinnedFromNpmAtTheVersionTheBuildInstalls() throws {
+        let pi = try #require(BoxAgentImage.current.agents.first { $0.command == "pi" })
+        #expect(pi.source == "npm:@earendil-works/pi-coding-agent")
+        #expect(pi.version == "1.9.1")
+        #expect(pi.guestPath == "/usr/local/bin/pi")
+        #expect(BoxAgentLogin(agentName: pi.command) == .pi)
+    }
+
+    /// The Containerfile installs Pi from the build argument build.sh
+    /// fills from the manifest, checks node first, and records Pi's
+    /// version in /etc/rv/agent-image.
+    @Test func containerfileInstallsPiFromTheManifestVersion() throws {
+        let folder = Self.manifestURL.deletingLastPathComponent()
+        let containerfile = try String(contentsOf: folder.appendingPathComponent("Containerfile"), encoding: .utf8)
+        let build = try String(contentsOf: folder.appendingPathComponent("build.sh"), encoding: .utf8)
+        #expect(containerfile.contains("ARG PI_VERSION"))
+        #expect(containerfile.contains("\"@earendil-works/pi-coding-agent@${PI_VERSION}\""))
+        #expect(containerfile.contains("pi --version"))
+        #expect(containerfile.contains("echo \"pi=$("))
+        #expect(containerfile.contains("22.19"))
+        #expect(build.contains("--build-arg \"PI_VERSION=$(agent_version pi)\""))
     }
 
     @Test func agentLookupUsesTheProgramName() {

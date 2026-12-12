@@ -54,7 +54,7 @@ enum OpenCodeRun {
 struct OpenCode: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "opencode",
-        abstract: "Launch OpenCode on the persistent workspace host."
+        abstract: "Run OpenCode in a box for this project, on the model API keys rv holds."
     )
 
     @Option(help: "Absolute OpenCode executable; otherwise search absolute PATH directories.")
@@ -78,12 +78,10 @@ struct OpenCode: AsyncParsableCommand {
         #else
         let arguments = agentArguments.first == "--" ? Array(agentArguments.dropFirst()) : agentArguments
         if OpenCodeRun.startsBoxed(executable: executable, workspace: workspace, home: CLIProcess.home()) {
-            // Boxed by default: rv box's front door, so the project, the
-            // profile, the one-line notice and the review on the way home
-            // are rv box's. The host enforces the same walls either way.
-            try await BoxRun.run(
-                linux: false, mac: false, profile: resourceProfile,
-                captured: ["opencode", "--"] + arguments, presentation: .byDefault)
+            // Boxed by default: the agent front door, like `rv claude`. The
+            // wall choice, the keys rv holds as stand-ins, rv's plugin in the
+            // box and the review on the way home are the box's.
+            try await BoxAgentFrontDoor.run(agent: "opencode", arguments: arguments, profile: resourceProfile)
             return
         }
         FileHandle.standardError.write(Data(OpenCodeRun.isolationNotice.utf8))

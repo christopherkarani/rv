@@ -9,7 +9,7 @@ import Testing
 /// consume-once, monotonic expiry, and fail-closed invalidation. These tests
 /// exercise state transitions only; principal liveness proofs belong to the
 /// ceremony tests, and transport authenticity to the bridges.
-@Suite("Action approval authorizer logic")
+@Suite("Action approval authorizer logic", .timeLimit(.minutes(3)))
 struct ActionApprovalAuthorizerTests {
     private func principal() -> ActionApprovalPrincipal {
         ActionApprovalPrincipal(

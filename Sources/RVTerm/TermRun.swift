@@ -1,0 +1,283 @@
+import Foundation
+import RVHistory
+
+/// One agent session in the box, as rv term shows it: a run, laid out the
+/// way a deploy is (status, clock, turns as steps, one quiet line for each
+/// thing that crossed the box wall). Its start and end come from the
+/// audit log (`runtime.session`, `runtime.ended`); its turns from the
+/// guest, which the command asks (`TermRunLedger.setTurns`). Pure values.
+public struct TermRunFacts: Equatable, Sendable {
+    /// The runtime session rv started the agent in (audit `runtime`).
+    public var runtime: String
+    /// The workspace session (audit `workspace`), when known.
+    public var workspace: String?
+    public var agent: String
+    /// The project's folder, as recorded.
+    public var project: String
+    /// "micro-VM" or "cage".
+    public var wall: String
+    public var started: Date
+    /// Nil while the agent still runs.
+    public var ended: Date?
+    /// Finished turns, oldest first.
+    public var turns: [TermTurn]
+    /// The turn in progress, from the guest; nil when it could not be asked.
+    public var current: TermTurnNow?
+    /// Whether the box's holder answered the last time rv term asked; nil
+    /// before it asked (or where it can't ask).
+    public var reachable: Bool?
+    /// Never wrote an end row, but is no longer running: a newer run took
+    /// its folder, its box stopped answering, or it is days old. Its work
+    /// may still wait inside the box.
+    public var stranded = false
+
+    public init(
+        runtime: String, workspace: String? = nil, agent: String, project: String, wall: String, started: Date,
+        ended: Date? = nil, turns: [TermTurn] = [], current: TermTurnNow? = nil
+    ) {
+        self.runtime = runtime.lowercased()
+        self.workspace = workspace?.lowercased()
+        self.agent = agent
+        self.project = project
+        self.wall = wall
+        self.started = started
+        self.ended = ended
+        self.turns = turns
+        self.current = current
+    }
+
+    /// The short id rv term shows ("cc8a1").
+    public var id: String { TermRunID.short(runtime) }
+}
+
+public enum TermRunID {
+    /// The first five letters and digits of a runtime id, lowercased.
+    public static func short(_ runtime: String) -> String {
+        String(runtime.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(5))
+    }
+}
+
+/// Every turn, built from the guest's busy/idle marks and its file
+/// checkpoints. A turn that changed no files leaves no checkpoint, so
+/// the marks are what count turns; a checkpoint gives a turn its files
+/// when it was recorded at that turn's end. Without marks (an older
+/// image) the checkpoints are the turns, as before.
+public enum TermTurns {
+    /// How far a checkpoint's time may sit from the idle mark it goes with.
+    static let matchWindow: TimeInterval = 5
+
+    public static func merge(checkpoints: [TermTurn], marks: [(busy: Bool, at: Date)]?) -> [TermTurn] {
+        guard let marks, marks.contains(where: { !$0.busy }) else { return checkpoints }
+        var unused = checkpoints
+        var out: [TermTurn] = []
+        var began: Date?
+        let firstMark = marks.first?.at ?? .distantFuture
+        // Checkpoints from before the marks began keep their place.
+        let older = unused.filter { $0.ended < firstMark.addingTimeInterval(-matchWindow) }
+        unused.removeAll { $0.ended < firstMark.addingTimeInterval(-matchWindow) }
+        out += older
+        for mark in marks {
+            if mark.busy {
+                if began == nil { began = mark.at }
+                continue
+            }
+            var turn = TermTurn(number: 0, ended: mark.at, files: 0, names: [], began: began)
+            if let index = unused.indices.min(by: { abs(unused[$0].ended.timeIntervalSince(mark.at)) < abs(unused[$1].ended.timeIntervalSince(mark.at)) }),
+                abs(unused[index].ended.timeIntervalSince(mark.at)) <= matchWindow {
+                let checkpoint = unused.remove(at: index)
+                turn.files = checkpoint.files
+                turn.names = checkpoint.names
+                turn.kind = checkpoint.kind
+            } else if began == nil {
+                // An idle with no busy before it and no change: nothing to show.
+                continue
+            }
+            out.append(turn)
+            began = nil
+        }
+        out += unused
+        out.sort { $0.ended < $1.ended }
+        for index in out.indices { out[index].number = index + 1 }
+        return out
+    }
+}
+
+/// One finished turn.
+public struct TermTurn: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        /// An agent turn ended.
+        case turn
+        /// Where a session began (an agent without turn hooks).
+        case start
+    }
+
+    /// 1 is the oldest.
+    public var number: Int
+    public var ended: Date
+    public var kind: Kind
+    public var files: Int
+    /// Up to three changed names.
+    public var names: [String]
+    /// When the turn began (the guest's busy mark), when known.
+    public var began: Date?
+
+    public init(number: Int, ended: Date, kind: Kind = .turn, files: Int, names: [String], began: Date? = nil) {
+        self.number = number
+        self.ended = ended
+        self.kind = kind
+        self.files = files
+        self.names = names
+        self.began = began
+    }
+
+    /// `3 files · clock.ts, clock.spec.ts +1`; `no files changed`.
+    public var summary: String {
+        if files == 0 { return "no files changed" }
+        let count = files == 1 ? "1 file" : "\(files) files"
+        guard !names.isEmpty else { return count }
+        let more = files > names.count ? " +\(files - names.count)" : ""
+        return "\(count) · \(names.map(Self.lastName).joined(separator: ", "))\(more)"
+    }
+
+    static func lastName(_ path: String) -> String {
+        let name = (path as NSString).lastPathComponent
+        return name.isEmpty ? path : name
+    }
+}
+
+/// The turn in progress, as the guest reports it.
+public struct TermTurnNow: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case busy
+        case idle
+        /// The agent has no prompt hook (Codex, Antigravity) or the box
+        /// is on an older image.
+        case unknown
+    }
+
+    public var state: State
+    public var since: Date?
+    /// Files changed since the newest finished turn.
+    public var files: Int
+    public var names: [String]
+
+    public init(state: State, since: Date? = nil, files: Int = 0, names: [String] = []) {
+        self.state = state
+        self.since = since
+        self.files = files
+        self.names = names
+    }
+}
+
+/// What a run is doing, in the words the header shows.
+public enum TermRunStatus: Equatable, Sendable {
+    /// The agent works on a prompt.
+    case working
+    /// The agent waits for your next prompt in its window.
+    case idle
+    /// rv is asking you something for this run.
+    case needsYou
+    /// The agent runs, and rv cannot tell whether it works or waits.
+    case running
+    case finished
+
+    public var word: String {
+        switch self {
+        case .working: "Working"
+        case .idle: "Idle"
+        case .needsYou: "Needs you"
+        case .running: "Running"
+        case .finished: "Finished"
+        }
+    }
+}
+
+/// A run with its wall lines, ready to draw.
+public struct TermRun: Equatable, Sendable {
+    public var facts: TermRunFacts
+    /// Oldest first.
+    public var lines: [TermWallLine]
+    /// Asks waiting for this run.
+    public var asks: [TermAsk]
+
+    public init(facts: TermRunFacts, lines: [TermWallLine] = [], asks: [TermAsk] = []) {
+        self.facts = facts
+        self.lines = lines
+        self.asks = asks
+    }
+
+    public var id: String { facts.id }
+    public var isRunning: Bool { facts.ended == nil }
+
+    public var status: TermRunStatus {
+        if facts.ended != nil { return .finished }
+        if !asks.isEmpty { return .needsYou }
+        switch facts.current?.state {
+        case .busy: return quietTooLong ? .idle : .working
+        case .idle: return .idle
+        case .unknown, nil: return .running
+        }
+    }
+
+    /// A busy turn this quiet is taken as over: no file changed and
+    /// nothing crossed the wall for this long. An older agent image never
+    /// marks idle after a turn that changed nothing, so its box would say
+    /// "working" for hours.
+    public static let quietAfter: TimeInterval = 15 * 60
+
+    /// When the status was read; set by the ledger from its clock.
+    var asOf: Date?
+
+    var quietTooLong: Bool {
+        guard let now = asOf, let current = facts.current, current.state == .busy, current.files == 0 else { return false }
+        let since = current.since ?? facts.started
+        let last = max(since, lines.last?.time ?? since)
+        return now.timeIntervalSince(last) >= Self.quietAfter
+    }
+
+    /// How long it ran, or has run so far.
+    public func duration(now: Date) -> TimeInterval {
+        max(0, (facts.ended ?? now).timeIntervalSince(facts.started))
+    }
+
+    /// When turn `number` began: the previous turn's end, or the start.
+    public func began(_ turn: TermTurn) -> Date {
+        if let began = turn.began { return began }
+        return facts.turns.last { $0.number < turn.number }?.ended ?? facts.started
+    }
+
+    /// Turns that ended before this run started: the box keeps its turns
+    /// across runs, so an earlier run's turns come back with it.
+    public var earlierTurns: [TermTurn] { facts.turns.filter { $0.ended < facts.started } }
+
+    /// This run's own turns.
+    public var ownTurns: [TermTurn] { facts.turns.filter { $0.ended >= facts.started } }
+
+    /// The lines that happened during `turn`.
+    public func lines(in turn: TermTurn) -> [TermWallLine] {
+        let from = began(turn)
+        return lines.filter { $0.time > from && $0.time <= turn.ended }
+    }
+
+    /// Lines after the newest finished turn: the turn in progress.
+    public var currentLines: [TermWallLine] {
+        let from = facts.turns.last?.ended ?? facts.started
+        return lines.filter { $0.time > from }
+    }
+
+    /// Changed files over the run: finished turns plus the one in progress.
+    /// This run's own files: turns from earlier runs in the box are not counted.
+    public var files: Int { ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0) }
+    public var stops: Int { lines.filter { $0.verdict == .stopped }.count }
+    public var sites: Int { Set(lines.filter { $0.kind == .net }.map(\.subject)).count }
+    public var keys: Int { Set(lines.filter { $0.kind == .key }.map(\.subject)).count }
+
+    /// `9 files · 6 sites · 2 keys`, leaving out what is zero.
+    public var totals: String {
+        var parts = [files == 1 ? "1 file" : "\(files) files"]
+        if sites > 0 { parts.append(sites == 1 ? "1 site" : "\(sites) sites") }
+        if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }
+        if stops > 0 { parts.append("\(stops) stopped") }
+        return parts.joined(separator: " · ")
+    }
+}

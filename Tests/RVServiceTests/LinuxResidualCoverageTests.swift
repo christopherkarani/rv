@@ -11,6 +11,7 @@ import RVIPC
 import RVPolicy
 @testable import RVService
 
+@Suite(.timeLimit(.minutes(3)))
 struct LinuxResidualCoverageTests {
     @Test func unixSocketPath_injectedEnvironmentAndPathTooLong() throws {
         #if os(Linux)

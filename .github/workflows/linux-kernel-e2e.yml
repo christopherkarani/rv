@@ -74,6 +74,8 @@ jobs:
 
       - name: Install QEMU
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
             qemu-system-x86 cpio binutils gcc libc6-dev

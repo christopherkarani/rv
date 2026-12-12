@@ -208,6 +208,8 @@ public final class EgressProxy: @unchecked Sendable {
     private let review: EgressReviewHook?
     /// Owner-set audit mode for this instance's allowlist; nil enforces.
     private let audit: EgressAuditMode?
+    /// One `egress.allowed` row per external host this runtime dialed; nil records none.
+    private let allowed: EgressAllowedAudit?
     /// Bound on waiting for `review`. A stuck queue costs each policy deny
     /// this much latency, never a hang and never an allow. Injectable for
     /// tests on starved CI hosts.
@@ -300,14 +302,14 @@ public final class EgressProxy: @unchecked Sendable {
         )
     }
 
-    /// Credentialed mode feeding the project's upload meter (plan piece 4.5).
+    /// Credentialed mode feeding the project's upload meter (plan piece 4.5)
+    /// and, when given, the first-allowed-call-per-site audit rows.
     convenience init(
-        grants: [EgressProxyCredential: EgressGrant],
-        record: (@Sendable (EgressProxyDenial) -> Void)?,
-        review: EgressReviewHook?,
-        upload: ProjectUploadMeter
+        grants: [EgressProxyCredential: EgressGrant], record: (@Sendable (EgressProxyDenial) -> Void)?,
+        review: EgressReviewHook?, upload: ProjectUploadMeter, allowed: EgressAllowedAudit? = nil
     ) {
-        self.init(policy: .publicHTTPS, grants: grants, record: record, review: review, upload: upload)
+        self.init(
+            policy: .publicHTTPS, grants: grants, record: record, review: review, upload: upload, allowed: allowed)
     }
 
     /// Designated initializer behind both modes. `grants == nil` is open
@@ -324,6 +326,7 @@ public final class EgressProxy: @unchecked Sendable {
         review: EgressReviewHook? = nil,
         audit: EgressAuditMode? = nil,
         upload: ProjectUploadMeter? = nil,
+        allowed: EgressAllowedAudit? = nil,
         proposalWait: TimeInterval = EgressProxy.defaultProposalWait,
         maximumProposalWaiters: Int = EgressProxy.defaultMaximumProposalWaiters,
         resolverBudget: EgressResolverBudget = EgressResolverBudget(
@@ -341,6 +344,7 @@ public final class EgressProxy: @unchecked Sendable {
         self.review = review
         self.audit = audit
         self.upload = upload
+        self.allowed = allowed
         self.proposalWait = proposalWait
         self.maximumProposalWaiters = maximumProposalWaiters
         self.resolverBudget = resolverBudget
@@ -715,17 +719,12 @@ public final class EgressProxy: @unchecked Sendable {
         }
         guard
             let upstream = dialUpstream(
-                host: target.host,
-                port: target.port,
-                external: external,
-                allowedIPs: allowedIPs,
-                client: client,
-                established: established
-            )
-        else {
-            return
-        }
+                host: target.host, port: target.port, external: external, allowedIPs: allowedIPs, client: client,
+                established: established)
+        else { return }
         EgressProxy.suppressSIGPIPE(upstream)
+        // An audit pass has its own `egress.observed` row; loopback is no site.
+        if external, audited == false { allowed?.note(host: target.host, port: target.port) }
         let outbound = uploadCheck(host: target.host, external: external)
         guard (established || EgressProxy.writeAll(client, bytes: Array("HTTP/1.1 200 Connection established\r\n\r\n".utf8))),
             hello.isEmpty || ((outbound?(hello.count) ?? true) && EgressProxy.writeAll(upstream, bytes: hello))
@@ -750,16 +749,10 @@ public final class EgressProxy: @unchecked Sendable {
         }
         guard
             let upstream = dialUpstream(
-                host: target.host,
-                port: target.port,
-                external: external,
-                allowedIPs: allowedIPs,
-                client: client
-            )
-        else {
-            return
-        }
+                host: target.host, port: target.port, external: external, allowedIPs: allowedIPs, client: client)
+        else { return }
         EgressProxy.suppressSIGPIPE(upstream)
+        if external, audited == false { allowed?.note(host: target.host, port: target.port) }
         // Origin servers accept absolute-URI (RFC 7230 5.3.2): forward the
         // request with hop-by-hop proxy credentials consumed (LEAK-1: the
         // authenticated Proxy-Authorization field must not travel upstream),

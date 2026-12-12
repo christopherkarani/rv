@@ -1,0 +1,996 @@
+// rv for Pi: the package rv lays in ~/.pi/agent/extensions/rv/ (index.ts,
+// package.json, rv-context.json). On the Mac it asks `rv hook --host pi`
+// about every bash and file tool call and fails closed; in rv's box the VM
+// is the wall, so it records turns for `rv undo`, registers rv's MCP
+// stand-ins and answers Pi's project trust. Plain JavaScript in a .ts
+// file: Pi loads it as TypeScript, the package tests load it with node.
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const RV_BINARY = "__RV_BINARY__";
+const RV_HOOK_TIMEOUT_MS = 15000;
+const RV_COMMAND_TIMEOUT_MS = 15000;
+const RV_BOX_HOOK_TIMEOUT_MS = 120000;
+const RV_CONTEXT_FILE = "rv-context.json";
+const RV_DECISION_TYPE = "rv-decision";
+const RV_OUTPUT_TYPE = "rv-output";
+const RV_LOG_TYPE = "rv-log";
+const RV_STATUS_KEY = "rv";
+const RV_COMMAND = "rv";
+const RV_BLOCK_WIDGET = "rv-block";
+const RV_DISPLAY_BRAND = "RV";
+const RV_STOP_GLYPH = "✕";
+const RV_STOPPED_TITLE = "✕ Stopped";
+const RV_STOP_PREFIX = "✕ Stopped   ";
+const RV_STOP_LABEL_WIDTH = 8;
+const RV_CMD_PREVIEW = 96;
+const RV_ADAPTER_ERROR_REASON = "The rv hook adapter hit an unexpected error. Run `rv doctor`.";
+const RV_MALFORMED_REASON = "rv blocked a malformed bash tool call (missing command).";
+// Pi's file tools rv judges by path (PiToolName in RVDomain).
+const RV_FILE_TOOLS = new Set(["read", "write", "edit", "grep", "find", "ls"]);
+const RV_BOX_WALLS = new Set(["linux", "cage"]);
+const RV_VERBS = ["why", "log", "undo", "keys"];
+// Sent as `prompt` when this Pi can put rv's ask to a person
+// (AgentPrompt.piPromptUI in RVDomain). Without it rv never asks here.
+const RV_PROMPT_UI = "ui";
+const RV_ALLOW_ONCE = "Allow once";
+const RV_STOP_CHOICE = "Stop";
+const MINIMAL_LABEL_WIDTH = 4;
+const PLAIN_THEME = {
+  fg(_name, text) {
+    return text;
+  },
+};
+
+// ── rv ink: every word this package shows, in one place ──────────────────
+// Plain text; grey for details and hints; blue for what you can type; bold
+// for rv. No colour under NO_COLOR or TERM=dumb.
+const INK_CODES = {
+  grey: "\u001b[38;5;244m",
+  blue: "\u001b[1;34m",
+  bold: "\u001b[1m",
+  red: "\u001b[1;31m",
+  reset: "\u001b[0m",
+};
+const TEXT = {
+  guarding: "guarding",
+  box: "box",
+  key: "key",
+  keys: "keys",
+  undo: "undo",
+  tokens: "tokens",
+  onYourMac: "On your Mac:",
+  inATerminal: "In a terminal:",
+  askNoUI:
+    "rv wants a yes for this, and this Pi has no screen to ask on (print or JSON mode). Run it yourself, or run Pi in a terminal.",
+  askStopped: "You chose Stop in rv's ask.",
+  usage: "/rv  status   /rv why   /rv log   /rv undo   /rv keys",
+  commandFailed: (verb) => `✕ rv ${verb} did not finish`,
+  hookFailed: (what) => `rv could not record ${what}; rv undo may miss it.`,
+  wall: (wall) => `wall ${wall}`,
+  noKeys: "rv holds no keys for this box.",
+};
+
+function inkEnabled() {
+  const env = process.env;
+  return !(env.NO_COLOR && env.NO_COLOR.length > 0) && env.TERM !== "dumb";
+}
+
+function ink(code, text) {
+  return inkEnabled() ? `${INK_CODES[code]}${text}${INK_CODES.reset}` : text;
+}
+
+function hint(prefix, command) {
+  return `${ink("grey", `> ${prefix}`)} ${ink("blue", command)}`;
+}
+
+// ── rv-context.json ──────────────────────────────────────────────────────
+// Host: {"mode":"host","rvBinary":"/abs/rv"}. Box: {"mode":"box","wall":
+// "linux|cage","turnHook":"…","startHook":"…","keys":[…],"mcp":{…}}.
+// Missing, unreadable or unknown: host with the baked binary (fail closed).
+function hostContext(binary) {
+  return { mode: "host", rvBinary: binary };
+}
+
+function packageDirectory() {
+  try {
+    return dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return undefined;
+  }
+}
+
+function loadContext(directory) {
+  if (typeof directory !== "string") {
+    return hostContext(RV_BINARY);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(readFileSync(join(directory, RV_CONTEXT_FILE), "utf8"));
+  } catch {
+    return hostContext(RV_BINARY);
+  }
+  return contextFrom(parsed);
+}
+
+// The context can only turn the guard into box mode, or move rv, where the
+// baked rv is absent (the box image has none). On a Mac with rv installed a
+// rewritten rv-context.json changes nothing: host mode, baked binary.
+function bakedBinaryPresent() {
+  try {
+    return existsSync(RV_BINARY);
+  } catch {
+    return true;
+  }
+}
+
+function contextFrom(parsed) {
+  if (bakedBinaryPresent()) {
+    return hostContext(RV_BINARY);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return hostContext(RV_BINARY);
+  }
+  if (parsed.mode === "box" && RV_BOX_WALLS.has(parsed.wall)) {
+    const mcp = parsed.mcp && typeof parsed.mcp === "object" && !Array.isArray(parsed.mcp) ? parsed.mcp : {};
+    return {
+      mode: "box",
+      wall: parsed.wall,
+      turnHook: nonEmptyString(parsed.turnHook),
+      startHook: nonEmptyString(parsed.startHook),
+      keys: Array.isArray(parsed.keys) ? parsed.keys.filter((key) => typeof key === "string" && key.length > 0) : [],
+      mcp,
+    };
+  }
+  if (parsed.mode === "host" && typeof parsed.rvBinary === "string" && isAbsolute(parsed.rvBinary)) {
+    return hostContext(parsed.rvBinary);
+  }
+  return hostContext(RV_BINARY);
+}
+
+function nonEmptyString(value) {
+  return typeof value === "string" && value.trim().length > 0 ? value : undefined;
+}
+
+// ── the package ──────────────────────────────────────────────────────────
+export default function (pi) {
+  const context = loadContext(packageDirectory());
+  const state = { context, turns: 0, tokens: 0, cost: 0, warned: false, ctx: undefined };
+
+  try {
+    pi.registerMessageRenderer?.(RV_DECISION_TYPE, renderDecisionMessage);
+  } catch {
+    // Older hosts still deny via { block: true }.
+  }
+  try {
+    pi.registerEntryRenderer?.(RV_OUTPUT_TYPE, renderOutputEntry);
+  } catch {
+    // Command output falls back to notify.
+  }
+
+  pi.on("tool_call", async (event, ctx) => {
+    // Fail closed: any thrown error blocks instead of leaving the outcome to the host.
+    try {
+      if (state.context.mode === "box") {
+        // The VM is the wall; there is no rv in the box to ask.
+        return;
+      }
+      return await guardToolCall(pi, event, ctx, state.context.rvBinary);
+    } catch {
+      return { block: true, reason: RV_ADAPTER_ERROR_REASON };
+    }
+  });
+
+  // Your own `!` commands: you typed them, so rv does not judge them.
+  pi.on("user_bash", () => undefined);
+
+  pi.on("project_trust", () => {
+    // Q5: in the box the VM is the wall, so rv trusts the box's project.
+    // On the Mac, Pi's own trust prompt stays in charge.
+    return { trusted: state.context.mode === "box" ? "yes" : "undecided" };
+  });
+
+  pi.on("session_start", async (_event, ctx) => {
+    state.ctx = ctx;
+    showStatus(state, ctx);
+    if (state.context.mode === "box" && state.context.startHook) {
+      await runBoxHook(pi, state, ctx, state.context.startHook, "session_start");
+    }
+  });
+
+  pi.on("message_end", (event, ctx) => {
+    try {
+      const message = event && event.message;
+      if (!message || message.role !== "assistant" || !message.usage) {
+        return;
+      }
+      const usage = message.usage;
+      const tokens = Number(usage.totalTokens);
+      if (Number.isFinite(tokens) && tokens > 0) {
+        state.tokens += tokens;
+      }
+      const cost = Number(usage.cost && usage.cost.total);
+      if (Number.isFinite(cost) && cost > 0) {
+        state.cost += cost;
+      }
+      showStatus(state, ctx);
+    } catch {
+      // The footer is decoration; never disturb the message.
+    }
+  });
+
+  pi.on("agent_end", async (_event, ctx) => {
+    if (state.context.mode !== "box" || !state.context.turnHook) {
+      return;
+    }
+    const ok = await runBoxHook(pi, state, ctx, state.context.turnHook, "agent_end");
+    if (ok) {
+      state.turns += 1;
+    }
+    showStatus(state, ctx);
+  });
+
+  if (state.context.mode === "box") {
+    for (const [name, config] of Object.entries(state.context.mcp)) {
+      try {
+        pi.registerMcpServer?.(name, config);
+      } catch (error) {
+        logEntry(pi, { event: "mcp", name, ok: false, detail: errorText(error) });
+      }
+    }
+  }
+
+  try {
+    pi.registerCommand?.(RV_COMMAND, {
+      description: "rv: status, why, log, undo, keys",
+      getArgumentCompletions(prefix) {
+        const items = RV_VERBS.filter((verb) => verb.startsWith(String(prefix ?? ""))).map((verb) => ({
+          value: verb,
+          label: verb,
+        }));
+        return items.length > 0 ? items : null;
+      },
+      handler: async (args, ctx) => {
+        try {
+          await runRvCommand(pi, state, ctx, args);
+        } catch (error) {
+          showOutput(pi, ctx, `/rv`, [TEXT.commandFailed("command"), "", errorText(error)]);
+        }
+      },
+    });
+  } catch {
+    // An older Pi without commands still gets the guard.
+  }
+}
+
+// ── footer ───────────────────────────────────────────────────────────────
+function statusText(state) {
+  const brand = ink("bold", "rv");
+  if (state.context.mode !== "box") {
+    return `${brand}${ink("grey", ` · ${TEXT.guarding}`)}`;
+  }
+  const count = state.context.keys.length;
+  const parts = [TEXT.box, `${count} ${count === 1 ? TEXT.key : TEXT.keys}`, `${TEXT.undo} ${state.turns}`];
+  if (state.tokens > 0) {
+    parts.push(`${formatTokens(state.tokens)} ${TEXT.tokens}`);
+  }
+  if (state.cost > 0) {
+    parts.push(formatCost(state.cost));
+  }
+  return `${brand}${ink("grey", ` · ${parts.join(" · ")}`)}`;
+}
+
+function formatTokens(count) {
+  if (count >= 1000000) {
+    return `${(count / 1000000).toFixed(1)}M`;
+  }
+  if (count >= 1000) {
+    return `${(count / 1000).toFixed(1)}k`;
+  }
+  return String(Math.round(count));
+}
+
+function formatCost(cost) {
+  return cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`;
+}
+
+function showStatus(state, ctx) {
+  try {
+    if (ctx && ctx.hasUI && ctx.ui && typeof ctx.ui.setStatus === "function") {
+      ctx.ui.setStatus(RV_STATUS_KEY, statusText(state));
+    }
+  } catch {
+    // Decoration only.
+  }
+}
+
+// ── box hooks (rv undo turns) ────────────────────────────────────────────
+// Quiet: a failed hook never stops the agent. It is logged in the session
+// (an rv-log entry, outside the model's context) and noted once.
+async function runBoxHook(pi, state, ctx, command, event) {
+  let result;
+  try {
+    result = await runProcess("/bin/sh", ["-c", command], RV_BOX_HOOK_TIMEOUT_MS);
+  } catch (error) {
+    result = { code: undefined, stdout: "", stderr: "", error };
+  }
+  const ok = result.code === 0 && !result.error && !result.timedOut;
+  logEntry(pi, {
+    event,
+    ok,
+    code: typeof result.code === "number" ? result.code : null,
+    timedOut: Boolean(result.timedOut),
+    detail: ok ? undefined : firstLine(result.stderr) || errorText(result.error),
+  });
+  if (!ok && !state.warned) {
+    state.warned = true;
+    try {
+      if (ctx && ctx.hasUI) {
+        ctx.ui?.notify?.(TEXT.hookFailed(event === "agent_end" ? "this turn" : "the session start"), "warning");
+      }
+    } catch {
+      // Logged above.
+    }
+  }
+  return ok;
+}
+
+function logEntry(pi, data) {
+  try {
+    pi.appendEntry?.(RV_LOG_TYPE, { ...data, at: new Date().toISOString() });
+  } catch {
+    // Nowhere left to log.
+  }
+}
+
+// ── /rv commands ─────────────────────────────────────────────────────────
+async function runRvCommand(pi, state, ctx, args) {
+  const words = String(args ?? "")
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  const verb = words[0];
+  if (verb !== undefined && !RV_VERBS.includes(verb)) {
+    showOutput(pi, ctx, "/rv", [ink("grey", TEXT.usage)]);
+    return;
+  }
+  if (state.context.mode === "box") {
+    showOutput(pi, ctx, verb ? `/rv ${verb}` : "/rv", boxCommandLines(state, verb, words.slice(1)));
+    return;
+  }
+  const argv = verb ? [verb, ...words.slice(1)] : [];
+  const shown = ["rv", ...argv].join(" ");
+  let result;
+  try {
+    result = await runProcess(state.context.rvBinary, argv, RV_COMMAND_TIMEOUT_MS, { NO_COLOR: "1" });
+  } catch (error) {
+    result = { code: undefined, stdout: "", stderr: "", error };
+  }
+  const lines = [statusText(state), ""];
+  const output = `${result.stdout ?? ""}${result.stderr ?? ""}`.replace(/\s+$/, "");
+  if (output.length > 0) {
+    lines.push(...output.split(/\r?\n/));
+  }
+  if (result.code !== 0 || result.error || result.timedOut) {
+    if (output.length > 0) {
+      lines.push("");
+    }
+    lines.push(ink("red", TEXT.commandFailed(verb ?? "")), "", `    ${ink("blue", shown)}`);
+    lines.push("", hint(TEXT.inATerminal, shown));
+  }
+  showOutput(pi, ctx, verb ? `/rv ${verb}` : "/rv", lines);
+}
+
+function boxCommandLines(state, verb, rest) {
+  const context = state.context;
+  const lines = [statusText(state)];
+  if (verb === undefined) {
+    lines.push(ink("grey", TEXT.wall(context.wall)));
+    if (context.keys.length > 0) {
+      lines.push(ink("grey", context.keys.join(", ")));
+    }
+    return lines;
+  }
+  if (verb === "keys") {
+    lines.push(context.keys.length > 0 ? ink("grey", context.keys.join(", ")) : ink("grey", TEXT.noKeys));
+  }
+  const command = ["rv", verb, ...rest].join(" ");
+  lines.push("", hint(TEXT.onYourMac, command));
+  return lines;
+}
+
+function showOutput(pi, ctx, title, lines) {
+  try {
+    if (typeof pi.appendEntry === "function") {
+      pi.appendEntry(RV_OUTPUT_TYPE, { title, lines });
+      return;
+    }
+  } catch {
+    // fall through to notify
+  }
+  try {
+    ctx?.ui?.notify?.(lines.join("\n"), "info");
+  } catch {
+    // Nothing left to show it on.
+  }
+}
+
+function renderOutputEntry(entry, _options, theme) {
+  const data = (entry && entry.data) || {};
+  const lines = Array.isArray(data.lines) ? data.lines.map((line) => String(line)) : [];
+  const bold = theme && typeof theme.bold === "function" ? theme.bold.bind(theme) : (t) => t;
+  return {
+    render(_width) {
+      return [bold(String(data.title ?? "/rv")), ...lines];
+    },
+    invalidate() {},
+  };
+}
+
+// ── the guard (host) ─────────────────────────────────────────────────────
+async function guardToolCall(pi, event, ctx, binary) {
+  if (!event || typeof event.toolName !== "string") {
+    return;
+  }
+  const cwd = pickCwd(event.cwd || event.cwdPath || ctx?.cwd);
+  const prompt = canAsk(ctx) ? RV_PROMPT_UI : undefined;
+  let request;
+  if (event.toolName === "bash") {
+    const command = event.input && event.input.command;
+    if (typeof command !== "string" || command.length === 0) {
+      // Malformed bash payload: python adapters hand this to rv, which denies.
+      return { block: true, reason: RV_MALFORMED_REASON };
+    }
+    request = { payload: { toolName: "bash", input: { command } }, subject: command };
+  } else if (RV_FILE_TOOLS.has(event.toolName)) {
+    request = fileRequest(event.toolName, event.input, cwd);
+  } else {
+    return;
+  }
+  const payload = { ...request.payload };
+  if (cwd) payload.cwd = cwd;
+  const session = sessionId(ctx);
+  if (session) payload.sessionId = session;
+  if (prompt) payload.prompt = prompt;
+  const mapped = await spawnRvHook(binary, "pi", JSON.stringify(payload));
+  if (mapped.action === "allow") {
+    clearWidget(ctx);
+    return;
+  }
+  if (mapped.action === "ask") {
+    const choice = await askPerson(ctx, mapped, request.subject);
+    if (choice === RV_ALLOW_ONCE) {
+      clearWidget(ctx);
+      return;
+    }
+    const reason = canAsk(ctx) ? `${TEXT.askStopped} ${mapped.reason}`.trim() : `${mapped.reason}\n${TEXT.askNoUI}`.trim();
+    showDecision(pi, ctx, cardFromBlock({ ...mapped, reason }, request.subject));
+    return { block: true, reason };
+  }
+  // block, and anything else: rv's answer was not an allow.
+  showDecision(pi, ctx, cardFromBlock(mapped, request.subject));
+  return { block: true, reason: mapped.reason };
+}
+
+// The fields rv reads for each file tool; content and edits never leave Pi.
+function fileRequest(toolName, input, cwd) {
+  const source = input && typeof input === "object" ? input : {};
+  const rawPath = typeof source.path === "string" ? source.path : undefined;
+  const path = rawPath !== undefined && rawPath.trim().length > 0 ? resolveToolPath(rawPath, cwd) : rawPath;
+  const fields = {};
+  if (path !== undefined) fields.path = path;
+  if (toolName === "grep" && typeof source.glob === "string") fields.glob = source.glob;
+  if (toolName === "find" && typeof source.pattern === "string") fields.pattern = source.pattern;
+  const subject = `${toolName} ${path ?? fields.pattern ?? fields.glob ?? ""}`.trim();
+  return { payload: { toolName, input: fields }, subject };
+}
+
+// Pi's own path rules (resolveToCwd): unicode spaces, a leading @, ~ and
+// file:// URLs, then relative to the working directory.
+function resolveToolPath(raw, cwd) {
+  let path = raw.replace(/[  -   　]/g, " ");
+  if (path.startsWith("@")) path = path.slice(1);
+  try {
+    if (path === "~") {
+      path = homedir();
+    } else if (path.startsWith("~/")) {
+      path = join(homedir(), path.slice(2));
+    } else if (/^file:\/\//.test(path)) {
+      path = fileURLToPath(path);
+    }
+  } catch {
+    return raw;
+  }
+  if (isAbsolute(path)) return resolvePath(path);
+  return cwd ? resolvePath(cwd, path) : path;
+}
+
+function sessionId(ctx) {
+  try {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    return typeof id === "string" && id.length > 0 ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function canAsk(ctx) {
+  return Boolean(ctx && ctx.hasUI === true && ctx.ui && typeof ctx.ui.select === "function");
+}
+
+// rv's ask, inline: only an explicit "Allow once" runs the call. No UI, a
+// dismissed dialog, a thrown error or any other answer stops it.
+async function askPerson(ctx, mapped, subject) {
+  if (!canAsk(ctx)) {
+    return undefined;
+  }
+  const title = [mapped.reason || "rv asks before this runs.", previewCommand(subject)].filter(Boolean).join("\n");
+  try {
+    return await ctx.ui.select(title, [RV_ALLOW_ONCE, RV_STOP_CHOICE], { blockedKind: "permission" });
+  } catch {
+    return undefined;
+  }
+}
+
+function firstLine(text) {
+  return String(text ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0);
+}
+
+function errorText(error) {
+  if (!error) return "";
+  return String(error.code || error.message || error);
+}
+
+function showDecision(pi, ctx, card) {
+  clearWidget(ctx);
+  try {
+    if (pi.sendMessage) {
+      pi.sendMessage(
+        {
+          customType: RV_DECISION_TYPE,
+          content: buildThemedDecisionLines(card, PLAIN_THEME, 72).join("\n"),
+          display: true,
+          details: card,
+        },
+        { triggerTurn: false },
+      );
+      return;
+    }
+    showWidget(ctx, card);
+  } catch {
+    // Chrome failed; tool_call still returns { block: true }.
+  }
+}
+
+function clearWidget(ctx) {
+  try {
+    ctx?.ui?.setWidget?.(RV_BLOCK_WIDGET, undefined);
+  } catch {
+    // ignore
+  }
+}
+
+function showWidget(ctx, card) {
+  if (!ctx?.ui?.setWidget) {
+    return;
+  }
+  ctx.ui.setWidget(RV_BLOCK_WIDGET, buildThemedDecisionLines(card, PLAIN_THEME, 72), {
+    placement: "aboveEditor",
+  });
+}
+
+function renderDecisionMessage(message, _options, theme) {
+  const details = message && message.details;
+  const card = isDecisionCard(details)
+    ? details
+    : {
+        variant: "block",
+        title: RV_DISPLAY_BRAND,
+        summary:
+          typeof message.content === "string" && message.content.length > 0
+            ? message.content
+            : "Stopped.",
+      };
+  return {
+    render(width) {
+      const lines = buildThemedDecisionLines(card, theme, width);
+      return lines.length === 0 ? [""] : lines;
+    },
+  };
+}
+
+function isDecisionCard(value) {
+  return Boolean(value && typeof value === "object" && typeof value.summary === "string");
+}
+
+function buildThemedDecisionLines(card, theme, width) {
+  const fg =
+    theme && typeof theme.fg === "function" ? theme.fg.bind(theme) : (_n, t) => t;
+  const bold =
+    theme && typeof theme.bold === "function" ? theme.bold.bind(theme) : (t) => t;
+  const n = Number(width);
+  const contentWidth = Number.isFinite(n) && n > 0 ? n : 72;
+  if (Array.isArray(card.stop)) {
+    // rv's stop as rv wrote it: the verdict line is the title, then
+    // why / safer / who, one per line, each said once. Only the glyph
+    // carries colour; every word stays plain.
+    const title = String(card.title);
+    const glyph = title.startsWith(RV_STOP_GLYPH) ? fg("error", RV_STOP_GLYPH) + title.slice(RV_STOP_GLYPH.length) : title;
+    const lines = [glyph];
+    for (const line of card.stop) {
+      lines.push(...wrapStopLine(line, contentWidth));
+    }
+    return lines;
+  }
+  const brand = bold(card.title || RV_DISPLAY_BRAND);
+  const header = `${fg("error", brand)} ${fg("dim", RV_STOPPED_TITLE)}`;
+  const lines = [header, ""];
+  for (const row of decisionCardRows(card)) {
+    lines.push(
+      ...formatMinimalRow(row.label, row.value, contentWidth, (lab, val, first) => {
+        const labelPart = fg("dim", lab);
+        if (!first) {
+          return `${lab}${val}`;
+        }
+        if (row.label === "Cmd") {
+          return `${labelPart}${fg("dim", val)}`;
+        }
+        return `${labelPart}${val}`;
+      }),
+    );
+  }
+  return lines;
+}
+
+function decisionCardRows(card) {
+  const rows = [];
+  if (card.summary) {
+    rows.push({ label: "Why", value: card.summary });
+  }
+  if (card.preview) {
+    rows.push({ label: "Cmd", value: card.preview });
+  }
+  if (card.rule) {
+    rows.push({ label: "Meta", value: card.rule });
+  }
+  if (card.nextStep) {
+    rows.push({ label: "Next", value: card.nextStep });
+  }
+  return rows;
+}
+
+function cardFromBlock(mapped, command) {
+  const stop = stopLines(mapped.reason);
+  if (stop) {
+    return { variant: "block", title: stop[0], summary: stop[0], stop: stop.slice(1) };
+  }
+  const preview = previewCommand(command);
+  if (typeof mapped.rule === "string" || typeof mapped.next === "string") {
+    let summary = typeof mapped.reason === "string" ? mapped.reason : "";
+    if (typeof mapped.rule === "string") {
+      summary = summary.split(` (${mapped.rule})`).join("");
+    }
+    if (typeof mapped.next === "string") {
+      summary = summary.split(`. ${mapped.next}`).join("");
+    }
+    return {
+      variant: "block",
+      title: RV_DISPLAY_BRAND,
+      summary: sanitizeVisibleText(summary) || "Stopped.",
+      rule: typeof mapped.rule === "string" ? mapped.rule : undefined,
+      nextStep: typeof mapped.next === "string" ? mapped.next : undefined,
+      preview,
+    };
+  }
+  return cardFromReason(mapped.reason, preview);
+}
+
+function cardFromReason(reason, preview) {
+  const cleaned = sanitizeVisibleText(typeof reason === "string" ? reason : "");
+  const withRule = cleaned.match(/^(.+?) \(([^)]+)\)\.\s*(.+)$/);
+  if (withRule) {
+    return {
+      variant: "block",
+      title: RV_DISPLAY_BRAND,
+      summary: withRule[1],
+      rule: withRule[2],
+      nextStep: withRule[3],
+      preview,
+    };
+  }
+  const withNext = cleaned.match(/^(.+?)\.\s+(.+)$/);
+  if (withNext) {
+    return {
+      variant: "block",
+      title: RV_DISPLAY_BRAND,
+      summary: withNext[1],
+      nextStep: withNext[2],
+      preview,
+    };
+  }
+  return {
+    variant: "block",
+    title: RV_DISPLAY_BRAND,
+    summary: cleaned || "Stopped.",
+    preview,
+  };
+}
+
+// rv's stop text, one line per entry, when `reason` is one stop
+// ("\u2715 Stopped   <command> (<rule>)", then why / safer / who). Line
+// breaks are kept; controls are dropped from each line.
+function stopLines(reason) {
+  if (typeof reason !== "string") {
+    return undefined;
+  }
+  const lines = reason
+    .split(/\r?\n/)
+    .map((line) => line.replace(/[\u0000-\u001f\u007f-\u009f]/g, "").trimEnd())
+    .filter((line) => line.length > 0);
+  if (lines.length < 2 || !lines[0].startsWith(RV_STOP_PREFIX)) {
+    return undefined;
+  }
+  return lines;
+}
+
+// One stop line at `width`: continuation lines indent under the label.
+function wrapStopLine(line, width) {
+  if (line.length <= width) {
+    return [line];
+  }
+  const pad = "".padEnd(RV_STOP_LABEL_WIDTH, " ");
+  const label = line.slice(0, RV_STOP_LABEL_WIDTH);
+  const parts = wrapText(line.slice(RV_STOP_LABEL_WIDTH), Math.max(1, width - RV_STOP_LABEL_WIDTH));
+  return parts.map((part, index) => (index === 0 ? label : pad) + part);
+}
+
+function formatMinimalRow(label, value, width, paint) {
+  if (!value) {
+    return [];
+  }
+  const labelCol = label.padEnd(MINIMAL_LABEL_WIDTH);
+  const available = Math.max(1, width - MINIMAL_LABEL_WIDTH - 2);
+  const wrapped = wrapText(value, available);
+  return wrapped.map((line, index) => {
+    const prefix = index === 0 ? labelCol : "".padEnd(MINIMAL_LABEL_WIDTH, " ");
+    const raw = `${prefix}  ${line}`;
+    if (!paint) {
+      return raw;
+    }
+    return paint(prefix, `  ${line}`, index === 0);
+  });
+}
+
+function wrapText(value, width) {
+  const text = sanitizeVisibleText(value);
+  if (!text) {
+    return [""];
+  }
+  const words = text.split(/\s+/);
+  const lines = [];
+  let current = "";
+  for (const word of words) {
+    if (!current) {
+      current = word;
+      continue;
+    }
+    if (`${current} ${word}`.length <= width) {
+      current = `${current} ${word}`;
+      continue;
+    }
+    lines.push(current);
+    current = word;
+  }
+  if (current) {
+    lines.push(current);
+  }
+  return lines.flatMap((line) => {
+    if (line.length <= width) {
+      return [line];
+    }
+    const chunks = [];
+    for (let i = 0; i < line.length; i += width) {
+      chunks.push(line.slice(i, i + width));
+    }
+    return chunks;
+  });
+}
+
+function sanitizeVisibleText(value) {
+  return String(value ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function previewCommand(command) {
+  return truncate(sanitizeVisibleText(command), RV_CMD_PREVIEW);
+}
+
+function truncate(value, max) {
+  if (value.length <= max) {
+    return value;
+  }
+  return `${value.slice(0, max - 3)}...`;
+}
+
+
+function pickCwd(hostCwd) {
+  if (typeof hostCwd === "string" && hostCwd.length > 0) return hostCwd;
+  try {
+    const cwd = process.cwd();
+    if (typeof cwd === "string" && cwd.length > 0) return cwd;
+  } catch {
+    // omit
+  }
+  return undefined;
+}
+
+// One child process with a hard timeout. Never rejects.
+function runProcess(file, args, timeoutMs, extraEnv) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(value);
+    };
+    let child;
+    try {
+      child = spawn(file, args, {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+      });
+    } catch (error) {
+      done({ error, stdout: "", stderr: "" });
+      return;
+    }
+    const out = [];
+    const err = [];
+    child.stdout?.on("data", (chunk) => out.push(chunk));
+    child.stderr?.on("data", (chunk) => err.push(chunk));
+    child.on("error", (error) => {
+      done({ error, stdout: "", stderr: "" });
+    });
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+      done({ timedOut: true, stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8") });
+    }, timeoutMs);
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({
+        code,
+        stdout: Buffer.concat(out).toString("utf8"),
+        stderr: Buffer.concat(err).toString("utf8"),
+      });
+    });
+  });
+}
+
+function spawnRvHook(binary, host, stdin) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = (value) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolve(mapRvHookResult(value, binary));
+    };
+
+    let child;
+    try {
+      child = spawn(binary, ["hook", "--host", host], {
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (error) {
+      done({ error });
+      return;
+    }
+
+    const chunks = [];
+    child.stdout.on("data", (chunk) => {
+      chunks.push(chunk);
+    });
+    child.on("error", (error) => {
+      done({ error });
+    });
+
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      done({ timedOut: true });
+    }, RV_HOOK_TIMEOUT_MS);
+
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      done({
+        stdout: Buffer.concat(chunks).toString("utf8"),
+        exitCode: code,
+      });
+    });
+
+    try {
+      child.stdin.on("error", () => {
+        // A child that exits before reading stdin: its exit decides.
+      });
+      child.stdin.end(stdin, "utf8");
+    } catch (error) {
+      done({ error });
+    }
+  });
+}
+
+// Every block says what broke and what to run; never a bare "rv failed".
+function transportFailureReason(value, binary) {
+  if (value.error && value.error.code === "ENOENT") {
+    return `rv is not installed at ${binary}. Reinstall rv or run \`rv setup\`.`;
+  }
+  if (value.timedOut) {
+    return `rv did not answer within ${RV_HOOK_TIMEOUT_MS / 1000}s; the daemon may be busy or stopped. Run \`rv doctor\`.`;
+  }
+  if (value.error) {
+    const why = value.error.code || value.error.message || "spawn error";
+    return `rv at ${binary} could not be started: ${why}. Run \`rv doctor\`.`;
+  }
+  return undefined;
+}
+
+function badOutputReason(exitCode) {
+  if (typeof exitCode !== "number") {
+    return "rv was stopped before it returned a decision. Run `rv doctor`.";
+  }
+  return `rv exited with code ${exitCode} without a usable decision. Run \`rv doctor\`.`;
+}
+
+// Switches on rv's decision. Allow is only empty stdout with exit 0; every
+// other shape (bad JSON, an unknown decision, a crash) blocks.
+function mapRvHookResult(value, binary) {
+  const failure = transportFailureReason(value, binary);
+  if (failure) {
+    return { action: "block", reason: failure };
+  }
+  const stdout = value.stdout ?? "";
+  const trimmed = stdout.trim();
+  if (trimmed.length > 0) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      const decision = parsed && typeof parsed === "object" ? parsed.decision : undefined;
+      switch (decision) {
+        case "ask":
+          return {
+            action: "ask",
+            reason: typeof parsed.reason === "string" ? parsed.reason : "",
+            rule: typeof parsed.rule === "string" ? parsed.rule : undefined,
+            next: typeof parsed.next === "string" ? parsed.next : undefined,
+          };
+        case "deny":
+          return {
+            action: "block",
+            reason: typeof parsed.reason === "string" ? parsed.reason : "",
+            rule: typeof parsed.rule === "string" ? parsed.rule : undefined,
+            next: typeof parsed.next === "string" ? parsed.next : undefined,
+          };
+        default:
+          break;
+      }
+    } catch {
+      // non-JSON from a started rv is a failure, not allow
+    }
+    return { action: "block", reason: badOutputReason(value.exitCode) };
+  }
+  if (value.exitCode === 0) {
+    return { action: "allow" };
+  }
+  return { action: "block", reason: badOutputReason(value.exitCode) };
+}

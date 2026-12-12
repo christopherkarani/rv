@@ -23,6 +23,9 @@ package struct BoxAgentPreflightResult: Equatable, Sendable {
 }
 
 package enum BoxAgentPreflight {
+    /// The oldest macOS the Linux micro-VM runs on (`BoxPreflight`).
+    package static var minimumMacOS: Int { BoxPreflight.minimumMacOS }
+
     /// Files counted before the tree size is taken as large enough to say.
     static let treeFileCap = 200_000
 

@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import RVService
 
+@Suite(.timeLimit(.minutes(2)))
 struct RVDLaunchParseTests {
     @Test func defaultArguments_keepIdleAndHideVersion() throws {
         let config = try RVDLaunch.parse(arguments: ["rvd"])
@@ -122,6 +123,7 @@ struct RVDLaunchParseTests {
 }
 
 #if os(Linux)
+@Suite(.timeLimit(.minutes(2)))
 struct RVDProcessLinuxResidualTests {
     @Test func linuxProcessEntry_isCompiledAndXPCListenerIsAbsent() throws {
         let _: (RVDConfiguration) throws -> Void = RVDProcess.run

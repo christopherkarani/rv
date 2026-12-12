@@ -11,7 +11,7 @@ import Testing
 /// When the supervisor's own kill clears a worker's Core ML marker: only
 /// for a worker whose guard had started (its marker is its own) and that
 /// was actually ended by SIGKILL (not a real abort racing the kill).
-@Suite("Judge pool: clearing the marker after the supervisor's kill")
+@Suite("Judge pool: clearing the marker after the supervisor's kill", .timeLimit(.minutes(2)))
 struct SupervisorKillReapTests {
     /// The primary's first generation reports its guard (or not), then
     /// sends an unreadable frame, which the supervisor kills it for; its

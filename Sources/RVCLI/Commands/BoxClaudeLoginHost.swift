@@ -14,7 +14,7 @@ import RVIsolation
 /// It also removes the setup-token an earlier rv kept, which rv no longer
 /// holds or leases.
 enum BoxClaudeLoginHost {
-    /// Why `rv login connect claude` takes nothing.
+    /// Why `rv auth login claude` takes nothing.
     static let connectRefusal =
         "Claude signs in inside the box: run rv claude and sign in when Claude asks, once for every box on this Mac. "
         + "rv never holds Claude logins"
@@ -56,7 +56,7 @@ enum BoxClaudeLoginHost {
     }
 
     /// Whether `definition` is the setup-token an earlier rv kept for
-    /// Claude boxes (`rv login connect claude` wrote it with this description).
+    /// Claude boxes (`rv auth login claude` wrote it with this description).
     static func isHeldToken(_ definition: SecretDefinition) -> Bool {
         definition.name == BoxAgentLogin.claude.recipe.secretName
             && (definition.description ?? "").hasPrefix("Claude Code (subscription) login")
@@ -72,7 +72,7 @@ enum BoxClaudeLoginHost {
         return SecretsRun.remove(name: definition.name, environment: environment).map { _ in true }
     }
 
-    /// `rv login logout claude`: the shared login and any token an earlier
+    /// `rv auth logout claude`: the shared login and any token an earlier
     /// rv kept. One line for stdout.
     static func logout(environment: SecretsEnvironment) -> Result<String, CommandFailure> {
         forgetHeldToken(environment: environment).flatMap { forgot in

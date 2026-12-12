@@ -153,7 +153,8 @@ public enum AuditReasonCode: String, Sendable, CaseIterable {
             case .secretUse, .secretMisuse: return event.detail["refusal"].flatMap(secret(refusal:)) ?? .secretRefusedOther
             case .admission: return event.detail["authorization"] == "rejected" ? .admissionRejected : .admissionDenied
             case .ownerAction: return .ownerRefused
-            case .commandObserved, .commandOverride, .egressObserved, .egressUpload, .runtimeSession, .runtimeStarted,
+            case .commandObserved, .commandOverride, .egressObserved, .egressUpload, .egressAllowed, .runtimeSession,
+                 .runtimeStarted,
                  .runtimeEnded, .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged,
                  .auditGap:
                 return .deniedOther

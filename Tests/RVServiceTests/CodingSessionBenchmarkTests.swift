@@ -11,7 +11,7 @@ import RVPolicy
 /// Balanced/`SafetyLevel.normal` default) inside a real temp git repo,
 /// asserts every pinned verdict plus the ≥95% routine-auto threshold, and
 /// writes the verdict table to `/tmp/rv-coding-benchmark.md`.
-@Suite("Coding session benchmark")
+@Suite("Coding session benchmark", .timeLimit(.minutes(6)))
 struct CodingSessionBenchmarkTests {
     @Test func codingSessionMatchesPinnedVerdicts() async throws {
         let bench = try CodingBenchmark()

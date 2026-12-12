@@ -5,7 +5,7 @@ import Testing
 
 /// UI session registry logic. No XPC: peers are synthetic, exercising
 /// registration rules only.
-@Suite("Operator UI sessions")
+@Suite("Operator UI sessions", .timeLimit(.minutes(2)))
 struct OperatorUISessionsTests {
     private func peer(
         role: TrustedRVComponentRole? = .operatorUI,

@@ -106,6 +106,29 @@ private let pinned = "manifest pins rv-workspace-host cdhash a5331737d2161ce1dc7
     #expect(report.exitCode == 1)
 }
 
+/// A refused host that is a build from before the last rv update: status
+/// names its pid and how to stop it, not peer trust.
+@Test func statusOfARefusedStaleHostNamesItsPid() {
+    let report = WorkspaceCommandRun.statusReport(
+        .live(endpoint), describe: { _ in .connectFailed(.unauthorizedClient) }, staleHostPID: { _ in 4242 })
+    #expect(report.text == WorkspaceCommandRun.statusStaleHostText(pid: 4242))
+    #expect(report.text.hasPrefix("refused (stale host): "))
+    #expect(report.text.contains("kill 4242"))
+    #expect(report.text.contains("rv doctor") == false)
+    #expect(report.exitCode == 1)
+    // No stale pid: peer trust, as before.
+    let trust = WorkspaceCommandRun.statusReport(
+        .live(endpoint), describe: { _ in .connectFailed(.unauthorizedClient) }, staleHostPID: { _ in nil })
+    #expect(trust.text == WorkspaceCommandRun.statusRefusedText)
+    // Only a refusal asks: other failures keep their own line.
+    var asked = false
+    let silent = WorkspaceCommandRun.statusReport(
+        .live(endpoint), describe: { _ in .connectFailed(.timedOut) },
+        staleHostPID: { _ in asked = true; return 4242 })
+    #expect(silent.text.hasPrefix("not answering: "))
+    #expect(asked == false)
+}
+
 /// Each connect failure that is not a stale file says what it is.
 @Test func statusNamesIncompatibleDisconnectedAndBusyHosts() {
     let incompatible = WorkspaceCommandRun.statusReport(.live(endpoint)) { _ in .connectFailed(.incompatibleProtocol) }

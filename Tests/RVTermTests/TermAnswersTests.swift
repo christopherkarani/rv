@@ -178,7 +178,7 @@ struct TermAnswersTests {
             if view != .glance || width == 240 { print(lines.joined(separator: "\n")) }
             #expect(lines.count == height)
             #expect(lines.allSatisfy { $0.count <= width })
-            #expect(lines[0].contains("3 Needs you 2"))
+            #expect(lines[0].contains("Needs you 2"))
             switch view {
             case .glance, .needsYou:
                 #expect(lines.contains { $0.contains("PROPOSAL   1 of 2") })

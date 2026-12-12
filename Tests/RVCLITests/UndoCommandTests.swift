@@ -41,7 +41,7 @@ struct UndoCommandTests {
         #expect(screen.question(repository: "/Users/chris/code/app") == "  Restore into ~/code/app?  [y/N] ")
         #expect(screen.restored(.branch("rv/restore-1403"), store: UndoStore(root: URL(fileURLWithPath: "/s")),
                                 manifest: Self.manifest(.git, tally: tally))
-            == ["  ✓ Back, on branch rv/restore-1403. Nothing was overwritten."])
+            == ["✓ Back, on branch rv/restore-1403. Nothing was overwritten."])
     }
 
     @Test("a skipped copy says why")
@@ -56,7 +56,7 @@ struct UndoCommandTests {
         let store = UndoStore(root: URL(fileURLWithPath: "/Users/chris/.config/rv/undo"))
         let manifest = Self.manifest(.files, tally: UndoTally())
         #expect(screen.restored(.files(restored: 3, leftInPlace: ["build"]), store: store, manifest: manifest) == [
-            "  ✓ Back, 3 files. Nothing was overwritten.",
+            "✓ Back, 3 files. Nothing was overwritten.",
             "  Already there, so left alone: build.",
             "  Their copy is in ~/.config/rv/undo/20270115-140300-abcd/data.",
         ])
@@ -77,8 +77,23 @@ struct UndoCommandTests {
 
     @Test("an agent without a terminal is sent to the person")
     func needsTerminal() {
-        #expect(screen.needsTerminal() == ["  Restoring is the person's call, at a terminal.", "  → rv undo"])
+        #expect(screen.needsTerminal() == ["Restoring is the person's call, at a terminal.", "> rv undo"])
         #expect(screen.none(repository: "/Users/chris/code/app")
-            == ["  ◆ rv has no copies for ~/code/app from the last 7 days."])
+            == ["◆ rv undo nothing kept for ~/code/app in the last 7 days"])
+        #expect(screen.none(repository: nil) == ["◆ rv undo nothing kept here in the last 7 days"])
+    }
+
+    /// rv ink: the restore ends with its time; in colour `◆ rv undo` is
+    /// bold and the rest of the nothing-kept line grey.
+    @Test("a restore ends with its time, and the inks are rv ink")
+    func restoreTimeAndInk() {
+        let store = UndoStore(root: URL(fileURLWithPath: "/s"))
+        #expect(screen.restored(.files(restored: 14, leftInPlace: []), store: store,
+                                manifest: Self.manifest(.files, tally: UndoTally()), seconds: 0.31)
+            == ["✓ Back, 14 files. Nothing was overwritten. [0.3s]"])
+        let colour = Palette(for: ColorCapability(colorsEnabled: true))
+        let painted = UndoScreen(palette: colour, home: "/Users/chris").none(repository: "/Users/chris/code/app")
+        #expect(painted == [colour.fact + "◆ rv undo" + colour.reset + colour.silver
+            + " nothing kept for ~/code/app in the last 7 days" + colour.reset])
     }
 }

@@ -11,7 +11,7 @@ import Testing
 /// The real supervisor driving real child processes over pipes: fake
 /// workers in Python (no Core ML), so a `kill -9` and a hang are the real
 /// thing. Skipped where no python3 exists.
-@Suite("Judge pool with real worker processes", .serialized)
+@Suite("Judge pool with real worker processes", .serialized, .timeLimit(.minutes(1)))
 struct PosixWorkerPoolTests {
     static let python: String? = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }

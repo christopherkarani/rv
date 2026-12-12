@@ -93,6 +93,8 @@ extension SetupRun {
     /// out `StartupBackoff`.
     static func clearStartupBackoff(_ env: SetupEnvironment) {
         StartupBackoffStore.live(home: env.home.rawValue).reset()
+        // The next rvd start then reads as an owner restart, not a crash.
+        RVDHealthLog.live(home: env.home.rawValue).append(RVDHealthEvent(event: .ownerRestart))
     }
 
     /// Polling cadence and ceiling for the job to leave launchd after bootout.

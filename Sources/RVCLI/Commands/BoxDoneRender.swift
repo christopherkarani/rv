@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVIsolation
+import RVTheme
 
 private typealias Glyph = CommandVocabulary.Glyph
 
@@ -8,14 +9,17 @@ private typealias Glyph = CommandVocabulary.Glyph
 /// "See what changed before it lands"; v4b, "Changes come home as a
 /// review"). Numbers, not adjectives. Pure.
 ///
+/// In rv ink: details grey, `+` green, `−` red, the time in brackets.
+///
 /// ```
-/// ◆ rv claude changed 5 files · 4 min in the box
+/// ◆ rv claude finished · 4m 12s in the box
 ///   src/checkout/clock.ts    +38 −4
 ///   test/checkout.spec.ts    +22 −17
 ///   … 3 more
-///   ◐ notes.md · you changed it outside the box · yours stays
-///   Bring it home? Y yes  p pick  d drop  n keep in box
-///   ✓ Home. 5 files · nothing left behind
+///   ◐ notes.md you changed it outside the box · yours stays
+///
+///   Bring 5 files home? [Y/n/pick/drop]
+/// ✓ Home. 5 files, nothing left behind [0.2s]
 /// ```
 enum BoxDoneRender {
     /// Items listed before `… N more`.
@@ -23,32 +27,47 @@ enum BoxDoneRender {
     static let trashDays = BoxTidy.trashDays
 
     static func review(
-        _ review: BoxReview, agent: String?, now: Date, home: String?
+        _ review: BoxReview, agent: String?, now: Date, home: String?, ink: Ink = Ink(colorOffPalette)
     ) -> String {
         let time = duration(from: review.startedAt, to: now)
         var lines: [String] = []
-        // A review of folders alone (a mode, an empty folder) counts them.
-        let files = review.fileCount > 0 || review.items.isEmpty
-            ? count(review.fileCount, "file") : count(review.items.count, "folder")
         if review.items.isEmpty {
-            lines.append("\(Glyph.rv.rawValue) rv nothing to bring home · \(time) in the box")
+            lines.append(ink.rv("nothing to bring home") + ink.detail(" · \(time) in the box"))
         } else if let agent {
-            lines.append("\(Glyph.rv.rawValue) rv \(DisplayedText.field(agent)) changed \(files) · \(time) in the box")
+            lines.append(ink.rv(DisplayedText.field(agent)) + " finished" + ink.detail(" · \(time) in the box"))
         } else {
-            lines.append("\(Glyph.rv.rawValue) rv \(files) changed in the box · \(time)")
+            lines.append(ink.rv("box done") + " " + changed(review) + " changed" + ink.detail(" · \(time) in the box"))
         }
         let shown = review.items.prefix(shownItems)
         let width = min(shown.map { DisplayedText.field($0.id).count }.max() ?? 0, 40)
         for item in shown {
-            lines.append("  " + padded(DisplayedText.field(item.id), width) + "   " + numbers(item))
+            lines.append("  " + padded(DisplayedText.field(item.id), width) + "   " + painted(numbers(item), ink))
         }
         if review.items.count > shownItems {
-            lines.append("  … \(review.items.count - shownItems) more")
+            lines.append("  " + ink.detail("… \(review.items.count - shownItems) more"))
         }
-        lines += review.yours.map(yoursLine)
-        lines += review.refused.map(refusedLine)
-        if let line = buildOutputLine(review.buildOutput) { lines.append(line) }
+        lines += review.yours.map { yoursLine($0, ink: ink) }
+        lines += review.refused.map { refusedLine($0, ink: ink) }
+        if let line = buildOutputLine(review.buildOutput) { lines.append(ink.detail(line)) }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// `5 files`; a review of folders alone (a mode, an empty folder)
+    /// counts them.
+    static func changed(_ review: BoxReview) -> String {
+        review.fileCount > 0 || review.items.isEmpty
+            ? count(review.fileCount, "file") : count(review.items.count, "folder")
+    }
+
+    /// `+38 −4` with the `+` green and the `−` red.
+    static func painted(_ numbers: String, _ ink: Ink) -> String {
+        numbers.split(separator: " ", omittingEmptySubsequences: false).map { word -> String in
+            let word = String(word)
+            guard word.count > 1, word.dropFirst().first?.isNumber == true else { return ink.detail(word) }
+            if word.hasPrefix("+") { return ink.good(word) }
+            if word.hasPrefix("−") { return ink.bad(word) }
+            return ink.detail(word)
+        }.joined(separator: " ")
     }
 
     /// `node_modules/, target/ · 2 build folders made in the box · doesn't come home`.
@@ -84,35 +103,39 @@ enum BoxDoneRender {
         }
     }
 
-    static func yoursLine(_ change: BoxPathChange) -> String {
+    /// `◐ notes.md you changed it outside the box · yours stays`, the
+    /// words grey.
+    static func yoursLine(_ change: BoxPathChange, ink: Ink = Ink(colorOffPalette)) -> String {
         let folder = (change.saved ?? change.box)?.kind == .directory
         let path = DisplayedText.field(change.relative) + (folder ? "/" : "")
+        let line = { (words: String) in "  \(ink.watched) \(path) " + ink.detail(words) }
         switch (folder, change.saved != nil, change.box != nil) {
         case (true, true, false):
-            return "  \(Glyph.watched.rawValue) \(path) · you made it outside the box · yours stays"
+            return line("you made it outside the box · yours stays")
         case (true, true, true):
-            return "  \(Glyph.watched.rawValue) \(path) · you changed it outside the box · your folder mode stays"
+            return line("you changed it outside the box · your folder mode stays")
         default:
             break
         }
         if change.kind == .bothKept, let beside = change.beside {
-            return "  \(Glyph.watched.rawValue) \(path) · changed in the box and outside it · both kept, the box's is \(DisplayedText.field(beside))"
+            return line("changed in the box and outside it · both kept, the box's is \(DisplayedText.field(beside))")
         }
         if change.saved == nil {
-            return "  \(Glyph.watched.rawValue) \(path) · you removed it outside the box · it stays removed"
+            return line("you removed it outside the box · it stays removed")
         }
-        return "  \(Glyph.watched.rawValue) \(path) · you changed it outside the box · yours stays"
+        return line("you changed it outside the box · yours stays")
     }
 
-    static func refusedLine(_ change: BoxPathChange) -> String {
+    static func refusedLine(_ change: BoxPathChange, ink: Ink = Ink(colorOffPalette)) -> String {
         let path = DisplayedText.field(change.relative)
+        let line = { (words: String) in "  \(ink.stopped) \(path) " + ink.detail(words) }
         switch change.kind {
         case .cannotComeHome(.linkLeavesProject):
-            return "  \(Glyph.stopped.rawValue) \(path) · a link out of the project · can't come home, kept in the trash"
+            return line("a link out of the project · can't come home, kept in the trash")
         case .cannotComeHome(.unfinishedCopy):
-            return "  \(Glyph.stopped.rawValue) \(path) · a copy an earlier rv box done didn't finish · dropped, kept in the trash"
+            return line("a copy an earlier rv box done didn't finish · dropped, kept in the trash")
         default:
-            return "  \(Glyph.stopped.rawValue) \(path) · a FIFO, socket or device file · can't come home"
+            return line("a FIFO, socket or device file · can't come home")
         }
     }
 
@@ -122,19 +145,28 @@ enum BoxDoneRender {
     /// rewinds turns only while the agent runs, and done runs after; `p`
     /// leaves items out and `d` drops it all (kept in the 7-day trash).
     /// Only a typed n, or no answer at all, keeps it in the box.
-    static let question = "  Bring it home? Y yes  p pick  d drop  n keep in box "
-
-    static func pickQuestion(_ item: BoxReviewItem) -> String {
-        "  keep \(DisplayedText.field(item.id))  \(numbers(item))? y/n "
+    /// `Bring 5 files home? [Y/n/pick/drop]`, after a blank line. The
+    /// keys: Enter or y yes, p pick, d drop, n keep in the box.
+    static func question(_ review: BoxReview, ink: Ink = Ink(colorOffPalette)) -> String {
+        "\n  Bring \(changed(review)) home? " + ink.detail("[Y/n/pick/drop]") + " "
     }
 
-    static let keptInBox = "  Kept in the box.\n  \(Glyph.next.rawValue) bring it home later: rv box done\n"
+    /// Only a typed y keeps an item; anything else leaves it out.
+    static func pickQuestion(_ item: BoxReviewItem, ink: Ink = Ink(colorOffPalette)) -> String {
+        "  Keep \(DisplayedText.field(item.id)) \(painted(numbers(item), ink))? " + ink.detail("[y/N]") + " "
+    }
 
-    static let notAsked = "  \(Glyph.next.rawValue) bring it home at your terminal: rv box done\n"
+    static func keptInBox(_ ink: Ink = Ink(colorOffPalette)) -> String {
+        "\(ink.watched) Kept in the box.\n" + ink.hint("Bring it home later:", command: "rv box done") + "\n"
+    }
 
-    static func stillRunning(_ count: Int) -> String {
-        "\(Glyph.watched.rawValue) \(count == 1 ? "An agent is" : "\(count) agents are") still running in this box.\n"
-            + "  \(Glyph.next.rawValue) bring it home once \(count == 1 ? "it's" : "they're") done: rv box done\n"
+    static func notAsked(_ ink: Ink = Ink(colorOffPalette)) -> String {
+        "\n" + ink.hint("Bring it home at your terminal:", command: "rv box done") + "\n"
+    }
+
+    static func stillRunning(_ count: Int, ink: Ink = Ink(colorOffPalette)) -> String {
+        "\(ink.watched) \(count == 1 ? "An agent is" : "\(count) agents are") still running in this box.\n"
+            + ink.hint("Bring it home once \(count == 1 ? "it's" : "they're") done:", command: "rv box done") + "\n"
     }
 
     static func blocked(_ paths: [String]) -> String {
@@ -220,34 +252,38 @@ enum BoxDoneRender {
             + "  \(Glyph.next.rawValue) copy out what you need: hdiutil attach -readonly -nobrowse \(image)\n"
     }
 
-    /// The last line, once the box closed.
-    static func done(_ plan: BoxHomePlan) -> String {
+    /// The last line, once the box closed: `✓ Home. 5 files, nothing
+    /// left behind [0.2s]`, with the time it took to apply and close.
+    static func done(_ plan: BoxHomePlan, seconds: Double? = nil, ink: Ink = Ink(colorOffPalette)) -> String {
         let trash = "in the trash for \(trashDays) days"
         let beside = plan.steps.filter { if case .placeBeside = $0 { true } else { false } }.count
+        let text: String
         switch (plan.keptFiles, plan.droppedFiles) {
         case (0, 0) where beside > 0:
-            return "  \(Glyph.done.rawValue) Closed · yours stayed, and \(count(beside, "file")) from the box \(beside == 1 ? "is" : "are") beside \(beside == 1 ? "it" : "them")\n"
+            text = "Closed. Yours stayed, and \(count(beside, "file")) from the box \(beside == 1 ? "is" : "are") beside \(beside == 1 ? "it" : "them")"
         case (0, 0):
-            return "  \(Glyph.done.rawValue) Closed · your project is as you left it\n"
+            text = "Closed. Your project is as you left it"
         case (0, let dropped):
-            return "  \(Glyph.done.rawValue) Dropped. \(count(dropped, "file")) \(trash) · nothing came home\n"
+            text = "Dropped. \(count(dropped, "file")) \(trash), nothing came home"
         case (let kept, 0):
-            return "  \(Glyph.done.rawValue) Home. \(count(kept, "file")) · nothing left behind\n"
+            text = "Home. \(count(kept, "file")), nothing left behind"
         case (let kept, let dropped):
-            return "  \(Glyph.done.rawValue) Home. \(count(kept, "file")) · \(dropped) \(trash)\n"
+            text = "Home. \(count(kept, "file")), \(dropped) \(trash)"
         }
+        return ink.doneLine(text, seconds: seconds) + "\n"
     }
 
     // MARK: Numbers
 
-    /// `4 min`, `under a minute`, `2 h 5 min`, `3 days`.
+    /// `42s`, `4m 12s`, `2h 05m`, `3 days`.
     static func duration(from start: Date, to end: Date) -> String {
-        let minutes = max(0, Int(end.timeIntervalSince(start) / 60))
-        switch minutes {
-        case 0: return "under a minute"
-        case ..<60: return "\(minutes) min"
-        case ..<(48 * 60): return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
-        default: return "\(minutes / (24 * 60)) days"
+        let seconds = max(0, Int(end.timeIntervalSince(start)))
+        let two = { (value: Int) in value < 10 ? "0\(value)" : "\(value)" }
+        switch seconds {
+        case ..<60: return "\(seconds)s"
+        case ..<3600: return "\(seconds / 60)m \(two(seconds % 60))s"
+        case ..<(48 * 3600): return "\(seconds / 3600)h \(two(seconds / 60 % 60))m"
+        default: return "\(seconds / 86_400) days"
         }
     }
 

@@ -73,8 +73,11 @@ holds:
 The host got a block with no reason; rv puts this text in when a reason
 is empty. Run `rv doctor` and look at the Problems section.
 
-**`✕ Stopped   (rv.hook/unreachable)` · `why     rv's daemon is not running`**
-`rvd` is not running.
+**`✕ Stopped   (rv.hook/unreachable)` · `why     rv's daemon was down, so this command was stopped.`**
+`rvd` is not running. The stop's `again` line tells the agent to run the
+same command again in about 5 seconds, while rvd's supervisor brings it
+back. Each such stop is noted (time, agent, reason; never the command) in
+`~/.config/rv/hook-misses.jsonl`, and `rv doctor` counts them.
 
 ```bash
 rv service status
@@ -89,9 +92,12 @@ reboot; `rv setup` says so and names the line to add to your shell
 profile (`rv service start >/dev/null`). In observe mode a host lets the
 call run unchecked instead, with a notice on stderr.
 
-**`✕ Stopped   (rv.hook/timeout)` · `why     rv's daemon did not answer in time`**
+**`✕ Stopped   (rv.hook/timeout)` · `why     rv's daemon was slow, so this command was stopped.`**
 **`rv did not answer within 15s; the daemon may be busy or stopped. Run `rv doctor`.`**
-`rvd` is busy or hung. Retry once. If it keeps happening:
+`rvd` is busy or hung. The command was stopped, and the agent is told to
+retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
+(20 checks shaped like a hook call) and offers a restart; `rv doctor
+--report` writes a redacted bundle to send us. Or:
 
 ```bash
 rv service restart

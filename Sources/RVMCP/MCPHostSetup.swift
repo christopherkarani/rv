@@ -107,7 +107,7 @@ public enum MCPImport {
             definition.tools.ask = ["*"]
             // Imported local servers are sealed: no network but the package
             // registry their launcher fetches from, and no reads of keys.
-            definition.sandbox = sealedSandbox(command: command)
+            definition.sandbox = sealedSandbox(command: command, args: args)
             let credentials = Set(MCPRedaction.literalCredentials(entry.environment))
             for (variable, value) in entry.environment.sorted(by: { $0.key < $1.key }) {
                 guard SecretsConfiguration.isVariableName(variable) else {
@@ -169,8 +169,24 @@ public enum MCPImport {
     /// the cage's defaults, and credential stores stay unreadable. rv's
     /// serve refuses a local server with no sandbox where the cage is
     /// enforced, so an unsealed import would only be a server that is off.
-    public static func sealedSandbox(command: String) -> MCPSandboxPolicy {
-        MCPSandboxPolicy(network: false, hosts: launcher(command).flatMap { launcherHosts[$0] } ?? [])
+    public static func sealedSandbox(command: String, args: [String] = []) -> MCPSandboxPolicy {
+        var hosts = launcher(command).flatMap { launcherHosts[$0] } ?? []
+        for host in bridgedHosts(command: command, args: args) where hosts.contains(host) == false { hosts.append(host) }
+        return MCPSandboxPolicy(network: false, hosts: hosts)
+    }
+
+    /// A local bridge to a remote server (`mcp-remote https://host/mcp`,
+    /// also run through npx) only works if it can reach that one site: its
+    /// host, from the https address in its args, and nothing else.
+    static func bridgedHosts(command: String, args: [String]) -> [String] {
+        let words = [launcher(command) ?? ""] + args
+        guard words.contains(where: { $0 == "mcp-remote" || $0.hasPrefix("mcp-remote@") }) else { return [] }
+        return args.compactMap { arg -> String? in
+            guard let url = URLComponents(string: arg), url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
+                let host = url.host?.lowercased(), host.isEmpty == false, host.contains("*") == false
+            else { return nil }
+            return host
+        }.prefix(1).map { $0 }
     }
 
     /// Directories a launcher named by absolute path may sit in.
@@ -400,6 +416,8 @@ public indirect enum MCPSetupError: Error, Sendable, Equatable {
     case writeFailed(String)
     case manifest(String)
     case symbolicLink(String)
+    /// The config already has an entry named `rv` that is not rv's.
+    case taken(String)
     /// The file is not the bytes the owner confirmed a rewrite of.
     case changed(String)
     /// Something was already written when `cause` stopped the run; `applied` is what landed.
@@ -414,6 +432,7 @@ public indirect enum MCPSetupError: Error, Sendable, Equatable {
         case .symbolicLink(let path):
             "\(MCPDisplayedText.field(path)) is a symbolic link; rv will not replace a symlinked config, so edit its target by hand"
         case .changed(let path): "\(MCPDisplayedText.field(path)) changed since you confirmed"
+        case .taken(let path): "\(MCPDisplayedText.field(path)) already has another server named rv"
         case .partial(_, let cause): cause.message
         }
     }
@@ -428,7 +447,8 @@ public enum MCPHostSetup {
         if opencode {
             entry["type"] = .string("local")
             entry["command"] = .array([rvPath, "mcp", "serve", "--server", server].map(JSONValue.string))
-            entry["enabled"] = .bool(true)
+            // A server turned off in the host stays off there.
+            entry["enabled"] = .bool(original["enabled"]?.boolValue != false)
             return .object(entry)
         }
         if original["type"] != nil { entry["type"] = .string("stdio") }
@@ -437,6 +457,7 @@ public enum MCPHostSetup {
         // url). Other unmodelled metadata (Muse: mode) is kept as is.
         if original["transport"] != nil { entry["transport"] = .string("stdio") }
         if let mode = original["mode"] { entry["mode"] = mode }
+        for key in ["disabled", "enabled"] { if let state = original[key] { entry[key] = state } }
         entry["command"] = .string(rvPath)
         entry["args"] = .array(["mcp", "serve", "--server", server].map(JSONValue.string))
         return .object(entry)
@@ -560,7 +581,7 @@ public enum MCPHostSetup {
         return true
     }
 
-    static func backupDirectory(_ configDirectory: URL) -> String {
+    public static func backupDirectory(_ configDirectory: URL) -> String {
         configDirectory.appendingPathComponent("backups").path
     }
 

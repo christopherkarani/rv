@@ -22,6 +22,7 @@ struct AuditKindClassificationTests {
         Row(kind: .egressDenied, classUID: 4001, activityID: 5, code: "rv.egress.denied-other"),
         Row(kind: .egressObserved, classUID: 4001, activityID: 6, code: "rv.egress.observed-other"),
         Row(kind: .egressUpload, classUID: 6002, activityID: 99, code: "rv.denied-other"),
+        Row(kind: .egressAllowed, classUID: 4001, activityID: 1, code: "rv.denied-other"),
         Row(kind: .admission, classUID: 6002, activityID: 99, code: "rv.admission.denied"),
         Row(kind: .runtimeSession, classUID: 6002, activityID: 99, code: "rv.denied-other"),
         Row(kind: .runtimeStarted, classUID: 6002, activityID: 3, code: "rv.denied-other"),

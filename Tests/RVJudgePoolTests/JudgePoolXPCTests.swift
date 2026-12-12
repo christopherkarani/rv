@@ -109,7 +109,7 @@ func rawSend(_ request: JudgePoolRequest, on connection: xpc_connection_t) -> (J
     return (JudgePoolJSON.decode(JudgePoolReply.self, from: body), reply)
 }
 
-@Suite("Judge pool XPC: handshake gating, client deadlines and re-warm", .serialized)
+@Suite("Judge pool XPC: handshake gating, client deadlines and re-warm", .serialized, .timeLimit(.minutes(2)))
 struct JudgePoolXPCTests {
     let key = ModelKey(engine: "ft", bundle: "/models/fake")
     let input = JudgeInput(command: "echo hi", contextLines: [])
@@ -281,7 +281,7 @@ struct JudgePoolXPCTests {
     }
 }
 
-@Suite("Judge pool trust wiring")
+@Suite("Judge pool trust wiring", .timeLimit(.minutes(2)))
 struct JudgePoolTrustWiringTests {
     typealias Facts = JudgePoolTrust.PeerFacts
 
@@ -354,7 +354,7 @@ struct JudgePoolTrustWiringTests {
     }
 }
 
-@Suite("Judge pool XPC: the hook-local evaluator is a judge-only client", .serialized)
+@Suite("Judge pool XPC: the hook-local evaluator is a judge-only client", .serialized, .timeLimit(.minutes(2)))
 struct JudgePoolEvaluatorClientTests {
     let key = ModelKey(engine: "ft", bundle: "/models/fake")
     let input = JudgeInput(command: "echo hi", contextLines: [])
@@ -411,7 +411,7 @@ struct JudgePoolEvaluatorClientTests {
 }
 #endif
 
-@Suite("Code hash cache")
+@Suite("Code hash cache", .timeLimit(.minutes(1)))
 struct CodeHashCacheTests {
     @Test("hashed once per file identity: a rewrite or a replacement hashes again")
     func cachesByIdentity() throws {

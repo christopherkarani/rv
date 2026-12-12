@@ -68,6 +68,11 @@ public enum BoxHomeStaging {
         case claudeMCP
         case codexConfig
         case jsonSettings
+        /// OpenCode's `opencode.json(c)`: JSONC, credentials and Mac-only MCP servers out (``BoxOpenCodeHome``).
+        case openCodeConfig
+        /// Pi's `models.json`: per-provider `apiKey`, `authHeader`, `oauth`
+        /// and secret-named headers go (a `$VAR` reference stays).
+        case piModels
     }
 
     enum Item: Equatable {
@@ -91,6 +96,18 @@ public enum BoxHomeStaging {
             // Mac-only servers and masks keys.
             [.file(".gemini/GEMINI.md", .asIs), .file(".gemini/antigravity-cli/settings.json", .jsonSettings),
              .file(BoxMCPStandIns.agyConfigPath, .claudeMCP)]
+        case .opencode:
+            // Not `plugins/`: the Mac's hold rv's host plugin, which would
+            // refuse every call in a box with no rv binary.
+            [.file(BoxOpenCodeHome.configPath, .openCodeConfig), .file(BoxOpenCodeHome.configJSONCPath, .openCodeConfig),
+             .file(".config/opencode/AGENTS.md", .asIs), .tree(".config/opencode/agents"),
+             .tree(".config/opencode/commands"), .tree(".config/opencode/skills")]
+        case .pi:
+            // Never `auth.json` (keys and sign-ins), sessions or the Mac's
+            // extensions (rv's host-mode package among them).
+            [.file(".pi/agent/settings.json", .jsonSettings), .file(BoxPiHome.modelsPath, .piModels),
+             .file(BoxPiHome.mcpPath, .claudeMCP), .file(".pi/agent/AGENTS.md", .asIs), .tree(".pi/agent/skills"),
+             .tree(".pi/agent/prompts")]
         }
     }
 
@@ -100,6 +117,8 @@ public enum BoxHomeStaging {
         ".config/rv", ".ssh", ".aws", ".gnupg", ".netrc", ".config/gh", ".docker", ".kube", ".azure",
         ".config/gcloud", ".claude/.credentials.json", ".claude/projects", ".claude/todos", ".claude/statsig",
         ".codex/auth.json", ".codex/sessions", ".codex/history.jsonl", ".codex/log",
+        ".config/opencode/plugins", ".local/share/opencode",
+        ".pi/agent/auth.json", ".pi/agent/sessions", ".pi/agent/extensions",
     ]
 
     static func isNever(_ path: String) -> Bool {
@@ -238,6 +257,27 @@ public enum BoxHomeStaging {
                 servers[name] = scrubbed
             }
             return json(["mcpServers": servers]).map { ($0, masked) }
+        case .piModels:
+            guard var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+            var masked = 0
+            var providers = object["providers"] as? [String: Any] ?? [:]
+            for (id, raw) in providers {
+                guard var provider = raw as? [String: Any] else { continue }
+                for key in ["apiKey", "authHeader", "oauth"] where provider[key] != nil {
+                    provider[key] = nil
+                    masked += 1
+                }
+                if var headers = provider["headers"] as? [String: Any] {
+                    for key in headers.keys where secretName(key) && isReference(headers[key]) == false {
+                        headers[key] = nil
+                        masked += 1
+                    }
+                    provider["headers"] = headers
+                }
+                providers[id] = provider
+            }
+            if object["providers"] != nil { object["providers"] = providers }
+            return json(object).map { ($0, masked) }
         case .codexConfig:
             // `[mcp_servers.<name>]` tables that run a Mac program would only
             // fail to start; Mac-only servers rv's gateway serves come back
@@ -266,6 +306,8 @@ public enum BoxHomeStaging {
                 }
             }
             return (Data(kept.joined(separator: "\n").utf8), masked)
+        case .openCodeConfig:
+            return BoxOpenCodeHome.filtered(data)
         }
     }
 
@@ -330,7 +372,7 @@ public enum BoxHomeStaging {
             && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { $0 != ".." && $0 != "." && $0.isEmpty == false }
     }
 
-    static func readRegularFile(_ absolute: String, relative: String) -> Data? {
+    package static func readRegularFile(_ absolute: String, relative: String) -> Data? {
         guard safeRelative(relative) else { return nil }
         // Every parent must be a real folder too: a linked `.claude` would
         // otherwise pull files from wherever it points.

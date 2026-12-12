@@ -131,6 +131,30 @@ struct BoxStartFailureTests {
             == "The box helper did not answer in time.")
     }
 
+    /// A box helper from before the last rv update still holds the folder:
+    /// the refusal names it and how to stop it, not the trust pin, and it
+    /// wins over a trust reason too. Without a stale pid nothing changes.
+    @Test func aStaleHelperIsNamedInsteadOfTheTrustPin() {
+        let reason = "the peer-trust manifest at /Library/rv/peer-trust.json grants no workspaceHost role"
+        let expected = BoxStartFailure.staleHost(pid: 4242)
+        #expect(expected.text == """
+            ✕ A box helper from before your last rv update is still running for this folder.
+              → stop it, then try again: kill 4242
+
+            """)
+        Self.expectOneLineOneFix(expected)
+        for message in [WorkspaceCommandRun.hostNotReachableText, "unauthorized workspace client",
+                        Self.hostMessages[0]] {
+            #expect(BoxStartFailure.refusal(message, staleHostPID: 4242) == expected)
+            #expect(BoxStartFailure.refusal(message, hostTrustReason: reason, staleHostPID: 4242) == expected)
+        }
+        #expect(BoxStartFailure.refusal(Self.hostMessages[0], staleHostPID: nil) == BoxStartFailure.trustPin)
+        #expect(BoxStartFailure.refusal("unauthorized workspace client") == BoxStartFailure.trustPin)
+        // A failure a stale helper can't cause keeps its own line.
+        #expect(BoxStartFailure.refusal("workspace host timed out", staleHostPID: 4242).why
+            == "The box helper did not answer in time.")
+    }
+
     /// Every recovery-blocked reason has a plain line and no internal name.
     @Test(arguments: ["publicationConflict", "missingVolume", "ambiguousOwnership", "ambiguousSavedTree",
                       "unprovenProcess", "unrelatedMount", "tornLog", "corrupt"])
@@ -167,7 +191,7 @@ struct BoxStartFailureTests {
         let fix = refusal.fix ?? ""
         let command = fix.components(separatedBy: ": ").last ?? fix
         #expect(command.hasPrefix("rv ") || command.hasPrefix("cd ") || command.hasPrefix("reinstall rv")
-                    || command.hasPrefix("guard agents"), "fix must end in a command: \(fix)",
+                    || command.hasPrefix("guard agents") || command.hasPrefix("kill "),"fix must end in a command: \(fix)",
                 sourceLocation: sourceLocation)
     }
 }

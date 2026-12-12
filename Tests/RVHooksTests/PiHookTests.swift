@@ -37,8 +37,15 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(command.rawValue == expected)
 }
 
-@Test func piDecode_nonShellIsForeign() throws {
-    #expect(codec.decode(try piFixture("allow-non-shell-read.json")) == .foreign)
+@Test func piDecode_readIsAFileRequestAndOtherToolsAreForeign() throws {
+    // rv's Pi package guards Pi's file tools too (PiFileToolTests).
+    guard case .request(.file(.pi, let action, _, _)) = codec.decode(try piFixture("allow-non-shell-read.json")) else {
+        Issue.record("expected a Pi file request for read")
+        return
+    }
+    #expect(action.kind == .read)
+    #expect(action.path.rawValue == "/tmp/rv-hook-fixture/README.md")
+    #expect(codec.decode(#"{"toolName":"todo","input":{"path":"/tmp/x"}}"#) == .foreign)
 }
 
 @Test func piDecode_emptyCommandIsMissingCommand() {

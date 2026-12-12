@@ -12,12 +12,26 @@ public enum TermScreen {
     public static func render(
         _ state: TermState, width: Int, height: Int, calendar: Calendar = .current
     ) -> [TermLine] {
+        if width < TermRunScreen.paneWidth, width >= TermRunScreen.paneMinimumWidth, height >= minimumHeight {
+            var canvas = TermCanvas(width: width, height: height)
+            let run = state.shownRun ?? state.runs.first(where: \.isRunning) ?? state.runs.first
+            TermRunScreen.pane(&canvas, state, run, calendar: calendar)
+            return canvas.lines()
+        }
         guard width >= minimumWidth, height >= minimumHeight else {
             var canvas = TermCanvas(width: width, height: height)
             canvas.segs(0, 0, [TermSpan("rv term needs at least \(minimumWidth)×\(minimumHeight).", .soft)], limit: width)
             return canvas.lines()
         }
         var canvas = TermCanvas(width: width, height: height)
+        if let run = state.shownRun {
+            TermRunScreen.page(&canvas, state, run, calendar: calendar)
+            if state.sheet == .keys {
+                canvas.fadeAll()
+                keysSheet(&canvas, state, bottom: height)
+            }
+            return canvas.lines()
+        }
         topBar(&canvas, state, calendar: calendar)
         let top = 2
         let room = height - 4
@@ -56,59 +70,65 @@ public enum TermScreen {
 
     static func topBar(_ canvas: inout TermCanvas, _ state: TermState, calendar: Calendar) {
         let width = canvas.width
-        canvas.put(2, 0, "◆", .rv, bold: true)
-        canvas.put(3, 0, " rv", .fg, bold: true)
+        var x = canvas.segs(1, 0, [
+            TermSpan("◆ rv", .fg, bold: true), TermSpan(" / ", .ghost), TermSpan(TermRunScreen.host(state), .soft),
+        ]) + 5
         let asks = state.waiting.count
-        let labels = TermView.allCases.map { view in
-            "\(view.number) \(view.title)" + (view == .needsYou && asks > 0 ? " \(asks)" : "")
-        }
-        let total = labels.reduce(0) { $0 + $1.count + 2 } + labels.count - 1
-        var x = max(8, (width - total) / 2)
-        for (view, label) in zip(TermView.allCases, labels) {
+        var under: [(Int, Int)] = []
+        for view in TermView.allCases {
             let on = state.navigation.current == view
-            let tab = " " + label + " "
-            canvas.put(x, 0, tab, on ? .fg : .mute, bold: on, fill: on ? .sel : nil)
-            canvas.put(x + 1, 0, "\(view.number)", on ? .rv : .ghost, bold: on)
-            if view == .needsYou, asks > 0 {
-                canvas.put(x + 3 + view.title.count + 1, 0, "\(asks)", .agent, bold: true)
-            }
-            x += tab.count + 1
+            let label = view.title + (view == .needsYou && asks > 0 ? " \(asks)" : "")
+            let end = canvas.put(x, 0, view.title, on ? .fg : .mute, bold: on)
+            if view == .needsYou, asks > 0 { canvas.put(end + 1, 0, "\(asks)", .agent, bold: true) }
+            if on { under.append((x, label.count)) }
+            x += label.count + 4
         }
-        let pill: TermSpan
-        switch state.mode {
-        case .guarding: pill = TermSpan(" ● guarding ", .ok, bold: true, fill: .ok)
-        case .watching:
-            if let until = state.pausedUntil, until > state.now {
-                let minutes = max(1, Int((until.timeIntervalSince(state.now) + 59) / 60))
-                pill = TermSpan(" ◐ paused · \(minutes) min ", .watch, bold: true, fill: .watch)
-            } else {
-                pill = TermSpan(" ◐ watching ", .watch, bold: true, fill: .watch)
-            }
+        canvas.put(0, 1, String(repeating: "─", count: width), .hair)
+        for (start, count) in under { canvas.put(start, 1, String(repeating: "━", count: count), .fg) }
+        // rv's health, not a mode: modes are on their way out.
+        let pill: [TermSpan]
+        if let until = state.pausedUntil, until > state.now {
+            let minutes = max(1, Int((until.timeIntervalSince(state.now) + 59) / 60))
+            pill = [TermSpan("◐", .watch), TermSpan(" paused · \(minutes) min", .soft)]
+        } else {
+            pill = [TermSpan("●", .ok), TermSpan(" rv on", .soft)]
         }
-        let right = [pill, TermSpan("  " + clock(state.now, calendar: calendar, seconds: false), .soft)]
+        let right = pill + [TermSpan("  " + clock(state.now, calendar: calendar, seconds: false), .mute)]
         canvas.segs(width - length(right) - 2, 0, right)
     }
 
     static func hints(_ canvas: inout TermCanvas, _ state: TermState, row: Int) {
+        if let closing = state.confirmingClose {
+            canvas.segs(1, row, [TermSpan("Close \(closing)?", .fg, bold: true),
+                                 TermSpan(" Its box may still hold work (h brings it home). Closing only hides it.  ", .mute),
+                                 TermSpan("⏎", .soft, bold: true), TermSpan(" close  ", .mute),
+                                 TermSpan("esc", .soft, bold: true), TermSpan(" keep", .mute)], limit: canvas.width - 2)
+            return
+        }
         var keys: [(String, String)]
         let asking = !state.waiting.isEmpty
         switch state.navigation.current {
         case .glance:
             if asking {
                 keys = [("a", "allow"), ("d", "deny"), ("3", "all requests")]
+            } else if !state.glanceRuns.isEmpty {
+                let picked = state.glanceRuns[safe: state.glanceRunIndex]
+                keys = picked?.isRunning == false
+                    ? [("h", "bring home"), ("x", "close"), ("⏎", "open run"), ("↑↓", "pick")]
+                    : [("⏎", "open run"), ("↑↓", "pick"), ("space", "stream")]
             } else if state.mode == .guarding || state.guardOffer == .closed {
                 keys = [("space", "stream"), ("3", "needs you")]
             } else {
                 keys = [("space", "stream"), ("G", "start guarding")]
             }
         case .stream:
-            keys = [("↑↓", "move"), ("⏎", "why"), ("f", state.wouldStopsOnly ? "everything" : "would-stops only"), ("esc", "back")]
+            keys = [("↑↓", "move"), ("⏎", "why"), ("f", state.wouldStopsOnly ? "everything" : "would-stops only"),
+                    ("b", state.boxOnly ? "every agent" : "box only"), ("esc", "back")]
         case .needsYou:
             keys = asking ? [("a", "allow"), ("d", "deny"), ("esc", "back")] : [("esc", "back")]
         }
         keys.append(("?", "keys"))
-        let total = keys.reduce(0) { $0 + $1.0.count + $1.1.count + 4 } - 3
-        var x = max(2, (canvas.width - total) / 2)
+        var x = 1
         for (key, label) in keys {
             x = canvas.put(x, row, key, .soft, bold: true)
             x = canvas.put(x + 1, row, label, .ghost) + 3
@@ -118,46 +138,25 @@ public enum TermScreen {
     // MARK: - Glance
 
     static func glance(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int) {
-        let width = canvas.width
-        let center = width / 2
-        var y = top + max(0, (room - 18) / 2)
-        let working = state.agentsWorking
-        if working > 0 {
-            canvas.center(center, y, [TermSpan("●", .ok), TermSpan("  \(working) \(working == 1 ? "agent" : "agents") working", .mute)])
-        } else {
-            canvas.center(center, y, [TermSpan("●", .ghost), TermSpan("  no agents working", .mute)])
-        }
-        y += 2
-        let sentence = self.sentence(state, width: width)
-        canvas.center(center, y, sentence.head)
-        y += 1
-        canvas.center(center, y, sentence.sub)
-        y += 3
-        y = river(&canvas, state, row: y)
-        if let latest = state.latest {
-            let ran = latest.event == .ran
-            canvas.center(center, y, [
-                TermSpan(latest.agent, .agent), TermSpan("   ", .ghost),
-                TermSpan(fit(latest.display, max(20, width - 30)), ran ? .soft : .fg, bold: !ran),
-                TermSpan("   ", .ghost), glyph(latest.event, ranMark: "✓"),
-            ])
-        }
-        y += 2
-        let cardWidth = min(72, width - 6)
-        let x = (width - cardWidth) / 2
-        if let ask = state.waiting.first {
-            needCard(&canvas, x: x, y: min(y, top + room - 7), width: cardWidth, ask: ask, total: state.waiting.count, now: state.now)
-        } else if state.mode == .watching, state.guardOffer != .closed, state.message == nil, state.recentRisk(within: TermState.recentRiskWindow) == nil {
-            let week = state.wouldStopThisWeek
-            let saved = week == 0
-                ? "nothing rv would have stopped this week"
-                : "rv would have stopped \(format(week)) \(week == 1 ? "command" : "commands") this week"
-            canvas.box(x, y, cardWidth, 4)
-            canvas.segs(x + 3, y + 1, [
-                TermSpan("◐ ", .watch, bold: true), TermSpan("Ready to guard", .fg, bold: true), TermSpan("   " + saved, .soft),
-            ], limit: cardWidth - 6)
-            canvas.segs(x + 3, y + 2, [TermSpan("G", .go, bold: true), TermSpan(" start guarding, with Touch ID", .mute)], limit: cardWidth - 6)
-        }
+        TermGlance.draw(&canvas, state, top: top, room: room)
+    }
+
+    /// With no runs, a watching Mac is offered guarding (C6).
+    static func guardOfferCard(_ canvas: inout TermCanvas, _ state: TermState, y: inout Int, bottom: Int) {
+        guard state.mode == .watching, state.guardOffer != .closed, state.message == nil,
+            state.recentRisk(within: TermState.recentRiskWindow) == nil, y + 4 < bottom
+        else { return }
+        let cardWidth = min(74, canvas.width - 6)
+        let week = state.wouldStopThisWeek
+        let saved = week == 0
+            ? "nothing rv would have stopped this week"
+            : "rv would have stopped \(format(week)) \(week == 1 ? "command" : "commands") this week"
+        canvas.box(3, y, cardWidth, 4)
+        canvas.segs(6, y + 1, [
+            TermSpan("◐ ", .watch, bold: true), TermSpan("Ready to guard", .fg, bold: true), TermSpan("   " + saved, .soft),
+        ], limit: cardWidth - 6)
+        canvas.segs(6, y + 2, [TermSpan("G", .go, bold: true), TermSpan(" start guarding, with Touch ID", .mute)], limit: cardWidth - 6)
+        y += 5
     }
 
     /// Glance's headline and the line under it.
@@ -191,6 +190,18 @@ public enum TermScreen {
         } else {
             sub = [TermSpan(outcome + " today", .mute)]
         }
+        let groups = state.glanceGroups
+        let running = groups.live
+        if let first = running.first {
+            let busy = running.contains { $0.status == .working || $0.status == .running }
+            let head = running.count == 1
+                ? "\(first.facts.agent) is \(busy ? "working" : "waiting for you") in \(TermRunScreen.home(first.facts.project))."
+                : "\(running.count) agents are \(busy ? "working" : "waiting") in boxes."
+            return ([TermSpan(head, .fg, bold: true)], [TermSpan("Nothing needs you.  ", .mute)] + sub)
+        }
+        if !groups.all.isEmpty {
+            return ([TermSpan("Nothing is running.", .fg, bold: true)], [TermSpan("Nothing needs you.  ", .mute)] + sub)
+        }
         return ([TermSpan("Nothing needs you.", .fg, bold: true)], sub)
     }
 
@@ -198,86 +209,6 @@ public enum TermScreen {
     static func messageSub(_ message: TermMessage, width: Int) -> [TermSpan] {
         guard let command = message.command else { return [TermSpan("back to work", .mute)] }
         return [TermSpan("→ ", .go, bold: true), TermSpan(fit(command, width - 8), .fg, bold: true)]
-    }
-
-    /// The last 30 minutes: would-stops and stops pinned on top, with what
-    /// they were; how busy each 10 seconds was, in braille, under them.
-    /// Returns the row after the axis and a blank.
-    @discardableResult
-    static func river(_ canvas: inout TermCanvas, _ state: TermState, row y: Int) -> Int {
-        let width = canvas.width
-        let margin = width < 96 ? 4 : 10
-        let span = width - margin * 2
-        let window = TermTally.riverWindow
-        let marks = state.rows.filter { $0.event != .ran && state.now.timeIntervalSince($0.time) < window && $0.time <= state.now }
-        var used: [Range<Int>] = []
-        let placed = marks.map { row -> (row: TermRow, x: Int) in
-            let age = state.now.timeIntervalSince(row.time)
-            return (row, margin + span - 1 - Int((age / window * Double(span - 1)).rounded()))
-        }
-        for mark in placed {
-            canvas.put(mark.x, y, mark.row.event == .stopped ? "✕" : "◐", mark.row.event == .stopped ? .stop : .watch, bold: true)
-            used.append(mark.x..<(mark.x + 1))
-        }
-        for mark in placed.reversed() {
-            let label = fit(mark.row.display, width < 96 ? 16 : 26)
-            var x = mark.x + 2
-            if x + label.count > margin + span { x = mark.x - 1 - label.count }
-            let clash = used.contains { x < $0.upperBound + 1 && x + label.count > $0.lowerBound - 1 }
-            if x >= margin, !clash {
-                canvas.put(x, y, label, .mute)
-                used.append(x..<(x + label.count))
-            }
-        }
-        braille(&canvas, x: margin, y: y + 1, width: span, height: 2, values: activity(state))
-        canvas.put(margin, y + 3, "30 min ago", .ghost)
-        canvas.put(margin + span - 5, y + 3, "now", .ghost)
-        canvas.put(margin + span - 1, y + 3, "●", .ok)
-        return y + 5
-    }
-
-    /// Commands per 10 seconds over the river's 30 minutes, oldest first,
-    /// each at least 1 so a quiet stretch still draws a baseline.
-    static func activity(_ state: TermState) -> [Int] {
-        let buckets = 180
-        let window = TermTally.riverWindow
-        var counts = Array(repeating: 1, count: buckets)
-        for row in state.rows {
-            let age = state.now.timeIntervalSince(row.time)
-            guard age >= 0, age < window else { continue }
-            counts[buckets - 1 - min(buckets - 1, Int(age / window * Double(buckets)))] += 1
-        }
-        return counts
-    }
-
-    /// A bar chart in braille dots, two columns of dots per cell, as the
-    /// mock's `braille` draws it.
-    static func braille(_ canvas: inout TermCanvas, x: Int, y: Int, width: Int, height: Int, values: [Int]) {
-        guard width > 0, height > 0, !values.isEmpty else { return }
-        let dots = height * 4
-        let top = max(6, values.max() ?? 1)
-        let columns = width * 2
-        let left: [UInt32] = [1, 2, 4, 64]
-        let right: [UInt32] = [8, 16, 32, 128]
-        for cell in 0..<width {
-            let heights = (0..<2).map { k -> Int in
-                let value = values[min(values.count - 1, (cell * 2 + k) * values.count / columns)]
-                return Int((Double(value) / Double(top) * Double(dots)).rounded())
-            }
-            for row in 0..<height {
-                var bits: UInt32 = 0
-                let base = (height - 1 - row) * 4
-                for k in 0..<2 {
-                    let filled = heights[k] - base
-                    for d in 0..<4 where filled > d {
-                        bits |= (k == 0 ? left : right)[3 - d]
-                    }
-                }
-                if bits != 0, let scalar = Unicode.Scalar(0x2800 + bits) {
-                    canvas.put(x + cell, y + row, String(Character(scalar)), .mute)
-                }
-            }
-        }
     }
 
     // MARK: - Stream
@@ -308,7 +239,8 @@ public enum TermScreen {
         canvas.segs(x, top, [
             TermSpan(title, state.agentFilter == nil ? .fg : .agent, bold: true), TermSpan("  live ", .mute), TermSpan("●", .ok),
         ])
-        let chips = [("everything", !state.wouldStopsOnly), ("◐ would stop", state.wouldStopsOnly)]
+        let chips = [("everything", !state.wouldStopsOnly && !state.boxOnly), ("◐ would stop", state.wouldStopsOnly),
+                     ("box", state.boxOnly)]
         var chipX = x + span - chips.reduce(0) { $0 + $1.0.count + 3 } + 1
         for (label, on) in chips {
             let chip = " " + label + " "
@@ -324,6 +256,7 @@ public enum TermScreen {
             return
         }
         let selected = state.selectedIndex
+        let hasBox = list.contains { $0.run != nil }
         let visible = room - 2
         let start = max(0, selected - visible + 3)
         for offset in 0..<visible where start + offset < list.count {
@@ -337,6 +270,7 @@ public enum TermScreen {
             if state.agentFilter == nil {
                 column = canvas.put(column, y, pad(fit(row.agent, 9), 9), .agent)
             }
+            if hasBox { column = canvas.put(column, y, row.run == nil ? "     " : "box  ", .ghost) }
             let ran = row.event == .ran
             canvas.put(column, y, fit(row.display, x + span - column), row.isLogged ? (ran ? .soft : .fg) : .mute, bold: !ran && row.isLogged)
         }
@@ -477,6 +411,10 @@ public enum TermScreen {
         ("a  d", "allow, deny the request"),
         ("↑↓  ⏎", "move, why"),
         ("f", "would-stops only"),
+        ("w", "why the latest risky command"),
+        ("b", "box runs only"),
+        ("h  u", "bring a run home, undo a turn"),
+        ("x", "close a run that has stopped"),
         ("G  W", "start guarding, back to watching"),
         ("esc", "back"),
         ("q", "quit"),

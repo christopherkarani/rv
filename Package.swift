@@ -112,14 +112,15 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
 let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", swiftSettings: warningFree),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
     .target(name: "RVUndo", dependencies: ["RVDomain"]),
     .target(
         name: "RVIsolation",
-        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore"],
+        // RVHooks: the OpenCode plugin a box of OpenCode gets (`BoxOpenCodeHome`).
+        dependencies: ["RVDomain", "RVPolicy", "RVIPC", "RVHistory", "RVFileStore", "RVHooks"],
         // SwiftPM rejects mixed-language targets. The C shim is compiled
         // only into Linux `rv-isolation-exec`.
         exclude: [

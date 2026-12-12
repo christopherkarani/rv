@@ -115,7 +115,8 @@ struct MCPAdoptionMaskingTests {
         let survey = MCPAdoption.survey(
             entries: [different, same], configuration: configuration, secrets: SecretsConfiguration(),
             rvExecutable: "/nonexistent/rv")
-        #expect(survey.rows.map(\.verdict) == [.leave("mcp.json's github is a different server; rename one"), .adopt(.reviewed)])
+        #expect(survey.rows.map(\.verdict) == [.leave("it isn't the github rv already runs"), .adopt(.reviewed)])
+        #expect(survey.rows.first?.conflict == .clash(rvs: "gh-official-mcp"))
         #expect(survey.routes == [.claudeCode: ["github"]])
     }
 

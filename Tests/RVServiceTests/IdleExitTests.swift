@@ -6,7 +6,7 @@ import Testing
 #endif
 @testable import RVService
 
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(3)))
 struct IdleExitTests {
     @Test func injectedOneSecondIdleFiresWithoutKeepAlive() async throws {
         let clock = ManualIdleScheduler()

@@ -16,7 +16,7 @@ import RVPolicy
 /// hash-chained audit, the denial ledger, the judge log, the exemption
 /// audit) must be the same bytes, and the analytics counts rvd ingests from
 /// the local spool must equal the counts rvd records itself.
-@Suite("Hook-local record parity", .serialized)
+@Suite("Hook-local record parity", .serialized, .timeLimit(.minutes(9)))
 struct LocalHookRecordParityTests {
     static let records = ["audit.jsonl", "blocks.jsonl", "judge-log.jsonl", "exemption-drops.jsonl"]
 
@@ -156,7 +156,7 @@ struct LocalHookRecordParityTests {
 /// The spool's own bounds: a held lock or a full or symlinked spool costs
 /// a count, never a wait. A held audit log and the shared write deadline
 /// are in `LocalHookRecordFailureTests`.
-@Suite("Hook-local record budget", .serialized)
+@Suite("Hook-local record budget", .serialized, .timeLimit(.minutes(3)))
 struct LocalHookRecordBudgetTests {
     @Test func heldSpoolCountsTheLostRowsWithoutALock() throws {
         let fixture = try LocalHookFixture()

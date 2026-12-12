@@ -212,6 +212,16 @@ limit and rv asks (`asked` or `askedAll`, `pending`), and for the answer
 the count at that moment. `rv box sent` reads these rows with `secret.use`
 and `egress.denied`.
 
+### Sites a run reached
+
+`egress.allowed`, `source` `egress-proxy`, decision `allowed`, `subject`
+the host: one row the first time a contained runtime's egress proxy
+connects to an external host, and none for later calls to it in that
+run. `workspace` and `runtime` name the run; `detail.port` is the only
+detail (never a path, header or body). A row that cannot be written is
+lost without holding up the connection; past a few thousand hosts in one
+run no more are recorded.
+
 ### Secrets
 
 `secret.use` for each launch staged and each request forwarded and its

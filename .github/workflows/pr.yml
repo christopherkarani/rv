@@ -41,6 +41,29 @@ jobs:
           "$RUNNER_TEMP/shellcheck/bin/pip" install --quiet "shellcheck-py==0.11.0.1"
           PATH="$RUNNER_TEMP/shellcheck/bin:$PATH" Scripts/shellcheck.sh
 
+  # rv inside Pi with no API key and no Swift: the pinned Pi, a stub model,
+  # rv's Pi package and a fake rv (Scripts/pi-e2e.sh). Then the package's
+  # own tests once Scripts/test-pi-package.sh exists.
+  pi-e2e:
+    name: pi e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: rv in Pi, end to end
+        run: Scripts/pi-e2e.sh
+      - name: rv Pi package tests
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -x Scripts/test-pi-package.sh ]; then
+            Scripts/test-pi-package.sh
+          else
+            echo "Scripts/test-pi-package.sh not present; skipped"
+          fi
+
   # The C hook sees every agent command first. Its units again, built with
   # AddressSanitizer + UndefinedBehaviorSanitizer; the first report fails.
   c-hook-sanitizers:
@@ -51,6 +74,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Sanitizer runtimes for clang 18
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang-18 libclang-rt-18-dev
       - name: C hook units (ASan + UBSan)
@@ -97,6 +122,8 @@ jobs:
 
       - name: Tarball runtime deps (not apt swift)
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             binutils \
@@ -341,6 +368,8 @@ jobs:
 
       - name: Tarball runtime deps (not apt swift)
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             apparmor-utils binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \

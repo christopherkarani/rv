@@ -18,14 +18,23 @@ public enum MCPAdoption {
         rvExecutable: String,
         hosts: Set<MCPHost>? = nil,
         servers: Set<String>? = nil,
-        unwritable: [String: String] = [:]
+        unwritable: [String: String] = [:],
+        links: [String: String] = [:],
+        choices: MCPAdoptionChoices = MCPAdoptionChoices(),
+        oneEntry: Bool = false
     ) -> MCPAdoptionSurvey {
+        // rv's own one entry is not a server the app has: it is rv.
         let selected = entries.filter { entry in
             (hosts?.contains(entry.host) ?? true) && (servers?.contains(entry.name) ?? true)
+                && (entry.servesAll && entry.launches(rvExecutable)) == false
         }
         var verdicts: [MCPAdoptionVerdict?] = selected.map { entry in
             firstVerdict(entry, configuration: configuration, rvExecutable: rvExecutable)
                 ?? unwritable[entry.configPath].map(MCPAdoptionVerdict.leave)
+                // rv's one entry serves every server it has, so a server an
+                // app keeps off stays the app's own, off.
+                ?? (oneEntry && entry.isDisabled
+                    ? .leave("it's off in \(entry.host.displayName); turn it on there, then rv mcp add") : nil)
         }
         // Each still-open entry is either rv's reviewed server (`bypass`) or
         // new to rv. Setup routes a host's entries by name, so every entry a
@@ -56,21 +65,50 @@ public enum MCPAdoption {
         }
         var seen = Set<String>()
         let canonical = fresh.filter { verdicts[$0] == nil }.map { selected[$0] }.filter { seen.insert($0.name).inserted }
-        let imports = MCPImport.plan(entries: canonical, configuration: configuration, secrets: secrets)
+        // A host's own server that clashes with rv's of the same name, which
+        // the person chose to bring in too under a new name.
+        let renamed = open.filter { index in
+            let entry = selected[index]
+            guard verdicts[index] == nil, let server = configuration.server(named: entry.name),
+                isSameServer(entry, server) == false, let name = choices.renamed[entry.name],
+                configuration.server(named: name) == nil
+            else { return false }
+            return true
+        }.map { index -> MCPHostEntry in
+            var copy = selected[index]
+            copy.name = choices.renamed[copy.name] ?? copy.name
+            return copy
+        }.filter { seen.insert($0.name).inserted }
+        let imports = MCPImport.plan(entries: canonical + renamed, configuration: configuration, secrets: secrets)
         let skipped = Dictionary(imports.skipped.map { ($0.name, $0.reason) }, uniquingKeysWith: { first, _ in first })
         let definitions = Dictionary(imports.servers.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
 
         var rows: [MCPAdoptionRow] = []
         var routes: [MCPHost: Set<String>] = [:]
+        var aliases: [MCPHost: [String: String]] = [:]
         for (index, entry) in selected.enumerated() {
             let verdict: MCPAdoptionVerdict
             var keys: [String] = []
+            var conflict: MCPAdoptionConflict?
             if let decided = verdicts[index] {
                 verdict = decided
+                if case .leave = decided, let target = links[entry.configPath], unwritable[entry.configPath] != nil {
+                    conflict = .linked(target: target)
+                }
             } else if let server = configuration.server(named: entry.name) {
                 let name = MCPDisplayedText.field(entry.name)
-                verdict = isSameServer(entry, server)
-                    ? .adopt(.reviewed) : .leave("mcp.json's \(name) is a different server; rename one")
+                if isSameServer(entry, server) || choices.useRVs.contains(entry.name) {
+                    verdict = .adopt(.reviewed)
+                } else if let newName = choices.renamed[entry.name], let definition = definitions[newName] {
+                    keys = secretNames(definition)
+                    aliases[entry.host, default: [:]][entry.name] = newName
+                    verdict = .adopt(definition.remote == nil ? .local(sandbox: definition.sandbox) : .remote)
+                } else if let newName = choices.renamed[entry.name], let reason = skipped[newName] {
+                    verdict = .leave(reason)
+                } else {
+                    verdict = .leave("it isn't the \(name) rv already runs")
+                    conflict = .clash(rvs: shown(server))
+                }
             } else if let reason = skipped[entry.name] {
                 verdict = .leave(reason)
             } else if let definition = definitions[entry.name] {
@@ -83,9 +121,16 @@ public enum MCPAdoption {
             rows.append(MCPAdoptionRow(
                 host: entry.host, scope: entry.scope, configPath: entry.configPath, name: entry.name,
                 shown: MCPInventoryRow.row(entry, configuration: configuration, rvExecutable: rvExecutable).display,
-                verdict: verdict, keys: keys))
+                verdict: verdict, keys: keys, isOff: entry.isDisabled, conflict: conflict))
         }
-        return MCPAdoptionSurvey(rows: rows, imports: imports, routes: routes)
+        return MCPAdoptionSurvey(rows: rows, imports: imports, routes: routes, aliases: aliases)
+    }
+
+    /// A server's command line (credentials masked) or remote address.
+    static func shown(_ server: MCPServerDefinition) -> String {
+        if let remote = server.remote { return MCPRedaction.url(remote.url.absoluteString).display }
+        let masked = MCPCommandLine.masked(command: server.command, args: server.args)
+        return ([masked.command] + masked.args).joined(separator: " ")
     }
 
     /// The verdict an entry gets on its own, or nil when it depends on the
@@ -106,7 +151,9 @@ public enum MCPAdoption {
         }
         switch status {
         case .governed, .bypass, .unreviewed, .off: return nil
-        case .disabled: return .leave("turned off in \(entry.host.displayName); turn it on, then rv mcp add")
+        // A server turned off in its host comes in still off: turning it
+        // on later already runs it through rv.
+        case .disabled: return nil
         case .blocked: return .leave("mcp.json blocks it; remove it from \(entry.host.displayName)")
         case .direct: return .leave("mcp.json lets it run outside rv (\"direct\")")
         case .dangling: return .leave("points at rv, but mcp.json has no \(entry.name)")
@@ -145,13 +192,13 @@ public enum MCPAdoption {
         var environment: [String: String]
         var headers: [String: String]
         var remoteTransport: MCPRemoteTransport?
-        var isDisabled: Bool
     }
 
     static func signature(_ entry: MCPHostEntry) -> Signature {
+        // On or off is the host's choice, not part of what the server is.
         Signature(
             transport: entry.transport, environment: entry.environment, headers: entry.headers,
-            remoteTransport: entry.remoteTransport, isDisabled: entry.isDisabled)
+            remoteTransport: entry.remoteTransport)
     }
 
     /// The rv key names a definition reads, never their values.
@@ -193,8 +240,39 @@ public struct MCPAdoptionRow: Sendable, Equatable {
     public var verdict: MCPAdoptionVerdict
     /// rv key names this server's credentials move to.
     public var keys: [String]
+    /// Turned off in its host; it comes in, and stays off there.
+    public var isOff: Bool = false
+    /// Why rv left it out, when one answer from the person lets it in.
+    public var conflict: MCPAdoptionConflict?
 
     public var isAdopted: Bool { if case .adopt = verdict { true } else { false } }
+}
+
+/// A host entry rv can take once the person answers one question.
+public enum MCPAdoptionConflict: Sendable, Equatable {
+    /// The host runs another server under a name rv already runs; `rvs`
+    /// is rv's command line or address, masked.
+    case clash(rvs: String)
+    /// The host's config file is a symbolic link to `target`.
+    case linked(target: String)
+}
+
+/// The person's answers to the conflicts of a survey.
+public struct MCPAdoptionChoices: Sendable, Equatable {
+    /// Names whose clashing host entries run rv's server of that name.
+    public var useRVs: Set<String> = []
+    /// Clashing name → the name the host's own server comes in under.
+    public var renamed: [String: String] = [:]
+    /// Linked host config files rv rewrites at their target.
+    public var followLinks: Set<String> = []
+
+    public init(useRVs: Set<String> = [], renamed: [String: String] = [:], followLinks: Set<String> = []) {
+        self.useRVs = useRVs
+        self.renamed = renamed
+        self.followLinks = followLinks
+    }
+
+    public var isEmpty: Bool { useRVs.isEmpty && renamed.isEmpty && followLinks.isEmpty }
 }
 
 public struct MCPAdoptionSurvey: Sendable {
@@ -203,6 +281,8 @@ public struct MCPAdoptionSurvey: Sendable {
     public var imports: MCPImportPlan
     /// Per host, the server names whose entries rv points at its gateway.
     public var routes: [MCPHost: Set<String>]
+    /// Per host, entry name → the rv server it runs, where they differ.
+    public var aliases: [MCPHost: [String: String]] = [:]
 
     /// Every server the hosts have.
     public var found: Int { rows.count }
@@ -210,9 +290,8 @@ public struct MCPAdoptionSurvey: Sendable {
     public var notGoverned: Int { rows.filter { $0.verdict != .governed }.count }
     /// Servers rv takes.
     public var adopting: Int { rows.filter(\.isAdopted).count }
-    /// Servers rv takes and points the host at itself; Codex's need the
-    /// person to run one command each.
-    public var routing: Int { rows.filter { $0.isAdopted && $0.host != .codex }.count }
+    /// Servers rv takes and points the host at itself.
+    public var routing: Int { rows.filter(\.isAdopted).count }
     /// The hosts that have servers, in `MCPHost` order.
     public var hosts: [MCPHost] {
         MCPHost.allCases.filter { host in rows.contains { $0.host == host } }

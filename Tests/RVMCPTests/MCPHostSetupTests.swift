@@ -718,12 +718,13 @@ struct MCPHostSetupTests {
         #expect(try String(contentsOf: real, encoding: .utf8).contains("/opt/rv"))
     }
 
-    @Test func rewritesOpencodeShapeAndPrintsCodexSteps() throws {
+    @Test func rewritesOpencodeShapeAndCodexTOML() throws {
         let box = Sandbox()
         let file = try box.write(
             ".config/opencode/opencode.json",
             #"{"mcp": {"oc": {"type": "local", "command": ["bun", "run", "srv.ts"], "enabled": true}}}"#)
-        _ = try box.write(".codex/config.toml", "[mcp_servers.wax]\ncommand = \"wax-mcp\"\n")
+        let toml = "# mine\n[mcp_servers.wax]\ncommand = \"wax-mcp\"\nargs = [\"--fast\"]\nstartup_timeout_sec = 20\n\n[mcp_servers.wax.env]\nWAX_HOME = \"/w\"\n\n[profile]\nmodel = \"o3\"\n"
+        let codexFile = try box.write(".codex/config.toml", toml)
 
         _ = try MCPHostSetup.setup(
             files: box.files(.opencode), configuration: configuration, servers: nil, rvPath: "/opt/rv",
@@ -738,15 +739,15 @@ struct MCPHostSetupTests {
             files: box.files(.codex), configuration: configuration, servers: nil, rvPath: "/opt/rv",
             configDirectory: box.config
         ).get()
-        #expect(codex.manualSteps == ["codex mcp remove 'wax' && codex mcp add 'wax' -- '/opt/rv' mcp serve --server 'wax'"])
-        let quoted = try MCPHostSetup.setup(
-            files: box.files(.codex), configuration: configuration, servers: nil, rvPath: "/opt/my rv/o'reilly",
-            configDirectory: box.config
-        ).get()
-        #expect(quoted.manualSteps == [
-            "codex mcp remove 'wax' && codex mcp add 'wax' -- '/opt/my rv/o'\\''reilly' mcp serve --server 'wax'",
-        ])
-        #expect(codex.changed.isEmpty)
+        // rv edits the TOML text itself: launch keys swapped, every other
+        // line (comments, timeouts, other tables) kept as it was.
+        #expect(codex.manualSteps.isEmpty)
+        #expect(codex.changed.count == 1)
+        let rewritten = try String(contentsOf: codexFile, encoding: .utf8)
+        #expect(rewritten == "# mine\n[mcp_servers.wax]\ncommand = \"/opt/rv\"\nargs = [\"mcp\", \"serve\", \"--server\", \"wax\"]\nstartup_timeout_sec = 20\n\n[profile]\nmodel = \"o3\"\n")
+        let undone = try MCPHostSetup.undo(host: .codex, servers: nil, configDirectory: box.config).get()
+        #expect(undone.changed.count == 1)
+        #expect(try String(contentsOf: codexFile, encoding: .utf8) == toml)
     }
 
     @Test func setupEscapesTheConfigPathAndTheRvPath() throws {
@@ -821,11 +822,13 @@ struct MCPHostSetupTests {
             configuration: configuration, servers: nil, rvPath: raw,
             configDirectory: config
         ).get()
-        let manual = codex.manualSteps.joined(separator: "\n")
-        escaped(manual)
-        #expect(manual.contains("--"))
-        #expect(manual.contains("\\u001b[2J"))
-        #expect(manual.contains("'wax'"))
+        // The rv path goes into config.toml as a TOML string, escaped.
+        escaped(codex.changed.joined(separator: "\n"))
+        let written = try String(contentsOf: codexHome.appendingPathComponent(".codex/config.toml"), encoding: .utf8)
+        escaped(written)
+        #expect(written.contains("\\u001B[2J"))
+        let table = try MiniTOML.parse(written)["mcp_servers"]?.tableValue?["wax"]?.tableValue
+        #expect(table?["command"]?.stringValue == raw)
     }
 }
 

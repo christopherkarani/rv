@@ -39,9 +39,16 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
     /// An allowed row that watch mode let run: what guarding would have
     /// done. Nil for every other row, and on rows written before it existed.
     public var wouldBe: DecisionWouldBe?
+    /// `doctor` on the rows of rv doctor's own timing probe
+    /// (`HookProbe`), so readers can leave them out of the person's view.
+    /// Nil on every other row; any other stored value reads as nil.
+    public var tag: String?
+
+    /// The only tag a row carries.
+    public static let doctorTag = "doctor"
 
     enum CodingKeys: String, CodingKey {
-        case time, verdict, host, tool, command, path, cwd, rule, session, id
+        case time, verdict, host, tool, command, path, cwd, rule, session, id, tag
         case wouldBe = "would_be"
     }
 
@@ -59,6 +66,7 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
         // Only an id as rv mints it: anything else would reach a terminal.
         id = try container.decodeIfPresent(String.self, forKey: .id).flatMap(DecisionStamp.validID)
         wouldBe = try container.decodeIfPresent(DecisionWouldBe.self, forKey: .wouldBe)
+        tag = (try? container.decodeIfPresent(String.self, forKey: .tag)).flatMap { $0 == Self.doctorTag ? $0 : nil }
     }
 
     public init(
@@ -72,7 +80,8 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
         rule: String? = nil,
         session: String? = nil,
         id: String? = nil,
-        wouldBe: DecisionWouldBe? = nil
+        wouldBe: DecisionWouldBe? = nil,
+        tag: String? = nil
     ) {
         self.time = time
         self.verdict = verdict
@@ -85,6 +94,7 @@ public struct DecisionRecord: Sendable, Equatable, Codable {
         self.session = session
         self.id = id
         self.wouldBe = wouldBe
+        self.tag = tag
     }
 }
 
@@ -310,7 +320,7 @@ public struct DecisionLog: Sendable {
     }
 
     /// Day names of the `yyyy-MM-dd.jsonl` files present, sorted.
-    func dayFiles() -> [String] {
+    public func dayFiles() -> [String] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
         return names.compactMap { name -> String? in
             guard name.hasSuffix(".jsonl") else { return nil }

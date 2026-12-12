@@ -1571,7 +1571,8 @@ final class WorkspaceSessionSupervisor: Sendable {
             ],
             record: denialRecorder ?? EgressProxy.productionDenialLog(),
             review: makeEgressReview(),
-            upload: uploadMeter
+            upload: uploadMeter,
+            allowed: EgressAllowedAudit(workspace: id.rawValue.uuidString, runtime: session.rawValue.uuidString)
         )
         switch proxy.start(preferring: port) {
         case .success(let port):

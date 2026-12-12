@@ -17,7 +17,13 @@ struct OwnedPaths: Equatable, Sendable {
     var grokDirectory: String { home.rawValue + "/.grok" }
     var grokHook: String { home.rawValue + "/.grok/hooks/rv.json" }
     var piDirectory: String { home.rawValue + "/.pi" }
-    var piExtension: String { home.rawValue + "/.pi/agent/extensions/rv-guard.ts" }
+    /// The rv package for Pi (`PiPackage`): index.ts, package.json, rv-context.json.
+    var piPackageDirectory: String { home.rawValue + "/" + PiPackage.directoryComponents.joined(separator: "/") }
+    var piExtension: String { piPackageDirectory + "/" + PiPackage.indexFileName }
+    var piPackageManifest: String { piPackageDirectory + "/" + PiPackage.manifestFileName }
+    var piPackageContext: String { piPackageDirectory + "/" + PiPackage.contextFileName }
+    /// The single-file guard rv wrote before the package; setup retires it.
+    var piLegacyGuard: String { home.rawValue + "/" + PiPackage.legacyGuardComponents.joined(separator: "/") }
     var openCodeDirectory: String { home.rawValue + "/.config/opencode" }
     var openCodePlugin: String { home.rawValue + "/.config/opencode/plugins/rv-guard.js" }
     var openCodeTuiPlugin: String { home.rawValue + "/.config/opencode/plugins/rv-guard-tui.js" }

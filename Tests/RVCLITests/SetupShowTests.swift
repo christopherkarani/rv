@@ -1,135 +1,288 @@
 import Foundation
 import Testing
 import RVAnalytics
+import RVDomain
 import RVPresentation
 import RVTheme
 @testable import RVCLI
 
-@Test func setup_pretty_hostless_paintsSlotsAndHostlessCloser() throws {
+/// The approved install mockup's screens (Chris, 2026-12-11), with motion
+/// off: the same words arrive as finished lines.
+private func lines(_ text: String) -> [String] {
+    text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+}
+
+/// `[12ms]` and the like vary run to run.
+private func untimed(_ text: String) -> String {
+    text.replacingOccurrences(of: #" \[[0-9.]+(ms|s)\]"#, with: "", options: .regularExpression)
+}
+
+@Test func setup_pretty_freshInstall_noAgents_saysReadyAndOneNextStep() throws {
     try withTempHome { home, layout, launchctl in
-        let outcome = SetupRun.setup(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette),
-            ceremonyKind: .setup
-        )
+        var environment = env(home: home, launchctl: launchctl)
+        environment.proof = { .stopped }
+        let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("◦  Grok"))
-        #expect(outcome.stdout.contains("◦  Pi"))
-        #expect(outcome.stdout.contains("◦  OpenCode"))
-        #expect(outcome.stdout.contains(setupCeremonyHostlessTitle))
-        #expect(outcome.stdout.contains(setupCeremonyHostlessNext))
+        #expect(untimed(outcome.stdout) == """
+            ✓ rvd is answering
+            ✓ No agents on \(SetupScreenWords.machine) yet
+              rv guards Claude, Codex, Cursor and 7 more as soon as you install one
+            ✓ Stopped a test rm -rf ~ before it ran
+
+            ◆ rv is ready
+
+            > Start Claude in its own box, nothing else to install: rv claude
+
+            """)
         #expect(outcome.stdout.contains("\u{001B}") == false)
         #expect(FileManager.default.fileExists(atPath: layout.grokDirectory) == false)
     }
 }
 
-@Test func setup_pretty_grokWired_hooksWiredCloser() throws {
+@Test func setup_pretty_freshInstall_guardsAgentsTestsAStopAndNamesNextSteps() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory,
-            withIntermediateDirectories: true
-        )
-        let outcome = SetupRun.setup(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette),
-            ceremonyKind: .setup
-        )
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.proof = { .stopped }
+        let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("•  Grok  reload /hooks"))
-        #expect(outcome.stdout.contains(setupCeremonyHooksWired))
-        #expect(outcome.stdout.contains("Setup complete") == false)
+        #expect(untimed(outcome.stdout) == """
+            ✓ rvd is answering
+            ✓ Guarding 2 agents
+              Grok · Pi
+            ✓ Stopped a test rm -rf ~ before it ran
+
+            ◆ rv is guarding \(SetupScreenWords.machine)
+
+            ◐ Grok asks once: in Grok, type /hooks and reload rv's hook
+
+            > Start Claude in its own box: rv claude
+            > Keep a key away from agents: rv keys add
+
+            """)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook))
     }
 }
 
-@Test func setup_pretty_install_wired_explainCloser() throws {
+@Test func setup_pretty_rvdNeverAnswers_exits75AndWritesNoHook() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory,
-            withIntermediateDirectories: true
-        )
-        let outcome = SetupRun.setup(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette),
-            ceremonyKind: .install
-        )
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains(setupCeremonyInstallCloser))
-        #expect(outcome.stdout.contains("•  Grok"))
-        #expect(FileManager.default.fileExists(atPath: layout.grokHook))
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.serviceAnswers = { false }
+        environment.rvdLogTail = { "socket ~/.rv/rvd.sock is in use" }
+        nonisolated(unsafe) var proofRan = false
+        environment.proof = { proofRan = true; return .stopped }
+        let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
+        #expect(outcome.exitCode == 75)
+        #expect(untimed(outcome.stdout) == """
+            ✕ rvd didn't answer in 10s
+              Your agents are untouched: rv didn't change their settings.
+              rvd said: socket ~/.rv/rvd.sock is in use
+
+            > Find out why and fix it: rv doctor
+
+            """)
+        #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false, "no hook without an answering rvd")
+        #expect(proofRan == false)
+        #expect(FileManager.default.fileExists(atPath: GuardedAgents.path(layout: layout)) == false)
     }
 }
 
-@Test func setup_pretty_occupiedGrok_hollowSkipClause() throws {
+@Test func setup_pretty_upgrade_onlyTheNewRvdsAnswerCounts() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory + "/hooks",
-            withIntermediateDirectories: true
-        )
-        try FileManager.default.createDirectory(
-            atPath: layout.piDirectory,
-            withIntermediateDirectories: true
-        )
-        let foreign = "{\"hooks\":[]}\n"
-        try foreign.write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.serviceAnswers = { true }
+        environment.currentRvdAnswers = { false }
         let outcome = SetupRun.setup(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette),
-            ceremonyKind: .setup
-        )
-        #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("◦  Grok  skipped occupied"))
-        #expect(outcome.stdout.contains("•  Pi"))
-        #expect(outcome.stdout.contains(setupCeremonyHooksWired))
-        let grokAfter = try String(contentsOfFile: layout.grokHook, encoding: .utf8)
-        #expect(grokAfter == foreign)
+            environment, appearance: .pretty(colorOffPalette), ceremonyKind: .upgrade(from: "0.2.0"))
+        #expect(outcome.exitCode == 75)
+        #expect(outcome.stdout.hasPrefix("✕ rvd \(ProductVersion.semver) didn't answer in 10s\n"))
+        #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
     }
 }
 
-@Test func setup_pretty_occupiedGrokOnly_neverClaimsWired() throws {
+@Test func setup_pretty_upgrade_saysEverythingCarriedOverAndWhatsNew() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory + "/hooks",
-            withIntermediateDirectories: true
-        )
-        let foreign = "{\"hooks\":[]}\n"
-        try foreign.write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        _ = SetupRun.setup(env(home: home, launchctl: launchctl))
+        var environment = env(home: home, launchctl: launchctl)
+        environment.proof = { .stopped }
         let outcome = SetupRun.setup(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette),
-            ceremonyKind: .setup
-        )
+            environment, appearance: .pretty(colorOffPalette), ceremonyKind: .upgrade(from: "0.2.0"))
+        let version = ProductVersion.semver
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains(setupCeremonyHooksWired) == false)
-        #expect(outcome.stdout.contains(setupCeremonyInstallCloser) == false)
-        #expect(outcome.stdout.contains(setupCeremonyHostlessTitle))
-        #expect(outcome.stdout.contains("◦  Grok  skipped occupied"))
-        let grokAfter = try String(contentsOfFile: layout.grokHook, encoding: .utf8)
-        #expect(grokAfter == foreign)
-        #expect(FileManager.default.fileExists(atPath: layout.piDirectory) == false)
-        #expect(FileManager.default.fileExists(atPath: layout.openCodeDirectory) == false)
+        #expect(untimed(outcome.stdout) == """
+            ✓ rvd \(version) is answering
+            ✓ Everything carried over
+              1 agent
+            ✓ Stopped a test rm -rf ~ before it ran
+
+            ◆ rv \(version) is guarding \(SetupScreenWords.machine)
+
+            > What's new: rykanv.com/changelog#\(version)
+
+            """)
     }
 }
 
-@Test func setup_pretty_secondRunIsQuiet() throws {
+@Test func setup_pretty_checkWithNothingToChange_isOneVerdictLine() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory,
-            withIntermediateDirectories: true
-        )
-        _ = SetupRun.setup(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette),
-            ceremonyKind: .setup
-        )
-        let second = SetupRun.setup(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette),
-            ceremonyKind: .setup
-        )
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        _ = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
+        let second = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(second.exitCode == 0)
-        #expect(second.stdout == "")
+        #expect(untimed(second.stdout) == "✓ Nothing to change. rv is guarding 1 agent\n")
     }
+}
+
+@Test func setup_pretty_check_putsBackALostHookAndSaysWhy() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        _ = SetupRun.setup(env(home: home, launchctl: launchctl))
+        try FileManager.default.removeItem(atPath: layout.grokHook)
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
+        #expect(outcome.exitCode == 0)
+        #expect(untimed(outcome.stdout) == """
+            ✓ Checked rvd and 1 agent
+            ✓ Put back Grok's hook
+              ~/.grok/hooks/rv.json was deleted
+
+            ◆ rv is guarding \(SetupScreenWords.machine)
+            > Every agent: rv setup --details
+
+            ◐ Grok asks once: in Grok, type /hooks and reload rv's hook
+
+            """)
+    }
+}
+
+@Test func setup_pretty_check_putsBackClaudesHookLostFromARewrittenSettingsFile() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.claudeDirectory, withIntermediateDirectories: true)
+        _ = SetupRun.setup(env(home: home, launchctl: launchctl))
+        try "{}\n".write(toFile: layout.claudeSettings, atomically: true, encoding: .utf8)
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
+        let shown = lines(untimed(outcome.stdout))
+        #expect(shown.contains("✓ Put back Claude's hook"))
+        #expect(shown.contains { $0.hasPrefix("  ~/.claude/settings.json was rewritten today at ") && $0.hasSuffix(" and lost it") })
+    }
+}
+
+@Test func setup_pretty_check_neverPutsBackAHookTheOwnerTurnedOff() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        _ = SetupRun.setup(env(home: home, launchctl: launchctl))
+        try FileManager.default.removeItem(atPath: layout.grokHook)
+        try "{\"guard\":{\"hosts\":{\"grok\":\"off\"}}}\n".write(
+            toFile: layout.configDirectory + "/config.json", atomically: true, encoding: .utf8)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.managedEnforce = { _ in false }
+        let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette))
+        #expect(outcome.stdout.contains("Put back") == false)
+        #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
+    }
+}
+
+@Test func setup_pretty_check_namesANewAgent_neverOneTurnedOff() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        _ = SetupRun.setup(env(home: home, launchctl: launchctl))
+        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
+        #expect(lines(untimed(outcome.stdout)).contains("✓ New agent: Pi, now guarded"))
+        #expect(outcome.stdout.contains("Put back") == false)
+    }
+}
+
+@Test func setup_pretty_occupiedHook_isNeverReplaced_andTheVerdictSaysPartial() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory + "/hooks", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
+        let foreign = "{\"hooks\":[]}\n"
+        try foreign.write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
+        let outcome = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
+        #expect(outcome.exitCode == 0)
+        let shown = lines(untimed(outcome.stdout))
+        #expect(shown.contains("◐ Grok: another tool owns its hook"))
+        #expect(shown.contains("  Replace it with rv's: rv setup --force"))
+        #expect(shown.contains("◆ rv is guarding 1 of 2 agents"))
+        #expect(try String(contentsOfFile: layout.grokHook, encoding: .utf8) == foreign)
+    }
+}
+
+@Test func setup_pretty_testStopLetThrough_failsClosedWithNoVerdict() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.proof = { .letThrough }
+        let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
+        #expect(outcome.exitCode != 0)
+        #expect(outcome.stdout.contains("✕ rv let a test rm -rf ~ through"))
+        #expect(outcome.stdout.contains("> rv doctor"))
+        #expect(outcome.stdout.contains("◆") == false, "no verdict when the stop failed")
+    }
+}
+
+@Test func setup_pretty_testStopNoAnswer_isWatchedNotFatal() throws {
+    try withTempHome { home, layout, launchctl in
+        var environment = env(home: home, launchctl: launchctl)
+        environment.proof = { .noAnswer }
+        let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
+        #expect(outcome.exitCode == 0)
+        #expect(lines(outcome.stdout).contains("◐ Couldn't run the test stop"))
+        #expect(outcome.stdout.contains("◆ rv is ready"))
+    }
+}
+
+@Test func setup_proofOutcome_onlyADenyIsAStop() {
+    #expect(SetupProof.outcome(.allow) == .letThrough)
+    #expect(SetupProof.outcome(.indeterminate(.corePacksUnavailable)) == .noAnswer)
+}
+
+@Test func setup_rollback_isQuietAndKeepsTheExitCode() throws {
+    try withTempHome { home, layout, launchctl in
+        var environment = env(home: home, launchctl: launchctl)
+        #expect(SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .rollback)
+            == SetupOutcome(stdout: "", exitCode: 0))
+        environment.serviceAnswers = { false }
+        let failed = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .rollback)
+        #expect(failed.exitCode == 75)
+        #expect(failed.stdout.isEmpty)
+    }
+}
+
+@Test func setup_details_listsEveryAgent_installedFirst() {
+    let text = SetupDetails.text(
+        rows: [(.claude, .guarded), (.cursor, .otherTool), (.pi, .off), (.grok, .notInstalled)],
+        ink: Ink(colorOffPalette))
+    #expect(text == """
+        ✓ Claude  guarded
+        ◐ Cursor  another tool owns its hook · rv setup --force
+          Pi      off: you turned rv off for it
+          Grok    not installed
+
+        """)
+}
+
+@Test func setup_installEnvironment_namesEveryHandOff() {
+    #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "1"]) == .install)
+    #expect(SetupCeremonyKind.fromInstallEnvironment(
+        environment: ["RV_FROM_INSTALL": "upgrade", "RV_INSTALL_FROM_VERSION": "0.3.0"]) == .upgrade(from: "0.3.0"))
+    #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "repair"]) == .repair)
+    #expect(SetupCeremonyKind.fromInstallEnvironment(environment: ["RV_FROM_INSTALL": "rollback"]) == .rollback)
+    #expect(SetupCeremonyKind.fromInstallEnvironment(environment: [:]) == .setup)
+    let now = Date(timeIntervalSince1970: 1_000_000)
+    #expect(InstallStart.fromEnvironment(["RV_INSTALL_STARTED_AT": "999994.5"], now: now)
+        == Date(timeIntervalSince1970: 999_994.5))
+    #expect(InstallStart.fromEnvironment(["RV_INSTALL_STARTED_AT": "soon"], now: now) == nil)
+    #expect(InstallStart.fromEnvironment(["RV_INSTALL_STARTED_AT": "1000100"], now: now) == nil)
+}
+
+@Test func setup_rvdLogTail_dropsTheTimestamp() {
+    #expect(RvdLogTail.clean("2026-12-11T00:00:00Z socket ~/.rv/rvd.sock is in use") == "socket ~/.rv/rvd.sock is in use")
+    #expect(RvdLogTail.clean("   ") == nil)
 }
 
 @Test func setup_robot_wiredIsOneCompleteLine() throws {
@@ -197,64 +350,92 @@ import RVTheme
     #expect(help.contains("One rv.setup.v1 JSON document (same as --robot)"))
 }
 
-@Test func uninstall_pretty_removesWiredHostsAndCloser() throws {
+@Test func uninstall_pretty_stepsThenAnHonestLastLine() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory,
-            withIntermediateDirectories: true
-        )
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
         _ = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .robot)
-        let outcome = SetupRun.uninstall(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette)
-        )
+        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains(uninstallCeremonyCloser))
-        #expect(outcome.stdout.contains(uninstallCeremonyHooksRemoved))
-        #expect(outcome.stdout.contains("◦  Grok"))
-        #expect(outcome.stdout.contains("•") == false)
+        // What setup leaves in ~/.config/rv varies with what main writes
+        // there; the kept table (if any) has its own tests. Compare the rest.
+        #expect(withoutKeptTable(untimed(outcome.stdout)) == """
+            ✓ Took rv off Grok
+            ✓ Stopped rvd
+            ✓ Removed rv from ~/.local/bin
+
+            ✓ rv is gone. Your agents run unguarded now.
+
+            > Come back with everything as it was: curl -fsSL https://rykanv.com/install | sh
+            > One line on why you left helps: rykanv.com/bye
+
+            """)
+        #expect(outcome.stdout.contains("◆") == false, "leaving is not celebrated")
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
     }
 }
 
-@Test func uninstall_pretty_occupiedLeftAlone() throws {
+@Test func uninstall_pretty_occupiedHookIsLeftAlone() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.grokDirectory + "/hooks",
-            withIntermediateDirectories: true
-        )
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory + "/hooks", withIntermediateDirectories: true)
         let foreign = "{\"hooks\":[]}\n"
         try foreign.write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
-        let outcome = SetupRun.uninstall(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette)
-        )
+        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("◦  Grok  left occupied"))
-        #expect(outcome.stdout.contains(uninstallCeremonyAlreadyClean))
-        #expect(outcome.stdout.contains(uninstallCeremonyCloser) == false)
+        #expect(lines(untimed(outcome.stdout)).contains("✓ No agent had rv's hook"))
         #expect(try String(contentsOfFile: layout.grokHook, encoding: .utf8) == foreign)
     }
 }
 
-@Test func uninstall_pretty_configOnly_claimsComplete() throws {
+@Test func uninstall_pretty_keptTableAndNoMeansKeep() throws {
     try withTempHome { home, layout, launchctl in
-        try FileManager.default.createDirectory(
-            atPath: layout.configDirectory,
-            withIntermediateDirectories: true
-        )
-        let configDir = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
-        let analytics = AnalyticsPaths(configDirectory: configDir)
-        try "x".write(to: analytics.configFile, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(atPath: layout.configDirectory + "/undo", withIntermediateDirectories: true)
+        try String(repeating: "x", count: 2048).write(
+            toFile: layout.configDirectory + "/undo/snap", atomically: true, encoding: .utf8)
         let outcome = SetupRun.uninstall(
-            env(home: home, launchctl: launchctl),
-            appearance: .pretty(colorOffPalette)
-        )
+            env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette), askDelete: { false })
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains(uninstallCeremonyCloser))
-        #expect(outcome.stdout.contains(uninstallCeremonyAlreadyClean) == false)
-        #expect(FileManager.default.fileExists(atPath: analytics.configFile.path) == false)
+        let shown = lines(untimed(outcome.stdout))
+        #expect(shown.contains("Kept, in case you come back:"))
+        #expect(shown.contains { $0.hasPrefix("  undo") && $0.hasSuffix("2.0 KB") })
+        #expect(FileManager.default.fileExists(atPath: layout.configDirectory + "/undo/snap"))
+        #expect(outcome.stdout.contains("rv is gone. Your agents run unguarded now."))
     }
+}
+
+@Test func uninstall_pretty_yesDeletesWhatTheTableListed() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.configDirectory + "/undo", withIntermediateDirectories: true)
+        try "x".write(toFile: layout.configDirectory + "/undo/snap", atomically: true, encoding: .utf8)
+        let outcome = SetupRun.uninstall(
+            env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette), askDelete: { true })
+        #expect(outcome.exitCode == 0)
+        let shown = lines(untimed(outcome.stdout))
+        #expect(shown.contains { $0.hasPrefix("✓ Deleted undo") && $0.contains("freed") })
+        #expect(shown.contains("✓ rv is gone, with everything it kept."))
+        #expect(shown.contains("  Your agents run unguarded now."))
+        #expect(outcome.stdout.contains("Come back with everything") == false)
+        #expect(FileManager.default.fileExists(atPath: layout.configDirectory) == false)
+    }
+}
+
+@Test func uninstall_takesOutOnlyTheInstallersPathLine() throws {
+    try withTempHome { home, layout, launchctl in
+        let zshrc = home.appendingPathComponent(".zshrc").path
+        try "alias ll='ls -l'\nexport PATH=\"$HOME/.local/bin:$PATH\" # added by rv installer\nexport EDITOR=vi\n"
+            .write(toFile: zshrc, atomically: true, encoding: .utf8)
+        let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
+        #expect(outcome.exitCode == 0)
+        #expect(try String(contentsOfFile: zshrc, encoding: .utf8) == "alias ll='ls -l'\nexport EDITOR=vi\n")
+        #expect(lines(untimed(outcome.stdout)).contains("  and its PATH line in ~/.zshrc"))
+    }
+}
+
+@Test func uninstall_keptSizes_readAsPeopleSayThem() {
+    #expect(UninstallKept.size(512) == "512 bytes")
+    #expect(UninstallKept.size(38_000_000) == "38 MB")
+    #expect(UninstallKept.size(1_200_000_000) == "1.2 GB")
+    #expect(UninstallKept(rows: [.init(label: "keys", detail: "", bytes: nil), .init(label: "undo", detail: "", bytes: 1)]).names
+        == "keys and undo")
 }
 
 @Test func uninstall_robot_alreadyCleanIsOneLine() throws {
@@ -295,7 +476,23 @@ import RVTheme
             )
         )
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stdout.contains("•  Grok  reload /hooks"))
+        #expect(outcome.stdout.contains("✓ New agent: Grok, now guarded"))
         #expect(launchctl.bootstraps.isEmpty == false)
     }
+}
+
+/// The output with its `Kept, in case you come back:` block (and the blank
+/// line after it) taken out.
+private func withoutKeptTable(_ text: String) -> String {
+    var out: [Substring] = []
+    var skipping = false
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        if line == "Kept, in case you come back:" { skipping = true; continue }
+        if skipping {
+            if line.isEmpty { skipping = false }
+            continue
+        }
+        out.append(line)
+    }
+    return out.joined(separator: "\n")
 }

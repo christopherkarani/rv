@@ -4,12 +4,17 @@ import Foundation
 /// (``BoxTurnVerb``), laid over the box home every launch like the other
 /// rv-owned settings:
 ///
-/// - Claude Code: a `Stop` hook (after every turn) and a `SessionStart`
-///   hook in `~/.claude/settings.json`, beside the user's own hooks.
+/// - Claude Code: a `Stop` hook (after every turn), a `SessionStart` hook
+///   and a `UserPromptSubmit` hook (the turn began: busy, for `rv term`)
+///   in `~/.claude/settings.json`, beside the user's own hooks.
 /// - Codex: `notify`, which Codex runs after every turn
 ///   (`agent-turn-complete`, a JSON argument rv ignores). It replaces a
 ///   copied `notify`: that one names a Mac program, which can't run in
-///   the box.
+///   the box. Codex has no hook when a turn begins: its busy or idle
+///   state comes from checkpoints alone.
+/// - Pi: no hook config at all. rv's package in the box runs the two
+///   commands named in its `rv-context.json` (``BoxPiHome``) on
+///   `agent_end` and `session_start`.
 /// - Antigravity: no end-of-turn hook rv can rely on. The holder records
 ///   a checkpoint when every session starts, so `rv undo` takes agy back
 ///   to where the session began, in one step.
@@ -23,22 +28,28 @@ enum BoxTurnHooks {
         case .codex:
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
             return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(codex(text).utf8))]
-        case .agy:
+        case .agy, .opencode, .pi:
+            // OpenCode's and Pi's hooks travel in their package's context.
             return []
         }
     }
 
-    /// `settings` with rv's Stop and SessionStart hooks, each once.
+    /// `settings` with rv's Stop, SessionStart and UserPromptSubmit hooks,
+    /// each once.
     static func claude(_ settings: [String: Any]) -> [String: Any] {
         var settings = settings
         var events = settings["hooks"] as? [String: Any] ?? [:]
-        for (event, command) in [("Stop", BoxTurnVerb.hookCommand), ("SessionStart", BoxTurnVerb.startHookCommand)] {
+        let hooks = [
+            ("Stop", BoxTurnVerb.hookCommand, 120), ("SessionStart", BoxTurnVerb.startHookCommand, 120),
+            ("UserPromptSubmit", BoxTurnVerb.busyHookCommand, 10),
+        ]
+        for (event, command, timeout) in hooks {
             var groups = events[event] as? [[String: Any]] ?? []
             let present = groups.contains { group in
                 (group["hooks"] as? [[String: Any]] ?? []).contains { $0["command"] as? String == command }
             }
             if present == false {
-                groups.append(["hooks": [["type": "command", "command": command, "timeout": 120] as [String: Any]]])
+                groups.append(["hooks": [["type": "command", "command": command, "timeout": timeout] as [String: Any]]])
             }
             events[event] = groups
         }

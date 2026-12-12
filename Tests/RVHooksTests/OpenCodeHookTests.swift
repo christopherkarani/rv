@@ -37,8 +37,22 @@ func openCodeDecode_extractsBashCommand(_ file: String, expected: String) throws
     #expect(command.rawValue == expected)
 }
 
-@Test func openCodeDecode_nonShellIsForeign() throws {
-    #expect(codec.decode(try openCodeFixture("allow-non-shell-read.json")) == .foreign)
+// OpenCode's file tools are judged at the file door, like Claude's and
+// Grok's: the `read` fixture (OpenCode 1's `filePath`) is a file request.
+@Test func openCodeDecode_readIsFileTool() throws {
+    guard case .request(let request) = codec.decode(try openCodeFixture("allow-non-shell-read.json")),
+          case .file(_, let file, _, _) = request
+    else {
+        Issue.record("expected .file for read")
+        return
+    }
+    #expect(file.kind == .read)
+    #expect(file.path.rawValue == "/tmp/rv-hook-fixture/README.md")
+}
+
+@Test func openCodeDecode_unguardedToolIsForeign() {
+    #expect(codec.decode(#"{"tool":"todowrite","args":{"todos":[]}}"#) == .foreign)
+    #expect(codec.decode(#"{"tool":"webfetch","args":{"url":"https://example.com"}}"#) == .foreign)
 }
 
 @Test func openCodeDecode_sessionShellExtractsCommand() {

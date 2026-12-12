@@ -82,7 +82,7 @@ private final class StuckJudge: JudgePort, Sendable {
 /// Deterministic: the deadline's clock is virtual (`DeadlineClock`), and its
 /// `expiresAt` is far off in real time, so no real-time check (pattern
 /// search, the judge's slot wait) can trip on a starved runner.
-@Suite("Late judge through the hook door")
+@Suite("Late judge through the hook door", .timeLimit(.minutes(3)))
 struct JudgeLateHookDoorTests {
     private static let now = Date(timeIntervalSince1970: 1_700_000_000)
     private static let stdin = """

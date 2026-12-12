@@ -57,6 +57,26 @@ public enum WorkspaceTerminalSession {
         output: Int32 = STDOUT_FILENO,
         rawMode: (Int32) -> LocalTerminalRestorer? = { LocalTerminalRestorer.engage($0) }
     ) throws(WorkspaceTerminalSessionFailure) -> WorkspaceTerminalOutcome {
+        var unfiltered: ClaudeResumeHint?
+        return try run(
+            client: client, launch: launch, rows: rows, columns: columns, abandonOnInputEnd: abandonOnInputEnd,
+            input: input, output: output, rawMode: rawMode, resumeHint: &unfiltered)
+    }
+
+    /// As above, with the runtime's output passed through `resumeHint`
+    /// when it is set: Claude's own resume lines stay off the terminal and
+    /// their session id stays in `resumeHint`, also when this throws.
+    public static func run(
+        client: WorkspaceClient,
+        launch: (WorkspaceClient) -> Result<WorkspaceRuntimeReport, WorkspaceClientFailure>,
+        rows: Int,
+        columns: Int,
+        abandonOnInputEnd: Bool,
+        input: Int32 = STDIN_FILENO,
+        output: Int32 = STDOUT_FILENO,
+        rawMode: (Int32) -> LocalTerminalRestorer? = { LocalTerminalRestorer.engage($0) },
+        resumeHint: inout ClaudeResumeHint?
+    ) throws(WorkspaceTerminalSessionFailure) -> WorkspaceTerminalOutcome {
         var restorer: LocalTerminalRestorer?
         var bridge: TerminalStdinBridge?
         BrokenPipe.ignore()
@@ -98,9 +118,15 @@ public enum WorkspaceTerminalSession {
             bridge = reader
         }
         var window = LocalTerminalWindow(rows: rows, columns: columns)
+        // Held output goes out when the runtime pauses or the session ends.
+        func drainHint() -> Bool {
+            guard let held = resumeHint?.drain(), held.isEmpty == false else { return true }
+            return writeOutput(held, to: output) == .written
+        }
         while true {
             let inputEnded = bridge?.inputEnded ?? false
             if endsOnInput(ownsInput: ownsInput, abandonOnInputEnd: abandonOnInputEnd, inputEnded: inputEnded) {
+                _ = drainHint()
                 return .inputEnded
             }
             if let size = LocalTerminalWindow.current(fd: output), size != window {
@@ -109,10 +135,12 @@ public enum WorkspaceTerminalSession {
             }
             switch step(client.nextTerminalEvent(timeout: 0.2), runtime: runtime) {
             case .idle:
-                continue
+                guard drainHint() else { throw .outputClosed }
             case .write(let bytes):
-                guard writeOutput(bytes, to: output) == .written else { throw .outputClosed }
+                let shown = resumeHint?.pass(bytes) ?? bytes
+                guard shown.isEmpty || writeOutput(shown, to: output) == .written else { throw .outputClosed }
             case .exited(let status, let timedOutAfter):
+                _ = drainHint()
                 return .exited(status, timedOutAfter: timedOutAfter)
             case .failed(let failure):
                 throw failure

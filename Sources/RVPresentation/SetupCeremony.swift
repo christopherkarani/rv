@@ -2,11 +2,27 @@ import RVDomain
 
 /// Whether the paced TTY show uses the install closer (download UI lives in `install.sh`).
 public enum SetupCeremonyKind: Equatable, Sendable {
-    /// `install.sh` → `RV_FROM_INSTALL=1`. Hosts, then install closer.
-    /// Real download progress is painted by `install.sh` before `exec rv setup`.
+    /// `install.sh` → `RV_FROM_INSTALL=1`: a fresh install. install.sh has
+    /// printed everything up to the PATH line; setup goes on from
+    /// `Starting rvd`.
     case install
-    /// Plain `rv setup`. Search + wire only.
+    /// `RV_FROM_INSTALL=upgrade`: install.sh swapped in a new version
+    /// (`from`, `RV_INSTALL_FROM_VERSION`, when it said).
+    case upgrade(from: String?)
+    /// `RV_FROM_INSTALL=repair`: the same version again, so a check.
+    case repair
+    /// `RV_FROM_INSTALL=rollback`: the old version put back; quiet.
+    case rollback
+    /// Plain `rv setup`.
     case setup
+
+    /// Install, upgrade or repair: the installer ran this setup.
+    public var fromInstaller: Bool {
+        switch self {
+        case .install, .upgrade, .repair, .rollback: true
+        case .setup: false
+        }
+    }
 }
 
 /// One redraw of the paced setup / install show.
@@ -143,7 +159,7 @@ public func setupCeremonyFrames(
         )
     }
 
-    if case .complete = slots.closer, kind == .install {
+    if case .complete = slots.closer, kind.fromInstaller {
         frames.append(
             SetupCeremonyFrame(
                 statusLine: setupCeremonyAllHostsWired,

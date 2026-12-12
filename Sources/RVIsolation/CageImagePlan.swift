@@ -73,7 +73,14 @@ extension CageImagePlan {
         var url = folder(configurationDirectory: configurationDirectory)
         let path = url.path
         // rv's configuration folder normally exists already; make it
-        // owner-only if this is the first thing rv writes there.
+        // owner-only if this is the first thing rv writes there. A home
+        // with no `.config` yet (a new account, or a test's own HOME) gets
+        // that folder first; one rv can't make still fails below.
+        let parent = configurationDirectory.deletingLastPathComponent().path
+        if access(parent, F_OK) != 0 {
+            try? FileManager.default.createDirectory(
+                atPath: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
         if mkdir(configurationDirectory.path, 0o700) != 0, errno != EEXIST { return nil }
         if mkdir(path, 0o700) != 0, errno != EEXIST { return nil }
         var status = stat()

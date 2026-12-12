@@ -12,7 +12,7 @@ import Testing
 /// arrive over authenticated host/service paths); the suite proves the state
 /// machine binds, expires, invalidates, and consumes exactly once — and that
 /// none of it can launch, spawn, or mint capabilities.
-@Suite("Workspace operator authorization")
+@Suite("Workspace operator authorization", .timeLimit(.minutes(3)))
 struct WorkspaceOperatorAuthorizerTests {
     // MARK: - Seams
 

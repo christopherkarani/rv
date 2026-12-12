@@ -254,7 +254,7 @@ struct KeepTests {
 
             """, code: 1))
         let words = await run(clipboard: FakeClipboard("meeting notes for tuesday"), fixture: fixture)
-        #expect(words.text.hasPrefix("✕ Your clipboard doesn't hold a key · nothing kept\n"))
+        #expect(words.text.hasPrefix("✕ Your clipboard has no key in it. Nothing kept.\n\n  Copy the key, then run:\n    rv keys add\n"))
         #expect(await run(clipboard: FakeClipboard(nil), fixture: fixture).text == KeepScreen.emptyClipboard)
         // A well-known name needs no fingerprint.
         let vercel = await run("VERCEL_TOKEN", clipboard: FakeClipboard("Vx" + String(repeating: "k9", count: 11)), fixture: fixture)

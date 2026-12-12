@@ -262,7 +262,7 @@ private func words(_ text: String) -> Int {
     let want = """
         ✕ Stopped   git st (observe.floor/unanalyzable)
         why     rv could not see what this command runs
-        who     ask your user to run it in their own terminal
+        who     ask your user to run it in their own terminal; don't split or reword it
         """
     #expect(hostDenyText(from: result, command: command) == want)
     #expect(denyPresentation(from: result, command: command, unlockCode: nil).reason == want)

@@ -14,7 +14,7 @@ import RVPolicy
 /// What the hook-local evaluator does when a record cannot land in its
 /// write deadline (docs/architecture/hook-local-decide.md, "Effects"), and
 /// how rvd drains what it spooled.
-@Suite("Hook-local record failures", .serialized)
+@Suite("Hook-local record failures", .serialized, .timeLimit(.minutes(3)))
 struct LocalHookRecordFailureTests {
     /// The whole call, evaluation and writes, ends by the write deadline:
     /// the C hook's 1 s less the reply margin, plus scheduling slack.

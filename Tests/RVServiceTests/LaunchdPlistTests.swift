@@ -2,6 +2,7 @@ import Foundation
 import Testing
 @testable import RVService
 
+@Suite(.timeLimit(.minutes(2)))
 struct LaunchdPlistTests {
     /// rvd is always on: launchd starts it at load and relaunches it after
     /// any exit (a crash, or the clean exit once its binary was replaced)
@@ -21,6 +22,8 @@ struct LaunchdPlistTests {
         #expect(keepAlive["PathState"] as? [String: Bool] == ["@RVD_PATH@": true])
         #expect(plist["RunAtLoad"] as? Bool == true)
         #expect(plist["ThrottleInterval"] as? Int == 5)
+        // Hooks wait on rvd: launchd must not throttle it as a background job.
+        #expect(plist["ProcessType"] as? String == "Interactive")
     }
 
     /// The plist's Label and Mach service, the name rvd listens on, and the

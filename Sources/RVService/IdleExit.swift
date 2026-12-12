@@ -74,6 +74,14 @@ public final class IdleWatchdog: Sendable {
 
     /// True once the exit decision was taken.
     public var hasFired: Bool { state.withLock { $0.phase == .exited } }
+    /// True while a replaced binary drains in-flight work (`RVDStallGuard`
+    /// caps how long).
+    public var isDraining: Bool {
+        state.withLock {
+            if case .draining = $0.phase { return true }
+            return false
+        }
+    }
     var inFlight: Int {
         state.withLock {
             switch $0.phase {

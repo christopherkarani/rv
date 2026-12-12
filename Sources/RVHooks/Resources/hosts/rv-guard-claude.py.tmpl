@@ -77,12 +77,18 @@ _TOO_LONG_TO_ASK = (
 # with the class's rule id, why and fix, and the owner's first name or
 # "your user". Each maps to the layer the prompt names. A native ask with
 # any other text blocks.
+# A down or slow rvd adds the again line between why and who.
+_RETRY_AGAIN = "rv is restarting itself. Run the same command again in about 5 seconds."
 _DOWN_LAYERS = {
-    "rv.hook/unreachable": ("rv's daemon is not running", "rv doctor", "rvd is not reachable"),
-    "rv.hook/timeout": ("rv's daemon did not answer in time", "rv doctor", "rvd did not answer in time"),
-    "rv.hook/connection": ("rv lost its daemon before a verdict", "rv doctor", "the connection to rvd dropped"),
+    "rv.hook/unreachable": (
+        "rv's daemon was down, so this command was stopped.", "rv doctor", "rvd is not reachable", _RETRY_AGAIN),
+    "rv.hook/timeout": (
+        "rv's daemon was slow, so this command was stopped.", "rv doctor", "rvd did not answer in time", _RETRY_AGAIN),
+    "rv.hook/connection": (
+        "rv lost its daemon before a verdict", "rv doctor", "the connection to rvd dropped", None),
     # Observe mode, but the rvd state marker says rvd ran and was stopped.
-    "rv.hook/stopped": ("rvd stopped or crashed after it last ran", "rv service restart", "rvd was stopped or crashed"),
+    "rv.hook/stopped": (
+        "rvd stopped or crashed after it last ran", "rv service restart", "rvd was stopped or crashed", None),
 }
 _OWNER_NAME_MAX = 32
 _OWNER_FALLBACK = "your user"
@@ -113,13 +119,15 @@ def _is_owner_name(name):
 def _down_layer(reason):
     """The layer a C hook down ask names, or None for any other text."""
     lines = reason.split("\n")
-    if len(lines) != 3:
+    if len(lines) not in (3, 4):
         return None
-    for rule, (why, fix, layer) in _DOWN_LAYERS.items():
+    for rule, (why, fix, layer, again) in _DOWN_LAYERS.items():
         if lines[0] != "\u2715 Stopped   (%s)" % rule or lines[1] != "why     " + why:
             continue
+        if len(lines) != (4 if again else 3) or (again and lines[2] != "again   " + again):
+            return None
         prefix, suffix = "who     ask ", " to run  " + fix
-        who = lines[2]
+        who = lines[-1]
         if not who.startswith(prefix) or not who.endswith(suffix):
             return None
         name = who[len(prefix):len(who) - len(suffix)]

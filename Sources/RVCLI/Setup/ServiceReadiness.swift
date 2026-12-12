@@ -42,6 +42,18 @@ enum ServiceReadiness {
         }
     }
 
+    /// After an upgrade: the same bounded wait, but an answer counts only
+    /// once every rvd running is the binary now at `rvdPath` (the old one
+    /// exits within seconds of being replaced).
+    static func liveCurrent(home: HomeDirectory, rvdPath: String) -> () -> Bool {
+        {
+            let client = ServiceClient.probing(home: home)
+            return wait(sleep: { Thread.sleep(forTimeInterval: $0) }) {
+                blockingProbe(client) && RvdIdentity.allCurrent(rvdPath: rvdPath)
+            }
+        }
+    }
+
     /// One probe, no polling: is a trusted rvd answering right now?
     static func liveOnce(home: HomeDirectory) -> () -> Bool {
         {

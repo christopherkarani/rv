@@ -9,7 +9,7 @@ import Testing
 /// `events` over rvd's real macOS Unix socket: the owner (the peer
 /// `getpeereid` matched at accept) subscribes and reads a hook's decision.
 /// The socket work runs on its own thread, off the cooperative pool.
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(3)))
 struct LiveEventsMacSocketTests {
     @Test func ownerReadsDecisionsOverTheMacSocket() async throws {
         let decision = try await onOwnThread { try Self.decisionReadOverTheSocket() }

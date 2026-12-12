@@ -46,8 +46,11 @@ clang_c_hook() {
       fail "macOS 15 Apple Silicon, or Linux aarch64/x86_64"
       ;;
   esac
+  # Miss notes go beside the proof binary, never the login home's
+  # ~/.config/rv (the shipped hook writes under the passwd home).
   clang -Os "${flags[@]}" -std=c11 -Wall \
     -I "$ROOT/Sources/rv-c" \
+    -DRV_HOOK_MISS_PATH="\"$(dirname "$dest")/hook-misses.jsonl\"" \
     -o "$dest" \
     "$ROOT/Sources/rv-c/json_escape.c" \
     "$ROOT/Sources/rv-c/json_reply.c" \

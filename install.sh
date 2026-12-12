@@ -18,49 +18,396 @@
 # signatures while no team is pinned, are refused (signed_releases=1 below)
 # unless RV_INSTALL_ALLOW_UNSIGNED=1. A mix of signed and unsigned never
 # installs.
-# TTY download UI matches SetupRenderer: "Downloading" + 24× ━/─ bar, driven by
-# real Content-Length weights (and mid-file byte growth while each curl runs).
 # RV_INSTALL_MODE picks the guard mode setup starts in: unset or `enforce`
 # runs plain `rv setup` (which never changes an existing guard.mode);
 # `observe` runs `rv setup --observe` (log what rv would
 # block; while rvd runs, only rv's own self-protection still blocks). Any other value is
 # refused before anything is downloaded or staged.
+#
+# Output is rv ink, the same look as the Swift half (Sources/RVTheme/Ink.swift,
+# Sources/RVCLI/Ink/InkSteps.swift): one grey header line, then one spinner per
+# step that becomes `✓ words [time]`. Results go to stdout; refusals (`✕`) and
+# warnings (`◐`) go to stderr. Motion (spinner, the ✓ pop, pauses) only when
+# stdout is a terminal, TERM is not dumb, and neither CI nor RV_NO_MOTION is
+# set (RV_INSTALL_FORCE_PROGRESS=1 forces it); otherwise only finished lines,
+# with no escapes, which is what an agent running curl | sh sees. NO_COLOR
+# turns colour off.
+#
+# Contract with `rv setup` (Sources/RVCLI/Commands/SetupCommand.swift): after
+# the binaries are in place this script runs (never execs) "$bin/rv" setup
+# with RV_FROM_INSTALL=1 (fresh), upgrade (RV_INSTALL_FROM_VERSION=<old>) or
+# repair (the same version was already installed: nothing is downloaded), and
+# RV_INSTALL_STARTED_AT=<unix seconds>. Setup prints everything from
+# "Starting rvd" on; this script prints nothing after a setup that worked.
+# Setup exits 75 when rvd did not answer within 10 s: an upgrade then puts the
+# old binaries back (kept aside in $bin/.rv-previous) and restarts the old
+# rvd with RV_FROM_INSTALL=rollback.
 set -eu
+
+# Taken first, so setup's total time covers the whole install.
+if command -v perl >/dev/null 2>&1 && perl -MTime::HiRes=time -e 1 >/dev/null 2>&1; then
+  install_started_at="$(perl -MTime::HiRes=time -e 'printf "%.3f", time')"
+  clock=perl
+else
+  install_started_at="$(date +%s)"
+  case "$(date +%s%N 2>/dev/null)" in
+    *[!0-9]*|'') clock=seconds ;;
+    *) clock=gnu ;;
+  esac
+fi
+
+# Milliseconds since the epoch (whole seconds when no finer clock exists).
+now_ms() {
+  case "$clock" in
+    perl) perl -MTime::HiRes=time -e 'printf "%d", time * 1000' ;;
+    gnu)
+      now_ns="$(date +%s%N)"
+      printf '%s' "${now_ns%??????}"
+      ;;
+    *) printf '%s' "$(($(date +%s) * 1000))" ;;
+  esac
+}
+
+# --- rv ink ------------------------------------------------------------------
+# Colours are Palette.swift's dark-theme values: silver (grey), command
+# (blue), allow (green ✓), mark (amber ◐), deny (red ✕), fact (bold). The
+# o_* set paints stdout and the e_* set stderr, each only on a terminal.
+ink_set() {
+  if [ "$2" = 1 ]; then
+    eval "$1_grey=\$(printf '\\033[38;5;244m')"
+    eval "$1_blue=\$(printf '\\033[38;5;75m')"
+    eval "$1_green=\$(printf '\\033[1;32m')"
+    eval "$1_amber=\$(printf '\\033[1;33m')"
+    eval "$1_red=\$(printf '\\033[1;31m')"
+    eval "$1_bold=\$(printf '\\033[1m')"
+    eval "$1_reset=\$(printf '\\033[0m')"
+  else
+    eval "$1_grey= $1_blue= $1_green= $1_amber= $1_red= $1_bold= $1_reset="
+  fi
+}
+
+tty_out=0
+[ -t 1 ] && tty_out=1
+motion=0
+if [ -n "${RV_INSTALL_FORCE_PROGRESS:-}" ]; then
+  motion=1
+elif [ "$tty_out" = 1 ] && [ "${TERM:-}" != "dumb" ]; then
+  motion=1
+  case "${CI:-}" in ''|false) ;; *) motion=0 ;; esac
+  case "${RV_NO_MOTION:-}" in ''|0) ;; *) motion=0 ;; esac
+fi
+# Motion needs fractional sleep (macOS and GNU have it); without it, none.
+frac_sleep=0
+if sleep 0.01 >/dev/null 2>&1; then
+  frac_sleep=1
+fi
+[ "$frac_sleep" = 1 ] || motion=0
+colour_ok=0
+if [ -z "${NO_COLOR+set}" ] && [ "${TERM:-}" != "dumb" ]; then
+  colour_ok=1
+fi
+out_colour=0
+err_colour=0
+if [ "$colour_ok" = 1 ] && { [ "$tty_out" = 1 ] || [ -n "${RV_INSTALL_FORCE_PROGRESS:-}" ]; }; then
+  out_colour=1
+fi
+if [ "$colour_ok" = 1 ] && [ -t 2 ]; then
+  err_colour=1
+fi
+ink_set o "$out_colour"
+ink_set e "$err_colour"
+o_grey=${o_grey-} o_blue=${o_blue-} o_green=${o_green-} o_amber=${o_amber-} o_red=${o_red-} o_bold=${o_bold-} o_reset=${o_reset-}
+e_grey=${e_grey-} e_blue=${e_blue-} e_green=${e_green-} e_amber=${e_amber-} e_red=${e_red-} e_bold=${e_bold-} e_reset=${e_reset-}
+
+# A pause from InkSteps (seconds), only with motion.
+pause() {
+  if [ "$motion" = 1 ]; then sleep "$1"; fi
+}
+
+# "0.370" for 370 ms.
+ms_as_seconds() {
+  printf '%d.%03d' "$(($1 / 1000))" "$(($1 % 1000))"
+}
+
+# Ink.timing: [12ms] under a tenth of a second, [0.6s] under ten, [14s]
+# under a minute, [2m 05s] past it.
+timing() {
+  if [ "$1" -lt 100 ]; then
+    printf '[%dms]' "$1"
+  elif [ "$1" -lt 10000 ]; then
+    tenths=$((($1 + 50) / 100))
+    printf '[%d.%ds]' "$((tenths / 10))" "$((tenths % 10))"
+  else
+    whole=$((($1 + 500) / 1000))
+    if [ "$whole" -lt 60 ]; then
+      printf '[%ds]' "$whole"
+    else
+      printf '[%dm %02ds]' "$((whole / 60))" "$((whole % 60))"
+    fi
+  fi
+}
+
+# Megabytes as the mockup writes them: 38, or 4.2 under ten.
+megabytes() {
+  if [ "$1" -lt 10000000 ]; then
+    tenths=$((($1 + 50000) / 100000))
+    printf '%d.%d' "$((tenths / 10))" "$((tenths % 10))"
+  else
+    printf '%d' "$((($1 + 500000) / 1000000))"
+  fi
+}
+
+# ~/.zshrc for $HOME/.zshrc.
+tilde() {
+  case "$1" in
+    "$HOME") printf '~' ;;
+    "$HOME"/*) printf '\176/%s' "${1#"$HOME"/}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# A finished line on stdout, then the mockup's pause (a blank line is
+# quicker). Blank lines only on a terminal: a log or an agent gets the
+# lines alone.
+say() {
+  if [ -z "$1" ]; then
+    [ "$tty_out" = 1 ] || [ "$motion" = 1 ] || return 0
+    printf '\n'
+    pause 0.06
+    return 0
+  fi
+  printf '%s\n' "$1"
+  pause 0.11
+}
+
+# A grey detail line under a step, indented two spaces.
+say_detail() {
+  say "  $o_grey$1$o_reset"
+}
+
+# One spinner at a time. The work runs in this shell; the spinner is a
+# background subshell redrawing `⠋ text…` every 80 ms (Ink.spinnerFrames)
+# until step_end stops it. $spin_note holds a grey tail the spinner shows
+# (download progress), rewritten by the work.
+spin_pid=""
+spin_note=""
+step_open=0
+step_t0=0
+step_text=""
+# Lines held while a spinner owns the terminal, printed after its last line.
+held_out=""
+held_err=""
+
+step_begin() {
+  step_text="$1"
+  step_open=1
+  step_t0="$(now_ms)"
+  [ "$motion" = 1 ] || return 0
+  if [ -z "$spin_note" ]; then
+    spin_note="$(mktemp "${TMPDIR:-/tmp}/rv-install-note.XXXXXX" 2>/dev/null)" || spin_note=""
+  fi
+  [ -z "$spin_note" ] || : > "$spin_note"
+  (
+    trap - EXIT INT TERM
+    frame_index=0
+    while :; do
+      case $((frame_index % 10)) in
+        0) frame='⠋' ;; 1) frame='⠙' ;; 2) frame='⠹' ;; 3) frame='⠸' ;; 4) frame='⠼' ;;
+        5) frame='⠴' ;; 6) frame='⠦' ;; 7) frame='⠧' ;; 8) frame='⠇' ;; *) frame='⠏' ;;
+      esac
+      note=""
+      if [ -n "$spin_note" ] && [ -s "$spin_note" ]; then
+        note=" $o_grey$(cat "$spin_note" 2>/dev/null)$o_reset"
+      fi
+      printf '\r\033[2K%s%s%s %s%s…%s%s' "$o_blue" "$frame" "$o_reset" "$step_text" "$o_grey" "$o_reset" "$note"
+      frame_index=$((frame_index + 1))
+      sleep 0.08
+    done
+  ) &
+  spin_pid=$!
+}
+
+# The note after the spinner's text, e.g. `21 of 38 MB`.
+spin_say() {
+  [ -n "$spin_pid" ] && [ -n "$spin_note" ] || return 0
+  printf '%s' "$1" > "$spin_note" 2>/dev/null || :
+}
+
+spin_stop() {
+  [ -n "$spin_pid" ] || return 0
+  kill "$spin_pid" 2>/dev/null || :
+  wait "$spin_pid" 2>/dev/null || :
+  spin_pid=""
+  printf '\r\033[2K'
+}
+
+# Milliseconds the open step's work took.
+step_worked() {
+  worked=$(($(now_ms) - step_t0))
+  [ "$worked" -ge 0 ] || worked=0
+  printf '%s' "$worked"
+}
+
+# Every step's spinner stays at least 450 ms (InkMotion.minimumStepNs), so
+# an instant step still reads as a step and never flashes past.
+step_hold() {
+  [ "$motion" = 1 ] || return 0
+  [ "$1" -lt 450 ] || return 0
+  sleep "$(ms_as_seconds $((450 - $1)))"
+}
+
+flush_held() {
+  if [ -n "$held_out" ]; then
+    printf '%s' "$held_out"
+    held_out=""
+    pause 0.11
+  fi
+  if [ -n "$held_err" ]; then
+    printf '%s' "$held_err" >&2
+    held_err=""
+    pause 0.11
+  fi
+}
+
+# step_done WORDS [GREY]: the spinner becomes `✓ WORDS GREY [time]`. The ✓
+# lands grey, then turns green 70 ms later (the pop); the next step waits
+# 140 ms. The time is the work's own, not the padding.
+step_done() {
+  worked="$(step_worked)"
+  step_hold "$worked"
+  spin_stop
+  done_tail=" $o_grey${2:+$2 }$(timing "$worked")$o_reset"
+  if [ "$motion" = 1 ]; then
+    printf '%s✓%s %s%s' "$o_grey" "$o_reset" "$1" "$done_tail"
+    sleep 0.07
+    printf '\r\033[2K'
+  fi
+  printf '%s✓%s %s%s\n' "$o_green" "$o_reset" "$1" "$done_tail"
+  step_open=0
+  flush_held
+  pause 0.14
+}
+
+# step_watch WORDS: the step ended, but something needs the person (◐).
+step_watch() {
+  worked="$(step_worked)"
+  step_hold "$worked"
+  spin_stop
+  printf '%s◐%s %s\n' "$o_amber" "$o_reset" "$1"
+  step_open=0
+  flush_held
+  pause 0.14
+}
+
+# A detail for stdout that waits for the open step's line.
+detail_later() {
+  if [ "$step_open" = 1 ]; then
+    held_out="$held_out  $o_grey$1$o_reset
+"
+  else
+    say_detail "$1"
+  fi
+}
+
+# warn TEXT [DETAIL...]: `◐ TEXT` on stderr, grey details under it. Inside a
+# step it waits for the step's own line.
+warn() {
+  warned="$e_amber◐$e_reset $1
+"
+  shift
+  for warn_detail in "$@"; do
+    warned="$warned  $e_grey$warn_detail$e_reset
+"
+  done
+  if [ "$step_open" = 1 ]; then
+    held_err="$held_err$warned"
+  else
+    printf '%s' "$warned" >&2
+    pause 0.11
+  fi
+}
+
+# fail TEXT [DETAIL...]: the open step (if any) ends in `✕ TEXT` on stderr,
+# grey details under it. Callers add hints and exit.
+fail() {
+  if [ "$step_open" = 1 ]; then
+    step_hold "$(step_worked)"
+    spin_stop
+    step_open=0
+  fi
+  # What the step held (a warning it met on the way) came first.
+  flush_held
+  printf '%s✕%s %s\n' "$e_red" "$e_reset" "$1" >&2
+  shift
+  for fail_detail in "$@"; do
+    printf '  %s%s%s\n' "$e_grey" "$fail_detail" "$e_reset" >&2
+  done
+}
+
+# `> words command` on stderr: grey >, the command blue.
+hint() {
+  if [ -n "$2" ]; then
+    printf '%s>%s %s%s%s%s\n' "$e_grey" "$e_reset" "${1:+$1 }" "$e_blue" "$2" "$e_reset" >&2
+  else
+    printf '%s>%s %s\n' "$e_grey" "$e_reset" "$1" >&2
+  fi
+}
+
+# refuse TEXT [DETAIL...]: ✕ and exit 1.
+refuse() {
+  fail "$@"
+  exit 1
+}
+
+# What this machine is, for the header and the unsupported-machine line.
+machine_word="this machine"
+
+# --- before anything else ------------------------------------------------------
 
 case "${RV_INSTALL_MODE:-}" in
   ''|enforce|observe) ;;
   *)
-    echo "rv: RV_INSTALL_MODE must be observe or enforce (got: $RV_INSTALL_MODE)" >&2
-    exit 1
+    refuse "RV_INSTALL_MODE must be observe or enforce (got: $RV_INSTALL_MODE)"
     ;;
 esac
 
-refuse() {
-  echo "rv: macOS 15 Apple Silicon, or Linux aarch64/x86_64" >&2
-  exit 1
-}
-
 os="$(uname -s)"
 arch="$(uname -m)"
+ver=""
+
+refuse_machine() {
+  case "$os" in
+    Darwin)
+      if [ "$arch" = "arm64" ]; then chip="Apple Silicon"; else chip="Intel"; fi
+      this="macOS${ver:+ $ver} on $chip"
+      ;;
+    Linux) this="Linux on $arch" ;;
+    *) refuse "rv needs macOS 15 on Apple Silicon, or Linux on arm64 or x86_64" ;;
+  esac
+  refuse "rv needs macOS 15 on Apple Silicon, or Linux on arm64 or x86_64" "this is $this"
+}
 
 case "$os" in
   Darwin)
-    [ "$arch" = "arm64" ] || refuse
     ver="$(sw_vers -productVersion 2>/dev/null || true)"
+    [ "$arch" = "arm64" ] || refuse_machine
     major="${ver%%.*}"
     case "$major" in
-      ''|*[!0-9]*) refuse ;;
+      ''|*[!0-9]*) refuse_machine ;;
     esac
-    [ "$major" -ge 15 ] || refuse
+    [ "$major" -ge 15 ] || refuse_machine
+    machine_word="this Mac"
+    platform="macOS $major · Apple Silicon"
     ;;
   Linux)
     case "$arch" in
-      aarch64|x86_64) ;;
-      *) refuse ;;
+      aarch64) platform="Linux · arm64" ;;
+      x86_64) platform="Linux · x86_64" ;;
+      *) refuse_machine ;;
     esac
     ;;
   *)
-    refuse
+    refuse_machine
     ;;
 esac
 
@@ -77,11 +424,11 @@ if [ "$os" = "Linux" ] && [ -z "${XDG_RUNTIME_DIR+set}" ]; then
   runtime_uid="$(id -u)"
   runtime_dir="/run/user/$runtime_uid"
   if [ "$runtime_uid" != "0" ] && [ ! -e "$runtime_dir" ] && [ ! -L "$runtime_dir" ] && [ ! -w /run/user ]; then
-    echo "rv: refusing to install: XDG_RUNTIME_DIR is unset and $runtime_dir does not exist: no login manager (logind) created it, and only root can" >&2
-    echo "rv: rvd keeps its socket there, so rv setup could not start it; nothing was downloaded or installed" >&2
-    echo "rv: fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o $runtime_uid $runtime_dir; or set XDG_RUNTIME_DIR to a directory only you can access, for rvd and for your agents" >&2
-    echo "rv: /run is usually a tmpfs, so $runtime_dir must be made again after a reboot or container restart" >&2
-    exit 1
+    refuse "rv can't start rvd here: XDG_RUNTIME_DIR is unset and $runtime_dir does not exist" \
+      "no login manager (logind) created it, and only root can" \
+      "rvd keeps its socket there, so rv setup could not start it; nothing was downloaded or installed" \
+      "fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o $runtime_uid $runtime_dir; or set XDG_RUNTIME_DIR to a directory only you can access, for rvd and for your agents" \
+      "/run is usually a tmpfs, so $runtime_dir must be made again after a reboot or container restart"
   fi
 fi
 
@@ -91,6 +438,7 @@ mkdir -p "$bin"
 release_repo="https://github.com/christopherkarani/rv/releases"
 # Set by resolve_release_tag: $release_repo/download/<tag>.
 release_base=""
+release_tag=""
 sums_file=""
 # Laya judge weights (Hugging Face). macOS curl installs fetch these into
 # ~/.config/rv/models/laya-ft-v2-coreml so the judge binds on first run;
@@ -114,7 +462,7 @@ case "$os/$arch" in
   Darwin/arm64) target="darwin-arm64" ;;
   Linux/aarch64) target="linux-aarch64" ;;
   Linux/x86_64) target="linux-x86_64" ;;
-  *) refuse ;;
+  *) refuse_machine ;;
 esac
 # Releases are Developer ID signed by this team (first: v0.2.2): an unsigned
 # download is refused unless RV_INSTALL_ALLOW_UNSIGNED=1, and a file signed
@@ -142,15 +490,10 @@ tmp_isolation=""
 tmp_custodian=""
 tmp_models=""
 
-# Download progress. Same glyphs/width as Sources/RVTUI/SetupRenderer.swift.
-progress_width=24
-progress_fd=0
+# Download progress: bytes so far and expected, shown after the spinner.
 progress_total=0
 progress_have=0
 progress_base=0
-progress_heading=""
-progress_muted=""
-progress_reset=""
 
 cleanup() {
   [ -n "${tmp_rv:-}" ] && rm -f "$tmp_rv"
@@ -164,7 +507,15 @@ cleanup() {
   [ -n "${tmp_fetch:-}" ] && rm -rf "$tmp_fetch"
   :
 }
-trap cleanup EXIT
+
+on_exit() {
+  spin_stop || :
+  [ -z "$spin_note" ] || rm -f "$spin_note" || :
+  cleanup || :
+}
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 bytes_of() {
   if [ -f "$1" ]; then
@@ -192,79 +543,60 @@ normalize_size() {
   esac
 }
 
-progress_enable() {
-  # curl|sh usually has a TTY on stdout; prefer it. Fall back to stderr.
-  if [ -n "${RV_INSTALL_FORCE_PROGRESS:-}" ]; then
-    progress_fd=2
-  elif [ -t 1 ]; then
-    progress_fd=1
-  elif [ -t 2 ]; then
-    progress_fd=2
-  else
-    progress_fd=0
-    return 0
-  fi
-  if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ]; then
-    progress_heading="$(printf '\033[1;36m')"
-    progress_muted="$(printf '\033[2m')"
-    progress_reset="$(printf '\033[0m')"
-  fi
-}
-
-progress_paint_bar() {
-  have="$1"
-  total="$2"
-  if [ "$total" -gt 0 ]; then
-    filled=$((have * progress_width / total))
-  else
-    filled=0
-  fi
-  if [ "$filled" -gt "$progress_width" ]; then
-    filled=$progress_width
-  fi
-  empty=$((progress_width - filled))
-  fill=""
-  track=""
-  i=0
-  while [ "$i" -lt "$filled" ]; do
-    fill="${fill}━"
-    i=$((i + 1))
-  done
-  i=0
-  while [ "$i" -lt "$empty" ]; do
-    track="${track}─"
-    i=$((i + 1))
-  done
-  printf '  %s%s%s%s%s\n' \
-    "$progress_heading" "$fill" "$progress_reset" \
-    "$progress_muted" "$track$progress_reset" >&"$progress_fd"
-}
-
-progress_start() {
-  progress_enable
-  [ "$progress_fd" -ne 0 ] || return 0
-  printf '\n  Downloading\n' >&"$progress_fd"
-  progress_paint_bar 0 "$progress_total"
-}
-
+# `21 of 38 MB` after the download spinner, from real bytes.
 progress_update() {
-  [ "$progress_fd" -ne 0 ] || return 0
-  # Rewrite the bar line in place (title stays).
-  printf '\033[1A\r\033[2K' >&"$progress_fd"
-  progress_paint_bar "$progress_have" "$progress_total"
-}
-
-progress_finish() {
-  [ "$progress_fd" -ne 0 ] || return 0
+  [ -n "$spin_pid" ] || return 0
   if [ "$progress_total" -gt 0 ]; then
-    progress_have=$progress_total
+    spin_say "$(megabytes "$progress_have") of $(megabytes "$progress_total") MB"
+  elif [ "$progress_have" -gt 0 ]; then
+    spin_say "$(megabytes "$progress_have") MB"
   fi
-  progress_update
-  printf '  ✓ Download complete\n' >&"$progress_fd"
 }
 
-# Download one release asset. Updates the bar from real bytes while curl runs.
-# $4 is the local filename when the asset name carries a target suffix.
+# ✕ for a download that stopped: nothing on this machine changed yet.
+refuse_download() {
+  if [ "$progress_total" -gt 0 ]; then
+    stopped="Download stopped at $(megabytes "$progress_have") of $(megabytes "$progress_total") MB"
+  else
+    stopped="Download stopped"
+  fi
+  fail "$stopped $e_grey(network)$e_reset" "$1" "Nothing on $machine_word changed."
+  [ "$tty_out" = 0 ] || printf '\n' >&2
+  hint "Run the same command again." ""
+  exit 1
+}
+
+# What a refused release says first. The detail under it is the exact
+# reason, so a report names the file and the check.
+release_label() {
+  printf 'rv%s' "${new_version:+ $new_version}"
+}
+
+# A signature or checksum that does not match: refused, and worth a report.
+refuse_unsigned() {
+  fail "$(release_label) isn't signed by Rykan. Nothing was installed." "$@"
+  [ "$tty_out" = 0 ] || printf '\n' >&2
+  hint "Please tell us:" "rykanv.com/security"
+  exit 1
+}
+
+refuse_checksum() {
+  fail "$(release_label) doesn't match its release checksums. Nothing was installed." "$@"
+  [ "$tty_out" = 0 ] || printf '\n' >&2
+  hint "Please tell us:" "rykanv.com/security"
+  exit 1
+}
+
+# This machine cannot check the release (a tool is missing, a file is
+# missing or unsigned without RV_INSTALL_ALLOW_UNSIGNED=1).
+refuse_unchecked() {
+  refuse "$(release_label) can't be checked. Nothing was installed." "$@"
+}
+
+# Download one release asset. Updates the progress from real bytes while
+# curl runs. $4 is the local filename when the asset name carries a target
+# suffix.
+verified_assets=""
 download_release_asset() {
   dest="$1"
   name="$2"
@@ -292,10 +624,11 @@ download_release_asset() {
     sleep 0.05
   done
   if ! wait "$cpid"; then
-    echo "rv: failed to download $name from $url" >&2
-    exit 1
+    refuse_download "failed to download $name from $url"
   fi
   verify_checksum "$name" "$out"
+  verified_assets="$verified_assets$name $local_name
+"
   got="$(bytes_of "$out")"
   if [ "$expected" -gt 0 ]; then
     progress_base=$((progress_base + expected))
@@ -320,10 +653,11 @@ resolve_release_tag() {
   fi
   case "$tag" in
     ''|*[!A-Za-z0-9._-]*)
-      echo "rv: failed to download: could not resolve a release tag (set RV_INSTALL_VERSION to pin one)" >&2
-      exit 1
+      refuse "Couldn't find the rv release to install" \
+        "failed to download: could not resolve a release tag (set RV_INSTALL_VERSION to pin one)"
       ;;
   esac
+  release_tag="$tag"
   release_base="$release_repo/download/$tag"
 }
 
@@ -343,17 +677,15 @@ sha256_of() {
 # or no SHA256SUMS, means no install.
 fetch_checksums() {
   if [ "${RV_INSTALL_SKIP_CHECKSUMS:-}" = "1" ]; then
-    echo "rv: WARNING: RV_INSTALL_SKIP_CHECKSUMS=1 set; downloaded files are NOT verified against SHA256SUMS" >&2
+    warn "RV_INSTALL_SKIP_CHECKSUMS=1 set; downloaded files are NOT verified against SHA256SUMS"
     return 0
   fi
   sha256_of /dev/null >/dev/null 2>&1 || {
-    echo "rv: refusing to install: neither sha256sum nor shasum is available to verify the download" >&2
-    exit 1
+    refuse_unchecked "neither sha256sum nor shasum is available to verify the download"
   }
   sums_file="$tmp_fetch/SHA256SUMS"
   if ! curl -fsSL "$release_base/SHA256SUMS" -o "$sums_file"; then
-    echo "rv: refusing to install: failed to download $release_base/SHA256SUMS" >&2
-    exit 1
+    refuse_download "refusing to install: failed to download $release_base/SHA256SUMS"
   fi
 }
 
@@ -364,7 +696,7 @@ verify_checksums_signature() {
   [ -n "$sums_file" ] || return 0
   if [ -z "$release_ssh_allowed_signers" ]; then
     if [ "$os" = "Linux" ]; then
-      echo "rv: warning: release signatures are not verified on Linux yet; downloads are checked only against this release's SHA256SUMS" >&2
+      warn "release signatures are not verified on Linux yet; downloads are checked only against this release's SHA256SUMS"
     fi
     return 0
   fi
@@ -372,12 +704,11 @@ verify_checksums_signature() {
   if ! curl -fsSL "$release_base/SHA256SUMS.sig" -o "$sig_file"; then
     rm -f "$sig_file"
     if [ "${RV_INSTALL_ALLOW_UNSIGNED:-}" = "1" ]; then
-      echo "rv: WARNING: this release has no SHA256SUMS.sig; RV_INSTALL_ALLOW_UNSIGNED=1 set, so its checksums are NOT verified against rv's release key" >&2
+      warn "this release has no SHA256SUMS.sig; RV_INSTALL_ALLOW_UNSIGNED=1 set, so its checksums are NOT verified against rv's release key"
       return 0
     fi
-    echo "rv: refusing to install: failed to download $release_base/SHA256SUMS.sig, so SHA256SUMS cannot be checked against rv's release key" >&2
-    echo "rv: set RV_INSTALL_ALLOW_UNSIGNED=1 to install it anyway" >&2
-    exit 1
+    refuse_unchecked "failed to download $release_base/SHA256SUMS.sig, so SHA256SUMS cannot be checked against rv's release key" \
+      "set RV_INSTALL_ALLOW_UNSIGNED=1 to install it anyway"
   fi
   keygen=""
   for candidate in /usr/bin/ssh-keygen /bin/ssh-keygen; do
@@ -387,15 +718,13 @@ verify_checksums_signature() {
     fi
   done
   if [ -z "$keygen" ]; then
-    echo "rv: refusing to install: ssh-keygen is not installed, so the release signature cannot be checked (install openssh-client)" >&2
-    exit 1
+    refuse_unchecked "ssh-keygen is not installed, so the release signature cannot be checked (install openssh-client)"
   fi
   signers_file="$tmp_fetch/allowed_signers"
   printf '%s\n' "$release_ssh_allowed_signers" > "$signers_file"
   if ! "$keygen" -Y verify -f "$signers_file" -I "$release_sig_principal" -n "$release_sig_namespace" \
     -s "$sig_file" < "$sums_file" >/dev/null 2>&1; then
-    echo "rv: refusing to install: SHA256SUMS.sig is not a valid signature by rv's release key" >&2
-    exit 1
+    refuse_unsigned "SHA256SUMS.sig is not a valid signature by rv's release key"
   fi
 }
 
@@ -405,13 +734,11 @@ verify_checksum() {
   [ -n "$sums_file" ] || return 0
   want="$(awk -v n="$1" '$2 == n || $2 == "*" n { print tolower($1); exit }' "$sums_file")"
   if [ -z "$want" ]; then
-    echo "rv: refusing to install: SHA256SUMS has no entry for $1" >&2
-    exit 1
+    refuse_checksum "SHA256SUMS has no entry for $1"
   fi
   have="$(sha256_of "$2")" || have=""
   if [ "$have" != "$want" ]; then
-    echo "rv: refusing to install: checksum mismatch for $1 (expected $want, got $have)" >&2
-    exit 1
+    refuse_checksum "checksum mismatch for $1 (expected $want, got $have)"
   fi
 }
 
@@ -475,8 +802,7 @@ fetch_pack_bundles() {
   fi
   rm -rf "$unpack"
   rm -f "$tarball"
-  echo "rv: failed to unpack $name" >&2
-  exit 1
+  refuse_unchecked "failed to unpack $name"
 }
 
 # Linux Swift runtime libraries. The release binaries link the toolchain
@@ -504,13 +830,11 @@ fetch_swift_libs() {
       sleep 0.05
     done
     if ! wait "$cpid"; then
-      echo "rv: failed to download $name from $url" >&2
-      exit 1
+      refuse_download "failed to download $name from $url"
     fi
   else
     if ! curl -fsSL "$url" -o "$tarball" 2>/dev/null; then
-      echo "rv: failed to download $name from $url" >&2
-      exit 1
+      refuse_download "failed to download $name from $url"
     fi
   fi
 
@@ -529,8 +853,7 @@ fetch_swift_libs() {
     done
     rm -rf "$unpack"
     if [ "$promoted" -eq 0 ]; then
-      echo "rv: $name contained no shared libraries" >&2
-      exit 1
+      refuse_unchecked "$name contained no shared libraries"
     fi
     if [ "$expected" -gt 0 ]; then
       progress_base=$((progress_base + expected))
@@ -541,27 +864,37 @@ fetch_swift_libs() {
   fi
   rm -rf "$unpack"
   rm -f "$tarball"
-  echo "rv: failed to unpack $name" >&2
-  exit 1
+  refuse_unchecked "failed to unpack $name"
 }
 
-# Best-effort judge weights for macOS curl installs. Never fails the
-# install: any error warns on stderr and the guard runs packs-only.
-# Skipped for local stages (RV_INSTALL_BIN: tests/offline), with
-# RV_INSTALL_NO_MODELS=1, and when a bundle is already installed.
-fetch_model_bundle() {
-  [ "$os" = "Darwin" ] || return 0
-  [ -z "${RV_INSTALL_BIN:-}" ] || return 0
-  [ "${RV_INSTALL_NO_MODELS:-}" != "1" ] || return 0
-  dest="$HOME/.config/rv/models/$models_bundle"
+# Judge weights are wanted on macOS curl installs: not for local stages
+# (RV_INSTALL_BIN: tests/offline), not with RV_INSTALL_NO_MODELS=1, and not
+# when a bundle is already installed.
+models_dest="$HOME/.config/rv/models/$models_bundle"
+models_wanted() {
+  [ "$os" = "Darwin" ] || return 1
+  [ -z "${RV_INSTALL_BIN:-}" ] || return 1
+  [ "${RV_INSTALL_NO_MODELS:-}" != "1" ] || return 1
   # A partial bundle does not count as installed: rv selects any bundle dir
   # that is there and sends judged calls to review until it loads, so
   # re-running the installer must repair a partial bundle (model or
   # tokenizer missing) instead of skipping it.
-  if [ -d "$dest/model.mlpackage" ] && { [ -f "$dest/tokenizer.json" ] || [ -f "$dest/tokenizer/tokenizer.json" ]; }; then
-    return 0
+  if [ -d "$models_dest/model.mlpackage" ] && { [ -f "$models_dest/tokenizer.json" ] || [ -f "$models_dest/tokenizer/tokenizer.json" ]; }; then
+    return 1
   fi
-  command -v shasum >/dev/null 2>&1 || { echo "rv: warning: shasum missing; skipping judge weights" >&2; return 0; }
+  return 0
+}
+
+models_bytes() {
+  printf '%s\n' "$models_files" | awk '{ total += $3 } END { printf "%d", total }'
+}
+
+# Best-effort judge weights for macOS curl installs. Never fails the
+# install: any error warns and the guard runs packs-only.
+fetch_model_bundle() {
+  models_wanted || return 0
+  dest="$models_dest"
+  command -v shasum >/dev/null 2>&1 || { warn "shasum missing; skipping judge weights"; return 0; }
   tmp_models="$(mktemp -d "${TMPDIR:-/tmp}/rv-models.XXXXXX")" || return 0
   while read -r rel _bytes; do
     [ -n "$rel" ] || continue
@@ -580,7 +913,7 @@ fetch_model_bundle() {
       sleep 0.05
     done
     if ! wait "$cpid"; then
-      echo "rv: warning: failed to download judge weights ($rel); continuing packs-only" >&2
+      warn "failed to download judge weights ($rel); continuing packs-only"
       rm -rf "$tmp_models"
       tmp_models=""
       return 0
@@ -597,7 +930,7 @@ EOF
     got_hash="$(shasum -a 256 "$tmp_models/$rel" | awk '{print $1}')"
     got_bytes="$(bytes_of "$tmp_models/$rel")"
     if [ "$got_hash" != "$want_hash" ] || [ "$got_bytes" != "$want_bytes" ]; then
-      echo "rv: warning: judge weights failed verification ($rel); continuing packs-only" >&2
+      warn "judge weights failed verification ($rel); continuing packs-only"
       rm -rf "$tmp_models"
       tmp_models=""
       return 0
@@ -606,16 +939,16 @@ EOF
   done <<EOF
 $models_files
 EOF
-  mkdir -p "$HOME/.config/rv/models" || { echo "rv: warning: could not create models dir; continuing packs-only" >&2; rm -rf "$tmp_models"; tmp_models=""; return 0; }
+  mkdir -p "$HOME/.config/rv/models" || { warn "could not create models dir; continuing packs-only"; rm -rf "$tmp_models"; tmp_models=""; return 0; }
   rm -rf "$dest"
   if ! mv "$tmp_models" "$dest"; then
-    echo "rv: warning: could not install judge weights; continuing packs-only" >&2
+    warn "could not install judge weights; continuing packs-only"
     rm -rf "$tmp_models" "$dest"
     tmp_models=""
     return 0
   fi
   tmp_models=""
-  echo "rv: judge weights $models_hf_repo @ $(printf '%s' "$models_hf_rev" | cut -c1-12) installed ($total bytes)" >&2
+  detail_later "with the judge's weights, $(megabytes "$total") MB ($models_hf_repo @ $(printf '%s' "$models_hf_rev" | cut -c1-12))"
 }
 
 # The last physical line whose text starts with $2. A newline inside
@@ -818,8 +1151,7 @@ verify_release_signatures() {
   codesign=/usr/bin/codesign
   spctl=/usr/sbin/spctl
   if [ ! -x "$codesign" ]; then
-    echo "rv: refusing to install: codesign is not available, so a Developer ID signature cannot be checked" >&2
-    exit 1
+    refuse_unchecked "codesign is not available, so a Developer ID signature cannot be checked"
   fi
   signed=""
   unsigned=""
@@ -831,8 +1163,7 @@ verify_release_signatures() {
     case "$file" in
       *"
 "*)
-        echo "rv: refusing to install: $name is not a single path, so its signature cannot be checked" >&2
-        exit 1
+        refuse_unchecked "$name is not a single path, so its signature cannot be checked"
         ;;
     esac
     details="$("$codesign" -dvv "$file" 2>&1 || true)"
@@ -852,8 +1183,7 @@ verify_release_signatures() {
     esac
     # shellcheck disable=SC2086 # verify_flags is a fixed two-word flag set
     if ! "$codesign" $verify_flags "$file" >/dev/null 2>&1; then
-      echo "rv: refusing to install: $name has an invalid code signature" >&2
-      exit 1
+      refuse_unsigned "$name has an invalid code signature"
     fi
     # No Developer ID authority above, and the signature verifies, so an
     # ad-hoc file is unsigned for trust purposes: ad-hoc is self-asserted,
@@ -892,8 +1222,7 @@ verify_release_signatures() {
       leaf_phrase=1
     fi
     if [ "$real_authority" != 1 ] && [ "$leaf_phrase" != 1 ]; then
-      echo "rv: refusing to install: $name is not signed with a Developer ID Application certificate" >&2
-      exit 1
+      refuse_unsigned "$name is not signed with a Developer ID Application certificate"
     fi
     # No pin yet: a Developer ID file the release cannot attribute (today the
     # Swift toolchain dylib, still carrying its own team's signature) is
@@ -927,13 +1256,11 @@ verify_release_signatures() {
       if verdict="$("$spctl" -a -t open --context context:primary-signature -vv "$file" 2>&1)"; then
         :
       else
-        echo "rv: refusing to install: Gatekeeper does not accept $name as notarized" >&2
-        exit 1
+        refuse_unsigned "Gatekeeper does not accept $name as notarized"
       fi
       source_line=$(source_after_verdict "$verdict" "$file")
       if [ "$source_line" != "source=Notarized Developer ID" ]; then
-        echo "rv: refusing to install: Gatekeeper does not accept $name as notarized" >&2
-        exit 1
+        refuse_unsigned "Gatekeeper does not accept $name as notarized"
       fi
     fi
     # The team is the signing certificate's, checked by the Security
@@ -942,22 +1269,20 @@ verify_release_signatures() {
     # the leaf's OU. Parsed -dvv text is never the team.
     # shellcheck disable=SC2086 # verify_flags is a fixed flag set
     if ! "$codesign" $verify_flags -R "=anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$team\"" "$file" >/dev/null 2>&1; then
-      echo "rv: refusing to install: $name is not signed by team $team" >&2
-      exit 1
+      refuse_unsigned "$name is not signed by team $team"
     fi
     signed="$signed $name"
   done
   if [ -n "$signed" ] && [ -n "$unsigned" ]; then
-    echo "rv: refusing to install: some release files are signed and some are not:$unsigned" >&2
-    exit 1
+    refuse_unsigned "some release files are signed and some are not:$unsigned"
   fi
   [ -n "$unsigned" ] || return 0
   if [ "$signed_releases" = "1" ] && [ "${RV_INSTALL_ALLOW_UNSIGNED:-}" != "1" ]; then
-    echo "rv: refusing to install unsigned release files:$unsigned" >&2
-    echo "rv: set RV_INSTALL_ALLOW_UNSIGNED=1 to install them anyway" >&2
-    exit 1
+    refuse_unchecked "refusing to install unsigned release files:$unsigned" \
+      "set RV_INSTALL_ALLOW_UNSIGNED=1 to install them anyway"
   fi
-  echo "rv: warning: release files are not code-signed:$unsigned" >&2
+  release_unsigned=1
+  warn "release files are not code-signed:$unsigned"
 }
 
 # An admin trust manifest makes hooks trust only the rvd it names; any other
@@ -969,9 +1294,6 @@ verify_release_signatures() {
 # exists for tests (as HOME does) and can only skip this check, never add
 # trust: hooks always read the fixed path.
 trust_manifest="${RV_INSTALL_TRUST_MANIFEST:-/Library/Application Support/RV/peer-trust.json}"
-if [ -n "${RV_INSTALL_TRUST_MANIFEST+set}" ]; then
-  echo "rv: WARNING: RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path $trust_manifest, not the path hooks read" >&2
-fi
 
 # present | absent | unknown:<reason>. Mirrors C trust_source: only a
 # missing path (ENOENT) is "no manifest"; anything that hides the answer
@@ -1042,10 +1364,10 @@ refuse_untrusted_rvd_under_manifest() {
   case "$state" in
     absent) return 0 ;;
     unknown:*)
-      echo "rv: refusing to install: cannot tell whether trust manifest $trust_manifest exists (${state#unknown:})" >&2
-      echo "rv: hooks treat that as an invalid manifest and would deny every agent tool call" >&2
-      echo "rv: fix: make that directory searchable, or remove the manifest directory with sudo" >&2
-      exit 1
+      refuse "Can't tell whether this Mac has a trust manifest. Nothing was installed." \
+        "refusing to install: cannot tell whether trust manifest $trust_manifest exists (${state#unknown:})" \
+        "hooks treat that as an invalid manifest and would deny every agent tool call" \
+        "fix: make that directory searchable, or remove the manifest directory with sudo"
       ;;
   esac
   gap="$(staged_rvd_trust_gap "$1/rvd")"
@@ -1058,15 +1380,15 @@ refuse_untrusted_rvd_under_manifest() {
     requires="requires a Developer ID signed rvd"
   fi
   if [ "${RV_INSTALL_ALLOW_UNSIGNED:-}" = "1" ]; then
-    echo "rv: WARNING: trust manifest $trust_manifest $requires; staged rvd $gap" >&2
-    echo "rv: WARNING: RV_INSTALL_ALLOW_UNSIGNED=1, staging it anyway; rv setup will refuse to wire hooks to it" >&2
+    warn "trust manifest $trust_manifest $requires; staged rvd $gap" \
+      "RV_INSTALL_ALLOW_UNSIGNED=1, staging it anyway; rv setup will refuse to wire hooks to it"
     return 0
   fi
-  echo "rv: refusing to install: trust manifest $trust_manifest $requires; staged rvd $gap" >&2
-  echo "rv: hooks fail closed on an rvd the manifest does not trust, so hooks would deny every agent tool call" >&2
-  echo "rv: fix: sign the build (RV_RELEASE_SIGN=1 Scripts/release.sh), or remove the manifest: sudo rm '$trust_manifest'" >&2
-  echo "rv: set RV_INSTALL_ALLOW_UNSIGNED=1 to stage it anyway (rv setup will still refuse to wire hooks)" >&2
-  exit 1
+  refuse "This Mac's trust manifest would refuse this rvd. Nothing was installed." \
+    "refusing to install: trust manifest $trust_manifest $requires; staged rvd $gap" \
+    "hooks fail closed on an rvd the manifest does not trust, so hooks would deny every agent tool call" \
+    "fix: sign the build (RV_RELEASE_SIGN=1 Scripts/release.sh), or remove the manifest: sudo rm '$trust_manifest'" \
+    "set RV_INSTALL_ALLOW_UNSIGNED=1 to stage it anyway (rv setup will still refuse to wire hooks)"
 }
 
 # Linux release binaries are built on Ubuntu 22.04 and link the system glibc,
@@ -1113,21 +1435,19 @@ check_linux_runtime() {
     glibc\ *) ;;
     *)
       if ldd --version 2>&1 | grep -i musl >/dev/null 2>&1; then
-        echo "rv: refusing to install: this system uses musl libc (Alpine or similar)" >&2
-        echo "rv: rv's Linux release binaries need glibc $linux_glibc_min or newer; musl is not supported" >&2
-        exit 1
+        refuse "rv needs glibc $linux_glibc_min or newer; musl is not supported" \
+          "refusing to install: this system uses musl libc (Alpine or similar)"
       fi
       if [ "${RV_INSTALL_SKIP_LINUX_CHECKS:-}" = "1" ]; then
-        echo "rv: WARNING: RV_INSTALL_SKIP_LINUX_CHECKS=1 set; not checking for glibc $linux_glibc_min+ or libcurl/libsqlite3" >&2
+        warn "RV_INSTALL_SKIP_LINUX_CHECKS=1 set; not checking for glibc $linux_glibc_min+ or libcurl/libsqlite3"
         return 0
       fi
-      echo "rv: refusing to install: cannot tell which C library this system uses (getconf GNU_LIBC_VERSION failed)" >&2
-      echo "rv: rv's Linux release binaries need glibc $linux_glibc_min or newer; musl is not supported" >&2
-      exit 1
+      refuse "rv needs glibc $linux_glibc_min or newer; musl is not supported" \
+        "refusing to install: cannot tell which C library this system uses (getconf GNU_LIBC_VERSION failed)"
       ;;
   esac
   if [ "${RV_INSTALL_SKIP_LINUX_CHECKS:-}" = "1" ]; then
-    echo "rv: WARNING: RV_INSTALL_SKIP_LINUX_CHECKS=1 set; not checking for glibc $linux_glibc_min+ or libcurl/libsqlite3" >&2
+    warn "RV_INSTALL_SKIP_LINUX_CHECKS=1 set; not checking for glibc $linux_glibc_min+ or libcurl/libsqlite3"
     return 0
   fi
   have="${libc#glibc }"
@@ -1138,40 +1458,75 @@ check_linux_runtime() {
   want_minor="${linux_glibc_min#*.}"
   case "$have_major:$have_minor" in
     *[!0-9:]*|:*|*:)
-      echo "rv: refusing to install: cannot read the glibc version ($libc); rv needs glibc $linux_glibc_min or newer" >&2
-      exit 1
+      refuse "rv needs glibc $linux_glibc_min or newer" \
+        "refusing to install: cannot read the glibc version ($libc)"
       ;;
   esac
   if [ "$have_major" -lt "$want_major" ] \
     || { [ "$have_major" -eq "$want_major" ] && [ "$have_minor" -lt "$want_minor" ]; }; then
-    echo "rv: refusing to install: this system has glibc $have; rv's Linux release binaries need glibc $linux_glibc_min or newer" >&2
-    echo "rv: supported: Ubuntu 22.04+, Debian 12+, Fedora 36+, RHEL/Rocky/Alma 10+ (or build from source)" >&2
-    exit 1
+    refuse "rv needs glibc $linux_glibc_min or newer" \
+      "refusing to install: this system has glibc $have; rv's Linux release binaries need glibc $linux_glibc_min or newer" \
+      "supported: Ubuntu 22.04+, Debian 12+, Fedora 36+, RHEL/Rocky/Alma 10+ (or build from source)"
   fi
   missing=""
   linux_has_lib libcurl.so.4 || missing="$missing libcurl.so.4"
   linux_has_lib libsqlite3.so.0 || missing="$missing libsqlite3.so.0"
   if [ -n "$missing" ]; then
-    echo "rv: refusing to install: rv-cli and rvd will not start without:$missing" >&2
-    echo "rv: install them first:" >&2
-    echo "rv:   Debian/Ubuntu: sudo apt-get install libcurl4 libsqlite3-0" >&2
-    echo "rv:   Fedora/RHEL:   sudo dnf install libcurl sqlite-libs" >&2
-    echo "rv:   openSUSE:      sudo zypper install libcurl4 libsqlite3-0" >&2
-    echo "rv:   Arch:          sudo pacman -S curl sqlite" >&2
-    exit 1
+    refuse "rv-cli and rvd will not start without:$missing" \
+      "install them first:" \
+      "  Debian/Ubuntu: sudo apt-get install libcurl4 libsqlite3-0" \
+      "  Fedora/RHEL:   sudo dnf install libcurl sqlite-libs" \
+      "  openSUSE:      sudo zypper install libcurl4 libsqlite3-0" \
+      "  Arch:          sudo pacman -S curl sqlite"
   fi
 }
 
-if [ -n "${RV_INSTALL_BIN:-}" ]; then
-  src="$RV_INSTALL_BIN"
-  [ -x "$src/rv" ] && [ -x "$src/rv-cli" ] && [ -x "$src/rvd" ] && [ -x "$src/rv-workspace-host" ] || {
-    echo "rv: RV_INSTALL_BIN must contain executable rv, rv-cli, rvd, and rv-workspace-host" >&2
-    exit 1
-  }
-else
-  check_linux_runtime
-  tmp_fetch="$(mktemp -d "${TMPDIR:-/tmp}/rv-install.XXXXXX")"
-  resolve_release_tag
+# --- the install ---------------------------------------------------------------
+
+release_unsigned=0
+new_version=""
+old_version=""
+install_kind=fresh
+
+# The x.y.z `$1 --version` prints, or nothing. Bounded: an old rv that
+# hangs must not hang the installer (5 s, or 5 whole-second ticks).
+version_of() {
+  [ -x "$1" ] || return 0
+  version_out="$(mktemp "${TMPDIR:-/tmp}/rv-install-version.XXXXXX" 2>/dev/null)" || return 0
+  "$1" --version > "$version_out" 2>/dev/null < /dev/null &
+  version_pid=$!
+  version_ticks=0
+  while kill -0 "$version_pid" 2>/dev/null; do
+    version_ticks=$((version_ticks + 1))
+    if [ "$frac_sleep" = 1 ]; then
+      [ "$version_ticks" -le 50 ] || { kill "$version_pid" 2>/dev/null || :; break; }
+      sleep 0.1
+    else
+      [ "$version_ticks" -le 5 ] || { kill "$version_pid" 2>/dev/null || :; break; }
+      sleep 1
+    fi
+  done
+  wait "$version_pid" 2>/dev/null || :
+  sed -n 's/^[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*[0-9A-Za-z.+-]*\).*/\1/p' "$version_out" | head -n 1
+  rm -f "$version_out"
+}
+
+# The one grey line every run starts with.
+print_header() {
+  case "$install_kind" in
+    repair) header="rv $new_version is already installed · checking it instead" ;;
+    upgrade) header="rv $old_version → $new_version · $platform" ;;
+    *) header="rv${new_version:+ $new_version} · $platform" ;;
+  esac
+  say ""
+  say "$o_grey$header$o_reset"
+  say ""
+}
+
+# Step 1: SHA256SUMS (and its signature), then every asset, each checked
+# against SHA256SUMS as it lands and before anything is unpacked.
+download_release() {
+  step_begin "Downloading $(release_label)"
   fetch_checksums
   verify_checksums_signature
 
@@ -1213,9 +1568,12 @@ else
     size_custodian="$(normalize_size "$(content_length "$release_base/rv-mcp-custodian-$target")")"
     progress_total=$((progress_total + size_isolation + size_swiftlibs + size_custodian))
   fi
+  if models_wanted; then
+    progress_total=$((progress_total + $(models_bytes)))
+  fi
   progress_base=0
   progress_have=0
-  progress_start
+  progress_update
 
   download_release_asset "$tmp_fetch" "rv-$target" "$size_rv" "rv"
   download_release_asset "$tmp_fetch" "rv-cli-$target" "$size_cli" "rv-cli"
@@ -1262,201 +1620,582 @@ else
   if [ "$os" = "Linux" ]; then
     fetch_swift_libs "$tmp_fetch" "$size_swiftlibs"
   fi
-  # Judge weights ride the same progress bar. Best-effort: any failure
-  # warns and the install continues packs-only.
+  # Judge weights ride the same step. Best-effort: any failure warns and
+  # the install continues packs-only.
   fetch_model_bundle
-  progress_finish
+  step_done "Downloaded $(release_label)" "$(megabytes "$progress_base") MB"
+}
 
+# Refusals any stage gets before it is copied in, downloaded or local.
+check_stage() {
+  if [ "$os" = "Linux" ] && [ ! -x "$src/rv-isolation-exec" ]; then
+    refuse "Linux installation requires executable rv-isolation-exec" "nothing was installed"
+  fi
+
+  refuse_untrusted_rvd_under_manifest "$src"
+
+  if [ "$os" = "Darwin" ] && command -v otool >/dev/null 2>&1; then
+    if otool -L "$src/rv-cli" 2>/dev/null | grep -q 'libswiftCompatibilitySpan.dylib' \
+      && [ ! -f "$src/libswiftCompatibilitySpan.dylib" ]; then
+      refuse "rv-cli needs libswiftCompatibilitySpan.dylib beside it" "nothing was installed"
+    fi
+  fi
+}
+
+# Step 2: what the download is. Every asset still on disk is checked against
+# SHA256SUMS once more right before staging; on macOS every file must also
+# carry rv's notarized Developer ID signature (verify_release_signatures).
+check_release() {
+  step_begin "Checking the signature"
   src="$tmp_fetch"
   [ -x "$src/rv" ] && [ -x "$src/rv-cli" ] && [ -x "$src/rvd" ] && [ -x "$src/rv-workspace-host" ] || {
-    echo "rv: download did not produce executable rv, rv-cli, rvd, and rv-workspace-host" >&2
-    exit 1
+    refuse_unchecked "download did not produce executable rv, rv-cli, rvd, and rv-workspace-host"
   }
+  while read -r asset_name asset_local; do
+    [ -n "$asset_name" ] || continue
+    [ -f "$src/$asset_local" ] || continue
+    verify_checksum "$asset_name" "$src/$asset_local"
+  done <<EOF
+$verified_assets
+EOF
   if [ "$os" = "Darwin" ]; then
     verify_release_signatures "$src" libswiftCompatibilitySpan.dylib \
       rv rv-cli rvd rv-workspace-host rv-pty-claim rv-judge rv-microvm rv-macvm rv-macvm-agent RVApprovals.app
   fi
-fi
-
-if [ "$os" = "Linux" ] && [ ! -x "$src/rv-isolation-exec" ]; then
-  echo "rv: Linux installation requires executable rv-isolation-exec" >&2
-  exit 1
-fi
-
-refuse_untrusted_rvd_under_manifest "$src"
-
-if [ "$os" = "Darwin" ] && command -v otool >/dev/null 2>&1; then
-  if otool -L "$src/rv-cli" 2>/dev/null | grep -q 'libswiftCompatibilitySpan.dylib' \
-    && [ ! -f "$src/libswiftCompatibilitySpan.dylib" ]; then
-    echo "rv: rv-cli needs libswiftCompatibilitySpan.dylib beside it" >&2
-    exit 1
+  check_stage
+  if [ "$os" = "Darwin" ]; then
+    if [ "$release_unsigned" = 1 ]; then
+      step_watch "$(release_label) isn't code-signed; installing it anyway"
+    else
+      step_done "Signed by Rykan, notarized by Apple"
+    fi
+  elif [ -z "$sums_file" ]; then
+    step_watch "Skipped the release checksums (RV_INSTALL_SKIP_CHECKSUMS=1)"
+  else
+    step_done "Matched the release checksums"
   fi
-fi
+}
 
-# Stage all required copies before touching any destination: a copy failure
-# must leave the previous install intact, never a torn trio (new C rv with
-# no rv-cli sibling makes doctor unreachable and hooks deny-only).
-tmp_rv="$bin/.rv.installing"
-tmp_cli="$bin/.rv-cli.installing"
-tmp_rvd="$bin/.rvd.installing"
-tmp_host="$bin/.rv-workspace-host.installing"
-tmp_claim=""
-tmp_judge=""
-tmp_span=""
-rm -f "$tmp_rv" "$tmp_cli" "$tmp_rvd" "$tmp_host"
-cp "$src/rv" "$tmp_rv"
-cp "$src/rv-cli" "$tmp_cli"
-cp "$src/rvd" "$tmp_rvd"
-cp "$src/rv-workspace-host" "$tmp_host"
-chmod 755 "$tmp_rv" "$tmp_cli" "$tmp_rvd" "$tmp_host"
-if [ "$os" = "Darwin" ] && [ -f "$src/libswiftCompatibilitySpan.dylib" ]; then
-  tmp_span="$bin/.libswiftCompatibilitySpan.dylib.installing"
-  rm -f "$tmp_span"
-  cp "$src/libswiftCompatibilitySpan.dylib" "$tmp_span"
-  chmod 755 "$tmp_span"
-fi
-if [ "$os" = "Linux" ]; then
-  tmp_isolation="$bin/.rv-isolation-exec.installing"
-  rm -f "$tmp_isolation"
-  cp "$src/rv-isolation-exec" "$tmp_isolation"
-  chmod 755 "$tmp_isolation"
-  # What `sudo rv mcp custodian install` copies into place; nothing runs it from here.
-  if [ -x "$src/rv-mcp-custodian" ]; then
-    tmp_custodian="$bin/.rv-mcp-custodian.installing"
-    rm -f "$tmp_custodian"
-    cp "$src/rv-mcp-custodian" "$tmp_custodian"
-    chmod 755 "$tmp_custodian"
-  fi
-fi
-# Optional: older stages and the Darwin install fixtures omit it. A present
-# helper must land next to rv-workspace-host or contained PTY launches fail closed.
-if [ "$os" = "Darwin" ] && [ -x "$src/rv-pty-claim" ]; then
-  tmp_claim="$bin/.rv-pty-claim.installing"
-  rm -f "$tmp_claim"
-  cp "$src/rv-pty-claim" "$tmp_claim"
-  chmod 755 "$tmp_claim"
-fi
-# Optional: older stages omit it. rvd routes the judge through the
-# dev.rv.judge pool and pins its supervisor to the rv-judge beside it.
-if [ "$os" = "Darwin" ] && [ -x "$src/rv-judge" ]; then
-  tmp_judge="$bin/.rv-judge.installing"
-  rm -f "$tmp_judge"
-  cp "$src/rv-judge" "$tmp_judge"
-  chmod 755 "$tmp_judge"
-fi
+# Step 3, macOS upgrades only. An rv-workspace-host (a box helper) from the
+# old version outlives the swap, and the next `rv claude` then fails with a
+# false "trust pin … needs an administrator". So the helpers that serve no
+# box stop before the swap. A host runs each box's agent as its own child
+# process (WorkspaceSessionSupervisor), so a host with no child runs nothing.
+# Only hosts this user's rv launched are touched: argv is exactly
+# "$bin/rv-workspace-host --workspace <dir>" (WorkspaceHostLauncher), the
+# host leads its own process group (rv spawns it with setsid), and it is
+# this user's. SIGTERM only: the host keeps SIGTERM's default action, so its
+# lock drops and the next start recovers the box's volume and saved changes.
+# A host with a child, one that does not go, or one ps cannot read stays
+# running on the old version, and is named.
+stop_idle_box_helpers() {
+  helper_prefix="$bin/rv-workspace-host --workspace "
+  helper_me="$(id -u)"
+  helper_table="$(ps -A -o pid= -o ppid= -o pgid= -o uid= -o args= 2>/dev/null)" || return 0
+  # pid, then 1 when it has a child, then the workspace.
+  helper_hosts="$(printf '%s\n' "$helper_table" | awk -v prefix="$helper_prefix" -v me="$helper_me" '
+    { line = $0; sub(/^[ \t]*[0-9]+[ \t]+[0-9]+[ \t]+-?[0-9]+[ \t]+[0-9]+[ \t]/, "", line)
+      pid[NR] = $1; ppid[NR] = $2; pgid[NR] = $3; uid[NR] = $4; args[NR] = line; parent[$2] = 1 }
+    END {
+      for (i = 1; i <= NR; i++) {
+        if (uid[i] == me && index(args[i], prefix) == 1) host[pid[i]] = 1
+      }
+      for (i = 1; i <= NR; i++) {
+        if (!(pid[i] in host)) continue
+        # A host'"'"'s own fork carries its argv; it is the host'"'"'s child, not a host.
+        if (ppid[i] in host) continue
+        busy = (pid[i] in parent) || pgid[i] != pid[i]
+        print pid[i] "\t" (busy ? 1 : 0) "\t" substr(args[i], length(prefix) + 1)
+      }
+    }')"
+  [ -n "$helper_hosts" ] || return 0
 
-# Unlink dest first: BSD cp writes through an existing dest symlink. Same
-# directory rename after a successful staging is metadata-only.
-rm -f "$bin/rv" "$bin/rv-cli" "$bin/rv-workspace-host"
-mv -f "$tmp_rv" "$bin/rv"
-mv -f "$tmp_cli" "$bin/rv-cli"
-mv -f "$tmp_host" "$bin/rv-workspace-host"
-if [ -n "$tmp_span" ]; then
-  rm -f "$bin/libswiftCompatibilitySpan.dylib"
-  mv -f "$tmp_span" "$bin/libswiftCompatibilitySpan.dylib"
-  tmp_span=""
-fi
-if [ "$os" = "Linux" ]; then
-  rm -f "$bin/rv-isolation-exec"
-  mv -f "$tmp_isolation" "$bin/rv-isolation-exec"
-  tmp_isolation=""
-  if [ -n "$tmp_custodian" ]; then
-    rm -f "$bin/rv-mcp-custodian"
-    mv -f "$tmp_custodian" "$bin/rv-mcp-custodian"
-    tmp_custodian=""
+  step_begin "Stopping idle box helpers"
+  helpers_stopped=0
+  helpers_left=""
+  helper_tab="$(printf '\t')"
+  while IFS="$helper_tab" read -r helper_pid helper_busy helper_workspace; do
+    [ -n "$helper_pid" ] || continue
+    if [ "$helper_busy" = 0 ] && stop_box_helper "$helper_pid"; then
+      helpers_stopped=$((helpers_stopped + 1))
+    else
+      helpers_left="$helpers_left$helper_workspace
+"
+    fi
+  done <<EOF
+$helper_hosts
+EOF
+  helpers_left="$(printf '%s' "$helpers_left" | sort -u)"
+  while read -r helper_workspace; do
+    [ -n "$helper_workspace" ] || continue
+    detail_later "your box in $(tilde "$helper_workspace") keeps $old_version until you exit it"
+  done <<EOF
+$helpers_left
+EOF
+  if [ "$helpers_stopped" -gt 0 ]; then
+    plural="s"
+    [ "$helpers_stopped" != 1 ] || plural=""
+    step_done "Stopped $helpers_stopped idle box helper$plural"
+  else
+    step_watch "Left the box helpers running"
   fi
-fi
-if [ -n "$tmp_claim" ]; then
-  rm -f "$bin/rv-pty-claim"
-  mv -f "$tmp_claim" "$bin/rv-pty-claim"
+}
+
+# SIGTERM one idle host, after checking again that the pid still runs the
+# host and has no child. 0 once it is gone (3 s at most).
+stop_box_helper() {
+  helper_now="$(ps -o args= -p "$1" 2>/dev/null)" || return 1
+  case "$helper_now" in
+    "$helper_prefix"*) ;;
+    *) return 1 ;;
+  esac
+  if ps -A -o ppid= 2>/dev/null | awk -v p="$1" '$1 == p { found = 1 } END { exit found ? 0 : 1 }'; then
+    return 1
+  fi
+  kill -TERM "$1" 2>/dev/null || return 1
+  helper_waits=0
+  while kill -0 "$1" 2>/dev/null; do
+    # Gone but not yet reaped by its parent is gone.
+    case "$(ps -o stat= -p "$1" 2>/dev/null)" in
+      Z*|'') break ;;
+    esac
+    helper_waits=$((helper_waits + 1))
+    [ "$helper_waits" -le 30 ] || return 1
+    if [ "$frac_sleep" = 1 ]; then sleep 0.1; else sleep 1; fi
+  done
+  return 0
+}
+
+# Upgrades keep the files they replace in $bin/.rv-previous (hard links
+# where the filesystem allows, else copies; packs and RVApprovals.app as
+# copies) until the new `rv setup` succeeds. If the new rvd does not answer,
+# restore_previous moves them back. `.added` names files the new version
+# adds, which go when the old one comes back. A later install replaces the
+# directory, and a successful setup deletes it.
+aside="$bin/.rv-previous"
+aside_files="rv rv-cli rv-workspace-host libswiftCompatibilitySpan.dylib rv-isolation-exec rv-mcp-custodian rv-pty-claim rv-judge rv-microvm rv-guest-relay rv-macvm rv-macvm-agent .rv-swiftlibs"
+
+keep_one() {
+  if [ -L "$1" ]; then
+    cp -PR "$1" "$2"
+  elif [ -f "$1" ]; then
+    ln "$1" "$2" 2>/dev/null || cp -p "$1" "$2"
+  else
+    return 2
+  fi
+}
+
+keep_aside() {
+  rm -rf "$aside" || return 1
+  mkdir -p "$aside/lib" "$aside/bundles" || return 1
+  : > "$aside/.added" || return 1
+  for kept in $aside_files rvd; do
+    keep_status=0
+    keep_one "$bin/$kept" "$aside/$kept" || keep_status=$?
+    case "$keep_status" in
+      0) ;;
+      2) printf '%s\n' "$kept" >> "$aside/.added" || return 1 ;;
+      *) return 1 ;;
+    esac
+  done
+  if [ -f "$bin/.rv-swiftlibs" ]; then
+    while read -r kept; do
+      case "$kept" in lib*.so*) ;; *) continue ;; esac
+      case "$kept" in */*) continue ;; esac
+      [ -f "$bin/$kept" ] || continue
+      keep_one "$bin/$kept" "$aside/lib/$kept" || return 1
+    done < "$bin/.rv-swiftlibs"
+  fi
+  for bundle in "$bin"/*_RVPacks.bundle "$bin"/*_RVPacks.resources; do
+    [ -d "$bundle" ] && [ ! -L "$bundle" ] || continue
+    cp -R "$bundle" "$aside/bundles/" || return 1
+  done
+  if [ "$os" = "Darwin" ]; then
+    if [ -d "$HOME/Applications/RVApprovals.app" ]; then
+      cp -R "$HOME/Applications/RVApprovals.app" "$aside/RVApprovals.app" || return 1
+    else
+      : > "$aside/.no-app" || return 1
+    fi
+  fi
+}
+
+# Puts the kept files back with the install's own care: renames into place,
+# packs and helpers first, rvd last. Called in an `if`, so every step
+# checks its own status.
+restore_previous() {
+  [ -d "$aside" ] || return 1
+  while read -r added; do
+    case "$added" in ''|rvd|*/*) continue ;; esac
+    rm -f "$bin/$added" || return 1
+  done < "$aside/.added"
+  if [ -f "$bin/.rv-swiftlibs" ]; then
+    while read -r lib; do
+      case "$lib" in lib*.so*) ;; *) continue ;; esac
+      case "$lib" in */*) continue ;; esac
+      [ -e "$aside/lib/$lib" ] || rm -f "$bin/$lib" || return 1
+    done < "$bin/.rv-swiftlibs"
+  fi
+  for lib in "$aside/lib"/*; do
+    [ -e "$lib" ] || [ -L "$lib" ] || continue
+    mv -f "$lib" "$bin/$(basename "$lib")" || return 1
+  done
+  for kept in $aside_files; do
+    [ -e "$aside/$kept" ] || [ -L "$aside/$kept" ] || continue
+    mv -f "$aside/$kept" "$bin/$kept" || return 1
+  done
+  for bundle in "$aside/bundles"/*; do
+    [ -d "$bundle" ] || continue
+    bundle_name="$(basename "$bundle")"
+    rm -rf "$bin/.$bundle_name.installing" || return 1
+    mv "$bundle" "$bin/.$bundle_name.installing" || return 1
+    rm -rf "${bin:?}/$bundle_name" || return 1
+    mv "$bin/.$bundle_name.installing" "$bin/$bundle_name" || return 1
+  done
+  if [ -d "$aside/RVApprovals.app" ]; then
+    rm -rf "$HOME/Applications/.RVApprovals.app.installing" || return 1
+    mv "$aside/RVApprovals.app" "$HOME/Applications/.RVApprovals.app.installing" || return 1
+    rm -rf "$HOME/Applications/RVApprovals.app" || return 1
+    mv "$HOME/Applications/.RVApprovals.app.installing" "$HOME/Applications/RVApprovals.app" || return 1
+  elif [ -f "$aside/.no-app" ]; then
+    rm -rf "$HOME/Applications/RVApprovals.app" || return 1
+  fi
+  # rvd last, as in the install: the running rvd exits once its binary
+  # changes, and launchd or systemd start the old one.
+  if [ -e "$aside/rvd" ] || [ -L "$aside/rvd" ]; then
+    mv -f "$aside/rvd" "$bin/rvd" || return 1
+  fi
+  rm -rf "$aside" || :
+  return 0
+}
+
+# Step 4.
+install_step() {
+  if [ "$install_kind" = "upgrade" ]; then
+    step_begin "Swapping in $new_version"
+    keep_aside || {
+      rm -rf "$aside" || :
+      refuse "Couldn't keep $old_version aside. Nothing was installed." "copying into $(tilde "$aside") failed"
+    }
+    install_binaries
+    step_done "Swapped in $new_version, kept $old_version aside"
+  else
+    step_begin "Installing"
+    install_binaries
+    step_done "Installed in $(tilde "$bin")"
+  fi
+}
+
+# Stage, then swap: every file is copied to a `.installing` name beside its
+# destination first, then renamed into place. rvd goes last.
+install_binaries() {
+  # Stage all required copies before touching any destination: a copy failure
+  # must leave the previous install intact, never a torn trio (new C rv with
+  # no rv-cli sibling makes doctor unreachable and hooks deny-only).
+  tmp_rv="$bin/.rv.installing"
+  tmp_cli="$bin/.rv-cli.installing"
+  tmp_rvd="$bin/.rvd.installing"
+  tmp_host="$bin/.rv-workspace-host.installing"
   tmp_claim=""
-fi
-if [ -n "$tmp_judge" ]; then
-  rm -f "$bin/rv-judge"
-  mv -f "$tmp_judge" "$bin/rv-judge"
   tmp_judge=""
-fi
-# Optional pair: rv-microvm installs rv-guest-relay into each guest from
-# beside itself. rv-guest-relay is a Linux binary and carries no signature.
-if [ "$os" = "Darwin" ] && [ -x "$src/rv-microvm" ] && [ -x "$src/rv-guest-relay" ]; then
-  for helper in rv-microvm rv-guest-relay; do
-    rm -f "$bin/.$helper.installing"
-    cp "$src/$helper" "$bin/.$helper.installing"
-    chmod 755 "$bin/.$helper.installing"
-    rm -f "$bin/$helper"
-    mv -f "$bin/.$helper.installing" "$bin/$helper"
+  tmp_span=""
+  rm -f "$tmp_rv" "$tmp_cli" "$tmp_rvd" "$tmp_host"
+  cp "$src/rv" "$tmp_rv"
+  cp "$src/rv-cli" "$tmp_cli"
+  cp "$src/rvd" "$tmp_rvd"
+  cp "$src/rv-workspace-host" "$tmp_host"
+  chmod 755 "$tmp_rv" "$tmp_cli" "$tmp_rvd" "$tmp_host"
+  if [ "$os" = "Darwin" ] && [ -f "$src/libswiftCompatibilitySpan.dylib" ]; then
+    tmp_span="$bin/.libswiftCompatibilitySpan.dylib.installing"
+    rm -f "$tmp_span"
+    cp "$src/libswiftCompatibilitySpan.dylib" "$tmp_span"
+    chmod 755 "$tmp_span"
+  fi
+  if [ "$os" = "Linux" ]; then
+    tmp_isolation="$bin/.rv-isolation-exec.installing"
+    rm -f "$tmp_isolation"
+    cp "$src/rv-isolation-exec" "$tmp_isolation"
+    chmod 755 "$tmp_isolation"
+    # What `sudo rv mcp custodian install` copies into place; nothing runs it from here.
+    if [ -x "$src/rv-mcp-custodian" ]; then
+      tmp_custodian="$bin/.rv-mcp-custodian.installing"
+      rm -f "$tmp_custodian"
+      cp "$src/rv-mcp-custodian" "$tmp_custodian"
+      chmod 755 "$tmp_custodian"
+    fi
+  fi
+  # Optional: older stages and the Darwin install fixtures omit it. A present
+  # helper must land next to rv-workspace-host or contained PTY launches fail closed.
+  if [ "$os" = "Darwin" ] && [ -x "$src/rv-pty-claim" ]; then
+    tmp_claim="$bin/.rv-pty-claim.installing"
+    rm -f "$tmp_claim"
+    cp "$src/rv-pty-claim" "$tmp_claim"
+    chmod 755 "$tmp_claim"
+  fi
+  # Optional: older stages omit it. rvd routes the judge through the
+  # dev.rv.judge pool and pins its supervisor to the rv-judge beside it.
+  if [ "$os" = "Darwin" ] && [ -x "$src/rv-judge" ]; then
+    tmp_judge="$bin/.rv-judge.installing"
+    rm -f "$tmp_judge"
+    cp "$src/rv-judge" "$tmp_judge"
+    chmod 755 "$tmp_judge"
+  fi
+
+  # Unlink dest first: BSD cp writes through an existing dest symlink. Same
+  # directory rename after a successful staging is metadata-only.
+  rm -f "$bin/rv" "$bin/rv-cli" "$bin/rv-workspace-host"
+  mv -f "$tmp_rv" "$bin/rv"
+  mv -f "$tmp_cli" "$bin/rv-cli"
+  mv -f "$tmp_host" "$bin/rv-workspace-host"
+  if [ -n "$tmp_span" ]; then
+    rm -f "$bin/libswiftCompatibilitySpan.dylib"
+    mv -f "$tmp_span" "$bin/libswiftCompatibilitySpan.dylib"
+    tmp_span=""
+  fi
+  if [ "$os" = "Linux" ]; then
+    rm -f "$bin/rv-isolation-exec"
+    mv -f "$tmp_isolation" "$bin/rv-isolation-exec"
+    tmp_isolation=""
+    if [ -n "$tmp_custodian" ]; then
+      rm -f "$bin/rv-mcp-custodian"
+      mv -f "$tmp_custodian" "$bin/rv-mcp-custodian"
+      tmp_custodian=""
+    fi
+  fi
+  if [ -n "$tmp_claim" ]; then
+    rm -f "$bin/rv-pty-claim"
+    mv -f "$tmp_claim" "$bin/rv-pty-claim"
+    tmp_claim=""
+  fi
+  if [ -n "$tmp_judge" ]; then
+    rm -f "$bin/rv-judge"
+    mv -f "$tmp_judge" "$bin/rv-judge"
+    tmp_judge=""
+  fi
+  # Optional pair: rv-microvm installs rv-guest-relay into each guest from
+  # beside itself. rv-guest-relay is a Linux binary and carries no signature.
+  if [ "$os" = "Darwin" ] && [ -x "$src/rv-microvm" ] && [ -x "$src/rv-guest-relay" ]; then
+    for helper in rv-microvm rv-guest-relay; do
+      rm -f "$bin/.$helper.installing"
+      cp "$src/$helper" "$bin/.$helper.installing"
+      chmod 755 "$bin/.$helper.installing"
+      rm -f "$bin/$helper"
+      mv -f "$bin/.$helper.installing" "$bin/$helper"
+    done
+  fi
+  # Optional pair: `rv-macvm prepare` installs rv-macvm-agent from beside itself.
+  if [ "$os" = "Darwin" ] && [ -x "$src/rv-macvm" ] && [ -x "$src/rv-macvm-agent" ]; then
+    for helper in rv-macvm rv-macvm-agent; do
+      rm -f "$bin/.$helper.installing"
+      cp "$src/$helper" "$bin/.$helper.installing"
+      chmod 755 "$bin/.$helper.installing"
+      rm -f "$bin/$helper"
+      mv -f "$bin/.$helper.installing" "$bin/$helper"
+    done
+  fi
+  tmp_rv=""
+  tmp_cli=""
+  tmp_host=""
+
+  # Pack JSON lives next to the binaries (Scripts/release.sh). Swift Build (the
+  # SwiftPM default since 6.4) emits *_RVPacks.bundle on every platform; the
+  # legacy native build system emits *_RVPacks.resources on Linux. PackRegistry
+  # accepts either name.
+  for bundle in "$src"/*_RVPacks.bundle "$src"/*_RVPacks.resources; do
+    [ -d "$bundle" ] || continue
+    name="$(basename "$bundle")"
+    rm -rf "${bin:?}/$name"
+    cp -R "$bundle" "$bin/$name"
   done
-fi
-# Optional pair: `rv-macvm prepare` installs rv-macvm-agent from beside itself.
-if [ "$os" = "Darwin" ] && [ -x "$src/rv-macvm" ] && [ -x "$src/rv-macvm-agent" ]; then
-  for helper in rv-macvm rv-macvm-agent; do
-    rm -f "$bin/.$helper.installing"
-    cp "$src/$helper" "$bin/.$helper.installing"
-    chmod 755 "$bin/.$helper.installing"
-    rm -f "$bin/$helper"
-    mv -f "$bin/.$helper.installing" "$bin/$helper"
+
+  # Linux Swift runtime libraries ship in rv-swiftlibs-<target>.tar.gz and
+  # land beside the binaries, where their $ORIGIN RUNPATH finds them. Their
+  # names are generic, so each is recorded in $bin/.rv-swiftlibs: `rv
+  # uninstall` removes only recorded names (InstallManifest.swiftLibsListName).
+  for lib in "$src"/*.so; do
+    [ -f "$lib" ] && [ ! -L "$lib" ] || continue
+    name="$(basename "$lib")"
+    rm -f "$bin/$name"
+    cp "$lib" "$bin/$name"
+    chmod 755 "$bin/$name"
+    printf '%s\n' "$name" >> "$bin/.rv-swiftlibs"
   done
+  if [ -f "$bin/.rv-swiftlibs" ]; then
+    sort -u "$bin/.rv-swiftlibs" > "$bin/.rv-swiftlibs.installing" \
+      && mv -f "$bin/.rv-swiftlibs.installing" "$bin/.rv-swiftlibs"
+  fi
+
+  # The approvals custodian bundle lands in ~/Applications with the same
+  # stage-then-swap discipline as the binaries: setup registers it only when
+  # the executable is present there.
+  if [ "$os" = "Darwin" ] && [ -d "$src/RVApprovals.app" ]; then
+    apps_dir="$HOME/Applications"
+    mkdir -p "$apps_dir"
+    tmp_app="$apps_dir/.RVApprovals.app.installing"
+    rm -rf "$tmp_app"
+    cp -R "$src/RVApprovals.app" "$tmp_app"
+    rm -rf "$apps_dir/RVApprovals.app"
+    mv -f "$tmp_app" "$apps_dir/RVApprovals.app"
+  fi
+
+  # rvd goes last. The running rvd exits once its binary changes, and launchd
+  # (KeepAlive) or systemd (Restart=always) start the new one right away; it
+  # must find the new packs, runtime libraries and helpers already in place.
+  rm -f "$bin/rvd"
+  mv -f "$tmp_rvd" "$bin/rvd"
+  tmp_rvd=""
+}
+
+# Step 5: rv on PATH. When $bin is not on PATH, one line goes into the login
+# shell's own file, tagged so `rv uninstall` can take out exactly that line.
+# Never twice; RV_INSTALL_NO_PATH=1 skips it.
+path_marker="# added by rv installer"
+path_line='export PATH="$HOME/.local/bin:$PATH"'
+
+path_by_hand() {
+  say "$o_amber◐$o_reset rv isn't on your PATH yet"
+  say_detail "$1"
+  say "  $o_blue$path_line$o_reset"
+}
+
+add_to_path() {
+  [ "${RV_INSTALL_NO_PATH:-}" != "1" ] || return 0
+  case ":${PATH:-}:" in
+    *":$bin:"*|*":$bin/:"*) return 0 ;;
+  esac
+  rc=""
+  case "${SHELL:-}" in
+    */zsh|zsh) rc="${ZDOTDIR:-$HOME}/.zshrc" ;;
+    */bash|bash)
+      if [ "$os" = "Darwin" ]; then rc="$HOME/.bash_profile"; else rc="$HOME/.bashrc"; fi
+      ;;
+    */fish|fish)
+      rc="${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/rv.fish"
+      path_line='set -gx PATH "$HOME/.local/bin" $PATH'
+      ;;
+  esac
+  if [ -z "$rc" ]; then
+    path_by_hand "add this line to your shell file:"
+    return 0
+  fi
+  if [ -f "$rc" ] && grep -F "$path_marker" "$rc" >/dev/null 2>&1; then
+    return 0
+  fi
+  path_written=0
+  if { [ ! -e "$rc" ] || [ -w "$rc" ]; } && mkdir -p "$(dirname "$rc")" 2>/dev/null; then
+    path_gap=""
+    if [ -s "$rc" ] && [ -n "$(tail -c 1 "$rc" 2>/dev/null)" ]; then
+      path_gap="
+"
+    fi
+    if printf '%s%s %s\n' "$path_gap" "$path_line" "$path_marker" >> "$rc" 2>/dev/null; then
+      path_written=1
+    fi
+  fi
+  if [ "$path_written" = 1 ]; then
+    say_detail "added it to PATH in $(tilde "$rc")"
+  else
+    path_by_hand "$(tilde "$rc") is read-only; add this line to your shell file:"
+  fi
+}
+
+# Setup said rvd did not answer: the old version goes back, and its own
+# setup restarts the old rvd (its output is not this run's story).
+put_back_previous() {
+  step_begin "Putting $old_version back"
+  if restore_previous && RV_FROM_INSTALL=rollback "$bin/rv" "$@" > /dev/null; then
+    step_done "Put $old_version back, rvd is answering"
+    say ""
+    say "$o_bold◆ rv $old_version$o_reset is still guarding $machine_word. Nothing was lost."
+    say "$o_grey>$o_reset What went wrong: $o_blue""rv doctor$o_reset"
+    exit 75
+  fi
+  fail "Couldn't put $old_version back"
+  hint "" "rv doctor"
+  exit 1
+}
+
+# The last step is rv setup's (run, never exec'd: an upgrade must see how it
+# ended). It prints everything from "Starting rvd" on; nothing follows a
+# setup that worked. Exit 75 means rvd did not answer within 10 s.
+finish_install() {
+  # Everything is copied out of the download directory by now.
+  # Best effort: with everything installed, a failed rm must not stop setup.
+  cleanup || :
+  tmp_fetch=""
+  tmp_models=""
+  set -- setup
+  if [ "${RV_INSTALL_MODE:-}" = "observe" ]; then
+    set -- setup --observe
+  fi
+  setup_status=0
+  case "$install_kind" in
+    upgrade)
+      RV_FROM_INSTALL=upgrade RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_STARTED_AT="$install_started_at" \
+        "$bin/rv" "$@" || setup_status=$?
+      ;;
+    repair)
+      RV_FROM_INSTALL=repair RV_INSTALL_STARTED_AT="$install_started_at" "$bin/rv" "$@" || setup_status=$?
+      ;;
+    *)
+      RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT="$install_started_at" "$bin/rv" "$@" || setup_status=$?
+      ;;
+  esac
+  if [ "$setup_status" = 0 ]; then
+    if [ "$install_kind" = "upgrade" ]; then
+      rm -rf "$aside" 2>/dev/null || :
+    fi
+    exit 0
+  fi
+  if [ "$setup_status" = 75 ] && [ "$install_kind" = "upgrade" ]; then
+    put_back_previous "$@"
+  fi
+  exit "$setup_status"
+}
+
+# --- main ----------------------------------------------------------------------
+
+if [ -n "${RV_INSTALL_BIN:-}" ]; then
+  src="$RV_INSTALL_BIN"
+  [ -x "$src/rv" ] && [ -x "$src/rv-cli" ] && [ -x "$src/rvd" ] && [ -x "$src/rv-workspace-host" ] || {
+    refuse "RV_INSTALL_BIN must contain executable rv, rv-cli, rvd, and rv-workspace-host"
+  }
+  new_version="$(version_of "$src/rv")"
+else
+  check_linux_runtime
+  tmp_fetch="$(mktemp -d "${TMPDIR:-/tmp}/rv-install.XXXXXX")"
+  resolve_release_tag
+  new_version="${release_tag#v}"
 fi
-tmp_rv=""
-tmp_cli=""
-tmp_host=""
 
-# Pack JSON lives next to the binaries (Scripts/release.sh). Swift Build (the
-# SwiftPM default since 6.4) emits *_RVPacks.bundle on every platform; the
-# legacy native build system emits *_RVPacks.resources on Linux. PackRegistry
-# accepts either name.
-for bundle in "$src"/*_RVPacks.bundle "$src"/*_RVPacks.resources; do
-  [ -d "$bundle" ] || continue
-  name="$(basename "$bundle")"
-  rm -rf "${bin:?}/$name"
-  cp -R "$bundle" "$bin/$name"
-done
-
-# Linux Swift runtime libraries ship in rv-swiftlibs-<target>.tar.gz and
-# land beside the binaries, where their $ORIGIN RUNPATH finds them. Their
-# names are generic, so each is recorded in $bin/.rv-swiftlibs: `rv
-# uninstall` removes only recorded names (InstallManifest.swiftLibsListName).
-for lib in "$src"/*.so; do
-  [ -f "$lib" ] && [ ! -L "$lib" ] || continue
-  name="$(basename "$lib")"
-  rm -f "$bin/$name"
-  cp "$lib" "$bin/$name"
-  chmod 755 "$bin/$name"
-  printf '%s\n' "$name" >> "$bin/.rv-swiftlibs"
-done
-if [ -f "$bin/.rv-swiftlibs" ]; then
-  sort -u "$bin/.rv-swiftlibs" > "$bin/.rv-swiftlibs.installing" \
-    && mv -f "$bin/.rv-swiftlibs.installing" "$bin/.rv-swiftlibs"
+if [ -x "$bin/rv" ]; then
+  old_version="$(version_of "$bin/rv")"
+fi
+# Same version from a release: a repair (nothing downloaded). A local stage
+# always installs, since a rebuilt stage keeps its version.
+if [ -n "$old_version" ] && [ -n "$new_version" ]; then
+  if [ "$old_version" != "$new_version" ]; then
+    install_kind=upgrade
+  elif [ -z "${RV_INSTALL_BIN:-}" ]; then
+    install_kind=repair
+  fi
 fi
 
-# The approvals custodian bundle lands in ~/Applications with the same
-# stage-then-swap discipline as the binaries: setup registers it only when
-# the executable is present there.
-if [ "$os" = "Darwin" ] && [ -d "$src/RVApprovals.app" ]; then
-  apps_dir="$HOME/Applications"
-  mkdir -p "$apps_dir"
-  tmp_app="$apps_dir/.RVApprovals.app.installing"
-  rm -rf "$tmp_app"
-  cp -R "$src/RVApprovals.app" "$tmp_app"
-  rm -rf "$apps_dir/RVApprovals.app"
-  mv -f "$tmp_app" "$apps_dir/RVApprovals.app"
+print_header
+if [ -n "${RV_INSTALL_TRUST_MANIFEST+set}" ]; then
+  warn "RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path $trust_manifest, not the path hooks read"
 fi
 
-# rvd goes last. The running rvd exits once its binary changes, and launchd
-# (KeepAlive) or systemd (Restart=always) start the new one right away; it
-# must find the new packs, runtime libraries and helpers already in place.
-rm -f "$bin/rvd"
-mv -f "$tmp_rvd" "$bin/rvd"
-tmp_rvd=""
-
-# exec replaces this shell, so the EXIT trap would never run: remove the
-# download directory now. Everything is copied out of $src by here, and
-# every .installing name above is already moved into place and cleared.
-# Best effort: with everything installed, a failed rm must not stop setup.
-cleanup || :
-trap - EXIT
-
-if [ "${RV_INSTALL_MODE:-}" = "observe" ]; then
-  RV_FROM_INSTALL=1 exec "$bin/rv" setup --observe
+if [ "$install_kind" != "repair" ]; then
+  if [ -z "${RV_INSTALL_BIN:-}" ]; then
+    download_release
+    check_release
+  else
+    check_stage
+  fi
+  if [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ]; then
+    stop_idle_box_helpers
+  fi
+  install_step
 fi
-RV_FROM_INSTALL=1 exec "$bin/rv" setup
+add_to_path
+finish_install
