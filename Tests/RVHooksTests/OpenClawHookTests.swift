@@ -178,5 +178,5 @@ func openClawDecode_extractsExecCommand(_ file: String, expected: String) throws
     #expect(openclaw.exitCode == 1)
     #expect(openclaw.stdout.contains("\"decision\":\"deny\""))
     #expect(openclaw.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(openclaw.stdout.contains("\\nwho     ask "))
+    #expect(hasOwnerStep(openclaw.stdout))
 }

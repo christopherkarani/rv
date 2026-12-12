@@ -15,9 +15,13 @@ struct StopShapeGoldenTests {
     static let voice = StopVoice(owner: OwnerName(gecos: "Chris Karani,,,")) { rule in
         switch rule.rawValue {
         case "core.git:reset-hard":
-            StopAdvice(saferCommand: "git status")
+            StopAdvice(
+                saferCommand: "git stash", harm: "throws away changes you haven't committed",
+                saferNote: "sets them aside; git stash pop brings them back")
         case "core.filesystem:rm-rf-root-home":
-            StopAdvice(whoActs: "you, in your own terminal, for your own files; an admin for system files")
+            StopAdvice(
+                whoActs: "you, in your own terminal, for your own files; an admin for system files",
+                harm: "deletes a folder outside this project")
         default:
             nil
         }

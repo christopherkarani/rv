@@ -53,7 +53,7 @@ private func expectResetHardMapperDeny(_ wire: HookWire, exit: Int32) throws {
         command: ShellCommand(rawValue: "git reset --hard")
     ))
     #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(json["next"] as? String == ownTerminalLine())
+    #expect(json["next"] as? String == "run it yourself, in your terminal; no unlock for this one · rv why")
     #expect(wire.exitCode == exit)
 }
 
@@ -62,22 +62,11 @@ private func expectResetHardMapperDeny(_ wire: HookWire, exit: Int32) throws {
 /// verdict stays ASK (pending row + TTY code); only the bytes say deny.
 private func expectResetHardAskDeny(_ wire: HookWire, exit: Int32) throws {
     let json = try denyJSON(wire.stdout)
-    let line = try #require(hostDenyText(
-        from: EvaluationResult(
-            outcome: .deny(
-                Deny(
-                    ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
-                    reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."
-                ),
-                matched: nil
-            )
-        ),
-        command: ShellCommand(rawValue: "git reset --hard")
-    ))
+    let card = resetHardAskCard()
     #expect(json["decision"] as? String == "deny")
-    #expect(json["reason"] as? String == askStop(line))
+    #expect(json["reason"] as? String == card.sharedText)
     #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(json["next"] as? String == stopWho(askStop(line)))
+    #expect(json["next"] as? String == cardNext(card))
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
     #expect(wire.stdout.contains("hostNative") == false)
     #expect(wire.exitCode == exit)
@@ -174,12 +163,13 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     // Step 8B: cwd-bound reset-hard is policy ASK; the wire renders
     // deny-with-guidance (pending row + TTY code carry the ASK).
     #expect(json["decision"] as? String == "deny")
-    #expect(json["reason"] as? String == askStop(text))
+    #expect(json["reason"] as? String == resetHardAskCard().sharedText)
     #expect(json["rule"] as? String == "core.git/reset-hard")
-    #expect(json["next"] as? String == stopWho(askStop(text)))
+    #expect(json["next"] as? String == cardNext(resetHardAskCard()))
     #expect(wire.exitCode == expected.exit)
-    #expect(text == "✕ Stopped   git reset --hard (core.git/reset-hard)\nwhy     destroys uncommitted changes\n"
-        + "who     ask your user to run it in their own terminal")
+    #expect(text == "✕ Stopped · destroys uncommitted changes\nrv stopped this. Don't retry it or a variant of it.\n"
+        + "Owner:   only your user can run it, in their own terminal.\n"
+        + "You:     run it yourself, in your terminal\n         no unlock for this one · rv why")
     #expect(text.contains("Terminal") == false)
     #expect(text.contains("allow-once") == false)
     #expect(text.components(separatedBy: "✕ Stopped").count == 2)
@@ -227,7 +217,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
     #expect(allowOnceUnlockCode(in: reason) == code)
-    #expect(json["next"] as? String == unlockLine(for: code))
+    #expect(json["next"] as? String == "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first")
     #expect(outcome.exitCode == 0)
 }
 
@@ -424,7 +414,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let wire = try await runHook(stdin: try grokFixture("deny-reason-is-one-line.json"))
     try expectResetHardAskDeny(wire, exit: expected.exit)
     let parsed = try grokDenyObject(wire.stdout)
-    #expect(parsed.reason.split(separator: "\n").count == 3)
+    #expect(parsed.reason.split(separator: "\n").count == 4)
     #expect(parsed.reason.contains("═") == false)
     #expect(parsed.reason.contains("\u{001B}") == false)
 }
@@ -622,7 +612,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     #expect(json["rule"] as? String == "core.git/reset-hard")
     #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("\\nwho     ask "))
+    #expect(wire.stdout.contains("\\nYou:     "))
     #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
     #expect(wire.stdout.contains("hostNative") == false)
@@ -670,7 +660,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     #expect(json["rule"] as? String == "core.git/reset-hard")
     #expect(wire.exitCode == 1)
-    #expect(wire.stdout.contains("\\nwho     ask "))
+    #expect(wire.stdout.contains("\\nYou:     "))
     #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
     #expect(wire.stdout.contains("hostNative") == false)
@@ -717,7 +707,8 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let json = try denyJSON(wire.stdout)
     // Step 8B: cwd-bound reset-hard is policy ASK; the wire renders
     // block-with-guidance (pending row + TTY code carry the ASK).
-    let askLine = askStop(text)
+    _ = text
+    let askLine = resetHardAskCard().sharedText
     #expect(json["decision"] as? String == "block")
     #expect(json["reason"] as? String == askLine)
     #expect(json["permissionDecision"] == nil)
@@ -747,7 +738,8 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
         #expect(wire.stdout.contains("\"permissionDecision\":\"deny\"") == false)
         #expect(wire.stderr.isEmpty == false)
         #expect(wire.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
-        #expect(wire.stderr.trimmingCharacters(in: .whitespacesAndNewlines) == askStop(text))
+        _ = text
+        #expect(wire.stderr.trimmingCharacters(in: .whitespacesAndNewlines) == resetHardAskCard().sharedText)
     }
 }
 
@@ -809,8 +801,9 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     // carries the deny line plus the approval-pending guidance, and the
     // agent message tells the agent to retry after human approval.
     #expect(json["permission"] as? String == "deny")
-    #expect(json["user_message"] as? String == askStop(text))
-    #expect(json["agent_message"] as? String == askStop(text))
+    _ = text
+    #expect(json["user_message"] as? String == resetHardAskCard().personText)
+    #expect(json["agent_message"] as? String == resetHardAskCard().agentText)
     #expect(json["permissionDecision"] == nil)
     #expect(json["decision"] == nil)
     #expect(wire.stdout.contains("\"permissionDecision\":\"deny\"") == false)
@@ -962,8 +955,8 @@ private func assertClaudeAskDenyWire(stdout: String, exitCode: Int32) throws {
     )
     let output = try #require(json["hookSpecificOutput"] as? [String: Any])
     #expect(output["permissionDecision"] as? String == "deny")
-    #expect((json["systemMessage"] as? String)?.contains("\nwho     ask ") == true)
-    #expect((output["permissionDecisionReason"] as? String)?.contains("\nwho     ask ") == true)
+    #expect((json["systemMessage"] as? String)?.contains("\n  You    ") == true)
+    #expect((output["permissionDecisionReason"] as? String)?.hasPrefix("rv stopped this") == true)
     #expect(output["ruleId"] as? String == "core.git:reset-hard")
     #expect(exitCode == 0)
     #expect(stdout.contains("hostNative") == false)
