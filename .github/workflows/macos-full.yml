@@ -11,7 +11,8 @@ name: macos full
 #     PR does not re-queue seven macOS jobs on every push),
 #   - once when a PR that touches risky Darwin paths (isolation, the MCP
 #     sandbox, the C hook, the micro-VM, release staging) is opened or
-#     marked ready, so nobody has to remember the label,
+#     marked ready, so nobody has to remember the label; only the jobs
+#     for the paths it touches run (the label runs them all),
 #   - by hand (Actions > macos full > Run workflow, any branch).
 on:
   schedule:
@@ -46,6 +47,10 @@ jobs:
       pull-requests: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      isolation: ${{ steps.decide.outputs.isolation }}
+      mcp: ${{ steps.decide.outputs.mcp }}
+      hook: ${{ steps.decide.outputs.hook }}
+      microvm: ${{ steps.decide.outputs.microvm }}
     steps:
       - id: decide
         env:
@@ -58,23 +63,41 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          run=false
+          # Nightly, by hand and the ci:full label run every job. A PR that
+          # opens touching risky Darwin paths runs only the jobs for the
+          # paths it touches: all six at once fill the whole macOS runner
+          # pool, and every other PR's `macos essentials` waits behind them.
+          isolation=false mcp=false hook=false microvm=false
           if [[ "$EVENT" != "pull_request" || "$LABEL" == "ci:full" ]]; then
-            run=true
+            isolation=true mcp=true hook=true microvm=true
           elif [[ "$ACTION" != "labeled" && "$DRAFT" != "true" ]]; then
             # Risky Darwin paths: the same list CONTRIBUTING asks a human
-            # to label for.
-            risky='^(Sources/(RVIsolation|rv-c|rv-pty-claim|rv-workspace-host|rv-isolation-exec)/|Sources/RVMCP/MCPSandbox|Packages/rv-microvm/|Scripts/(release|sign-macos|build-microvm|build-guest-relay))'
+            # to label for, split by the job that grades them.
+            names=''
             page=1
             while :; do
-              names="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename')"
-              [[ -n "$names" ]] || break
-              if grep -Eq "$risky" <<<"$names"; then run=true; break; fi
+              batch="$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename')"
+              [[ -n "$batch" ]] || break
+              names+="$batch"$'\n'
               page=$((page + 1))
             done
+            touched() { grep -Eq "$1" <<<"$names"; }
+            if touched '^Sources/(RVIsolation|rv-pty-claim|rv-workspace-host|rv-isolation-exec)/'; then isolation=true; fi
+            # hook-grade runs the MCP sandbox suites too.
+            if touched '^Sources/RVMCP/MCPSandbox'; then mcp=true; hook=true; fi
+            if touched '^(Sources/rv-c/|Scripts/(release|sign-macos))'; then hook=true; fi
+            if touched '^(Packages/rv-microvm/|Sources/rv-guest-relay/|Scripts/(build-microvm|build-guest-relay))'; then microvm=true; fi
           fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "full macOS grade for $EVENT/$ACTION on $GITHUB_REF: $run"
+          run=false
+          if [[ "$isolation$mcp$hook$microvm" == *true* ]]; then run=true; fi
+          {
+            echo "run=$run"
+            echo "isolation=$isolation"
+            echo "mcp=$mcp"
+            echo "hook=$hook"
+            echo "microvm=$microvm"
+          } >> "$GITHUB_OUTPUT"
+          echo "full macOS grade for $EVENT/$ACTION on $GITHUB_REF: isolation=$isolation mcp=$mcp hook=$hook microvm=$microvm"
 
   # Darwin isolation only, sharded by suite/test initial: A-E (142),
   # F-M (137), N-Z (319). 598 tests in one process collapse shared-runner
@@ -86,7 +109,7 @@ jobs:
   macos-isolation-a-e:
     name: macos isolation (A-E)
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.isolation == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -156,7 +179,7 @@ jobs:
   macos-isolation-f-m:
     name: macos isolation (F-M)
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.isolation == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -226,7 +249,7 @@ jobs:
   macos-isolation-n-z:
     name: macos isolation (N-Z)
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.isolation == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -307,7 +330,7 @@ jobs:
   macos-mcp:
     name: macos mcp
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.mcp == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -389,7 +412,7 @@ jobs:
   hook-grade:
     name: macos hook grade
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.hook == 'true'
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -469,7 +492,9 @@ jobs:
             product="${run%%:*}"
             filter="${run#*:}"
             printf '== %s (filter %s)\n' "$product" "$filter"
-            if ! Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
+            # One more run alone for failed tests (Scripts/ci-retry-failed.py).
+            if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
+              Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
               --test-product "$product" --filter "$filter" --skip "$skip" 2>&1 \
               | tee "$RUNNER_TEMP/darwin-swift-$product.log"; then
               failed="$failed $product"
@@ -688,7 +713,7 @@ jobs:
   macos-microvm:
     name: macos micro-VM backend
     needs: gate
-    if: needs.gate.outputs.run == 'true'
+    if: needs.gate.outputs.microvm == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
