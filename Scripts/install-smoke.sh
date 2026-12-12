@@ -200,7 +200,7 @@ done
 
 "$BIN/rv-cli" --help >"$WORK/help.log" 2>&1 \
   || fail "staged rv-cli --help exited $?"
-grep -q 'setup' "$WORK/help.log" || fail "staged rv-cli --help has no setup"
+grep -q 'undo' "$WORK/help.log" || fail "staged rv-cli --help has no undo"
 "$BIN/rvd" --version >"$WORK/version.log" 2>&1 \
   || fail "staged rvd --version exited $?"
 grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' "$WORK/version.log" \
