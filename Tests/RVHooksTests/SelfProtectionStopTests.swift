@@ -89,7 +89,10 @@ struct SelfProtectionStopTests {
 
     /// Acceptance: one instruction, the rule id, never an unlock or
     /// allow-once for the agent itself.
-    @Test(arguments: ["rv uninstall", "rv allowlist add 'git push'", "rv allow-once abc123", "rv packs disable core.git"])
+    @Test(arguments: [
+        "rv uninstall", "rv allowlist add 'git push'", "rv allow-once abc123", "rv packs disable core.git",
+        "rv unlock abc123 --always",
+    ])
     func everySelfProtectionStop_hasOneWhoAndNoWayPast(_ command: String) throws {
         let text = try #require(Self.text(command))
         #expect(text.contains("(rv.indeterminate/selfProtection)"))
@@ -140,7 +143,7 @@ struct SelfProtectionStopTests {
             path: FileToolPath(rawValue: "/Users/c/.config/rv/secrets.json"),
             deny: Deny(ruleID: rule, reason: "rv's own config holds its policy and keys."),
             voice: Self.chris)
-        #expect(text.contains("\nsafer   rv secrets list\n"))
+        #expect(text.contains("\nDo now:  rv secrets list\n"))
     }
 
     /// rv's own advice is vetted like a pack's: refused, it is not shown.

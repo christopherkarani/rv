@@ -221,5 +221,5 @@ func openCodeDecode_emptySessionIsNil(_ stdin: String) {
     #expect(wire.stdout.isEmpty == false)
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\\nwho     ask "))
+    #expect(hasOwnerStep(wire.stdout))
 }

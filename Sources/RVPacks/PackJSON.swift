@@ -120,6 +120,8 @@ struct DestructiveFile: Decodable {
     var reason: String?
     var saferCommand: String?
     var whoActs: String?
+    var harm: String?
+    var saferNote: String?
     var examples: ExamplesFile?
 
     enum CodingKeys: String, CodingKey {
@@ -131,6 +133,8 @@ struct DestructiveFile: Decodable {
         case reason
         case saferCommand = "safer_command"
         case whoActs = "who_acts"
+        case harm
+        case saferNote = "safer_note"
         case examples
     }
 
@@ -154,6 +158,8 @@ struct DestructiveFile: Decodable {
         // An empty value says nothing; it must not render as advice.
         saferCommand = try container.decodeIfPresent(String.self, forKey: .saferCommand).flatMap(nonBlank)
         whoActs = try container.decodeIfPresent(String.self, forKey: .whoActs).flatMap(nonBlank)
+        harm = try container.decodeIfPresent(String.self, forKey: .harm).flatMap(nonBlank)
+        saferNote = try container.decodeIfPresent(String.self, forKey: .saferNote).flatMap(nonBlank)
         examples = try container.decodeIfPresent(ExamplesFile.self, forKey: .examples)
     }
 }
@@ -223,6 +229,8 @@ public enum PackJSON {
                 ruleID: RuleID(pack: packID, pattern: row.name),
                 saferCommand: row.saferCommand,
                 whoActs: row.whoActs,
+                harm: row.harm,
+                saferNote: row.saferNote,
                 examples: RuleExamples(
                     stop: row.examples?.stop ?? [],
                     allow: row.examples?.allow ?? []

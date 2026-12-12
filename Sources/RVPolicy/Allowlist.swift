@@ -18,6 +18,11 @@ public struct AllowlistEntry: Equatable, Sendable {
     /// assignments, argv0 path) for `.exactCommand` entries. Nil for rule
     /// entries and legacy rows; see `matches`.
     public var invocationDigest: ContentPayloadDigest?
+    /// `rv unlock CODE --always`: the repository root (absolute) this
+    /// exception holds in. It lets the command run only from that folder or
+    /// one inside it; a call with no working directory never matches. Nil
+    /// holds everywhere, as before.
+    public var repo: String?
 
     public init(
         selector: AllowlistSelector,
@@ -25,7 +30,8 @@ public struct AllowlistEntry: Equatable, Sendable {
         addedAt: Date,
         expiresAt: Date? = nil,
         maskedPayloadDigest: ContentPayloadDigest? = nil,
-        invocationDigest: ContentPayloadDigest? = nil
+        invocationDigest: ContentPayloadDigest? = nil,
+        repo: String? = nil
     ) {
         self.selector = selector
         self.reason = reason
@@ -33,6 +39,37 @@ public struct AllowlistEntry: Equatable, Sendable {
         self.expiresAt = expiresAt
         self.maskedPayloadDigest = maskedPayloadDigest
         self.invocationDigest = invocationDigest
+        self.repo = repo
+    }
+
+    /// Whether this entry holds for a call made in `cwd`: always, without a
+    /// repo; otherwise only in the repo folder or one inside it, compared
+    /// path component by path component after `.` and `..` are resolved.
+    public func holds(in cwd: WorkingDirectory?) -> Bool {
+        guard let repo else { return true }
+        guard let cwd else { return false }
+        return AllowlistEntry.isInside(cwd.rawValue, folder: repo)
+    }
+
+    /// `path` is `folder` or inside it. Both must be absolute.
+    public static func isInside(_ path: String, folder: String) -> Bool {
+        guard path.hasPrefix("/"), folder.hasPrefix("/") else { return false }
+        let inner = components(path)
+        let outer = components(folder)
+        guard outer.isEmpty == false, inner.count >= outer.count else { return false }
+        return Array(inner.prefix(outer.count)) == outer
+    }
+
+    private static func components(_ path: String) -> [String] {
+        var parts: [String] = []
+        for part in path.split(separator: "/", omittingEmptySubsequences: true) {
+            switch part {
+            case ".": continue
+            case "..": if parts.isEmpty == false { parts.removeLast() }
+            default: parts.append(String(part))
+            }
+        }
+        return parts
     }
 
     public func isActive(at now: Date) -> Bool {
@@ -58,13 +95,15 @@ public struct AllowlistSnapshot: Equatable, Sendable {
         matchingView: MatchingView,
         now: Date,
         maskedSegments: [String]? = nil,
-        invocationPrefix: [String]? = nil
+        invocationPrefix: [String]? = nil,
+        cwd: WorkingDirectory? = nil
     ) -> Bool {
         if blocked.matches(matchingView) {
             return false
         }
         return entries.contains { entry in
             guard entry.isActive(at: now) else { return false }
+            guard entry.holds(in: cwd) else { return false }
             switch entry.selector {
             case .rule(let allowed):
                 return ruleID == allowed
@@ -112,6 +151,8 @@ public enum AllowlistParseError: Error, Sendable, Equatable {
     case bothSelectors
     case invalidRule(String)
     case invalidDate(String)
+    /// A `repo` that is not an absolute folder below `/`, or on a rule entry.
+    case invalidRepo(String)
 }
 
 /// Accepts T1 colon form or display slash form; stores canonical `RuleID`.
@@ -155,6 +196,9 @@ public enum AllowlistTOML {
             }
             if let digest = entry.invocationDigest {
                 lines.append("invocation_digest = \"\(escapeTOMLString(digest.rawValue))\"")
+            }
+            if let repo = entry.repo {
+                lines.append("repo = \"\(escapeTOMLString(repo))\"")
             }
             lines.append("reason = \"\(escapeTOMLString(entry.reason))\"")
             lines.append("added_at = \"\(formatter.string(from: entry.addedAt))\"")
@@ -200,6 +244,7 @@ public enum AllowlistTOML {
         var expiresAtRaw: String?
         var payloadDigest: String?
         var invocationDigest: String?
+        var repo: String?
         for rawLine in block.split(separator: "\n", omittingEmptySubsequences: false) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("#") || line == "[[allow]]" { continue }
@@ -214,6 +259,7 @@ public enum AllowlistTOML {
             case "expires_at": expiresAtRaw = value
             case "payload_digest": payloadDigest = value
             case "invocation_digest": invocationDigest = value
+            case "repo": repo = value
             default:
                 throw AllowlistParseError.invalidTOML
             }
@@ -224,12 +270,17 @@ public enum AllowlistTOML {
         let selector: AllowlistSelector
         switch (rule, exact) {
         case (let rule?, nil):
+            // A repo scope holds only an exact command.
+            if repo != nil { throw AllowlistParseError.invalidRepo(repo ?? "") }
             guard let ruleID = parseAllowlistRuleID(rule) else {
                 throw AllowlistParseError.invalidRule(rule)
             }
             selector = .rule(ruleID)
         case (nil, let exact?):
             selector = .exactCommand(MatchingView(exact))
+            if let repo, repo.hasPrefix("/") == false || repo == "/" {
+                throw AllowlistParseError.invalidRepo(repo)
+            }
         case (nil, nil):
             throw AllowlistParseError.missingSelector
         case (.some, .some):
@@ -259,7 +310,8 @@ public enum AllowlistTOML {
             addedAt: addedAt,
             expiresAt: expiresAt,
             maskedPayloadDigest: payloadDigest.map(ContentPayloadDigest.init(rawValue:)),
-            invocationDigest: invocationDigest.map(ContentPayloadDigest.init(rawValue:))
+            invocationDigest: invocationDigest.map(ContentPayloadDigest.init(rawValue:)),
+            repo: repo
         )
     }
 }

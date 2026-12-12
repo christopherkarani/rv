@@ -91,14 +91,16 @@ public struct ClaudeHostCodec: HostCodec {
         if let matched = presentation.matched {
             return HookWire(
                 stdout: claudeRichDenyJSON(
-                    hostDenyText: presentation.reason,
+                    personText: presentation.personText,
+                    agentText: presentation.agentText,
                     match: matched
                 ),
                 exitCode: host.denyExitCode
             )
         }
         return HookWire(
-            stdout: claudeIndeterminateDenyJSON(reason: presentation.reason),
+            stdout: claudeIndeterminateDenyJSON(
+                personText: presentation.personText, agentText: presentation.agentText),
             exitCode: host.denyExitCode
         )
     }

@@ -182,7 +182,7 @@ func museEncodeDeny_blankReasonFallsBackToGuidance(_ blank: String) throws {
         reason: hostDenyLine(command: command, deny: deny, kind: .ask(recorded: true))
     )
     #expect(HostNativeAsk.leftoverAskIsPermit == false)
-    #expect(wire.stdout.contains("\\nwho     ask "))
+    #expect(hasOwnerStep(wire.stdout))
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
     #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false)
 }

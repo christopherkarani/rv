@@ -60,8 +60,11 @@ final class BundledStopAdvice: Sendable {
               let document = try? PackRegistry.loadDocument(pack)
         else { return [:] }
         var advice: [RuleID: StopAdvice] = [:]
-        for guidance in document.guidance where guidance.saferCommand != nil || guidance.whoActs != nil {
-            advice[guidance.ruleID] = StopAdvice(saferCommand: guidance.saferCommand, whoActs: guidance.whoActs)
+        for guidance in document.guidance
+        where guidance.saferCommand != nil || guidance.whoActs != nil || guidance.harm != nil {
+            advice[guidance.ruleID] = StopAdvice(
+                saferCommand: guidance.saferCommand, whoActs: guidance.whoActs, harm: guidance.harm,
+                saferNote: guidance.saferNote)
         }
         return advice
     }

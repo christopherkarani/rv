@@ -145,6 +145,24 @@ enum AllowOnceCLI {
         client: ServiceClient? = nil,
         readOwnerProof: @Sendable (String) async throws -> OwnerProof? = CLIOwnerAuth.ownerProofForAttestation(reason:)
     ) async throws -> (row: AllowOnceListRow, epochChanged: Bool) {
+        let redeemed = try await redeem(
+            code: code, tty: tty, robot: robot, store: store, now: now, always: nil, client: client,
+            readOwnerProof: readOwnerProof)
+        return (redeemed.row, redeemed.epochChanged)
+    }
+
+    /// `always`: the home folder, for `rv unlock CODE --always` (see
+    /// `AlwaysAllowCLI`); nil redeems once only.
+    static func redeem(
+        code: String,
+        tty: TTYCapability,
+        robot: Bool,
+        store: AllowOnceStore,
+        now: Date,
+        always home: HomeDirectory?,
+        client: ServiceClient? = nil,
+        readOwnerProof: @Sendable (String) async throws -> OwnerProof? = CLIOwnerAuth.ownerProofForAttestation(reason:)
+    ) async throws -> Redeemed {
         guard allowsInteractiveAllowOnce(tty) else { throw AllowOnceError.ttyRequired }
         guard robot == false else { throw AllowOnceError.robotRefused }
         let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -164,12 +182,14 @@ enum AllowOnceCLI {
                 throw AllowOnceError.redemptionChanged
             }
             let row = try await store.redeem(code: code, tty: tty, now: now, robot: robot)
-            return (row, false)
+            return Redeemed(row: row, epochChanged: false)
         }
+        // `--always`: refuse what rv never always-allows before any prompt.
+        let alwaysRepo = try home.map { try AlwaysAllowCLI.precheck(peeked.row, home: $0) }
         guard await store.reserveLAPrompt(now: now) else {
             throw AllowOnceAuthError.throttled
         }
-        try CLIOwnerAuth.beginRedeem(code: normalized)
+        try CLIOwnerAuth.beginRedeem(code: normalized, notice: home == nil)
         let service = client ?? OwnerConfirmation.defaultClient()
         guard let rechecked = await store.validatePending(code: code, now: now),
             Self.redemptionUnchanged(before: peeked, after: rechecked)
@@ -184,7 +204,8 @@ enum AllowOnceCLI {
             // M-07: the rechecked row's payload digest binds the planted
             // grant to the reviewed hidden payload (digest only — exact
             // segments never cross IPC). Nil rows plant unbound.
-            payloadDigest: rechecked.payloadDigest.map(ContentPayloadDigest.init(rawValue:))
+            payloadDigest: rechecked.payloadDigest.map(ContentPayloadDigest.init(rawValue:)),
+            always: alwaysRepo == nil ? nil : true
         )
         var attested = await service.attestTTYRedemption(params)
         // Linux: rvd answers the first ask with its own description of the
@@ -201,6 +222,10 @@ enum AllowOnceCLI {
             reply = response
             if response.notShowable == true {
                 throw AllowOnceAttestError.notShowable
+            }
+            if let refused = response.alwaysRefused {
+                // Nothing saved or planted; the pending code stays live.
+                throw AlwaysAllowCLI.Refused(refusal: refused)
             }
             if let refused = response.ownerCheck {
                 // Nothing planted; the pending code stays live.
@@ -222,7 +247,9 @@ enum AllowOnceCLI {
                     expectedFingerprint: rechecked.fingerprint,
                     expectedPayloadDigest: rechecked.payloadDigest
                 )) ?? rechecked.row
-                return (row, changed)
+                return Redeemed(
+                    row: row, epochChanged: changed, alwaysRepo: response.alwaysRepo,
+                    alwaysSeconds: response.alwaysSeconds, alwaysCommand: response.alwaysCommand)
             }
         case .failure(let error):
             switch error {
@@ -241,12 +268,16 @@ enum AllowOnceCLI {
                 expectedFingerprint: rechecked.fingerprint,
                 expectedPayloadDigest: rechecked.payloadDigest
             )
-            return (row, changed)
+            return Redeemed(
+                row: row, epochChanged: changed, alwaysRepo: reply.alwaysRepo, alwaysSeconds: reply.alwaysSeconds,
+                alwaysCommand: reply.alwaysCommand)
         } catch {
             // Attestation planted: the flip is display-only. A failure
             // here (file swap/lock race in the millisecond window) is a
             // projection gap, not a grant failure.
-            return (rechecked.row, changed)
+            return Redeemed(
+                row: rechecked.row, epochChanged: changed, alwaysRepo: reply.alwaysRepo,
+                alwaysSeconds: reply.alwaysSeconds, alwaysCommand: reply.alwaysCommand)
         }
     }
 
@@ -396,6 +427,11 @@ struct AllowOnceRedeem: AsyncParsableCommand {
     @Argument(help: "Six-character allow-once code.")
     var code: String?
 
+    @Flag(
+        name: .customLong("always"),
+        help: "Also always allow exactly this command in the repo the stop came from.")
+    var always = false
+
     @OptionGroup
     var format: FormatFlags
 
@@ -413,6 +449,10 @@ struct AllowOnceRedeem: AsyncParsableCommand {
             )
         }
         let ctx = CommandContext.current(command: "allow-once", format: format)
+        if always {
+            try await AlwaysAllowRun.run(code: code, ctx: ctx)
+            return
+        }
         do {
             let redeemed = try await AllowOnceCLI.redeem(
                 code: code,

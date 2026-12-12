@@ -660,7 +660,7 @@ public actor ServiceRuntime {
             }
         }
         // Both platforms: only a code rvd issued, matching every field.
-        let description: String
+        let description: String, always: AlwaysAllowRedeem.Plan?
         switch await redemptionDescription(params) {
         case .notIssued:
             return .error(.allowOnceNotFound)
@@ -669,13 +669,15 @@ public actor ServiceRuntime {
             return .attestTTYRedemption(AttestTTYRedemptionReply(
                 planted: false, epoch: grants.epoch.uuidString,
                 ownerCheck: ConfirmOwnerActionReply(outcome: .unavailable), notShowable: true))
-        case .found(_, redeemed: true):
+        case .alwaysRefused(let why):
+            return alwaysRefusal(why)
+        case .found(_, redeemed: true, _):
             // Already planted in this rvd lifetime: answer the retry
             // without a second prompt.
             return .attestTTYRedemption(AttestTTYRedemptionReply(
                 planted: false, epoch: grants.epoch.uuidString))
-        case .found(let text, redeemed: false):
-            description = text
+        case .found(let text, redeemed: false, let plan):
+            (description, always) = (text, plan)
         }
         let verdict = await ownerPresence.confirmRedemption(
             description, proof: params.ownerProof, context: context)
@@ -694,9 +696,7 @@ public actor ServiceRuntime {
         }
         // The audit names the redeem, never the command: the audit log is a
         // same-user file, like the pending file that keeps only its head.
-        let recorded = await OwnerPresence.audit(
-            summary: "redeem allow-once code", approved: approved, outcome: outcome,
-            context: context, home: configHome)
+        let recorded = await auditRedeem(always: always != nil, approved: approved, outcome: outcome, context: context)
         if case .denied(let reply) = verdict {
             // The owner check ran and refused: tell the CLI why.
             return .attestTTYRedemption(AttestTTYRedemptionReply(
@@ -709,6 +709,9 @@ public actor ServiceRuntime {
                 ownerCheck: ConfirmOwnerActionReply(outcome: .auditUnwritable)))
         }
         let now = clock()
+        // `--always`: the exception first; one rvd could not write plants nothing.
+        let saved = always.map { AlwaysAllowRedeem.save($0, directory: allowOnce.baseDirectory, now: now) }
+        if case .some(nil) = saved { return alwaysRefusal(.notSaved) }
         switch await grants.plant(
             fingerprint: params.fingerprint,
             cwd: params.cwd,
@@ -723,12 +726,13 @@ public actor ServiceRuntime {
             // a plant of its own (the menu bar's K2 `projectRedeemed`).
             return .attestTTYRedemption(AttestTTYRedemptionReply(
                 planted: true, epoch: grants.epoch.uuidString,
-                presence: ownerPresence.promptsItself ? .daemonPrompt : .password
+                presence: ownerPresence.promptsItself ? .daemonPrompt : .password,
+                alwaysRepo: always?.repo, alwaysSeconds: saved ?? nil, alwaysCommand: always?.shownCommand
             ))
         case .alreadyRedeemed:
             await allowOnce.markIssuedRedeemed(codeHash: params.codeHash.rawValue)
             return .attestTTYRedemption(AttestTTYRedemptionReply(
-                planted: false, epoch: grants.epoch.uuidString
+                planted: false, epoch: grants.epoch.uuidString, alwaysRepo: always?.repo, alwaysSeconds: saved ?? nil, alwaysCommand: always?.shownCommand
             ))
         case .refused:
             return denied()
@@ -792,34 +796,6 @@ public actor ServiceRuntime {
         } catch {
             return .error(.authorizationDenied)
         }
-    }
-
-    private enum RedemptionLookup: Equatable {
-        /// rvd has nothing it can vouch for: no prompt is shown.
-        case notIssued
-        /// rvd knows the code but cannot show all of it: no prompt is shown.
-        case notShowable
-        case found(String, redeemed: Bool)
-    }
-
-    /// rvd's own prompt text for this redeem.
-    ///
-    /// The only source is a code rvd issued, on a hook deny or on an
-    /// owner-approved `rv allow-once mint`: rvd kept the exact command text
-    /// in memory, and every field of the request must match what it issued.
-    /// A row in the same-user pending file that rvd did not issue (written
-    /// by the agent, or from before an rvd restart) is not found, whatever
-    /// the caller's role: rvd cannot vouch for its text.
-    private func redemptionDescription(_ params: AttestTTYRedemptionParams) async -> RedemptionLookup {
-        guard let issued = await allowOnce.issued(codeHash: params.codeHash.rawValue, now: clock()),
-            issued.fingerprint == params.fingerprint, issued.cwd == params.cwd,
-            issued.payloadDigest == params.payloadDigest
-        else { return .notIssued }
-        guard let command = issued.command,
-            let text = AllowOncePromptText.reason(
-                command: command, cwd: issued.cwd, ruleID: issued.ruleID, code: issued.code.rawValue)
-        else { return .notShowable }
-        return .found(text, redeemed: issued.redeemed)
     }
 
     public func evaluate(_ request: EvaluationRequest, cwd: WorkingDirectory? = nil) async -> EvaluateReply {

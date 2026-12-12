@@ -278,6 +278,12 @@ struct SelfProtectionGuardTests {
         "rv unlock a1b2c3",
         "rv unlock",
         "rv unlock --json a1b2c3",
+        // `--always` saves an exception too: the same stop as `rv unlock`.
+        "rv unlock a1b2c3 --always",
+        "rv unlock --always a1b2c3",
+        "rv allow-once a1b2c3 --always",
+        "rv unlock --always",
+        "bash -c 'rv unlock a1b2c3 --always'",
         "rv-cli unlock redeem 123456",
         "rv watch claude",
         "rv watch --json claude",
