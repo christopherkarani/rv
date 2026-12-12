@@ -166,6 +166,15 @@ extension SetupRun {
                 )
             case .openCodeAskPackage:
                 wrote = try writeOpenCodeTuiAskPackage(layout: layout, files: files)
+            case .openCodeTuiPart(let directory):
+                var any = false
+                for (name, contents) in try OpenCodeTuiPart.contents() {
+                    let path = directory + "/" + name
+                    if try writeOwned(path: path, contents: contents, existingData: files.readData(path), files: files) {
+                        any = true
+                    }
+                }
+                wrote = any
             case .codexHooksJSON(let adapterPath, let hooksPath):
                 guard let interpreter else { throw SetupError.hostHookWriteFailed(host) }
                 wrote = try writeCodexHooksJSON(

@@ -168,6 +168,18 @@ struct BoxOpenCodeTests {
         #expect(try #require(plan.home.file(BoxOpenCodeHome.pluginPath)).rvOwned)
     }
 
+    /// The TUI part beside it: OpenCode's `tui` entry of the directory
+    /// (no package.json `exports`, so `tui.js` at its root).
+    @Test func theTuiPartIsStagedBesideThePlugin() throws {
+        let plan = Self.plan()
+        let tui = try #require(plan.home.file(BoxOpenCodeHome.pluginTuiPath))
+        #expect(BoxOpenCodeHome.pluginTuiPath == ".config/opencode/plugins/rv/tui.js")
+        let text = String(decoding: tui.contents, as: UTF8.self)
+        #expect(text.contains("export default { id: \"rv\", setup };"))
+        #expect(text.contains("\"sidebar.content\""))
+        #expect(tui.rvOwned)
+    }
+
     @Test func theContextSaysBoxModeWithHooksKeysAndStandIns() throws {
         let cage = try #require(BoxAgentLaunchPlanTests.json(Self.plan().home.file(BoxOpenCodeHome.contextPath)))
         #expect(cage["mode"] as? String == "box")
