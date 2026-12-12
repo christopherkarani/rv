@@ -217,7 +217,8 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
     #expect(allowOnceUnlockCode(in: reason) == code)
-    #expect(json["next"] as? String == "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first")
+    #expect(json["next"] as? String
+        == "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first; no always for this one: it loses work")
     #expect(outcome.exitCode == 0)
 }
 

@@ -1,12 +1,14 @@
 == reset-hard, minted code
 exit 2
-stdout {"decision":"block","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nYou:     rv unlock a7c835  runs it once; rv keeps a copy first"}
+stdout {"decision":"block","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nNever ask for --always on this one.\nYou:     rv unlock a7c835  runs it once; rv keeps a copy first\n         no always for this one: it loses work"}
 stderr ✕ Stopped · throws away changes you haven't committed
 rv stopped this: it throws away changes you haven't committed.
 Do now:  git stash  (sets them aside; git stash pop brings them back)
 If Chris wants it: ask them to run  rv unlock a7c835,
          then wait with  rv wait a7c835  and run it once.
+Never ask for --always on this one.
 You:     rv unlock a7c835  runs it once; rv keeps a copy first
+         no always for this one: it loses work
 
 == rm -rf home, who_acts
 exit 2

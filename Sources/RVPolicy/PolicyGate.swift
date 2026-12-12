@@ -57,7 +57,8 @@ public enum PolicyGate {
                 matchingView: result.matchingView,
                 now: now,
                 maskedSegments: maskedSegments,
-                invocationPrefix: invocationPrefix
+                invocationPrefix: invocationPrefix,
+                cwd: cwd
             ) {
                 return allowDecision(result, override: .allowlist)
             }
@@ -69,7 +70,8 @@ public enum PolicyGate {
                     matchingView: result.matchingView,
                     now: now,
                     maskedSegments: maskedSegments,
-                    invocationPrefix: invocationPrefix
+                    invocationPrefix: invocationPrefix,
+                    cwd: cwd
                 )
                 ? withRecoveryText(result) : result
             guard cwd != nil, result.matchingView.isEmpty == false else {

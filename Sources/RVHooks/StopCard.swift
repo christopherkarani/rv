@@ -70,6 +70,8 @@ public struct StopCard: Sendable, Equatable {
     public var step: StopCardStep
     /// How far the rule may be taken past rv.
     public var reach: StopReach
+    /// The rule that stopped it (`--always` is offered by rule).
+    public var rule: RuleID
     /// Whether an unlocked run keeps an undo copy first.
     public var keepsCopy: Bool
     /// The third-try note, or nil.
@@ -120,7 +122,19 @@ public struct StopCard: Sendable, Equatable {
         switch step {
         case .unlock(let code):
             let once = keepsCopy ? "runs it once; rv keeps a copy first" : "runs it once"
-            return ["\(unlock) \(code.rawValue)\(commandGap)\(once)"]
+            let first = "\(unlock) \(code.rawValue)\(commandGap)\(once)"
+            // `--always` only where `rv unlock CODE --always` saves one
+            // (`AlwaysAllowRefusal`, through the same `StopReach`).
+            switch AlwaysAllowRefusal.refusal(for: rule) {
+            case nil:
+                return [first, "\(unlock) \(code.rawValue) --always\(commandGap)always, in this repo"]
+            case .losesWork?:
+                return [first, "no always for this one: it loses work"]
+            case .rewritesShared?:
+                return [first, "no always for this one: it rewrites a shared branch"]
+            case .some:
+                return [first]
+            }
         case .earlierCode:
             return ["the earlier code still works:\(commandGap)\(unlock) list"]
         case .approveInRV:
@@ -161,12 +175,14 @@ public struct StopCard: Sendable, Equatable {
         let tail = agentLabel("")
         switch step {
         case .unlock(let code):
-            if reach.allowsAlways {
-                lines.append("If you need it: ask \(name) to run\(commandGap)\(unlock) \(code.rawValue),")
-                lines.append(tail + "then\(commandGap)\(wait) \(code.rawValue)\(commandGap)and run it again. Don't reword it.")
+            if AlwaysAllowRefusal.refusal(for: rule) == nil {
+                lines.append("If you need it: ask \(name) to run\(commandGap)\(unlock) \(code.rawValue)")
+                lines.append(tail + "(once) or\(commandGap)\(unlock) \(code.rawValue) --always\(commandGap)(this repo), then")
+                lines.append(tail + "\(wait) \(code.rawValue)\(commandGap)and run it again. Don't reword it.")
             } else {
                 lines.append("If \(name) wants it: ask them to run\(commandGap)\(unlock) \(code.rawValue),")
                 lines.append(tail + "then wait with\(commandGap)\(wait) \(code.rawValue)\(commandGap)and run it once.")
+                lines.append("Never ask for --always on this one.")
             }
         case .earlierCode:
             lines.append("If you need it: \(earlierPendingUnlockLine(owner: owner)). Don't reword it.")
@@ -232,6 +248,7 @@ public func stopCard(
         agentHint: facts.agentHint,
         step: step,
         reach: reach,
+        rule: deny.ruleID,
         keepsCopy: reach == .losesWork && deny.ruleID.pattern != "stash-clear",
         again: stopStreakNote(voice.streak),
         owner: voice.owner
