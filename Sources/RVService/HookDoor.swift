@@ -67,11 +67,13 @@ public struct HookDoor: Sendable {
         guard deadline.permitsSideEffects() else {
             return timeoutReply(host: host, voice: world.voice)
         }
+        var lease: HookAdmission.Lease?
         if let admission {
             let admissionStart = ContinuousClock.now
             let entry = await admission.enter(until: deadline.expiresAt)
             timing.add(.admission, ContinuousClock.now - admissionStart)
-            guard entry == .admitted else {
+            lease = entry.lease
+            guard lease != nil else {
                 let load = admission.load
                 slowLog.report(
                     "rvd: hook turned away (\(entry == .busy ? "busy" : "late")): host=\(host.rawValue) "
@@ -79,7 +81,7 @@ public struct HookDoor: Sendable {
                 return timeoutReply(host: host, voice: world.voice)
             }
         }
-        defer { admission?.release() }
+        defer { if let lease { admission?.release(lease) } }
         // The slot may have come after the hook stopped waiting.
         guard deadline.permitsSideEffects() else {
             return timeoutReply(host: host, voice: world.voice)

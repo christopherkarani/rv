@@ -64,11 +64,12 @@ struct EvaluationMemoCache: Sendable {
         return namesTildeUser(command) == false
     }
 
-    /// `~name`, `~+`, `~-`: a tilde not followed by `/`, a word end or a quote.
+    /// `~name`, `~+`, `~-`, or a quote after a tilde (`~"root"`, which
+    /// normalization may unquote): a tilde not followed by `/` or a word end.
     static func namesTildeUser(_ command: String) -> Bool {
         var previousWasTilde = false
         for scalar in command.unicodeScalars {
-            if previousWasTilde, " \t\n/;|&)'\"".unicodeScalars.contains(scalar) == false { return true }
+            if previousWasTilde, " \t\n/;|&)".unicodeScalars.contains(scalar) == false { return true }
             previousWasTilde = scalar == "~"
         }
         return false

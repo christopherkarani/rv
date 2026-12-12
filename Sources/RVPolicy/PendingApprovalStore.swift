@@ -14,8 +14,8 @@ public actor PendingApprovalStore: PendingApprovalCoordinating {
     /// another process holds; past it the call throws `lockFailed` (store
     /// unavailable, fail closed). This actor runs on the cooperative pool
     /// and rvd records a host ask here on the hook path, so a lock held by
-    /// a stopped process must cost a bounded wait, never a parked pool
-    /// thread.
+    /// a stopped process holds a pool thread (sleeping between non-blocking
+    /// tries) for at most this long, never indefinitely.
     nonisolated static let lockTimeout: Duration = .seconds(2)
 
     public init(baseDirectory: URL) {

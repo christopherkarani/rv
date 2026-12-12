@@ -196,7 +196,8 @@ struct HookCutoffTests {
     }
 }
 
-/// rvd caps its hook evaluations and answers a full queue at once.
+/// rvd caps its hook evaluations, queues a burst, and never lets a hung
+/// check lock every agent out.
 @Suite("rvd under load: bounded hook admission", .timeLimit(.minutes(2)))
 struct HookAdmissionTests {
     private static let stdin = """
@@ -204,33 +205,57 @@ struct HookAdmissionTests {
     """
     private static let far = ContinuousClock.now.advanced(by: .seconds(3600))
 
-    @Test("standard limits come from the core count, with a short queue")
+    @Test("standard limits come from the core count, with a queue as deep as the transport's")
     func standardLimits() {
         let limits = HookAdmission.Limits.standard
         #expect(limits.running >= 2)
-        #expect(limits.waiting >= 4)
+        #expect(limits.waiting >= 64)
         #expect(limits.running >= ProcessInfo.processInfo.activeProcessorCount)
     }
 
     @Test("admits up to the running cap, queues up to the waiting cap, then turns away at once")
-    func fullQueueIsBusy() async {
+    func fullQueueIsBusy() async throws {
         let gate = HookAdmission(limits: .init(running: 1, waiting: 1))
-        #expect(await gate.enter(until: Self.far) == .admitted)
+        let held = try #require(await gate.enter(until: Self.far).lease)
         let queued = Task { await gate.enter(until: Self.far) }
         while gate.load.waiting < 1 { await Task.yield() }
         #expect(await gate.enter(until: Self.far) == .busy)
-        gate.release()
-        #expect(await queued.value == .admitted)
+        gate.release(held)
+        let next = try #require(await queued.value.lease)
         #expect(gate.load.running == 1)
-        gate.release()
+        gate.release(next)
         #expect(gate.load.running == 0)
-        #expect(await gate.enter(until: Self.far) == .admitted)
+        #expect(await gate.enter(until: Self.far).lease != nil)
+    }
+
+    @Test("a burst of parallel calls on an idle gate waits its turn instead of being turned away")
+    func burstQueues() async throws {
+        let gate = HookAdmission(limits: .standard)
+        let burst = gate.limits.running + 8
+        let entries = await withTaskGroup(of: HookAdmission.Entry.self) { group in
+            for _ in 0..<burst {
+                group.addTask {
+                    let entry = await gate.enter(until: Self.far)
+                    if let lease = entry.lease {
+                        try? await Task.sleep(for: .milliseconds(5))
+                        gate.release(lease)
+                    }
+                    return entry
+                }
+            }
+            var all: [HookAdmission.Entry] = []
+            for await entry in group { all.append(entry) }
+            return all
+        }
+        #expect(entries.count == burst)
+        #expect(entries.allSatisfy { $0.lease != nil })
+        #expect(gate.load.running == 0)
     }
 
     @Test("a released slot goes to the oldest waiter")
-    func firstInFirstOut() async {
+    func firstInFirstOut() async throws {
         let gate = HookAdmission(limits: .init(running: 1, waiting: 2))
-        #expect(await gate.enter(until: Self.far) == .admitted)
+        let held = try #require(await gate.enter(until: Self.far).lease)
         let order = Mutex<[Int]>([])
         let first = Task {
             let entry = await gate.enter(until: Self.far)
@@ -244,30 +269,67 @@ struct HookAdmissionTests {
             return entry
         }
         while gate.load.waiting < 2 { await Task.yield() }
-        gate.release()
-        #expect(await first.value == .admitted)
-        gate.release()
-        #expect(await second.value == .admitted)
+        gate.release(held)
+        let one = try #require(await first.value.lease)
+        gate.release(one)
+        let two = try #require(await second.value.lease)
         #expect(order.withLock { $0 } == [1, 2])
-        gate.release()
+        gate.release(two)
     }
 
     @Test("a queued call whose hook stops waiting is turned away, and leaves the queue")
-    func queuedPastTheDeadlineIsLate() async {
+    func queuedPastTheDeadlineIsLate() async throws {
         // The timer's sleep returns at once: the deadline has come.
         let gate = HookAdmission(limits: .init(running: 1, waiting: 1), sleep: { _ in })
-        #expect(await gate.enter(until: Self.far) == .admitted)
+        let held = try #require(await gate.enter(until: Self.far).lease)
         #expect(await gate.enter(until: Self.far) == .late)
         #expect(gate.load.waiting == 0)
         #expect(await gate.enter(until: .now.advanced(by: .seconds(-1))) == .late)
-        gate.release()
+        gate.release(held)
+        #expect(gate.load.running == 0)
+    }
+
+    @Test("a check hung past its deadline and grace stops counting; its late release frees nothing more")
+    func hungCheckIsReclaimed() async throws {
+        let clock = Mutex(ContinuousClock.now)
+        let gate = HookAdmission(
+            limits: .init(running: 1, waiting: 4, hungGrace: .seconds(10)), now: { clock.withLock { $0 } })
+        let deadline = clock.withLock { $0 }.advanced(by: .seconds(7))
+        let hung = try #require(await gate.enter(until: deadline).lease)
+        // Still inside its grace: the next call has to queue.
+        clock.withLock { $0 = $0.advanced(by: .seconds(16)) }
+        #expect(gate.load.running == 1)
+        // Past deadline + grace: the slot is reclaimed for the next call.
+        clock.withLock { $0 = $0.advanced(by: .seconds(2)) }
+        let fresh = try #require(await gate.enter(until: clock.withLock { $0 }.advanced(by: .seconds(7))).lease)
+        #expect(gate.abandoned == 1)
+        #expect(gate.load.running == 1)
+        // The hung check finally returns: the fresh call keeps its slot.
+        gate.release(hung)
+        #expect(gate.load.running == 1)
+        gate.release(fresh)
+        #expect(gate.load.running == 0)
+    }
+
+    @Test("a reclaimed slot goes to a waiter already in the queue")
+    func reclaimedSlotGoesToTheQueue() async throws {
+        let clock = Mutex(ContinuousClock.now)
+        let gate = HookAdmission(
+            limits: .init(running: 1, waiting: 4, hungGrace: .seconds(1)), now: { clock.withLock { $0 } })
+        _ = try #require(await gate.enter(until: clock.withLock { $0 }.advanced(by: .seconds(1))).lease)
+        let waiting = Task { await gate.enter(until: Self.far) }
+        while gate.load.waiting < 1 { await Task.yield() }
+        clock.withLock { $0 = $0.advanced(by: .seconds(3)) }
+        #expect(gate.load.running == 1) // reading the load reclaims and hands over
+        let lease = try #require(await waiting.value.lease)
+        gate.release(lease)
         #expect(gate.load.running == 0)
     }
 
     @Test("HookDoor answers a full queue with the timeout deny and evaluates nothing")
     func hookDoorTurnsAwayWhenFull() async throws {
         let gate = HookAdmission(limits: .init(running: 1, waiting: 0))
-        #expect(await gate.enter(until: Self.far) == .admitted)
+        let held = try #require(await gate.enter(until: Self.far).lease)
         let world = hookWorld(evaluate: { _, _ in
             Issue.record("a turned-away call must not evaluate")
             return EvaluationResult(outcome: .plain)
@@ -280,7 +342,7 @@ struct HookAdmissionTests {
         #expect(json["decision"] as? String == "deny")
         #expect(reply.stdout.contains("timed out"))
         #expect(lines.withLock { $0 }.contains { $0.contains("turned away (busy)") })
-        gate.release()
+        gate.release(held)
     }
 
     @Test("HookDoor releases its slot when the evaluation ends")
@@ -332,11 +394,11 @@ struct HelloFastPathTests {
     @Test("a Hello is answered while the admission gate is full")
     func helloWhileFull() async throws {
         let runtime = hookTestRuntime()
-        let held = runtime.hookAdmission.limits.running
-        for _ in 0..<held {
-            #expect(await runtime.hookAdmission.enter(until: .now.advanced(by: .seconds(60))) == .admitted)
+        var leases: [HookAdmission.Lease] = []
+        for _ in 0..<runtime.hookAdmission.limits.running {
+            leases.append(try #require(await runtime.hookAdmission.enter(until: .now.advanced(by: .seconds(60))).lease))
         }
-        defer { for _ in 0..<held { runtime.hookAdmission.release() } }
+        defer { for lease in leases { runtime.hookAdmission.release(lease) } }
         let hello = Hello(protocolName: ProtocolVersion.name, clientSemver: ProtocolVersion.serviceSemver)
         let reply = try #require(runtime.helloReply(try IPCJSON.encode(hello)))
         #expect(reply.handshakeAccepted)

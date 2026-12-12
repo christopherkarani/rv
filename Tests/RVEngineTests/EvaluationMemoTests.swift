@@ -27,6 +27,14 @@ struct EvaluationMemoTests {
         #expect(memo.packScans.count == 1)
     }
 
+    /// A deny found after an earlier segment's search ran out of time may
+    /// not be the rule a full search would have hit first: not pure.
+    @Test func aTerminalAfterAnExhaustedSearchIsNotPure() {
+        let deny = EvaluationResult(outcome: .plain)
+        #expect(PackScan.terminal(deny, singleSegment: false, exhausted: false).isPure)
+        #expect(PackScan.terminal(deny, singleSegment: false, exhausted: true).isPure == false)
+    }
+
     @Test func aRepeatedCallReusesTheScanAndKeepsTheVerdict() throws {
         var memo = EvaluationMemo()
         let first = try door("cd /x && git reset --hard", memo: &memo)

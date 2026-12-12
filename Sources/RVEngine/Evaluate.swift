@@ -115,7 +115,7 @@ private func evaluatePacks<E: PatternEngine>(
             command: request.command, memo: &memo
         )
         return floorSelfProtection(request.command, folded, memo: &memo)
-    case .terminal(let viewed, let singleSegment):
+    case .terminal(let viewed, let singleSegment, _):
         return pinBehindPackDeny(
             viewed, command: request.command,
             singleSegment: singleSegment, secretPaths: secretPaths, memo: &memo)
@@ -183,7 +183,7 @@ private func scanPacks<E: PatternEngine>(
                 ranPacks: &ranPacks
             )
             if let result, isTerminal(result.outcome) {
-                return .terminal(withMatchingView(result, matchingView), singleSegment: false)
+                return .terminal(withMatchingView(result, matchingView), singleSegment: false, exhausted: exhausted)
             }
             judged.append(JudgedSegment(text: segment, ranPacks: ranPacks))
         }
@@ -204,7 +204,7 @@ private func scanPacks<E: PatternEngine>(
     ) {
         let viewed = withMatchingView(result, matchingView)
         if isTerminal(result.outcome) {
-            return .terminal(viewed, singleSegment: segments.count <= 1)
+            return .terminal(viewed, singleSegment: segments.count <= 1, exhausted: exhausted)
         }
         return .open(viewed, exhausted: exhausted)
     }

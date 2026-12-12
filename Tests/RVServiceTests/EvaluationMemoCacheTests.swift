@@ -72,12 +72,15 @@ struct EvaluationMemoCacheTests {
     @Test func outsideTheKeyIsNeverKept() throws {
         let packs = Self.version(try PackRegistry.loadDayOne())
         var cache = EvaluationMemoCache()
-        for command in ["cat ~root/.ssh/id_rsa", "ls ~+/x", String(repeating: "a", count: 20_000)] {
+        for command in ["cat ~root/.ssh/id_rsa", "ls ~+/x", "cat ~\"root\"/.ssh/id_rsa", "cat ~'root'/x",
+                        String(repeating: "a", count: 20_000)] {
             cache.keep(EvaluationMemo(), for: Self.key(command), packs: packs, at: Self.now)
         }
         cache.keep(EvaluationMemo(enabled: false), for: Self.key("ls"), packs: packs, at: Self.now)
         #expect(cache.count == 0)
-        #expect(EvaluationMemoCache.admits("cd ~/x && ls ~ && echo '~'"))
+        #expect(EvaluationMemoCache.admits("cd ~/x && ls ~ && echo ~"))
+        // A quote after a tilde may unquote to `~user`: not kept (stricter, never wrong).
+        #expect(EvaluationMemoCache.admits("echo '~'") == false)
     }
 
     // MARK: - Through the shell door

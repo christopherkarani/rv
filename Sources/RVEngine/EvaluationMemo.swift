@@ -144,8 +144,10 @@ enum PackScan: Sendable {
     /// No pack scan ran: empty, oversize, or core packs missing.
     case settled(EvaluationResult)
     case quickRejected(MatchingView)
-    /// A pack deny or indeterminate, with its matching view attached.
-    case terminal(EvaluationResult, singleSegment: Bool)
+    /// A pack deny or indeterminate, with its matching view attached, and
+    /// whether the time budget cut an earlier search short (another rule
+    /// might have stopped it first with more time).
+    case terminal(EvaluationResult, singleSegment: Bool, exhausted: Bool)
     /// The full view's allow (hit, safe, plain), and whether the time budget
     /// cut a search short.
     case open(EvaluationResult, exhausted: Bool)
@@ -155,7 +157,11 @@ enum PackScan: Sendable {
     /// and is never remembered.
     var isPure: Bool {
         switch self {
-        case .settled(let result), .terminal(let result, _):
+        case .settled(let result):
+            if case .indeterminate = result.decision { return false }
+            return true
+        case .terminal(let result, _, let exhausted):
+            if exhausted { return false }
             if case .indeterminate = result.decision { return false }
             return true
         case .quickRejected:
