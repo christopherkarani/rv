@@ -112,6 +112,9 @@ enum GatedEffect: Sendable, Equatable {
         /// The hook call's id (`DecisionCall.current`), so the ledger row
         /// and the decision-log row name the same call. Nil off the hook path.
         var id: String?
+        /// Observed rows the lean stop list let run under guard, not watch
+        /// mode (`LeanStops`): the person's views leave them out.
+        var lean = false
 
         /// The row the rule-oriented denial ledger keeps: a rule deny as
         /// it is; the observe floor's own stop for a program rv cannot see
@@ -127,7 +130,8 @@ enum GatedEffect: Sendable, Equatable {
                 guard let rule = RuleID(rawValue: IndeterminateReason.observeUnanalyzable.rawValue) else { return nil }
                 return DenialRow(
                     at: at, host: host, tool: tool, ruleID: rule, category: .pack(rule.pack), path: path,
-                    observed: observed, wouldBe: wouldBe, indeterminate: nil, session: session, id: id
+                    observed: observed, wouldBe: wouldBe, indeterminate: nil, session: session, id: id,
+                    lean: lean
                 )
             default:
                 return nil

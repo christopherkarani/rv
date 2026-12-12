@@ -59,7 +59,7 @@ enum StatusRun {
         let agents = wiredAgents(home: home, paths: paths, pathEntries: pathEntries, fileManager: fileManager)
         let recorded = DenialLedgerPreferences.isEnabled(inConfigDirectory: configDirectory)
         let events = recorded
-            ? DenialLedger(configDirectory: configDirectory).records(asOf: now).map(event)
+            ? DenialLedger(configDirectory: configDirectory).records(asOf: now).filter { $0.lean == false }.map(event)
             : []
         let secrets = (try? SecretsConfiguration.load(configDirectory: configDirectory).get())?.secrets.count ?? 0
         let console = consoleConnected(home: home, configDirectory: configDirectory, fileManager: fileManager)

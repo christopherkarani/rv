@@ -211,13 +211,19 @@ STOP_LABELS = ("why     ", "safer   ", "who     ")
 
 
 def stop_shape_ok(reason: object) -> bool:
-    """B1: every stop is `✕ Stopped` + command + (rule id), one why of at
+    """Stop card: `✕ Stopped · <harm>` with one `You:` line. Older shape
+    (C fallback, `✕ Stopped   (rule)`): + command + (rule id), one why of at
     most nine words, at most one safer line and one again line, then exactly one who line that
     asks a person (or, from a pack, says no one acts); no line before `who`
     names an unlock."""
     if not isinstance(reason, str) or "\x1b" in reason:
         return False
     lines = reason.split("\n")
+    if lines[0].startswith("\u2715 Stopped \u00b7 "):
+        # Stop card (shared text): harm headline, agent lines, then exactly
+        # one `You:` line for the person; no allow-once wording.
+        you = [line for line in lines[1:] if line.startswith("You:     ")]
+        return len(you) == 1 and not any("allow-once" in line for line in lines)
     if len(lines) not in (3, 4, 5) or not lines[0].startswith("\u2715 Stopped   ") or not lines[0].endswith(")"):
         return False
     body = lines[1:]
