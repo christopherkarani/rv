@@ -277,16 +277,22 @@ public final class UnixEvaluateListener: Sendable {
             // Refused once rvd decided to exit: closing the connection sends
             // the client to the relaunched daemon.
             guard watchdog.beginRequest() else { return }
-            let gate = UnixReplyGate()
             let runtime = self.runtime
-            let accepted = handshakeOK
-            Task {
-                let incoming = await runtime.handleIncoming(
-                    body, handshakeOK: accepted, context: context,
-                    sameUIDSocket: context.peer != nil, receivedAt: receivedAt)
-                gate.finish(incoming)
+            let incoming: IncomingReply
+            // Hello on this thread: never behind the actor or queued evaluations.
+            if let hello = runtime.helloReply(body) {
+                incoming = hello
+            } else {
+                let gate = UnixReplyGate()
+                let accepted = handshakeOK
+                Task {
+                    let incoming = await runtime.handleIncoming(
+                        body, handshakeOK: accepted, context: context,
+                        sameUIDSocket: context.peer != nil, receivedAt: receivedAt)
+                    gate.finish(incoming)
+                }
+                incoming = gate.wait()
             }
-            let incoming = gate.wait()
             handshakeOK = incoming.handshakeAccepted
             // A reply the peer did not take within the send timeout leaves
             // the stream mid-frame: close the connection, freeing its slot.

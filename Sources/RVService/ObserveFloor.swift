@@ -38,16 +38,22 @@ enum ObserveFloor {
     /// (`runningRVDaemonPIDs` in rvd; tests substitute a table). nil from
     /// `rvdPIDs`: the process table could not be read, so a literal-pid
     /// `kill` fails closed. `provesRead` is `ObserveReadProof.proves`;
-    /// tests substitute one that counts its calls. `budget` is the wall
-    /// time the shell rule may spend reading the command's texts (rvd must
-    /// answer inside the hook's timeout, or the hook allows unchecked);
-    /// past it the command fails closed as unanalyzable.
+    /// tests substitute one that counts its calls. `budget` is the CPU
+    /// time the shell rule's thread may spend reading the command's texts
+    /// (`CheckBudget`), so a starved rvd does not floor an ordinary command;
+    /// `wallBackstop` still ends the read (nil: the serving hook call's
+    /// deadline, else `wallBackstopFallback` from the rule's start). Past
+    /// either the command fails closed as unanalyzable. `cpuNow` and
+    /// `wallNow` are the clocks; tests substitute their own.
     struct Context {
         let home: HomeDirectory?
         let cwd: WorkingDirectory?
         let rvdPIDs: () -> Set<Int32>?
         let provesRead: (ShellCommand, SemanticAnalysis) -> Bool
         let budget: Duration
+        let wallBackstop: ContinuousClock.Instant?
+        let cpuNow: () -> Duration
+        let wallNow: () -> ContinuousClock.Instant
         /// The verdict for one segment of a compound command, read on its
         /// own (the gate's pack and semantic evaluation). A pack deny ends
         /// evaluation at its segment, so `git push --force; dd
@@ -62,6 +68,9 @@ enum ObserveFloor {
             rvdPIDs: @escaping () -> Set<Int32>? = runningRVDaemonPIDs,
             provesRead: @escaping (ShellCommand, SemanticAnalysis) -> Bool = { ObserveReadProof.proves($0, analysis: $1) },
             budget: Duration = ObserveFloor.lifecycleBudget,
+            wallBackstop: ContinuousClock.Instant? = nil,
+            cpuNow: @escaping () -> Duration = ThreadCPUClock.now,
+            wallNow: @escaping () -> ContinuousClock.Instant = { .now },
             segmentVerdict: ((ShellCommand) -> EvaluationResult)? = nil
         ) {
             self.home = home
@@ -69,13 +78,32 @@ enum ObserveFloor {
             self.rvdPIDs = rvdPIDs
             self.provesRead = provesRead
             self.budget = budget
+            self.wallBackstop = wallBackstop
+            self.cpuNow = cpuNow
+            self.wallNow = wallNow
             self.segmentVerdict = segmentVerdict
         }
     }
 
-    /// Wall time the shell rule may spend reading one command's texts, a
-    /// quarter of the hook's 8 s timeout.
+    /// CPU time the shell rule may spend reading one command's texts, a
+    /// quarter of the hook's 8 s timeout. CPU, not wall: under heavy load
+    /// a wall budget ran out while rvd waited for a core, and stopped
+    /// ordinary commands as `observe.floor:unanalyzable`.
     static let lifecycleBudget = Duration.seconds(2)
+
+    /// The wall backstop when no hook call is served (`rv test`, rvd's
+    /// non-hook doors), or the CPU budget if that is longer: every read
+    /// still ends.
+    static let wallBackstopFallback = Duration.seconds(6)
+
+    /// The rule's budget, started now.
+    static func checkBudget(_ context: Context) -> CheckBudget {
+        let now = context.wallNow()
+        return CheckBudget(
+            cpu: context.budget,
+            wallDeadline: context.wallBackstop ?? CheckBudget.wallBackstop(fallback: max(wallBackstopFallback, context.budget), now: now),
+            cpuNow: context.cpuNow, wallNow: context.wallNow)
+    }
 
     enum Ruling: Equatable {
         /// Nothing holds: the door observes the verdict.
@@ -90,7 +118,8 @@ enum ObserveFloor {
 
     /// In order, first match wins:
     /// 1. the texts run out of budget: `observe.floor:unanalyzable`, read
-    ///    nothing (so does reading them past `Context.budget`, at 2 or 4);
+    ///    nothing (so does reading them past `Context.budget` or its wall
+    ///    backstop, at 2 or 4);
     /// 2. any text stops rvd or writes rv's install: "run it in Terminal";
     /// 3. the verdict is catastrophic (`ObserveCatastrophe`), or it or
     ///    the command as written touches rv's own protection: the
@@ -118,15 +147,14 @@ enum ObserveFloor {
     private static func rule(
         _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context
     ) -> Ruling {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: context.budget)
+        let budget = checkBudget(context)
         let set = observeTexts(command)
         guard set.exhausted == false else { return .enforce(unanalyzable(result, .tooLong)) }
         // The process table is read at most once per command, however many
         // texts hold a literal-pid `kill`.
         let rvdPIDs = readingOnce(context.rvdPIDs)
         for text in set.texts {
-            guard clock.now < deadline else { return .enforce(unanalyzable(result, .tooLong)) }
+            guard budget.inTime else { return .enforce(unanalyzable(result, .tooLong)) }
             if let cause = stopsOrInstalls(text, rvdPIDs: rvdPIDs, context: context) {
                 return .enforce(floored(result, cause))
             }
@@ -141,11 +169,11 @@ enum ObserveFloor {
         // (`sh -c 'git reset --hard; rm -rf /usr/*'`): each is read on its
         // own, and the first catastrophic one is enforced under its own rule.
         if case .deny = result.decision, let verdict = context.segmentVerdict {
-            guard let segments = catastropheSegments(command, inTime: { clock.now < deadline }) else {
+            guard let segments = catastropheSegments(command, inTime: { budget.inTime }) else {
                 return .enforce(unanalyzable(result, .tooLong))
             }
             for segment in segments {
-                guard clock.now < deadline else { return .enforce(unanalyzable(result, .tooLong)) }
+                guard budget.inTime else { return .enforce(unanalyzable(result, .tooLong)) }
                 let read = verdict(ShellCommand(rawValue: segment))
                 if ObserveCatastrophe.isCatastrophic(read, command: segment, home: context.home) {
                     return .enforce(read)
@@ -153,7 +181,7 @@ enum ObserveFloor {
             }
         }
         for text in set.texts where text.origin != .command {
-            guard clock.now < deadline else { return .enforce(unanalyzable(result, .tooLong)) }
+            guard budget.inTime else { return .enforce(unanalyzable(result, .tooLong)) }
             if protection.touched(by: text.raw) { return .enforce(floored(result, .feedsRV)) }
         }
         if invocationIsOpaque(command) { return .enforce(unanalyzable(result, .unresolvedProgram)) }

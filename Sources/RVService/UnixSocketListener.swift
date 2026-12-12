@@ -317,18 +317,24 @@ public final class UnixSocketListener: Sendable {
             // Refused once rvd decided to exit: closing the connection sends
             // the client to the relaunched daemon.
             guard watchdog.beginRequest() else { return }
-            let gate = DarwinReplyGate()
             let runtime = self.runtime
-            let accepted = handshakeOK
-            // Detached so a caller blocked on this reply cannot pin the
-            // cooperative pool that has to run the actor.
-            Task.detached(priority: Self.servePriority) {
-                // acceptOne already dropped every peer whose uid is not ours.
-                let incoming = await runtime.handleIncoming(
-                    body, handshakeOK: accepted, sameUIDSocket: true, receivedAt: receivedAt)
-                gate.finish(incoming)
+            let incoming: IncomingReply
+            // Hello on this thread: never behind the actor or queued evaluations.
+            if let hello = runtime.helloReply(body) {
+                incoming = hello
+            } else {
+                let gate = DarwinReplyGate()
+                let accepted = handshakeOK
+                // Detached so a caller blocked on this reply cannot pin the
+                // cooperative pool that has to run the actor.
+                Task.detached(priority: Self.servePriority) {
+                    // acceptOne already dropped every peer whose uid is not ours.
+                    let incoming = await runtime.handleIncoming(
+                        body, handshakeOK: accepted, sameUIDSocket: true, receivedAt: receivedAt)
+                    gate.finish(incoming)
+                }
+                incoming = gate.wait()
             }
-            let incoming = gate.wait()
             handshakeOK = incoming.handshakeAccepted
             // A reply the peer did not take within the send timeout leaves
             // the stream mid-frame: close the connection, freeing its slot.

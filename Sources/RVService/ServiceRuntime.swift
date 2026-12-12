@@ -28,7 +28,7 @@ public actor ServiceRuntime {
     /// request a ready door/world for a wanted set; the hook ceremony,
     /// built in `init` before `self` can be captured, shares the same
     /// module reference and reads the same live set at peek time.
-    private let compileSet: LiveCompileSet
+    let compileSet: LiveCompileSet
     let configHome: HomeDirectory?
     let allowOnce: AllowOnceStore
     /// Step 8B.1 sole grant authority: service-held memory, one instance per
@@ -39,7 +39,7 @@ public actor ServiceRuntime {
     /// Drains the hook-local evaluator's spool, one drain at a time off the
     /// cooperative pool; nil without a home.
     let hookLocalSpool: HookLocalSpoolDrainer?
-    private let clock: @Sendable () -> Date
+    let clock: @Sendable () -> Date
     /// Every hook decision, for `rv term` (`DecisionLog`). Nil outside rvd.
     private let decisionLog: DecisionLogRecorder?
     private let pendingApprovals: (any PendingApprovalCoordinating)?
@@ -61,6 +61,8 @@ public actor ServiceRuntime {
     /// `HookDeadline.budget` in rvd: only this module's internal init sets
     /// it, so no caller, request or launch environment can stretch it.
     let hookBudget: Duration
+    /// Caps hookEvaluate work; a full queue answers the timeout deny at once.
+    nonisolated let hookAdmission = HookAdmission()
     /// `policyStatus` loads: off the cooperative pool, at most two at once.
     let policyStatusService: PolicyStatusService
     /// Live events (`events`): every hook decision rvd replies with, and
@@ -197,20 +199,10 @@ public actor ServiceRuntime {
         )
     }
 
+    /// On the actor on purpose: `RVDStallGuard` pings through it. Hooks get
+    /// `helloReply`, which skips the actor.
     public func acknowledge(_ hello: Hello) -> HelloAck {
-        if hello.protocolName != ProtocolVersion.name {
-            return HelloAck(status: .skew(HelloSkewReason.protocolSkew))
-        }
-        if ProtocolVersion.isMajorSkew(
-            clientSemver: hello.clientSemver,
-            serviceSemver: ProtocolVersion.serviceSemver
-        ) {
-            return HelloAck(status: .skew(HelloSkewReason.majorVersion))
-        }
-        if !corePacksReady {
-            return HelloAck(status: .skew(HelloSkewReason.corePacksUnavailable))
-        }
-        return HelloAck(status: .ok)
+        Self.helloAck(hello, corePacksReady: corePacksReady)
     }
 
     public func handleIncoming(
@@ -221,16 +213,7 @@ public actor ServiceRuntime {
         sameUIDSocket: Bool = false,
         receivedAt: ContinuousClock.Instant? = nil
     ) async -> IncomingReply {
-        if let hello = try? IPCJSON.decode(Hello.self, from: body), hello.clientSemver.isEmpty == false {
-            let ack = acknowledge(hello)
-            let data = (try? IPCJSON.encode(ack)) ?? Data()
-            switch ack.status {
-            case .ok:
-                return IncomingReply(frame: data, handshakeAccepted: true)
-            case .skew:
-                return IncomingReply(frame: data, handshakeAccepted: false)
-            }
-        }
+        if let hello = helloReply(body) { return hello }
         if handshakeOK == false {
             return await handleUnreadyIncoming(
                 body, stdinOverlay: stdinOverlay, context: context, sameUIDSocket: sameUIDSocket,
@@ -909,14 +892,15 @@ public actor ServiceRuntime {
             // rv's own proof call (`HookProofGate`): the same decision, out of the records.
             let quiet = HookProofGate.isQuiet(host: params.host, stdin: params.stdin, home: configHome, now: clock())
             let world = HookProofGate.quieting(HookEvaluateWorld.live(
-                world: readyWorld(wanted: EvaluationWorld.walkedPackIDs(home: configHome)),
+                world: await hookReadyWorld(),
                 host: params.host, pending: pendingApprovals, clock: clock,
                 recordDecision: HookProofGate.recording(analyticsRecorder(), quiet: quiet), stdin: params.stdin
             ), quiet: quiet)
             let reply = try await HookProofGate.$quiet.withValue(quiet) {
                 try await DecisionCall.$current.withValue(call) { try await HookDoor.run(
                     host: params.host, stdin: params.stdin,
-                    world: tap.tapping(world, host: params.host, clock: clock), deadline: deadline) }
+                    world: tap.tapping(world, host: params.host, clock: clock), deadline: deadline,
+                    slowLog: .shared, admission: hookAdmission) }
             }
             if quiet, let capture = tap.capture, HookProofGate.hides(capture.result) { return .success(reply) }
             // Once, after the reply is final, off its path; rv doctor's probe stays off the feed.

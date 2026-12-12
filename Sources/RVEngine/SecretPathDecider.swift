@@ -45,12 +45,20 @@ public struct SecretPathDecider: Sendable {
     /// spelling is authoritative per candidate; an exemption on one
     /// spelling never vouches for the other.
     public func firstHit(in view: MatchingView) -> RuleMatch? {
+        var memo = EvaluationMemo()
+        return firstHit(in: view, memo: &memo)
+    }
+
+    /// `firstHit(in:)`, sharing the view's candidate scan through `memo`;
+    /// resolution and exemptions are this decider's, every time.
+    func firstHit(in view: MatchingView, memo: inout EvaluationMemo) -> RuleMatch? {
         SecretPathGuard.firstHit(
             in: view,
             catalog: catalog,
             includeMetadata: includeMetadata,
             resolution: resolution,
-            exempts: { path, rule in allowPaths.exempts(path, rule: rule, home: home) }
+            exempts: { path, rule in allowPaths.exempts(path, rule: rule, home: home) },
+            memo: &memo
         )
     }
 
@@ -58,13 +66,18 @@ public struct SecretPathDecider: Sendable {
     /// hits. Deny and indeterminate outcomes are a floor and pass
     /// through untouched.
     public func fold(_ result: EvaluationResult) -> EvaluationResult {
+        var memo = EvaluationMemo()
+        return fold(result, memo: &memo)
+    }
+
+    func fold(_ result: EvaluationResult, memo: inout EvaluationMemo) -> EvaluationResult {
         switch result.outcome {
         case .quickRejected, .plain, .safeOnly, .hit:
             break
         case .deny, .indeterminate:
             return result
         }
-        guard let matched = firstHit(in: result.matchingView) else {
+        guard let matched = firstHit(in: result.matchingView, memo: &memo) else {
             return result
         }
         return EvaluationResult(
@@ -81,18 +94,24 @@ public struct SecretPathDecider: Sendable {
     /// (`grep "k" ".env"`, `jq . .env`). The deny keeps the matching view and
     /// never quotes the unmasked text.
     public func fold(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult {
+        var memo = EvaluationMemo()
+        return fold(result, command: command, memo: &memo)
+    }
+
+    /// `fold(_:command:)` with one call's `memo`.
+    func fold(_ result: EvaluationResult, command: ShellCommand, memo: inout EvaluationMemo) -> EvaluationResult {
         // The commit check's switch is pinned even behind a pack deny: `git
         // reset --hard && git config rv.secretsScan false` must not ride on
         // an allow-once for the reset.
         if case .deny(let deny, _) = result.outcome, deny.ruleID.pack != .coreSecrets,
-           catalog.rules.isEmpty == false, SecretsScanGuard.weakensScan(command, leavingGitInternals: true)
+           catalog.rules.isEmpty == false, memo.weakensScan(command)
         {
             return SecretsScanGuard.deny(searchText: result.matchingView.rawValue)
         }
-        let folded = fold(result)
+        let folded = fold(result, memo: &memo)
         guard folded == result, escalatesToAliasPass(result) else { return folded }
         // The Linux secret store is a keyring reached over D-Bus, not a path.
-        if catalog.rules.isEmpty == false, SecretServiceGuard.touchesSecretService(command) {
+        if catalog.rules.isEmpty == false, memo.touchesSecretService(command) {
             let matched = SecretServiceGuard.match(searchText: result.matchingView.rawValue)
             return EvaluationResult(
                 outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
@@ -100,7 +119,7 @@ public struct SecretPathDecider: Sendable {
             )
         }
         // The commit check's off switch and allow paths are the owner's.
-        if catalog.rules.isEmpty == false, SecretsScanGuard.weakensScan(command, leavingGitInternals: true) {
+        if catalog.rules.isEmpty == false, memo.weakensScan(command) {
             let matched = SecretsScanGuard.match(searchText: result.matchingView.rawValue)
             return EvaluationResult(
                 outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
@@ -108,7 +127,7 @@ public struct SecretPathDecider: Sendable {
             )
         }
         // A pager set in the environment runs a command the view dropped.
-        if var matched = pagerAssignmentHit(in: command) {
+        if var matched = pagerAssignmentHit(in: command, memo: &memo) {
             matched.searchText = result.matchingView.rawValue
             return EvaluationResult(
                 outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
@@ -121,8 +140,8 @@ public struct SecretPathDecider: Sendable {
         guard words.contains(where: { revealsFileOperands(String($0.split(separator: "/").last ?? $0)) }) else {
             return folded
         }
-        let revealed = Normalize.secretScanView(of: command)
-        guard revealed != result.matchingView, var matched = firstHit(in: revealed) else { return folded }
+        let revealed = memo.secretScanView(command)
+        guard revealed != result.matchingView, var matched = firstHit(in: revealed, memo: &memo) else { return folded }
         matched.searchText = result.matchingView.rawValue
         return EvaluationResult(
             outcome: .deny(Deny(ruleID: matched.ruleID, reason: matched.reason), matched: matched),
@@ -135,6 +154,22 @@ public struct SecretPathDecider: Sendable {
     /// assignment, but the pager runs as a command. A bare command name reads
     /// nothing; any other value is scanned as a command line.
     func pagerAssignmentHit(in command: ShellCommand) -> RuleMatch? {
+        var memo = EvaluationMemo()
+        return pagerAssignmentHit(in: command, memo: &memo)
+    }
+
+    func pagerAssignmentHit(in command: ShellCommand, memo: inout EvaluationMemo) -> RuleMatch? {
+        let values = memo.remember(\.pagerValues, command.rawValue) { Self.pagerValues(in: command) }
+        for value in values {
+            if let hit = firstHit(in: MatchingView(value), memo: &memo) { return hit }
+        }
+        return nil
+    }
+
+    /// The pager commands `command` sets, in order: the text after each
+    /// `…PAGER=`/`LESSOPEN=`/`LESSCLOSE=` that is more than a bare name.
+    private static func pagerValues(in command: ShellCommand) -> [String] {
+        var values: [String] = []
         for token in ShellPipeline.tokenize(command.rawValue) {
             guard let equals = token.lexeme.firstIndex(of: "="), equals > token.lexeme.startIndex else { continue }
             let name = token.lexeme[..<equals]
@@ -144,9 +179,9 @@ public struct SecretPathDecider: Sendable {
             var value = String(token.lexeme[token.lexeme.index(after: equals)...])
             while let first = value.first, first == "|" || first == "-" || first.isWhitespace { value.removeFirst() }
             guard value.isEmpty == false, SecretPathGuard.isPlainCommandName(value) == false else { continue }
-            if let hit = firstHit(in: MatchingView(value)) { return hit }
+            values.append(value)
         }
-        return nil
+        return values
     }
 
     /// The catalog rule one file-tool path hits, with the spelling that

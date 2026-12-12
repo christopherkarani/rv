@@ -8,8 +8,19 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- rvd's hook check does each parse and scan once per call instead of up to eight times: the command's views, alias expansions, unwrap, pack scan, secret-path candidates and the commit check's own scan are shared between the typed pass and the symlink pass, and the secret-path table is folded once instead of per path. An identical command repeated within a minute reuses those derivations too. Every verdict is the same as before, and everything rv reads from disk for a decision (git state, symlinks, cwd, config, rules, grants, the judge) is still read on every call, with every log row written as before.
 - The box boots the published agent image by digest: `ghcr.io/christopherkarani/rv-agent:2026.12.0` (Claude Code, Codex, OpenCode, Antigravity, Pi) is pinned at `sha256:54c1790d…`.
 - A quiet log. Commands the lean stop list lets run (a plain `git push`, cleanup inside the project, writes outside it that delete nothing, the disk-admin rules that lose no data) are no longer counted or listed as near misses: `rv log`, bare `rv`'s status, rv term and the week leave them out, so "would stop" again means watch mode let something through. `rv log --all` still lists every one. New rows carry `"lean": true` in the denial ledger and the decision log's `would_be`, and `detail.lean: "true"` on their `command.observed` audit event (the chain still records each one); rows written before this are shown as before.
+
+### Fixed
+
+- Watch mode no longer stops ordinary commands as `observe.floor:unanalyzable` just because the computer was busy: the 2 s limit on reading a command now counts the time rvd actually spent working on it, not time spent waiting for a free core. A command rvd truly can't finish reading before the agent's hook gives up is still stopped, never let through.
+- When an agent's hook has already given up waiting, rvd now stops working on that command (rules, script check, judge) instead of finishing it in the background, so a slow moment no longer piles up behind old commands. Nothing is recorded or unlocked for a reply no one reads.
+- rvd now works on a limited number of hook checks at once (one per core, with a short line behind them). When the line is full a new check gets rvd's usual "rv's daemon was slow" stop right away instead of waiting, and a hook's "are you there" ping is answered at once even while rvd is busy.
+- rvd keeps its slow work off the threads every hook call shares: building the hook's view of your packs (reading the packs config and the custom packs folder, and recompiling when they changed) and the whole file-tool check (Edit, Write, Read) now run on rvd's own worker queue, so one slow disk read or recompile no longer holds up every other agent's call.
+- rvd never waits without limit for a file lock on the hook path. The denial ledger (`rv blocks`) and the repo-exemption log wait at most 0.5 s and then drop that row and say so in `rvd.log`; the pending-approval ledger waits at most 2 s and then refuses the ask as unrecorded. The audit chain keeps its 2 s limit: a deny whose record can't be written stays a deny, and an override whose record can't be written stays denied. The hook-local evaluator's own shorter limits are unchanged.
+- `rv doctor` shows rvd's uptime under its row: `rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart` (calls rvd answered, over those plus the calls hooks noted it missed), or `no calls yet`.
+- A load test runs rvd with 8 agents making a call a second for 25 s while every core is busy, and checks that no call is missed and 99% are answered within 300 ms. It runs in CI's non-blocking timing step.
 
 ## [0.3.1] - 2026-12-12
 

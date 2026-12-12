@@ -28,20 +28,38 @@ enum SecretPathGuard {
         resolution: SecretPathResolution? = nil,
         exempts: SecretPathExemption? = nil
     ) -> RuleMatch? {
+        var memo = EvaluationMemo()
+        return firstHit(
+            in: matchingView, catalog: catalog, includeMetadata: includeMetadata,
+            resolution: resolution, exempts: exempts, memo: &memo)
+    }
+
+    /// `firstHit`, with each haystack's candidate spellings derived once per
+    /// call (`memo`); resolution and exemption run on every ask.
+    static func firstHit(
+        in matchingView: MatchingView,
+        catalog: SecretPathCatalog,
+        includeMetadata: Bool = false,
+        resolution: SecretPathResolution? = nil,
+        exempts: SecretPathExemption? = nil,
+        memo: inout EvaluationMemo
+    ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
         let view = matchingView.rawValue
-        let segments = splitSegments(view)
+        let segments = memo.segments(of: view)
+        func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
+            firstHit(
+                inHaystack: haystack,
+                scan: spellingScan(of: haystack, catalog: catalog, includeMetadata: includeMetadata, memo: &memo),
+                searchText: view,
+                treatOverflowAsDenial: treatOverflowAsDenial,
+                resolution: resolution,
+                exempts: exempts
+            )
+        }
         if segments.count > 1 {
             for segment in segments {
-                if let hit = firstHit(
-                    inHaystack: segment,
-                    catalog: catalog,
-                    searchText: view,
-                    includeMetadata: includeMetadata,
-                    treatOverflowAsDenial: true,
-                    resolution: resolution,
-                    exempts: exempts
-                ) {
+                if let hit = scan(segment, treatOverflowAsDenial: true, memo: &memo) {
                     return hit
                 }
             }
@@ -49,37 +67,40 @@ enum SecretPathGuard {
             // completion (an overflow denies above), so an operand drop from
             // the joined scan is an aggregate of fully scanned segments, not
             // a scan defect. Only a rule hit is significant here.
-            return firstHit(
-                inHaystack: view,
-                catalog: catalog,
-                searchText: view,
-                includeMetadata: includeMetadata,
-                treatOverflowAsDenial: false,
-                resolution: resolution,
-                exempts: exempts
-            )
+            return scan(view, treatOverflowAsDenial: false, memo: &memo)
         }
-        return firstHit(
-            inHaystack: view,
-            catalog: catalog,
-            searchText: view,
-            includeMetadata: includeMetadata,
-            treatOverflowAsDenial: true,
-            resolution: resolution,
-            exempts: exempts
-        )
+        return scan(view, treatOverflowAsDenial: true, memo: &memo)
+    }
+
+    /// The haystack's candidate operands, each expanded to the spellings it
+    /// can open, flattened in scan order. Pure in (haystack, metadata, catalog).
+    private static func spellingScan(
+        of haystack: String, catalog: SecretPathCatalog, includeMetadata: Bool, memo: inout EvaluationMemo
+    ) -> SecretSpellingScan {
+        let key = SpellingKey(haystack: haystack, includeMetadata: includeMetadata)
+        if memo.isEnabled, let known = memo.secretSpellings[key], known.catalog == catalog { return known }
+        let scan = candidates(in: haystack, includeMetadata: includeMetadata)
+        var flattened = SecretSpellingScan(
+            catalog: catalog, unmodelled: scan.unmodelled, overflowed: scan.overflowed, spellings: [])
+        if scan.unmodelled == false {
+            for (index, operand) in scan.candidates.enumerated() {
+                let expands = index < scan.expands.count ? scan.expands[index] : true
+                let matching = index < scan.matching.count ? scan.matching[index] : .shell
+                flattened.spellings += spellings(of: operand, catalog: catalog, expands: expands, matching: matching)
+            }
+        }
+        if memo.isEnabled { memo.secretSpellings[key] = flattened }
+        return flattened
     }
 
     private static func firstHit(
         inHaystack haystack: String,
-        catalog: SecretPathCatalog,
+        scan: SecretSpellingScan,
         searchText: String,
-        includeMetadata: Bool,
         treatOverflowAsDenial: Bool,
         resolution: SecretPathResolution? = nil,
         exempts: SecretPathExemption? = nil
     ) -> RuleMatch? {
-        let scan = candidates(in: haystack, includeMetadata: includeMetadata)
         if scan.unmodelled {
             return overflowHit(
                 searchText: searchText, pattern: unmodelledPatternName, reason: unmodelledDenialReason)
@@ -87,20 +108,16 @@ enum SecretPathGuard {
         if treatOverflowAsDenial, scan.overflowed {
             return overflowHit(searchText: searchText)
         }
-        for (index, operand) in scan.candidates.enumerated() {
-            let expands = index < scan.expands.count ? scan.expands[index] : true
-            let matching = index < scan.matching.count ? scan.matching[index] : .shell
-            for candidate in spellings(of: operand, catalog: catalog, expands: expands, matching: matching) {
-                // The resolved spelling is authoritative: a symlinked operand
-                // IS its target, so the typed spelling participates only when
-                // no distinct target exists. An exemption on one spelling never
-                // vouches for the other, so scanning continues until a
-                // non-exempt hit breaks out.
-                let spelling = resolved(candidate, resolution: resolution) ?? candidate
-                if let rule = catalog.firstMatch(of: spelling),
-                   !isExempt(spelling, rule, exempts: exempts) {
-                    return hit(spelling, rule: rule, searchText: searchText)
-                }
+        for candidate in scan.spellings {
+            // The resolved spelling is authoritative: a symlinked operand
+            // IS its target, so the typed spelling participates only when
+            // no distinct target exists. An exemption on one spelling never
+            // vouches for the other, so scanning continues until a
+            // non-exempt hit breaks out.
+            let spelling = resolved(candidate, resolution: resolution) ?? candidate
+            if let rule = scan.catalog.firstMatch(of: spelling),
+               !isExempt(spelling, rule, exempts: exempts) {
+                return hit(spelling, rule: rule, searchText: searchText)
             }
         }
         return nil

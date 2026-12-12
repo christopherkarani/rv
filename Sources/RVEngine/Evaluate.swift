@@ -16,9 +16,10 @@ public func evaluate<E: PatternEngine>(
     patternBudget: PatternBudget = PatternBudget()
 ) -> EvaluationResult {
     var budget = patternBudget
+    var memo = EvaluationMemo()
     return evaluateGated(
-        request.strippingInertComments(), packs: packs, secretPaths: secretPaths, engine: engine,
-        compiled: compiled, patternBudget: &budget, floorUnresolved: true
+        request.strippingInertComments(memo: &memo), packs: packs, secretPaths: secretPaths, engine: engine,
+        compiled: compiled, patternBudget: &budget, floorUnresolved: true, memo: &memo
     )
 }
 
@@ -26,7 +27,14 @@ extension EvaluationRequest {
     /// The request with comments on inert commands removed
     /// (`ShellComments`); unchanged when any comment is not provably inert.
     func strippingInertComments() -> EvaluationRequest {
-        guard let stripped = ShellComments.strippingInertComments(command.rawValue) else { return self }
+        var memo = EvaluationMemo()
+        return strippingInertComments(memo: &memo)
+    }
+
+    func strippingInertComments(memo: inout EvaluationMemo) -> EvaluationRequest {
+        let raw = command.rawValue
+        guard let stripped = memo.remember(\.strippedComments, raw, { ShellComments.strippingInertComments(raw) })
+        else { return self }
         var request = self
         request.command = ShellCommand(rawValue: stripped)
         return request
@@ -43,15 +51,33 @@ func evaluateGated<E: PatternEngine>(
     patternBudget: inout PatternBudget,
     floorUnresolved: Bool
 ) -> EvaluationResult {
+    var memo = EvaluationMemo()
+    return evaluateGated(
+        request, packs: packs, secretPaths: secretPaths, engine: engine, compiled: compiled,
+        patternBudget: &patternBudget, floorUnresolved: floorUnresolved, memo: &memo)
+}
+
+/// `evaluateGated` with one call's `memo`.
+func evaluateGated<E: PatternEngine>(
+    _ request: EvaluationRequest,
+    packs: [PackSnapshot],
+    secretPaths: SecretPathDecider,
+    engine: E,
+    compiled: CompiledPacks<E.Compiled>,
+    patternBudget: inout PatternBudget,
+    floorUnresolved: Bool,
+    memo: inout EvaluationMemo
+) -> EvaluationResult {
     func judge(_ request: EvaluationRequest) -> EvaluationResult {
         evaluatePacks(
             request, packs: packs, secretPaths: secretPaths, engine: engine,
-            compiled: compiled, timeBudget: &patternBudget
+            compiled: compiled, timeBudget: &patternBudget, memo: &memo
         )
     }
     return gateAliases(
         judge(request), command: request.command, packs: packs,
-        enabledPacks: request.enabledPacks, floorUnresolved: floorUnresolved
+        enabledPacks: request.enabledPacks, floorUnresolved: floorUnresolved,
+        expand: { memo.aliasExpansion($0) }
     ) { expansion in
         var inner = request
         inner.command = expansion
@@ -65,32 +91,72 @@ private func evaluatePacks<E: PatternEngine>(
     secretPaths: SecretPathDecider,
     engine: E,
     compiled: CompiledPacks<E.Compiled>,
-    timeBudget: inout PatternBudget
+    timeBudget: inout PatternBudget,
+    memo: inout EvaluationMemo
 ) -> EvaluationResult {
+    let key = PackScanKey(
+        command: request.command.rawValue, enabledPacks: request.enabledPacks,
+        maxPatternAttempts: request.budget?.maxPatternAttempts)
+    let scan: PackScan
+    if memo.isEnabled, let known = memo.packScans[key] {
+        scan = known
+    } else {
+        scan = scanPacks(request, packs: packs, engine: engine, compiled: compiled, timeBudget: &timeBudget, memo: &memo)
+        if memo.isEnabled, scan.isPure { memo.packScans[key] = scan }
+    }
+    // The secret-path fold reads the decider (exemptions, resolution), so
+    // it runs on every pass; only the pack scan is shared.
+    switch scan {
+    case .settled(let result):
+        return result
+    case .quickRejected(let matchingView):
+        let folded = secretPaths.fold(
+            EvaluationResult(outcome: .quickRejected, matchingView: matchingView),
+            command: request.command, memo: &memo
+        )
+        return floorSelfProtection(request.command, folded, memo: &memo)
+    case .terminal(let viewed, let singleSegment, _):
+        return pinBehindPackDeny(
+            viewed, command: request.command,
+            singleSegment: singleSegment, secretPaths: secretPaths, memo: &memo)
+    case .open(let viewed, let exhausted):
+        let folded = secretPaths.fold(viewed, command: request.command, memo: &memo)
+        return floorExhaustion(exhausted, floorSelfProtection(request.command, folded, memo: &memo))
+    }
+}
+
+/// The pack pass alone: the request's matching view searched segment by
+/// segment, then whole, against the enabled packs. A pure function of the
+/// request's command, enabled packs and attempt budget (and the packs).
+private func scanPacks<E: PatternEngine>(
+    _ request: EvaluationRequest,
+    packs: [PackSnapshot],
+    engine: E,
+    compiled: CompiledPacks<E.Compiled>,
+    timeBudget: inout PatternBudget,
+    memo: inout EvaluationMemo
+) -> PackScan {
     let raw = request.command.rawValue
     if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-        return EvaluationResult(outcome: .plain, matchingView: MatchingView(""))
+        return .settled(EvaluationResult(outcome: .plain, matchingView: MatchingView("")))
     }
     if raw.utf8.count > commandByteCap {
-        return EvaluationResult(
+        return .settled(EvaluationResult(
             outcome: .indeterminate(.commandTooLarge),
             matchingView: MatchingView(raw)
-        )
+        ))
     }
     if !corePacksAreReady(snapshots: packs, compiled: compiled) {
-        return EvaluationResult(
+        return .settled(EvaluationResult(
             outcome: .indeterminate(.corePacksUnavailable),
             matchingView: MatchingView(raw)
-        )
+        ))
     }
 
-    let matchingView = Normalize.matchingView(of: request.command)
+    let matchingView = memo.matchingView(request.command)
     let enabledSnapshots = enabledPacks(from: packs, enabledIDs: request.enabledPacks)
     if QuickReject.shouldSkip(matchingView: matchingView, enabled: enabledSnapshots) {
-        return floorSelfProtection(request.command, secretPaths.fold(
-            EvaluationResult(outcome: .quickRejected, matchingView: matchingView),
-            command: request.command
-        ))
+        return .quickRejected(matchingView)
     }
 
     var attempts = 0
@@ -100,7 +166,7 @@ private func evaluatePacks<E: PatternEngine>(
     // becomes indeterminate.
     var exhausted = false
 
-    let segments = splitSegments(matchingView.rawValue)
+    let segments = memo.segments(of: matchingView.rawValue)
     var judged: [JudgedSegment] = []
     if segments.count > 1 {
         for segment in segments {
@@ -117,9 +183,7 @@ private func evaluatePacks<E: PatternEngine>(
                 ranPacks: &ranPacks
             )
             if let result, isTerminal(result.outcome) {
-                return pinBehindPackDeny(
-                    withMatchingView(result, matchingView), command: request.command,
-                    singleSegment: false, secretPaths: secretPaths)
+                return .terminal(withMatchingView(result, matchingView), singleSegment: false, exhausted: exhausted)
             }
             judged.append(JudgedSegment(text: segment, ranPacks: ranPacks))
         }
@@ -140,17 +204,11 @@ private func evaluatePacks<E: PatternEngine>(
     ) {
         let viewed = withMatchingView(result, matchingView)
         if isTerminal(result.outcome) {
-            return pinBehindPackDeny(
-                viewed, command: request.command,
-                singleSegment: segments.count <= 1, secretPaths: secretPaths)
+            return .terminal(viewed, singleSegment: segments.count <= 1, exhausted: exhausted)
         }
-        return floorExhaustion(exhausted, floorSelfProtection(
-            request.command, secretPaths.fold(viewed, command: request.command)))
+        return .open(viewed, exhausted: exhausted)
     }
-    return floorExhaustion(exhausted, floorSelfProtection(request.command, secretPaths.fold(
-        EvaluationResult(outcome: .plain, matchingView: matchingView),
-        command: request.command
-    )))
+    return .open(EvaluationResult(outcome: .plain, matchingView: matchingView), exhausted: exhausted)
 }
 
 /// A pack deny ends the scan, but the same command may also read a secret
@@ -171,21 +229,24 @@ private func pinBehindPackDeny(
     _ result: EvaluationResult,
     command: ShellCommand,
     singleSegment: Bool,
-    secretPaths: SecretPathDecider
+    secretPaths: SecretPathDecider,
+    memo: inout EvaluationMemo
 ) -> EvaluationResult {
     guard case .deny(let deny, _) = result.outcome, deny.ruleID.pack != .coreSecrets else { return result }
-    let secret = secretBehind(result, command: command, singleSegment: singleSegment, secretPaths: secretPaths)
+    let secret = secretBehind(
+        result, command: command, singleSegment: singleSegment, secretPaths: secretPaths, memo: &memo)
     if case .deny(let secretDeny, _) = secret.outcome,
        (singleSegment && secretPaths.isGlobOnlyQueryOperand(command, deniedBy: deny.ruleID)) == false
     {
         let ownOperand = singleSegment
             && destroysWithoutCopying(deny.ruleID, command: command)
             && secretDeny.ruleID != rvConfigSecretRule
-            && secretPaths.hitIsOnlyVisibleOperand(secretDeny.ruleID, command: command, matchingView: result.matchingView)
+            && secretPaths.hitIsOnlyVisibleOperand(
+                secretDeny.ruleID, command: command, matchingView: result.matchingView, memo: &memo)
             && secretPaths.secretsAreOnlyDestroyedOperands(command)
         if ownOperand == false { return secret }
     }
-    if SelfProtectionGuard.weakensPolicy(command) {
+    if memo.weakensPolicy(command) {
         return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
             .causedBy(SelfProtectionGuard.cause(command))
     }
@@ -198,15 +259,18 @@ private func pinBehindPackDeny(
 /// it leads the command (`find ~ -name "id_*" -exec cat {} +` hits alone,
 /// not after `git reset --hard;`).
 private func secretBehind(
-    _ result: EvaluationResult, command: ShellCommand, singleSegment: Bool, secretPaths: SecretPathDecider
+    _ result: EvaluationResult, command: ShellCommand, singleSegment: Bool, secretPaths: SecretPathDecider,
+    memo: inout EvaluationMemo
 ) -> EvaluationResult {
-    let whole = secretPaths.fold(EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command)
+    let whole = secretPaths.fold(
+        EvaluationResult(outcome: .plain, matchingView: result.matchingView), command: command, memo: &memo)
     if case .deny = whole.outcome { return whole }
     guard singleSegment == false else { return whole }
     for piece in splitTopLevel(command.rawValue) where piece != command.rawValue {
         let pieceCommand = ShellCommand(rawValue: piece)
         let folded = secretPaths.fold(
-            EvaluationResult(outcome: .plain, matchingView: Normalize.matchingView(of: pieceCommand)), command: pieceCommand)
+            EvaluationResult(outcome: .plain, matchingView: memo.matchingView(pieceCommand)),
+            command: pieceCommand, memo: &memo)
         if case .deny = folded.outcome {
             return EvaluationResult(outcome: folded.outcome, matchingView: result.matchingView)
         }
@@ -240,15 +304,15 @@ extension SecretPathDecider {
     /// secret-service or scan-switch hit, and the secret-scan view (which
     /// unmasks quoted `grep`/`jq` operands) finds the same first hit.
     fileprivate func hitIsOnlyVisibleOperand(
-        _ ruleID: RuleID, command: ShellCommand, matchingView: MatchingView
+        _ ruleID: RuleID, command: ShellCommand, matchingView: MatchingView, memo: inout EvaluationMemo
     ) -> Bool {
-        guard firstHit(in: matchingView)?.ruleID == ruleID else { return false }
-        guard pagerAssignmentHit(in: command) == nil,
-              SecretServiceGuard.touchesSecretService(command) == false,
-              SecretsScanGuard.weakensScan(command, leavingGitInternals: true) == false
+        guard firstHit(in: matchingView, memo: &memo)?.ruleID == ruleID else { return false }
+        guard pagerAssignmentHit(in: command, memo: &memo) == nil,
+              memo.touchesSecretService(command) == false,
+              memo.weakensScan(command) == false
         else { return false }
-        let revealed = Normalize.secretScanView(of: command)
-        return revealed == matchingView || firstHit(in: revealed)?.ruleID == ruleID
+        let revealed = memo.secretScanView(command)
+        return revealed == matchingView || firstHit(in: revealed, memo: &memo)?.ruleID == ruleID
     }
 
     /// A database tool's own query text (`mysql GRANT ALL PRIVILEGES ON
@@ -463,8 +527,10 @@ private func floorExhaustion(_ exhausted: Bool, _ result: EvaluationResult) -> E
 
 /// An allowed `rv` invocation that weakens rv is indeterminate: the owner
 /// runs rv administration in Terminal, never the agent it guards.
-private func floorSelfProtection(_ command: ShellCommand, _ result: EvaluationResult) -> EvaluationResult {
-    guard result.decision == .allow, SelfProtectionGuard.weakensPolicy(command) else { return result }
+private func floorSelfProtection(
+    _ command: ShellCommand, _ result: EvaluationResult, memo: inout EvaluationMemo
+) -> EvaluationResult {
+    guard result.decision == .allow, memo.weakensPolicy(command) else { return result }
     return EvaluationResult(
         outcome: .indeterminate(.selfProtection),
         matchingView: result.matchingView

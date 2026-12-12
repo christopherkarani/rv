@@ -18,6 +18,8 @@ final class HookTiming: Sendable {
     enum Phase: String, CaseIterable, Sendable {
         /// Frame receipt to `HookDoor.run` (transport and actor hops).
         case queue
+        /// Waiting for an evaluation slot (`HookAdmission`).
+        case admission
         /// The whole gated evaluation (shell or file port); the phases
         /// below up to `effects` fall inside it.
         case evaluate
