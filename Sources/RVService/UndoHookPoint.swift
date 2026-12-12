@@ -11,7 +11,8 @@ import RVUndo
 /// an allow-once grant (a terminal unlock or a review approval) let
 /// through. Every other decision pays nothing: no I/O happens here, and
 /// `UndoPlan` returns nil for anything that is not a reset, discard,
-/// clean or delete. The copy itself runs with the gated effects
+/// clean or delete (and, where watch mode or the lean list lets it run, a
+/// write that replaces a file outside the repository). The copy itself runs with the gated effects
 /// (`GatedEffect.keepCopy`), before the reply, inside `budget`.
 enum UndoHookPoint {
     /// The longest a copy may take on the hook path.
@@ -25,10 +26,16 @@ enum UndoHookPoint {
     /// The copy to keep before `result`'s command runs, or nil.
     static func request(
         for result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, host: LedgerHost,
-        reason: UndoReason, deadline: HookDeadline? = HookDeadline.current, now: ContinuousClock.Instant = .now
+        reason: UndoReason, outside: Bool = false, deadline: HookDeadline? = HookDeadline.current,
+        now: ContinuousClock.Instant = .now
     ) -> UndoRequest? {
         guard case .hook(let hookHost) = host, let cwd else { return nil }
-        guard let target = UndoPlan.target(for: result.analysis, cwd: cwd.rawValue) else { return nil }
+        // `outside`: a write outside the repository rv lets run also keeps
+        // the files it replaces. Only where the command runs anyway: never
+        // on the ask-tier path, where a kept way back is what lets it run.
+        let planned = UndoPlan.target(for: result.analysis, cwd: cwd.rawValue)
+            ?? (outside ? UndoPlan.outsideTarget(for: result.analysis, cwd: cwd.rawValue) : nil)
+        guard let target = planned else { return nil }
         var budget = Self.budget
         if let deadline {
             budget = min(budget, deadline.expiresAt - now - replyMargin)

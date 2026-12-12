@@ -16,6 +16,9 @@ public struct UndoManifest: Sendable, Equatable, Codable {
         case git
         /// File copies under `data/`, repo-relative.
         case files
+        /// Copies of files outside the repository a write replaced:
+        /// `data/<n>/<name>` holds the old `paths[n]`, which is absolute.
+        case outside
         /// Nothing was kept; `notes` say why.
         case skipped
     }
@@ -34,7 +37,8 @@ public struct UndoManifest: Sendable, Equatable, Codable {
     public var repoRoot: String
     public var kind: Kind
     public var git: Git?
-    /// Repo-relative paths copied under `data/` (top level of each copy).
+    /// Repo-relative paths copied under `data/` (top level of each copy);
+    /// for `outside`, the absolute paths the copies came from.
     public var paths: [String]
     public var tally: UndoTally
     public var notes: [String]
@@ -222,7 +226,7 @@ public struct UndoStore: Sendable {
             guard copyFD >= 0 else { continue }
             let copy = UndoFD(copyFD)
             UndoRemove.tree(UndoGitCopy.stageName, in: copy.raw, deadline: deadline)
-            if manifest.kind != .files { UndoRemove.tree(Self.dataName, in: copy.raw, deadline: deadline) }
+            if manifest.kind != .files, manifest.kind != .outside { UndoRemove.tree(Self.dataName, in: copy.raw, deadline: deadline) }
             if manifest.kind != .git { UndoRemove.tree(Self.objectsName, in: copy.raw, deadline: deadline) }
         }
         let listed = Set(kept.map(\.id)).subtracting(removedIDs)
