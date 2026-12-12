@@ -354,12 +354,12 @@ private let doctorRendererFixture = DoctorViewModel(
     fixture.service.fix = "rv service restart; if it stays down, rv setup"
     fixture.problems = [DoctorProblem(id: "x", severity: .warn, summary: "s", fix: "f")]
     fixture.leftovers = .summary(DoctorLeftoversSummary(sessions: 1, strandedImages: 0, unattachedImageFiles: 0))
-    fixture.modeWord = "watching"
+    fixture.modeWord = "paused"
     let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
     let next = Array(lines.suffix(2))
     #expect(next[0] == "  →  rv service restart    rvd is down")
     #expect(next[1].contains("rv workspace leftovers"))
-    #expect(lines.contains { $0.contains("watching · readable") })
+    #expect(lines.contains { $0.contains("paused · readable") })
     // Next names only commands; the problems carry their own fixes.
     #expect(lines.contains { $0.contains("Problems above") } == false)
 }

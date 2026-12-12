@@ -82,7 +82,7 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "Set the rules", rows: [
                 HelpRow(name: "protect, rule, packs, allowlist", description: "A tool, a rule, the catalog, exceptions"),
-                HelpRow(name: "guard, watch, host, safety", description: "Boxed or watched: guard or watch an agent"),
+                HelpRow(name: "host, safety", description: "Each agent rv guards; how strict rv is"),
                 HelpRow(name: "policy, tune", description: "Rules as files; teach the judge (off)"),
             ]),
             HelpSection(heading: "Keys and MCP", rows: [

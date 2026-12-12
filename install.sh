@@ -18,11 +18,11 @@
 # signatures while no team is pinned, are refused (signed_releases=1 below)
 # unless RV_INSTALL_ALLOW_UNSIGNED=1. A mix of signed and unsigned never
 # installs.
-# RV_INSTALL_MODE picks the guard mode setup starts in: unset or `enforce`
-# runs plain `rv setup` (which never changes an existing guard.mode);
-# `observe` runs `rv setup --observe` (log what rv would
-# block; while rvd runs, only rv's own self-protection still blocks). Any other value is
-# refused before anything is downloaded or staged.
+# RV_INSTALL_MODE: unset or `enforce` runs plain `rv setup`. rv 0.4.0 has
+# one posture: the old `observe` still runs `rv setup --observe`, which
+# installs in that posture and says watch mode is gone (kept so old
+# install lines work; not offered). Any other value is refused before
+# anything is downloaded or staged.
 #
 # Output is rv ink, the same look as the Swift half (Sources/RVTheme/Ink.swift,
 # Sources/RVCLI/Ink/InkSteps.swift): one grey header line, then one spinner per
@@ -367,7 +367,7 @@ machine_word="this machine"
 case "${RV_INSTALL_MODE:-}" in
   ''|enforce|observe) ;;
   *)
-    refuse "RV_INSTALL_MODE must be observe or enforce (got: $RV_INSTALL_MODE)"
+    refuse "RV_INSTALL_MODE must be enforce (got: $RV_INSTALL_MODE)"
     ;;
 esac
 

@@ -829,7 +829,9 @@ private func proveLinuxInstall(arch: String) throws {
     #expect(marker.contains("setup"))
 }
 
-/// `RV_INSTALL_MODE` picks the argv the installer hands `rv setup`.
+/// `RV_INSTALL_MODE` picks the argv the installer hands `rv setup`. The old
+/// `observe` still passes `--observe`, which rv answers with "watch mode is
+/// gone" and the one posture.
 @Test(arguments: [
     ("", "argv=setup\n"),
     ("enforce", "argv=setup\n"),
@@ -876,7 +878,7 @@ func installSh_installModeSelectsSetupArgv(mode: String, argv: String) throws {
     let result = try runInstallScript(
         home: home, src: src, pathPrefix: shim.path, extraEnvironment: ["RV_INSTALL_MODE": "loud"])
     #expect(result.status == 1)
-    #expect(result.stderr.contains("RV_INSTALL_MODE must be observe or enforce (got: loud)"))
+    #expect(result.stderr.contains("RV_INSTALL_MODE must be enforce (got: loud)"))
     #expect(FileManager.default.fileExists(atPath: home.path + "/.local/bin/rv") == false)
 }
 

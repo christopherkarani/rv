@@ -59,8 +59,10 @@ enum CLIOwnerAuth {
 
     /// Before allow-once redeem asks rvd. macOS: no prompt here; rvd shows
     /// its own Touch ID or password prompt, so the owner sees exactly one.
-    static func beginRedeem(code: String) throws {
-        try beginRvdPrompt(notice: redeemPromptNotice(code: code))
+    /// `notice` false: the caller already printed it (`rv unlock --always`
+    /// prints it before its spinner starts).
+    static func beginRedeem(code: String, notice: Bool = true) throws {
+        try beginRvdPrompt(notice: notice ? redeemPromptNotice(code: code) : nil)
     }
 
     /// `rv allow-once mint`: the same gate as `beginRedeem`.
@@ -68,7 +70,7 @@ enum CLIOwnerAuth {
         try beginRvdPrompt(notice: mintPromptNotice)
     }
 
-    private static func beginRvdPrompt(notice: String) throws {
+    private static func beginRvdPrompt(notice: String?) throws {
         if let context = CLIProcess.context {
             guard context.ownerAuthOutcome == .authenticated else {
                 throw AllowOnceAuthError.required
@@ -76,7 +78,7 @@ enum CLIOwnerAuth {
             return
         }
         #if canImport(LocalAuthentication)
-        CommandContext.writeStderr(notice + "\n")
+        if let notice { CommandContext.writeStderr(notice + "\n") }
         #endif
     }
 

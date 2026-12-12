@@ -1,3 +1,5 @@
-✕ Stopped   git reset --hard (core.git/reset-hard)
-why     destroys uncommitted changes
-who     ask your user to run it in their own terminal
+✕ Stopped · destroys uncommitted changes
+rv stopped this. Don't retry it or a variant of it.
+Owner:   only your user can run it, in their own terminal.
+You:     run it yourself, in your terminal
+         no unlock for this one · rv why
