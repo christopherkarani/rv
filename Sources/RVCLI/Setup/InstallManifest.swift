@@ -5,14 +5,15 @@ import Foundation
 /// parses install.sh and fails when it installs a name missing here.
 enum InstallManifest {
     /// Regular files install.sh writes into the bin dir (`~/.local/bin`).
-    /// `rv-judge` is the judge pool (`dev.rv.judge`, macOS). `rv-mcp-custodian`
+    /// `rv-judge` is the judge pool (`dev.rv.judge`, macOS). `rv-hook-local`
+    /// decides a hook call when rvd does not answer. `rv-mcp-custodian`
     /// is not installed there on macOS (it ships inside RVApprovals.app) but
     /// carries rv's name and was staged there by earlier dev installs.
     static let binFiles: [String] = [
         "rv", "rv-cli", "rvd", "rv-workspace-host",
         "rv-pty-claim", "rv-microvm", "rv-guest-relay", "rv-macvm", "rv-macvm-agent",
         "rv-isolation-exec", "libswiftCompatibilitySpan.dylib",
-        "rv-judge", "rv-mcp-custodian",
+        "rv-judge", "rv-mcp-custodian", "rv-hook-local",
     ]
 
     /// Resource bundles install.sh copies into the bin dir (`*_RVPacks.*`

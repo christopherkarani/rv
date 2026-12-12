@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- When rvd doesn't answer (down, restarting or too slow), agent commands no longer all stop. The hook still asks rvd first; if rvd misses, `rv-hook-local` decides the call with rvd's own rules, and only what it can't decide (approvals, one-time allows, a judge that didn't answer, watch-mode calls where the two modes disagree) stops with the usual "run it again in about 5 seconds". Something that answers as rvd but fails rv's identity check still stops everything. `rv-hook-local` now ships in every release and is installed beside the hook.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed
