@@ -165,12 +165,19 @@ private func fixtureLoginHome() throws -> URL {
         let config = try String(contentsOfFile: layout.openCodeConfig, encoding: .utf8)
         #expect(config.contains("rv-guard-tui-ask"))
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
+        // OpenCode 2's rv panel: a plugin directory beside rv-guard.js.
+        let tuiPart = layout.openCodeDirectory + "/plugins/rv-tui"
+        #expect(try String(contentsOfFile: tuiPart + "/tui.js", encoding: .utf8)
+            == (try HostAdapterResources.loadOpenCodeTui()))
+        #expect(try String(contentsOfFile: tuiPart + "/index.js", encoding: .utf8).contains("id: \"rv-tui\""))
+        #expect(try String(contentsOfFile: tuiPart + "/package.json", encoding: .utf8).contains("\"module\""))
 
         let uninstall = SetupRun.uninstall(env(home: home, launchctl: launchctl))
         #expect(uninstall.exitCode == 0)
         #expect(FileManager.default.fileExists(atPath: layout.openCodePlugin) == false)
         #expect(FileManager.default.fileExists(atPath: layout.openCodeTuiPlugin) == false)
         #expect(FileManager.default.fileExists(atPath: layout.openCodeTuiAskPackage) == false)
+        #expect(FileManager.default.fileExists(atPath: tuiPart) == false)
         #expect(FileManager.default.fileExists(atPath: layout.openCodeConfig) == false)
     }
 }
@@ -1454,7 +1461,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stdout.isEmpty)
         #expect(outcome.stderr == "rv setup failed: rvd did not answer within 10 seconds of starting the service\n"
             + "no hooks were wired: rv wires agent hooks only once rvd answers\n"
@@ -1494,7 +1501,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl, rvPath: rv.path)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
             "no new hooks were wired; hooks already wired before this run (grok) were left in place, "
                 + "so those agents are blocked until rvd answers"))
@@ -1517,7 +1524,7 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         var environment = env(home: home, launchctl: launchctl, rvPath: rv.path)
         environment.serviceAnswers = { false }
         let outcome = SetupRun.setup(environment)
-        #expect(outcome.exitCode == EX_UNAVAILABLE)
+        #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
             "hooks already wired before this run (grok) were left in place, "
                 + "so in observe mode those agents' tool calls run unchecked until rvd answers"))

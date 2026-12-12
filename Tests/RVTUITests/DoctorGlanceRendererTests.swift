@@ -35,6 +35,16 @@ struct DoctorGlanceRendererTests {
         ])
     }
 
+    @Test func rvdsHealthLogShowsUnderItsRowOnlyWhenNotQuiet() {
+        var model = Self.healthy
+        model.rvdHealth = "1 hang (restarted itself); 40 calls, 2 over 1 s"
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(model, palette: colorOffPalette)
+        let row = lines.firstIndex(of: "  rvd       running")
+        #expect(row.map { lines[$0 + 1] } == "            last day: 1 hang (restarted itself); 40 calls, 2 over 1 s")
+        let quiet = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.healthy, palette: colorOffPalette)
+        #expect(quiet.contains { $0.contains("last day") } == false)
+    }
+
     @Test func aDownServiceLeadsWithItsFix() {
         let model = Self.model(service: .down, hosts: [
             DoctorHostView(host: .claude, state: .wired), DoctorHostView(host: .cursor, state: .absentFile),
@@ -57,5 +67,222 @@ struct DoctorGlanceRendererTests {
     @Test func theTimeIsBracketed() {
         let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.42).render(Self.healthy, palette: colorOffPalette)
         #expect(lines[0] == "✓ rv is guarding this Mac [0.4s]")
+    }
+}
+
+/// 2026-12-11: box helpers from an older rv still running after an update.
+struct DoctorGlanceBoxHelperTests {
+    static func helper(_ pid: Int32, place: String?, since: String? = nil, attached: Bool? = false) -> DoctorBoxHelper {
+        DoctorBoxHelper(
+            facts: BoxHelperFacts(
+                pid: pid, startSeconds: 1, executablePath: "/usr/local/lib/rv/rv-workspace-host",
+                replacedSinceLaunch: true, signatureInvalid: true, otherInstall: false, attached: attached),
+            place: place, since: since)
+    }
+
+    static func model(_ view: DoctorBoxHelpersView) -> DoctorViewModel {
+        var model = DoctorGlanceRendererTests.healthy
+        model.boxHelpers = view
+        return model
+    }
+
+    static let tonight = model(.checked([helper(30590, place: "rv_test"), helper(60269, place: nil, since: "9 Dec")], unreadable: 0))
+
+    @Test func staleHelpersAreTheVerdictTheBoxesRowAndOneFinding() {
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.tonight, palette: colorOffPalette)
+        #expect(lines == [
+            "rv 0.4.0",
+            "✕ Boxes can't open on this Mac · 1 thing needs you",
+            "",
+            "  rvd       running",
+            "  Agents    4 covered · Claude, Codex, Cursor +1",
+            "  Rules     files, git, disk · judge off",
+            "  Boxes     can't open · 2 helpers from an older rv",
+            "",
+            "  ✕ 2 box helpers are still running an older rv",
+            "    pid 30590 (rv_test) and pid 60269 (from 9 Dec). The update replaced",
+            "    their files, so rv can't trust them. No password needed.",
+            "",
+            "> Everything: rv doctor --details",
+        ])
+    }
+
+    @Test func cantOpenIsRed() {
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.tonight, palette: palette)
+        #expect(lines.contains { $0.contains(Ink(palette).bad("can't open")) })
+    }
+
+    @Test func aHelperWithAnAgentInItNeedsThePerson() {
+        let model = Self.model(.checked([Self.helper(30590, place: "rv_test", attached: true)], unreadable: 0))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ✕ A box helper from an older rv still has an agent in it"))
+        #expect(lines.contains("    pid 30590 (rv_test). Quit the agent in it first; files are kept."))
+        #expect(lines.contains("    kill 30590"))
+    }
+
+    @Test func anUnknownScanIsShownNotHidden() {
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.unknown("no list")), palette: colorOffPalette)
+        #expect(lines[0] == "✓ rv is guarding this Mac")
+        #expect(lines.contains("  Boxes     couldn't check running helpers"))
+    }
+
+    @Test func otherFailuresKeepTheirVerdict() {
+        var model = Self.tonight
+        model.config = .unreadable
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv is running, but 2 things need you")
+    }
+
+    @Test func detailsListEveryHelperTrustedOrNot() {
+        let view = DoctorBoxHelpersView.checked([
+            Self.helper(30590, place: "rv_test"),
+            DoctorBoxHelper(facts: BoxHelperFacts(
+                pid: 7, startSeconds: 1, replacedSinceLaunch: false, signatureInvalid: false, otherInstall: false,
+                attached: true), place: "app"),
+            DoctorBoxHelper(facts: BoxHelperFacts(pid: 8, startSeconds: 1, attached: nil)),
+        ], unreadable: 2)
+        let lines = DoctorRenderer().render(Self.model(view), palette: colorOffPalette)
+        #expect(lines.contains("  Box helpers"))
+        #expect(lines.contains("  ◦  pid 30590 (rv_test)  not trusted: its file was replaced since it started; code signing refuses it"))
+        #expect(lines.contains("     fix: rv doctor stops it"))
+        #expect(lines.contains("  •  pid 7 (app)  trusted · agent attached"))
+        #expect(lines.contains("  ◦  pid 8  unknown: a check could not answer · attachment unknown"))
+        #expect(lines.contains("    2 processes could not be read; a helper among them would not show here"))
+        let unknown = DoctorRenderer().render(Self.model(.unknown("rv could not list this user's processes")), palette: colorOffPalette)
+        #expect(unknown.contains("    unknown: rv could not list this user's processes"))
+    }
+}
+
+/// Proof calls and lost hooks at a glance.
+struct DoctorGlanceProofTests {
+    static let ten: [HookHost] = [.claude, .codex, .cursor, .antigravity, .opencode, .grok, .pi, .openclaw, .hermes, .muse]
+
+    static func model(proofs: [HookProofResult], lost: [HookHost] = []) -> DoctorViewModel {
+        var model = DoctorGlanceRendererTests.model(hosts: ten.map { DoctorHostView(host: $0, state: .wired) })
+        model.proofs = proofs
+        model.lostHooks = lost
+        return model
+    }
+
+    @Test func tenProvedReadsAsTheDesign() {
+        let model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .proved, milliseconds: 40) })
+        let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.9, version: "rv 0.4.1")
+            .render(model, palette: colorOffPalette)
+        #expect(lines[1] == "✓ rv is guarding this Mac · proved just now [0.9s]")
+        #expect(lines.contains("  Agents    10 proved · Claude, Codex, Cursor +7"))
+        #expect(model.isHealthy)
+    }
+
+    @Test func aHookThatDidntStopIsAFailFindingWithSetup() {
+        var proofs = Self.ten.map { HookProofResult(host: $0, outcome: .proved, milliseconds: 40) }
+        proofs[1].outcome = .timedOut
+        let model = Self.model(proofs: proofs)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv isn't guarding 1 agent")
+        #expect(lines.contains("  Agents    9 of 10 proved · Claude, Cursor, Antigravity +6"))
+        #expect(lines.contains("  ✕ Codex's hook didn't stop rm -rf ~  it timed out after 3s"))
+        #expect(lines.contains("    rv setup"))
+        #expect(model.isHealthy == false)
+        #expect(DoctorRepair.plan(model) == .setup)
+    }
+
+    @Test(arguments: [
+        (HookProofOutcome.answeredAllow, "it answered allow"),
+        (.couldNotRun, "it couldn't run"),
+        (.answeredAsk, "it asked instead of stopping"),
+    ])
+    func eachFailureSaysWhy(outcome: HookProofOutcome, detail: String) {
+        let model = Self.model(proofs: [HookProofResult(host: .claude, outcome: outcome, milliseconds: 1)])
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ✕ Claude Code's hook didn't stop rm -rf ~  \(detail)"))
+        #expect(lines.contains("  Agents    0 of 1 proved"))
+    }
+
+    @Test func aLostHookIsAFailFindingWithSetup() {
+        var model = DoctorGlanceRendererTests.model(hosts: [
+            DoctorHostView(host: .claude, state: .missing), DoctorHostView(host: .codex, state: .wired),
+        ])
+        model.lostHooks = [.claude]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv isn't guarding 1 agent")
+        #expect(lines.contains("  ✕ Claude Code lost rv's hook  rv set it up before, and the hook is gone"))
+        #expect(lines.contains("    rv setup"))
+        #expect(model.isHealthy == false)
+        #expect(DoctorRepair.plan(model) == .setup)
+    }
+
+    @Test func detailsListEveryProof() {
+        var proofs = Self.ten.prefix(2).map { HookProofResult(host: $0, outcome: .proved, milliseconds: 41) }
+        proofs[1].outcome = .answeredAllow
+        let model = Self.model(proofs: Array(proofs), lost: [.muse])
+        let lines = DoctorRenderer().render(model, palette: colorOffPalette)
+        #expect(lines.contains { $0.contains("Claude") && $0.contains("stopped · 41 ms") })
+        #expect(lines.contains { $0.contains("Codex") && $0.contains("it answered allow") })
+        #expect(lines.contains { $0.contains("Muse") && $0.contains("lost rv's hook") })
+    }
+
+    @Test func robotCarriesProofsAndLostHooks() throws {
+        let model = Self.model(
+            proofs: [HookProofResult(host: .claude, outcome: .proved, milliseconds: 41),
+                     HookProofResult(host: .codex, outcome: .timedOut, milliseconds: 3000)],
+            lost: [.cursor])
+        let payload = doctorRobotPayload(from: model)
+        #expect(payload.proofs?.map(\.outcome) == ["proved", "timed-out"])
+        #expect(payload.proofs?.map(\.proved) == [true, false])
+        #expect(payload.lostHooks == ["cursor"])
+        #expect(payload.problems?.contains { $0.id == "hook-not-proved" && $0.fix == "rv setup" } == true)
+        #expect(payload.problems?.contains { $0.id == "hook-lost" } == true)
+        #expect(payload.isHealthy == false)
+    }
+}
+
+/// PR 7's checks: each in its row, its finding with its fix.
+struct DoctorGlanceMoreChecksTests {
+    static let pin = DoctorMoreCheck(
+        id: "trust-pin", row: .boxes, severity: .fail, what: "This Mac trusts a different rv build",
+        body: ["pinned: a development build (cdhash 3f9a…)", "this rv: Developer ID, Bebop (5V273URY46), signature valid"],
+        detail: "the trust file", rowNote: "the pin doesn't trust this rv", tier: .password)
+
+    @Test func aFailingPinIsTheBoxesVerdict() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.checks = [Self.pin]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ Boxes can't open on this Mac · 1 thing needs you")
+        #expect(lines.contains("  Boxes     can't open · the pin doesn't trust this rv"))
+        #expect(lines.contains("  ✕ This Mac trusts a different rv build"))
+        #expect(lines.contains("    pinned: a development build (cdhash 3f9a…)"))
+        #expect(lines.contains("    this rv: Developer ID, Bebop (5V273URY46), signature valid"))
+    }
+
+    @Test func aJudgeNoteSitsInTheRulesRow() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.judgeEnabled = true
+        model.judgeLive = true
+        model.checks = [DoctorMoreCheck(
+            id: "judge-pool", row: .rules, severity: .warn, what: "Judge is on but not answering",
+            detail: "judge on", rowNote: "judge not answering", tier: .oneYes, action: .restartJudge)]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "◐ rv is guarding this Mac · 1 thing needs you")
+        #expect(lines.contains("  Rules     files, git, disk · judge on · judge not answering"))
+        #expect(lines.contains("  ◐ Judge is on but not answering"))
+    }
+
+    @Test func aTypedFixIsACommand() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.checks = [DoctorMoreCheck(
+            id: "login-expired-codex", row: .boxes, severity: .warn, what: "Codex's sign-in expired",
+            detail: "x", rowNote: "a login expired", fix: "rv auth login codex", fixIsCommand: true, tier: .you)]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  Boxes     a login expired"))
+        #expect(lines.contains("    rv auth login codex"))
+    }
+
+    @Test func detailsListEachCheck() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.checks = [Self.pin]
+        let lines = DoctorRenderer().render(model, palette: colorOffPalette)
+        #expect(lines.contains("  Checks"))
+        #expect(lines.contains("  ◦  [boxes] This Mac trusts a different rv build · the trust file"))
     }
 }

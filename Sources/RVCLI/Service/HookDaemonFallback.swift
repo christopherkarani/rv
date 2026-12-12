@@ -74,14 +74,26 @@ enum HookDaemonFallback {
     /// Why, in under ten words; the C client prints the same.
     static func why(for failure: HookDaemonFailure) -> String {
         switch failure {
-        case .unreachable: "rv's daemon is not running"
-        case .timeout: "rv's daemon did not answer in time"
+        case .unreachable: "rv's daemon was down, so this command was stopped."
+        case .timeout: "rv's daemon was slow, so this command was stopped."
         case .untrusted: "rv's daemon failed its identity check"
         case .protocol: "rv's daemon sent a reply rv cannot read"
         case .connection: "rv lost its daemon before a verdict"
         case .stopped: "rvd stopped or crashed after it last ran"
         }
     }
+
+    /// Down or slow only: the stop is temporary, so the agent retries
+    /// instead of giving up. Still a stop (fail closed); rvd's supervisor
+    /// restarts it. The C client prints the same (`kRetryAgain`).
+    static func again(for failure: HookDaemonFailure) -> String? {
+        switch failure {
+        case .unreachable, .timeout: retryAgain
+        case .untrusted, .protocol, .connection, .stopped: nil
+        }
+    }
+
+    static let retryAgain = "rv is restarting itself. Run the same command again in about 5 seconds."
 
     /// The one rv command the owner runs; the C client prints the same.
     static func fix(for failure: HookDaemonFailure) -> String {
@@ -100,7 +112,8 @@ enum HookDaemonFallback {
             subject: nil,
             rule: rule(for: failure),
             why: why(for: failure),
-            who: ownerRunsLine(fix(for: failure), owner: owner)
+            who: ownerRunsLine(fix(for: failure), owner: owner),
+            again: again(for: failure)
         )
     }
 
@@ -135,6 +148,22 @@ enum HookDaemonFallback {
             return deny(host: host, message: message)
         }
         return ask(host: host, message: message) ?? deny(host: host, message: message)
+    }
+
+    /// Whether this rendering is a stop rvd caused, and so leaves a miss
+    /// note (`HookMissNotes`): every class, unless observe steps aside or
+    /// the host's native ask hands the call to the person. Twin of
+    /// `rv_hook_fallback_notes_miss`.
+    static func notesMiss(host: HookHost, failure: HookDaemonFailure, mode: HookWhenDown, ownerObserves: Bool) -> Bool {
+        guard failure == .unreachable else { return true }
+        if ownerObserves { return false }
+        return mode != .ask || (host != .claude && host != .cursor)
+    }
+
+    /// The stop's rule id without its `rv.hook/` prefix is the note's reason
+    /// family; the note keeps the whole rule id, as the C hook does.
+    static func missNote(host: HookHost, failure: HookDaemonFailure, at: Int64, waitedMs: Int64?) -> HookMissNote {
+        HookMissNote(at: at, agent: host.rawValue, reason: rule(for: failure), waitedMs: waitedMs)
     }
 
     /// Classifies a transport-level error from the hook consult send. Same

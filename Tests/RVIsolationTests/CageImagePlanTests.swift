@@ -50,4 +50,20 @@ struct CageImagePlanTests {
         #expect(CageImagePlan.megabytes(64 * gib) == 65_536)
         #expect(CageImagePlan.megabytes(64 * gib + 1) == 65_537)
     }
+
+    #if os(macOS)
+    /// A home with no `.config` yet still gets rv's image folder, owner-only.
+    /// It used to fail every cage launch (IdentityAmbientCredentialTests).
+    @Test func aHomeWithoutConfigGetsTheFolder() throws {
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-cage-home-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let configuration = home.appendingPathComponent(".config/rv", isDirectory: true)
+        let folder = try #require(CageImagePlan.prepareFolder(configurationDirectory: configuration))
+        #expect(folder.path == CageImagePlan.folder(configurationDirectory: configuration).path)
+        let mode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+    }
+    #endif
 }

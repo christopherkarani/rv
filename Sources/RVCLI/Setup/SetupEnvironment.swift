@@ -65,6 +65,21 @@ struct SetupEnvironment {
     /// is started. Setup wires no hook until it returns true. Blocking.
     /// Default true for isolated test HOMEs; live: `ServiceReadiness.live`.
     var serviceAnswers: () -> Bool = { true }
+    /// After an upgrade: the bounded wait, where only an answer from the
+    /// rvd now installed counts (`RvdIdentity`). Default true; live:
+    /// `ServiceReadiness.liveCurrent`.
+    var currentRvdAnswers: () -> Bool = { true }
+    /// Setup's test stop (`SetupProof`): asks rvd about `rm -rf ~`, never
+    /// runs it. Nil skips the step (no rvd this run manages, tests).
+    var proof: (() -> SetupProofOutcome)? = nil
+    /// `ZDOTDIR` and `XDG_CONFIG_HOME`, where install.sh put its PATH line
+    /// (`InstallerPathLine`). Default none: `~/.zshrc`, `~/.config`.
+    var shellEnvironment: [String: String] = [:]
+    /// Setup installs the agent watch (`AgentWatch`). Default false
+    /// (tests); live: true.
+    var watchesAgents = false
+    /// The last line of rvd's log, shown when rvd did not answer.
+    var rvdLogTail: () -> String? = { nil }
     /// One immediate health round-trip, no wait: does a trusted rvd answer
     /// right now? Default false; live: `ServiceReadiness.liveOnce`.
     var serviceAnswersNow: () -> Bool = { false }
@@ -105,6 +120,10 @@ struct SetupEnvironment {
     /// about a missing or unloaded judge pool agent. Default false (tests);
     /// live: `JudgeRuntime.bundleHealth`.
     var judgeBundleInstalled: (HomeDirectory) -> Bool = { _ in false }
+    /// Loads (true) or stops (false) rv's keeper (`dev.rv.keeper`) with the
+    /// real supervisor. Default does nothing (tests); live:
+    /// `SetupRun.liveKeeperService`.
+    var keeperService: (SetupEnvironment, Bool) -> Void = { _, _ in }
 
     /// This run loads the real launchd/systemd service, so it can (and
     /// must) prove rvd answers before wiring hooks.

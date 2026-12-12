@@ -48,6 +48,12 @@ public enum RVWiringPaths {
         PiPackage.legacyGuardComponents,
         [".config", "opencode", "plugins", "rv-guard.js"],
         [".config", "opencode", "plugins", "rv-guard-tui.js"],
+        // OpenCode 2's rv panel (index.js, tui.js): code the CLI runs.
+        [".config", "opencode", "plugins", "rv-tui"],
+        // Read by rv-guard.js beside it: a planted one could name another
+        // rv binary or claim box mode (the plugin ignores both while the
+        // baked rv exists; this keeps the agent from writing it at all).
+        [".config", "opencode", "plugins", "rv-context.json"],
         [".config", "opencode", "rv-guard-tui-ask"],
         [".openclaw", "extensions", "rv-guard"],
         [".hermes", "plugins", "rv-guard"],
@@ -71,6 +77,10 @@ public enum RVWiringPaths {
         // holds a supervised rvd in its wait for up to five minutes.
         ["Library", "Logs", "rv", "rvd-backoff"],
         [".local", "state", "rv", "rvd-backoff"],
+        // rvd's uptime record (`RVDHealthLog`) and alive file: a forged one
+        // hides outages from the owner or fakes a clean previous run.
+        ["Library", "Logs", "rv", "rvd-health"],
+        [".local", "state", "rv", "rvd-health"],
         // The rvd state marker: rewriting or deleting it turns a stopped
         // rvd back into "never ran" or "restarting", which re-opens the
         // observe-mode step-aside (`RVDStateMarker`).

@@ -32,13 +32,29 @@ struct LoginProvider: Equatable, Sendable {
         LoginProvider(
             id: "github", displayName: "GitHub", secretName: "GITHUB_TOKEN",
             upstream: "https://api.github.com", baseURLEnv: "GITHUB_API_URL"),
-    ] + BoxAgentLogin.allCases.compactMap(agentLogin) + [codexChatGPT].compactMap { $0 }
+    ] + BoxAgentLogin.allCases.compactMap(agentLogin) + [anthropic, codexChatGPT].compactMap { $0 }
 
-    /// Pi's provider keys: connected by name (`rv login connect groq`),
-    /// kept out of `rv login list`, which lists app and agent logins.
+    /// An Anthropic API key (never a Claude.ai login: Claude signs in inside
+    /// the box). OpenCode boxes use it; stored with the curated model-API
+    /// rules for its name, pinned to Anthropic's host.
+    static let anthropic: LoginProvider? = KnownSecretDefaults.gateway(for: "ANTHROPIC_API_KEY").map { gateway in
+        LoginProvider(
+            id: "anthropic", displayName: "Anthropic API key", secretName: "ANTHROPIC_API_KEY",
+            upstream: gateway.upstream, baseURLEnv: gateway.baseURLEnv, placeholderPrefix: gateway.placeholderPrefix,
+            allow: gateway.allow)
+    }
+
+    /// Where an API key pasted for OpenCode goes: `sk-ant-` is Anthropic's,
+    /// any other `sk-` OpenAI's (stored as Codex's key, `OPENAI_API_KEY`).
+    static func openCodeKey(_ value: Data) -> LoginProvider? {
+        String(decoding: value, as: UTF8.self).hasPrefix("sk-ant-") ? anthropic : agentLogin(.codex)
+    }
+
+    /// Pi's provider keys: connected by name (`rv auth login groq`),
+    /// kept out of `rv auth`, which lists app and agent logins.
     static let pi: [LoginProvider] = piKeys(after: all)
 
-    /// One login per Pi provider key rv routes (`rv login connect groq`),
+    /// One login per Pi provider key rv routes (`rv auth login groq`),
     /// pinned to the provider's host with Pi's model paths only. A key
     /// another login already holds (OpenAI for Codex, Gemini for agy) is
     /// left to that login.

@@ -219,7 +219,7 @@ enum BoxRun {
     #if os(macOS)
     private static func runLaunch(
         _ launch: BoxLaunch, surroundings: BoxSurroundings, verbose: Bool, presentation: BoxPresentation,
-        offerSignIn: Bool = true, elapsed: () -> Double
+        offerSignIn: Bool = true, mayRetry: Bool = true, elapsed: () -> Double
     ) throws {
         let vm = BoxAgentFrontDoor.vmLaunch(
             wall: launch.wall, executable: launch.executable, arguments: launch.arguments)
@@ -252,22 +252,43 @@ enum BoxRun {
                 home: rvHome, say: writeStderr)
         }
         if presentation == .asked { writeStderr(BoxPlan.headerLine(launch, home: home)) }
-        let exitLine = BoxPlan.exitLine(project: launch.project, workingDirectory: workingDirectory, home: home)
+        // Claude's own resume lines would start it unboxed on the Mac: they
+        // stay off the terminal, and rv's line names their session, boxed.
+        var resumeHint: ClaudeResumeHint? =
+            BoxPlan.offersResume(agentName: launch.agentName, wall: launch.wall) ? ClaudeResumeHint() : nil
         // 7.4: read before the launch, so the box's own servers are not listed.
         let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
-        let comeHome = {
+        let launchedAt = Date()
+        let comeHome = { (resumeHint: ClaudeResumeHint?) in
             // Joining agents' work: their branches, into your repository.
             if let seatHome, let seatConfig {
                 for line in BoxSeatFlow.afterRun(project: launch.project, home: seatHome, configDirectory: seatConfig) {
                     writeStderr(line + "\n")
                 }
             }
+            let resume = resumeHint.map { BoxPlan.resumeCommand(sessionID: $0.sessionID) }
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
+            // OpenCode's run receipt first, then the review, then its hints.
+            let receipt = launch.agentName.flatMap(BoxAgentLogin.init(agentName:)) == .opencode && atTerminal
+                ? OpenCodeReceiptScreen(ink: Ink(BoxInk.palette(isTerminal: true, environment: CLIProcess.environment())))
+                : nil
+            if let receipt {
+                let found = launch.wall == .linux
+                    ? OpenCodeReceiptFetch.fetch(project: launch.project, launchedAt: launchedAt) : nil
+                let lines = receipt.lines(found, seconds: Date().timeIntervalSince(launchedAt))
+                print(lines.joined(separator: "\n"))
+            }
+            defer { if let receipt { print(receipt.hints().joined(separator: "\n")) } }
             guard atTerminal, BoxDefaultSetting.isOn(home: CLIProcess.home()) else {
-                writeStderr(exitLine)
+                writeStderr(BoxPlan.exitLine(
+                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
                 return
+            }
+            if let resume {
+                writeStderr(BoxPlan.resumeLine(
+                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
             }
             try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
         }
@@ -290,6 +311,7 @@ enum BoxRun {
                 columns: nil,
                 resourceProfileID: launch.profile?.id,
                 microVM: microVM,
+                resumeHint: &resumeHint,
                 onLaunched: {
                     switch presentation {
                     case .asked:
@@ -327,14 +349,31 @@ enum BoxRun {
             // The runtime ran and exited; its writes are still in the box.
             // The review says why when it can't run; the runtime's own
             // exit status is what this command exits with.
-            do { try comeHome() } catch {}
+            do { try comeHome(resumeHint) } catch {}
             throw exit
         } catch let error as ValidationError {
             spinner?.stop()
             // A refused trust pin can look like an unreachable host: ask
-            // the installed helper's peer-trust check only then.
-            let trust = BoxStartFailure.mayBeTrust(error.message) ? WorkspaceCommandRun.currentHostTrustReason() : nil
-            try refuse(BoxStartFailure.refusal(error.message, hostTrustReason: trust),
+            // the installed helper's peer-trust check only then. A helper
+            // from an older rv still running reads the same way; look for
+            // one first, and offer to stop it at a terminal.
+            let mayBeTrust = BoxStartFailure.mayBeTrust(error.message)
+            let stale = mayBeTrust
+                ? BoxHelperFix.view(BoxHelperFix.scan(), home: home, now: Date()).stale : []
+            if stale.isEmpty == false, mayRetry,
+               try BoxHelperFix.offerStop(stale, agent: launch.hook?.displayName, palette: stderrPalette) {
+                try runLaunch(
+                    launch, surroundings: surroundings, verbose: verbose, presentation: presentation,
+                    offerSignIn: false, mayRetry: false, elapsed: elapsed)
+                return
+            }
+            let trust = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.currentHostTrustReason() : nil
+            // The project's own host from before the last update (main's
+            // check) still names its pid when the scan found nothing.
+            let stalePID = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
+            try refuse(stale.isEmpty
+                ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
+                : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
             spinner?.stop()
@@ -342,14 +381,16 @@ enum BoxRun {
             try refuse(BoxStartFailure.fallback,
                        detail: verbose ? BoxStartFailure.detail(String(describing: error)) : nil)
         }
-        try comeHome()
+        try comeHome(resumeHint)
     }
 
     /// The machine, as `BoxPlan` reads it; nil when the current folder
     /// can no longer be resolved.
     static func live() -> BoxSurroundings? {
-        guard var workingDirectory = canonical(FileManager.default.currentDirectoryPath) else { return nil }
         let environment = CLIProcess.environment()
+        guard var workingDirectory = workingDirectory(
+            current: FileManager.default.currentDirectoryPath, shellPWD: environment["PWD"], resolve: canonical)
+        else { return nil }
         let pathDirectories = (environment["PATH"] ?? "/usr/bin:/bin").split(separator: ":")
             .map(String.init).filter { $0.hasPrefix("/") && $0.contains("\0") == false }
         // The passwd home, as the workspace host reads it: `$HOME` can be
@@ -462,6 +503,16 @@ enum BoxRun {
     }
 
     /// `realpath(3)`: the path the workspace host and profiles use.
+    /// The folder rv runs in. When a box start recovers a dead box, it
+    /// unmounts the volume a shell may still be standing in. `getcwd` then
+    /// fails for good in that shell, but its `$PWD` still names the
+    /// project, so `rv box done` from the shell that ran `rv claude` works.
+    static func workingDirectory(
+        current: String, shellPWD: String?, resolve: (String) -> String?
+    ) -> String? {
+        resolve(current) ?? shellPWD.flatMap(resolve)
+    }
+
     static func canonical(_ path: String) -> String? {
         guard path.hasPrefix("/"), path.contains("\0") == false, let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }

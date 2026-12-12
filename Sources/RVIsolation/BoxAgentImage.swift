@@ -94,7 +94,7 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         agents: [
             Agent(command: "claude", source: "npm:@anthropic-ai/claude-code", version: "2.1.332", guestPath: "/usr/local/bin/claude"),
             Agent(command: "codex", source: "npm:@openai/codex", version: "0.174.0", guestPath: "/usr/local/bin/codex"),
-            Agent(command: "opencode", source: "npm:opencode-ai", version: "1.19.6", guestPath: "/usr/local/bin/opencode"),
+            Agent(command: "opencode", source: "npm:@opencode/cli", version: "2.5.1", guestPath: "/usr/local/bin/opencode"),
             Agent(command: "agy", source: "script:https://antigravity.google/cli/install.sh", version: "recorded", guestPath: "/usr/local/bin/agy"),
             Agent(command: "pi", source: "npm:@earendil-works/pi-coding-agent", version: "1.9.1", guestPath: "/usr/local/bin/pi"),
         ],

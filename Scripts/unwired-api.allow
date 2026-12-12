@@ -33,7 +33,6 @@ IsolationPlan.containedIsolation  # UNWIRED: no production narrowing of a compil
 NormalizeAgentRequest.normalizeAgentRequest  # UNWIRED: typed AgentRequest -> ProposedAction normalization is not on the hook path; HookDoor evaluates without it
 AgentRequestBridge.agentRequest  # UNWIRED: HookRequest -> AgentRequest bridge is not called by HookDoor; only tests drive it
 AgentInstanceRegistry.delegateChild  # UNWIRED: child-agent delegation is never invoked by the runtime; feature built and tested but not wired
-AgentInstanceRegistry.instances  # UNWIRED: no production caller; workspace close does not enumerate a workspace's instances through it
 EgressBinaryPinCache.pinExpected  # UNWIRED: EgressProxy only admits/verifies; nothing pins a binary against an expected digest
 TypedRuleStore.reinitializeMachineLog  # UNWIRED: docs/security/runtime-boundary.md names it the only recovery for a deleted machine log, but no rv command exposes it
 LiveEventBus.addSink  # UNWIRED: documented for rvd during ServiceRuntime.init, but rvd registers no sink; publish iterates an empty list
@@ -52,7 +51,6 @@ GraphQLRequestSummary.mutationFields  # UNWIRED: dead accessor; GitHubEdgeRules 
 ActionReview.hasConflictingRationale  # UNWIRED: dead accessor; production switches on ActionReview.body
 JudgeNote.worried  # UNWIRED: dead accessor; TuneCommand compares action itself
 Argument.isHelp  # UNWIRED: dead accessor in the help grammar; only HelpGrammarSupport (tests) reads it
-OwnedPaths.museSettings  # UNWIRED: Muse setup resolves its settings path elsewhere; this OwnedPaths entry is only read by drift tests
 HostDenyText.allowOnceUnlockCode  # UNWIRED: parses `rv unlock <code>` back out of stop text; no production reader, only tests
 
 # ── Intentional: test seams and observers (counters, waits, injected faults) ─
@@ -183,4 +181,4 @@ OwnedPaths.piPackageManifest  # Test view of the Pi package layout; HostArtifact
 OwnedPaths.piPackageContext  # Test view of the Pi package layout; HostArtifacts builds the same path from PiPackage.contextFileName (WiringPathsDriftTests checks they agree)
 OwnedPaths.piLegacyGuard  # Test view of the retired single-file Pi guard; production retires it via PiPackage.legacyGuardComponents in RVWiringPaths
 BoxAgentMode.noPromptFlag  # Public spec of which agents have a no-prompt flag; the launch plan uses startFlag directly (BoxPiTests pins Pi has none)
-LogViewModel.countLabel  # UNWIRED: '20 of 25' count for the log run header; LogRenderer does not show it yet (came in with PR 733)
+LogViewModel.countLabel  # UNWIRED: rv log in rv ink (#733) prints its own run count line; the TUI log list should show this "20 of 25" label or it should go

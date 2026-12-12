@@ -93,7 +93,7 @@ import Testing
                 direct: RecordingDirectRvd())
             environment.serviceAnswers = { false }
             let outcome = SetupRun.setup(environment)
-            #expect(outcome.exitCode == EX_UNAVAILABLE)
+            #expect(outcome.exitCode == EX_TEMPFAIL)
             #expect(outcome.stderr.contains("rvd did not answer within 10 seconds of starting it"))
             #expect(outcome.stderr.contains(home.path + "/.local/state/rv/rvd.log"))
             #expect(outcome.stderr.contains("systemctl") == false)

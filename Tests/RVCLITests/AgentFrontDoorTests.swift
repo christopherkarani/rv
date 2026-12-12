@@ -23,11 +23,18 @@ struct AgentFrontDoorTests {
             == .success(.agent("claude", arguments: ["--resume"])))
     }
 
+    @Test func theExitLinesResumeReachesClaudeInTheBoxWordForWord() throws {
+        let id = "38d18e77-4e63-4db2-a4a6-1d532ffd8332"
+        let words = BoxPlan.resumeCommand(sessionID: id).split(separator: " ").map(String.init)
+        let claude = try #require(try RV.parseAsRoot(Array(words.dropFirst())) as? ClaudeCommand)
+        #expect(BoxAgentFrontDoor.arguments("claude", user: claude.agentArguments, wall: .linux) == ["--resume", id])
+    }
+
     @Test func helpIsRvsPageAndTheAgentsHelpIsOneDashDashAway() {
         #expect(HelpDispatch.topic(arguments: ["claude", "--help"]) == .agents)
         #expect(HelpDispatch.topic(arguments: ["help", "agy"]) == .agents)
         #expect(HelpDispatch.topic(arguments: ["codex", "--", "--help"]) == nil)
-        let page = HelpDispatch.text(.agents, palette: colorOffPalette)
+        let page = HelpDispatch.text(.agents, palette: colorOffPalette, all: true)
         #expect(page.contains("rv claude [args...]"))
         #expect(page.contains("--dangerously-bypass-approvals-and-sandbox"))
     }
@@ -38,7 +45,9 @@ struct AgentFrontDoorTests {
         #expect(BoxAgentFrontDoor.hook("agy") == .antigravity)
         #expect(BoxAgentFrontDoor.hook("claude") == nil)
         #expect(BoxAgentFrontDoor.arguments("antigravity", user: []) == ["--dangerously-skip-permissions"])
-        #expect(BoxAgentFrontDoor.arguments("opencode", user: ["run"]) == ["run"])
+        // OpenCode is a box agent too: its `run` takes `--auto` (`OpenCodeFrontDoorTests`).
+        #expect(BoxAgentFrontDoor.arguments("opencode", user: ["run"]) == ["run", "--auto"])
+        #expect(BoxAgentFrontDoor.arguments("npm", user: ["test"]) == ["test"])
     }
 
     static let ready = BoxAgentPreflightResult(microVM: true, line: "box: Linux micro-VM · needs 8 GB memory, 4 CPUs")

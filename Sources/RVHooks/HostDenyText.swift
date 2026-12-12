@@ -114,11 +114,15 @@ public struct StopNotice: Sendable, Equatable {
     public var who: String
     /// The third-try note (B5, `stopStreakNote`), or nil.
     public var again: String?
+    /// What set it off, path or content (`StopCause.line`), or nil.
+    public var cause: String?
 
     public init(
         verdict: String = CommandVocabulary.Glyph.stopped.word,
-        subject: String?, rule: String, why: String, safer: String? = nil, who: String, again: String? = nil
+        subject: String?, rule: String, why: String, safer: String? = nil, who: String, again: String? = nil,
+        cause: String? = nil
     ) {
+        self.cause = cause
         self.verdict = verdict
         self.subject = subject
         self.rule = rule
@@ -131,6 +135,9 @@ public struct StopNotice: Sendable, Equatable {
     /// The host text: one idea per line, the next command last.
     public var text: String {
         var lines = [verdictLine]
+        if let cause {
+            lines.append(stopLabel("cause") + cause)
+        }
         lines.append(stopLabel("why") + why)
         if let safer {
             lines.append(stopLabel("safer") + safer)
@@ -550,18 +557,27 @@ private func stopWho(
 public func indeterminateStopNotice(
     _ reason: IndeterminateReason?,
     command: ShellCommand?,
+    cause: StopCause? = nil,
     voice: StopVoice = .plain
 ) -> StopNotice {
     if reason == .selfProtection {
-        return selfProtectionStopNotice(command: command, voice: voice)
+        return selfProtectionStopNotice(command: command, cause: cause, voice: voice)
     }
     return StopNotice(
         subject: command.map(hookDenyCommandPreview),
         rule: reason.map(indeterminateStopRule) ?? "rv.indeterminate/incomplete",
         why: reason.map(indeterminateStopWhy) ?? "rv could not finish checking it",
-        who: ownTerminalLine(owner: voice.owner),
-        again: stopStreakNote(voice.streak)
+        who: reason == .observeUnanalyzable
+            ? asOneCommand(ownTerminalLine(owner: voice.owner)) : ownTerminalLine(owner: voice.owner),
+        again: stopStreakNote(voice.streak),
+        cause: cause?.line
     )
+}
+
+/// A `who` line for a stop that splitting or rewording would only route
+/// around (self-protection, the observe floor): the owner runs it whole.
+func asOneCommand(_ who: String) -> String {
+    who + "; don't split or reword it"
 }
 
 /// `rv.indeterminate/<reason>`, the id the denial ledger records
@@ -652,7 +668,7 @@ public func hostDenyText(
     case .allow:
         return nil
     case .indeterminate(let reason):
-        return indeterminateStopNotice(reason, command: command, voice: voice).text
+        return indeterminateStopNotice(reason, command: command, cause: result.cause, voice: voice).text
     case .deny(let deny):
         return hostDenyLine(command: command, deny: deny, voice: voice)
     }

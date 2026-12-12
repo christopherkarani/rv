@@ -86,9 +86,12 @@ else
 fi
 
 # The smoke must never run setup: refuse unless the installer ends with the
-# exact exec line, then replace that line with a marker.
-want='RV_FROM_INSTALL=1 exec "$bin/rv" setup'
-[ "$(tail -n 1 "$install_path")" = "$want" ] \
+# exact line that runs it, then replace that line with a marker. The live
+# installer may still be the one before rv ink, which ended in an exec.
+want='finish_install'
+before_ink='RV_FROM_INSTALL=1 exec "$bin/rv" setup'
+tail_line="$(tail -n 1 "$install_path")"
+[ "$tail_line" = "$want" ] || [ "$tail_line" = "$before_ink" ] \
   || die "unexpected installer tail (expected: $want)"
 sed '$ s/.*/echo SMOKE-STAGE-OK/' "$install_path" > "$WORK/neutered.sh"
 # --local serves a SHA256SUMS this smoke wrote, which no release key signed
@@ -197,7 +200,7 @@ done
 
 "$BIN/rv-cli" --help >"$WORK/help.log" 2>&1 \
   || fail "staged rv-cli --help exited $?"
-grep -q 'setup' "$WORK/help.log" || fail "staged rv-cli --help has no setup"
+grep -q 'undo' "$WORK/help.log" || fail "staged rv-cli --help has no undo"
 "$BIN/rvd" --version >"$WORK/version.log" 2>&1 \
   || fail "staged rvd --version exited $?"
 grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+' "$WORK/version.log" \

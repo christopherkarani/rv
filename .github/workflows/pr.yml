@@ -74,6 +74,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Sanitizer runtimes for clang 18
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq clang-18 libclang-rt-18-dev
       - name: C hook units (ASan + UBSan)
@@ -120,6 +122,8 @@ jobs:
 
       - name: Tarball runtime deps (not apt swift)
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             binutils \
@@ -364,6 +368,8 @@ jobs:
 
       - name: Tarball runtime deps (not apt swift)
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             apparmor-utils binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \

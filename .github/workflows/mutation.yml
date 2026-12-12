@@ -74,6 +74,8 @@ jobs:
 
       - name: Tarball runtime deps (not apt swift)
         run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
             binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \

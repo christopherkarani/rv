@@ -5,30 +5,44 @@ import Foundation
 /// own sandbox would only stand between the user and the work.
 ///
 /// Flags as each CLI documents them (checked 2026-12-08):
-/// - Claude Code: `--dangerously-skip-permissions` (the same as
-///   `--permission-mode bypassPermissions`).
+/// - Claude Code: `permissions.defaultMode: bypassPermissions` in the box
+///   home's settings (`modeFiles`), not the flag: Claude's exit hint
+///   ("Resume this session with: claude ... --resume <id>") repeats its
+///   launch flags, and a host copy of that line would run unboxed with no
+///   prompts. A mode the user passes on the command line still wins. Only
+///   the Linux micro-VM always stages that home, so elsewhere Claude keeps
+///   the flag.
 /// - Codex: `--dangerously-bypass-approvals-and-sandbox`, a global flag
 ///   ("avoid ... unless you are inside a dedicated sandbox VM": rv's box
 ///   is that VM).
 /// - Antigravity CLI (antigravity.google/docs/cli/reference):
 ///   `--dangerously-skip-permissions` ("auto-approve all tool permission
 ///   requests"); `--mode accept-edits|auto|plan` is the user's own choice.
+/// - OpenCode 2 (`@opencode/cli` 2.5.1, `packages/cli/src/commands/
+///   commands.ts`): `--auto` ("auto-approve permissions that are not
+///   explicitly denied"), taken by the TUI (the bare command) and by `run`
+///   only; `--yolo` and `--dangerously-skip-permissions` are hidden
+///   aliases. A `deny` rule the user wrote still denies.
 /// - Pi has no permission prompts. Its start flag is `--offline` (Pi's
 ///   cli.md: "same as PI_OFFLINE=1"; Pi then sets PI_OFFLINE=1 and
 ///   PI_SKIP_VERSION_CHECK=1 for its process), so a session never calls
 ///   pi.dev through rv's egress at start.
 public enum BoxAgentMode {
     /// The flag that turns the agent's prompts and own sandbox off; nil
-    /// for Pi, which has none.
-    public static func noPromptFlag(_ agent: BoxAgentLogin) -> String? {
-        agent == .pi ? nil : startFlag(agent)
+    /// for Pi, which has none, and for Claude when rv stages its box home
+    /// (`homeStaged`), whose settings do it; without a staged home the
+    /// flag is the only way.
+    public static func noPromptFlag(_ agent: BoxAgentLogin, homeStaged: Bool = true) -> String? {
+        agent == .pi ? nil : startFlag(agent, homeStaged: homeStaged)
     }
 
-    /// The flag rv puts first in a session's argv.
-    static func startFlag(_ agent: BoxAgentLogin) -> String {
+    /// The flag rv puts first in a session's argv, if any.
+    static func startFlag(_ agent: BoxAgentLogin, homeStaged: Bool) -> String? {
         switch agent {
-        case .claude, .agy: "--dangerously-skip-permissions"
+        case .claude: homeStaged ? nil : "--dangerously-skip-permissions"
+        case .agy: "--dangerously-skip-permissions"
         case .codex: "--dangerously-bypass-approvals-and-sandbox"
+        case .opencode: "--auto"
         case .pi: "--offline"
         }
     }
@@ -42,6 +56,7 @@ public enum BoxAgentMode {
             ["--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "--sandbox", "-s",
              "--ask-for-approval", "-a"]
         case .agy: ["--dangerously-skip-permissions", "--mode"]
+        case .opencode: ["--auto", "--yolo", "--dangerously-skip-permissions"]
         case .pi: ["--offline"]
         }
     }
@@ -59,6 +74,10 @@ public enum BoxAgentMode {
         case .agy:
             ["help", "install", "update", "mcp", "plugin", "models", "usage", "changelog", "conversations", "agents",
              "acp", "remote-control", "mic-serve"]
+        case .opencode:
+            // Every subcommand but `run` (`commands.ts`): none takes `--auto`.
+            ["upgrade", "update", "uninstall", "acp", "api", "debug", "auth", "login", "mcp", "plugin", "models",
+             "stats", "mini", "session", "service", "reload", "machine", "pair", "serve", "help"]
         case .pi:
             // Pi recognizes these only as the first word (`pi --help`).
             ["install", "remove", "uninstall", "update", "list", "config", "auth", "mcp"]
@@ -70,7 +89,7 @@ public enum BoxAgentMode {
     /// The agent's argv in the box: the no-prompt flag first, then the
     /// user's words unchanged. Nothing is added when the user chose a mode,
     /// asked for help or a version, or ran a housekeeping subcommand.
-    public static func arguments(_ agent: BoxAgentLogin, user: [String]) -> [String] {
+    public static func arguments(_ agent: BoxAgentLogin, user: [String], homeStaged: Bool = true) -> [String] {
         let words = user.prefix { $0 != "--" }
         let chosen = modeFlags(agent)
         if words.contains(where: { word in
@@ -79,7 +98,10 @@ public enum BoxAgentMode {
             return user
         }
         if let first = user.first, housekeeping(agent).contains(first) { return user }
-        return [startFlag(agent)] + user
+        guard let flag = startFlag(agent, homeStaged: homeStaged) else { return user }
+        // OpenCode's `run` takes the flag as its own, after the word.
+        if agent == .opencode, user.first == "run" { return ["run", flag] + user.dropFirst() }
+        return [flag] + user
     }
 }
 
@@ -93,12 +115,20 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
     case codexAPIKey
     /// A Gemini API key for Antigravity, `GEMINI_API_KEY`.
     case geminiAPIKey
+    /// The model API keys OpenCode can use, at most one per OpenCode
+    /// provider, in ``OpenCodeProviderKey/all`` order. Never empty.
+    case openCodeKeys([OpenCodeProviderKey])
 
-    public var secretName: String {
+    /// The secret the login leases; for OpenCode's keys, the first.
+    public var secretName: String { secretNames.first ?? "" }
+
+    /// Every secret the login leases.
+    public var secretNames: [String] {
         switch self {
-        case .codexChatGPT: CodexChatGPTLogin.secretName
-        case .codexAPIKey: AgentLoginRecipe.codex.secretName
-        case .geminiAPIKey: AgentLoginRecipe.agy.secretName
+        case .codexChatGPT: [CodexChatGPTLogin.secretName]
+        case .codexAPIKey: [AgentLoginRecipe.codex.secretName]
+        case .geminiAPIKey: [AgentLoginRecipe.agy.secretName]
+        case .openCodeKeys(let keys): keys.map(\.secretName)
         }
     }
 
@@ -108,6 +138,7 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
         case .codexChatGPT: CodexChatGPTLogin.baseURLEnv
         case .codexAPIKey: "OPENAI_BASE_URL"
         case .geminiAPIKey: "GOOGLE_GEMINI_BASE_URL"
+        case .openCodeKeys(let keys): keys.first?.baseURLVariable ?? ""
         }
     }
 
@@ -126,6 +157,14 @@ public enum BoxAgentHeldLogin: Sendable, Equatable {
             return defined(AgentLoginRecipe.codex.secretName) ? .codexAPIKey : nil
         case .agy:
             return defined(AgentLoginRecipe.agy.secretName) ? .geminiAPIKey : nil
+        case .opencode:
+            // Only keys the gateway delivers: anything else would put a real
+            // value, not a placeholder, in the box.
+            let keys = OpenCodeProviderKey.chosen { name in
+                if case .gateway = configuration.secret(named: name)?.delivery { return true }
+                return false
+            }
+            return keys.isEmpty ? nil : .openCodeKeys(keys)
         case .pi:
             // Many keys, not one login: `PiProviders.heldSecrets`.
             return nil
@@ -199,7 +238,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         login: BoxAgentHeldLogin?, remote: GitHubRemote?, configuration: SecretsConfiguration
     ) -> [String] {
         var names: [String] = []
-        if let login { names.append(login.secretName) }
+        if let login { names += login.secretNames }
         if remote != nil, configuration.secret(named: BoxGitAccess.secretName) != nil {
             names.append(BoxGitAccess.secretName)
         }
@@ -218,7 +257,19 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
     public static func plan(_ input: Input, source: BoxHomeSource) -> BoxAgentLaunchPlan {
         var notes: [String] = []
         var login: BoxLoginStage?
-        if let held = input.login {
+        var openCodeKeys: [OpenCodeStandIn] = []
+        if case .openCodeKeys(let keys)? = input.login {
+            for key in keys {
+                if let standIn = OpenCodeStandIn(key, lease: input.lease) {
+                    openCodeKeys.append(standIn)
+                } else {
+                    notes.append("\(key.secretName) is not in this box's profile; OpenCode starts without it")
+                }
+            }
+        } else if input.agent == .opencode {
+            notes.append("rv holds no API key OpenCode can use; add one: rv auth login anthropic, "
+                + "or rv auth login codex for an OpenAI key")
+        } else if let held = input.login {
             if let placeholder = input.lease[held.secretName], let baseURL = input.lease[held.baseURLVariable] {
                 let credential: BoxLoginStage.Credential
                 if case .codexChatGPT(let account) = held {
@@ -258,6 +309,16 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
         }
+        if input.agent == .opencode {
+            for file in BoxOpenCodeHome.files(
+                over: home, keys: openCodeKeys, bridge: input.mcpBridge, wall: input.wall == "linux" ? .linux : .cage)
+            {
+                home.files.removeAll { $0.path == file.path }
+                home.files.append(file)
+            }
+            // Merged into rv's opencode.json above: one global config file.
+            home.files.removeAll { $0.path == BoxOpenCodeHome.configJSONCPath }
+        }
         if input.agent == .pi {
             let pi = BoxPiHome.Input(
                 staged: input.piStaged, wall: input.wall, bridge: input.mcpBridge, packageSource: input.piPackage)
@@ -288,6 +349,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         case .claude:
             var settings = object(".claude/settings.json")
             settings["skipDangerousModePermissionPrompt"] = true
+            var permissions = settings["permissions"] as? [String: Any] ?? [:]
+            permissions["defaultMode"] = "bypassPermissions"
+            settings["permissions"] = permissions
             var state = object(".claude.json")
             state["hasCompletedOnboarding"] = true
             if let project {
@@ -319,6 +383,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             if trusted.contains(project) == false { trusted.append(project) }
             settings["trustedWorkspaces"] = trusted
             return BoxHomeStaging.json(settings).map { [BoxHomeFile(path: path, contents: $0)] } ?? []
+        case .opencode:
+            // No trust prompt; `--auto` (``BoxAgentMode``) answers the rest.
+            return []
         }
     }
 }

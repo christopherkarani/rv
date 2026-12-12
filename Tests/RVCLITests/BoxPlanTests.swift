@@ -451,6 +451,10 @@ struct BoxPlanTests {
         #expect(mac.executable == "/usr/bin/env")
         #expect(mac.arguments == ["claude", "--dangerously-skip-permissions", "run the UI test"])
         #expect(mac.hook == .claude)
+        // The Linux VM sets Claude's mode in its staged settings, so Claude's
+        // exit hint has no flag to repeat on the Mac.
+        let claude = try Self.launch(Self.start(linux: true, ["claude", "run the UI test"]))
+        #expect(claude.arguments == ["claude", "run the UI test"])
         let script = try Self.launch(Self.start(linux: true, ["--", "./migrate.sh"]))
         #expect(script.executable == Self.app + "/migrate.sh")
         #expect(script.arguments.isEmpty)
@@ -511,6 +515,27 @@ struct BoxPlanTests {
             == "  → bring it home: rv box done\n")
         #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home)
             == "  → bring it home: cd ~/code/app && rv box done\n")
+    }
+
+    @Test("Claude in the micro-VM: the boxed resume stands in for Claude's own hint")
+    func exitLineOffersTheBoxedResume() {
+        let id = "38d18e77-4e63-4db2-a4a6-1d532ffd8332"
+        let resume = BoxPlan.resumeCommand(sessionID: id)
+        #expect(resume == "rv claude --resume \(id)")
+        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
+            == "  → bring it home: rv box done\n  → pick it up again: rv claude --resume \(id)\n")
+        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home, resume: resume)
+            == "  → bring it home: cd ~/code/app && rv box done\n  → pick it up again: cd ~/code/app && rv claude --resume \(id)\n")
+        // Above the review `rv box done` opens, the resume line stands alone.
+        #expect(BoxPlan.resumeLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
+            == "  → pick it up again: rv claude --resume \(id)\n")
+        // Claude named no session: its picker, still boxed.
+        #expect(BoxPlan.resumeCommand(sessionID: nil) == "rv claude --resume")
+        #expect(BoxPlan.offersResume(agentName: "claude", wall: .linux))
+        // The cage's home is gone after the run, and other agents print no such hint.
+        #expect(BoxPlan.offersResume(agentName: "claude", wall: .cage) == false)
+        #expect(BoxPlan.offersResume(agentName: "codex", wall: .linux) == false)
+        #expect(BoxPlan.offersResume(agentName: nil, wall: .linux) == false)
     }
 
     @Test("no keys: the state, then the step last; a subfolder start names the root")

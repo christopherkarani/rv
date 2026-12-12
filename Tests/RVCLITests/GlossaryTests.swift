@@ -13,7 +13,7 @@ struct GlossaryTests {
     func explainHelpShowsTheWords() {
         let page = HelpCatalog.page(.explain)
         #expect(page.sections.last == HelpCatalog.glossary)
-        let text = HelpDispatch.text(.explain, palette: colorOffPalette)
+        let text = HelpDispatch.text(.explain, palette: colorOffPalette, all: true)
         #expect(text.contains("\nWords\n"))
         #expect(text.contains("  ✕ stopped     rv stopped the command. It did not run\n"))
     }

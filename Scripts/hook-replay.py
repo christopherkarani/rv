@@ -212,18 +212,21 @@ STOP_LABELS = ("why     ", "safer   ", "who     ")
 
 def stop_shape_ok(reason: object) -> bool:
     """B1: every stop is `✕ Stopped` + command + (rule id), one why of at
-    most nine words, at most one safer line, then exactly one who line that
+    most nine words, at most one safer line and one again line, then exactly one who line that
     asks a person (or, from a pack, says no one acts); no line before `who`
     names an unlock."""
     if not isinstance(reason, str) or "\x1b" in reason:
         return False
     lines = reason.split("\n")
-    if len(lines) not in (3, 4) or not lines[0].startswith("\u2715 Stopped   ") or not lines[0].endswith(")"):
+    if len(lines) not in (3, 4, 5) or not lines[0].startswith("\u2715 Stopped   ") or not lines[0].endswith(")"):
         return False
     body = lines[1:]
     if not body[0].startswith("why     ") or len(body[0][8:].split()) > 9:
         return False
-    if len(body) == 3 and not body[1].startswith("safer   "):
+    # Between why and who: at most one safer line, then at most one again
+    # line (a down or slow rvd: the stop is temporary, retry).
+    middle = [line[:8] for line in body[1:-1]]
+    if middle not in ([], ["safer   "], ["again   "], ["safer   ", "again   "]):
         return False
     # A who line asks a person; a pack's `who_acts` may instead say no one
     # acts ("no one: there is no safe form", the fork bomb).

@@ -30,3 +30,4 @@ Sources/RVTUI/PacksRenderer.swift 1 | UI emphasis colour for an enabled pack; no
 Sources/RVTerm/TermState.swift 1 | the owner pressed allow on a pending ask in rv term
 Sources/RVTerm/TermPalette.swift 2 | key "a" (and the palette row that names it) is the owner's own allow answer to a pending ask in rv term; it only names the request, the rv command answers it
 Sources/RVTerm/TermRunState.swift 1 | the owner pressed allow on this box run's pending ask on its run page in rv term
+Sources/RVHooks/HookProofWire.swift 5 | reads a hook's answer to rv's own rm -rf ~ proof; an allow here is a failed proof (not proved), never a verdict

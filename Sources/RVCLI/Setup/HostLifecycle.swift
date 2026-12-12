@@ -16,6 +16,24 @@ struct UninstallHostResult: Equatable, Sendable {
     var removedPaths: [String]
 }
 
+/// Watches setup's two long phases, starting rvd and then guarding the
+/// agents, so a screen can paint each as it runs. The plan's order is
+/// unchanged: no agent's hook is written before `serviceEnded(nil)`.
+protocol SetupPhases {
+    mutating func serviceStarting()
+    /// nil: the service step finished (rvd answered, or this run does not
+    /// manage it). Otherwise the error setup is about to throw.
+    mutating func serviceEnded(_ failure: SetupError?)
+    mutating func agentsStarting()
+}
+
+/// No screen: robot output, tests, `rv host mode`.
+struct QuietSetupPhases: SetupPhases {
+    mutating func serviceStarting() {}
+    mutating func serviceEnded(_ failure: SetupError?) {}
+    mutating func agentsStarting() {}
+}
+
 /// Applies an executable attach or detach plan. Artifact policy lives on the
 /// table; this type folds it.
 enum HostLifecycle {
@@ -24,6 +42,17 @@ enum HostLifecycle {
         env: SetupEnvironment,
         layout: OwnedPaths,
         files: FileOps
+    ) throws(SetupError) -> SetupReport {
+        var quiet = QuietSetupPhases()
+        return try attach(plan, env: env, layout: layout, files: files, phases: &quiet)
+    }
+
+    static func attach<Phases: SetupPhases>(
+        _ plan: SetupWorkPlan,
+        env: SetupEnvironment,
+        layout: OwnedPaths,
+        files: FileOps,
+        phases: inout Phases
     ) throws(SetupError) -> SetupReport {
         var slots = SetupSlotSnapshot(
             grok: .skipped,
@@ -44,7 +73,7 @@ enum HostLifecycle {
         var runtimeMissing: [String: [HookHost]] = [:]
         var agentSkillNotes: [AgentSkillNote] = []
 
-        for step in plan.steps {
+        func apply(_ step: SetupWorkStep) throws(SetupError) {
             switch step {
             case .createConfigDirectory:
                 do {
@@ -89,6 +118,27 @@ enum HostLifecycle {
             }
         }
 
+        var phase = 0  // 0 before the service, 1 in it, 2 in the agents
+        for step in plan.steps {
+            if step.isServiceStep {
+                if phase == 0 {
+                    phases.serviceStarting()
+                    phase = 1
+                }
+            } else if phase < 2 {
+                if phase == 1 { phases.serviceEnded(nil) }
+                phases.agentsStarting()
+                phase = 2
+            }
+            do {
+                try apply(step)
+            } catch {
+                if phase == 1 { phases.serviceEnded(error) }
+                throw error
+            }
+        }
+        if phase == 1 { phases.serviceEnded(nil) }
+
         var report = SetupReport(
             grok: slots.grok,
             pi: slots.pi,
@@ -108,6 +158,11 @@ enum HostLifecycle {
         report.unwiredForMissingInterpreter = runtimeMissing
         report.agentSkillNotes = agentSkillNotes
         env.installAnalytics.captureInstall(hosts: InstallAnalyticsHosts.from(report.slots))
+        // Lost-hook memory: best effort, as it only ever adds a finding.
+        let record = WiredAgentsRecord(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
+        try? record.remember(Set(HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }))
+        // rv's keeper watches the wired agents' settings files.
+        SetupRun.writeKeeperAgent(env: env, layout: layout, files: files, hosts: record.read())
         return report
     }
 
@@ -257,6 +312,10 @@ enum HostLifecycle {
         for path in removedPaths {
             files.removeFile(atPath: path)
         }
+        // Lost-hook memory: an agent rv unwired, or every agent at
+        // uninstall, is no longer one rv set up.
+        let record = WiredAgentsRecord(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
+        if let only { try? record.forget(only) } else { record.forgetAll() }
         if stripOpenCodeAsk {
             try SetupRun.stripOpenCodeAskPlugin(layout: layout, files: files)
         }
@@ -332,6 +391,16 @@ enum HostLifecycle {
             }
         }
         return enacted
+    }
+}
+
+private extension SetupWorkStep {
+    /// The steps that start rvd; every other step guards an agent.
+    var isServiceStep: Bool {
+        switch self {
+        case .createConfigDirectory, .writeLaunchAgent, .skipLaunchAgent: true
+        default: false
+        }
     }
 }
 

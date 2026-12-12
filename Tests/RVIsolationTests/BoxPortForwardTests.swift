@@ -90,7 +90,7 @@ struct BoxPortForwardTests {
         // 5173 waits while 3000's question is open.
         #expect(watch.observe([3000, 5173, 41000, 22], grants: grants) == [])
         grants.record(3000, yes: true)
-        #expect(watch.answered(3000, yes: true) == [.open(3000, first: true)])
+        #expect(watch.answered(3000, yes: true) == [.open(3000, browse: true)])
         #expect(watch.observe([3000, 5173, 41000, 22], grants: grants) == [.ask(5173)])
         #expect(watch.answered(5173, yes: nil) == [])
         // Unanswered: not asked again this boot.
@@ -116,7 +116,7 @@ struct BoxPortForwardTests {
     @Test func laneListenPortsAreRvsWhileTheLaneIsOpen() {
         var watch = BoxPortWatch(reserved: [41000])
         let grants = BoxPortGrants(allowed: [52000])
-        #expect(watch.observe([52000], grants: grants) == [.open(52000, first: false)])
+        #expect(watch.observe([52000], grants: grants) == [.open(52000, browse: false)])
         #expect(watch.reserveLane([52000, 52001]) == [.close(52000)])
         #expect(watch.observe([52000, 52001], grants: BoxPortGrants()) == [])
         #expect(watch.answered(52001, yes: true) == [])
@@ -128,7 +128,7 @@ struct BoxPortForwardTests {
     @Test func rememberedYesOpensWithoutAsking() {
         var watch = BoxPortWatch(reserved: [])
         let grants = BoxPortGrants(allowed: [3000])
-        #expect(watch.observe([3000], grants: grants) == [.open(3000, first: false)])
+        #expect(watch.observe([3000], grants: grants) == [.open(3000, browse: false)])
         #expect(watch.observe([3000], grants: grants) == [])
     }
 
@@ -142,7 +142,7 @@ struct BoxPortForwardTests {
         #expect(watch.observe([], grants: grants) == [])
         #expect(watch.observe([], grants: grants) == [])
         #expect(watch.observe([], grants: grants) == [.close(3000)])
-        #expect(watch.observe([3000], grants: grants) == [.open(3000, first: false)])
+        #expect(watch.observe([3000], grants: grants) == [.open(3000, browse: false)])
     }
 
     @Test func busyMacPortWaitsForTheGuestPortToReturn() {
@@ -152,7 +152,7 @@ struct BoxPortForwardTests {
         #expect(watch.openFailed(3000) == [.note(BoxPortForward.busyLine(port: 3000))])
         #expect(watch.observe([3000], grants: grants) == [])
         _ = watch.observe([], grants: grants)
-        #expect(watch.observe([3000], grants: grants) == [.open(3000, first: false)])
+        #expect(watch.observe([3000], grants: grants) == [.open(3000, browse: false)])
     }
 
     @Test func answerAfterThePortWentAwayOpensNothing() {
@@ -160,7 +160,7 @@ struct BoxPortForwardTests {
         #expect(watch.observe([3000], grants: BoxPortGrants()) == [.ask(3000)])
         _ = watch.observe([], grants: BoxPortGrants())
         #expect(watch.answered(3000, yes: true) == [])
-        #expect(watch.observe([3000], grants: BoxPortGrants(allowed: [3000])) == [.open(3000, first: false)])
+        #expect(watch.observe([3000], grants: BoxPortGrants(allowed: [3000])) == [.open(3000, browse: false)])
         // An answer for a question that is not open does nothing.
         #expect(watch.answered(4000, yes: true) == [])
     }
@@ -177,5 +177,49 @@ struct BoxPortForwardTests {
             _ = port
         }
         #expect(asks == BoxPortWatch.maxAsks)
+    }
+
+    // MARK: sign-in callbacks (Linux ephemeral ports)
+
+    /// The guest kernel's default ip_local_port_range, 32768–60999.
+    @Test func ephemeralRangeBoundaries() {
+        #expect(BoxPortForward.isEphemeral(32767) == false)
+        #expect(BoxPortForward.isEphemeral(32768))
+        #expect(BoxPortForward.isEphemeral(60999))
+        #expect(BoxPortForward.isEphemeral(61000) == false)
+        #expect(BoxPortForward.shouldBrowse(port: 32767))
+        #expect(BoxPortForward.shouldBrowse(port: 32768) == false)
+        #expect(BoxPortForward.shouldBrowse(port: 60999) == false)
+        #expect(BoxPortForward.shouldBrowse(port: 61000))
+    }
+
+    /// A dev server is offered to open; an ephemeral listener (often a
+    /// sign-in page waiting for the browser) is offered as a way in. Both
+    /// take the name and port as arguments, never inside the script.
+    @Test func theQuestionNamesWhatKindOfListenerItIs() {
+        let name = "app\"; do shell script \"x"
+        let server = BoxPortForward.askArguments(projectName: name, port: 3000)
+        #expect(server == ["-e", BoxPortForward.askScript, "--", name, "3000"])
+        #expect(BoxPortForward.askScript.contains("is serving on port"))
+        let listener = BoxPortForward.askArguments(projectName: name, port: 43705)
+        #expect(listener == ["-e", BoxPortForward.listenerAskScript, "--", name, "43705"])
+        #expect(BoxPortForward.listenerAskScript.contains("is listening on port"))
+        #expect(BoxPortForward.listenerAskScript.contains("often a sign-in page waiting for your browser to come back"))
+        #expect(BoxPortForward.listenerAskScript.contains("Let this Mac reach it at http://localhost:"))
+        #expect(BoxPortForward.listenerAskScript.contains("rv remembers your answer for this project."))
+        #expect(BoxPortForward.listenerAskScript.contains("app") == false)
+        #expect(BoxPortForward.askArguments(projectName: name, port: 32767)[1] == BoxPortForward.askScript)
+        #expect(BoxPortForward.askArguments(projectName: name, port: 61000)[1] == BoxPortForward.askScript)
+    }
+
+    /// A yes to an ephemeral port opens the forward but no browser; a dev
+    /// server's yes still does.
+    @Test func aYesToASignInCallbackOpensNoBrowser() {
+        var watch = BoxPortWatch(reserved: [])
+        #expect(watch.observe([43705], grants: BoxPortGrants()) == [.ask(43705)])
+        #expect(watch.answered(43705, yes: true) == [.open(43705, browse: false)])
+        #expect(watch.open == [43705])
+        #expect(watch.observe([43705, 5173], grants: BoxPortGrants(allowed: [43705])) == [.ask(5173)])
+        #expect(watch.answered(5173, yes: true) == [.open(5173, browse: true)])
     }
 }

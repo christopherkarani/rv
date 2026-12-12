@@ -17,7 +17,9 @@ enum InstallManifest {
 
     /// Resource bundles install.sh copies into the bin dir (`*_RVPacks.*`
     /// for this package, named `rv`).
-    static let binDirectories: [String] = ["rv_RVPacks.bundle", "rv_RVPacks.resources"]
+    /// `.rv-previous` is where an upgrade keeps the version it replaced
+    /// until the new rvd answers; an interrupted install can leave it.
+    static let binDirectories: [String] = ["rv_RVPacks.bundle", "rv_RVPacks.resources", ".rv-previous"]
 
     /// Linux: install.sh records the Swift runtime `.so` names it copied
     /// beside the binaries here, one per line. Those names are generic
