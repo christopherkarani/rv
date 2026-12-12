@@ -1498,7 +1498,7 @@ public struct GatedEvaluate: Sendable {
         for effect in effects {
             switch effect {
             case .exemptionAudit(let audit):
-                auditDroppedRepoLiterals(audit.dropped, home: home, workspace: audit.workspace, now: audit.at)
+                recordExemptionAudit(audit, home: home)
             case .judgeLog(let row):
                 JudgeRuntime.appendLog(row, home: home)
             case .denialRow(let row):
@@ -1508,7 +1508,7 @@ public struct GatedEvaluate: Sendable {
                 // The ledger is rule-oriented (`rv blocks`; the review queue
                 // offers allow-once): an indeterminate refusal is neither,
                 // except the observe floor's own stop (`ledgerRow`).
-                if let ledgerRow = row.ledgerRow { recordDenial(ledgerRow, home: home) }
+                if let ledgerRow = row.ledgerRow { recordLedgerRow(ledgerRow, home: home) }
             case .keepCopy(let request):
                 UndoHookPoint.keep(request, home: home)
             case .overrideAudit(let row):
@@ -1523,7 +1523,7 @@ public struct GatedEvaluate: Sendable {
                 // fail too, which changes nothing.
                 if let denial = row.denial {
                     auditDenial(denial, home: home, wait: wait)
-                    recordDenial(denial, home: home)
+                    recordLedgerRow(denial, home: home)
                 }
             }
         }
@@ -1679,7 +1679,7 @@ public struct GatedEvaluate: Sendable {
     /// passed (true when it landed, the ledger is off, or no `wait` bounds
     /// it).
     @discardableResult
-    private static func recordDenial(
+    static func recordDenial(
         _ row: GatedEffect.DenialRow, home: HomeDirectory, wait: AuditLog.LockWait? = nil
     ) -> Bool {
         let configDir = RVPolicyPaths.configDirectory(home: home)

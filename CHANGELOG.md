@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- rvd keeps its slow work off the threads every hook call shares: building the hook's view of your packs (reading the packs config and the custom packs folder, and recompiling when they changed) and the whole file-tool check (Edit, Write, Read) now run on rvd's own worker queue, so one slow disk read or recompile no longer holds up every other agent's call.
+- rvd never waits without limit for a file lock on the hook path. The denial ledger (`rv blocks`) and the repo-exemption log wait at most 0.5 s and then drop that row and say so in `rvd.log`; the pending-approval ledger waits at most 2 s and then refuses the ask as unrecorded. The audit chain keeps its 2 s limit: a deny whose record can't be written stays a deny, and an override whose record can't be written stays denied. The hook-local evaluator's own shorter limits are unchanged.
+- `rv doctor` shows rvd's uptime under its row: `rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart` (calls rvd answered, over those plus the calls hooks noted it missed), or `no calls yet`.
+- A load test runs rvd with 8 agents making a call a second for 25 s while every core is busy, and checks that no call is missed and 99% are answered within 300 ms. It runs in CI's non-blocking timing step.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed

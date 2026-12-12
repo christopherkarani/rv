@@ -133,7 +133,6 @@ PolicyWorkspace.documentAllowPaths  # document-only allow-path view for tests; p
 TypedRuleStore.machineHistory  # alias of listMachineRevisions, which production calls
 TypedRuleStore.loadRepo  # typed-rule view of loadRepoDocument, which production uses
 TypedRuleStore.saveRepo  # repo save over commitRepo, which production uses
-GatedEvaluate.exemptionDropsFileURL  # test helper locating the drops file; production paths come from RVPolicyPaths.exemptionDropsFile
 Manifest.unmask  # inverse of the copy mask, used to prove masking round-trips
 ContainedCredentialBroker.preparedEntries  # pure projection proven by RuntimeAdmissionTests
 

@@ -180,8 +180,10 @@ extension HookEvaluateWorld {
                 return result
             },
             evaluateFile: { action, cwd in
-                let result = HookTiming.measure(.evaluate) {
-                    world.runFile(action: action, cwd: cwd, host: ledger)
+                // Off the cooperative pool: the file door reads and writes
+                // disk synchronously (`runFileOffloaded`).
+                let result = await HookTiming.measure(.evaluate) {
+                    await world.runFileOffloaded(action: action, cwd: cwd, host: ledger)
                 }
                 HookTiming.current?.settle(door: "file", rule: HookTiming.ruleID(of: result))
                 return result
