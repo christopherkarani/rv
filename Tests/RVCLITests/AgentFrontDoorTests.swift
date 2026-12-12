@@ -34,7 +34,7 @@ struct AgentFrontDoorTests {
         #expect(HelpDispatch.topic(arguments: ["claude", "--help"]) == .agents)
         #expect(HelpDispatch.topic(arguments: ["help", "agy"]) == .agents)
         #expect(HelpDispatch.topic(arguments: ["codex", "--", "--help"]) == nil)
-        let page = HelpDispatch.text(.agents, palette: colorOffPalette)
+        let page = HelpDispatch.text(.agents, palette: colorOffPalette, all: true)
         #expect(page.contains("rv claude [args...]"))
         #expect(page.contains("--dangerously-bypass-approvals-and-sandbox"))
     }
