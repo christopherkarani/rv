@@ -72,6 +72,87 @@ package struct BoxTurnNow: Equatable, Sendable {
     }
 }
 
+/// `rv-box-turns diff` (``BoxTurnCall/diff(_:path:)``): git's unified diff
+/// as the guest wrote it, from the guest: show it through a terminal-safe
+/// filter (it can hold escapes and any byte of the project's files).
+package struct BoxTurnDiff: Equatable, Sendable {
+    /// Whole lines only: a cut diff loses its partial last line here.
+    package var text: String
+    /// The guest's budget ran out: more changed than ``text`` shows.
+    package var cut: Bool
+
+    package init(text: String, cut: Bool) {
+        self.text = text
+        self.cut = cut
+    }
+}
+
+/// One file of a stat: lines added and removed, nil for a binary file.
+package struct BoxTurnFileStat: Equatable, Sendable {
+    /// As ``BoxTurn/names``: git-quoted when unusual.
+    package var name: String
+    package var added: Int?
+    package var removed: Int?
+
+    package init(name: String, added: Int?, removed: Int?) {
+        self.name = name
+        self.added = added
+        self.removed = removed
+    }
+}
+
+/// `rv-box-turns stat`: how many files changed, and as many of them as fit.
+package struct BoxTurnStat: Equatable, Sendable {
+    package var files: Int
+    package var listed: [BoxTurnFileStat]
+
+    package init(files: Int, listed: [BoxTurnFileStat]) {
+        self.files = files
+        self.listed = listed
+    }
+
+    /// Fewer listed than changed: the guest's budget ran out.
+    package var cut: Bool { listed.count < files }
+}
+
+/// `rv-box-turns preview <n>`: what rewinding to the end of turn n takes
+/// back. Changes nothing.
+package struct BoxTurnPreview: Equatable, Sendable {
+    package var turn: Int
+    /// Turns taken back: n - 1.
+    package var turnsBack: Int
+    /// Files changed since the newest checkpoint, set aside by a rewind.
+    package var changedSince: Int
+    /// The turns taken back, newest first, as many as fit (numbered as
+    /// ``BoxTurnOutcome/listed(_:)``).
+    package var turns: [BoxTurn]
+    /// The tree as it is against the end of turn n.
+    package var stat: BoxTurnStat
+
+    package init(turn: Int, turnsBack: Int, changedSince: Int, turns: [BoxTurn], stat: BoxTurnStat) {
+        self.turn = turn
+        self.turnsBack = turnsBack
+        self.changedSince = changedSince
+        self.turns = turns
+        self.stat = stat
+    }
+}
+
+/// What a restore, rewind or redo in a box came to. `setAside`: files
+/// changed since the newest checkpoint, kept in the box's turn record
+/// first (nil: none).
+package enum BoxTurnChange: Equatable, Sendable {
+    /// The file was written back (`removed` false) or removed.
+    case restored(turn: Int, removed: Bool, setAside: Int?)
+    case rewound(turns: Int, files: Int, names: [String], setAside: Int?)
+    case redone(turns: Int, files: Int, names: [String], setAside: Int?)
+    /// Nothing to do: the file is already so, nothing newer, nothing to redo.
+    case nothing
+    case notRunning
+    /// Anything else. Nothing claims a change the guest did not report.
+    case failed(String)
+}
+
 /// What one `rv undo` in a box came to.
 package enum BoxTurnOutcome: Equatable, Sendable {
     case listed([BoxTurn])
@@ -119,6 +200,18 @@ package enum BoxTurns {
     ) -> [String] {
         [helper, "turn", "--box-id", id.rawValue, "--workspace", project] + (seat.map { ["--seat", $0] } ?? [])
             + [verb.rawValue]
+    }
+
+    /// The same for a call with words: `-- <verb> <words...>` after the
+    /// options, so no word reads as an option or a help request.
+    package static func helperArguments(
+        helper: String, id: BoxProjectID, project: String, call: BoxTurnCall, seat: String? = nil
+    ) -> [String] {
+        guard call.words.isEmpty == false else {
+            return helperArguments(helper: helper, id: id, project: project, verb: call.verb, seat: seat)
+        }
+        return [helper, "turn", "--box-id", id.rawValue, "--workspace", project] + (seat.map { ["--seat", $0] } ?? [])
+            + ["--", call.verb.rawValue] + call.words
     }
 
     /// The helper's exit and output, read as untrusted.
@@ -202,6 +295,158 @@ package enum BoxTurns {
             marks.append(BoxTurnMark(busy: busy, at: Date(timeIntervalSince1970: TimeInterval(time))))
         }
         return marks
+    }
+
+    /// The most of the guest's answer the control center's verbs read:
+    /// the guest keeps within 12000 bytes, the holder 16 KiB.
+    static let maximumAnswerBytes = 16_384
+    /// A stat's or preview's name, git-quoted: a 1024-byte path at most,
+    /// four bytes for each when every byte is escaped.
+    static let maximumQuotedNameLength = 4_200
+
+    /// `rv-box-turns diff`: a `diff <TAB> complete|cut` line, then git's
+    /// diff. Status 3 (no record yet) reads as an empty diff. Nil for
+    /// anything else.
+    package static func diff(status: Int32, stdout: String) -> BoxTurnDiff? {
+        if status == BoxTurnVerb.nothingStatus, stdout == "nothing\n" || stdout == "nothing" {
+            return BoxTurnDiff(text: "", cut: false)
+        }
+        guard status == 0, stdout.utf8.count <= maximumAnswerBytes,
+            let newline = stdout.firstIndex(of: "\n")
+        else { return nil }
+        let cut: Bool
+        switch stdout[..<newline] {
+        case "diff\tcomplete": cut = false
+        case "diff\tcut": cut = true
+        default: return nil
+        }
+        var text = String(stdout[stdout.index(after: newline)...])
+        if cut, text.hasSuffix("\n") == false {
+            text = text.lastIndex(of: "\n").map { String(text[...$0]) } ?? ""
+        }
+        return BoxTurnDiff(text: text, cut: cut)
+    }
+
+    /// `rv-box-turns stat`: a `stat <files> <listed>` line and `listed`
+    /// `file <added> <removed> <name>` lines. Status 3 (no record yet)
+    /// reads as no files. Nil for anything else.
+    package static func stat(status: Int32, stdout: String) -> BoxTurnStat? {
+        if status == BoxTurnVerb.nothingStatus, stdout == "nothing\n" || stdout == "nothing" {
+            return BoxTurnStat(files: 0, listed: [])
+        }
+        guard status == 0, stdout.utf8.count <= maximumAnswerBytes else { return nil }
+        var lines = stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard lines.last == "" else { return nil }
+        lines.removeLast()
+        guard let block = statBlock(lines[...]), block.rest.isEmpty else { return nil }
+        return block.stat
+    }
+
+    /// `rv-box-turns preview`: its `preview`, `turns` and `turn` lines, then
+    /// a stat block. Nil for anything else, a missing record included.
+    package static func preview(status: Int32, stdout: String) -> BoxTurnPreview? {
+        guard status == 0, stdout.utf8.count <= maximumAnswerBytes else { return nil }
+        var lines = stdout.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        guard lines.last == "" else { return nil }
+        lines.removeLast()
+        guard let first = lines.first, let head = counts(first, tag: "preview", fields: 3), head[0] >= 1,
+            head[1] == head[0] - 1, lines.count >= 2, let listed = counts(lines[1], tag: "turns", fields: 2),
+            listed[0] == head[1], listed[1] <= listed[0], lines.count >= 2 + listed[1]
+        else { return nil }
+        var turns: [BoxTurn] = []
+        for line in lines[2..<(2 + listed[1])] {
+            guard let turn = turn(line, tag: "turn", numbered: true), turn.number == turns.count + 1 else { return nil }
+            turns.append(turn)
+        }
+        guard let block = statBlock(lines[(2 + listed[1])...]), block.rest.isEmpty else { return nil }
+        return BoxTurnPreview(turn: head[0], turnsBack: head[1], changedSince: head[2], turns: turns, stat: block.stat)
+    }
+
+    /// What a restore, rewind or redo came to, read as untrusted: an
+    /// optional `aside <files>` line, then the one line `call`'s verb
+    /// prints, naming the same turn. Any other call is not a change.
+    package static func change(call: BoxTurnCall, status: Int32, stdout: String, stderr: String) -> BoxTurnChange {
+        if status == BoxTurnVerb.notRunningStatus { return .notRunning }
+        let unread = BoxTurnChange.failed("the box's answer could not be read; look at the tree before going on")
+        if status == BoxTurnVerb.nothingStatus, [.restore, .rewind, .redo].contains(call.verb) { return .nothing }
+        guard status == 0 else {
+            let said = stderr.split(separator: "\n").last.map(String.init) ?? ""
+            return .failed(said.isEmpty ? "the box's turn record answered \(status)" : said)
+        }
+        var lines = stdout.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)[...]
+        guard lines.count <= 2 else { return unread }
+        var aside: Int?
+        if let first = lines.first, first.hasPrefix("aside\t") {
+            guard let count = Int(first.dropFirst("aside\t".count)), count >= 0 else { return unread }
+            aside = count
+            lines = lines.dropFirst()
+        }
+        guard lines.count == 1, let line = lines.first else { return unread }
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
+        switch call.verb {
+        case .restore:
+            guard fields.count == 3, fields[0] == "restored", let turn = call.turn, fields[1] == turn.word else {
+                return unread
+            }
+            switch fields[2] {
+            case "written": return .restored(turn: turn.value, removed: false, setAside: aside)
+            case "removed": return .restored(turn: turn.value, removed: true, setAside: aside)
+            default: return unread
+            }
+        case .rewind, .redo:
+            let tag = call.verb == .rewind ? "rewound" : "redone"
+            guard fields.count == 4, fields[0] == tag, let turns = Int(fields[1]), turns >= 0,
+                let files = Int(fields[2]), files >= 0, fields[3].count <= maximumNameLength
+            else { return unread }
+            if call.verb == .rewind {
+                guard let turn = call.turn, turns == turn.value - 1 else { return unread }
+            } else {
+                guard turns >= 1 else { return unread }
+            }
+            let names = fields[3].isEmpty ? [] : fields[3].components(separatedBy: ", ")
+            guard names.count <= 3, names.count <= files else { return unread }
+            return call.verb == .rewind
+                ? .rewound(turns: turns, files: files, names: names, setAside: aside)
+                : .redone(turns: turns, files: files, names: names, setAside: aside)
+        default:
+            return .failed("rv asked the box for no change")
+        }
+    }
+
+    /// `<tag> <count>...` with `fields` non-negative counts, or nil.
+    static func counts(_ line: String, tag: String, fields count: Int) -> [Int]? {
+        let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+        guard fields.count == count + 1, fields[0] == tag else { return nil }
+        let values = fields.dropFirst().compactMap { field in Int(field).flatMap { $0 >= 0 ? $0 : nil } }
+        return values.count == count ? values : nil
+    }
+
+    /// A `stat` line and its `file` lines, and the lines after them.
+    static func statBlock(_ lines: ArraySlice<String>) -> (stat: BoxTurnStat, rest: ArraySlice<String>)? {
+        guard let first = lines.first, let head = counts(first, tag: "stat", fields: 2), head[1] <= head[0],
+            lines.count >= 1 + head[1]
+        else { return nil }
+        let body = lines.dropFirst().prefix(head[1])
+        var listed: [BoxTurnFileStat] = []
+        for line in body {
+            let fields = line.split(separator: "\t", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 4, fields[0] == "file", fields[3].isEmpty == false,
+                fields[3].count <= maximumQuotedNameLength, fields[3].contains("\t") == false
+            else { return nil }
+            let added: Int?
+            let removed: Int?
+            switch (fields[1], fields[2]) {
+            case ("-", "-"):
+                added = nil
+                removed = nil
+            case (let plus, let minus):
+                guard let a = Int(plus), a >= 0, let r = Int(minus), r >= 0 else { return nil }
+                added = a
+                removed = r
+            }
+            listed.append(BoxTurnFileStat(name: fields[3], added: added, removed: removed))
+        }
+        return (BoxTurnStat(files: head[0], listed: listed), lines.dropFirst(1 + head[1]))
     }
 
     /// `<tag> [<n>] <time> <kind> <files> <names>`, tab-separated.

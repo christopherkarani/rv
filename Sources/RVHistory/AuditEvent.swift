@@ -89,6 +89,9 @@ public enum AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
 
     public static let commandDenied: AuditEventKind = .fixed(.commandDenied)
     public static let commandObserved: AuditEventKind = .fixed(.commandObserved)
+    /// `detail["lean"]` on a `command.observed` the lean stop list let run
+    /// under guard (`LeanStops`), not watch mode.
+    public static let leanDetailKey = "lean"
     public static let commandOverride: AuditEventKind = .fixed(.commandOverride)
     public static let egressDenied: AuditEventKind = .fixed(.egressDenied)
     public static let egressObserved: AuditEventKind = .fixed(.egressObserved)
@@ -228,5 +231,14 @@ public struct AuditFilter: Sendable, Equatable {
         if let since, event.time < since { return false }
         if kinds.isEmpty { return true }
         return kinds.contains { event.kind.matches($0) }
+    }
+}
+
+extension AuditEvent {
+    /// A `command.observed` the lean stop list let run under guard
+    /// (`detail["lean"]`), not a watch-mode near miss. The person's views
+    /// (rv term, the week) leave it out.
+    public var isLeanCut: Bool {
+        kind == .commandObserved && detail[AuditEventKind.leanDetailKey] == "true"
     }
 }

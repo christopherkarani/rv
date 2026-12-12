@@ -146,7 +146,7 @@ struct TermAnswersTests {
         let lines = Self.text(state)
         #expect(!lines.contains { $0.contains("Ready to guard") })
         #expect(!lines.contains { $0.contains("start guarding") })
-        #expect(lines[23].contains("space stream   3 needs you   ? keys"))
+        #expect(lines[23].contains("space stream   3 needs you   ctrl-k everything   ? keys"))
         state.press(.keys, width: 80)
         #expect(Self.text(state).contains { $0.contains("G         start guarding (comes next)") })
         state.press(.quit, width: 80)

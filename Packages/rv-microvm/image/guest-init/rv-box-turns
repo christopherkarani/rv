@@ -50,6 +50,66 @@
 #       yet), <names> up to three of them, as list shows them. unknown:
 #       no turn was marked busy or checkpointed since the image had this.
 #
+# For rv term's control center. <n> is a turn as list numbers it (1 is
+# the newest), digits only. <path> names one entry in the tree: relative,
+# no . or .. or .git part, no leading -, no control characters, at most
+# 1024 bytes; it reaches git only after --, as a literal pathspec. A word
+# that does not read fails (exit 1) before anything runs. With no record
+# yet each verb prints nothing and exits 3. Output is bounded: 12000
+# bytes of diff, and file and turn lines within the same budget.
+#
+#   rv-box-turns diff turn <n> [<path>] | diff now [<path>] | diff all [<path>]
+#       A unified diff (git's, fixed format: a/ b/ prefixes, 3 lines of
+#       context, no renames, no colour, binary files named, not shown) of
+#       what turn <n> changed (its checkpoint against the one before), of
+#       what changed since the newest checkpoint (now), or of everything
+#       since where the record starts (all), the tree as it is. One header
+#       line, then the diff's bytes as git wrote them:
+#       diff <TAB> <complete|cut>
+#       cut: the diff went on past the budget; the last line may be partial.
+#   rv-box-turns stat turn <n> | stat now | stat all
+#       The same spans as files with line counts:
+#       stat <TAB> <files> <TAB> <listed>
+#       file <TAB> <added or -> <TAB> <removed or -> <TAB> <name>
+#       <listed> lines follow; fewer than <files> when cut. - for a binary
+#       file. <name> as list shows names (git-quoted when unusual).
+#   rv-box-turns restore <n> <path>
+#       Puts one file back as it was before turn <n>: written back, or
+#       removed when it did not exist then (a name the record does not
+#       hold, such as an ignored one, is never removed). Whatever changed
+#       since the newest checkpoint is set aside first, as undo does. A
+#       folder on either side, a nested repository, or a link or file
+#       where a parent folder must be is refused. Prints, after any
+#       aside <TAB> <files> line:
+#       restored <TAB> <n> <TAB> <written|removed>
+#       Exit 0 done, 3 nothing to do (the file is already so), 1 failed.
+#   rv-box-turns preview <n>
+#       What rewind <n> would take back; changes nothing in the tree:
+#       preview <TAB> <n> <TAB> <turns taken back> <TAB> <files changed since the newest checkpoint>
+#       turns <TAB> <turns taken back> <TAB> <listed>
+#       turn <TAB> <k> <TAB> <unix time> <TAB> <kind> <TAB> <files> <TAB> <names>   (k = 1 .. n-1, as list)
+#       stat <TAB> <files> <TAB> <listed>
+#       file <TAB> <added or -> <TAB> <removed or -> <TAB> <name>
+#       The file lines are the tree as it is against the end of turn <n>.
+#   rv-box-turns rewind <n>
+#       Undo in one step back to the end of turn <n>: sets aside what
+#       changed since the newest checkpoint, keeps the dropped checkpoints
+#       (refs/rv/undone/, as undo), and puts the tree as it was when turn
+#       <n> ended. rewind 1 only sets the newer changes aside. Prints,
+#       after any aside line:
+#       rewound <TAB> <turns dropped> <TAB> <files> <TAB> <names>
+#       Exit 0 rewound, 3 nothing to do, 1 failed.
+#   rv-box-turns redo
+#       Brings back what the most recent undo or rewind took back: the
+#       tree and the record become exactly that kept checkpoint again,
+#       after what changed since the newest checkpoint is set aside. Only
+#       while the record has not moved on: a turn recorded since then
+#       leaves nothing to redo. Changes an undo set aside stay set aside.
+#       Prints, after any aside line:
+#       redone <TAB> <turns brought back> <TAB> <files> <TAB> <names>
+#       Exit 0 redone, 3 nothing to redo, 1 failed (two candidates
+#       equally recent: rv does not guess).
+#
 # What a checkpoint holds: what git would track in the tree. Names the
 # project's .gitignore ignores and the box-only build folders
 # (node_modules, .venv, target, .build, on their own disk) are left out,
@@ -61,7 +121,9 @@
 # user, which the agent can already do. rv's own files (the box home it
 # stages, the guest init, the Mac) are out of its reach. User and system
 # git config are not read, and the project's attributes cannot turn on a
-# filter or line-ending conversion: files come back byte for byte.
+# filter, a diff driver or line-ending conversion: files come back byte
+# for byte. The diff verbs also refuse the record's own config any say in
+# their format (no external diff, no textconv, no colour, fixed prefixes).
 #
 # env: RV_TURNS_DIR        the main seat's shadow repository
 #                           (default /rv/project/.rv-turns)
@@ -128,7 +190,7 @@ seat_of_cwd() {
 shadow() {
     GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
     GIT_AUTHOR_NAME=rv GIT_AUTHOR_EMAIL=rv@box GIT_COMMITTER_NAME=rv GIT_COMMITTER_EMAIL=rv@box \
-        git --git-dir="$dir" --work-tree="$tree" \
+        git --git-dir="$dir" --work-tree="$tree" --literal-pathspecs \
         -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.autocrlf=false -c core.safecrlf=false \
         -c core.symlinks=true -c core.quotePath=true -c commit.gpgSign=false -c gc.auto=0 \
         -c advice.addEmbeddedRepo=false "$@"
@@ -145,7 +207,7 @@ prepare() {
     fi
     mkdir -p "$dir/info" || fail "cannot write $dir/info"
     printf '%s\n' node_modules/ .venv/ target/ .build/ > "$dir/info/exclude" || fail "cannot write the exclude list"
-    printf '%s\n' '* -text -filter -ident -working-tree-encoding -diff -merge' > "$dir/info/attributes" \
+    printf '%s\n' '* -text -filter -ident -working-tree-encoding !diff -merge' > "$dir/info/attributes" \
         || fail "cannot write the attributes"
 }
 
@@ -206,8 +268,11 @@ commit() {
 }
 
 # summary <commit>: <files> <TAB> <up to three names, comma-separated>.
-summary() {
-    names=$(shadow diff-tree --no-commit-id --name-only -r "$1^" "$1" 2>/dev/null) || names=
+summary() { summary_between "$1^" "$1"; }
+
+# summary_between <from> <to>: the same, for what differs between two commits.
+summary_between() {
+    names=$(shadow diff-tree --no-commit-id --name-only -r "$1" "$2" 2>/dev/null) || names=
     count=0
     shown=
     old_ifs=$IFS
@@ -325,6 +390,317 @@ undo() {
     printf '%s\n' "$line"
 }
 
+# The control center's verbs (diff, stat, restore, preview, rewind, redo).
+
+# A turn as list numbers it: 1 to 9999, digits only, no leading zero.
+is_turn_number() {
+    case "$1" in
+        [1-9]|[1-9][0-9]|[1-9][0-9][0-9]|[1-9][0-9][0-9][0-9]) return 0 ;;
+    esac
+    return 1
+}
+
+# One entry in the tree, named relative to it: no empty, . or .. part,
+# no .git part (any case: the tree may sit on a Mac's folder), no leading
+# -, no control character (newline, tab, ...), at most 1024 bytes.
+is_tree_path() {
+    case "$1" in
+        ''|/*|-*|*//*|*/) return 1 ;;
+        .|..|./*|../*|*/.|*/..|*/./*|*/../*) return 1 ;;
+        [.][gG][iI][tT]|[.][gG][iI][tT]/*|*/[.][gG][iI][tT]|*/[.][gG][iI][tT]/*) return 1 ;;
+        *[[:cntrl:]]*) return 1 ;;
+    esac
+    [ "$(printf '%s' "$1" | LC_ALL=C wc -c)" -le 1024 ]
+}
+
+# How much a verb prints at most, in bytes (the Mac keeps 16 KiB).
+budget=${RV_TURNS_OUTPUT_MAX:-12000}
+case "$budget" in ''|*[!0-9]*) budget=12000 ;; esac
+
+# The format git diff writes in, whatever the record's own config says.
+diff_format='--no-color --no-ext-diff --no-textconv --no-renames --no-relative --diff-algorithm=myers --src-prefix=a/ --dst-prefix=b/ --submodule=short -O/dev/null'
+
+nothing() { echo nothing; exit 3; }
+
+# A read or a change on an existing record: the record's exclude and
+# attribute files rewritten (prepare), the lock held. Nothing to say
+# without a record.
+open_record() {
+    [ -d "$dir/objects" ] || nothing
+    prepare
+    lock
+    has_head || nothing
+}
+
+# turn_commit <n>: turn <n>'s checkpoint, as list numbers turns. Fails for
+# a number past the record's turns (the start is not a turn).
+turn_commit() {
+    id=$(shadow rev-parse -q --verify "HEAD~$(($1 - 1))^{commit}" 2>/dev/null) || return 1
+    shadow rev-parse -q --verify "$id^" >/dev/null 2>&1 || return 1
+    echo "$id"
+}
+
+# The first checkpoint, where the record starts.
+record_start() {
+    shadow rev-list --first-parent HEAD 2>/dev/null | tail -n 1
+}
+
+# span <turn n|now|all>: sets from (a commit) and to (a commit, or empty:
+# the tree as it is, staged), and words (how many words it took).
+span() {
+    case "${1:-}" in
+        turn)
+            is_turn_number "${2:-}" || fail "turn takes a number, 1 for the newest"
+            words=2 ;;
+        now|all) words=1 ;;
+        *) fail "a span is turn <n>, now or all" ;;
+    esac
+}
+
+resolve_span() {
+    case "$1" in
+        turn)
+            to=$(turn_commit "$2") || fail "no turn $2 in the record"
+            from=$(shadow rev-parse "$to^") || fail "cannot read turn $2" ;;
+        now)
+            from=$(shadow rev-parse HEAD) || fail "cannot read the newest checkpoint"
+            to= ;;
+        all)
+            from=$(record_start)
+            [ -n "$from" ] || fail "cannot read where the record starts"
+            to= ;;
+    esac
+    if [ -z "$to" ]; then
+        stage_tree || :
+        pair="--cached $from"
+    else
+        pair="$from $to"
+    fi
+}
+
+# capped <tag> <git args...>: git's output, at most $budget bytes of it,
+# after a <tag> <TAB> <complete|cut> line. A git that fails says nothing.
+capped() {
+    tag=$1
+    shift
+    out=$(mktemp "$dir/rv-out.XXXXXX") || fail "cannot write in $dir"
+    status_file=$(mktemp "$dir/rv-status.XXXXXX") || { rm -f "$out"; fail "cannot write in $dir"; }
+    { shadow "$@" </dev/null 2>/dev/null; echo $? > "$status_file"; } | head -c "$((budget + 1))" > "$out"
+    status=$(cat "$status_file")
+    rm -f "$status_file"
+    size=$(wc -c < "$out")
+    if [ "$size" -gt "$budget" ]; then
+        printf '%s\tcut\n' "$tag"
+        head -c "$budget" "$out"
+    elif [ "$status" = 0 ]; then
+        printf '%s\tcomplete\n' "$tag"
+        cat "$out"
+    else
+        rm -f "$out"
+        fail "git could not tell what changed"
+    fi
+    rm -f "$out"
+}
+
+# lines_within <tag> <total> <bytes> <prefix>: stdin's lines, each after
+# <prefix>, as many as fit in <bytes>, after a
+# <tag> <TAB> <total> <TAB> <listed> line.
+lines_within() {
+    LC_ALL=C awk -v tag="$1" -v total="$2" -v room="$3" -v prefix="$4" '
+        { line = prefix $0; if (used + length(line) + 1 > room) exit; kept[++n] = line; used += length(line) + 1 }
+        END { printf "%s\t%d\t%d\n", tag, total, n; for (i = 1; i <= n; i++) print kept[i] }'
+}
+
+# numstat <bytes> <git diff args...>: stat and file lines within <bytes>.
+numstat() {
+    room=$1
+    shift
+    counted=$(mktemp "$dir/rv-out.XXXXXX") || fail "cannot write in $dir"
+    if ! shadow diff --numstat $diff_format "$@" </dev/null > "$counted" 2>/dev/null; then
+        rm -f "$counted"
+        fail "git could not tell what changed"
+    fi
+    lines_within stat "$(wc -l < "$counted")" "$room" "file$tab" < "$counted"
+    rm -f "$counted"
+}
+
+# diff|stat <span> [path]
+diff_verb() {
+    mode=$1
+    shift
+    span "$@"
+    kind=$1
+    number=${2:-}
+    shift "$words"
+    path=
+    if [ "$mode" = diff ] && [ $# -eq 1 ]; then
+        is_tree_path "$1" || fail "a path is relative, inside the tree, with no .. or leading -"
+        path=$1
+        shift
+    fi
+    [ $# -eq 0 ] || fail "$mode takes turn <n>, now or all$([ "$mode" = diff ] && echo ' and an optional path')"
+    open_record
+    resolve_span "$kind" "$number"
+    if [ "$mode" = diff ]; then
+        capped diff diff $diff_format -U3 --inter-hunk-context=0 $pair -- ${path:+"$path"}
+    else
+        numstat "$budget" $pair --
+    fi
+}
+
+preview() {
+    [ $# -eq 1 ] && is_turn_number "$1" || fail "preview takes a turn number, 1 for the newest"
+    open_record
+    target=$(turn_commit "$1") || fail "no turn $1 in the record"
+    stage_tree || :
+    pending=$(shadow diff --cached --name-only HEAD -- 2>/dev/null | wc -l)
+    back=$(($1 - 1))
+    printf 'preview\t%s\t%s\t%s\n' "$1" "$back" "$pending"
+    k=0
+    for id in $(shadow rev-list --first-parent --max-count="$(( back < 50 ? back : 50 ))" HEAD); do
+        k=$((k + 1))
+        printf '%s\t%s\t%s\t%s\n' "$k" "$(shadow log -1 --format=%ct "$id")" "$(kind_of "$id")" "$(summary "$id")"
+    done | lines_within turns "$back" "$((budget / 3))" "turn$tab"
+    numstat "$((budget * 2 / 3))" --cached "$target" --
+}
+
+# set_aside <onto> <stamp>: when the tree differs from <onto>, keeps it as a
+# commit under refs/rv/aside/ and prints aside <TAB> <files>. Stages first.
+set_aside() {
+    stage_tree || return 0
+    aside=$(commit aside "$1")
+    shadow update-ref "refs/rv/aside/$2-$$" "$aside" || fail "cannot set the newer changes aside"
+    printf 'aside\t%s\n' "$(summary "$aside" | cut -f1)"
+}
+
+rewind() {
+    [ $# -eq 1 ] && is_turn_number "$1" || fail "rewind takes a turn number, 1 for the newest"
+    open_record
+    last=$(shadow rev-parse HEAD) || fail "cannot read the last checkpoint"
+    target=$(turn_commit "$1") || fail "no turn $1 in the record"
+    stamp=$(date +%s)
+    if [ "$target" = "$last" ] && ! stage_tree; then nothing; fi
+    set_aside "$last" "$stamp"
+    line=$(printf 'rewound\t%s\t%s' "$(($1 - 1))" "$(summary_between "$target" "$last")")
+    if [ "$target" != "$last" ]; then
+        shadow update-ref "refs/rv/undone/$stamp-$$" "$last" || fail "cannot keep the dropped checkpoints"
+    fi
+    (cd "$tree" && shadow reset -q --hard "$target" </dev/null >/dev/null 2>&1) \
+        || fail "the tree could not be put back; the newer state is kept in $dir under refs/rv/"
+    printf '%s\n' "$line"
+}
+
+# The kept checkpoint the most recent undo or rewind left: of those under
+# refs/rv/undone/ that the newest checkpoint leads to along the record
+# (first parents), the nearest; of two as near, the later kept. Prints
+# <id> <TAB> <distance>; fails when two different ones are kept in the
+# same second.
+redo_target() {
+    head=$1
+    best= best_distance= best_stamp= tied=
+    for kept in $(shadow for-each-ref --format='%(objectname):%(refname)' refs/rv/undone/); do
+        id=${kept%%:*}
+        stamp=${kept##*/}
+        stamp=${stamp%%-*}
+        case "$stamp" in ''|*[!0-9]*) stamp=0 ;; esac
+        [ "$id" != "$head" ] || continue
+        shadow merge-base --is-ancestor "$head" "$id" 2>/dev/null || continue
+        at=$(shadow rev-list --first-parent --max-count=10000 "$id" | grep -n -x -m 1 "$head" | cut -d: -f1)
+        [ -n "$at" ] || continue
+        distance=$((at - 1))
+        if [ -z "$best" ] || [ "$distance" -lt "$best_distance" ]; then
+            best=$id best_distance=$distance best_stamp=$stamp tied=
+        elif [ "$distance" -eq "$best_distance" ]; then
+            if [ "$id" = "$best" ]; then
+                [ "$stamp" -le "$best_stamp" ] || best_stamp=$stamp
+            elif [ "$stamp" -gt "$best_stamp" ]; then
+                best=$id best_stamp=$stamp tied=
+            elif [ "$stamp" -eq "$best_stamp" ]; then
+                tied=1
+            fi
+        fi
+    done
+    [ -n "$best" ] || return 3
+    [ -z "$tied" ] || return 1
+    printf '%s\t%s\n' "$best" "$best_distance"
+}
+
+redo() {
+    [ $# -eq 0 ] || fail "redo takes nothing"
+    open_record
+    last=$(shadow rev-parse HEAD) || fail "cannot read the last checkpoint"
+    found=$(redo_target "$last")
+    case $? in
+        0) ;;
+        3) nothing ;;
+        *) fail "two rewinds are kept from the same second; rv cannot tell which to redo" ;;
+    esac
+    target=${found%"$tab"*}
+    back=${found#*"$tab"}
+    stamp=$(date +%s)
+    set_aside "$last" "$stamp"
+    line=$(printf 'redone\t%s\t%s' "$back" "$(summary_between "$last" "$target")")
+    (cd "$tree" && shadow reset -q --hard "$target" </dev/null >/dev/null 2>&1) \
+        || fail "the tree could not be put back; the newer state is kept in $dir under refs/rv/"
+    printf '%s\n' "$line"
+}
+
+# The type of <path> in the index: blob, commit (a nested repository),
+# folder, or none.
+index_type() {
+    entry=$(shadow ls-files -s -- "$1" 2>/dev/null | head -n 1)
+    if shadow rev-parse -q --verify ":0:$1" >/dev/null 2>&1; then
+        case "$entry" in 160000*) echo commit ;; *) echo blob ;; esac
+    elif [ -n "$entry" ]; then
+        echo folder
+    else
+        echo none
+    fi
+}
+
+restore() {
+    [ $# -eq 2 ] && is_turn_number "$1" || fail "restore takes a turn number and a path"
+    is_tree_path "$2" || fail "a path is relative, inside the tree, with no .. or leading -"
+    path=$2
+    open_record
+    target=$(turn_commit "$1") || fail "no turn $1 in the record"
+    before=$(shadow rev-parse "$target^") || fail "cannot read turn $1"
+    # Every parent folder is a folder in the tree, never a link: nothing
+    # is written or removed through one.
+    rest=$path
+    walked=
+    while case "$rest" in */*) true ;; *) false ;; esac; do
+        walked=${walked:+$walked/}${rest%%/*}
+        rest=${rest#*/}
+        [ ! -L "$tree/$walked" ] || fail "$walked is a link; rv restores only inside the tree"
+        [ ! -e "$tree/$walked" ] || [ -d "$tree/$walked" ] || fail "$walked is not a folder now"
+    done
+    if [ -d "$tree/$path" ] && [ ! -L "$tree/$path" ]; then fail "$path is a folder now; restore puts back one file"; fi
+    then_type=$(shadow cat-file -t "$before:$path" 2>/dev/null) || then_type=none
+    case "$then_type" in
+        blob|none) ;;
+        tree) fail "$path was a folder before turn $1; restore puts back one file" ;;
+        *) fail "$path was a nested repository before turn $1; rv does not restore those" ;;
+    esac
+    stage_tree || :
+    case "$(index_type "$path")" in
+        blob|none) ;;
+        folder) fail "$path is a folder now; restore puts back one file" ;;
+        *) fail "$path is a nested repository now; rv does not restore those" ;;
+    esac
+    if shadow diff --cached --quiet "$before" -- "$path" 2>/dev/null; then nothing; fi
+    set_aside "$(shadow rev-parse HEAD)" "$(date +%s)"
+    if [ "$then_type" = blob ]; then
+        (cd "$tree" && shadow checkout -q "$before" -- "$path" </dev/null >/dev/null 2>&1) \
+            || fail "$path could not be put back; the newer state is kept in $dir under refs/rv/aside/"
+        printf 'restored\t%s\twritten\n' "$1"
+    else
+        (cd "$tree" && shadow rm -q -f -- "$path" </dev/null >/dev/null 2>&1) \
+            || fail "$path could not be removed; the newer state is kept in $dir under refs/rv/aside/"
+        printf 'restored\t%s\tremoved\n' "$1"
+    fi
+}
+
 seat=
 if [ "${1:-}" = --seat ]; then
     seat=${2:-}
@@ -338,5 +714,10 @@ case "${1:-}" in
     log) use_seat "${seat:-main}"; log_marks ;;
     list) use_seat "${seat:-main}"; list ;;
     undo) use_seat "${seat:-main}"; undo ;;
-    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | mark busy | list | undo | now | log" ;;
+    diff|stat) verb=$1; shift; use_seat "${seat:-main}"; diff_verb "$verb" "$@" ;;
+    preview) shift; use_seat "${seat:-main}"; preview "$@" ;;
+    restore) shift; use_seat "${seat:-main}"; restore "$@" ;;
+    rewind) shift; use_seat "${seat:-main}"; rewind "$@" ;;
+    redo) shift; use_seat "${seat:-main}"; redo "$@" ;;
+    *) fail "usage: rv-box-turns [--seat <seat>] checkpoint start|turn | mark busy | list | undo | now | log | diff <span> [path] | stat <span> | preview <n> | restore <n> <path> | rewind <n> | redo" ;;
 esac

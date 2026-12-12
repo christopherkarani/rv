@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVHistory
 import RVPolicy
 import RVUndo
 import Testing
@@ -319,6 +320,33 @@ struct LeanStopsTests {
         #expect(result.decision == .allow)
         let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: place.lean))
         #expect(store.list().contains { $0.reason == .watched && $0.kind == .files })
+    }
+
+    @Test("a cut is marked lean in the ledger, the audit chain and the decision note; watch mode's is not")
+    func cutMarkedLean() async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let observe = try #require(HomeDirectory(validating: FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-lean-observe-\(UUID().uuidString)", isDirectory: true).path))
+        defer { RVServiceTests.remove(observe) }
+        let observeConfig = RVPolicyPaths.configDirectory(home: observe)
+        try FileManager.default.createDirectory(at: observeConfig, withIntermediateDirectories: true)
+        try #"{"guard":{"mode":"observe"}}"#
+            .write(to: observeConfig.appendingPathComponent("config.json"), atomically: true, encoding: .utf8)
+        for (home, lean) in [(place.lean, true), (observe, false)] {
+            let now = Date()
+            let result = await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: "touch /tmp/rv-lean-mark-\(UUID().uuidString)"), cwd: place.cwd,
+                home: home, grants: EphemeralAllowOnceTable(), now: now, allowlist: { .empty }, host: .hook(.codex))
+            #expect(result.decision == .allow)
+            let config = RVPolicyPaths.configDirectory(home: home)
+            let rows = DenialLedger(configDirectory: config).records(asOf: now)
+            #expect(rows.count == 1)
+            #expect(rows.allSatisfy { $0.observed && $0.lean == lean })
+            let observed = AuditLedger(configDirectory: config).events().filter { $0.kind == .commandObserved }
+            #expect(observed.count == 1)
+            #expect(observed.allSatisfy { $0.isLeanCut == lean })
+        }
     }
 
     // MARK: Fixtures
