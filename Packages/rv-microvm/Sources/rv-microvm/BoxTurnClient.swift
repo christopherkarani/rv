@@ -5,8 +5,9 @@ import Foundation
 import RVMicroVMCore
 
 /// `rv-microvm turn --box-id <id> --workspace <project> [--seat <seat>]
-/// list|undo|now|log|runs`: asks
-/// the project's running holder to run one ``BoxTurnVerb`` in the guest
+/// list|undo|now|log|runs|redo`, or `... -- diff|stat|preview|restore|rewind
+/// <words...>`: asks
+/// the project's running holder to run one ``BoxTurnCall`` in the guest
 /// (`rv undo` on the Mac calls it). Never starts a holder: with no agent
 /// running there is no box to rewind, and it exits
 /// ``BoxTurnVerb/notRunningStatus``. Prints the guest's output; exits
@@ -26,15 +27,18 @@ struct Turn: ParsableCommand {
     @Option(help: "A joining agent's seat (<agent>-<n>); the main seat without it.")
     var seat: String?
 
-    @Argument(help: "list, undo, now, log or runs.")
+    @Argument(help: "list, undo, now, log, runs, diff, stat, preview, restore, rewind or redo.")
     var verb: String
+
+    @Argument(help: "The verb's words: a span (turn <n>, now, all), a turn number, a path.")
+    var words: [String] = []
 
     func run() throws {
         signal(SIGPIPE, SIG_IGN)
         guard let id = BoxProjectID(boxId), workspace.hasPrefix("/"), workspace != "/",
-            let verb = BoxTurnVerb.requested(verb), seat.map(BoxAgentSeat.isSeatName) ?? true
+            let call = BoxTurnCall.requested(verb, words: words), seat.map(BoxAgentSeat.isSeatName) ?? true
         else {
-            report("turn takes --box-id <16-64 hex>, an absolute --workspace, an optional --seat <agent>-<n> and list, undo, now, log or runs")
+            report("turn takes --box-id <16-64 hex>, an absolute --workspace, an optional --seat <agent>-<n> and a verb with its words")
             throw ExitCode(MicroVMExit.usage)
         }
         let uid = getuid()
@@ -45,7 +49,7 @@ struct Turn: ParsableCommand {
         }
         defer { close(fd) }
         SocketBridge.suppressSigpipe(fd)
-        guard let body = try? JSONEncoder().encode(BoxAttachRequest.turn(project: workspace, verb: verb, seat: seat)),
+        guard let body = try? JSONEncoder().encode(BoxAttachRequest.turn(project: workspace, call: call, seat: seat)),
             writeAll(fd, BoxAttachFrame.request(Array(body)).encoded)
         else {
             report("the box holder closed the connection")
@@ -91,14 +95,14 @@ extension BoxMachine {
         var stderr: String
     }
 
-    /// Runs `rv-box-turns <verb>` in the guest as the image's user, who
+    /// Runs `rv-box-turns <verb> <words>` in the guest as the image's user, who
     /// owns the tree and nothing of rv's, on `seat`'s record (nil: the
     /// main seat). The start checkpoint finds its seat from
     /// `workingDirectory`, the session's own. Nil when it did not start (an
     /// image from before turns has no script).
-    func turn(_ verb: BoxTurnVerb, seat: String? = nil, workingDirectory: String = "/") async -> TurnRun? {
+    func turn(_ call: BoxTurnCall, seat: String? = nil, workingDirectory: String = "/") async -> TurnRun? {
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
-        process.arguments = verb.guestArguments(seat: seat)
+        process.arguments = call.guestArguments(seat: seat)
         process.workingDirectory = workingDirectory
         process.terminal = false
         let output = CapturedOutput()

@@ -178,8 +178,9 @@ actor BoxHolder {
         }
     }
 
-    /// `rv undo` from the Mac (``BoxTurnVerb``): one fixed verb in the
-    /// guest while agents run here, its output and status back. It takes
+    /// `rv undo` and rv term from the Mac (``BoxTurnCall``): one fixed verb
+    /// in the guest, with only words that read back as their types, while
+    /// agents run here, its output and status back. It takes
     /// no seat and boots nothing: with no agent running there is no turn
     /// to rewind.
     private func turn(_ request: BoxAttachRequest, from connection: BoxConnection) async {
@@ -191,7 +192,7 @@ actor BoxHolder {
             connection.refuse("no agent runs in this box now")
             return
         }
-        guard let run = await machine.turn(target.verb, seat: target.seat) else {
+        guard let run = await machine.turn(target.call, seat: target.seat) else {
             connection.refuse("this box's image has no turn record yet; a newer rv agent image brings rv undo")
             return
         }
