@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -458,11 +459,17 @@ async function invokeShowToast(ctx, payload) {
 // Host mode (the default) gates every agent tool call that runs a command or
 // touches a file through `rv hook --host opencode`, exactly like OpenCode 1:
 // a missing rv, a spawn error, a timeout or output rv did not write rejects
-// the call. Host dialogs never authorize; an rv ask rejects like a deny.
+// the call. An rv ask goes to OpenCode's own permission prompt (Allow once
+// / Reject): only a person's "once" for that very request runs the call;
+// Esc, Reject, five minutes without an answer, an unattended session or any
+// error stop it. Without a prompt to show, an ask rejects like a deny.
 //
 // Box mode (an `rv-context.json` beside this file saying so, written into an
 // rv box) has no rv binary to ask: the box is the wall. It runs the box's
 // start and turn hooks, adds the box's MCP servers and writes run receipts.
+//
+// Both modes keep this run's state (cost, tokens, stops, asks; the box's
+// undo steps) for rv's TUI part (tui.js) over the plugin RPC `rv`.
 // ---------------------------------------------------------------------------
 
 const RV_CONTEXT_FILE = "rv-context.json";
@@ -481,6 +488,8 @@ const RV_V2_EVENT_TYPES = [
   "session.execution.failed",
   "session.execution.interrupted",
   "session.deleted",
+  "permission.asked",
+  "permission.replied",
 ];
 const RV_V2_TURN_ENDS = new Set([
   "session.execution.succeeded",
@@ -490,10 +499,11 @@ const RV_V2_TURN_ENDS = new Set([
 
 async function setupOpenCodeV2(ctx) {
   const context = readRvContext();
+  const run = createRvRun(context);
   if (context.mode === "box") {
-    return await setupBox(ctx, context);
+    return await setupBox(ctx, context, run);
   }
-  return await setupHost(ctx, context.rvBinary);
+  return await setupHost(ctx, context.rvBinary, run);
 }
 
 function isRecord(value) {
@@ -555,25 +565,37 @@ function readRvContext() {
     startHook: hookCommand(raw.startHook),
     mcp: isRecord(raw.mcp) ? raw.mcp : undefined,
     receipts: absoluteString(raw.receipts),
+    keys: Array.isArray(raw.keys) ? raw.keys.filter((key) => typeof key === "string" && /^[A-Z0-9_]{1,64}$/.test(key)) : [],
   };
 }
 
 // ---- host mode ------------------------------------------------------------
 
-async function setupHost(ctx, binary) {
+async function setupHost(ctx, binary, run) {
   const base = locationDirectory(ctx);
   const approved = new Map();
+  const asker = await createAsker(ctx);
   await ctx.tool.hook("execute.before", async (event) => {
-    await gateToolCall(event, binary, base, approved);
+    await gateToolCall(event, binary, base, approved, { asker, run });
   });
   // Every shell OpenCode starts passes here: the agent's tool (already
   // gated above, matched by its exact command text), the person's `!`
   // shell, automations, and a call another hook renamed or rewrote.
   if (ctx.shell && typeof ctx.shell.hook === "function") {
     await ctx.shell.hook("create.before", async (invocation) => {
-      await gateShellCreate(invocation, binary, base, approved);
+      await gateShellCreate(invocation, binary, base, approved, run);
     });
   }
+  const controller = new AbortController();
+  void pumpEvents(ctx, controller.signal, (event) => {
+    asker.event(event);
+    run.event(event);
+  });
+  const rpc = await registerRvRpc(ctx, run, undefined);
+  return () => {
+    controller.abort();
+    disposeQuietly(rpc);
+  };
 }
 
 function locationDirectory(ctx) {
@@ -612,18 +634,21 @@ function resolveCwd(base, dir) {
   return base ? path.resolve(base, requested) : requested;
 }
 
-async function gateToolCall(event, binary, base, approved) {
+async function gateToolCall(event, binary, base, approved, guard) {
   const tool = toolKey(event && event.tool);
   const sessionID = stringCommand(event && event.sessionID);
   if (RV_V2_SHELL_TOOLS.has(tool)) {
     const input = toolInput(event.input);
     const command = input && stringCommand(input.command);
     if (!command) {
+      guard.run.stop(sessionID, "", RV_MISSING_COMMAND);
       throw new Error(RV_MISSING_COMMAND);
     }
     const cwd = resolveCwd(base, input.workdir ?? input.cwd);
-    const mapped = await askRv(binary, { tool: "bash", args: { command } }, cwd, sessionID);
-    rejectUnlessAllowed(mapped);
+    // rv may ask only where a person can answer in OpenCode's prompt.
+    const prompt = sessionID && guard.asker.canAsk ? RV_V2_PROMPT_UI : undefined;
+    const mapped = await askRv(binary, { tool: "bash", args: { command } }, cwd, sessionID, prompt);
+    await settle(mapped, sessionID, command, guard);
     remember(approved, command);
     return;
   }
@@ -631,9 +656,34 @@ async function gateToolCall(event, binary, base, approved) {
     const input = toolInput(event.input) ?? {};
     for (const request of fileRequests(tool, input)) {
       const mapped = await askRv(binary, request, base, sessionID);
-      rejectUnlessAllowed(mapped);
+      const subject = `${request.tool} ${request.args.path ?? request.args.pattern ?? ""}`.trim();
+      await settle(mapped, sessionID, subject, { ...guard, asker: NO_ASKER });
     }
   }
+}
+
+// rv's answer for one call: allow runs it; an ask runs it only on a
+// person's "Allow once"; everything else fails the call with rv's reason.
+async function settle(mapped, sessionID, subject, guard) {
+  if (mapped.action === "allow") {
+    return;
+  }
+  const reason = typeof mapped.reason === "string" && mapped.reason.length > 0 ? mapped.reason : RV_V2_BLOCKED;
+  if (mapped.action === "ask" && sessionID && guard.asker.canAsk) {
+    let outcome = "stopped";
+    try {
+      outcome = await guard.asker.ask(sessionID, subject, reason);
+    } catch {
+      outcome = "stopped";
+    }
+    guard.run.ask(sessionID, subject, reason, outcome);
+    if (outcome === "once") {
+      return;
+    }
+    throw new Error(`${RV_V2_ASK_STOPPED} ${reason}`.trim());
+  }
+  guard.run.stop(sessionID, subject, reason);
+  throw new Error(reason);
 }
 
 // One rv request per path the call names. A call that names none still
@@ -685,20 +735,12 @@ function patchRequests(input) {
   return requests;
 }
 
-function askRv(binary, request, cwd, sessionID) {
+function askRv(binary, request, cwd, sessionID, prompt) {
   const payload = { tool: request.tool, args: request.args };
   if (cwd) payload.cwd = cwd;
   if (sessionID) payload.sessionID = sessionID;
+  if (prompt) payload.prompt = prompt;
   return spawnRvHook("opencode", JSON.stringify(payload), binary);
-}
-
-function rejectUnlessAllowed(mapped) {
-  if (mapped.action === "allow") {
-    return;
-  }
-  throw new Error(
-    typeof mapped.reason === "string" && mapped.reason.length > 0 ? mapped.reason : RV_V2_BLOCKED,
-  );
 }
 
 function remember(approved, command) {
@@ -725,7 +767,7 @@ function consume(approved, command) {
 }
 
 // A shell hook cannot reject, so a stopped shell runs a refusal instead.
-async function gateShellCreate(invocation, binary, base, approved) {
+async function gateShellCreate(invocation, binary, base, approved, run) {
   try {
     const command = stringCommand(invocation && invocation.command);
     if (!command) {
@@ -738,6 +780,7 @@ async function gateShellCreate(invocation, binary, base, approved) {
     const cwd = resolveCwd(base, invocation.cwd);
     const mapped = await askRv(binary, { tool: "session.shell", args: { command } }, cwd, undefined);
     if (mapped.action !== "allow") {
+      run.stop(undefined, command, typeof mapped.reason === "string" ? mapped.reason : RV_V2_BLOCKED);
       refuseShell(
         invocation,
         typeof mapped.reason === "string" && mapped.reason.length > 0 ? mapped.reason : RV_V2_BLOCKED,
@@ -762,7 +805,7 @@ function refuseShell(invocation, reason) {
 
 // ---- box mode -------------------------------------------------------------
 
-async function setupBox(ctx, box) {
+async function setupBox(ctx, box, rvRun) {
   if (box.mcp && ctx.mcp && typeof ctx.mcp.transform === "function") {
     const servers = Object.entries(box.mcp).filter(
       ([name, config]) =>
@@ -781,23 +824,29 @@ async function setupBox(ctx, box) {
     await ctx.tool.hook("execute.after", (event) => {
       try {
         run.toolCall(event);
+        rvRun.toolCall(event);
       } catch {
         // receipts never fail a call
       }
     });
   }
   const controller = new AbortController();
-  void pumpEvents(ctx, controller.signal, run);
+  void pumpEvents(ctx, controller.signal, (event) => {
+    run.event(event);
+    rvRun.event(event);
+  });
+  const rpc = await registerRvRpc(ctx, rvRun, boxTurns);
   const onExit = () => run.endAll("exit");
   process.once("exit", onExit);
   return () => {
     controller.abort();
     process.removeListener("exit", onExit);
     run.endAll("unload");
+    disposeQuietly(rpc);
   };
 }
 
-async function pumpEvents(ctx, signal, run) {
+async function pumpEvents(ctx, signal, handle) {
   const events = ctx.event;
   if (!events || typeof events.subscribe !== "function") {
     return;
@@ -806,7 +855,7 @@ async function pumpEvents(ctx, signal, run) {
     try {
       for await (const event of events.subscribe({ types: RV_V2_EVENT_TYPES, signal })) {
         try {
-          run.event(event);
+          handle(event);
         } catch {
           // one bad event never stops the stream
         }
@@ -952,3 +1001,493 @@ function createRunState(box) {
     },
   };
 }
+
+// ---- rv's ask in OpenCode's own prompt (host) -------------------------------
+//
+// rv answers `ask` only when this plugin says a person can answer
+// (`prompt: "ui"`, AgentPrompt.opencodePromptUI in RVDomain). The ask goes
+// to `permission.assert` as a `shell` request carrying a one-time token;
+// rv's `evaluate` hook turns that request into `ask` whatever the person's
+// rules say (an explicit deny rule still wins), and refuses any request
+// that carries a token rv did not open. No `save` patterns, so OpenCode
+// offers Allow once and Reject only: rv keeps no "always in this repo".
+//
+// Only a person's "once" for that very request (seen as its
+// `permission.replied` event) runs the call. Reject, Esc, five minutes
+// without an answer, an unattended session (OpenCode denies it, or its
+// rules allow it with nobody asked) and any error are Stop.
+
+const RV_V2_PROMPT_UI = "ui";
+const RV_V2_ASK_KEY = "rvAsk";
+const RV_V2_ASK_TIMEOUT_MS = 300000;
+const RV_V2_REPLY_GRACE_MS = 2000;
+const RV_V2_ASK_STOPPED = "Stopped: rv asked and the answer was not Allow once.";
+const NO_ASKER = { canAsk: false, ask: async () => "unanswered", event() {} };
+
+async function createAsker(ctx) {
+  const permission = ctx && ctx.permission;
+  const events = ctx && ctx.event;
+  if (
+    !permission ||
+    typeof permission.assert !== "function" ||
+    typeof permission.hook !== "function" ||
+    typeof permission.reply !== "function" ||
+    !events ||
+    typeof events.subscribe !== "function"
+  ) {
+    return NO_ASKER;
+  }
+  const open = new Map();
+  const byRequest = new Map();
+  try {
+    await permission.hook("evaluate", (evaluation) => {
+      const metadata = evaluation && isRecord(evaluation.metadata) ? evaluation.metadata : undefined;
+      if (!metadata || !(RV_V2_ASK_KEY in metadata)) {
+        return;
+      }
+      const token = metadata[RV_V2_ASK_KEY];
+      const entry = typeof token === "string" ? open.get(token) : undefined;
+      if (entry && evaluation.effect !== "deny") {
+        evaluation.effect = "ask";
+        evaluation.message = entry.message;
+        return;
+      }
+      evaluation.effect = "deny";
+      evaluation.message = RV_V2_BLOCKED;
+    });
+  } catch {
+    return NO_ASKER;
+  }
+
+  const rejectOpen = async (sessionID, token, entry) => {
+    let requestID = entry.requestID;
+    if (!requestID && typeof permission.list === "function") {
+      try {
+        const listed = await permission.list({ sessionID });
+        const rows = Array.isArray(listed) ? listed : Array.isArray(listed && listed.data) ? listed.data : [];
+        const row = rows.find((item) => isRecord(item) && isRecord(item.metadata) && item.metadata[RV_V2_ASK_KEY] === token);
+        requestID = row && stringCommand(row.id);
+      } catch {
+        // the request may be gone already
+      }
+    }
+    if (!requestID) return;
+    try {
+      await permission.reply({ sessionID, requestID, decision: "reject" });
+    } catch {
+      // answered or gone; the call stops either way
+    }
+  };
+
+  return {
+    canAsk: true,
+    event(event) {
+      const type = isRecord(event) ? event.type : undefined;
+      const data = eventData(event);
+      if (type === "permission.asked") {
+        const token = isRecord(data.metadata) ? data.metadata[RV_V2_ASK_KEY] : undefined;
+        const entry = typeof token === "string" ? open.get(token) : undefined;
+        const id = stringCommand(data.id);
+        if (entry && id && entry.requestID === undefined) {
+          entry.requestID = id;
+          byRequest.set(id, token);
+        }
+        return;
+      }
+      if (type === "permission.replied") {
+        const token = byRequest.get(stringCommand(data.requestID));
+        const entry = token && open.get(token);
+        if (entry && entry.reply === undefined && typeof data.reply === "string") {
+          entry.reply = data.reply;
+        }
+      }
+    },
+    async ask(sessionID, subject, reason) {
+      const token = randomUUID();
+      const entry = { message: oneLine(reason, 300), requestID: undefined, reply: undefined };
+      open.set(token, entry);
+      let timer;
+      try {
+        const asserted = Promise.resolve()
+          .then(() =>
+            permission.assert({
+              sessionID,
+              action: "shell",
+              resources: [oneLine(subject, 300), entry.message].filter((item) => item.length > 0),
+              metadata: { [RV_V2_ASK_KEY]: token },
+            }),
+          )
+          .then(
+            () => "resolved",
+            () => "rejected",
+          );
+        const timeout = new Promise((resolve) => {
+          timer = setTimeout(() => resolve("timeout"), RV_V2_ASK_TIMEOUT_MS);
+        });
+        const result = await Promise.race([asserted, timeout]);
+        if (result === "timeout") {
+          await rejectOpen(sessionID, token, entry);
+          return "timeout";
+        }
+        if (result === "rejected") {
+          return entry.reply === "reject" ? "stopped" : "unanswered";
+        }
+        await waitUntil(() => entry.reply !== undefined, RV_V2_REPLY_GRACE_MS);
+        return entry.reply === "once" ? "once" : "unanswered";
+      } finally {
+        clearTimeout(timer);
+        open.delete(token);
+        if (entry.requestID) byRequest.delete(entry.requestID);
+      }
+    },
+  };
+}
+
+async function waitUntil(check, ms) {
+  const end = Date.now() + ms;
+  while (!check() && Date.now() < end) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return check();
+}
+
+function oneLine(value, max) {
+  const text = String(value ?? "")
+    .replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+// ---- this run, for rv's TUI part -------------------------------------------
+
+const RV_V2_KEEP = 50;
+
+function finiteNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : undefined;
+}
+
+function tokenTotal(tokens) {
+  if (!isRecord(tokens)) return undefined;
+  const cache = isRecord(tokens.cache) ? tokens.cache : {};
+  const parts = [tokens.input, tokens.output, tokens.reasoning, cache.read, cache.write].map(finiteNumber);
+  if (parts.every((part) => part === undefined)) return undefined;
+  return parts.reduce((sum, part) => sum + (part ?? 0), 0);
+}
+
+function createRvRun(context) {
+  const box = context.mode === "box";
+  const info = {
+    mode: box ? "box" : "host",
+    wall: box && typeof context.wall === "string" ? context.wall : undefined,
+    keys: box && Array.isArray(context.keys) ? [...context.keys] : [],
+    mcp:
+      box && isRecord(context.mcp)
+        ? Object.entries(context.mcp)
+            .filter(([name, config]) => /^[A-Za-z0-9_.-]{1,64}$/.test(name) && isRecord(config) && (config.type === "local" || config.type === "remote"))
+            .map(([name]) => name)
+        : [],
+  };
+  const sessions = new Map();
+  const loose = { stops: [], asks: [] };
+  const listeners = new Set();
+
+  const session = (sessionID, parentID) => {
+    let state = sessions.get(sessionID);
+    if (!state) {
+      state = { parent: parentID, startedAt: Date.now(), model: undefined, cost: 0, tokens: 0, turns: [], tools: {}, stops: [], asks: [] };
+      sessions.set(sessionID, state);
+    } else if (parentID && !state.parent) {
+      state.parent = parentID;
+    }
+    return state;
+  };
+  const rootOf = (sessionID) => {
+    let id = sessionID;
+    for (let hops = 0; hops < 10; hops += 1) {
+      const parent = sessions.get(id) && sessions.get(id).parent;
+      if (!parent) return id;
+      id = parent;
+    }
+    return id;
+  };
+  const changed = (sessionID, extra) => {
+    const data = {};
+    if (sessionID) data.sessionID = rootOf(sessionID);
+    Object.assign(data, extra);
+    for (const listener of listeners) {
+      try {
+        listener(data);
+      } catch {
+        // a listener never breaks the guard
+      }
+    }
+  };
+  const keep = (list, row) => {
+    list.push(row);
+    if (list.length > RV_V2_KEEP) list.splice(0, list.length - RV_V2_KEEP);
+  };
+
+  return {
+    info,
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    event(event) {
+      const type = isRecord(event) ? event.type : undefined;
+      const data = eventData(event);
+      const sessionID = stringCommand(data.sessionID);
+      if (!sessionID || typeof type !== "string" || type.startsWith("permission.")) return;
+      if (type === "session.deleted") {
+        sessions.delete(sessionID);
+        return;
+      }
+      const state = session(sessionID, stringCommand(data.parentID));
+      if (type === "session.created" || type === "session.step.started") {
+        state.model = modelName(data.model) ?? state.model;
+        return;
+      }
+      if (type === "session.usage.updated") {
+        state.cost = finiteNumber(data.cost) ?? state.cost;
+        state.tokens = tokenTotal(data.tokens) ?? state.tokens;
+        changed(sessionID);
+        return;
+      }
+      if (RV_V2_TURN_ENDS.has(type)) {
+        keep(state.turns, { endedAt: Date.now(), cost: state.cost, tools: { ...state.tools } });
+        state.tools = {};
+        changed(sessionID);
+      }
+    },
+    toolCall(event) {
+      const sessionID = stringCommand(event && event.sessionID);
+      const tool = stringCommand(event && event.tool);
+      if (!sessionID || !tool) return;
+      const state = session(sessionID);
+      state.tools[tool] = (state.tools[tool] ?? 0) + 1;
+    },
+    stop(sessionID, subject, reason) {
+      try {
+        const row = { subject: oneLine(subject, 200), reason: String(reason ?? "").slice(0, 2000), at: Date.now() };
+        keep(sessionID ? session(sessionID).stops : loose.stops, row);
+        changed(sessionID, { stop: row.subject });
+      } catch {
+        // recording never changes the decision
+      }
+    },
+    ask(sessionID, subject, reason, outcome) {
+      try {
+        const row = { subject: oneLine(subject, 200), reason: String(reason ?? "").slice(0, 2000), outcome, at: Date.now() };
+        keep(sessionID ? session(sessionID).asks : loose.asks, row);
+        changed(sessionID);
+      } catch {
+        // recording never changes the decision
+      }
+    },
+    // The person's session and its subagents, as one run.
+    snapshot(sessionID, steps) {
+      const root = sessionID ? rootOf(sessionID) : undefined;
+      const members = root ? [...sessions.entries()].filter(([id]) => rootOf(id) === root).map(([, state]) => state) : [];
+      const own = root ? sessions.get(root) : undefined;
+      const byTime = (a, b) => a.at - b.at;
+      const turns = own ? own.turns : [];
+      return {
+        mode: info.mode,
+        wall: info.wall,
+        keys: info.keys,
+        mcp: info.mcp,
+        session: own
+          ? {
+              id: root,
+              model: own.model,
+              startedAt: own.startedAt,
+              cost: members.reduce((sum, state) => sum + state.cost, 0),
+              tokens: members.reduce((sum, state) => sum + state.tokens, 0),
+              turns: turns.length,
+            }
+          : undefined,
+        steps: Array.isArray(steps) ? priceSteps(steps, turns) : undefined,
+        stops: [...loose.stops, ...members.flatMap((state) => state.stops)].sort(byTime),
+        asks: [...loose.asks, ...members.flatMap((state) => state.asks)].sort(byTime),
+      };
+    },
+  };
+}
+
+// Each undo step's cost: what the run spent between the step before it
+// and this one (turns end a few seconds before their checkpoint lands).
+function priceSteps(steps, turns) {
+  const oldestFirst = [...steps].sort((a, b) => a.at - b.at);
+  let previousCost = 0;
+  let previousAt = 0;
+  const priced = oldestFirst.map((step) => {
+    const until = step.at * 1000 + 5000;
+    const ended = turns.filter((turn) => turn.endedAt > previousAt && turn.endedAt <= until);
+    const last = ended.length > 0 ? ended[ended.length - 1] : undefined;
+    const tools = {};
+    for (const turn of ended) {
+      for (const [tool, count] of Object.entries(turn.tools)) tools[tool] = (tools[tool] ?? 0) + count;
+    }
+    const cost = last ? Math.max(0, last.cost - previousCost) : undefined;
+    if (last) {
+      previousCost = last.cost;
+      previousAt = last.endedAt;
+    }
+    return { ...step, cost, tools };
+  });
+  return priced.reverse();
+}
+
+const RV_RPC = {
+  id: "rv",
+  methods: {
+    state: {
+      input: {
+        type: "object",
+        properties: { sessionID: { type: "string", maxLength: 200 } },
+        additionalProperties: false,
+      },
+      output: { type: "object" },
+    },
+    undo: {
+      input: {
+        type: "object",
+        properties: { step: { type: "integer", minimum: 1, maximum: 1000 } },
+        additionalProperties: false,
+      },
+      output: { type: "object" },
+    },
+  },
+  events: {
+    changed: {
+      schema: {
+        type: "object",
+        properties: { sessionID: { type: "string" }, stop: { type: "string" } },
+        additionalProperties: false,
+      },
+    },
+  },
+};
+
+const RV_V2_UNDO_HOST = "Undo runs in your terminal: rv undo";
+
+async function registerRvRpc(ctx, run, turns) {
+  const rpc = ctx && ctx.rpc;
+  if (!rpc || typeof rpc.register !== "function") return undefined;
+  let registration;
+  try {
+    registration = await rpc.register(RV_RPC, {
+      state: async (input) => {
+        const sessionID = isRecord(input) ? stringCommand(input.sessionID) : undefined;
+        return run.snapshot(sessionID, turns ? await turns.list() : undefined);
+      },
+      undo: async (input) => {
+        if (!turns) return { done: false, undone: 0, message: RV_V2_UNDO_HOST };
+        const step = isRecord(input) && Number.isInteger(input.step) ? input.step : undefined;
+        return await turns.undo(step);
+      },
+    });
+  } catch {
+    return undefined;
+  }
+  const off = run.onChange((data) => {
+    try {
+      void Promise.resolve(registration.events.emit("changed", data)).catch(() => undefined);
+    } catch {
+      // the TUI refreshes on its own clock too
+    }
+  });
+  return {
+    dispose: async () => {
+      off();
+      if (registration && typeof registration.dispose === "function") await registration.dispose();
+    },
+  };
+}
+
+function disposeQuietly(registration) {
+  if (!registration) return;
+  try {
+    void Promise.resolve(registration.dispose()).catch(() => undefined);
+  } catch {
+    // unloading never fails
+  }
+}
+
+// ---- the box's undo steps (rv-box-turns, the guest's turn record) -----------
+
+const RV_BOX_TURNS = "/usr/local/bin/rv-box-turns";
+const RV_BOX_TURNS_TIMEOUT_MS = 60000;
+
+function runBoxTurns(verb) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(RV_BOX_TURNS, [verb], { stdio: ["ignore", "pipe", "pipe"] });
+    } catch {
+      resolve({ code: undefined, stdout: "" });
+      return;
+    }
+    const chunks = [];
+    child.stdout.on("data", (chunk) => chunks.push(chunk));
+    child.stderr.on("data", () => undefined);
+    const timer = setTimeout(() => child.kill("SIGKILL"), RV_BOX_TURNS_TIMEOUT_MS);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve({ code: undefined, stdout: "" });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout: Buffer.concat(chunks).toString("utf8") });
+    });
+  });
+}
+
+// `turn <n> <unix time> <kind> <files> <names>`, newest first (n = 1).
+// Step numbers count from the oldest, so step 1 stays step 1.
+function parseTurnList(text) {
+  const rows = String(text ?? "")
+    .split("\n")
+    .map((line) => line.split("\t"))
+    .filter((fields) => fields[0] === "turn" && fields.length >= 5)
+    .map((fields) => ({
+      at: Number(fields[2]) || 0,
+      kind: oneLine(fields[3], 20),
+      files: Number(fields[4]) || 0,
+      names: oneLine(fields[5] ?? "", 200),
+    }));
+  return rows.map((row, index) => ({ ...row, step: rows.length - index }));
+}
+
+const boxTurns = {
+  async list() {
+    const ran = await runBoxTurns("list");
+    return ran.code === 0 ? parseTurnList(ran.stdout) : [];
+  },
+  // Back to before `step` (the newest step without one): rv-box-turns
+  // undoes one step at a time, newest first, and stops at the first miss.
+  async undo(step) {
+    const steps = await this.list();
+    const newest = steps.length > 0 ? steps[0].step : 0;
+    const target = step ?? newest;
+    if (newest === 0 || target < 1 || target > newest) {
+      return { done: false, undone: 0, message: newest === 0 ? "Nothing to undo yet." : `There is no step ${target}.` };
+    }
+    let undone = 0;
+    for (let next = newest; next >= target; next -= 1) {
+      const ran = await runBoxTurns("undo");
+      if (ran.code !== 0) break;
+      undone += 1;
+    }
+    const done = undone === newest - target + 1;
+    return {
+      done,
+      undone,
+      message: done
+        ? `Files are back to before step ${target}.`
+        : `Undid ${undone} of ${newest - target + 1} steps; the rest did not undo.`,
+    };
+  },
+};

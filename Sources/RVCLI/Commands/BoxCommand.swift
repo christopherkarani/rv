@@ -260,6 +260,7 @@ enum BoxRun {
         let cagePorts = launch.wall == .cage && presentation == .asked ? CageLocalPorts.discover() : nil
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
+        let launchedAt = Date()
         let comeHome = { (resumeHint: ClaudeResumeHint?) in
             // Joining agents' work: their branches, into your repository.
             if let seatHome, let seatConfig {
@@ -269,6 +270,17 @@ enum BoxRun {
             }
             let resume = resumeHint.map { BoxPlan.resumeCommand(sessionID: $0.sessionID) }
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
+            // OpenCode's run receipt first, then the review, then its hints.
+            let receipt = launch.agentName.flatMap(BoxAgentLogin.init(agentName:)) == .opencode && atTerminal
+                ? OpenCodeReceiptScreen(ink: Ink(BoxInk.palette(isTerminal: true, environment: CLIProcess.environment())))
+                : nil
+            if let receipt {
+                let found = launch.wall == .linux
+                    ? OpenCodeReceiptFetch.fetch(project: launch.project, launchedAt: launchedAt) : nil
+                let lines = receipt.lines(found, seconds: Date().timeIntervalSince(launchedAt))
+                print(lines.joined(separator: "\n"))
+            }
+            defer { if let receipt { print(receipt.hints().joined(separator: "\n")) } }
             guard atTerminal, BoxDefaultSetting.isOn(home: CLIProcess.home()) else {
                 writeStderr(BoxPlan.exitLine(
                     project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))

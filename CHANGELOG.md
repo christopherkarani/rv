@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- rv inside OpenCode 2: an rv panel in OpenCode's sidebar (wall, keys, MCP, this run's cost and tokens, each step with undo), an rv footer line (`◆ rv · box · 3 keys · undo 5 · $0.41`), `/rv undo|why|log|keys|cost|panel`, a short toast when rv stops a call, and rv's asks in OpenCode's own permission prompt (Allow once or Reject; anything else stops). `rv opencode` prints a run receipt on the way home (`✓ OpenCode done [4m 12s]`, cost, tokens, steps).
 <<<<<<< HEAD
 - `rv opencode` runs OpenCode 2 (`@opencode/cli` 2.5.1) in the box like `rv claude|codex|agy`: every model API key rv holds (Anthropic, OpenAI, Gemini, OpenRouter, Groq, Together, Cerebras) reaches it as a stand-in through rv's gateway, your MCP servers come through rv, and rv's plugin inside OpenCode saves every turn for `rv undo` and writes a run receipt (tokens and cost per step). With no key held, the first run asks for an OpenAI or Anthropic API key.
 - Fixed: OpenCode 2 refused rv's guard plugin, so OpenCode 2 ran unguarded on the Mac. The plugin now loads in OpenCode 1 and 2, and on OpenCode 2 also guards file tools (read, write, edit, patch, grep, glob) and every other shell (`!` commands, automations).
