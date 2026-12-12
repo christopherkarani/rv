@@ -256,6 +256,13 @@ def classify(stdout: str, exit_code: int) -> str:
         return "error"
     if decision == "deny":
         reason = parsed["hookSpecificOutput"].get("permissionDecisionReason")
+        if isinstance(reason, str) and reason.startswith("rv stopped this"):
+            # Two voices (Claude): the agent reads the reason, the person
+            # reads the card in systemMessage.
+            card = parsed.get("systemMessage")
+            ok = (isinstance(card, str) and card.startswith("\u2715 Stopped \u00b7 ")
+                  and "\n  You    " in card and "allow-once" not in reason + card)
+            return "deny" if ok else "badshape"
         return "deny" if stop_shape_ok(reason) else "badshape"
     if decision == "ask":
         return "down"
