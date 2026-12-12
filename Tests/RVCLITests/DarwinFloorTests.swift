@@ -11,8 +11,8 @@ import Testing
     let install = try String(contentsOf: repoRoot().appendingPathComponent("install.sh"), encoding: .utf8)
     #expect(install.contains("[ \"$major\" -ge 15 ]"))
     #expect(install.contains("[ \"$major\" -ge 26 ]") == false)
-    #expect(install.contains("macOS 15 Apple Silicon, or Linux aarch64/x86_64"))
-    #expect(install.contains("macOS 26 Apple Silicon") == false)
+    #expect(install.contains("rv needs macOS 15 on Apple Silicon, or Linux on arm64 or x86_64"))
+    #expect(install.contains("macOS 26 on Apple Silicon") == false)
 }
 
 @Test func clangDeploymentTargetIsMacOS15() throws {

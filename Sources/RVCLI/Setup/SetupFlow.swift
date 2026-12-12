@@ -32,6 +32,13 @@ struct SetupIntent {
     var purge: Bool = false
     /// `rv setup --observe`: store `guard.mode: observe` before wiring.
     var observe: Bool = false
+    /// install.sh's start (`RV_INSTALL_STARTED_AT`): the verdict's time is
+    /// the whole install's.
+    var installStartedAt: Date? = nil
+    /// Uninstall at a terminal: asks `Delete these too? [y/N]`; true deletes.
+    var askDelete: (@Sendable () -> Bool)? = nil
+    /// Uninstall: when the command started, for its last line's time.
+    var startedAt: Date? = nil
     /// Explicit `--json` / `--robot`: stdout is one `rv.setup.v1` document.
     var json: Bool = false
 }
@@ -50,7 +57,7 @@ struct SetupFlow {
     func run(
         _ intent: SetupIntent,
         clock: any SetupCeremonyClock = ZeroSetupCeremonyClock(),
-        write: ((String) -> Void)? = nil
+        write: (@Sendable (String) -> Void)? = nil
     ) -> SetupOutcome {
         guard let env = makeEnvironment() else {
             return SetupOutcome(
@@ -73,7 +80,7 @@ struct SetupFlow {
     func run(
         _ intent: SetupIntent,
         clock: any SetupCeremonyClock = ZeroSetupCeremonyClock(),
-        write: ((String) -> Void)? = nil,
+        write: (@Sendable (String) -> Void)? = nil,
         authenticate: () async throws -> Void
     ) async -> SetupOutcome {
         guard let env = makeEnvironment() else {
@@ -109,12 +116,11 @@ struct SetupFlow {
         env: SetupEnvironment,
         ownerAuthenticated: Bool,
         clock: any SetupCeremonyClock,
-        write: ((String) -> Void)?
+        write: (@Sendable (String) -> Void)?
     ) async -> SetupOutcome {
         nonisolated(unsafe) let flow = self
         nonisolated(unsafe) let env = env
         nonisolated(unsafe) let clock = clock
-        nonisolated(unsafe) let write = write
         // A task-local does not cross into a Thread: carry the test seam over.
         let context = CLIProcess.context
         return await withCheckedContinuation { continuation in
@@ -132,7 +138,7 @@ struct SetupFlow {
         env: SetupEnvironment,
         ownerAuthenticated: Bool,
         clock: any SetupCeremonyClock,
-        write: ((String) -> Void)?
+        write: (@Sendable (String) -> Void)?
     ) -> SetupOutcome {
         switch intent.kind {
         case .install:
@@ -145,7 +151,8 @@ struct SetupFlow {
                 clock: clock,
                 animate: intent.animate,
                 write: write,
-                json: intent.json
+                json: intent.json,
+                startedAt: intent.installStartedAt
             )
         case .uninstall:
             return SetupRun.uninstall(
@@ -155,7 +162,9 @@ struct SetupFlow {
                 appearance: intent.appearance,
                 clock: clock,
                 animate: intent.animate,
-                write: write
+                write: write,
+                askDelete: intent.askDelete,
+                startedAt: intent.startedAt
             )
         }
     }
@@ -197,6 +206,14 @@ extension SetupEnvironment {
         setup.daemonTrust = DaemonTrustProbe.live
         setup.serviceAnswers = ServiceReadiness.live(home: home)
         setup.serviceAnswersNow = ServiceReadiness.liveOnce(home: home)
+        setup.currentRvdAnswers = ServiceReadiness.liveCurrent(home: home, rvdPath: setup.rvdPath)
+        if setup.managesService {
+            setup.proof = SetupProof.live(home: home)
+            setup.watchesAgents = true
+        }
+        setup.shellEnvironment = environment.filter { $0.key == "ZDOTDIR" || $0.key == "XDG_CONFIG_HOME" }
+        let rvdLog = RVDLogFile.path(home: home.rawValue)
+        setup.rvdLogTail = { RvdLogTail.last(path: rvdLog) }
 #if os(Linux)
         setup.directRvd = ProcessDirectRvd()
         // The directly started rvd inherits this environment.

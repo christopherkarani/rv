@@ -8,6 +8,38 @@ import RVMCP
 import RVPolicy
 import RVPresentation
 
+/// Watches uninstall's phases so a screen can paint each as it runs.
+protocol UninstallPhases {
+    mutating func agentsStarting()
+    /// nil: taking the hooks off failed (the error follows).
+    mutating func agentsEnded(_ removed: Set<HookHost>?)
+    mutating func serviceStarting()
+    /// `judge`: the judge pool's agent was stopped too. nil: it failed.
+    mutating func serviceEnded(judge: Bool?)
+    mutating func removingStarting()
+}
+
+struct QuietUninstallPhases: UninstallPhases {
+    mutating func agentsStarting() {}
+    mutating func agentsEnded(_ removed: Set<HookHost>?) {}
+    mutating func serviceStarting() {}
+    mutating func serviceEnded(judge: Bool?) {}
+    mutating func removingStarting() {}
+}
+
+/// What `uninstallPerform` did.
+struct UninstallPerformed {
+    var text: String
+    var emitted: Bool
+    var leftovers: UninstallLeftovers
+    var ownedPathStillExists: Bool
+    var removedHosts: Set<HookHost> = []
+    /// Shell files whose `# added by rv installer` PATH line went.
+    var pathLinesRemoved: [String] = []
+    /// Shell files that still hold it (a link, or unwritable).
+    var pathLinesKept: [String] = []
+}
+
 extension SetupRun {
     static func uninstallPerform(
         _ env: SetupEnvironment,
@@ -20,15 +52,44 @@ extension SetupRun {
     ) throws(SetupError) -> (
         text: String, emitted: Bool, leftovers: UninstallLeftovers, ownedPathStillExists: Bool
     ) {
+        var quiet = QuietUninstallPhases()
+        let done = try uninstallPerform(
+            env, removeModels: removeModels, purge: purge, appearance: appearance, clock: clock, animate: animate,
+            write: write, phases: &quiet)
+        return (done.text, done.emitted, done.leftovers, done.ownedPathStillExists)
+    }
+
+    /// `servicesStopped`: an earlier pass in this run stopped them (the
+    /// purge that follows a plain uninstall), so they are not booted out
+    /// again.
+    static func uninstallPerform<Phases: UninstallPhases>(
+        _ env: SetupEnvironment,
+        removeModels: Bool = false,
+        purge: Bool = false,
+        servicesStopped: Bool = false,
+        appearance: CLIAppearance,
+        clock: any SetupCeremonyClock,
+        animate: Bool,
+        write: ((String) -> Void)?,
+        phases: inout Phases
+    ) throws(SetupError) -> UninstallPerformed {
         let files = FileOps(fileManager: env.fileManager)
         let layout = OwnedPaths(home: env.home)
         let installations = try inspectInstallations(layout: layout, env: env)
-        let detached = try HostLifecycle.detach(
-            installations: installations,
-            env: env,
-            layout: layout,
-            files: files
-        )
+        phases.agentsStarting()
+        let detached: UninstallHostResult
+        do {
+            detached = try HostLifecycle.detach(
+                installations: installations,
+                env: env,
+                layout: layout,
+                files: files
+            )
+        } catch {
+            phases.agentsEnded(nil)
+            throw error
+        }
+        phases.agentsEnded(detached.removedHosts)
         let removedHosts = detached.removedHosts
         let occupiedHosts = detached.occupiedHosts
         var removedPaths = detached.removedPaths
@@ -42,13 +103,24 @@ extension SetupRun {
         // Stop the service before deleting anything it runs from: a failed
         // bootout must leave a whole install (rv, rvd, packs) behind, never
         // a running rvd whose binaries are half gone.
-        stopKeeperAgent(env: env, layout: layout, files: files)
-        try stopServices(
-            env: env,
-            custodianAgentExisted: custodianAgentExisted,
-            judgeAgentExisted: judgeAgentExisted,
-            auditForwardAgentExisted: auditForwardAgentExisted
-        )
+        if servicesStopped == false {
+            AgentWatch.stop(env: env)
+            stopKeeperAgent(env: env, layout: layout, files: files)
+            phases.serviceStarting()
+            do {
+                try stopServices(
+                    env: env,
+                    custodianAgentExisted: custodianAgentExisted,
+                    judgeAgentExisted: judgeAgentExisted,
+                    auditForwardAgentExisted: auditForwardAgentExisted
+                )
+            } catch {
+                phases.serviceEnded(judge: nil)
+                throw error
+            }
+            phases.serviceEnded(judge: judgeAgentExisted)
+        }
+        phases.removingStarting()
 
         // --purge decides on every directory it would enter before touching
         // anything (`purgeRefusal`). A config dir it refuses is not entered,
@@ -104,11 +176,14 @@ extension SetupRun {
         )
         removedPaths.append(contentsOf: [keeperLaunchAgent(layout)] + keeperSystemdUnits(layout))
         removedPaths.append(contentsOf: binPaths)
+        removedPaths.append(contentsOf: AgentWatch.ownedFiles(layout: layout))
         removedPaths.append(layout.approvalsApp)
         if entersConfig {
             // Hooks are detached and rvd is stopped: with rv gone, "rvd never
             // ran here" is true again, so a reinstall starts like a fresh one.
             removedPaths.append(layout.rvdStateMarker)
+            // rv took its hooks off: no agent is guarded, nothing is "lost".
+            removedPaths.append(GuardedAgents.path(layout: layout))
         }
         if (removeModels || purge) && entersConfig {
             removedPaths.append(layout.modelsDirectory)
@@ -131,6 +206,7 @@ extension SetupRun {
         for path in removedPaths {
             files.removeFile(atPath: path)
         }
+        let pathLines = InstallerPathLine.remove(home: env.home.rawValue, environment: env.shellEnvironment, files: files)
         if purge {
             if configRefusal == nil {
                 // secrets.json stays while it names a value still stored.
@@ -183,7 +259,7 @@ extension SetupRun {
         )
         // The failure still carries the note: it names values not deleted.
         if removedPaths.contains(where: { files.fileExists($0) }) {
-            return ("", false, leftovers, true)
+            return UninstallPerformed(text: "", emitted: false, leftovers: leftovers, ownedPathStillExists: true)
         }
 
         let report = UninstallReport(
@@ -201,7 +277,9 @@ extension SetupRun {
             animate: animate,
             write: write
         )
-        return (formatted.text, formatted.emitted, leftovers, false)
+        return UninstallPerformed(
+            text: formatted.text, emitted: formatted.emitted, leftovers: leftovers, ownedPathStillExists: false,
+            removedHosts: removedHosts, pathLinesRemoved: pathLines.removed, pathLinesKept: pathLines.kept)
     }
 
     /// Boots out every rv job this HOME's real supervisor runs. Only the
