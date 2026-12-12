@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- The box boots the published agent image by digest: `ghcr.io/christopherkarani/rv-agent:2026.12.0` (Claude Code, Codex, OpenCode, Antigravity, Pi) is pinned at `sha256:54c1790d…`.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed
