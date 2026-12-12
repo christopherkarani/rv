@@ -62,7 +62,8 @@ struct HookEvaluateTests {
         )
         let specific = json["hookSpecificOutput"] as? [String: Any]
         #expect(specific?["permissionDecision"] as? String == "deny")
-        #expect((json["systemMessage"] as? String)?.contains("\nwho     ask ") == true)
+        #expect((json["systemMessage"] as? String)?.contains("\n  You    ") == true)
+        #expect((specific?["permissionDecisionReason"] as? String)?.hasPrefix("rv stopped this") == true)
         #expect(reply.stdout.contains("\"permissionDecision\":\"ask\"") == false)
         #expect(reply.stdout.contains("\"decision\":\"ask\"") == false)
         #expect(reply.stdout.contains("\"decision\":\"allow\"") == false)
@@ -497,12 +498,12 @@ private func assertGrokMintedResetHard(_ json: [String: Any]) throws {
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
     let code = try #require(allowOnceUnlockCode(in: reason))
-    let unlock = unlockLine(for: code, owner: .current)
+    let you = "rv unlock \(code.rawValue)  runs it once; rv keeps a copy first"
     let lines = reason.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    #expect(lines.first == "✕ Stopped   git reset --hard (core.git/reset-hard)")
-    #expect(lines.contains("why     destroys uncommitted changes"))
-    #expect(lines.last == "who     \(unlock)")
-    #expect(json["next"] as? String == unlock)
+    #expect(lines.first == "✕ Stopped · throws away changes you haven't committed")
+    #expect(lines.contains("rv stopped this: it throws away changes you haven't committed."))
+    #expect(lines.last == "You:     \(you)")
+    #expect(json["next"] as? String == you)
     #expect(json["rule"] as? String == "core.git/reset-hard")
 }
 

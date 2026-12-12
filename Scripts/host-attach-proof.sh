@@ -496,11 +496,11 @@ obj = json.loads(text.splitlines()[-1])
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = str(obj.get("reason") or "")
-# B1 stop shape: verdict line with the rule id, then the why.
+# Stop card: harm headline, no command echo, one You line.
 def is_reset_hard_stop(text):
-    return (text.startswith("\u2715 Stopped   ") and "(core.git/reset-hard)" in text
-            and "\nwhy     destroys uncommitted changes" in text)
-if not is_reset_hard_stop(reason):
+    return (text.startswith("\u2715 Stopped \u00b7 ") and "changes you haven't committed" in text
+            and "\nYou:     " in text and "git reset --hard" not in text)
+if not is_reset_hard_stop(reason) or obj.get("rule", "core.git/reset-hard") != "core.git/reset-hard":
     raise SystemExit("reason=%r" % reason)
 PY
 printf 'AC-ATTACH-GROK-DENY ok\n'
@@ -533,12 +533,12 @@ if st != 2:
 obj = json.loads(text.splitlines()[-1])
 if obj.get("decision") != "block":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
-# B1 stop shape: verdict line with the rule id, then the why.
+# Stop card: harm headline, no command echo, one You line.
 def is_reset_hard_stop(text):
-    return ("\u2715 Stopped   " in text and "(core.git/reset-hard)" in text
-            and "\nwhy     destroys uncommitted changes" in text)
+    return ("\u2715 Stopped \u00b7 " in text and "changes you haven't committed" in text
+            and "\nYou:     " in text and "git reset --hard" not in text)
 reason = str(obj.get("reason") or "")
-if not reason.startswith("\u2715 Stopped   ") or not is_reset_hard_stop(reason):
+if not reason.startswith("\u2715 Stopped \u00b7 ") or not is_reset_hard_stop(reason):
     raise SystemExit("reason=%r" % obj.get("reason"))
 if not is_reset_hard_stop(stderr):
     raise SystemExit("stderr missing the stop: %r" % stderr)

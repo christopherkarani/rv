@@ -140,7 +140,7 @@ struct SelfProtectionStopTests {
             path: FileToolPath(rawValue: "/Users/c/.config/rv/secrets.json"),
             deny: Deny(ruleID: rule, reason: "rv's own config holds its policy and keys."),
             voice: Self.chris)
-        #expect(text.contains("\nsafer   rv secrets list\n"))
+        #expect(text.contains("\nDo now:  rv secrets list\n"))
     }
 
     /// rv's own advice is vetted like a pack's: refused, it is not shown.

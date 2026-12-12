@@ -81,12 +81,11 @@ import RVDomain
         using: codec,
         intent: .firstCall(verdict: .deny, unlockCode: nil)
     )
-    let leftover = codec.encodeDeny(
-        reason: hostDenyLine(command: command, deny: deny),
-        rule: deny.ruleID,
-        next: .ttyHint
-    )
+    let leftover = codec.encodeDeny(cardPresentation(
+        stopCard(command: command, deny: deny, kind: .deny, unlock: nil, voice: .plain, host: codec.host),
+        deny: deny, next: .none))
     #expect(evaluated == leftover)
+    #expect(evaluated.stdout.contains(jsonQuoted(hostDenyLine(command: command, deny: deny))))
 
     let code = try mintedUnlock()
     let mintedEvaluated = hookWire(
@@ -95,11 +94,9 @@ import RVDomain
         using: codec,
         intent: .firstCall(verdict: .deny, unlockCode: .code(code))
     )
-    let mintedLeftover = codec.encodeDeny(
-        reason: hostDenyLine(command: command, deny: deny, unlock: .code(code)),
-        rule: deny.ruleID,
-        next: .minted(code)
-    )
+    let mintedLeftover = codec.encodeDeny(cardPresentation(
+        stopCard(command: command, deny: deny, kind: .deny, unlock: .code(code), voice: .plain, host: codec.host),
+        deny: deny, next: .minted(code)))
     #expect(mintedEvaluated == mintedLeftover)
 }
 
@@ -108,12 +105,12 @@ import RVDomain
     let result = secretsEnvFileDeny()
     let file = hookFileWire(from: result, using: codec)
     let ruleID = RuleID(pack: .coreSecrets, pattern: "env")
-    let leftover = codec.encodeDeny(
-        reason: hostFileDenyLine(deny: Deny(ruleID: ruleID, reason: "Access to a sensitive path is not allowed.")),
-        rule: ruleID,
-        next: .ttyHint
-    )
+    let deny = Deny(ruleID: ruleID, reason: "Access to a sensitive path is not allowed.")
+    let leftover = codec.encodeDeny(cardPresentation(
+        stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: .plain, host: codec.host),
+        deny: deny, next: .none))
     #expect(file == leftover)
+    #expect(file.stdout.contains(jsonQuoted(hostFileDenyLine(deny: deny))))
 }
 
 @Test func hookWire_claudeEvaluatedAllowOrIncomplete_isIncompleteDeny() {
@@ -169,11 +166,9 @@ import RVDomain
     let unmatched = EvaluationResult(outcome: .deny(deny, matched: nil))
     #expect(
         hookFileWire(from: unmatched, using: codec)
-            == codec.encodeDeny(
-                reason: hostFileDenyLine(deny: deny),
-                rule: deny.ruleID,
-                next: .ttyHint
-            )
+            == codec.encodeDeny(cardPresentation(
+                stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: .plain, host: .claude),
+                deny: deny, next: .none))
     )
     #expect(
         hookFileWire(
@@ -207,9 +202,10 @@ import RVDomain
     #expect(deny.matched == match)
     #expect(deny.rule == match.ruleID)
     #expect(deny.next == .none)
-    #expect(deny.agentText == deny.reason)
+    #expect(deny.agentText == resetHardAgentText)
+    #expect(deny.personText == resetHardPersonText)
     #expect(deny.reason == resetHardHostDeny)
-    #expect(deny.nextText == ownTerminalLine())
+    #expect(deny.nextText == resetHardNext)
 
     let ask = askDenyPresentation(
         from: denied,
@@ -218,11 +214,12 @@ import RVDomain
         askRecorded: true
     )
     #expect(ask.matched == match)
-    #expect(ask.agentText == ask.reason)
+    #expect(ask.agentText != ask.reason)
+    #expect(ask.reason.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
     #if os(macOS)
-    #expect(ask.reason == resetHardHostDeny.replacingOccurrences(of: ownTerminalLine(), with: approveInRVLine()))
+    #expect(ask.reason.hasSuffix("\nYou:     approve it in RV"))
     #else
-    #expect(ask.reason == resetHardHostDeny)
+    #expect(ask.reason.hasSuffix("\nYou:     run it yourself, in your terminal"))
     #endif
 
     let askUnrecorded = askDenyPresentation(
@@ -231,8 +228,8 @@ import RVDomain
         unlockCode: nil,
         askRecorded: false
     )
-    #expect(askUnrecorded.agentText == askUnrecorded.reason)
-    #expect(askUnrecorded.reason == resetHardHostDeny)
+    #expect(askUnrecorded.agentText.hasPrefix("rv stopped this. "))
+    #expect(askUnrecorded.reason.hasSuffix("\nYou:     run it yourself, in your terminal"))
 
     let evaluatedAllow = denyPresentation(
         from: EvaluationResult(outcome: .plain),

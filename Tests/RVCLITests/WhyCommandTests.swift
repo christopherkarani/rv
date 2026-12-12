@@ -203,7 +203,7 @@ struct WhyCommandTests {
     @Test func liveFactsReadTheShippedPack() {
         let facts = PackRuleFacts.live("core.git:reset-hard")
         #expect(facts.reason?.isEmpty == false)
-        #expect(facts.saferCommand == "git status")
+        #expect(facts.saferCommand == "git stash")
     }
 
     private static func dayTime(_ date: Date) -> String {
