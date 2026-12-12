@@ -204,6 +204,21 @@ package enum HostAdapterResources {
         try loadCompanion(PackageResources.rv_guard_tui_js, host: .opencode)
     }
 
+    /// rv's OpenCode 2 TUI part (`tui.js`): the rv panel, footer, `/rv`
+    /// and stop toasts, reading the server part's state over the plugin
+    /// RPC `rv`. OpenCode finds it beside a plugin directory's server part
+    /// (`packages/plugin/src/host.ts`, the `tui` entry).
+    package static func loadOpenCodeTui() throws(HostAdapterResourceError) -> String {
+        try loadCompanion(PackageResources.rv_tui_js, host: .opencode)
+    }
+
+    /// The host's `plugins/rv-tui/index.js`: a server part that does
+    /// nothing, so OpenCode 2 lists the directory as a plugin and loads its
+    /// `tui.js`. The guard itself stays `plugins/rv-guard.js`.
+    package static func loadOpenCodeTuiServer() throws(HostAdapterResourceError) -> String {
+        try loadCompanion(PackageResources.rv_tui_server_js, host: .opencode)
+    }
+
     private static func loadCompanion(
         _ bytes: [UInt8],
         host: HookHost

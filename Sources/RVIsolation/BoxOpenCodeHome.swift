@@ -88,8 +88,10 @@ struct OpenCodeStandIn: Sendable, Equatable {
 ///   (the image ships the binary).
 /// - `~/.config/opencode/plugins/rv/`: rv's plugin, which OpenCode
 ///   discovers as a directory (`packages/core/src/plugin/source-directory.ts`,
-///   `packages/plugin/src/host.ts`: `index.js` at its root), and
-///   `rv-context.json` beside it saying box mode.
+///   `packages/plugin/src/host.ts`: `index.js` at its root), its TUI part
+///   `tui.js` (the `tui` entry: rv's panel, footer, `/rv` and stop
+///   toasts; the CLI loads it from the server's plugin list, no `cli.json`
+///   entry needed), and `rv-context.json` beside it saying box mode.
 ///
 /// The plugin honours box mode only while the rv binary baked into it
 /// does not exist, so the box copy bakes ``absentRVBinary``, a path under
@@ -105,6 +107,8 @@ package enum BoxOpenCodeHome {
     static let pluginDirectory = ".config/opencode/plugins/rv"
     static let pluginPath = pluginDirectory + "/index.js"
     static let pluginPackagePath = pluginDirectory + "/package.json"
+    /// rv's TUI part, OpenCode's `tui` entry of the plugin directory.
+    static let pluginTuiPath = pluginDirectory + "/tui.js"
     static let contextPath = pluginDirectory + "/rv-context.json"
     /// rv's entry in `plugins`, resolved against the config's own folder.
     static let pluginEntry = "./plugins/rv"
@@ -237,6 +241,9 @@ package enum BoxOpenCodeHome {
         }
         files.append(BoxHomeFile(path: pluginPath, contents: Data(plugin.utf8)))
         files.append(BoxHomeFile(path: pluginPackagePath, contents: Data("{\n  \"type\": \"module\"\n}\n".utf8)))
+        if let tui = try? HostAdapterResources.loadOpenCodeTui() {
+            files.append(BoxHomeFile(path: pluginTuiPath, contents: Data(tui.utf8)))
+        }
         if let context = BoxHomeStaging.json(context(keys: keys, servers: servers, bridge: bridge, wall: wall)) {
             files.append(BoxHomeFile(path: contextPath, contents: context))
         }

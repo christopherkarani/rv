@@ -43,6 +43,9 @@ struct WiringPathsDriftTests {
             paths += [home.rawValue + logs + "/rvd-backoff/rvd-starts.json",
                       home.rawValue + logs + "/rvd-backoff/rvd-starts.json.a1B2c3.tmp"]
         }
+        // rvd's uptime record and alive file.
+        let health = RVDHealthLog.live(home: home.rawValue)
+        paths += [health.path, health.path + ".1", health.alivePath]
         for path in paths {
             #expect(RVWiringPaths.matches(path, home: home.rawValue), "\(path)")
         }
