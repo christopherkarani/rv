@@ -197,13 +197,17 @@ private func processArguments() -> [String] {
     @Test(arguments: [true, false]) func hookLocalDoorInstallsBesideTheHook(darwin: Bool) throws {
         let box = try Sandbox(darwin: darwin)
         defer { try? FileManager.default.removeItem(at: box.root) }
-        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        // A Linux install needs rvd's runtime directory; a macOS runner has no /run/user.
+        let runtime = box.root.appendingPathComponent("runtime")
+        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let env = darwin ? [:] : ["XDG_RUNTIME_DIR": runtime.path]
+        #expect(try box.run(try box.stage("0.3.0"), env).status == 0)
         #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent("rv-hook-local").path) == false)
-        let upgrade = try box.run(try box.stage("0.4.0", extra: ["rv-hook-local"]))
+        let upgrade = try box.run(try box.stage("0.4.0", extra: ["rv-hook-local"]), env)
         #expect(upgrade.status == 0, "\(upgrade.stderr)")
         #expect(box.body("rv-hook-local").contains("rv-hook-local 0.4.0"), "\(box.body("rv-hook-local"))")
         #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(".rv-hook-local.installing").path) == false)
-        let failed = try box.run(try box.stage("0.5.0", setupExit: 75, extra: ["rv-hook-local"]))
+        let failed = try box.run(try box.stage("0.5.0", setupExit: 75, extra: ["rv-hook-local"]), env)
         #expect(failed.status == 75, "\(failed.stderr)")
         #expect(box.body("rv-hook-local").contains("rv-hook-local 0.4.0"), "\(box.body("rv-hook-local"))")
     }
