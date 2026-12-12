@@ -12,6 +12,9 @@
  *   fake_rvd hold  <socket> <seconds> bind and listen but never accept for
  *       <seconds>, then unlink and exit: rvd during its startup backoff
  *       wait. connect lands in the backlog and the reply never comes.
+ *   fake_rvd answer <socket> <record> like drop, but replies to the
+ *       request's id with a well-formed hookEvaluate reply whose stdout is
+ *       RVD-ANSWER-MARKER: a live rvd that answered.
  */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -61,6 +64,48 @@ static int read_exact(int fd, unsigned char *p, size_t n) {
     return 0;
 }
 
+static int write_all(int fd, const char *p, size_t n) {
+    while (n > 0) {
+        ssize_t w = write(fd, p, n);
+        if (w < 0 && errno == EINTR) {
+            continue;
+        }
+        if (w <= 0) {
+            return -1;
+        }
+        p += w;
+        n -= (size_t)w;
+    }
+    return 0;
+}
+
+/* Replies to the request id (the first "id":"<36 chars>" in the frame). */
+static int answer(int conn, const unsigned char *body, uint32_t len) {
+    static const char key[] = "\"id\":\"";
+    char id[37];
+    char reply[512];
+    unsigned char header[4];
+    const char *at = memmem(body, len, key, sizeof key - 1);
+    int n;
+    if (at == NULL || (size_t)(at - (const char *)body) + (sizeof key - 1) + 36 > len) {
+        return -1;
+    }
+    memcpy(id, at + sizeof key - 1, 36);
+    id[36] = '\0';
+    n = snprintf(reply, sizeof reply,
+        "{\"id\":\"%s\",\"protocol\":\"rv.ipc.v1\",\"result\":{\"hookEvaluate\":"
+        "{\"exitCode\":0,\"serviceSemver\":\"1.0.0\",\"stdout\":\"RVD-ANSWER-MARKER\\n\",\"via\":\"xpc\"}}}",
+        id);
+    if (n <= 0 || (size_t)n >= sizeof reply) {
+        return -1;
+    }
+    header[0] = (unsigned char)((unsigned)n >> 24);
+    header[1] = (unsigned char)((unsigned)n >> 16);
+    header[2] = (unsigned char)((unsigned)n >> 8);
+    header[3] = (unsigned char)n;
+    return write_all(conn, (const char *)header, 4) != 0 || write_all(conn, reply, (size_t)n) != 0 ? -1 : 0;
+}
+
 int main(int argc, char **argv) {
     unsigned char header[4];
     unsigned char *body = NULL;
@@ -90,8 +135,8 @@ int main(int argc, char **argv) {
         close(server);
         return 0;
     }
-    if (argc != 4 || strcmp(argv[1], "drop") != 0) {
-        fprintf(stderr, "usage: fake_rvd drop <socket> <record> | stale <socket> | hold <socket> <seconds>\n");
+    if (argc != 4 || (strcmp(argv[1], "drop") != 0 && strcmp(argv[1], "answer") != 0)) {
+        fprintf(stderr, "usage: fake_rvd drop|answer <socket> <record> | stale <socket> | hold <socket> <seconds>\n");
         return 2;
     }
     alarm(20); /* never hang the suite */
@@ -116,6 +161,9 @@ int main(int argc, char **argv) {
     }
     fprintf(record, "%lu\n", (unsigned long)len + 4);
     fclose(record);
+    if (strcmp(argv[1], "answer") == 0 && answer(conn, body, len) != 0) {
+        goto out;
+    }
     status = 0;
 out:
     free(body);

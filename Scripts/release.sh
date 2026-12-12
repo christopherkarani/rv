@@ -194,6 +194,16 @@ cp "$BIN_DIR/rvd" "$STAGE/rvd"
 chmod 755 "$STAGE/rvd"
 strip -x "$STAGE/rvd"
 
+# The hook-local door: the C hook runs this sibling only when rvd does not
+# answer, so a down rvd no longer stops every call it could decide.
+if [[ ! -x "$BIN_DIR/rv-hook-local" ]]; then
+  printf "release: expected executable rv-hook-local in %s\n" "$BIN_DIR" >&2
+  exit 1
+fi
+cp "$BIN_DIR/rv-hook-local" "$STAGE/rv-hook-local"
+chmod 755 "$STAGE/rv-hook-local"
+strip -x "$STAGE/rv-hook-local"
+
 if [[ ! -x "$BIN_DIR/rv-workspace-host" ]]; then
   printf "release: expected executable rv-workspace-host in %s\n" "$BIN_DIR" >&2
   exit 1
@@ -243,7 +253,7 @@ if [[ "$OS" == "Darwin" ]]; then
   cp "$ROOT/Scripts/custodian/Info.plist" "$CUSTODIAN_APP/Contents/Info.plist"
 
   needs_span=0
-  for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-workspace-host" "$STAGE/rv-pty-claim" "$STAGE/rv-judge" "$CUSTODIAN_APP/Contents/MacOS/rv-mcp-custodian"; do
+  for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-hook-local" "$STAGE/rv-workspace-host" "$STAGE/rv-pty-claim" "$STAGE/rv-judge" "$CUSTODIAN_APP/Contents/MacOS/rv-mcp-custodian"; do
     if otool -L "$staged" | grep -q 'libswiftCompatibilitySpan.dylib'; then
       needs_span=1
     fi
@@ -263,7 +273,7 @@ if [[ "$OS" == "Darwin" ]]; then
     fi
     cp "$span_runtime" "$STAGE/libswiftCompatibilitySpan.dylib"
     chmod 755 "$STAGE/libswiftCompatibilitySpan.dylib"
-    for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-workspace-host" "$STAGE/rv-pty-claim" "$STAGE/rv-judge"; do
+    for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-hook-local" "$STAGE/rv-workspace-host" "$STAGE/rv-pty-claim" "$STAGE/rv-judge"; do
       if ! otool -L "$staged" | grep -q 'libswiftCompatibilitySpan.dylib'; then
         continue
       fi
@@ -382,7 +392,7 @@ if [[ "$OS" == "Linux" ]]; then
   # build runner resolves it, and every non-system path ships. Dereference:
   # DT_NEEDED names the unversioned file, which is often a symlink.
   staged_libs=0
-  for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-workspace-host" "$STAGE/rv-isolation-exec" \
+  for staged in "$STAGE/rv-cli" "$STAGE/rvd" "$STAGE/rv-hook-local" "$STAGE/rv-workspace-host" "$STAGE/rv-isolation-exec" \
     "$STAGE/rv-mcp-custodian"; do
     while IFS= read -r line; do
       case "$line" in

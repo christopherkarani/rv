@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- When rvd doesn't answer (down, restarting or too slow), agent commands no longer all stop. The hook still asks rvd first; if rvd misses, `rv-hook-local` decides the call with rvd's own rules, and only what it can't decide (approvals, one-time allows, a judge that didn't answer, watch-mode calls where the two modes disagree) stops with the usual "run it again in about 5 seconds". Something that answers as rvd but fails rv's identity check still stops everything. `rv-hook-local` now ships in every release and is installed beside the hook.
 - The box boots the published agent image by digest: `ghcr.io/christopherkarani/rv-agent:2026.12.0` (Claude Code, Codex, OpenCode, Antigravity, Pi) is pinned at `sha256:54c1790d…`.
 - A quiet log. Commands the lean stop list lets run (a plain `git push`, cleanup inside the project, writes outside it that delete nothing, the disk-admin rules that lose no data) are no longer counted or listed as near misses: `rv log`, bare `rv`'s status, rv term and the week leave them out, so "would stop" again means watch mode let something through. `rv log --all` still lists every one. New rows carry `"lean": true` in the denial ledger and the decision log's `would_be`, and `detail.lean: "true"` on their `command.observed` audit event (the chain still records each one); rows written before this are shown as before.
 

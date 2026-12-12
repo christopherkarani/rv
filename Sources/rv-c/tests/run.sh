@@ -747,6 +747,7 @@ clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
   -DRV_HOOK_USER_RUNTIME_ROOT="\"$RUNTIME_ROOT\"" \
   -DRV_HOOK_RVD_STATE_PATH="\"$RVD_STATE\"" \
   -DRV_MANIFEST_PATH="\"$LOCAL/no-manifest.json\"" \
+  -DRV_MACH_SERVICE="\"dev.rv.rvc-test.local-door-unregistered\"" \
   -o "$LOCAL/rv" \
   "$SRC/json_escape.c" \
   "$SRC/json_reply.c" \
@@ -759,11 +760,16 @@ clang "${CFLAGS[@]}" "${CLANG_OS_FLAGS[@]}" \
 PASSWD_HOME="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
 LOCAL_INPUT='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
 
-# run_local <case> <evaluator binary | script>: a dir holding rv and that
-# evaluator as its sibling, run under a hostile environment the evaluator
-# must never see.
+# run_local <case> <evaluator binary | script> [rvd mode]: a dir holding rv
+# and that evaluator as its sibling, run under a hostile environment the
+# evaluator must never see. The door runs only after rvd failed to answer;
+# without an rvd mode no rvd is reachable (Linux: no socket on the
+# uid-derived path; Darwin: this rv asks an unregistered Mach service, so a
+# live dev.rv.evaluate is never sent a test call). An rvd mode (Linux only)
+# starts fake_rvd with it on the uid-derived socket: "answer", "drop", or
+# "untrusted" (a drop daemon outside rv's dir, which the peer check refuses).
 run_local() {
-  local name="$1" evaluator="$2" dir="$LOCAL/case-$1"
+  local name="$1" evaluator="$2" rvd_mode="${3:-}" dir="$LOCAL/case-$1" rvd_pid=""
   rm -rf "$dir"
   mkdir -p "$dir"
   cp "$LOCAL/rv" "$dir/rv"
@@ -778,6 +784,22 @@ SH
   else
     cp "$evaluator" "$dir/rv-hook-local"
   fi
+  if [[ -n "$rvd_mode" ]]; then
+    local daemon="$dir/rvd" mode="$rvd_mode"
+    if [[ "$rvd_mode" == "untrusted" ]]; then
+      daemon="$LOCAL/not-the-sibling-$name"
+      mode=drop
+    fi
+    cp "$LOCAL/fake-rvd" "$daemon"
+    mkdir -p "$OWNER_RUNTIME/rv"
+    rm -f "$OWNER_RUNTIME/rv/evaluate.sock" "$LOCAL/$name.rvd-record"
+    "$daemon" "$mode" "$OWNER_RUNTIME/rv/evaluate.sock" "$LOCAL/$name.rvd-record" &
+    rvd_pid=$!
+    for _try in $(seq 1 50); do
+      [[ -S "$OWNER_RUNTIME/rv/evaluate.sock" ]] && break
+      sleep 0.1
+    done
+  fi
   set +e
   printf '%s' "$LOCAL_INPUT" \
     | env -u XDG_RUNTIME_DIR HOME=/rv-evil-home USER=evil RV_GUARD_MODE=observe \
@@ -785,9 +807,15 @@ SH
       "$dir/rv" hook --host claude >"$LOCAL/$name.out" 2>"$LOCAL/$name.err"
   LOCAL_STATUS=$?
   set -e
+  if [[ -n "$rvd_pid" ]]; then
+    kill "$rvd_pid" 2>/dev/null || true
+    wait "$rvd_pid" 2>/dev/null || true
+    rm -f "$OWNER_RUNTIME/rv/evaluate.sock"
+  fi
 }
 
-# A local final is delivered as rvd's reply would be, from a sanitized call.
+# A local final is delivered as rvd's reply would be when rvd is down,
+# from a sanitized call.
 run_local final "$LOCAL/fake-final"
 if [[ "$LOCAL_STATUS" -ne 0 || "$(cat "$LOCAL/final.out")" != "LOCAL-FINAL-MARKER" ]]; then
   printf 'rv-c tests: local final must be delivered (exit %s)\n' "$LOCAL_STATUS" >&2
@@ -813,16 +841,11 @@ assert ("stdin=" + stdin) in lines, ("evaluator must receive the exact hook stdi
 PY
 
 # Anything but a valid final reply to this request falls through to rvd's
-# path (here no reachable or trusted daemon, so the RV_HOOK_WHEN_DOWN=deny
-# wire naming the daemon) and never delivers what the evaluator printed.
-# As for the daemon-down cases, a registered dev.rv.evaluate must never be
-# sent a test call: skip there (local_eval_test still covers each cause).
+# fallback (here no reachable or trusted daemon, so the
+# RV_HOOK_WHEN_DOWN=deny wire naming the daemon) and never delivers what
+# the evaluator printed.
 FALL_THROUGH=(escalate hang crash garbage wrong-id untrusted)
-if [[ "$OS" == "Darwin" && "$down_ready" -ne 1 ]]; then
-  FALL_THROUGH=()
-  printf 'rv-c tests: dev.rv.evaluate is registered; skipping hook-local fall-through cases\n'
-fi
-for name in ${FALL_THROUGH[@]+"${FALL_THROUGH[@]}"}; do
+for name in "${FALL_THROUGH[@]}"; do
   if [[ "$name" == "untrusted" ]]; then
     run_local untrusted script
   else
@@ -841,6 +864,42 @@ for name in ${FALL_THROUGH[@]+"${FALL_THROUGH[@]}"}; do
   fi
 done
 printf 'rv-c hook-local door: final, sanitized call, and escalate/hang/crash/garbage/wrong-id/untrusted fall-through passed\n'
+
+if [[ "$OS" == "Linux" ]]; then
+  clang "${CFLAGS[@]}" -o "$LOCAL/fake-rvd" "$SRC/tests/fake_rvd.c"
+  # rvd answered: its reply is delivered and the evaluator never runs.
+  rm -f "$LOCAL/final.log"
+  run_local rvd-answers "$LOCAL/fake-final" answer
+  if [[ "$LOCAL_STATUS" -ne 0 || "$(cat "$LOCAL/rvd-answers.out")" != "RVD-ANSWER-MARKER" ]]; then
+    printf 'rv-c tests: a live rvd answer must be delivered (exit %s)\n' "$LOCAL_STATUS" >&2
+    cat "$LOCAL/rvd-answers.out" "$LOCAL/rvd-answers.err" >&2
+    exit 1
+  fi
+  if [[ -e "$LOCAL/final.log" ]]; then
+    printf 'rv-c tests: the hook-local door must not run when rvd answers\n' >&2
+    exit 1
+  fi
+  # rvd took the request and dropped it (CONNECTION): the door decides.
+  run_local rvd-drops "$LOCAL/fake-final" drop
+  if [[ "$LOCAL_STATUS" -ne 0 || "$(cat "$LOCAL/rvd-drops.out")" != "LOCAL-FINAL-MARKER" ]]; then
+    printf 'rv-c tests: the door must answer when rvd drops the call (exit %s)\n' "$LOCAL_STATUS" >&2
+    cat "$LOCAL/rvd-drops.out" "$LOCAL/rvd-drops.err" >&2
+    exit 1
+  fi
+  # Something answered as rvd and failed the peer check (UNTRUSTED): never
+  # softened by the door; the evaluator never runs.
+  rm -f "$LOCAL/final.log"
+  run_local rvd-untrusted "$LOCAL/fake-final" untrusted
+  if grep -q 'LOCAL-FINAL-MARKER' "$LOCAL/rvd-untrusted.out" || [[ -e "$LOCAL/final.log" ]]; then
+    printf 'rv-c tests: an untrusted rvd must not reach the hook-local door\n' >&2
+    exit 1
+  fi
+  if ! check_deny claude "$LOCAL/rvd-untrusted.out" "$LOCAL/rvd-untrusted.err" "$LOCAL_STATUS" "$REASON_REJECTED"; then
+    printf 'rv-c tests: an untrusted rvd must keep its deny\n' >&2
+    exit 1
+  fi
+  printf 'rv-c hook-local door: only after rvd fails (answer, drop, untrusted) passed\n'
+fi
 
 printf 'rv-c hook fallback boundary: %s host denial cases, no-daemon causes, and oversized input passed\n' "$host_count"
 
