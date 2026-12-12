@@ -64,25 +64,42 @@ enum LeanStops {
             guard let action = result.analysis.filesystemAction else { return false }
             return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
         }
+        if result.analysis == .unknown, isWriteRule(deny.ruleID) {
+            // A compound segment (`kill $(cat f)`, `a 'x|y' > log`) carries
+            // no whole analysis: read every action it is made of instead.
+            guard let cwd else { return false }
+            let context = FilesystemAnalysisContext(
+                workingDirectory: cwd,
+                repositoryRoot: FilesystemLiveProbe.discoverRepositoryRoot(from: cwd.rawValue))
+            let actions = directoryTrackedFilesystemActions(ShellCommand(rawValue: command), context: context)
+            return actions.isEmpty == false
+                && actions.allSatisfy { readsOnly($0) || cutsAction($0, rule: BuiltinRule(deny.ruleID), cwd: cwd) }
+        }
         switch BuiltinRule(deny.ruleID) {
         case .remoteBranchMutation?:
             guard case .push(_, let refspec, .none)? = result.analysis.gitAction else { return false }
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
-        case .outOfRepoWrite?:
+        case .outOfRepoWrite?, .unresolvedPath?:
             guard let action = result.analysis.filesystemAction else { return false }
-            return writesWithoutDeleting(action) || cleansTemporary(action, cwd: cwd)
-        case .unresolvedPath?:
-            // No repository to measure against (an agent started in `~` or
-            // a fresh folder): a write that deletes nothing, to a path rv
-            // can spell, is the out-of-repo write above.
-            // A read deletes and writes nothing, wherever it is (secret
-            // files and rv's own stop on their own rules first).
-            guard let action = result.analysis.filesystemAction else { return false }
-            return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
-                || readsOnly(action) || cleansTemporary(action, cwd: cwd)
+            return cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
         default:
             return false
         }
+    }
+
+    /// Whether one filesystem action under an out-of-repo write or an
+    /// unresolved-path deny is on the cut list.
+    private static func cutsAction(_ action: FilesystemAction, rule: BuiltinRule?, cwd: WorkingDirectory?) -> Bool {
+        if rule == .outOfRepoWrite {
+            return writesWithoutDeleting(action) || cleansTemporary(action, cwd: cwd)
+        }
+        // No repository to measure against (an agent started in `~` or
+        // a fresh folder): a write that deletes nothing, to a path rv
+        // can spell, is the out-of-repo write above.
+        // A read deletes and writes nothing, wherever it is (secret
+        // files and rv's own stop on their own rules first).
+        return (writesWithoutDeleting(action) && action.targets.allSatisfy(isSpelledOut))
+            || readsOnly(action) || cleansTemporary(action, cwd: cwd)
     }
 
     /// Whether lean lets `result` run: it is cut, and every command it is

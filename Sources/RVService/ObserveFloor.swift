@@ -198,7 +198,9 @@ enum ObserveFloor {
         for text in [command.rawValue] + ObserveShellPayloads.payloads(command.rawValue) {
             guard inTime() else { return nil }
             let launched = launchedCommands(text).map(shellText).filter(nonEmpty)
-            let outer = shellChainSegments(text).filter(nonEmpty)
+            // Groups stay whole (`(a; b)`): `launched` reads their commands,
+            // and a cut-open `(a` reads as a wrapper rv cannot unwrap.
+            let outer = shellChainSegments(text, keepingGroups: true).filter(nonEmpty)
             let candidates = [text].filter(nonEmpty) + launched + (outer.count > 1 ? outer : [])
             segments += candidates.filter { seen.insert($0).inserted }
         }
