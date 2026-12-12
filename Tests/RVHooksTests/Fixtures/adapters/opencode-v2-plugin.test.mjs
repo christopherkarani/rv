@@ -479,9 +479,14 @@ test("V2 box: hooks run, MCP servers are added, receipts are written", async () 
       : [];
   assert.ok(await waitFor(() => rows().some((row) => row.type === "turn")), "turn receipt");
   const log = path.join(root, "hooks.log");
+  // Each hook is its own process: the start hook can finish after the
+  // turn hook on a busy machine, so wait for both lines.
   assert.ok(
-    await waitFor(() => existsSync(log) && readFileSync(log, "utf8").includes("turn ses_box")),
-    "turn hook ran",
+    await waitFor(() => {
+      const text = existsSync(log) ? readFileSync(log, "utf8") : "";
+      return text.includes("start ses_box") && text.includes("turn ses_box");
+    }),
+    "start and turn hooks ran",
   );
   // The turn ended before the tool calls above were counted.
   assert.equal(typeof cleanup, "function");
