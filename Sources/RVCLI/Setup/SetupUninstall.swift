@@ -105,6 +105,7 @@ extension SetupRun {
         // a running rvd whose binaries are half gone.
         if servicesStopped == false {
             AgentWatch.stop(env: env)
+            stopKeeperAgent(env: env, layout: layout, files: files)
             phases.serviceStarting()
             do {
                 try stopServices(
@@ -173,6 +174,7 @@ extension SetupRun {
                 servicePath, layout.custodianLaunchAgent, layout.judgeLaunchAgent, layout.auditForwardLaunchAgent,
             ]
         )
+        removedPaths.append(contentsOf: [keeperLaunchAgent(layout)] + keeperSystemdUnits(layout))
         removedPaths.append(contentsOf: binPaths)
         removedPaths.append(contentsOf: AgentWatch.ownedFiles(layout: layout))
         removedPaths.append(layout.approvalsApp)

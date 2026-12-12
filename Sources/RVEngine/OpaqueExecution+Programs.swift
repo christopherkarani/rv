@@ -1,3 +1,4 @@
+import Foundation
 import RVDomain
 
 /// Programs that run text as a command from inside their own language:
@@ -19,7 +20,8 @@ extension OpaqueExecution {
             let token = arguments[index]
             let text = token.decoded
             if text == "--" { index += 1; break }
-            guard text.hasPrefix("-"), text.count > 1, token.wasQuoted == false else { break }
+            // Quoting is the shell's: awk sees `-F'|'` as `-F|` all the same.
+            guard text.hasPrefix("-"), text.count > 1 else { break }
             if let file = programFileOption(text, next: arguments.dropFirst(index + 1).first) {
                 if let value = file.value { programFiles.append(value) }
                 index += file.consumed
@@ -53,16 +55,93 @@ extension OpaqueExecution {
     }
 
     /// `system(…)`, or a `|` that pipes to or from a command (`print |
-    /// "sh"`, `"cmd" | getline`); `||` is logical or.
+    /// "sh"`, `"cmd" | getline`, gawk's `|&`); `||` is logical or. Read
+    /// outside string and regex literals (`awkCode`), so `/a|b/` and
+    /// `/filesystem/` are data. Unreadable literals, and gawk's `@`
+    /// (indirect calls, `@load`), count as running a command.
     private static func awkRunsCommand(_ program: String) -> Bool {
-        if program.contains("system") { return true }
-        let scalars = Array(program.unicodeScalars)
+        guard let code = awkCode(program) else { return true }
+        if code.contains("@") { return true }
+        let scalars = Array(code.unicodeScalars)
+        func isWordScalar(_ index: Int) -> Bool {
+            scalars.indices.contains(index) && (scalars[index] == "_" || CharacterSet.alphanumerics.contains(scalars[index]))
+        }
+        let name = Array("system".unicodeScalars)
+        let callsSystem = scalars.indices.contains { index in
+            index + name.count <= scalars.count && Array(scalars[index..<(index + name.count)]) == name
+                && isWordScalar(index - 1) == false && isWordScalar(index + name.count) == false
+        }
+        if callsSystem { return true }
         return scalars.indices.contains { index in
             scalars[index] == "|"
                 && (index == 0 || scalars[index - 1] != "|")
                 && (index + 1 == scalars.count || scalars[index + 1] != "|")
         }
     }
+
+    /// `program` with every string literal and regex literal removed, or
+    /// nil when one does not close. A `/` opens a regex only where awk's
+    /// grammar cannot read it as division: at the start, or after one of
+    /// `(,!~{};&|?:=*%<>[` or a newline (never after `+`/`-`, which may end
+    /// `x++`). Reading division as a regex could hide a pipe, so a `/`
+    /// after anything else stays code: a regex there leaves its `|` in
+    /// view, which only fails closed.
+    static func awkCode(_ program: String) -> String? {
+        let chars = Array(program.unicodeScalars)
+        var out = String.UnicodeScalarView()
+        var previous: Unicode.Scalar?
+        var index = 0
+        func skipLiteral(closing: Unicode.Scalar, brackets: Bool) -> Bool {
+            index += 1
+            var inBracket = false
+            while index < chars.count {
+                let char = chars[index]
+                if char == "\\" { index += 2; continue }
+                if char == "\n" { return false }
+                if brackets {
+                    if inBracket {
+                        if char == "]" { inBracket = false }
+                    } else if char == "[" {
+                        inBracket = true
+                        // `[]…]` and `[^]…]`: a leading `]` is a member.
+                        if index + 1 < chars.count, chars[index + 1] == "^" { index += 1 }
+                        if index + 1 < chars.count, chars[index + 1] == "]" { index += 1 }
+                    } else if char == closing {
+                        index += 1
+                        return true
+                    }
+                } else if char == closing {
+                    index += 1
+                    return true
+                }
+                index += 1
+            }
+            return false
+        }
+        while index < chars.count {
+            let char = chars[index]
+            if char == "\"" {
+                guard skipLiteral(closing: "\"", brackets: false) else { return nil }
+                out.append(" ")
+                previous = "\""
+                continue
+            }
+            if char == "/", previous.map({ awkRegexOpeners.contains($0) }) ?? true {
+                guard skipLiteral(closing: "/", brackets: true) else { return nil }
+                out.append(" ")
+                previous = "/"
+                continue
+            }
+            out.append(char)
+            if char != " ", char != "\t" { previous = char }
+            index += 1
+        }
+        return String(out)
+    }
+
+    private static let awkRegexOpeners: Set<Unicode.Scalar> = [
+        "(", ",", "!", "~", "{", "}", ";", "&", "|", "?", ":", "=", "*", "%", "<", ">", "[", "\n",
+    ]
 
     // MARK: sed
 

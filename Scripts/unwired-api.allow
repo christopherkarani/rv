@@ -33,7 +33,6 @@ IsolationPlan.containedIsolation  # UNWIRED: no production narrowing of a compil
 NormalizeAgentRequest.normalizeAgentRequest  # UNWIRED: typed AgentRequest -> ProposedAction normalization is not on the hook path; HookDoor evaluates without it
 AgentRequestBridge.agentRequest  # UNWIRED: HookRequest -> AgentRequest bridge is not called by HookDoor; only tests drive it
 AgentInstanceRegistry.delegateChild  # UNWIRED: child-agent delegation is never invoked by the runtime; feature built and tested but not wired
-AgentInstanceRegistry.instances  # UNWIRED: no production caller; workspace close does not enumerate a workspace's instances through it
 EgressBinaryPinCache.pinExpected  # UNWIRED: EgressProxy only admits/verifies; nothing pins a binary against an expected digest
 TypedRuleStore.reinitializeMachineLog  # UNWIRED: docs/security/runtime-boundary.md names it the only recovery for a deleted machine log, but no rv command exposes it
 LiveEventBus.addSink  # UNWIRED: documented for rvd during ServiceRuntime.init, but rvd registers no sink; publish iterates an empty list

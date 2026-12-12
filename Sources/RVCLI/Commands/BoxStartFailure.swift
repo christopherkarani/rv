@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVPresentation
 
 /// Every way a box can fail to start after `BoxPlan` resolved it, as one
 /// line why and one fix (v4 Contained, "When it can't start, one line says
@@ -175,6 +176,26 @@ enum BoxStartFailure {
         if hostTrustReason != nil, mayBeTrust(trimmed) { return trustPin }
         if let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) { return entry.refusal }
         return fallback
+    }
+
+    /// Boxes can't open because box helpers from an older rv are still
+    /// running (2026-12-11): their files were replaced by an update, so
+    /// peer trust refuses them. Not the trust pin, and no administrator.
+    static func staleHelperRefusal(_ count: Int) -> BoxRefusal {
+        BoxRefusal(why: "Boxes can't open: \(BoxHelperWords.stillRunning(count)).", fix: doctor)
+    }
+
+    /// The refusal, when a scan found `staleHelpers` box helpers from an
+    /// older rv: a trust-shaped message then reads as those helpers, not
+    /// as the trust pin. With none found, the message's own refusal.
+    static func refusal(_ message: String, hostTrustReason: String?, staleHelpers: Int) -> BoxRefusal {
+        if staleHelpers > 0, mayBeTrust(message) { return staleHelperRefusal(staleHelpers) }
+        return refusal(message, hostTrustReason: hostTrustReason)
+    }
+
+    /// `  Stop them and start Claude? [Y/n] `; `the box` for plain `rv box`.
+    static func stopQuestion(count: Int, agent: String?) -> String {
+        "  Stop \(count == 1 ? "it" : "them") and start \(agent ?? "the box")? [Y/n] "
     }
 
     /// A message no entry knows: never its text, which can carry paths,
