@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- Agent image 2026.12.1 carries rv term's guest verbs (diff, stat, preview, restore, rewind, redo). The box keeps booting 2026.12.0 by digest until 2026.12.1 is published and pinned.
 - The box boots the published agent image by digest: `ghcr.io/christopherkarani/rv-agent:2026.12.0` (Claude Code, Codex, OpenCode, Antigravity, Pi) is pinned at `sha256:54c1790d…`.
 - A quiet log. Commands the lean stop list lets run (a plain `git push`, cleanup inside the project, writes outside it that delete nothing, the disk-admin rules that lose no data) are no longer counted or listed as near misses: `rv log`, bare `rv`'s status, rv term and the week leave them out, so "would stop" again means watch mode let something through. `rv log --all` still lists every one. New rows carry `"lean": true` in the denial ledger and the decision log's `would_be`, and `detail.lean: "true"` on their `command.observed` audit event (the chain still records each one); rows written before this are shown as before.
 
