@@ -53,12 +53,15 @@ def write_baseline(name: str, header: str, counts: dict[str, int]) -> None:
     (BASELINES / f"{name}.baseline").write_text("\n".join(lines) + "\n")
 
 
-def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int, rebaseline: bool) -> list[str]:
-    """counts: per-file measure. Unlisted files must be <= limit_unlisted."""
+def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int, rebaseline: bool,
+            admit_new: bool = True) -> list[str]:
+    """counts: per-file measure. Unlisted files must be <= limit_unlisted.
+    admit_new=False: a rebaseline never adds a file the baseline did not list."""
     if rebaseline:
         old = read_baseline(name)
         # Never loosen: a listed file keeps the smaller of its old and new count.
-        new = {k: min(v, old.get(k, v)) for k, v in counts.items() if v > limit_unlisted}
+        new = {k: min(v, old.get(k, v)) for k, v in counts.items()
+               if v > limit_unlisted and (admit_new or k in old or not old)}
         write_baseline(name, header, new)
         return []
     base = read_baseline(name)
@@ -508,8 +511,9 @@ def check_unsafe_kept(rebaseline: bool) -> list[str]:
         if not src.exists():
             errors.append(f"unsafe-kept.txt:{n}: {path} does not exist")
             continue
-        rx = re.compile(r"\b(?:class|struct|enum)\s+" + re.escape(name) + r"\b[^{]*@unchecked\s+Sendable")
-        if not rx.search(src.read_text(encoding="utf-8", errors="replace")):
+        rx = re.compile(r"\b(?:class|struct|enum|extension)\s+" + re.escape(name) + r"\b[^{]*@unchecked\s+Sendable")
+        code = "\n".join(code_part(l) for l in src.read_text(encoding="utf-8", errors="replace").splitlines())
+        if not rx.search(code):
             errors.append(f"unsafe-kept.txt:{n}: {name} is no longer @unchecked Sendable in {path} — drop the line")
     return errors
 
@@ -520,7 +524,25 @@ def check_unsafe_kept(rebaseline: bool) -> list[str]:
 # RVDomain.JSONValue to edit a document rv does not own, Codable for rv's own
 # files, and PropertyListDecoder for plists.
 
-UNTYPED_JSON = re.compile(r"\[String:\s*Any\]|\bJSONSerialization\b")
+UNTYPED_JSON = re.compile(r"\[String\s*:\s*Any\]|\bDictionary<String,\s*Any>|\bNSDictionary\b|\bJSONSerialization\b")
+
+
+def code_part(line: str) -> str:
+    """`line` without a trailing // comment. A // inside a string literal
+    (a URL) is code, not a comment."""
+    in_string = False
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and in_string:
+            i += 2
+            continue
+        if c == '"':
+            in_string = not in_string
+        elif not in_string and line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
 
 
 def check_untyped_json(rebaseline: bool) -> list[str]:
@@ -528,13 +550,11 @@ def check_untyped_json(rebaseline: bool) -> list[str]:
     for p in swift_files(SOURCES):
         n = 0
         for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
-            stripped = line.lstrip()
-            if stripped.startswith("//"):
-                continue
-            n += len(UNTYPED_JSON.findall(line.split("//", 1)[0]))
+            n += len(UNTYPED_JSON.findall(code_part(line)))
         if n:
             counts[rel(p)] = n
-    errs = ratchet("untyped-json", "[String: Any] / JSONSerialization uses per Sources file", counts, 0, rebaseline)
+    errs = ratchet("untyped-json", "[String: Any] / NSDictionary / JSONSerialization uses per Sources file", counts, 0,
+                   rebaseline, admit_new=False)
     return [e + " — use RVDomain.JSONValue, a Codable struct, or PropertyListDecoder" for e in errs]
 
 

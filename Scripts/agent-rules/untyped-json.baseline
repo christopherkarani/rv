@@ -1,4 +1,4 @@
-# [String: Any] / JSONSerialization uses per Sources file
+# [String: Any] / NSDictionary / JSONSerialization uses per Sources file
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 Sources/RVAnalytics/AnalyticsCoordinator.swift 2
 Sources/RVCLI/Commands/AuditForward.swift 1
@@ -29,7 +29,7 @@ Sources/RVIsolation/BoxOpenCodeHome.swift 34
 Sources/RVIsolation/BoxPiHome.swift 11
 Sources/RVIsolation/BoxPluginMarketplaces.swift 12
 Sources/RVIsolation/BoxTurnHooks.swift 8
-Sources/RVIsolation/CodexChatGPTLogin.swift 15
+Sources/RVIsolation/CodexChatGPTLogin.swift 16
 Sources/RVIsolation/EgressProxy.swift 1
 Sources/RVIsolation/KeychainReader.swift 3
 Sources/RVIsolation/OpenCodeRunReceipt.swift 5
@@ -43,8 +43,8 @@ Sources/RVIsolation/WorkspaceTidyScan.swift 2
 Sources/RVLaya/FineTunedConfig.swift 3
 Sources/RVLaya/FineTunedJudge.swift 2
 Sources/RVLaya/LayaJudge.swift 2
-Sources/RVLaya/LayaTokenizer.swift 5
-Sources/RVMCPCustodianCore/ApprovalKeychain.swift 22
+Sources/RVLaya/LayaTokenizer.swift 6
+Sources/RVMCPCustodianCore/ApprovalKeychain.swift 25
 Sources/RVPacks/CustomPack.swift 6
 Sources/RVService/CustomPacksFacade.swift 2
 Sources/RVService/JudgeCalibration.swift 2

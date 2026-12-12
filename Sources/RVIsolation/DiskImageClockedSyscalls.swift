@@ -199,13 +199,19 @@ final class DiskImageResultSlot<Value: Sendable>: Sendable {
     }
 
     /// Caller side, after its clock stopped. No later `take` returns a value.
+    /// A value the worker stored just before the stop is handed to
+    /// `abandoned` off the caller, so a stopped caller never runs a cleanup
+    /// syscall (such as `close`) after its clock.
     func abandon() {
         let stored = phase.withLock { phase -> Value? in
             defer { phase = .abandoned }
             if case .stored(let value) = phase { return value }
             return nil
         }
-        if let stored { abandoned(stored) }
+        if let stored {
+            let hook = abandoned
+            DispatchQueue.global().async { hook(stored) }
+        }
     }
 }
 

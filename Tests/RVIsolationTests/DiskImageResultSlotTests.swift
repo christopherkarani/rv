@@ -48,6 +48,9 @@ struct DiskImageResultSlotTests {
         slot.store(5)
         slot.abandon()
         #expect(slot.take() == nil)
+        // The hook runs off the caller; wait for it.
+        let stop = Date().addingTimeInterval(2)
+        while ledger.seen.isEmpty, Date() < stop { Thread.sleep(forTimeInterval: 0.005) }
         #expect(ledger.seen == [5])
     }
 
@@ -106,6 +109,23 @@ struct DiskImageResultSlotTests {
             return 0
         }
         #expect(value == -1)
+    }
+
+    /// With an optional Value, a failed duplicate is `.some(nil)` (a
+    /// finished failure), never the outer `nil` that means a stop.
+    @Test func optionalFallbackStaysDistinctFromAStop() {
+        let pool = DiskImageSyscallPool(maxIdle: 1, maxWedged: 1)
+        let value = diskImageValue(
+            duplicateFailed: Optional<Int>.none,
+            performDuplicating: {
+                diskImageWaitForStat(duplicating: -1, allowance: 1, liveDeadline: { nil }, pool: pool, $0)
+            }
+        ) { copy -> Int? in
+            close(copy)
+            return 1
+        }
+        #expect(value != nil)
+        #expect(value == .some(nil))
     }
 
     @Test func duplicatedCallSeesAWorkingDescriptor() throws {
