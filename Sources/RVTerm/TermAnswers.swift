@@ -37,19 +37,6 @@ public struct TermRequest: Equatable, Sendable {
     }
 }
 
-/// Whether Glance may offer to start guarding (C6).
-///
-/// Start guarding comes through the guard lane's `StartGuardingOffer`,
-/// which is not wired in yet. Until it is, the `G` key only says it comes
-/// next. While the judge is in shadow the offer stays closed: no card, no
-/// hint, nothing that suggests guarding.
-public enum TermGuardOffer: Equatable, Sendable {
-    /// The judge is in shadow (the default): rv term offers nothing.
-    case closed
-    /// The judge is live: the card shows, and `G` says it comes next.
-    case comesNext
-}
-
 extension TermState {
     /// How long a line that tells you what to type stays up.
     public static let instructionWindow: TimeInterval = 15
@@ -90,11 +77,5 @@ extension TermState {
             dismissed.insert(ask.id)
             message = TermMessage(text: text, at: now)
         }
-    }
-
-    /// `G`.
-    mutating func startGuarding() {
-        guard mode == .watching else { return }
-        message = TermMessage(text: "Starting guarding from rv term comes next", at: now)
     }
 }

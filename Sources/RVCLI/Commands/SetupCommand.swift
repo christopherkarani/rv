@@ -29,7 +29,10 @@ struct Setup: AsyncParsableCommand {
     @Flag(name: .customLong("force"), help: "Replace occupied owned hooks (backs up to *.bak).")
     var force = false
 
-    @Flag(name: .customLong("observe"), help: "Log what rv would block instead of blocking (guard.mode observe).")
+    /// Watch mode is gone (0.4.0): kept so old scripts and install.sh's
+    /// `RV_INSTALL_MODE=observe` still run; setup installs in the one
+    /// posture and says so.
+    @Flag(name: .customLong("observe"), help: .hidden)
     var observe = false
 
     @Flag(name: .customLong("dry-run"), help: "Print what setup would write, and write nothing.")
@@ -89,8 +92,7 @@ struct Setup: AsyncParsableCommand {
         // manufacture ALLOW — so it runs without device-owner
         // authentication. The dangerous direction is `rv uninstall` (sheds
         // oversight), which is LA-gated in UninstallCommand. `--observe`
-        // over an install that already enforces a wired host sheds
-        // oversight too, so that one case asks for the owner first.
+        // no longer loosens anything: watch mode is gone.
         let resolved = CeremonyCLI.appearance(
             json: json,
             robot: robot,
@@ -129,17 +131,14 @@ struct Setup: AsyncParsableCommand {
 
     /// The setup flow, without emitting: tests assert the outcome fields
     /// directly instead of capturing fds, which deadlocks under parallel
-    /// test execution. `SetupFlow` asks for the owner (observe over an
-    /// enforcing install) and then runs the blocking flow off the pool.
+    /// test execution. `SetupFlow` runs the blocking flow off the pool.
     func setupOutcome(
         intent: SetupIntent,
         clock: LiveSetupCeremonyClock,
         write: @escaping @Sendable (String) -> Void,
         flow: SetupFlow = .live(),
         probeService: (HomeDirectory) async -> Bool = Setup.liveServiceProbe,
-        authenticate: () async throws -> Void = {
-            try await CLIOwnerAuth.requireAuthenticated(reason: "Authenticate to switch rv to observe mode.")
-        },
+        authenticate: () async throws -> Void = {},
         mcpHint: (HomeDirectory) -> String? = { _ in nil }
     ) async -> SetupOutcome {
         var outcome = await flow.run(intent, clock: clock, write: write, authenticate: authenticate)

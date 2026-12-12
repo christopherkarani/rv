@@ -27,10 +27,10 @@ struct OwnerConfigWritersTests {
         }
     }
 
-    @Test func hostModeSaveGlobalObserve() throws {
+    @Test func hostModeRetireObserve() throws {
         try withConfigDirectory(file: "config.json", holding: Self.ambiguous) { directory, file throws in
             #expect(throws: OwnerConfigWriteError.unreadable) {
-                try HostModeStore(configDirectory: directory).saveGlobalObserve()
+                _ = try HostModeStore(configDirectory: directory).retireObserve()
             }
             #expect(try Data(contentsOf: file) == Self.ambiguous)
         }
@@ -81,9 +81,10 @@ struct OwnerConfigWritersTests {
         }
     }
 
-    @Test func hostModeSaveGlobalObserve_tightensLooseModesAndRecordsTheChange() throws {
-        try withLooseConfigDirectory(file: "config.json", holding: Data("{}".utf8)) { directory, file throws in
-            try HostModeStore(configDirectory: directory).saveGlobalObserve()
+    @Test func hostModeRetireObserve_tightensLooseModesAndRecordsTheChange() throws {
+        let observing = Data(#"{"guard":{"mode":"observe"}}"#.utf8)
+        try withLooseConfigDirectory(file: "config.json", holding: observing) { directory, file throws in
+            #expect(try HostModeStore(configDirectory: directory).retireObserve())
             try expectOwnerOnlyAndRecorded(directory: directory, file: file, subject: "guard.mode")
         }
     }

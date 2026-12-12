@@ -116,10 +116,8 @@ public enum TermScreen {
                 keys = picked?.isRunning == false
                     ? [("h", "bring home"), ("x", "close"), ("⏎", "open run"), ("↑↓", "pick")]
                     : [("⏎", "open run"), ("↑↓", "pick"), ("space", "stream")]
-            } else if state.mode == .guarding || state.guardOffer == .closed {
-                keys = [("space", "stream"), ("3", "needs you")]
             } else {
-                keys = [("space", "stream"), ("G", "start guarding")]
+                keys = [("space", "stream"), ("3", "needs you")]
             }
         case .stream:
             keys = [("↑↓", "move"), ("⏎", "why"), ("f", state.wouldStopsOnly ? "everything" : "would-stops only"),
@@ -139,24 +137,6 @@ public enum TermScreen {
 
     static func glance(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int) {
         TermGlance.draw(&canvas, state, top: top, room: room)
-    }
-
-    /// With no runs, a watching Mac is offered guarding (C6).
-    static func guardOfferCard(_ canvas: inout TermCanvas, _ state: TermState, y: inout Int, bottom: Int) {
-        guard state.mode == .watching, state.guardOffer != .closed, state.message == nil,
-            state.recentRisk(within: TermState.recentRiskWindow) == nil, y + 4 < bottom
-        else { return }
-        let cardWidth = min(74, canvas.width - 6)
-        let week = state.wouldStopThisWeek
-        let saved = week == 0
-            ? "nothing rv would have stopped this week"
-            : "rv would have stopped \(format(week)) \(week == 1 ? "command" : "commands") this week"
-        canvas.box(3, y, cardWidth, 4)
-        canvas.segs(6, y + 1, [
-            TermSpan("◐ ", .watch, bold: true), TermSpan("Ready to guard", .fg, bold: true), TermSpan("   " + saved, .soft),
-        ], limit: cardWidth - 6)
-        canvas.segs(6, y + 2, [TermSpan("G", .go, bold: true), TermSpan(" start guarding, with Touch ID", .mute)], limit: cardWidth - 6)
-        y += 5
     }
 
     /// Glance's headline and the line under it.
@@ -400,9 +380,7 @@ public enum TermScreen {
     }
 
     static func keyRows(_ state: TermState) -> [(String, String)] {
-        keyRows.map { row in
-            row.0 == "G  W" && state.guardOffer == .closed ? ("G", "start guarding (comes next)") : row
-        }
+        keyRows
     }
 
     static let keyRows: [(String, String)] = [
@@ -415,7 +393,6 @@ public enum TermScreen {
         ("b", "box runs only"),
         ("h  u", "bring a run home, undo a turn"),
         ("x", "close a run that has stopped"),
-        ("G  W", "start guarding, back to watching"),
         ("esc", "back"),
         ("q", "quit"),
     ]

@@ -83,16 +83,9 @@ rv test 'git status'         # ALLOWED
 That's it. Next time your agent reaches for a destructive command, rv
 stops it and tells the agent why.
 
-> **Not sure yet? Watch first.** Install in observe mode and rv stops
-> nothing. It logs what it *would* have stopped, so you can trust it
-> before it acts:
->
-> ```sh
-> curl -fsSL https://rykanv.com/install | RV_INSTALL_MODE=observe sh
-> rv blocks    # what rv would have stopped
-> ```
->
-> On an existing install, `rv setup --observe` does the same.
+> **One posture.** rv stops only what can't be taken back; the rest runs
+> and rv keeps a copy. To loosen rv for a while, `rv pause 10m` (or `30m`,
+> `1h`) asks for you and comes back on its own.
 
 Requirements: macOS 15+ on Apple Silicon, or Linux (x86_64 or aarch64,
 glibc 2.35+). The installer checks the rest and tells you what's missing.
@@ -105,8 +98,7 @@ pinning a version and uninstalling.
 **Pi** · **Hermes** · **OpenClaw** · **Antigravity** · **Muse**
 
 `rv setup` only wires the agents already on your machine. One policy
-covers all of them. `rv guard <agent>` stops commands for one agent,
-`rv watch <agent>` only logs them, and `rv host list` shows each one's mode.
+covers all of them, and `rv host list` shows each one.
 
 ## What rv does
 
@@ -254,7 +246,7 @@ rv try                # watch rv stop a fake agent in a throwaway repo
 A few more you may want: `rv test '<cmd>'` (would rv stop this?),
 `rv unlock <code>`, `rv auth login <app>` (app sign-ins), `rv scan`
 (what would rv have stopped in past agent sessions?), and
-`rv guard <agent>` or `rv watch <agent>`. `rv help all` lists everything. Every command speaks `--json` for scripts
+`rv pause 10m`. `rv help all` lists everything. Every command speaks `--json` for scripts
 and agents. The old names (`rv explain`, `rv allow-once`, `rv host mode`)
 still work.
 
@@ -299,13 +291,12 @@ What's coming next, in the open:
 | Word | What it means |
 | --- | --- |
 | ✕ stopped | rv stopped the command. It did not run. |
-| ◐ would stop | Watching: rv logged it and let it run. |
+| ◐ would stop | rv logged it and let it run. |
 | ✓ ran | It ran. rv had no objection. |
 | ⏺ asks | It waits for a person to say yes. |
 | → next | The one command to type next. |
 | ◆ rv | rv speaking. |
-| guarding | An agent's mode that stops commands (`rv guard`). |
-| watching | An agent's mode that only logs them (`rv watch`). |
+| guarding | rv's one posture: it stops what can't be taken back. |
 | rule | One pattern rv checks a command against. |
 | pack | A named set of rules, such as `core.git`. |
 | code | Six characters on a stop; a person runs it once with `rv unlock`. |

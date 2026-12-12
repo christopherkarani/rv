@@ -52,7 +52,6 @@ struct Term: AsyncParsableCommand {
         var state = TermState(now: Date(), mode: sources.mode(), start: start)
         state.pausedUntil = sources.pausedUntil()
         state.closedRuns = sources.closedRuns()
-        state.guardOffer = sources.guardOffer()
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
         state.hostName = Self.hostName()
@@ -130,12 +129,6 @@ struct TermSources: Sendable {
         return config.activePause(at: now) != nil || config.machineMode == .observe ? .watching : .guarding
     }
 
-    /// Start guarding stays closed while the judge is in shadow (the
-    /// default, and whenever `judge.mode` is unset or unreadable).
-    func guardOffer() -> TermGuardOffer {
-        GuardConfig.read(home: home).judgeMode == .live ? .comesNext : .closed
-    }
-
     /// When the owner's `rv pause` ends, while one is open.
     func pausedUntil(now: Date = Date()) -> Date? {
         GuardConfig.read(home: home).activePause(at: now)?.until
@@ -165,7 +158,6 @@ struct TermSources: Sendable {
             state.absorb(decisions: read.records.filter { $0.time >= now.addingTimeInterval(-TermTally.weekWindow) }, now: now)
         }
         state.absorb(audit: audit, now: now)
-        state.guardOffer = guardOffer()
         state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
         // The interactive loop asks boxes itself, off its thread.
         if askBoxes { TermBox.refresh(&state) }
@@ -374,7 +366,6 @@ enum TermKey: Equatable, Sendable {
             case UInt8(ascii: "l"): return .input(.right)
             case UInt8(ascii: "f"): return .input(.filter)
             case UInt8(ascii: "?"): return .input(.keys)
-            case UInt8(ascii: "G"): return .input(.startGuarding)
             case UInt8(ascii: "a"): return .input(.allow)
             case UInt8(ascii: "d"): return .input(.deny)
             case UInt8(ascii: "q"): return .input(.quit)

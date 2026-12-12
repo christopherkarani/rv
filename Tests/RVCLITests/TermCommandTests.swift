@@ -119,7 +119,7 @@ struct TermCommandTests {
         #expect(TermKey.decode([0x1B, 0x5B, 0x31, 0x7E]) == [.other])
         #expect(TermKey.decode(Array("2 f?qjG".utf8)) == [
             .input(.navigation(.digit(2))), .input(.navigation(.space)), .input(.filter), .input(.keys), .input(.quit),
-            .input(.down), .input(.startGuarding),
+            .input(.down), .other,
         ])
         #expect(TermKey.decode([0x0D]) == [.input(.enter)])
         #expect(TermKey.decode([0x03]) == [.exit])

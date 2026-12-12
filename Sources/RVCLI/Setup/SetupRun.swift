@@ -12,13 +12,13 @@ import RVPolicy
 import RVPresentation
 import RVService
 
-/// What setup does with the machine-wide `guard.mode`.
+/// What the person asked of the machine-wide `guard.mode`.
 enum SetupGuardRequest: Equatable {
     /// Plain `rv setup`: `guard.mode` is never touched.
     case keep
-    /// `rv setup --observe`. `ownerAuthenticated` records whether the owner
-    /// was checked; it must be true when `observeShedsOversight` holds.
-    case observe(ownerAuthenticated: Bool)
+    /// `rv setup --observe`: watch mode is gone, so setup installs in the
+    /// one posture and says so (`watchModeNotice`).
+    case observe
 }
 
 enum SetupRun {
@@ -50,7 +50,8 @@ enum SetupRun {
         }
         do {
             var quiet = QuietSetupPhases()
-            let report = try perform(env, force: force, guardRequest: guardRequest, phases: &quiet).report
+            let performed = try perform(env, force: force, guardRequest: guardRequest, phases: &quiet)
+            let report = performed.report
             GuardedAgents.write(
                 Set(HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }),
                 layout: OwnedPaths(home: env.home), files: FileOps(fileManager: env.fileManager))
@@ -72,7 +73,7 @@ enum SetupRun {
                 : ""
             return SetupOutcome(
                 stdout: json ? robotDocument(report, env: env) : formatted.text,
-                stderr: observeNotice(guardRequest, env: env)
+                stderr: watchModeNotice(guardRequest, retired: performed.retiredWatchMode)
                     + serviceWarning(report, observing: observing)
                     + direct
                     + agentSkillWarning(report)
@@ -210,57 +211,30 @@ enum SetupRun {
             """
     }
 
-    /// Confirms observe mode and names hosts whose stored `block` entry
-    /// still outranks it.
-    private static let observeNoticeLine =
-        "rv setup: observe mode on: rv logs what it would block instead of blocking (rv blocks lists them)"
+    /// 0.4.0 has one posture: `rv setup --observe` (and install.sh's
+    /// `RV_INSTALL_MODE=observe`) installs in it, and an owner's stored
+    /// watch mode is moved to it on the next setup (`retireWatchMode`).
+    static let watchModeGone = "Watch mode is gone. rv now stops only what can't be taken back."
+    /// The grey line under it: the one way to loosen rv now.
+    static let watchModeGoneDetail = "To loosen rv for a while: rv pause 10m, 30m or 1h"
 
-    static func observeNotice(_ request: SetupGuardRequest, env: SetupEnvironment) -> String {
-        guard case .observe = request else { return "" }
-        // An unreadable config pins no host: rvd reads it as enforce.
-        guard case .entries(let stored) = hostModeStore(env).read() else {
-            return Self.observeNoticeLine + "\n"
-        }
-        let pinned = stored
-            .filter { $0.value == .block }
-            .keys.map(\.rawValue).sorted()
-        var line = Self.observeNoticeLine
-        for host in pinned {
-            line += "; \(host) stays block (\(CommandVocabulary.Alias.watch.invocation) \(host) to change)"
-        }
-        return line + "\n"
+    /// The note for setup's plain and JSON output (the rv ink screen paints
+    /// its own line): when `--observe` was asked for or a stored watch mode
+    /// was moved.
+    static func watchModeNotice(_ request: SetupGuardRequest, retired: Bool) -> String {
+        guard request == .observe || retired else { return "" }
+        return "rv setup: \(watchModeGone)\nfix: \(watchModeGoneDetail)\n"
     }
 
-    /// True when `--observe` would shed oversight: the configured
-    /// machine-wide mode (never `RV_GUARD_MODE`) is enforce and some host
-    /// is wired or broken (a broken hook can still fire). A fresh install
-    /// only adds oversight. Throws
-    /// `observePinnedByOrganization` under an organization gate.
-    static func observeShedsOversight(_ env: SetupEnvironment) throws(SetupError) -> Bool {
-        if env.managedEnforce(env.home) { throw .observePinnedByOrganization }
-        guard GuardConfig.read(home: env.home).machineMode == .enforce else { return false }
-        let installations = try inspectInstallations(layout: OwnedPaths(home: env.home), env: env)
-        return HookHost.allCases.contains { [.wired, .broken].contains(installations.state(for: $0)) }
-    }
-
-    /// Stores `guard.mode: observe` before any hook is attached, after the
-    /// owner check when the change sheds oversight.
-    private static func applyGuardRequest(_ request: SetupGuardRequest, env: SetupEnvironment) throws(SetupError) {
-        guard case .observe(let ownerAuthenticated) = request else { return }
-        if try observeShedsOversight(env), ownerAuthenticated == false {
-            throw .ownerAuthenticationRequired
-        }
-        do {
-            try ConfigChangeAudit.$authorization.withValue(ownerAuthenticated ? "owner (loosening check)" : nil) {
-                try hostModeStore(env).saveGlobalObserve()
-            }
-        } catch let unrecorded as ConfigChangeUnrecorded {
-            throw .guardModeUnrecorded(unrecorded)
-        } catch OwnerConfigWriteError.unreadable {
-            throw .guardConfigUnreadable
-        } catch {
-            throw .guardModeWriteFailed
-        }
+    /// Moves the owner's stored watch mode (`guard.mode: observe`, a
+    /// `guard.hosts.<host>: observe`) to the one posture, recorded in the
+    /// audit trail as tightenings. Returns true when something moved. An
+    /// organization gate's config is left as its team set it; a config rv
+    /// cannot read, or a change the audit log cannot record, is left alone
+    /// and setup goes on.
+    static func retireWatchMode(_ env: SetupEnvironment) -> Bool {
+        guard env.managedEnforce(env.home) == false else { return false }
+        return (try? hostModeStore(env).retireObserve()) ?? false
     }
 
     private static func hostModeStore(_ env: SetupEnvironment) -> HostModeStore {
@@ -313,7 +287,9 @@ enum SetupRun {
         var env = env
         try requireInstalledCopy(env)
         try requireTrustedDaemon(env)
-        try applyGuardRequest(guardRequest, env: env)
+        // The agent watch's quiet run leaves a stored watch mode for a
+        // setup a person sees, which says what changed.
+        let retired = startsService ? retireWatchMode(env) : false
         let files = FileOps(fileManager: env.fileManager)
         let layout = OwnedPaths(home: env.home)
         // An agent rv wired before and no longer finds gets its hook back.
@@ -349,7 +325,7 @@ enum SetupRun {
         if startsService, env.managesService {
             AgentWatch.install(env: env, layout: layout, files: files)
         }
-        return SetupPerformed(report: report, before: installations)
+        return SetupPerformed(report: report, before: installations, retiredWatchMode: retired)
     }
 
     /// Interpreters a host's hook this run writes needs that do not run.

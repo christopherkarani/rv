@@ -106,7 +106,7 @@ struct CommandAliasTests {
         (["allow-once", "list", "--json"], ["unlock", "list", "--json"]),
         (["allow-once", "--help"], ["unlock", "--help"]),
         (["host", "mode", "claude", "block", "--json"], ["guard", "claude", "--json"]),
-        (["host", "mode", "claude", "observe"], ["watch", "claude"]),
+        // `rv watch claude` says watch mode is gone (`WatchModeGoneTests`).
         (["host", "mode", "nope", "block"], ["guard", "nope"]),
         (["host", "mode", "--help"], ["guard", "--help"]),
         (["help", "host", "mode"], ["help", "watch"]),

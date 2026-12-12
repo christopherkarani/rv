@@ -1094,7 +1094,10 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
 @Test func doctor_modeWordUsesTheVocabulary() {
     #expect(DoctorRun.modeWord(.enforce) == CommandVocabulary.PlannedWord.guarding)
-    #expect(DoctorRun.modeWord(.observe) == CommandVocabulary.PlannedWord.watching)
+    // Watch mode is gone (0.4.0): doctor never says watching.
+    #expect(DoctorRun.modeWord(.observe, paused: true) == "paused")
+    #expect(DoctorRun.modeWord(.observe) == "not guarding (rv setup fixes it)")
+    #expect(DoctorRun.modeWord(.observe).contains(CommandVocabulary.PlannedWord.watching) == false)
 }
 
 /// C4: with a healthy rvd, `rv doctor` answers in under a second. The fake
