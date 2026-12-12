@@ -214,7 +214,11 @@ enum ObserveFloor {
         argv.map { word in
             let operatorLike = word.isEmpty == false && word.allSatisfy { "0123456789<>&|".contains($0) }
                 && word.contains(where: { "<>".contains($0) })
-            guard operatorLike == false, word.isEmpty || word.contains(where: { " \t\n'\";|&()<>`\\".contains($0) }) else {
+            // A redirect glued to a plain target (`2>/dev/null`, `>out.log`)
+            // is the shell's too, never a quoted word.
+            let gluedRedirect = word.range(
+                of: #"^[0-9]*(>>|>|<|&>>|&>)[^\s'";|&()<>`\\$]+$"#, options: .regularExpression) != nil
+            guard operatorLike == false, gluedRedirect == false, word.isEmpty || word.contains(where: { " \t\n'\";|&()<>`\\".contains($0) }) else {
                 return word
             }
             return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"

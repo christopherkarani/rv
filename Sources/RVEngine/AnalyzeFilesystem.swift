@@ -364,3 +364,16 @@ public func directoryTrackedFilesystemActions(
         chainSegmentView(of: command), context: context, assignmentValues: assignmentValues,
         commandWords: possibleCommandWords(command))
 }
+
+/// The folder the straight-line `cd`/`pushd`/`popd` among `segments`
+/// leave, each segment applied in order from `workingDirectory`
+/// (`DirectoryTracker`). Nil when a move cannot be modelled (a variable,
+/// `cd -`, `-P`, `eval`). The caller decides whether the shell reaches
+/// the next segment only after every move succeeded (an `&&` chain).
+public func directoryAfter(_ segments: [String], workingDirectory: String?, home: String?) -> String? {
+    var tracker = DirectoryTracker(working: workingDirectory, home: home)
+    for segment in segments {
+        tracker.apply(tokens: tokenizeFilesystemWords(segment))
+    }
+    return tracker.working
+}

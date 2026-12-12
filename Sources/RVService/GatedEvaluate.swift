@@ -614,7 +614,7 @@ public struct GatedEvaluate: Sendable {
                     guardMode: gathered.guardMode,
                     cwd: cwd,
                     home: home,
-                    now: now,
+                    now: now, host: host,
                     effects: &effects
                 )
             }
@@ -636,8 +636,8 @@ public struct GatedEvaluate: Sendable {
             if verb.recordsDenial, case .deny = unfloored.decision { recordsDenial = true }
             // A would-be stop that runs keeps a copy first, outside the project too.
             if recordsDenial, let keep = UndoHookPoint.request(
-                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true
-            ) {
+                for: unfloored, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true,
+                keptFirst: guardMode == .enforce) {
                 effects.append(.keepCopy(keep))
             }
             // The packs-only floor turns an unscored allow (no bundle, or a
@@ -862,7 +862,7 @@ public struct GatedEvaluate: Sendable {
         guardMode: GuardMode,
         cwd: WorkingDirectory?,
         home: HomeDirectory?,
-        now: Date,
+        now: Date, host: LedgerHost = .tty,
         effects: inout [GatedEffect]
     ) -> Posture {
         var result = evaluated
@@ -934,7 +934,7 @@ public struct GatedEvaluate: Sendable {
             // judge log it wrote stays), it runs as enforce, as does a file tier, which a shell door never gets.
             if route == .shellLeanCandidate,
                let watched = leanWatched(
-                   result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek,
+                   result, request: request, inputs: inputs, cwd: cwd, home: home, now: now, isPeek: isPeek, host: host,
                    effects: &effects)
             {
                 return watched
@@ -996,11 +996,11 @@ public struct GatedEvaluate: Sendable {
     /// (`echo hi > /tmp/x; python3 -c 'import shutil; shutil.rmtree(…)'`).
     private func leanWatched(
         _ result: EvaluationResult, request: EvaluationRequest, inputs: EvaluationInputs,
-        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, effects: inout [GatedEffect]
+        cwd: WorkingDirectory?, home: HomeDirectory?, now: Date, isPeek: Bool, host: LedgerHost, effects: inout [GatedEffect]
     ) -> Posture? {
         let door = Door.shell(request, inputs: inputs, isPeek: false)
         let segments = segmentVerdict(door, cwd: cwd, home: home, now: now)
-        guard LeanStops.demotes(result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments),
+        guard let copies = LeanStops.demotion(result, command: request.command, cwd: cwd, home: home, segmentVerdict: segments),
               case .observed = ObserveFloor.rule(
                   result, door: door.observeFloor,
                   context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segments))
@@ -1014,12 +1014,11 @@ public struct GatedEvaluate: Sendable {
             to: screened.result, command: request.command,
             inputs: inputs, judge: judge, provenance: request.provenance, now: now,
             cwd: cwd, allowSafeLane: screened.allowSafeLane, isPeek: isPeek,
-            lateLog: Self.lateJudgeLog(home: home)
-        )
-        if let log = judged.log {
-            effects.append(.judgeLog(log))
-        }
-        guard judged.result.decision == .allow else { return nil }
+            lateLog: Self.lateJudgeLog(home: home))
+        if let log = judged.log { effects.append(.judgeLog(log)) }
+        // A copy-first cut runs only once its copies are kept whole.
+        guard judged.result.decision == .allow, UndoHookPoint.keepFirst(
+            copies, command: request.command, host: host, home: home, isPeek: isPeek) else { return nil }
         return .observed(result.observedAllow, wouldBe: result, basis: .judged)
     }
 
