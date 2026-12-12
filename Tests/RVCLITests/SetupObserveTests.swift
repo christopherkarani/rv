@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import RVDomain
+import RVHistory
 import RVPolicy
 @testable import RVCLI
 
@@ -8,6 +9,7 @@ private struct ObserveAuthRefused: Error {}
 
 /// Records whether the owner check ran; `allow` decides its outcome.
 private final class ObserveAuthProbe: @unchecked Sendable {
+    // Test double: written by the one setup run under test, read after it.
     private(set) var calls = 0
     let allow: Bool
 
@@ -21,185 +23,108 @@ private final class ObserveAuthProbe: @unchecked Sendable {
     }
 }
 
-/// `rv setup --observe`: install straight into observe mode. Going to
-/// observe sheds oversight only when rv is already enforcing a wired host;
-/// then the owner must authenticate, like `rv host mode <host> observe`.
+/// Watch mode is gone (0.4.0, one posture). `rv setup --observe` still
+/// parses (old scripts, install.sh's `RV_INSTALL_MODE=observe`), installs
+/// in the one posture and says so. Setup moves an owner's stored watch mode
+/// (`guard.mode: observe`, `guard.hosts.<host>: observe`) to it, recorded
+/// in the audit trail; an organization gate's config and a config rv cannot
+/// read are left as they are.
 struct SetupObserveTests {
-    @Test func flagParses() throws {
+    @Test func flagStillParses() throws {
         #expect(try Setup.parse(["--observe"]).observe)
         #expect(try Setup.parse([]).observe == false)
     }
 
-    @Test func freshInstall_writesObserveWithoutOwnerAuth_andWires() async throws {
+    @Test func observeFlag_installsInTheOnePosture_andSaysWatchModeIsGone() async throws {
         try await withObserveHome { home, layout, environment in
             try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
             let probe = ObserveAuthProbe(allow: false)
             let outcome = await observeSetup(environment, probe: probe)
             #expect(outcome.exitCode == 0)
-            #expect(probe.calls == 0)
-            #expect(try guardMode(home) == "observe")
+            #expect(probe.calls == 0, "nothing loosens, so no owner check")
+            #expect(try guardMode(home) == nil)
             #expect(FileManager.default.fileExists(atPath: layout.grokHook))
-            #expect(outcome.stderr.contains("rv setup: observe mode on"))
+            #expect(outcome.stderr.contains("rv setup: Watch mode is gone. rv now stops only what can't be taken back.\n"))
+            #expect(outcome.stderr.contains("fix: To loosen rv for a while: rv pause 10m, 30m or 1h\n"))
         }
     }
 
-    @Test func missingRvd_underObserve_saysCallsRunUnchecked() async throws {
+    @Test func storedWatchMode_movesToTheOnePosture_keepingOffAndEveryOtherKey() async throws {
         try await withObserveHome { home, layout, environment in
             try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            var environment = environment
-            environment.rvdPath = home.appendingPathComponent("missing/rvd").path
-            // A run that owns the real supervisor refuses to wire without an
-            // answering rvd (`serviceDown`); an isolated HOME warns instead.
-            environment.touchLaunchd = false
-            environment.touchSystemd = false
-            let outcome = await observeSetup(environment, probe: ObserveAuthProbe(allow: false))
-            #expect(outcome.exitCode == 0)
-            #expect(outcome.stderr.contains("rvd not found"))
-            #expect(outcome.stderr.contains("hooks will let tool calls run unchecked"))
-            #expect(outcome.stderr.contains("hooks will deny tool calls") == false)
-        }
-    }
-
-    @Test func observe_keepsEveryOtherConfigKey() async throws {
-        try await withObserveHome { home, _, environment in
-            try writeConfig(home, #"{"analytics.enabled":false,"guard":{"hosts":{"cursor":"off"}}}"#)
-            let outcome = await observeSetup(environment, probe: ObserveAuthProbe(allow: false))
+            try writeConfig(home, #"{"analytics.enabled":false,"guard":{"mode":"observe","hosts":{"claude":"observe","cursor":"off","codex":"block"}}}"#)
+            let outcome = await plainSetup(environment)
             #expect(outcome.exitCode == 0)
             let root = try config(home)
             #expect(root["analytics.enabled"] as? Bool == false)
             let guardObject = try #require(root["guard"] as? [String: Any])
-            #expect(guardObject["mode"] as? String == "observe")
-            #expect(guardObject["hosts"] as? [String: String] == ["cursor": "off"])
+            #expect(guardObject["mode"] == nil)
+            #expect(guardObject["hosts"] as? [String: String] == ["cursor": "off", "codex": "block"])
+            #expect(outcome.stderr.contains("Watch mode is gone."))
+            // Each removal is on the audit trail as a tightening.
+            let events = AuditLedger(configDirectory: configURL(home).deletingLastPathComponent())
+                .events(AuditFilter(kinds: ["config"]))
+            #expect(Set(events.map(\.subject)) == ["guard.mode", "guard.hosts.claude"])
+            #expect(events.allSatisfy { $0.detail["direction"] == "tightening" && $0.detail["prior"] == "observe" })
+            // Said once: the next setup finds nothing to move.
+            let again = await plainSetup(environment)
+            #expect(again.stderr.contains("Watch mode is gone") == false)
         }
     }
 
-    @Test func overEnforcingInstall_ownerRefuses_exits77AndWritesNothing() async throws {
-        try await withObserveHome { home, layout, environment in
-            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            #expect(SetupRun.setup(environment).exitCode == 0)
-            let before = try? Data(contentsOf: configURL(home))
-            let probe = ObserveAuthProbe(allow: false)
-            let outcome = await observeSetup(environment, probe: probe)
-            #expect(outcome.exitCode == 77)
-            #expect(outcome.stderr.contains("device-owner authentication required"))
-            #expect(probe.calls == 1)
-            #expect((try? Data(contentsOf: configURL(home))) == before)
-        }
-    }
-
-    @Test func brokenHook_countsAsEnforcing_soObserveNeedsTheOwner() async throws {
-        try await withObserveHome { home, layout, environment in
-            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            #expect(SetupRun.setup(environment).exitCode == 0)
-            // A hook whose baked rv-cli vanished reads broken, but it still fires.
-            try FileManager.default.removeItem(atPath: home.appendingPathComponent("bin/rv-cli").path)
-            let installations = try SetupRun.inspectInstallations(layout: layout, env: environment)
-            try #require(installations.state(for: .grok) == .broken)
-            let probe = ObserveAuthProbe(allow: false)
-            let outcome = await observeSetup(environment, probe: probe)
-            #expect(outcome.exitCode == 77)
-            #expect(probe.calls == 1)
-            #expect(try guardMode(home) == nil)
-        }
-    }
-
-    @Test func overEnforcingInstall_ownerAuthenticates_writesObserve() async throws {
-        try await withObserveHome { home, layout, environment in
-            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            #expect(SetupRun.setup(environment).exitCode == 0)
-            let probe = ObserveAuthProbe(allow: true)
-            let outcome = await observeSetup(environment, probe: probe)
+    @Test func flatGuardModeObserve_movesToo() async throws {
+        try await withObserveHome { home, _, environment in
+            try writeConfig(home, #"{"guard.mode":"observe"}"#)
+            let outcome = await plainSetup(environment)
             #expect(outcome.exitCode == 0)
-            #expect(probe.calls == 1)
-            #expect(try guardMode(home) == "observe")
+            #expect(try config(home)["guard.mode"] == nil)
+            #expect(outcome.stderr.contains("Watch mode is gone."))
         }
     }
 
-    @Test func alreadyObserving_needsNoOwnerAuth() async throws {
-        try await withObserveHome { home, layout, environment in
-            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            #expect(SetupRun.setup(environment).exitCode == 0)
-            try writeConfig(home, #"{"guard":{"mode":"observe"}}"#)
-            let probe = ObserveAuthProbe(allow: false)
-            let outcome = await observeSetup(environment, probe: probe)
-            #expect(outcome.exitCode == 0)
-            #expect(probe.calls == 0)
-        }
-    }
-
-    /// The synchronous door has no owner prompt, so a loosening through it
-    /// fails closed instead of skipping authentication.
-    @Test func syncDoor_overEnforcingInstall_failsClosed() throws {
-        try withTempHome { home, layout, launchctl in
-            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            var environment = env(home: home, launchctl: launchctl, rvPath: try observeInstalledRv(in: home))
-            environment.managedEnforce = { _ in false }
-            #expect(SetupRun.setup(environment).exitCode == 0)
-            let outcome = SetupFlow(makeEnvironment: { environment })
-                .run(SetupIntent(kind: .install, observe: true))
-            #expect(outcome.exitCode == 77)
-            #expect(try guardMode(home) == nil)
-        }
-    }
-
-    @Test func organizationGate_refusesBeforeWritingAnything() async throws {
-        try await withObserveHome { home, layout, base in
-            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+    @Test func organizationGate_leavesTheTeamsWatchModeAlone() async throws {
+        try await withObserveHome { home, _, base in
             var environment = base
             environment.managedEnforce = { _ in true }
-            let probe = ObserveAuthProbe(allow: true)
-            let outcome = await observeSetup(environment, probe: probe)
-            #expect(outcome.exitCode == 77)
-            #expect(outcome.stderr.contains("organization policy pins enforce"))
-            #expect(outcome.stderr.contains("rv setup without --observe"))
-            #expect(probe.calls == 0)
-            #expect(FileManager.default.fileExists(atPath: configURL(home).path) == false)
-            #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
+            let text = #"{"guard":{"mode":"observe","hosts":{"claude":"observe"}}}"#
+            try writeConfig(home, text)
+            let outcome = await plainSetup(environment)
+            #expect(try String(contentsOf: configURL(home), encoding: .utf8) == text)
+            #expect(outcome.stderr.contains("Watch mode is gone") == false)
+        }
+    }
+
+    /// A non-object `guard`, or duplicate `guard` keys (rvd reads those as
+    /// enforce; a rewrite would keep one copy), is never rewritten.
+    @Test(arguments: [
+        #"{"guard":"loud"}"#,
+        #"{"guard":{"mode":"enforce"},"guard":{"mode":"observe"}}"#,
+    ])
+    func unreadableConfig_isLeftAlone(config: String) async throws {
+        try await withObserveHome { home, _, environment in
+            try writeConfig(home, config)
+            let outcome = await plainSetup(environment)
+            #expect(try String(contentsOf: configURL(home), encoding: .utf8) == config)
+            #expect(outcome.stderr.contains("Watch mode is gone") == false)
         }
     }
 
     @Test func plainSetup_neverWritesGuardMode() async throws {
         try await withObserveHome { home, layout, environment in
             try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            let outcome = await SetupFlow(makeEnvironment: { environment })
-                .run(SetupIntent(kind: .install), authenticate: ObserveAuthProbe(allow: true).authenticate)
+            let outcome = await plainSetup(environment)
             #expect(outcome.exitCode == 0)
             #expect(try guardMode(home) == nil)
-        }
-    }
-
-    @Test func hostsPinnedToBlock_areNamed() async throws {
-        try await withObserveHome { home, _, environment in
-            try writeConfig(home, #"{"guard":{"hosts":{"claude":"block","cursor":"observe"}}}"#)
-            let outcome = await observeSetup(environment, probe: ObserveAuthProbe(allow: false))
-            #expect(outcome.exitCode == 0)
-            #expect(outcome.stderr.contains("claude stays block (rv watch claude to change)"))
-            #expect(outcome.stderr.contains("cursor stays") == false)
-            #expect(try HostModeStore(configDirectory: configURL(home).deletingLastPathComponent()).read()
-                == .entries([.claude: .block, .cursor: .observe]))
-        }
-    }
-
-    /// A non-object `guard`, or duplicate `guard` keys (rvd reads those as
-    /// enforce; a rewrite would keep one copy), is not rewritten.
-    @Test(arguments: [
-        #"{"guard":"loud"}"#,
-        #"{"guard":{"mode":"enforce"},"guard":{"mode":"observe"}}"#,
-    ])
-    func unreadableGuardObject_refusesBeforeWiring(config: String) async throws {
-        try await withObserveHome { home, layout, environment in
-            try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
-            try writeConfig(home, config)
-            let outcome = await observeSetup(environment, probe: ObserveAuthProbe(allow: true))
-            #expect(outcome.exitCode == EX_DATAERR)
-            #expect(outcome.stderr.contains("config.json cannot be rewritten safely"))
-            #expect(outcome.stderr.contains("fix config.json by hand"))
-            #expect(try String(contentsOf: configURL(home), encoding: .utf8) == config)
-            #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
+            #expect(outcome.stderr.contains("Watch mode is gone") == false)
         }
     }
 
     // MARK: - Helpers
+
+    private func plainSetup(_ environment: SetupEnvironment) async -> SetupOutcome {
+        await SetupFlow(makeEnvironment: { environment })
+            .run(SetupIntent(kind: .install), authenticate: ObserveAuthProbe(allow: false).authenticate)
+    }
 
     private func observeSetup(_ environment: SetupEnvironment, probe: ObserveAuthProbe) async -> SetupOutcome {
         await SetupFlow(makeEnvironment: { environment })

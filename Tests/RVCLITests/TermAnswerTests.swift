@@ -162,18 +162,6 @@ struct TermAnswerTests {
         #expect(await store.list(now: now).map(\.kind) == [.pending], "d leaves the code as it was")
     }
 
-    @Test func theJudgeInShadowKeepsStartGuardingClosed() throws {
-        let home = try isolatedHome()
-        let sources = TermSources(home: home)
-        #expect(sources.guardOffer() == .closed)
-        let config = RVPolicyPaths.configDirectory(home: home)
-        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
-        try Data(#"{"judge":{"mode":"live"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
-        #expect(sources.guardOffer() == .comesNext)
-        try Data(#"{"judge":{"mode":"shadow"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
-        #expect(sources.guardOffer() == .closed)
-    }
-
     // MARK: - Review fixes (H1, M1, L1, L2)
 
     /// `Proposals.run` with a scripted device-owner check, for `d`'s.

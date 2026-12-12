@@ -14,6 +14,12 @@ import RVCLI
 enum RVEntry {
     static func main() async {
         let typed = VersionSpelling.normalized(Array(CommandLine.arguments.dropFirst()))
+        // Watch mode is gone (0.4.0): `rv watch …` and bare `rv guard`
+        // say so in one line and change nothing.
+        if let gone = WatchModeGone.answer(typed) {
+            FileHandle.standardOutput.write(Data(gone.text.utf8))
+            exit(gone.code)
+        }
         let args = CommandAlias.expanded(typed)
         if args.isEmpty {
             // Piped or from a script, bare `rv` prints the command list:
@@ -27,12 +33,6 @@ enum RVEntry {
         }
         if HelpDispatch.tryEmit(arguments: args) {
             return
-        }
-        // Bare `rv guard` (C6): the start-guarding card, only when its gate
-        // is open (the judge live, the owner at a terminal); closed, it is
-        // the "needs an agent" line below, as before.
-        if StartGuarding.matches(args), let code = await StartGuarding.run() {
-            exit(code)
         }
         if let unknown = UnknownCommand.message(
             arguments: args, environment: ProcessInfo.processInfo.environment, stderrIsTTY: isatty(STDERR_FILENO) == 1)

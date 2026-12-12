@@ -127,6 +127,40 @@ private func untimed(_ text: String) -> String {
     }
 }
 
+/// 0.4.0 has one posture: an upgrade over a stored watch mode moves it and
+/// says so in one amber line, with the one way to loosen rv under it.
+@Test func setup_pretty_upgradeOverWatchMode_movesItAndSaysSoOnce() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        _ = SetupRun.setup(env(home: home, launchctl: launchctl))
+        let config = URL(fileURLWithPath: layout.configDirectory).appendingPathComponent("config.json")
+        try Data(#"{"guard":{"mode":"observe"}}"#.utf8).write(to: config)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.managedEnforce = { _ in false }
+        environment.proof = { .stopped }
+        let outcome = SetupRun.setup(
+            environment, appearance: .pretty(colorOffPalette), ceremonyKind: .upgrade(from: "0.3.1"))
+        let version = ProductVersion.semver
+        #expect(outcome.exitCode == 0)
+        #expect(untimed(outcome.stdout) == """
+            ✓ rvd \(version) is answering
+            ✓ Everything carried over
+              1 agent
+            ✓ Stopped a test rm -rf ~ before it ran
+
+            ◆ rv \(version) is guarding \(SetupScreenWords.machine)
+
+            ◐ Watch mode is gone. rv now stops only what can't be taken back.
+              To loosen rv for a while: rv pause 10m, 30m or 1h
+
+            > What's new: rykanv.com/changelog#\(version)
+
+            """)
+        #expect(outcome.stderr.contains("Watch mode is gone") == false, "said once, on the screen")
+        #expect(GuardConfig(jsonData: try Data(contentsOf: config)).mode == nil)
+    }
+}
+
 @Test func setup_pretty_checkWithNothingToChange_isOneVerdictLine() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
