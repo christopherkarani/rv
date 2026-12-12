@@ -85,7 +85,7 @@ struct PiFrontDoorTests {
         // OpenAI and Gemini stay with the Codex and agy logins.
         #expect(LoginProvider.named("OPENAI_API_KEY")?.id == "codex")
         #expect(LoginProvider.named("GEMINI_API_KEY")?.id == "agy")
-        #expect(LoginProvider.all.contains { $0.id == "groq" } == false, "rv login list stays app and agent logins")
+        #expect(LoginProvider.all.contains { $0.id == "groq" } == false, "rv auth stays app and agent logins")
         #expect(LoginAcquire.value(
             provider: groq, home: URL(fileURLWithPath: "/nonexistent"),
             variables: ["GROQ_API_KEY": "gsk_" + String(repeating: "q", count: 40)])?.origin == "imported from $GROQ_API_KEY")
