@@ -1,0 +1,75 @@
+name: tsan
+
+# Thread Sanitizer over the suites that own most shared state (stage C0 of
+# docs/plans/concurrency-json-plan.md). Not a required check and never a PR
+# gate: a reported race is a lead filed as an issue, never suppressed. A pull
+# request that changes this workflow gets one run so it is proved first.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/tsan.yml"
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tsan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tsan:
+    name: tsan ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [RVIsolationTests, RVMCPTests, RVServiceTests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache official Swift Linux tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/swift
+          key: official-swift-${{ hashFiles('.swift-version') }}-ubuntu24.04-${{ runner.arch }}
+
+      - name: Tarball runtime deps (not apt swift)
+        run: |
+          # packages.microsoft.com answers 403 on hosted runners; rv needs nothing from it.
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \
+            libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libsqlite3-dev \
+            libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zip unzip zlib1g-dev
+
+      - name: Install official Swift 6.4 Linux tarball
+        run: |
+          bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # A sanitized build cannot reuse pr.yml's cache, so this builds cold.
+      - name: swift test --sanitize=thread
+        env:
+          TSAN_OPTIONS: "halt_on_error=0 second_deadlock_stack=1"
+        run: |
+          set -o pipefail
+          swift test --sanitize=thread --filter "${{ matrix.suite }}" 2>&1 | tee tsan.log
+
+      - name: Race summary
+        if: ${{ always() }}
+        run: |
+          n=$(grep -c "WARNING: ThreadSanitizer" tsan.log || true)
+          echo "### ${{ matrix.suite }}: $n ThreadSanitizer warnings" >> "$GITHUB_STEP_SUMMARY"
+          grep -A12 "WARNING: ThreadSanitizer" tsan.log | head -200 >> "$GITHUB_STEP_SUMMARY" || true
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: tsan-${{ matrix.suite }}
+          path: tsan.log
+          if-no-files-found: warn
