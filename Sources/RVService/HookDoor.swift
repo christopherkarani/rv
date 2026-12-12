@@ -31,13 +31,16 @@ public struct HookDoor: Sendable {
 
     /// `run`, logging per-phase timings to `slowLog` when the request ran
     /// past its deadline (`HookTiming`), or is still running `hungGrace`
-    /// after it. The timings change nothing else.
+    /// after it. The timings change nothing else. With `admission` (rvd's
+    /// one gate), the evaluation first takes a slot there; a full queue,
+    /// or a wait that outlasts the deadline, gets the timeout deny at once.
     static func run(
         host: HookHost,
         stdin: String,
         world: HookEvaluateWorld,
         deadline: HookDeadline,
         slowLog: SlowHookLog,
+        admission: HookAdmission? = nil,
         hungGrace: Duration = hungGrace,
         watchdogSleep: @escaping @Sendable (ContinuousClock.Instant) async throws -> Void = {
             try await Task.sleep(until: $0, clock: .continuous)
@@ -61,6 +64,25 @@ public struct HookDoor: Sendable {
             logIfSlow(timing, host: host, deadline: deadline, to: slowLog)
             RVDCallStats.shared.record(since: deadline.receivedAt)
         }
+        guard deadline.permitsSideEffects() else {
+            return timeoutReply(host: host, voice: world.voice)
+        }
+        var lease: HookAdmission.Lease?
+        if let admission {
+            let admissionStart = ContinuousClock.now
+            let entry = await admission.enter(until: deadline.expiresAt)
+            timing.add(.admission, ContinuousClock.now - admissionStart)
+            lease = entry.lease
+            guard lease != nil else {
+                let load = admission.load
+                slowLog.report(
+                    "rvd: hook turned away (\(entry == .busy ? "busy" : "late")): host=\(host.rawValue) "
+                        + "running=\(load.running) waiting=\(load.waiting)")
+                return timeoutReply(host: host, voice: world.voice)
+            }
+        }
+        defer { if let lease { admission?.release(lease) } }
+        // The slot may have come after the hook stopped waiting.
         guard deadline.permitsSideEffects() else {
             return timeoutReply(host: host, voice: world.voice)
         }
@@ -180,8 +202,10 @@ extension HookEvaluateWorld {
                 return result
             },
             evaluateFile: { action, cwd in
-                let result = HookTiming.measure(.evaluate) {
-                    world.runFile(action: action, cwd: cwd, host: ledger)
+                // Off the cooperative pool: the file door reads and writes
+                // disk synchronously (`runFileOffloaded`).
+                let result = await HookTiming.measure(.evaluate) {
+                    await world.runFileOffloaded(action: action, cwd: cwd, host: ledger)
                 }
                 HookTiming.current?.settle(door: "file", rule: HookTiming.ruleID(of: result))
                 return result

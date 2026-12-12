@@ -9,6 +9,11 @@ public struct EvaluateSession: Sendable {
     private let compiled: CompiledPacks<ICUCompiledPattern>
     private let engine: ICUPatternEngine
 
+    /// What a memoized pack scan read of this session (`EvaluationMemoCache`).
+    var memoVersion: EvaluationMemoCache.PacksVersion {
+        EvaluationMemoCache.PacksVersion(snapshots: snapshots, compiled: compiled.packs.map(\.snapshot.id))
+    }
+
     /// Compile-set constructor. `nil` compiles day-one only (empty walk ∪ day-one),
     /// not process HOME. A non-nil list is compiled as given and is not unioned
     /// with day-one — pass walk lists through `PackCoverage` first.
@@ -103,6 +108,25 @@ public struct EvaluateSession: Sendable {
         policy: EffectiveActionPolicy = .empty,
         patternBudget: PatternBudget = PatternBudget()
     ) -> EvaluationResult {
+        var memo = EvaluationMemo()
+        return evaluateWithSemantics(
+            request, secretPaths: secretPaths, workingDirectory: workingDirectory, gitProbe: gitProbe,
+            filesystemProbe: filesystemProbe, policy: policy, patternBudget: patternBudget, memo: &memo)
+    }
+
+    /// `evaluateWithSemantics` sharing one call's `memo` across passes
+    /// (`EvaluationMemo`): the shell door's typed and alias-resolution
+    /// passes derive each parse and scan once.
+    public func evaluateWithSemantics(
+        _ request: EvaluationRequest,
+        secretPaths: SecretPathDecider = .dayOne,
+        workingDirectory: WorkingDirectory? = nil,
+        gitProbe: (UnwrapOutcome) -> GitAnalysisWorld = { _ in .unprobed },
+        filesystemProbe: (UnwrapOutcome) -> FilesystemAnalysisWorld = { _ in .unprobed },
+        policy: EffectiveActionPolicy = .empty,
+        patternBudget: PatternBudget = PatternBudget(),
+        memo: inout EvaluationMemo
+    ) -> EvaluationResult {
         let result = engineEvaluateWithSemantics(
             request,
             packs: snapshots,
@@ -113,7 +137,8 @@ public struct EvaluateSession: Sendable {
             gitProbe: gitProbe,
             filesystemProbe: filesystemProbe,
             policy: policy,
-            patternBudget: patternBudget
+            patternBudget: patternBudget,
+            memo: &memo
         )
         guard corePacksReady else {
             return EvaluationResult(
@@ -155,7 +180,8 @@ private func engineEvaluateWithSemantics(
     gitProbe: (UnwrapOutcome) -> GitAnalysisWorld,
     filesystemProbe: (UnwrapOutcome) -> FilesystemAnalysisWorld,
     policy: EffectiveActionPolicy,
-    patternBudget: PatternBudget
+    patternBudget: PatternBudget,
+    memo: inout EvaluationMemo
 ) -> EvaluationResult {
     evaluateWithSemantics(
         request,
@@ -167,6 +193,7 @@ private func engineEvaluateWithSemantics(
         gitProbe: gitProbe,
         filesystemProbe: filesystemProbe,
         policy: policy,
-        patternBudget: patternBudget
+        patternBudget: patternBudget,
+        memo: &memo
     )
 }

@@ -43,16 +43,23 @@ public struct DenialLedger: Sendable {
     }
 
     /// The bounded form, for a process that has to answer within a deadline
-    /// (the hook-local evaluator): a lock another writer holds is retried,
-    /// non-blocking, until `wait` passes, and then the record is dropped.
-    /// Returns whether the record landed.
+    /// (rvd's hook path, the hook-local evaluator): a lock another writer
+    /// holds is retried, non-blocking, until `wait` passes, and then the
+    /// record is dropped. Returns whether the record landed. The write
+    /// under the lock is `append`'s: one line when the file is what this
+    /// process last wrote, else a pruned rewrite.
     package func append(_ record: DenialLedgerRecord, now: Date, wait: AuditLog.LockWait) -> Bool {
+        let store = self.store
+        let key = fileURL.path
         let landed = wait.retrying { () -> Bool? in
             do {
                 try store.withLock(nonBlocking: true) {
-                    var records = store.load()
-                    records.append(record)
-                    try store.save(pruned(records, now: now))
+                    do {
+                        try Self.appendLocked(record, now: now, store: store, key: key)
+                    } catch {
+                        WriteCache.set(nil, for: key)
+                        throw error
+                    }
                 }
                 return true
             } catch FileLockedJSONLStoreError.lockFailed {

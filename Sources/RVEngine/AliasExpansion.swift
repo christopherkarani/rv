@@ -91,10 +91,11 @@ func gateAliases(
     packs: [PackSnapshot],
     enabledPacks: [PackID],
     floorUnresolved: Bool = true,
+    expand: (String) -> AliasExpansion = expandAliases,
     judge: (ShellCommand) -> EvaluationResult
 ) -> EvaluationResult {
     guard result.decision == .allow else { return result }
-    let analysis = expandAliases(command.rawValue)
+    let analysis = expand(command.rawValue)
     if analysis.unverifiable {
         return aliasUnverifiableDeny(searchText: result.matchingView.rawValue, packs: packs)
     }

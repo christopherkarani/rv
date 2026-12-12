@@ -11,9 +11,12 @@ public struct DoctorRenderer: FrameRenderer {
     public func render(_ model: DoctorViewModel, palette: Palette) -> [String] {
         var lines: [String] = []
         lines.append(contentsOf: serviceSection(model.service, palette: palette))
+        let indent = String(repeating: " ", count: serviceMark(model.service.state).count
+            + Self.serviceGap.count * 2 + Self.serviceStateWidth)
+        if let uptime = model.rvdUptime {
+            lines.append(indent + paint(uptime, slot: palette.silver, reset: palette.reset))
+        }
         if let health = model.rvdHealth {
-            let indent = String(repeating: " ", count: serviceMark(model.service.state).count
-                + Self.serviceGap.count * 2 + Self.serviceStateWidth)
             lines.append(indent + paint("last day: " + health, slot: palette.silver, reset: palette.reset))
         }
         lines.append("")
