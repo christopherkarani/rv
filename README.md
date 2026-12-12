@@ -252,7 +252,8 @@ rv try                # watch rv stop a fake agent in a throwaway repo
 ```
 
 A few more you may want: `rv test '<cmd>'` (would rv stop this?),
-`rv unlock <code>`, `rv auth login <app>` (app sign-ins), and
+`rv unlock <code>`, `rv auth login <app>` (app sign-ins), `rv scan`
+(what would rv have stopped in past agent sessions?), and
 `rv guard <agent>` or `rv watch <agent>`. `rv help all` lists everything. Every command speaks `--json` for scripts
 and agents. The old names (`rv explain`, `rv allow-once`, `rv host mode`)
 still work.
