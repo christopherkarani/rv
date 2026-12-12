@@ -9,12 +9,16 @@
 /// in `Packages/rv-microvm` is a symlink to it. Keep it pure: no imports,
 /// no I/O.
 
-/// What `rv-box-turns` is asked to do. The Mac may ask for ``list`` and
-/// ``undo`` only; ``start`` is the holder's own, at a session's start.
+/// What `rv-box-turns` is asked to do. The Mac may ask for ``list``,
+/// ``undo`` and ``runs`` only; ``start`` is the holder's own, at a
+/// session's start.
 package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     case list
     case undo
     case start
+    /// The newest OpenCode run receipt's summary (`rv opencode`'s receipt
+    /// on the way home): read only, a fixed script, no image change.
+    case runs
 
     /// Where the agent image installs the script.
     package static let guestPath = "/usr/local/bin/rv-box-turns"
@@ -42,8 +46,27 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
         case .list: return [Self.guestPath] + chosen + ["list"]
         case .undo: return [Self.guestPath] + chosen + ["undo"]
         case .start: return [Self.guestPath, "checkpoint", "start"]
+        case .runs: return ["/bin/sh", "-c", Self.runsScript]
         }
     }
+
+    /// Where rv's OpenCode plugin writes run receipts in the guest
+    /// (`BoxOpenCodeHome.guestReceipts`).
+    package static let receiptsDirectory = "/rv/project/.rv-runs"
+
+    /// The newest receipt of a person's session (its `start` row names no
+    /// parent): its first row, how many turns ended, and the last usage
+    /// row, each tagged and capped. Nothing when there is none.
+    package static let runsScript = [
+        "for f in $(ls -t \(receiptsDirectory)/opencode-*.jsonl 2>/dev/null); do",
+        "first=$(head -n 1 \"$f\" | head -c 4096);",
+        "case \"$first\" in *'\"parentID\"'*) continue ;; esac;",
+        "printf 'start\\t%s\\n' \"$first\";",
+        "printf 'turns\\t%s\\n' \"$(grep -c '\"type\":\"turn\"' \"$f\")\";",
+        "printf 'usage\\t%s\\n' \"$(grep '\"type\":\"usage\"' \"$f\" | tail -n 1 | head -c 4096)\";",
+        "exit 0;",
+        "done; exit 0",
+    ].joined(separator: " ")
 
     /// A verb the Mac may send over the holder socket, or nil.
     package static func requested(_ raw: String?) -> BoxTurnVerb? {

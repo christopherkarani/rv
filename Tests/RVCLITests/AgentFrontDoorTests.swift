@@ -38,7 +38,9 @@ struct AgentFrontDoorTests {
         #expect(BoxAgentFrontDoor.hook("agy") == .antigravity)
         #expect(BoxAgentFrontDoor.hook("claude") == nil)
         #expect(BoxAgentFrontDoor.arguments("antigravity", user: []) == ["--dangerously-skip-permissions"])
-        #expect(BoxAgentFrontDoor.arguments("opencode", user: ["run"]) == ["run"])
+        // OpenCode is a box agent too: its `run` takes `--auto` (`OpenCodeFrontDoorTests`).
+        #expect(BoxAgentFrontDoor.arguments("opencode", user: ["run"]) == ["run", "--auto"])
+        #expect(BoxAgentFrontDoor.arguments("npm", user: ["test"]) == ["test"])
     }
 
     static let ready = BoxAgentPreflightResult(microVM: true, line: "box: Linux micro-VM · needs 8 GB memory, 4 CPUs")

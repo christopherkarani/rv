@@ -11,7 +11,10 @@ struct AgentLoginTests {
         #expect(BoxAgentLogin(agentName: "Codex") == .codex)
         #expect(BoxAgentLogin(agentName: "antigravity") == .agy)
         #expect(BoxAgentLogin(agentName: "agy") == .agy)
-        #expect(BoxAgentLogin(agentName: "opencode") == nil)
+        // OpenCode is a box agent now (its keys: `BoxOpenCodeTests`); other CLIs are not.
+        #expect(BoxAgentLogin(agentName: "opencode") == .opencode)
+        #expect(BoxAgentLogin(agentName: "pi") == .pi)
+        #expect(BoxAgentLogin(agentName: "aider") == nil)
     }
 
     @Test func eachLoginIsPinnedToItsProviderHost() throws {
