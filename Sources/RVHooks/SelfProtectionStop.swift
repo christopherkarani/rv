@@ -118,6 +118,25 @@ private func isHelpWord(_ word: String) -> Bool {
 /// names are one command away, and `rv run --secret` uses the value
 /// without showing it.
 public func builtinStopAdvice(_ rule: RuleID) -> StopAdvice? {
-    guard rule.rawValue == "core.secrets:home-rv-config" else { return nil }
-    return StopAdvice(saferCommand: CommandVocabulary.Command.secrets.invocation + " list")
+    if rule.rawValue == "core.secrets:home-rv-config" {
+        return StopAdvice(saferCommand: CommandVocabulary.Command.secrets.invocation + " list")
+    }
+    guard let builtin = BuiltinRule(rule), let harm = builtinHarm(builtin) else { return nil }
+    return StopAdvice(harm: harm)
+}
+
+/// The stop card's headline for rv's own action rules (pack rules carry
+/// theirs as `harm` in pack JSON). Facts read off the command (a download
+/// piped into a shell, the branch a push names) say it more exactly.
+private func builtinHarm(_ rule: BuiltinRule) -> String? {
+    switch rule {
+    case .unwrapLimited: "runs something rv can't read"
+    case .remoteSharedBranchMutation: "changes a shared branch on the remote"
+    case .remoteBranchMutation: "changes a branch on the remote"
+    case .workingTreeDiscard: "throws away changes you haven't committed"
+    case .outOfRepoWrite: "writes outside this project"
+    case .outOfRepoRead: "reads outside this project"
+    case .protectedPathMutation: "changes a file rv protects"
+    default: nil
+    }
 }

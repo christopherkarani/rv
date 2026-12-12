@@ -138,8 +138,8 @@ struct PendingHostAskHookTests {
             JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
         )
         #expect(json["decision"] as? String == "deny")
-        #expect(wire.stdout.contains(ownTerminalLine()))
-        #expect(wire.stdout.contains(approveInRVLine()) == false)
+        #expect(wire.stdout.contains("run it yourself, in your terminal"))
+        #expect(wire.stdout.contains("approve it in RV") == false)
         #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
         #expect(wire.exitCode == 1)
         #expect(await probe.records.isEmpty)
@@ -160,8 +160,8 @@ struct PendingHostAskHookTests {
                     }
                 )
             )
-            #expect(wire.stdout.contains(ownTerminalLine()), "\(host)")
-            #expect(wire.stdout.contains(approveInRVLine()) == false, "\(host)")
+            #expect(wire.stdout.contains("run it yourself, in your terminal"), "\(host)")
+            #expect(wire.stdout.contains("approve it in RV") == false, "\(host)")
         }
     }
 
@@ -181,10 +181,10 @@ struct PendingHostAskHookTests {
                 )
             )
             #if os(macOS)
-            #expect(wire.stdout.contains(approveInRVLine()), "\(host)")
-            #expect(wire.stdout.contains(ownTerminalLine()) == false, "\(host)")
+            #expect(wire.stdout.contains("approve it in RV"), "\(host)")
+            #expect(wire.stdout.contains("run it yourself, in your terminal") == false, "\(host)")
             #else
-            #expect(wire.stdout.contains(ownTerminalLine()), "\(host)")
+            #expect(wire.stdout.contains("run it yourself, in your terminal"), "\(host)")
             #endif
         }
     }
@@ -209,7 +209,7 @@ struct PendingHostAskHookTests {
         #expect(wire.stdout.contains("\"decision\":\"ask\"") == false, "\(host)")
         #expect(wire.stdout.contains("\"permission\":\"ask\"") == false, "\(host)")
         #expect(wire.stdout.contains("\"permissionDecision\":\"ask\"") == false, "\(host)")
-        #expect(wire.stdout.contains("\\nwho     ask "), "\(host)")
+        #expect(hasOwnerStep(wire.stdout), "\(host)")
         #expect(wire.stdout.isEmpty == false, "\(host)")
         let records = await probe.records
         #expect(records.count == 1, "\(host)")
@@ -316,6 +316,6 @@ private func askDenyJSON(_ wire: HookWire) throws -> [String: Any] {
     #expect(json["decision"] as? String == "deny")
     #expect(wire.stdout.contains("\"decision\":\"allow\"") == false)
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\\nwho     ask "))
+    #expect(hasOwnerStep(wire.stdout))
     return json
 }

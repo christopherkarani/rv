@@ -23,17 +23,28 @@ public struct RuleGuidance: Sendable, Equatable {
     /// in your own terminal", "an admin, in their own terminal". Every
     /// `core.*` rule carries a safer command or this.
     public var whoActs: String?
+    /// What would have happened, in a few plain words a person would use
+    /// ("throws away changes you haven't committed"): the stop card's
+    /// headline. Nil: the card falls back to the rule's reason.
+    public var harm: String?
+    /// One short line under the safer command saying what it does instead
+    /// ("sets them aside; git stash pop brings them back"), or nil.
+    public var saferNote: String?
     public var examples: RuleExamples
 
     public init(
         ruleID: RuleID,
         saferCommand: String? = nil,
         whoActs: String? = nil,
+        harm: String? = nil,
+        saferNote: String? = nil,
         examples: RuleExamples = RuleExamples()
     ) {
         self.ruleID = ruleID
         self.saferCommand = saferCommand
         self.whoActs = whoActs
+        self.harm = harm
+        self.saferNote = saferNote
         self.examples = examples
     }
 }

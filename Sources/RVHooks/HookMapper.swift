@@ -80,12 +80,13 @@ private func encodeFirstCall(
                 command: command,
                 unlockCode: unlockCode,
                 askRecorded: askRecorded,
-                voice: voice
+                voice: voice,
+                host: codec.host
             )
         )
     case .deny:
         return codec.encodeDeny(
-            denyPresentation(from: result, command: command, unlockCode: unlockCode, voice: voice)
+            denyPresentation(from: result, command: command, unlockCode: unlockCode, voice: voice, host: codec.host)
         )
     }
 }
@@ -97,7 +98,8 @@ func denyPresentation(
     from result: EvaluationResult,
     command: ShellCommand,
     unlockCode: AllowOnceUnlockMint?,
-    voice: StopVoice = .plain
+    voice: StopVoice = .plain,
+    host: HookHost? = nil
 ) -> HookDenyPresentation {
     switch result.decision {
     case .allow:
@@ -105,14 +107,8 @@ func denyPresentation(
     case .indeterminate(let reason):
         return incompletePresentation(reason, command: command, cause: result.cause, voice: voice)
     case .deny(let deny):
-        let notice = stopNotice(command: command, deny: deny, kind: .deny, unlock: unlockCode, voice: voice)
-        return HookDenyPresentation(
-            reason: notice.text,
-            rule: deny.ruleID,
-            next: unlockHookVoiceNext(unlockCode),
-            matched: denyMatch(from: result),
-            nextText: notice.who
-        )
+        let card = stopCard(command: command, deny: deny, kind: .deny, unlock: unlockCode, voice: voice, host: host)
+        return cardPresentation(card, deny: deny, next: unlockHookVoiceNext(unlockCode), matched: denyMatch(from: result))
     }
 }
 
@@ -127,7 +123,8 @@ func askDenyPresentation(
     command: ShellCommand,
     unlockCode: AllowOnceUnlockMint?,
     askRecorded: Bool,
-    voice: StopVoice = .plain
+    voice: StopVoice = .plain,
+    host: HookHost? = nil
 ) -> HookDenyPresentation {
     switch result.decision {
     case .allow:
@@ -135,15 +132,10 @@ func askDenyPresentation(
     case .indeterminate(let reason):
         return incompletePresentation(reason, command: command, cause: result.cause, voice: voice)
     case .deny(let deny):
-        let notice = stopNotice(
-            command: command, deny: deny, kind: .ask(recorded: askRecorded), unlock: unlockCode, voice: voice)
-        return HookDenyPresentation(
-            reason: notice.text,
-            rule: deny.ruleID,
-            next: unlockHookVoiceNext(unlockCode),
-            matched: denyMatch(from: result),
-            nextText: notice.who
-        )
+        let card = stopCard(
+            command: command, deny: deny, kind: .ask(recorded: askRecorded), unlock: unlockCode, voice: voice,
+            host: host)
+        return cardPresentation(card, deny: deny, next: unlockHookVoiceNext(unlockCode), matched: denyMatch(from: result))
     }
 }
 
@@ -152,7 +144,8 @@ func askDenyPresentation(
 func fileDenyPresentation(
     from result: EvaluationResult,
     path: FileToolPath? = nil,
-    voice: StopVoice = .plain
+    voice: StopVoice = .plain,
+    host: HookHost? = nil
 ) -> HookDenyPresentation? {
     switch result.decision {
     case .allow:
@@ -161,14 +154,26 @@ func fileDenyPresentation(
         let notice = indeterminateStopNotice(reason, command: nil, cause: result.cause, voice: voice)
         return HookDenyPresentation(reason: noticeText(notice, path: path), nextText: notice.who)
     case .deny(let deny):
-        let notice = fileStopNotice(path: path, deny: deny, voice: voice)
-        return HookDenyPresentation(
-            reason: notice.text,
-            rule: deny.ruleID,
-            matched: denyMatch(from: result),
-            nextText: notice.who
-        )
+        var card = stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: voice, host: host)
+        card.fact = path.map(hookDenyPathPreview)
+        return cardPresentation(card, deny: deny, next: .none, matched: denyMatch(from: result))
     }
+}
+
+/// A rule's stop in its two voices, and the one text for hosts that show
+/// one (`StopCard.sharedText`).
+func cardPresentation(
+    _ card: StopCard, deny: Deny, next: HookVoiceNext, matched: RuleMatch? = nil
+) -> HookDenyPresentation {
+    HookDenyPresentation(
+        reason: card.sharedText,
+        rule: deny.ruleID,
+        next: next,
+        matched: matched,
+        nextText: card.youLines.joined(separator: "; "),
+        agentText: card.agentText,
+        personText: card.personText
+    )
 }
 
 private func noticeText(_ notice: StopNotice, path: FileToolPath?) -> String {

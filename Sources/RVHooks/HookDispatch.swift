@@ -146,7 +146,7 @@ func hookFileWire(
     path: FileToolPath? = nil,
     voice: StopVoice = .plain
 ) -> HookWire {
-    guard let presentation = fileDenyPresentation(from: result, path: path, voice: voice) else {
+    guard let presentation = fileDenyPresentation(from: result, path: path, voice: voice, host: codec.host) else {
         return codec.encodeAllow()
     }
     return codec.encodeDeny(presentation)

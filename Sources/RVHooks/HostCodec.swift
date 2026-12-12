@@ -132,9 +132,12 @@ public struct HookSessionIDs: Equatable, Sendable {
 /// carries the deny's rule match across the seam as data so the Claude
 /// adapter can render its rich shape; adapters without a rich shape ignore
 /// it. `nextText` is the stop's `who` line, for hosts whose JSON carries a
-/// separate `next`. `agentText` is the agent-facing text (Cursor
-/// `agent_message`): the same stop text unless a caller says otherwise, so
-/// the agent reads what the person reads.
+/// separate `next`. `agentText` is the agent-facing text (Claude
+/// `permissionDecisionReason`, Cursor `agent_message`) and `personText` the
+/// person's card (Claude `systemMessage`, Cursor `user_message`): a rule's
+/// stop speaks in two voices (`StopCard`); every other stop says the same
+/// text to both unless a caller says otherwise. `reason` is the one text a
+/// host that shows a single message uses.
 public struct HookDenyPresentation: Equatable, Sendable {
     public var reason: String
     public var rule: RuleID?
@@ -142,6 +145,7 @@ public struct HookDenyPresentation: Equatable, Sendable {
     public var matched: RuleMatch?
     public var nextText: String?
     public var agentText: String
+    public var personText: String
 
     public init(
         reason: String,
@@ -149,7 +153,8 @@ public struct HookDenyPresentation: Equatable, Sendable {
         next: HookVoiceNext = .none,
         matched: RuleMatch? = nil,
         nextText: String? = nil,
-        agentText: String? = nil
+        agentText: String? = nil,
+        personText: String? = nil
     ) {
         self.reason = reason
         self.rule = rule
@@ -157,6 +162,7 @@ public struct HookDenyPresentation: Equatable, Sendable {
         self.matched = matched
         self.nextText = nextText ?? hookVoiceNextSentence(next)
         self.agentText = agentText ?? reason
+        self.personText = personText ?? reason
     }
 }
 

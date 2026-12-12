@@ -141,7 +141,7 @@ func piDecode_extractsBashCommand(_ file: String, expected: String) throws {
     #expect(wire.stdout.isEmpty == false)
     #expect(wire.stdout.contains("\"decision\":\"deny\""))
     #expect(wire.stdout.contains("\"decision\":\"ask\"") == false)
-    #expect(wire.stdout.contains("\\nwho     ask "))
+    #expect(hasOwnerStep(wire.stdout))
 }
 
 @Test func piDecode_missingCwdIsNil() {

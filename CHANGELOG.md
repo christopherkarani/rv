@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- New stop card, in two voices. You read `✕ Stopped · <what would have happened>` (`runs a script nobody has read`, `rewrites main on the remote`, `deletes your home folder`, `deletes a folder outside this project`, `throws away changes you haven't committed`), one grey fact rv reads off the command itself (`from get.example.dev, piped straight into sh`, `~/.cache/pnpm`; never a disk read or network call), a `Safer` command when there is one, and one `You` line: `rv unlock CODE  runs it once`, `no unlock for this one · rv why`, or `nothing to do` for `rm -rf ~`. The agent reads instructions instead: don't retry it or a variant, `Do now: <safer>`, and how to ask you for the code. Claude Code and Cursor show each its own text; every other agent gets the agent's text with your `You` line last. The rule id moves behind `rv why`. Packs gain a `harm` (and `safer_note`) field per rule. New safer lines: `git stash` for `git reset --hard`, and `curl -fsSL URL -o install.sh` (or `wget -O install.sh URL`) for a download piped into a shell, both still checked to pass rv before they're shown. A download piped into `sh` or `bash` stays a stop with no unlock on every agent.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed

@@ -1,17 +1,22 @@
 == reset-hard, minted code
 exit 2
-stdout {"decision":"block","reason":"✕ Stopped   git reset --hard origin/main (core.git/reset-hard)\nwhy     destroys uncommitted changes\nsafer   git status\nwho     ask Chris to run  rv unlock a7c835  (you can wait: rv wait a7c835)"}
-stderr ✕ Stopped   git reset --hard origin/main (core.git/reset-hard)
-why     destroys uncommitted changes
-safer   git status
-who     ask Chris to run  rv unlock a7c835  (you can wait: rv wait a7c835)
+stdout {"decision":"block","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nYou:     rv unlock a7c835  runs it once; rv keeps a copy first"}
+stderr ✕ Stopped · throws away changes you haven't committed
+rv stopped this: it throws away changes you haven't committed.
+Do now:  git stash  (sets them aside; git stash pop brings them back)
+If Chris wants it: ask them to run  rv unlock a7c835,
+         then wait with  rv wait a7c835  and run it once.
+You:     rv unlock a7c835  runs it once; rv keeps a copy first
 
 == rm -rf home, who_acts
 exit 2
-stdout {"decision":"block","reason":"✕ Stopped   rm -rf ~ (core.filesystem/rm-rf-root-home)\nwhy     rm -rf on root or home paths is catastrophic\nwho     ask Chris to run it, in their own terminal, for their own files; an admin for system files"}
-stderr ✕ Stopped   rm -rf ~ (core.filesystem/rm-rf-root-home)
-why     rm -rf on root or home paths is catastrophic
-who     ask Chris to run it, in their own terminal, for their own files; an admin for system files
+stdout {"decision":"block","reason":"✕ Stopped · deletes your home folder\n  nothing brings it back, so there's no unlock\nrv stopped this. Don't retry it or a variant of it.\nIf you meant a folder in the project, name it: rm -rf ./build\nDon't ask Chris to run this.\nYou:     nothing to do. rv tested this exact stop when it installed."}
+stderr ✕ Stopped · deletes your home folder
+  nothing brings it back, so there's no unlock
+rv stopped this. Don't retry it or a variant of it.
+If you meant a folder in the project, name it: rm -rf ./build
+Don't ask Chris to run this.
+You:     nothing to do. rv tested this exact stop when it installed.
 
 == unresolved invocation
 exit 2
@@ -29,32 +34,40 @@ who     ask Chris to run  rv doctor
 
 == secret-bearing command 1
 exit 2
-stdout {"decision":"block","reason":"✕ Stopped   git clone https://bob:[redacted]@github.com/acme/app.git (core.git/reset-hard)\nwhy     git reset --hard destroys uncommitted changes\nsafer   git status\nwho     ask Chris to run it in their own terminal"}
-stderr ✕ Stopped   git clone https://bob:[redacted]@github.com/acme/app.git (core.git/reset-hard)
-why     git reset --hard destroys uncommitted changes
-safer   git status
-who     ask Chris to run it in their own terminal
+stdout {"decision":"block","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why"}
+stderr ✕ Stopped · throws away changes you haven't committed
+rv stopped this. Don't retry it or a variant of it.
+Do now:  git stash  (sets them aside; git stash pop brings them back)
+Chris:   only Chris can run it, in their own terminal.
+You:     run it yourself, in your terminal
+         no unlock for this one · rv why
 
 == secret-bearing command 2
 exit 2
-stdout {"decision":"block","reason":"✕ Stopped   GITHUB_TOKEN=[redacted] git reset --hard (core.git/reset-hard)\nwhy     destroys uncommitted changes\nsafer   git status\nwho     ask Chris to run it in their own terminal"}
-stderr ✕ Stopped   GITHUB_TOKEN=[redacted] git reset --hard (core.git/reset-hard)
-why     destroys uncommitted changes
-safer   git status
-who     ask Chris to run it in their own terminal
+stdout {"decision":"block","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why"}
+stderr ✕ Stopped · throws away changes you haven't committed
+rv stopped this. Don't retry it or a variant of it.
+Do now:  git stash  (sets them aside; git stash pop brings them back)
+Chris:   only Chris can run it, in their own terminal.
+You:     run it yourself, in your terminal
+         no unlock for this one · rv why
 
 == secret-bearing command 3
 exit 2
-stdout {"decision":"block","reason":"✕ Stopped   curl -H 'Authorization: [redacted] [redacted]' https://api.github.com/user (core.git/reset-hard)\nwhy     git reset --hard destroys uncommitted changes\nsafer   git status\nwho     ask Chris to run it in their own terminal"}
-stderr ✕ Stopped   curl -H 'Authorization: [redacted] [redacted]' https://api.github.com/user (core.git/reset-hard)
-why     git reset --hard destroys uncommitted changes
-safer   git status
-who     ask Chris to run it in their own terminal
+stdout {"decision":"block","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why"}
+stderr ✕ Stopped · throws away changes you haven't committed
+rv stopped this. Don't retry it or a variant of it.
+Do now:  git stash  (sets them aside; git stash pop brings them back)
+Chris:   only Chris can run it, in their own terminal.
+You:     run it yourself, in your terminal
+         no unlock for this one · rv why
 
 == secret-bearing command 4
 exit 2
-stdout {"decision":"block","reason":"✕ Stopped   rm -rf ~ # [redacted] (core.git/reset-hard)\nwhy     git reset --hard destroys uncommitted changes\nsafer   git status\nwho     ask Chris to run it in their own terminal"}
-stderr ✕ Stopped   rm -rf ~ # [redacted] (core.git/reset-hard)
-why     git reset --hard destroys uncommitted changes
-safer   git status
-who     ask Chris to run it in their own terminal
+stdout {"decision":"block","reason":"✕ Stopped · throws away changes you haven't committed\nrv stopped this. Don't retry it or a variant of it.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nChris:   only Chris can run it, in their own terminal.\nYou:     run it yourself, in your terminal\n         no unlock for this one · rv why"}
+stderr ✕ Stopped · throws away changes you haven't committed
+rv stopped this. Don't retry it or a variant of it.
+Do now:  git stash  (sets them aside; git stash pop brings them back)
+Chris:   only Chris can run it, in their own terminal.
+You:     run it yourself, in your terminal
+         no unlock for this one · rv why

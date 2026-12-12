@@ -244,7 +244,10 @@ struct OneShotEvaluateClientTests {
         let why = try hookFixture("codex", "deny-git-reset-hard.err")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let daemon = CodexHostCodec().encodeDeny(
-            reason: why.replacingOccurrences(of: ownTerminalLine(), with: unlockLine(for: code)),
+            reason: hostDenyLine(
+                command: ShellCommand(rawValue: "git reset --hard"),
+                deny: Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: why),
+                kind: .ask(recorded: true), unlock: .code(code)),
             rule: nil,
             next: .minted(code)
         )

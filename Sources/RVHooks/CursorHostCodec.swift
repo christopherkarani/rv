@@ -122,7 +122,7 @@ public struct CursorHostCodec: HostCodec {
     public func encodeDeny(_ presentation: HookDenyPresentation) -> HookWire {
         HookWire(
             stdout: hookPermissionDenyJSON(
-                userMessage: presentation.reason,
+                userMessage: presentation.personText,
                 agentMessage: presentation.agentText
             ),
             exitCode: host.denyExitCode
