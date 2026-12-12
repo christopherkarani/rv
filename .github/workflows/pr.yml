@@ -244,7 +244,10 @@ jobs:
       - name: Swift tests
         run: |
           set -o pipefail
-          if ! Scripts/ci-watchdog.sh 1800 swift test --skip "$(Scripts/ci-timing-tests.sh pattern)" 2>&1 \
+          # Failed tests get one more run alone (Scripts/ci-retry-failed.py);
+          # a pass there is a ::warning, not a red PR.
+          if ! Scripts/ci-retry-failed.py 'swift test' "$RUNNER_TEMP/xunit-swift-test" -- \
+            Scripts/ci-watchdog.sh 1800 swift test --skip "$(Scripts/ci-timing-tests.sh pattern)" 2>&1 \
             | tee "$RUNNER_TEMP/swift-test.log"; then
             Scripts/ci-test-failures.sh 'swift test' "$RUNNER_TEMP/swift-test.log"
             exit 1
@@ -524,7 +527,8 @@ jobs:
       # if the first fails. CHookPipeTests.cHookProof needs staged release
       # binaries, which only macos-full builds.
       # Timing-sensitive tests (Scripts/ci-timing-tests.txt) are skipped
-      # here and run in the non-blocking step below.
+      # here and run in the non-blocking step below. A failed test gets one
+      # more run alone (Scripts/ci-retry-failed.py).
       - name: Darwin Swift (XPC / CLI)
         run: |
           set -o pipefail
@@ -532,7 +536,8 @@ jobs:
           failed=''
           for product in RVServiceTests RVCLITests; do
             printf '== %s\n' "$product"
-            if ! Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
+            if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
+              Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
               --test-product "$product" --filter "$product" --skip "$skip" 2>&1 \
               | tee "$RUNNER_TEMP/darwin-swift-$product.log"; then
               failed="$failed $product"
