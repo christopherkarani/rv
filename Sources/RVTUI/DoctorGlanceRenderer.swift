@@ -47,6 +47,10 @@ public struct DoctorGlanceRenderer: Sendable {
         lines.append(verdict(model, findings: findings, ink: ink) + time)
         lines.append("")
         lines += rows(model, ink: ink)
+        if let week = model.week {
+            lines.append("")
+            lines.append(Self.weekLine(week, ink: ink))
+        }
         for finding in findings {
             lines.append("")
             let glyph = finding.fail ? ink.stopped : ink.watched
@@ -59,8 +63,16 @@ public struct DoctorGlanceRenderer: Sendable {
             }
         }
         lines.append("")
+        if model.week != nil {
+            lines.append(ink.hint("What happened:", command: "\(CommandVocabulary.program) doctor history"))
+        }
         lines.append(ink.hint("Everything:", command: "\(CommandVocabulary.program) doctor --details"))
         return lines
+    }
+
+    /// `  This week 3 things broke, rv fixed all 3 itself`, the count grey.
+    static func weekLine(_ week: DoctorWeekSummary, ink: Ink) -> String {
+        "  This week " + ink.detail(week.line)
     }
 
     // MARK: - The verdict

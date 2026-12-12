@@ -373,6 +373,24 @@
       ],
       "proof": null,
       "unproved_because": "no real-binary proof script yet; unit proof: HookProofTests, HookProofWireTests, DoctorProofTests, DoctorGlanceProofTests"
+    },
+    {
+      "id": "DOCTOR-05",
+      "tier": "T2",
+      "artifact": "rv doctor redesign (artifact T7f8fzW6qynCwJR1B2dDY2), PR 5 Keeper and PR 6 History and tell",
+      "promise": "rv's keeper (rv doctor --heal, launchd dev.rv.keeper or a systemd user path+timer) applies only the Heals itself fixes (restart rvd, stop an extra rvd or stale socket, put back or rewrite the hook of an agent rv wired and nothing else holds, stop stale box helpers with nothing attached, restart the judge pool, detach a stranded box volume), never a password, Touch ID or you-type-it fix, an open box, a run that never came home, a rule, an allow or watch mode; one keeper at a time, about 20 s a run; every heal and every need is one line in an owner-only, flocked, week-long doctor-history.jsonl with no commands, keys or paths; rv doctor history tells each story, doctor's glance and bare rv say what happened, and a need notifies at most once per problem per day",
+      "paths": [
+        "Sources/RVCLI/Doctor/KeeperPlan.swift",
+        "Sources/RVCLI/Doctor/KeeperRun.swift",
+        "Sources/RVCLI/Doctor/DoctorHistoryRun.swift",
+        "Sources/RVCLI/Setup/SetupKeeperAgent.swift",
+        "Sources/RVService/DoctorHistoryLog.swift",
+        "Sources/RVDomain/DoctorHistoryEvent.swift",
+        "Sources/RVPresentation/DoctorHistoryStory.swift",
+        "Sources/RVTUI/DoctorHistoryRenderer.swift"
+      ],
+      "proof": null,
+      "unproved_because": "no real-binary proof script yet, and the launchd agent and notification are unverified on macOS; unit proof: KeeperPlanTests, KeeperHistoryTests, KeeperRunTests, DoctorHistoryLogTests, DoctorHistoryStoryTests, DoctorHistoryRendererTests"
     }
   ],
   "unledgered": {

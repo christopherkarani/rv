@@ -109,8 +109,10 @@ enum HostLifecycle {
         report.agentSkillNotes = agentSkillNotes
         env.installAnalytics.captureInstall(hosts: InstallAnalyticsHosts.from(report.slots))
         // Lost-hook memory: best effort, as it only ever adds a finding.
-        try? WiredAgentsRecord(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
-            .remember(Set(HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }))
+        let record = WiredAgentsRecord(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
+        try? record.remember(Set(HookHost.setupSlotOrder.filter { report.slots.kind(for: $0) == .wired }))
+        // rv's keeper watches the wired agents' settings files.
+        SetupRun.writeKeeperAgent(env: env, layout: layout, files: files, hosts: record.read())
         return report
     }
 

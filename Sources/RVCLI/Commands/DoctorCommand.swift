@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import RVPresentation
+import RVService
 import RVTheme
 #if canImport(Darwin)
 import Darwin
@@ -13,7 +14,8 @@ import Glibc
 struct Doctor: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "doctor",
-        abstract: "Check everything, and fix what it can."
+        abstract: "Check everything, and fix what it can.",
+        subcommands: [DoctorHistoryCommand.self]
     )
 
     @OptionGroup
@@ -25,7 +27,16 @@ struct Doctor: AsyncParsableCommand {
     @Flag(name: .long, help: "Write a redacted report (versions, rvd's timings, stopped-command counts) and print its path.")
     var report = false
 
+    /// rv's keeper (`dev.rv.keeper`): the checks, then only the heals.
+    @Flag(name: .long, help: .hidden)
+    var heal = false
+
     func run() async throws {
+        if heal {
+            let code = await KeeperRun.run()
+            if code != 0 { throw ExitCode(code) }
+            return
+        }
         let ctx = CommandContext.current(command: "doctor", format: format)
         if report {
             try await DoctorReportRun.run(ctx: ctx)
@@ -41,6 +52,11 @@ struct Doctor: AsyncParsableCommand {
         }
         guard let outcome = await collect() else {
             try ctx.failHomeMissing()
+        }
+        // The person looked: bare `rv` won't repeat what doctor's week line said.
+        if case .pretty = ctx.appearance, let home = ctx.home {
+            DoctorHistoryLog.markSeen(
+                configDirectory: DoctorHistoryRun.configDirectory(home: home), now: Int64(Date().timeIntervalSince1970))
         }
         // Second CLI cut: doctor fixes what it finds. At a terminal, and
         // never in an agent's run or CI, one question runs every fix it
@@ -74,6 +90,7 @@ struct Doctor: AsyncParsableCommand {
             let again = await collect()
             spinner.stop()
             guard let again else { try ctx.failHomeMissing() }
+            if let home = ctx.home { Self.recordFixes(before: outcome, after: again, home: home) }
             if plan.stopHelpers.isEmpty == false, again.boxHelpersClean {
                 CommandContext.writeStderr(Ink(palette).doneLine("Boxes open again") + "\n")
             }
@@ -106,6 +123,21 @@ struct Doctor: AsyncParsableCommand {
         }
         let lead = plan.count == 1 ? "Fix it?" : "Fix \(plan.count) now?"
         return "\n  \(lead) \(items.joined(separator: ", and ")) \(ink.detail("[Y/n]")) "
+    }
+
+    /// History: each check the person's yes fixed is `fixed-by-you`.
+    static func recordFixes(before: DoctorOutcome, after: DoctorOutcome, home: HomeDirectory) {
+        guard let was = before.model, let now = after.model else { return }
+        let context = KeeperContext.live(home: home)
+        let items = { (model: DoctorViewModel) in
+            KeeperPlan.items(model, remembered: context.remembered, offHosts: context.offHosts)
+        }
+        let seconds = Int64(Date().timeIntervalSince1970)
+        let config = DoctorHistoryRun.configDirectory(home: home)
+        let history = DoctorHistoryLog.read(url: DoctorHistoryLog.url(configDirectory: config), now: seconds)
+        DoctorHistoryRun.record(
+            KeeperHistory.fixedByYou(before: items(was), after: items(now), history: history, now: seconds),
+            home: home, now: seconds)
     }
 
     /// Both ends a terminal, no agent markers, not CI (`KeysGate`).

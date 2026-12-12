@@ -299,6 +299,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var lostHooks: [HookHost] = []
     /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.
     public var checks: [DoctorMoreCheck] = []
+    /// The last 7 days of doctor history in one line; nil when nothing broke.
+    public var week: DoctorWeekSummary? = nil
 
     /// Creates a complete doctor health model.
     public init(

@@ -40,6 +40,8 @@ struct DoctorEnvironment {
     /// The rest of doctor's checks (`DoctorMoreProbes`), given rvd's
     /// answer and whether the judge is on. Nil skips them.
     var more: ((ServiceDiagnosticResult, Bool) -> DoctorMoreFacts)? = nil
+    /// The last 7 days of doctor history in one line (`DoctorHistoryRun`).
+    var week: DoctorWeekSummary? = nil
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -77,7 +79,8 @@ struct DoctorEnvironment {
                 DoctorMoreProbes.live(
                     paths: paths, pathEntries: pathEntries, install: install, diagnostics: diagnostics,
                     judgeEnabled: judgeEnabled, unattachedImageFiles: unattached)
-            }
+            },
+            week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970))
         )
     }
 
@@ -134,6 +137,8 @@ struct DoctorOutcome: Equatable, Sendable {
     var repair: DoctorRepairPlan? = nil
     /// The helper scan ran and found no stale box helper.
     var boxHelpersClean: Bool = false
+    /// What doctor found, for the keeper and doctor history.
+    var model: DoctorViewModel? = nil
 }
 
 enum DoctorRun {
@@ -227,7 +232,8 @@ enum DoctorRun {
             stderr: "",
             exitCode: model.isHealthy ? 0 : 1,
             repair: repair,
-            boxHelpersClean: clean
+            boxHelpersClean: clean,
+            model: model
         )
     }
 
@@ -330,6 +336,7 @@ enum DoctorRun {
             let superseded = model.checks.reduce(into: Set<String>()) { $0.formUnion($1.supersedes) }
             model.problems.removeAll { superseded.contains($0.id) }
         }
+        model.week = environment.week
         model.modeWord = modeWord(GuardModeResolution.resolve(
             GuardConfig.read(home: environment.home), host: nil,
             environment: ProcessInfo.processInfo.environment
