@@ -85,6 +85,12 @@ extern char **environ;
  * allow-once grant after the host had already given up. Past the cutoff the
  * hook fails closed without sending anything. */
 #define RV_EVALUATE_SEND_CUTOFF_MS 5000
+/* The hook-local door runs only after rvd failed to answer, and only when
+ * its whole RV_LOCAL_DEADLINE_MS still ends this long after the process
+ * started: inside the 15 s host shim with a margin for the reply. A door
+ * it cannot finish is not started (the evaluator's write deadline assumes
+ * the full second), and the call takes rvd's fallback. */
+#define RV_LOCAL_DOOR_LATEST_END_MS 14000
 
 struct ByteBuf {
     unsigned char *p;
@@ -1230,13 +1236,34 @@ static void deliver_reply(const char *host, struct RvHookReply *reply, struct By
     exit((int)code);
 }
 
+/* 1 when rvd's failure class is one the hook-local door may answer for:
+ * rvd absent, slow, or its connection dropped. Never INPUT (the request
+ * itself is bad), UNTRUSTED (something answered as rvd and failed its
+ * identity check) or PROTOCOL (an unreadable reply): those always deny, as
+ * impersonation must never soften. Pure. */
+static int local_door_covers(int failure) {
+    return failure == RV_HOOK_FAIL_UNREACHABLE
+        || failure == RV_HOOK_FAIL_TIMEOUT
+        || failure == RV_HOOK_FAIL_CONNECTION;
+}
+
+/* 1 when the door's full deadline still ends inside the host's budget
+ * (RV_LOCAL_DOOR_LATEST_END_MS). A missing start time never blocks. */
+static int local_door_has_time(void) {
+    if (rv_started_ms < 0) {
+        return 1;
+    }
+    return monotonic_ms() - rv_started_ms + RV_LOCAL_DEADLINE_MS <= RV_LOCAL_DOOR_LATEST_END_MS;
+}
+
 /* The hook-local door (local_eval.h, docs/architecture/hook-local-decide.md).
- * Delivers and exits only when the trusted sibling evaluator returned a
- * final verdict that is a valid reply to this request. Anything else (no
- * evaluator, untrusted, slow, crashed, escalated, malformed) returns, and
- * the caller asks rvd exactly as it does without this door: a local
- * failure is never an answer, and never a fallback class either. Home and
- * user come from the passwd entry, never the environment. */
+ * Runs only when rvd did not answer (local_door_covers). Delivers and exits
+ * only when the trusted sibling evaluator returned a final verdict that is
+ * a valid reply to this request. Anything else (no evaluator, untrusted,
+ * slow, crashed, escalated, malformed, too little time left) returns, and
+ * the caller renders rvd's failure exactly as it does without this door: a
+ * local failure is never an answer, and never a fallback class either.
+ * Home and user come from the passwd entry, never the environment. */
 static void try_local_door(const char *host, const char *request_id, struct ByteBuf *stdin_buf) {
     char path[PATH_MAX];
     char reason[64];
@@ -1245,7 +1272,7 @@ static void try_local_door(const char *host, const char *request_id, struct Byte
     struct passwd *pw;
     struct RvHookReply reply;
 
-    if (!find_sibling(RV_EVALUATOR_NAME, path, sizeof path)) {
+    if (!local_door_has_time() || !find_sibling(RV_EVALUATOR_NAME, path, sizeof path)) {
         return;
     }
     pw = getpwuid(getuid());
@@ -1314,13 +1341,15 @@ int main(int argc, char **argv) {
         fail_hook(host, RV_HOOK_FAIL_INPUT);
     }
 
-    /* The hook-local door: it exits with a final local verdict, or returns
-     * and rvd decides exactly as it would without the door. */
-    try_local_door(host, request_id, &stdin_buf);
-
     failure = hook_evaluate(request, request_len, &stdin_buf, &reply_json, &reply_len);
     free(request);
     if (failure != 0) {
+        /* rvd did not answer. The hook-local door decides with rvd's own
+         * code when it can (it exits with that verdict); what it cannot
+         * decide still takes rvd's fallback below. */
+        if (local_door_covers(failure)) {
+            try_local_door(host, request_id, &stdin_buf);
+        }
         fail_hook(host, (enum RvHookFailure)failure);
     }
 

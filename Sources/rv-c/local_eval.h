@@ -5,18 +5,19 @@
 #include <sys/types.h>
 
 /*
- * The hook-local door (docs/architecture/hook-local-decide.md). Before it
- * asks rvd, the C hook may run the sibling `rv-hook-local`, which decides
- * a call only when rvd could give no other answer and otherwise says
- * "escalate". This module spawns it and reads its one answer.
+ * The hook-local door (docs/architecture/hook-local-decide.md). When rvd
+ * does not answer (absent, slow, dropped), the C hook may run the sibling
+ * `rv-hook-local`, which decides a call only when rvd could give no other
+ * answer and otherwise says "escalate". This module spawns it and reads
+ * its one answer.
  *
  * Only RV_LOCAL_FINAL carries a reply, and only when every step held: the
  * evaluator was spawned, passed `verify` before it read a byte (Darwin
  * starts it suspended until then), answered within the deadline, exited 0,
  * and printed exactly the final tag line followed by a reply body. Every
  * other outcome (missing, untrusted, crashed, hung, killed, malformed, or
- * an explicit escalate) is RV_LOCAL_ESCALATE, and the caller then takes
- * rvd's path exactly as if this door did not exist. A local failure never
+ * an explicit escalate) is RV_LOCAL_ESCALATE, and the caller then renders
+ * rvd's failure exactly as if this door did not exist. A local failure never
  * becomes an answer.
  *
  * The evaluator gets a fixed environment (HOME, USER and LOGNAME from the
@@ -26,7 +27,8 @@
  */
 
 /* From spawn to exit. A cold evaluation measures ~40 ms; past this the
- * call goes to rvd, which still has its whole budget (rv.c send cutoff). */
+ * call takes rvd's fallback. rv.c starts the door only when this whole
+ * deadline still ends inside the host's budget. */
 #define RV_LOCAL_DEADLINE_MS 1000
 #define RV_LOCAL_OUTPUT_MAX (2 * 1024 * 1024)
 #define RV_LOCAL_FINAL_TAG "rv-hook-local/1 final\n"
