@@ -102,6 +102,21 @@ enum TermBox {
         return process.terminationStatus
     }
 
+    /// Runs `rv <agent> <arguments>` in a run's folder on this terminal and
+    /// waits for the agent to exit. Nil when it could not start.
+    static func runAgent(_ request: TermEnterRequest) -> Int32? {
+        guard let rv = Bundle.main.executablePath ?? CommandLine.arguments.first,
+            FileManager.default.fileExists(atPath: request.project)
+        else { return nil }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: rv)
+        process.arguments = [request.agent] + request.arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: request.project)
+        do { try process.run() } catch { return nil }
+        process.waitUntilExit()
+        return process.terminationStatus
+    }
+
     /// Runs one confirmed undo; the line says what came of it.
     static func undo(_ request: TermUndoRequest) -> (ok: Bool, line: String) {
         guard let target = target(project: request.project) else {

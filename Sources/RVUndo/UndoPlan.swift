@@ -24,6 +24,11 @@ public enum UndoTarget: Sendable, Equatable {
     /// as a git copy whose HEAD is that commit, so `rv undo` brings the
     /// work back on a new branch.
     case gitBranch(String)
+    /// Files outside the repository a write replaces (`cp a ~/x`, `> ~/x`,
+    /// `mv a ~/x`), absolute and not resolved past their last component.
+    /// Only those that exist as plain files when the copy is made are kept;
+    /// a new file loses nothing.
+    case outsidePaths([UndoPath])
 }
 
 /// One path a delete names.
@@ -108,6 +113,41 @@ public enum UndoPlan {
             return paths.isEmpty ? nil : .paths(paths)
         }
         return nil
+    }
+
+    /// The files outside the repository a write `analysis` names would
+    /// replace: an overwrite's targets, or a move's destination (and, when
+    /// that is a folder, the source's name in it). Only for a write rv lets
+    /// run (watch mode, or cut from the lean stop list): it is never a way
+    /// back that lets a stop run. Targets inside the repository, protected
+    /// ones and ones rv could not place are left out. Pure.
+    public static func outsideTarget(for analysis: SemanticAnalysis, cwd: String) -> UndoTarget? {
+        guard analysis.gitAction == nil, let action = analysis.filesystemAction else { return nil }
+        var paths: [UndoPath] = []
+        switch action {
+        case .overwrite(let targets):
+            paths = targets.filter(isOutside).compactMap { path(for: $0, cwd: cwd) }
+        case .move(let sources, let destination):
+            guard isOutside(destination), let into = path(for: destination, cwd: cwd) else { return nil }
+            paths = [into]
+            for source in sources {
+                let name = (UndoPlan.lexicallyNormalized(source.apparent) as NSString).lastPathComponent
+                guard name.isEmpty == false, name != "/", name.contains("$") == false else { continue }
+                paths.append(UndoPath(path: into.path == "/" ? "/" + name : into.path + "/" + name, isSecret: into.isSecret))
+            }
+        case .delete, .chmod, .create, .read:
+            return nil
+        }
+        return paths.isEmpty ? nil : .outsidePaths(paths)
+    }
+
+    /// Outside the repository, or with no repository to measure against.
+    /// A protected target stops on its own, so it is never planned.
+    private static func isOutside(_ target: FilesystemTarget) -> Bool {
+        switch target.scope {
+        case .outsideRepository, .unknown: true
+        case .insideRepository, .protectedPath: false
+        }
     }
 
     static func target(for git: GitAction) -> UndoTarget? {
