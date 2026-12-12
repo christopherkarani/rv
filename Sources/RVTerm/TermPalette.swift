@@ -59,10 +59,15 @@ public enum TermPalette {
                                              input: .enter, words: "run page details"))
             }
             if run.isRunning {
+                items.append(TermPaletteItem(key: "c", title: "Changes in \(folder)", detail: "file by file",
+                                             input: .changes, words: "diff files take back undo file"))
                 if onRun != nil, !run.facts.turns.isEmpty {
                     items.append(TermPaletteItem(key: "u", title: "Undo \(agent)'s newest turn", detail: "asks first",
                                                  input: .undo, words: "rewind turn back"))
                 }
+                items.append(TermPaletteItem(key: "U", title: "Rewind \(agent) to any turn…", detail: "shows what goes back",
+                                             input: .rewind, words: "undo turn back time"))
+                items.append(TermPaletteItem(key: "r", title: "Redo the last rewind", input: .redo, words: "undo again forward"))
             } else {
                 items.append(TermPaletteItem(key: "e", title: "Reopen \(agent)'s conversation in \(folder)",
                                              detail: TermEnter.arguments(for: agent) == nil ? "not for \(agent) yet" : nil,
@@ -160,6 +165,10 @@ extension TermInput {
         case "w": .why
         case "x": .close
         case "e": .enterAgent
+        case "c": .changes
+        case "U": .rewind
+        case "r": .redo
+        case "y": .yes
         default: nil
         }
     }

@@ -285,6 +285,16 @@ enum TermLoop {
                     state.finishEnter(ok: outcome.ok, line: outcome.line)
                     sources.refresh(&state, askBoxes: true)
                 }
+                // A box answer can ask for the next one (a file list, then
+                // the first file's diff): each is drawn for before it runs.
+                while let call = state.takeBoxCall() {
+                    draw(state, palette: palette)
+                    TermBoxCalls.perform(call, on: &state)
+                    switch call {
+                    case .restore, .rewind, .redo: sources.refresh(&state, askBoxes: true)
+                    default: break
+                    }
+                }
                 if let undo = state.takeUndo() {
                     draw(state, palette: palette)
                     let outcome = TermBox.undo(undo)

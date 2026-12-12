@@ -133,11 +133,16 @@ public enum TermRunScreen {
         } else if !run.asks.isEmpty {
             keys = [("a", "allow"), ("d", "deny"), ("esc", "back")]
         } else if run.isRunning {
-            keys = [("u", "undo turn"), ("f", state.wouldStopsOnly ? "everything" : "stops only"), ("esc", "back")]
+            keys = [("c", "changes"), ("u", "undo turn"), ("U", "rewind"), ("f", state.wouldStopsOnly ? "everything" : "stops only"),
+                    ("esc", "back")]
         } else {
             keys = [("e", "reopen"), ("h", "bring home"), ("esc", "back")]
         }
         keys.insert(("ctrl-k", "everything"), at: keys.count - 1)
+        // Narrow: ctrl-k goes first, then the keys just before esc.
+        func used(_ keys: [(String, String)]) -> Int { keys.reduce(1) { $0 + $1.0.count + 1 + $1.1.count + 2 } }
+        if used(keys) > canvas.width { keys.removeAll { $0.0 == "ctrl-k" } }
+        while used(keys) > canvas.width, keys.count > 2 { keys.remove(at: keys.count - 2) }
         var x = 1
         for (key, label) in keys {
             x = canvas.put(x, row, key, .soft, bold: true)

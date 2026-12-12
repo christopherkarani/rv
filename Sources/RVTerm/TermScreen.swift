@@ -24,6 +24,18 @@ public enum TermScreen {
             return canvas.lines()
         }
         var canvas = TermCanvas(width: width, height: height)
+        if state.changes != nil || state.rewind != nil {
+            if let page = state.changes {
+                TermChangesScreen.changes(&canvas, state, page)
+            } else if let page = state.rewind {
+                TermChangesScreen.rewind(&canvas, state, page, calendar: calendar)
+            }
+            if case .palette(let palette) = state.sheet {
+                canvas.fadeAll()
+                paletteSheet(&canvas, state, palette, bottom: height)
+            }
+            return canvas.lines()
+        }
         if let run = state.shownRun {
             TermRunScreen.page(&canvas, state, run, calendar: calendar)
             if state.sheet == .keys {

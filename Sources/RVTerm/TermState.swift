@@ -184,6 +184,14 @@ public enum TermInput: Equatable, Sendable {
     case character(Character)
     /// Backspace, in the palette's query.
     case backspace
+    /// `c`: a box run's changes, file by file.
+    case changes
+    /// `U`: rewind a box run to any turn.
+    case rewind
+    /// `r`: bring back what the last undo or rewind took back.
+    case redo
+    /// `y`: yes, to a question on screen.
+    case yes
 }
 
 /// Everything rv term draws, as a value. The command feeds it what it read
@@ -257,6 +265,12 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var homeRequest: TermHomeRequest?
     /// `rv <agent> --continue` to run in a finished run's folder, once.
     public internal(set) var enterRequest: TermEnterRequest?
+    /// The changes page (`c`), over everything else.
+    public internal(set) var changes: TermChanges?
+    /// The rewind page (`U`), over everything else.
+    public internal(set) var rewind: TermRewind?
+    /// What the command should ask or do in a box next (`takeBoxCall`).
+    public internal(set) var boxCall: TermBoxCall?
     /// Stream's agent, from the agents column; nil is every agent.
     public var agentFilter: String?
     public var streamFocus: TermStreamFocus = .rows
@@ -431,6 +445,8 @@ public struct TermState: Equatable, Sendable {
             sheet = .palette(TermPaletteState())
             return true
         }
+        if changes != nil { return pressOnChanges(input) }
+        if rewind != nil { return pressOnRewind(input) }
         if openRun != nil { return pressOnRun(input, width: width) }
         if let closing = confirmingClose {
             confirmingClose = nil
@@ -485,7 +501,14 @@ public struct TermState: Equatable, Sendable {
             if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { askToClose(run) }
         case .enterAgent:
             if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { enterAgent(run) }
-        case .palette, .character, .backspace:
+        case .changes, .rewind, .redo:
+            guard view == .glance, let run = glanceRuns[safe: glanceRunIndex] else { break }
+            switch input {
+            case .changes: openChanges(run)
+            case .rewind: openRewind(run)
+            default: redo(run)
+            }
+        case .palette, .character, .backspace, .yes:
             break
         case .why:
             if let row = TermActivity.whyRow(self) ?? recentRisk(within: TermTally.riverWindow) { sheet = .why(rowID: row.id) }
