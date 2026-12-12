@@ -1,28 +1,47 @@
 # Hook-local decide
 
-Status: Phase 2b. The C hook decides a call itself when rvd could give
-no other answer, so rvd is off the hot path for most calls. A call the
-judge scores is asked of the judge pool directly (see "The judge").
-Everything else goes to rvd exactly as before.
+Status: Phase 3a. The C hook asks rvd first, as it always has. Only when
+rvd does not answer (absent, slow, or the connection dropped) does it run
+the sibling `rv-hook-local`, which decides the call with rvd's own code
+when rvd could give no other answer. What the evaluator cannot decide
+still takes the daemon-down fallback, so a down rvd no longer stops every
+call. Chris chose this order on 12 Dec 2026 ("decide locally, only when
+down"); asking the evaluator first (Phase 2b's order) is a later step that
+needs a Mac speed check. A call the judge scores is asked of the judge
+pool directly (see "The judge"). `rv-hook-local` ships in releases beside
+the hook (install.sh, release.sh, release-assets.sh, sign-macos.sh).
 
 ## Shape
 
 ```
 host ─stdin─▶ rv (C)
-               │ 1. spawn sibling rv-hook-local (pinned, sanitized, 1 s)
-               │      final  ──▶ validate reply ──▶ print, exit
-               │      escalate / timeout / crash / untrusted / garbage
+               │ 1. today's XPC (macOS) / Unix socket (Linux) path to rvd
+               │      answered ──▶ validate reply ──▶ print, exit
+               │      UNREACHABLE / TIMEOUT / CONNECTION
                ▼
-             2. today's XPC (macOS) / Unix socket (Linux) path to rvd,
-                today's fallbacks (RV_HOOK_WHEN_DOWN, observe step-aside)
+             2. spawn sibling rv-hook-local (pinned, sanitized, 1 s), only
+                when its whole second still ends 14 s after the hook started
+                    final ──▶ validate reply ──▶ print, exit
+                    escalate / timeout / crash / untrusted / garbage
+               ▼
+             3. today's fallbacks (RV_HOOK_WHEN_DOWN, observe step-aside)
 ```
+
+UNTRUSTED (something answered as rvd and failed its identity check),
+PROTOCOL (an unreadable reply) and INPUT never reach the door: they always
+deny, as impersonation must never soften.
+
+A call rvd timed out on may still be finishing inside rvd; if the
+evaluator then answers it too, both write the call's audit and log rows.
+That double row is the price of answering at all, and only happens on a
+call the hook had already given up on.
 
 - `Sources/rv-hook-local/main.swift`: a thin executable over
   `LocalHookCommand` (RVService).
 - `Sources/RVService/LocalHookDecider.swift`: the decision.
 - `Sources/rv-c/local_eval.{h,c}`: spawn, verify, deadline, framing.
 - `Sources/rv-c/daemon_trust.c` `rv_verify_local_evaluator`: peer trust.
-- `Sources/rv-c/rv.c` `try_local_door`: wiring; the reply goes through
+- `Sources/rv-c/rv.c` `try_local_door` (after `hook_evaluate` fails, `local_door_covers`): wiring; the reply goes through
   the same `accept_reply` (request id, semver major) and `deliver_reply`
   as rvd's.
 

@@ -12,6 +12,9 @@ public enum UndoRestoreOutcome: Sendable, Equatable {
     /// Files put back where nothing is now; `leftInPlace` already existed
     /// and were left alone (their copy stays in the store).
     case files(restored: Int, leftInPlace: [String])
+    /// Files outside the repository put back where they were; the agent's
+    /// version of each, when one was there, renamed beside it.
+    case putBack([UndoPutBack])
 }
 
 /// Why a restore did not run. Each reads as one line.
@@ -25,6 +28,11 @@ public enum UndoRestoreRefusal: Error, Sendable, Equatable {
     /// The manifest is not in the shape rv writes (any process running as
     /// the person can edit it): nothing from it is used.
     case notOurs
+    /// An outside copy's record names a path rv never writes to (a
+    /// secrets file, rv's own folder, a `.git` folder, a relative path).
+    case oddPath(String)
+    /// Some outside files went back (these), then one could not.
+    case partly([String], String)
 
     public var note: String {
         switch self {
@@ -35,6 +43,9 @@ public enum UndoRestoreRefusal: Error, Sendable, Equatable {
         case .gitFailed(let what): "git could not restore it (\(what)). Nothing was overwritten."
         case .io(let what): "Could not restore \(what). Nothing was overwritten."
         case .notOurs: "This copy's record was changed after rv wrote it, so rv will not restore it."
+        case .oddPath(let path): "This copy points at \(path), where rv never puts a file back."
+        case .partly(let paths, let why):
+            "Put back \(paths.joined(separator: ", ")), then stopped: \(why) Nothing was overwritten."
         }
     }
 }
@@ -48,6 +59,9 @@ public enum UndoRestore {
         timeZone: TimeZone = .current, git: URL? = UndoGit.locate()
     ) throws(UndoRestoreRefusal) -> UndoRestoreOutcome {
         guard isWellFormed(manifest) else { throw .notOurs }
+        // A copy of files outside any repository goes back where it came
+        // from, whichever folder `rv undo` runs in.
+        if manifest.kind == .outside { return .putBack(try UndoOutside.restore(manifest, from: store)) }
         guard UndoKeeper.realPath(repository) == UndoKeeper.realPath(manifest.repoRoot) else {
             throw .otherRepository(manifest.repoRoot)
         }
@@ -62,6 +76,8 @@ public enum UndoRestore {
                 now: now, timeZone: timeZone))
         case .files:
             return try restoreFiles(manifest, from: store)
+        case .outside:
+            throw .notOurs
         }
     }
 
@@ -70,8 +86,13 @@ public enum UndoRestore {
     /// revision expression or an option), and plain relative paths, none
     /// inside `.git` (where a restored file would be a hook or config).
     static func isWellFormed(_ manifest: UndoManifest) -> Bool {
-        guard manifest.schema == UndoManifest.schema, UndoStore.isID(manifest.id),
-            manifest.repoRoot.hasPrefix("/")
+        guard manifest.schema == UndoManifest.schema, UndoStore.isID(manifest.id) else { return false }
+        if manifest.kind == .outside {
+            // Outside copies: no repository, no git, plain absolute paths.
+            return manifest.repoRoot.isEmpty && manifest.git == nil
+                && manifest.paths.allSatisfy(UndoOutside.isPlainAbsolutePath)
+        }
+        guard manifest.repoRoot.hasPrefix("/")
         else { return false }
         if let git = manifest.git {
             guard UndoGit.isObjectID(git.head), git.stash.map(UndoGit.isObjectID) ?? true
