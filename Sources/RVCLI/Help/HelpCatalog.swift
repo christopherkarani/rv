@@ -1138,6 +1138,7 @@ enum HelpCatalog {
         sections: [
             HelpSection(heading: "Usage", rows: [
                 HelpRow(name: "rv unlock <code>"),
+                HelpRow(name: "rv unlock <code> --always"),
                 HelpRow(name: "rv unlock mint -- <command>"),
                 HelpRow(name: "rv unlock list"),
                 HelpRow(name: "rv unlock clear"),
@@ -1150,6 +1151,10 @@ enum HelpCatalog {
                 HelpRow(
                     name: "redeem",
                     description: "Lets exactly that command run once; the agent then retries it"
+                ),
+                HelpRow(
+                    name: "--always",
+                    description: "Also always allows exactly that command (same words, paths and flags) in the repo the stop came from, after Touch ID or your password. Never for a stop that loses work or rewrites a shared branch"
                 ),
                 HelpRow(
                     name: "expiry",
@@ -1167,6 +1172,7 @@ enum HelpCatalog {
         ],
         examples: [
             "rv unlock a1b2c3",
+            "rv unlock a1b2c3 --always",
             "rv unlock mint -- git reset --hard",
         ]
     )

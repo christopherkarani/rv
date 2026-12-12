@@ -251,7 +251,8 @@ struct AllowlistList: AsyncParsableCommand {
                     case .rule(let ruleID):
                         ctx.writeStdout("rule \(DisplayedText.field(ruleID.rawValue)) — \(DisplayedText.field(entry.reason))\(mark)\n")
                     case .exactCommand(let command):
-                        ctx.writeStdout("exact \(DisplayedText.field(command.rawValue)) — \(DisplayedText.field(entry.reason))\(mark)\n")
+                        let scope = entry.repo.map { " in \(DisplayedText.field($0))" } ?? ""
+                        ctx.writeStdout("exact \(DisplayedText.field(command.rawValue))\(scope) — \(DisplayedText.field(entry.reason))\(mark)\n")
                     }
                 }
             }
