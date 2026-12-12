@@ -162,7 +162,6 @@ extension TermInput {
         case "l": .right
         case "f": .filter
         case "?": .keys
-        case "G": .startGuarding
         case "a": .allow
         case "d": .deny
         case "q": .quit

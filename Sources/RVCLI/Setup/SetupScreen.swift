@@ -427,6 +427,14 @@ struct SetupScreen: SetupPhases {
         steps.verdict("\(ink.name(who)) \(what) \(ink.detail(Ink.timing(seconds)))")
     }
 
+    /// `◐ Watch mode is gone. …` with its grey line: a stored watch mode
+    /// was moved to the one posture, or `--observe` asked for it.
+    mutating func watchModeGone() {
+        steps.line()
+        steps.line("\(ink.watched) \(SetupRun.watchModeGone)")
+        steps.line("  \(ink.detail(SetupRun.watchModeGoneDetail))")
+    }
+
     /// Amber one-time steps (Codex's trust), then the next steps.
     mutating func after(_ findings: SetupFindings) {
         if story == .check, findings.changes.isEmpty == false || findings.partial {

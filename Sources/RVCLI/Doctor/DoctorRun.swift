@@ -348,18 +348,22 @@ enum DoctorRun {
         }
         model.week = environment.week
         model.rvdHealth = environment.rvdHealth
-        model.modeWord = modeWord(GuardModeResolution.resolve(
-            GuardConfig.read(home: environment.home), host: nil,
-            environment: ProcessInfo.processInfo.environment
-        ))
+        let config = GuardConfig.read(home: environment.home)
+        model.modeWord = modeWord(
+            GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
+            paused: config.activePause(at: Date()) != nil)
         return model
     }
 
-    /// Q1's mode words: `guarding` blocks, `watching` logs what rv would stop.
-    static func modeWord(_ mode: GuardMode) -> String {
+    /// rv's one posture, `guarding`. Watch mode is gone (0.4.0): the owner's
+    /// `rv pause` reads `paused`, and a watch mode still stored from before
+    /// says it is not guarding and what moves it.
+    static let notGuarding = "not guarding (rv setup fixes it)"
+
+    static func modeWord(_ mode: GuardMode, paused: Bool = false) -> String {
         switch mode {
         case .enforce: CommandVocabulary.PlannedWord.guarding
-        case .observe: CommandVocabulary.PlannedWord.watching
+        case .observe: paused ? "paused" : notGuarding
         }
     }
 
