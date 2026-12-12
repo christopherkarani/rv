@@ -249,7 +249,10 @@ private func processArguments() -> [String] {
         defer { try? FileManager.default.removeItem(at: box.root) }
         let bashrc = box.home.appendingPathComponent(".bashrc")
         try "alias ll='ls -l'".write(to: bashrc, atomically: true, encoding: .utf8)
-        let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/usr/bin/bash"])
+        // A Linux install needs rvd's runtime directory; a macOS runner has no /run/user.
+        let runtime = box.root.appendingPathComponent("runtime")
+        try FileManager.default.createDirectory(at: runtime, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let run = try box.run(try box.stage("0.4.0"), ["SHELL": "/usr/bin/bash", "XDG_RUNTIME_DIR": runtime.path])
         #expect(run.status == 0, "\(run.stderr)")
         #expect(run.stdout.hasPrefix("rv 0.4.0 · Linux · x86_64\n"), "\(run.stdout)")
         #expect(run.stdout.contains("  added it to PATH in ~/.bashrc"), "\(run.stdout)")
