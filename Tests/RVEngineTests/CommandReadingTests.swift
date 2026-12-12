@@ -53,6 +53,9 @@ struct CommandReadingTests {
             #"G=gui/$(id -u)"#,
             #"f=$(ls -d *x*)/y.jsonl"#,
             #"swift test --filter "A.Box|B.Work[s]pace""#,
+            // A quoted heredoc body is data to the reader.
+            "cat > /repo/h.py <<'EOF'\nimport re\nX=re.compile(r'^(a|b)$'); $(x)\nEOF",
+            #"for n in a b; do python3 -I -c "import json;print('$n',{k:round(v,1) for k,v in {}.items()})"; done"#,
         ]
     )
     func quotedPieceIsNoCommand(raw: String) {
@@ -66,6 +69,21 @@ struct CommandReadingTests {
             "$CMD push", "$(echo git) push", "`echo git` push", "echo a; $CMD push",
             "echo a;$CMD push", "cat x | $CMD", "sh -c 'echo a; $CMD -o /x'",
             "sudo $CMD push", "[c]url -o /tmp/x http://h", "X=1 $(echo rm) -rf /tmp/x",
+            // A wrapper that runs its quoted word as shell: the word is code.
+            "flock /tmp/l -c 'true; $(printf rm) -rf ~/Documents'",
+            "watch -n1 'true; $(printf rm) -rf ~/Documents'",
+            "script -qc 'true; $(printf rm) -rf ~/Documents' /dev/null",
+            "tmux new-session -d 'true; $(printf rm) -rf ~/Documents'",
+            "su -c 'true; $(printf rm) -rf ~/Documents'",
+            "parallel ::: 'true; $(printf rm) -rf ~/Documents'",
+            "entr -s 'true; $(printf rm) -rf ~/Documents'",
+            "expect -c 'spawn sh -c {true; $(printf rm) -rf ~/Documents}'",
+            "busybox sh -c 'true; $(printf rm) -rf ~/Documents'",
+            "flock /tmp/l -c 'true; `printf rm` -rf ~/Documents'",
+            "export R=rm; flock /tmp/l -c 'true; $R -rf ~/Documents'",
+            #"python3 -c 'import os; os.system("true; $(printf rm) -rf ~/Documents")'"#,
+            "sed -n '1e true; $(printf rm) -rf ~/Documents' f",
+            "gh api x --paginate 'true; $(printf rm) -rf ~/Documents'",
         ]
     )
     func dynamicHeadFailsClosed(raw: String) {
@@ -85,6 +103,28 @@ struct CommandReadingTests {
     )
     func gitStreamPlumbing(raw: String, expected: GitAction) {
         #expect(analyzeGit(ShellCommand(rawValue: raw)) == .git(expected), "\(raw)")
+    }
+
+    /// The view drops quotes, so a quoted `'>'` would read there as the
+    /// shell's redirect and take the next word with it: git receives both.
+    @Test(
+        "a quoted redirect is a git word",
+        arguments: [
+            ("git clean '>' -fdx .", "git clean ."),
+            ("git clean -d '>' -f .", "git clean -d ."),
+            ("git clean 'x>' -fdx .", "git clean ."),
+            (#"git clean "<" -ffdx ."#, "git clean ."),
+            ("git reset '>' --hard", "git reset"),
+            ("git push origin HEAD:main '>' --force", "git push origin HEAD:main"),
+            (#"git push origin "x>" --mirror"#, "git push origin"),
+        ]
+    )
+    func quotedRedirectIsGitWord(raw: String, misread: String) {
+        let parsed = analyzeGit(ShellCommand(rawValue: raw))
+        #expect(parsed != analyzeGit(ShellCommand(rawValue: misread)), "\(raw) read as \(misread)")
+        let view = Normalize.matchingView(of: raw).rawValue
+        let misreading = analyzeGit(ShellCommand(rawValue: misread)).gitAction
+        #expect(parseGitSegments(view, raw: raw, context: .empty).contains { $0 == misreading } == false)
     }
 
     @Test("a push behind stream plumbing still parses as a push")

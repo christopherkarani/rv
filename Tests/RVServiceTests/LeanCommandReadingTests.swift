@@ -32,6 +32,8 @@ struct LeanCommandReadingTests {
             "kill $(cat /tmp/rv-read-none.pids) 2>/dev/null; true",
             #"(echo hi > /tmp/rv-read-b.log 2>&1; echo "exit=$?" >> /tmp/rv-read-b.log)"#,
             "L=/tmp/rv-read-l && (echo a > $L/a.log 2>&1; echo b >> $L/a.log)",
+            // `python3 -c` code that runs nothing: python reads its pieces, the shell none.
+            #"for n in a b; do python3 -I -c "import json;print('$n',{k:round(v,1) for k,v in {}.items()})"; done"#,
         ]
     )
     func runs(command: String) async throws {
@@ -63,6 +65,40 @@ struct LeanCommandReadingTests {
             "(echo hi > /tmp/rv-read-c.log 2>&1; rm -rf ~)",
             "(cd /tmp && rm -rf ~/proj) 2>&1 | tail -1",
             "(echo a; cp /dev/zero /dev/sda)",
+            // A variable rv cannot be sure of keeps its stop.
+            "HOME=/tmp/rv-read-safe\r rm -rf $HOME",
+            "X=/tmp/rv-read-safe; printf -vX %s ~; rm -rf $X",
+            "X=/tmp/rv-read-safe; compgen -VX ~; rm -rf $X",
+            "X=/tmp/rv-read-safe; print -vX ~; rm -rf $X",
+            "X=/tmp/rv-read-safe; wait -pX; rm -rf $X",
+            "X=/tmp/rv-read-safe; : ${X::=/home}; rm -rf $X",
+            "X=/tmp/rv-read-safe; rm -rf $X:h/..",
+            "X=/tmp/rv-read-safe/a/b; rm -rf $X:h:h:h",
+            "X=/tmp/rv-read-safe/link; rm -rf $X:A",
+            "X=/tmp/rv-read-safe/link; rm -rf $X:a",
+            // A quoted word a wrapper runs as shell is code.
+            "flock /tmp/rv-l -c 'true; $(printf rm) -rf ~/Documents'",
+            "watch -n1 'true; $(printf rm) -rf ~/Documents'",
+            "script -qc 'true; $(printf rm) -rf ~/Documents' /dev/null",
+            "tmux new-session -d 'true; $(printf rm) -rf ~/Documents'",
+            "su -c 'true; $(printf rm) -rf ~/Documents'",
+            "parallel ::: 'true; $(printf rm) -rf ~/Documents'",
+            "entr -s 'true; $(printf rm) -rf ~/Documents'",
+            "expect -c 'spawn sh -c {true; $(printf rm) -rf ~/Documents}'",
+            "busybox sh -c 'true; $(printf rm) -rf ~/Documents'",
+            "flock /tmp/rv-l -c 'true; `printf rm` -rf ~/Documents'",
+            "export R=rm; flock /tmp/rv-l -c 'true; $R -rf ~/Documents'",
+            // `python3 -c` code that may run a shell is code.
+            #"python3 -c 'import os; os.system("true; $(printf rm) -rf ~/Documents")'"#,
+            #"for n in a; do python3 -c "import subprocess;subprocess.run('true; $(printf rm) -rf ~/Documents',shell=True)"; done"#,
+            // A quoted redirect is git's word, not the shell's.
+            "git clean '>' -fdx .",
+            "git clean -d '>' -f .",
+            "git clean 'x>' -fdx .",
+            #"git clean "<" -ffdx ."#,
+            "git reset '>' --hard",
+            "git push origin HEAD:main '>' --force",
+            #"git push origin "x>" --mirror"#,
         ]
     )
     func stops(command: String) async throws {

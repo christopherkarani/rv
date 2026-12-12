@@ -377,3 +377,20 @@ public func directoryAfter(_ segments: [String], workingDirectory: String?, home
     }
     return tracker.working
 }
+
+/// The dynamic or glob command heads of `command` as the chain reader sees
+/// them (`$(printf rm)`, `$R`, `[c]url`): the words a fail-closed claim
+/// (C-F7) names as its target. A caller that cuts writes must never cut
+/// such a claim: it is a program rv cannot name, not a path.
+package func dynamicSegmentHeads(_ command: ShellCommand) -> Set<String> {
+    let pieces = splitSegments(chainSegmentView(of: command)).flatMap { piece -> [String] in
+        let (values, tail) = ShellPipeline.splitAssignmentPrefixValues(piece)
+        return values.flatMap(splitSegments) + splitSegments(tail)
+    }
+    return Set(pieces.flatMap(peeledSegments).compactMap { segment in
+        guard let head = tokenizeFilesystemWords(segment).first,
+              isDynamicToken(head) || isGlobBraceHead(head)
+        else { return nil }
+        return head
+    })
+}
