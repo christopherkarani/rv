@@ -876,7 +876,7 @@ public struct GatedEvaluate: Sendable {
         if guardMode == .observe,
            case .enforce(let floored) = ObserveFloor.rule(
                evaluated, door: door.observeFloor,
-               context: ObserveFloor.Context(home: home, cwd: cwd, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now))
+               context: ObserveFloor.Context(home: home, cwd: cwd, now: now, segmentVerdict: segmentVerdict(door, cwd: cwd, home: home, now: now))
            )
         {
             result = floored

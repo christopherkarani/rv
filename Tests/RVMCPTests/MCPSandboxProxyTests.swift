@@ -56,7 +56,10 @@ struct MCPSandboxProxyTests {
         MCPSandbox.track(first, server: server)
         #expect(Self.accepts(firstPort))
         MCPSandbox.track(second, server: server)
-        #expect(Self.accepts(firstPort) == false)
+        // Stopped means stop() ran: a stopped proxy reports port 0. Whether
+        // something still answers on firstPort is not the proxy's doing: on
+        // a busy test run another suite's proxy can bind that freed port.
+        #expect(first.port == 0)
         #expect(Self.accepts(secondPort))
         #expect(MCPSandbox.proxies.withLock { $0.filter { $0.server == server }.count } <= 1)
     }
@@ -68,7 +71,7 @@ struct MCPSandboxProxyTests {
         let theirs = "proxy-theirs-\(UUID().uuidString)"
         let first = Self.proxy()
         let second = Self.proxy()
-        guard case .success(let firstPort) = first.start(), case .success(let secondPort) = second.start() else {
+        guard case .success = first.start(), case .success(let secondPort) = second.start() else {
             Issue.record("a proxy did not start")
             return
         }
@@ -79,7 +82,7 @@ struct MCPSandboxProxyTests {
         MCPSandbox.track(first, server: mine)
         MCPSandbox.track(second, server: theirs)
         MCPSandbox.stopProxies(server: mine)
-        #expect(Self.accepts(firstPort) == false)
+        #expect(first.port == 0)  // stopped; the freed port may be another suite's by now
         #expect(Self.accepts(secondPort))
         #expect(MCPSandbox.proxies.withLock { $0.contains { $0.server == mine } } == false)
         #expect(MCPSandbox.proxies.withLock { $0.contains { $0.server == theirs } })
@@ -114,8 +117,8 @@ struct MCPSandboxProxyTests {
             Issue.record("expected the plan to fail: \(planned)")
             return
         }
-        let port = try #require(started.withLock { $0?.port })
-        #expect(Self.accepts(port) == false)
+        let proxy = try #require(started.withLock { $0?.proxy })
+        #expect(proxy.port == 0)  // stopped; the freed port may be another suite's by now
         #expect(MCPSandbox.proxies.withLock { $0.contains { $0.server == server } } == false)
     }
 }
