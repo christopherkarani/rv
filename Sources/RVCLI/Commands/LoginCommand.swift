@@ -50,11 +50,11 @@ struct LoginProvider: Equatable, Sendable {
         String(decoding: value, as: UTF8.self).hasPrefix("sk-ant-") ? anthropic : agentLogin(.codex)
     }
 
-    /// Pi's provider keys: connected by name (`rv login connect groq`),
-    /// kept out of `rv login list`, which lists app and agent logins.
+    /// Pi's provider keys: connected by name (`rv auth login groq`),
+    /// kept out of `rv auth`, which lists app and agent logins.
     static let pi: [LoginProvider] = piKeys(after: all)
 
-    /// One login per Pi provider key rv routes (`rv login connect groq`),
+    /// One login per Pi provider key rv routes (`rv auth login groq`),
     /// pinned to the provider's host with Pi's model paths only. A key
     /// another login already holds (OpenAI for Codex, Gemini for agy) is
     /// left to that login.

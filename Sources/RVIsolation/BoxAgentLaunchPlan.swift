@@ -5,8 +5,13 @@ import Foundation
 /// own sandbox would only stand between the user and the work.
 ///
 /// Flags as each CLI documents them (checked 2026-12-08):
-/// - Claude Code: `--dangerously-skip-permissions` (the same as
-///   `--permission-mode bypassPermissions`).
+/// - Claude Code: `permissions.defaultMode: bypassPermissions` in the box
+///   home's settings (`modeFiles`), not the flag: Claude's exit hint
+///   ("Resume this session with: claude ... --resume <id>") repeats its
+///   launch flags, and a host copy of that line would run unboxed with no
+///   prompts. A mode the user passes on the command line still wins. Only
+///   the Linux micro-VM always stages that home, so elsewhere Claude keeps
+///   the flag.
 /// - Codex: `--dangerously-bypass-approvals-and-sandbox`, a global flag
 ///   ("avoid ... unless you are inside a dedicated sandbox VM": rv's box
 ///   is that VM).
@@ -24,15 +29,18 @@ import Foundation
 ///   pi.dev through rv's egress at start.
 public enum BoxAgentMode {
     /// The flag that turns the agent's prompts and own sandbox off; nil
-    /// for Pi, which has none.
-    public static func noPromptFlag(_ agent: BoxAgentLogin) -> String? {
-        agent == .pi ? nil : startFlag(agent)
+    /// for Pi, which has none, and for Claude when rv stages its box home
+    /// (`homeStaged`), whose settings do it; without a staged home the
+    /// flag is the only way.
+    public static func noPromptFlag(_ agent: BoxAgentLogin, homeStaged: Bool = true) -> String? {
+        agent == .pi ? nil : startFlag(agent, homeStaged: homeStaged)
     }
 
-    /// The flag rv puts first in a session's argv.
-    static func startFlag(_ agent: BoxAgentLogin) -> String {
+    /// The flag rv puts first in a session's argv, if any.
+    static func startFlag(_ agent: BoxAgentLogin, homeStaged: Bool) -> String? {
         switch agent {
-        case .claude, .agy: "--dangerously-skip-permissions"
+        case .claude: homeStaged ? nil : "--dangerously-skip-permissions"
+        case .agy: "--dangerously-skip-permissions"
         case .codex: "--dangerously-bypass-approvals-and-sandbox"
         case .opencode: "--auto"
         case .pi: "--offline"
@@ -81,7 +89,7 @@ public enum BoxAgentMode {
     /// The agent's argv in the box: the no-prompt flag first, then the
     /// user's words unchanged. Nothing is added when the user chose a mode,
     /// asked for help or a version, or ran a housekeeping subcommand.
-    public static func arguments(_ agent: BoxAgentLogin, user: [String]) -> [String] {
+    public static func arguments(_ agent: BoxAgentLogin, user: [String], homeStaged: Bool = true) -> [String] {
         let words = user.prefix { $0 != "--" }
         let chosen = modeFlags(agent)
         if words.contains(where: { word in
@@ -90,9 +98,10 @@ public enum BoxAgentMode {
             return user
         }
         if let first = user.first, housekeeping(agent).contains(first) { return user }
+        guard let flag = startFlag(agent, homeStaged: homeStaged) else { return user }
         // OpenCode's `run` takes the flag as its own, after the word.
-        if agent == .opencode, user.first == "run" { return ["run", startFlag(agent)] + user.dropFirst() }
-        return [startFlag(agent)] + user
+        if agent == .opencode, user.first == "run" { return ["run", flag] + user.dropFirst() }
+        return [flag] + user
     }
 }
 
@@ -340,6 +349,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         case .claude:
             var settings = object(".claude/settings.json")
             settings["skipDangerousModePermissionPrompt"] = true
+            var permissions = settings["permissions"] as? [String: Any] ?? [:]
+            permissions["defaultMode"] = "bypassPermissions"
+            settings["permissions"] = permissions
             var state = object(".claude.json")
             state["hasCompletedOnboarding"] = true
             if let project {
