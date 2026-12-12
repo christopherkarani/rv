@@ -240,13 +240,14 @@ struct LocalControlBoundaryTests {
         #expect(settings != #"{"schema_version":1}"#, "setup wired the isolated HOME's muse")
     }
 
-    @Test func observeSetupWarnsThatADownServiceLeavesCommandsUnchecked() async throws {
-        // Under observe a dead rvd no longer blocks: hooks step aside, so the
-        // warning must say commands run unchecked, not that they block.
+    @Test func observeSetupInstallsInTheOnePosture_soADownServiceBlocks() async throws {
+        // Watch mode is gone (0.4.0): `--observe` installs in the one
+        // posture, so a dead rvd blocks and the warning says so.
         let (outcome, _) = try await wiredSetupOutcome(serviceUp: false, observe: true)
         #expect(outcome.exitCode == 0)
-        #expect(outcome.stderr.contains(SetupServiceWarning.observeText))
-        #expect(!outcome.stderr.contains(SetupServiceWarning.text))
+        #expect(outcome.stderr.contains("Watch mode is gone."))
+        #expect(outcome.stderr.contains(SetupServiceWarning.text))
+        #expect(!outcome.stderr.contains(SetupServiceWarning.observeText))
         #expect(SetupServiceWarning.observeText.contains("rv doctor"))
     }
 

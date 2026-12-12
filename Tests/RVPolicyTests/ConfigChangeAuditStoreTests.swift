@@ -59,12 +59,16 @@ struct ConfigChangeAuditStoreTests {
         let store = HostModeStore(configDirectory: directory)
         try store.save(.observe, for: .claude)
         try store.save(.block, for: .claude)
-        try store.saveGlobalObserve()
-        try store.saveGlobalObserve()
+        try store.save(.observe, for: .cursor)
+        // Watch mode is gone (0.4.0): setup removes the observe entries,
+        // each recorded; a second pass finds nothing to record.
+        #expect(try store.retireObserve())
+        #expect(try store.retireObserve() == false)
         let events = changes(directory)
-        #expect(events.map(\.subject) == ["guard.hosts.claude", "guard.hosts.claude", "guard.mode"])
-        #expect(events.map { $0.detail["prior"] ?? "" } == ["unset", "observe", "unset"])
-        #expect(events.map { $0.detail["new"] ?? "" } == ["observe", "block", "observe"])
+        #expect(events.map(\.subject)
+            == ["guard.hosts.claude", "guard.hosts.claude", "guard.hosts.cursor", "guard.hosts.cursor"])
+        #expect(events.map { $0.detail["prior"] ?? "" } == ["unset", "observe", "unset", "observe"])
+        #expect(events.map { $0.detail["new"] ?? "" } == ["observe", "block", "observe", "unset"])
         #expect(events.allSatisfy { $0.detail["authorized_by"] == "none" })
     }
 
@@ -86,9 +90,6 @@ struct ConfigChangeAuditStoreTests {
         #expect(store.loadMachine() == .strict)
         #expect(throws: ConfigChangeUnrecorded.self) {
             try HostModeStore(configDirectory: directory).save(.off, for: .cursor)
-        }
-        #expect(throws: ConfigChangeUnrecorded.self) {
-            try HostModeStore(configDirectory: directory).saveGlobalObserve()
         }
         #expect(HostModeStore(configDirectory: directory).read() == .entries([:]))
     }

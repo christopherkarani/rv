@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVFileStore
 import RVHistory
 
 /// What `config.json` stores under `guard.hosts` (`HostModeStore.read`).
@@ -151,13 +152,35 @@ public struct HostModeStore: Sendable {
         ISO8601DateFormatter().string(from: date)
     }
 
-    /// Writes the machine-wide `guard.mode: observe` (`rv setup --observe`).
-    /// Stored `guard.hosts` entries, and every other key, are kept; the
-    /// same refusal as `save` applies.
-    public func saveGlobalObserve() throws {
-        let setting = MachineConfigJSON.Setting(
-            keyPath: ["guard", "mode"], describe: Self.describe, direction: { _, _ in .loosening })
-        try MachineConfigJSON.set(.string("observe"), for: setting, in: configFile)
+    /// Drops every stored watch posture (0.4.0 has one posture): a
+    /// `guard.mode` of observe, nested or flat, and each `guard.hosts`
+    /// entry of observe. `off` entries, `guard.pause` and every other key
+    /// are kept. Each removal records `config.changed` as a tightening.
+    /// Returns true when something was removed. A file `readGuardConfig`
+    /// cannot read is left alone (`OwnerConfigWriteError.unreadable`).
+    public func retireObserve() throws -> Bool {
+        guard var config = readGuardConfig() else { throw OwnerConfigWriteError.unreadable }
+        var removed = false
+        // The nested key outranks the flat one, so a flat observe under a
+        // nested observe shows only once the nested one is gone.
+        for _ in 0..<2 where config.mode == .observe {
+            let nested = MachineConfigJSON.load(from: configFile)["guard"]?["mode"]?.string
+            let keyPath = nested?.isEmpty == false ? ["guard", "mode"] : ["guard.mode"]
+            let setting = MachineConfigJSON.Setting(
+                keyPath: keyPath, describe: Self.describe, direction: { _, _ in .tightening })
+            try MachineConfigJSON.set(nil, for: setting, in: configFile)
+            removed = true
+            guard let reread = readGuardConfig() else { throw OwnerConfigWriteError.unreadable }
+            config = reread
+        }
+        for host in HookHost.allCases where config.hosts[host] == .observe {
+            let setting = MachineConfigJSON.Setting(
+                keyPath: ["guard", "hosts", host.rawValue], describe: Self.describe,
+                direction: { _, _ in .tightening })
+            try MachineConfigJSON.set(nil, for: setting, in: configFile)
+            removed = true
+        }
+        return removed
     }
 
     /// A stored mode as the audit trail reads it: its string, else `unset`.

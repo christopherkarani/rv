@@ -1509,17 +1509,18 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
     }
 }
 
-@Test func setup_rvdDownUnderObserveSaysEarlierHooksRunUnchecked() throws {
-    // An observe hook steps aside while rvd is unreachable, so "blocked"
-    // would be false: the already-wired agents run unchecked instead.
+@Test func setup_rvdDown_movesAStoredWatchModeFirst_soEarlierHooksBlock() throws {
+    // Watch mode is gone (0.4.0): setup moves a stored observe to the one
+    // posture before the service step, so with rvd down the hooks already
+    // wired block, and the message says so rather than "run unchecked".
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
         let rv = home.appendingPathComponent(".local/bin/rv")
         try makeExecutable(rv, contents: "#!/bin/sh\n")
         try makeExecutable(home.appendingPathComponent(".local/bin/rv-cli"), contents: "#!/bin/sh\n")
         #expect(SetupRun.setup(env(home: home, launchctl: launchctl, rvPath: rv.path)).exitCode == 0)
-        try HostModeStore(configDirectory: URL(fileURLWithPath: layout.configDirectory, isDirectory: true))
-            .saveGlobalObserve()
+        try Data(#"{"guard":{"mode":"observe"}}"#.utf8)
+            .write(to: URL(fileURLWithPath: layout.configDirectory).appendingPathComponent("config.json"))
 
         var environment = env(home: home, launchctl: launchctl, rvPath: rv.path)
         environment.serviceAnswers = { false }
@@ -1527,8 +1528,10 @@ final class GuiMissUserOKLaunchctl: LaunchctlApplying {
         #expect(outcome.exitCode == EX_TEMPFAIL)
         #expect(outcome.stderr.contains(
             "hooks already wired before this run (grok) were left in place, "
-                + "so in observe mode those agents' tool calls run unchecked until rvd answers"))
-        #expect(!outcome.stderr.contains("blocked until rvd answers"))
+                + "so those agents are blocked until rvd answers"))
+        #expect(!outcome.stderr.contains("run unchecked"))
+        let stored = try Data(contentsOf: URL(fileURLWithPath: layout.configDirectory).appendingPathComponent("config.json"))
+        #expect(GuardConfig(jsonData: stored).mode == nil)
     }
 }
 

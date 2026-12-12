@@ -30,12 +30,13 @@ enum TermGlance {
         }
         let footerRows = TermActivity.height + 1
         let listBottom = bottom - footerRows
-        if groups.all.isEmpty {
-            TermScreen.guardOfferCard(&canvas, state, y: &y, bottom: bottom)
-        } else if width >= splitWidth {
-            split(&canvas, state, groups, y: y, bottom: listBottom)
-        } else {
-            stacked(&canvas, state, groups, y: y, bottom: listBottom)
+        // No runs: the headline and the pulse say it all.
+        if groups.all.isEmpty == false {
+            if width >= splitWidth {
+                split(&canvas, state, groups, y: y, bottom: listBottom)
+            } else {
+                stacked(&canvas, state, groups, y: y, bottom: listBottom)
+            }
         }
         TermActivity.draw(&canvas, state, y: bottom - TermActivity.height)
     }

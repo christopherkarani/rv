@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- One posture: watch mode is gone. `rv setup` (fresh, upgrade or repair) moves a stored `guard.mode: observe` or `guard.hosts.<agent>: observe` to guarding, keeps `off` entries, records each change in the audit trail, and says once `◐ Watch mode is gone. rv now stops only what can't be taken back.` with `To loosen rv for a while: rv pause 10m, 30m or 1h` under it. An organization gate's config and a config rv can't read are left as they are. `rv watch <agent>` changes nothing and points at `rv pause`; bare `rv guard` says every agent is guarded; `rv guard <agent>` still sets the agent to block. `rv setup --observe` and `RV_INSTALL_MODE=observe` still run, install in the one posture and say so. None of these are in help any more. rv term drops the start-guarding card and its `G` key, and `rv doctor` says `guarding`, `paused`, or `not guarding (rv setup fixes it)`, never `watching`. `rv pause` is unchanged.
+
 ## [0.3.1] - 2026-12-12
 
 ### Changed

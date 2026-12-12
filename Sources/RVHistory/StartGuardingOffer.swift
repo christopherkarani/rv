@@ -3,8 +3,11 @@ import RVDomain
 
 /// C6 "Start guarding, with receipts": what guarding would have changed
 /// over the week, and the agents one word would guard (v2 Reimagined,
-/// scene 06). A value; `rv guard` prints it, and rv term's Needs you can
-/// show the same card.
+/// scene 06). A value.
+///
+/// Unwired in 0.4.0: rv has one posture, so no surface offers guarding
+/// (bare `rv guard` and rv term's card are gone). Kept, unused, until the
+/// launch settles; delete it then.
 ///
 /// Only `StartGuardingGate` makes one, and only while the Laya judge
 /// decides (`judge.mode: live`) and the owner is at a terminal. While the

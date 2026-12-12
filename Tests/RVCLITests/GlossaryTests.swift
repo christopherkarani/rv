@@ -18,14 +18,14 @@ struct GlossaryTests {
         #expect(text.contains("  ✕ stopped     rv stopped the command. It did not run\n"))
     }
 
-    @Test("every glyph and both host modes are defined")
+    @Test("every glyph and guarding are defined; watching is gone (one posture)")
     func everyGlyphIsDefined() {
         let names = HelpCatalog.glossary.rows.map(\.name)
         for glyph in CommandVocabulary.Glyph.allCases {
             #expect(names.contains { $0.hasPrefix(glyph.rawValue + " ") }, "glossary missing \(glyph)")
         }
         #expect(names.contains(CommandVocabulary.PlannedWord.guarding))
-        #expect(names.contains(CommandVocabulary.PlannedWord.watching))
+        #expect(names.contains(CommandVocabulary.PlannedWord.watching) == false)
     }
 
     @Test("the README's word table names every glossary word")

@@ -30,7 +30,8 @@ struct SetupIntent {
     var removeModels: Bool = false
     /// Uninstall only: also delete rv's data and the secret values it stored.
     var purge: Bool = false
-    /// `rv setup --observe`: store `guard.mode: observe` before wiring.
+    /// `rv setup --observe`: watch mode is gone; setup installs in the one
+    /// posture and says so.
     var observe: Bool = false
     /// install.sh's start (`RV_INSTALL_STARTED_AT`): the verdict's time is
     /// the whole install's.
@@ -66,14 +67,11 @@ struct SetupFlow {
                 exitCode: 1
             )
         }
-        // No owner prompt on this door: an observe install that would shed
-        // oversight fails closed (`ownerAuthenticationRequired`).
         return run(intent, env: env, ownerAuthenticated: false, clock: clock, write: write)
     }
 
-    /// The door for `rv setup`: when `--observe` would shed oversight (rv
-    /// already enforces a wired host), `authenticate` runs first and a
-    /// refusal changes nothing. The flow itself then runs on its own
+    /// The door for `rv setup`. `authenticate` is kept for callers; nothing
+    /// setup does today sheds oversight, so it is never asked. The flow itself then runs on its own
     /// thread: it proves rvd answers before wiring hooks and that wait
     /// blocks (`ServiceReadiness.live`), so it must never park a
     /// cooperative-pool thread the readiness probe itself needs.
@@ -90,25 +88,7 @@ struct SetupFlow {
                 exitCode: 1
             )
         }
-        var ownerAuthenticated = false
-        if intent.kind == .install, intent.observe {
-            do {
-                if try SetupRun.observeShedsOversight(env) {
-                    do {
-                        try await authenticate()
-                    } catch {
-                        throw SetupError.ownerAuthenticationRequired
-                    }
-                    ownerAuthenticated = true
-                }
-            } catch let error as SetupError {
-                let output = setupFailureOutput(error, command: .setup)
-                return SetupRun.failureOutcome(stderr: output.stderr, exitCode: output.exitCode, json: intent.json)
-            } catch {
-                return SetupRun.failureOutcome(stderr: "rv setup failed: \(error)\n", exitCode: EX_SOFTWARE, json: intent.json)
-            }
-        }
-        return await runOffPool(intent, env: env, ownerAuthenticated: ownerAuthenticated, clock: clock, write: write)
+        return await runOffPool(intent, env: env, ownerAuthenticated: false, clock: clock, write: write)
     }
 
     private func runOffPool(
@@ -147,7 +127,7 @@ struct SetupFlow {
                 appearance: intent.appearance,
                 ceremonyKind: intent.ceremonyKind,
                 force: intent.force,
-                guardRequest: intent.observe ? .observe(ownerAuthenticated: ownerAuthenticated) : .keep,
+                guardRequest: intent.observe ? .observe : .keep,
                 clock: clock,
                 animate: intent.animate,
                 write: write,

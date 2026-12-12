@@ -50,8 +50,7 @@ struct TermScreenTests {
     }
 
     @Test func calmGlanceLeadsWithOneSentence() {
-        var state = Self.watchingDay()
-        state.guardOffer = .comesNext
+        let state = Self.watchingDay()
         let lines = Self.text(state)
         let headline = lines.first { $0.contains("Nothing needs you.") }
         #expect(headline?.trimmingCharacters(in: .whitespaces) == "Nothing needs you.")
@@ -61,8 +60,9 @@ struct TermScreenTests {
         #expect(lines.contains { $0.contains("07:30") && $0.contains("07:45") && $0.hasSuffix("now") })
         #expect(lines.contains { $0 == "   Would stop    ◐ rewriting git history" })
         #expect(lines.contains { $0.contains("latest 07:55  git reset --hard HEAD~3   w why") })
-        #expect(lines.contains { $0.contains("◐ Ready to guard   rv would have stopped 1 command this week") })
-        #expect(lines[23].contains("space stream   G start guarding   ? keys"))
+        // One posture (0.4.0): no start-guarding card, no G key.
+        #expect(!lines.contains { $0.contains("Ready to guard") })
+        #expect(lines[23].contains("space stream   3 needs you   ? keys"))
     }
 
     @Test func thePulseIsOneDotPerMinuteAndReasonsAreWords() {
@@ -194,14 +194,6 @@ struct TermScreenTests {
         #expect(state.sheet == nil)
         let pressed169 = state.press(.quit, width: 80)
         #expect(!pressed169)
-    }
-
-    @Test func startGuardingSaysItComesNext() {
-        var state = Self.watchingDay()
-        state.press(.startGuarding, width: 80)
-        #expect(Self.text(state).contains { $0.contains("Starting guarding from rv term comes next.") })
-        state.tick(Self.now.addingTimeInterval(5))
-        #expect(state.message == nil)
     }
 
     @Test func tooSmallATerminalGetsANote() {

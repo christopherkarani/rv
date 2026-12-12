@@ -35,7 +35,8 @@ enum SetupDryRun {
         }
         lines += ["", "Service", "  write    \(shown(paths.evaluateServiceFile)) and start rvd"]
         if observe {
-            lines += ["", "Mode", "  set      \(CommandVocabulary.PlannedWord.watching) (guard.mode observe)"]
+            // Watch mode is gone: `--observe` installs in the one posture.
+            lines += ["", SetupRun.watchModeGone]
         }
         lines += ["", "Run the same command without --dry-run to apply."]
         return lines.joined(separator: "\n") + "\n"

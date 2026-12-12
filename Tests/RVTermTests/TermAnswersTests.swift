@@ -138,31 +138,18 @@ struct TermAnswersTests {
         #expect(state.message == nil)
     }
 
-    // MARK: - Start guarding
+    // MARK: - One posture
 
-    @Test func whileTheJudgeIsInShadowNothingOffersGuarding() {
+    /// rv 0.4.0 has one posture: no card, no hint, no `G` on the keys sheet.
+    @Test func nothingOffersGuarding() {
         var state = TermScreenTests.watchingDay()
-        #expect(state.guardOffer == .closed)
         let lines = Self.text(state)
         #expect(!lines.contains { $0.contains("Ready to guard") })
         #expect(!lines.contains { $0.contains("start guarding") })
         #expect(lines[23].contains("space stream   3 needs you   ? keys"))
         state.press(.keys, width: 80)
-        #expect(Self.text(state).contains { $0.contains("G         start guarding (comes next)") })
-        state.press(.quit, width: 80)
-        state.press(.startGuarding, width: 80)
-        #expect(Self.text(state).contains { $0.contains("Starting guarding from rv term comes next.") })
-        #expect(state.mode == .watching)
-    }
-
-    @Test func aLiveJudgeShowsTheCardButGStillComesNext() {
-        var state = TermScreenTests.watchingDay()
-        state.guardOffer = .comesNext
-        #expect(Self.text(state).contains { $0.contains("◐ Ready to guard") })
-        state.press(.startGuarding, width: 80)
-        #expect(state.mode == .watching)
-        let next = state.takeRequest()
-        #expect(next == nil)
+        #expect(!Self.text(state).contains { $0.contains("start guarding") })
+        #expect(!Self.text(state).contains { $0.contains("watching") })
     }
 
     // MARK: - Frames
