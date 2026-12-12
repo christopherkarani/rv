@@ -356,7 +356,9 @@ private func untimed(_ text: String) -> String {
         _ = SetupRun.setup(env(home: home, launchctl: launchctl), appearance: .robot)
         let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(outcome.exitCode == 0)
-        #expect(untimed(outcome.stdout) == """
+        // What setup leaves in ~/.config/rv varies with what main writes
+        // there; the kept table (if any) has its own tests. Compare the rest.
+        #expect(withoutKeptTable(untimed(outcome.stdout)) == """
             ✓ Took rv off Grok
             ✓ Stopped rvd
             ✓ Removed rv from ~/.local/bin
@@ -477,4 +479,20 @@ private func untimed(_ text: String) -> String {
         #expect(outcome.stdout.contains("✓ New agent: Grok, now guarded"))
         #expect(launchctl.bootstraps.isEmpty == false)
     }
+}
+
+/// The output with its `Kept, in case you come back:` block (and the blank
+/// line after it) taken out.
+private func withoutKeptTable(_ text: String) -> String {
+    var out: [Substring] = []
+    var skipping = false
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        if line == "Kept, in case you come back:" { skipping = true; continue }
+        if skipping {
+            if line.isEmpty { skipping = false }
+            continue
+        }
+        out.append(line)
+    }
+    return out.joined(separator: "\n")
 }
