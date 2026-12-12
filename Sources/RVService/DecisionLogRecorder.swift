@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVHooks
+import RVIPC
 import RVPolicy
 
 /// Writes each hook decision to the local decision log (`DecisionLog`) for
@@ -38,7 +39,9 @@ package struct DecisionLogRecorder: Sendable {
     /// the reply's final timeout state and the call's `DecisionCall` (its
     /// id, shared with the ledger row, and any watch-mode would-be).
     /// Called once, after the reply is built; the write runs detached.
-    func record(_ capture: HookDecisionTap.Capture, timedOut: Bool, call: DecisionCall?) {
+    /// `probe`: the call's `HookProbe` marker. It tags the row (only for
+    /// the probe's own command) and changes nothing else.
+    func record(_ capture: HookDecisionTap.Capture, timedOut: Bool, call: DecisionCall?, probe: HookProbe? = nil) {
         let host = LedgerHost.hook(capture.host)
         let row: DecisionRecord
         switch capture.subject {
@@ -51,7 +54,9 @@ package struct DecisionLogRecorder: Sendable {
                 capture.result, action: action, cwd: capture.cwd, host: host, home: home,
                 at: capture.startedAt, timedOut: timedOut, session: capture.session, call: call)
         }
-        send(row)
+        var tagged = row
+        tagged.tag = capture.logTag(probe: probe)
+        send(tagged)
     }
 
     /// The row for a shell decision, redacted. rvd (through the tap) and
@@ -133,5 +138,15 @@ package struct DecisionLogRecorder: Sendable {
     private func send(_ record: DecisionRecord) {
         let write = self.write
         Task.detached(priority: .utility) { write(record) }
+    }
+}
+
+extension HookDecisionTap.Capture {
+    /// `doctor` when this call is rv doctor's timing probe: the marker and
+    /// exactly the probe's command (`HookProbe.logTag`); else nil. It only
+    /// shapes logging (the row's tag, the live feed), never the decision.
+    func logTag(probe: HookProbe?) -> String? {
+        guard case .shell(let command) = subject else { return nil }
+        return HookProbe.logTag(probe: probe, command: command.rawValue)
     }
 }

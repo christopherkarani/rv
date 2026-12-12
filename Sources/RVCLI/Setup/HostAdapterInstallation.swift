@@ -149,6 +149,31 @@ struct HostAdapterInstallationSnapshot: Equatable, Sendable {
         )
     }
 
+    /// Lost-hook memory (`WiredAgentsRecord`): an agent rv wired before
+    /// that is no longer detected reads as one whose hook file is absent,
+    /// so `rv setup` puts the hook back. Only where nothing sits at the
+    /// hook's path: an existing file is never overwritten this way.
+    func rewiring(remembered: Set<HookHost>, exists: (String) -> Bool) -> HostAdapterInstallationSnapshot {
+        func lift(_ installation: HostAdapterInstallation) -> HostAdapterInstallation {
+            guard case .missing(let path) = installation, remembered.contains(path.host),
+                  exists(path.destination) == false
+            else { return installation }
+            return .absentFile(path)
+        }
+        var copy = self
+        copy.grok = lift(grok)
+        copy.pi = lift(pi)
+        copy.openCode = lift(openCode)
+        copy.claude = lift(claude)
+        copy.openClaw = lift(openClaw)
+        copy.hermes = lift(hermes)
+        copy.codex = lift(codex)
+        copy.cursor = lift(cursor)
+        copy.antigravity = lift(antigravity)
+        copy.muse = lift(muse)
+        return copy
+    }
+
     /// Returns the full installation record for `host`.
     func installation(for host: HookHost) -> HostAdapterInstallation {
         switch host {

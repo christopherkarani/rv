@@ -1,4 +1,9 @@
 import ArgumentParser
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import RVIsolation
 
@@ -110,6 +115,28 @@ enum WorkspaceMicroVM {
             throw .prepareFailed(options, status: status)
         }
         if let stamp { MicroVMReadyStamp.record(stamp.key, stateRoot: stamp.stateRoot) }
+    }
+
+    /// Doctor's offline look: is the image prepared? The ready stamp
+    /// first, then `rv-microvm status`, ended after `timeout`. Nil when
+    /// the helper could not start or did not answer in time.
+    static func imageReady(_ options: MicroVMLaunchOptions, helper: String, timeout: TimeInterval = 3) -> Bool? {
+        if let stamp = readyStamp(options, helper: helper),
+           MicroVMReadyStamp.isFresh(stamp.key, stateRoot: stamp.stateRoot) { return true }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: helper)
+        process.arguments = statusArguments(image: options.image)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return nil }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning, Date() < deadline { usleep(20_000) }
+        guard process.isRunning == false else {
+            process.terminate()
+            return nil
+        }
+        return process.terminationStatus == 0
     }
 
     /// The ready stamp's key and folder for a Linux launch, else nil.

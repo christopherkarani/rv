@@ -424,6 +424,12 @@ public enum OAuthRefreshBlock {
         minter(configDirectory).clearBlock(item)
     }
 
+    /// True when the issuer refused `item`'s refresh token and only a new
+    /// sign-in helps (`reauthorize`). Offline: reads the recorded block.
+    public static func needsSignIn(_ item: SecretKeychainItem, configDirectory: URL) -> Bool {
+        OAuthRefreshState.load(stateFile(item, configDirectory: configDirectory))?.recovery == .reauthorize
+    }
+
     private static func minter(_ configDirectory: URL) -> OAuthTokenMinter {
         OAuthTokenMinter(
             send: { _ in .notSent }, read: { _ in nil }, write: { _, _ in false },
