@@ -33,7 +33,9 @@ import RVDomain
 /// shell or interpreter reads from stdin (`echo … | sh`, `sh <<< …`).
 public enum SelfProtectionGuard {
     public static func weakensPolicy(_ command: ShellCommand) -> Bool {
-        let launched = followingFindExec(launchedCommandHeads(command.rawValue))
+        // A heredoc body only a non-shell reads is data, not commands
+        // (`selfProtectionLaunchView`); the raw line is still scanned below.
+        let launched = followingFindExec(launchedCommandHeads(selfProtectionLaunchView(command.rawValue)))
         if launched.contains(where: { launchWeakens($0, xargsDepth: 0) }) { return true }
         // Bare `rv` opens rv term; under a pseudo-terminal or a scrubbed
         // environment an agent would get it (`runsBareRVOutOfReach`).
@@ -41,9 +43,18 @@ public enum SelfProtectionGuard {
         // A program read from stdin, or a script that runs its input or
         // names rv, takes words from elsewhere on the line (a producer,
         // here-string, heredoc, assignment): the whole line is scanned.
-        let readsElsewhere = startsShellOnStdin(command.rawValue)
-            || launched.contains(where: { readsProgramFromStdin($0) || scriptReachesPastItself($0) })
-        return readsElsewhere && (carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue))
+        let readers = launched.filter { readsProgramFromStdin($0) || scriptReachesPastItself($0) }
+        let shellOnStdin = startsShellOnStdin(command.rawValue)
+        guard shellOnStdin || readers.isEmpty == false else { return false }
+        // Python reading its program from stdin with no way to start a
+        // process or run code it builds cannot run rv, whatever its text
+        // names (`pythonMayRunCode`): a script that rewrites a source file.
+        if shellOnStdin == false, readers.allSatisfy(isPlainPythonStdinReader),
+           let program = quotedHeredocProgram(command.rawValue), pythonMayRunCode(program) == false
+        {
+            return false
+        }
+        return carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue)
     }
 }
 
@@ -683,4 +694,36 @@ private func isUnlockCode(_ word: String) -> Bool {
     let normalized = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if AllowOnceUnlockCode.isValid(normalized) { return true }
     return word.isEmpty == false && word.allSatisfy(\.isNumber)
+}
+
+// MARK: - Why
+
+extension SelfProtectionGuard {
+    /// What made `weakensPolicy` true, for the stop's `cause` line: always
+    /// content (a path rv protects is another guard's), naming the first
+    /// rv command that weakens rv, or where rv may run unseen. Read only
+    /// after `weakensPolicy` said yes.
+    public static func cause(_ command: ShellCommand) -> StopCause {
+        let launched = followingFindExec(launchedCommandHeads(selfProtectionLaunchView(command.rawValue)))
+        if let hit = launched.first(where: { launchWeakens($0, xargsDepth: 0) }) {
+            if hit.truncated { return .content("part of it rv could not follow may run rv") }
+            if hit.headIsDynamic { return .content("\(clipped(hit.head)) may be rv") }
+            if let program = hit.guardArgv.first, opaqueScriptText(hit) != nil,
+               program != CommandVocabulary.program {
+                return .content("the \(program) script runs rv")
+            }
+            return .content("runs \(clipped(hit.guardArgv.prefix(6).joined(separator: " ")))")
+        }
+        if launched.contains(where: runsBareRVOutOfReach) { return .content("runs rv without a terminal") }
+        if let reader = launched.first(where: readsProgramFromStdin), let program = reader.guardArgv.first,
+           reader.headIsDynamic == false {
+            return .content("the program \(clipped(program)) reads from stdin names rv")
+        }
+        return .content("text it feeds a shell or interpreter runs rv")
+    }
+
+    private static func clipped(_ text: String) -> String {
+        let line = text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
+        return line.count > 48 ? String(line.prefix(47)) + "…" : line
+    }
 }

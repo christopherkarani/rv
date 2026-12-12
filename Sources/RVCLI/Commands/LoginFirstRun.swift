@@ -43,7 +43,7 @@ enum LoginFirstRun {
             let agent = offer(
                 agentName: agentName, executable: executable, configuration: configuration,
                 atTerminal: isatty(STDIN_FILENO) == 1 && isatty(STDERR_FILENO) == 1),
-            let provider = LoginProvider.agentLogin(agent)
+            agent == .opencode || LoginProvider.agentLogin(agent) != nil
         else { return false }
         let palette = BoxInk.palette(isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
         let clock = ContinuousClock()
@@ -56,6 +56,7 @@ enum LoginFirstRun {
         case .claude: "Claude"
         case .codex: "Codex"
         case .agy: "Antigravity"
+        case .opencode: "OpenCode"
         case .pi: "Pi"
         }
         if agent == .codex {
@@ -75,11 +76,16 @@ enum LoginFirstRun {
             }
             return true
         }
+        // OpenCode takes an OpenAI or Anthropic key; its prefix says which.
+        var stored: String?
         let acquired = LoginAgentSignIn.acquire(
             agent.recipe, readStdin: false, atTerminal: true, variables: ProcessInfo.processInfo.environment,
-            prompt: { SecretsRun.readValue(name: provider.secretName, stdinIsTTY: true, label: "  › ") }, say: say)
-        switch acquired.flatMap({ found in
-            LoginRun.connect(provider: provider.id, value: found.value, origin: found.origin, environment: environment)
+            prompt: { SecretsRun.readValue(name: agent.recipe.displayName, stdinIsTTY: true, label: "  › ") }, say: say)
+        switch acquired.flatMap({ found -> Result<String, CommandFailure> in
+            let provider = agent == .opencode ? LoginProvider.openCodeKey(found.value) : LoginProvider.agentLogin(agent)
+            guard let provider else { return .failure(CommandFailure("rv's provider catalog did not load; nothing was stored")) }
+            stored = provider.secretName
+            return LoginRun.connect(provider: provider.id, value: found.value, origin: found.origin, environment: environment)
         }) {
         case .failure(let failure):
             say(BoxFrontDoorLines.notSignedInLines(
@@ -87,8 +93,8 @@ enum LoginFirstRun {
             return false
         case .success:
             say(BoxFrontDoorLines.signedInLine(shownName, seconds: seconds(), palette: palette))
-            if let profileID, case .failure(let failure) = InitRun.attachSecret(
-                provider.secretName, profileID: profileID, configDirectory: environment.configDirectory)
+            if let profileID, let stored, case .failure(let failure) = InitRun.attachSecret(
+                stored, profileID: profileID, configDirectory: environment.configDirectory)
             {
                 say("rv: stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
             }

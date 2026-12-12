@@ -16,7 +16,7 @@ enum HelpSearch {
         Job(words: ["start", "claude", "box", "agent", "run", "launch"], job: "Start Claude in its own box", command: "rv claude"),
         Job(words: ["codex", "openai", "start", "box"], job: "Start Codex in its own box", command: "rv codex"),
         Job(words: ["antigravity", "agy", "gemini", "start", "box"], job: "Start Antigravity in its own box", command: "rv agy"),
-        Job(words: ["undo", "rewind", "back", "revert", "restore", "turn", "deleted", "lost"], job: "Take back the agent's last turn, or a delete", command: "rv undo"),
+        Job(words: ["undo", "rewind", "back", "revert", "restore", "turn", "delete", "deleted", "lost"], job: "Take back the agent's last turn, or a delete", command: "rv undo"),
         Job(words: ["key", "keys", "secret", "token", "api", "add", "keep", "store"], job: "Keep the key on your clipboard", command: "rv keys add"),
         Job(words: ["keys", "list", "secrets", "which", "rejected"], job: "Every key and who used it last", command: "rv keys"),
         Job(words: ["forget", "remove", "delete", "key", "secret"], job: "Forget a key", command: "rv keys forget NAME"),
@@ -34,32 +34,37 @@ enum HelpSearch {
         Job(words: ["try", "demo", "see", "test"], job: "Watch rv stop a fake agent, in 30 seconds", command: "rv try"),
     ]
 
-    /// The best one to three jobs for `query`, best first.
+    /// The answer first, then at most two related jobs that match the
+    /// job about as well. A job's own word (`undo`, `keys`) counts double,
+    /// so "undo a delete" answers rv undo and not every job that says
+    /// delete (Chris, 2026-12-11: one answer, not three).
     static func find(_ query: String) -> [Job] {
         let asked = Set(query.lowercased().split { $0.isLetter == false && $0.isNumber == false }.map(String.init))
             .subtracting(["a", "an", "the", "to", "my", "i", "how", "do", "can", "what", "of", "for", "with", "on", "is"])
         guard asked.isEmpty == false else { return [] }
         let scored = jobs.enumerated().compactMap { index, job -> (Int, Int, Job)? in
             let hits = asked.intersection(job.words).count
-            return hits > 0 ? (hits, index, job) : nil
+            guard hits > 0 else { return nil }
+            let own = job.command.split(separator: " ").dropFirst().first.map { asked.contains(String($0)) } ?? false
+            return (hits + (own ? 1 : 0), index, job)
         }
-        let best = scored.map(\.0).max() ?? 0
-        return scored.filter { $0.0 == best || (best >= 3 && $0.0 >= best - 1) }
-            .sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 < $1.1 }
-            .prefix(3).map(\.2)
+        let ranked = scored.sorted { $0.0 != $1.0 ? $0.0 > $1.0 : $0.1 < $1.1 }
+        guard let best = ranked.first else { return [] }
+        let also = ranked.dropFirst().filter { $0.0 >= 2 && $0.0 >= best.0 - 1 }.prefix(2)
+        return [best.2] + also.map(\.2)
     }
 
-    /// The page: the jobs found, or a `✕` and `rv help all`.
+    /// The page: `✓ rv undo  the job`, any related jobs under `also:`, or
+    /// a `✕` and `rv help all`.
     static func text(_ query: String, palette: Palette) -> String {
         let ink = Ink(palette)
         let found = find(query)
-        guard found.isEmpty == false else {
-            return ink.error("No command for \"\(query)\" yet.", label: "Every command:", commands: ["rv help all"])
+        guard let answer = found.first else {
+            return ink.error("Nothing in rv does that yet.", label: "Every command:", commands: ["rv help all"])
         }
-        var lines = [ink.rv("help") + " " + ink.detail("\"\(query)\""), ""]
-        for job in found {
-            lines.append("  " + job.job)
-            lines.append("    " + ink.command(job.command))
+        var lines = [ink.done + " " + ink.command(answer.command) + "  " + answer.job]
+        for job in found.dropFirst() {
+            lines.append(ink.detail("  also:") + " " + ink.command(job.command) + "  " + ink.detail(job.job))
         }
         return lines.joined(separator: "\n") + "\n"
     }

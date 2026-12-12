@@ -72,6 +72,12 @@ package enum BoxMCPBridge {
         switch agent {
         case .claude: return macOnlyServers(claude: readJSON("\(hostHome)/.claude.json"))
         case .agy: return macOnlyServers(claude: readJSON("\(hostHome)/\(BoxMCPStandIns.agyConfigPath)"))
+        case .opencode:
+            let found = [BoxOpenCodeHome.configPath, BoxOpenCodeHome.configJSONCPath].flatMap { path in
+                BoxOpenCodeHome.macOnlyServers(
+                    FileManager.default.contents(atPath: "\(hostHome)/\(path)").flatMap(BoxOpenCodeHome.parseObject))
+            }
+            return Array(Set(found)).filter(isServerName).sorted()
         case .pi: return macOnlyServers(claude: readJSON("\(hostHome)/\(BoxPiHome.mcpPath)"))
         case .codex:
             guard let data = FileManager.default.contents(atPath: "\(hostHome)/\(CodexConfigFile.path)") else { return [] }

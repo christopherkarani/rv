@@ -376,6 +376,41 @@ static void owner_first_name(char *out, size_t cap) {
     (void)rv_owner_first_name(entry.pw_gecos, out, cap);
 }
 
+static long long rv_started_ms = -1;
+static long long monotonic_ms(void);
+
+/* One miss note (rvd_state.h) for a stop rvd caused: time, agent and the
+ * rule id only, never the request. Best effort and bounded; the stop is
+ * rendered the same whether or not the note lands. A test build that pins
+ * the rvd state marker writes notes only to its own pinned path. */
+static void note_hook_miss(const char *host, enum RvHookFailure failure) {
+    char line[RV_HOOK_MISS_LINE_MAX];
+    long long now = (long long)time(NULL);
+    long long waited = rv_started_ms < 0 ? -1 : monotonic_ms() - rv_started_ms;
+    if (rv_hook_miss_line(now, host, rv_hook_failure_rule(failure), waited, line, sizeof line) != 0) {
+        return;
+    }
+#if defined(RV_HOOK_MISS_PATH)
+    (void)rv_hook_miss_append(RV_HOOK_MISS_PATH, line, now);
+#elif defined(RV_HOOK_RVD_STATE_PATH)
+    (void)line;
+#else
+    {
+        char path[PATH_MAX];
+        struct passwd *pw = getpwuid(getuid());
+        int n;
+        if (pw == NULL || pw->pw_dir == NULL || pw->pw_dir[0] != '/') {
+            return;
+        }
+        n = snprintf(path, sizeof path, "%s/.config/rv/hook-misses.jsonl", pw->pw_dir);
+        if (n <= 0 || (size_t)n >= sizeof path) {
+            return;
+        }
+        (void)rv_hook_miss_append(path, line, now);
+    }
+#endif
+}
+
 /* No CLI replay: neither a transport failure nor malformed input grants
  * authority. Renders the classified fallback (hook_fallback.h): input
  * failures always deny; daemon-unavailable classes follow
@@ -406,10 +441,14 @@ static void fail_hook(const char *host, enum RvHookFailure failure) {
     }
     (void)write_all(STDOUT_FILENO, fallback.out, strlen(fallback.out));
     (void)write_all(STDERR_FILENO, fallback.err, strlen(fallback.err));
+    /* The stop is written before the note's file I/O (security review S5):
+     * a hung filesystem under rv's config dir can delay the exit, never
+     * the stop the host already has. */
+    if (rv_hook_fallback_notes_miss(host, failure, mode)) {
+        note_hook_miss(host, failure);
+    }
     _exit(fallback.exit_code);
 }
-
-static long long rv_started_ms = -1;
 
 static long long monotonic_ms(void) {
     struct timespec ts;

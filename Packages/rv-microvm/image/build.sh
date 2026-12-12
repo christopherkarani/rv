@@ -29,6 +29,8 @@ manifest="$here/agent-image.json"
 
 field() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); print(eval(sys.argv[2], {"d": d}))' "$manifest" "$1"; }
 agent_version() { field "next(a['version'] for a in d['agents'] if a['command']=='$1')"; }
+# The npm package of an `npm:<package>` source.
+agent_package() { field "next(a['source'] for a in d['agents'] if a['command']=='$1').removeprefix('npm:')"; }
 
 base=$(field "d['base']")
 repository=$(field "d['repository']")
@@ -38,6 +40,7 @@ args=(
   --build-arg "BASE=$base"
   --build-arg "CLAUDE_CODE_VERSION=$(agent_version claude)"
   --build-arg "CODEX_VERSION=$(agent_version codex)"
+  --build-arg "OPENCODE_PACKAGE=$(agent_package opencode)"
   --build-arg "OPENCODE_VERSION=$(agent_version opencode)"
   --build-arg "PI_VERSION=$(agent_version pi)"
   --build-arg "RV_IMAGE_VERSION=$version"

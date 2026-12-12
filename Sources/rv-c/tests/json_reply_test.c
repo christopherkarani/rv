@@ -84,6 +84,11 @@ int main(void) {
     expect_miss("missing_id", missing_id);
     expect_miss("truncated", "{\"protocol\":\"rv.ipc.v1\"");
     expect_miss("empty", "");
+    /* Two results: the second must not reset (and leak) the first one's stdout. */
+    expect_miss("duplicate_result",
+        "{\"id\":\"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\",\"protocol\":\"rv.ipc.v1\","
+        "\"result\":{\"hookEvaluate\":{\"exitCode\":0,\"stdout\":\"abc\",\"via\":\"xpc\"}},"
+        "\"result\":{\"hookEvaluate\":{\"exitCode\":0,\"stdout\":\"\",\"via\":\"xpc\"}}}");
 
     /* Deeply nested unknown value must MISS (deny), not overflow the stack:
      * build {"id":"...","junk":[[[ ... ]]]} far past RV_JSON_MAX_DEPTH. */

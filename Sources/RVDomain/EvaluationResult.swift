@@ -266,6 +266,10 @@ public struct EvaluationResult: Sendable, Equatable {
     public var analysis: SemanticAnalysis
     /// In-process hard-policy bind for the hook door. Not on the Codable wire.
     public var boundReview: BoundReview?
+    /// What set off a stop rv raises on its own (self-protection, the
+    /// observe floor): a path it protects, or what is in the command.
+    /// Presentation only: never part of the verdict, so `==` ignores it.
+    public var cause: StopCause?
 
     public var decision: Decision { outcome.decision }
 
@@ -296,7 +300,22 @@ public struct EvaluationResult: Sendable, Equatable {
 
     /// Codable / IPC projection. Never carries `boundReview`.
     public var wire: EvaluationResult {
-        EvaluationResult(outcome: outcome, matchingView: matchingView, analysis: analysis)
+        var wire = EvaluationResult(outcome: outcome, matchingView: matchingView, analysis: analysis)
+        wire.cause = cause
+        return wire
+    }
+
+    /// This result with `cause` set.
+    public func causedBy(_ cause: StopCause?) -> EvaluationResult {
+        var copy = self
+        copy.cause = cause
+        return copy
+    }
+
+    /// The verdict alone: `cause` is presentation and never compared.
+    public static func == (lhs: EvaluationResult, rhs: EvaluationResult) -> Bool {
+        lhs.outcome == rhs.outcome && lhs.matchingView == rhs.matchingView && lhs.analysis == rhs.analysis
+            && lhs.boundReview == rhs.boundReview
     }
 
     /// Hook-door evaluation. `bound` is always present: the in-process
@@ -376,6 +395,7 @@ extension EvaluationResult: Codable {
         case quickRejected
         case matchingView
         case analysis
+        case cause
     }
 
     public init(from decoder: Decoder) throws {
@@ -394,6 +414,9 @@ extension EvaluationResult: Codable {
             ?? MatchingView("")
         analysis = try container.decodeIfPresent(SemanticAnalysis.self, forKey: .analysis) ?? .unknown
         boundReview = nil
+        // An unreadable cause is dropped, never a failed decode: it only
+        // explains a verdict.
+        cause = try? container.decodeIfPresent(StopCause.self, forKey: .cause)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -410,5 +433,6 @@ extension EvaluationResult: Codable {
         if analysis != .unknown {
             try container.encode(analysis, forKey: .analysis)
         }
+        try container.encodeIfPresent(cause, forKey: .cause)
     }
 }

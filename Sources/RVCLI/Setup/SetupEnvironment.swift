@@ -105,6 +105,10 @@ struct SetupEnvironment {
     /// about a missing or unloaded judge pool agent. Default false (tests);
     /// live: `JudgeRuntime.bundleHealth`.
     var judgeBundleInstalled: (HomeDirectory) -> Bool = { _ in false }
+    /// Loads (true) or stops (false) rv's keeper (`dev.rv.keeper`) with the
+    /// real supervisor. Default does nothing (tests); live:
+    /// `SetupRun.liveKeeperService`.
+    var keeperService: (SetupEnvironment, Bool) -> Void = { _, _ in }
 
     /// This run loads the real launchd/systemd service, so it can (and
     /// must) prove rvd answers before wiring hooks.

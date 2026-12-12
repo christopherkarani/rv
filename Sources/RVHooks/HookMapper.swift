@@ -103,7 +103,7 @@ func denyPresentation(
     case .allow:
         return incompletePresentation(nil, command: command, voice: voice)
     case .indeterminate(let reason):
-        return incompletePresentation(reason, command: command, voice: voice)
+        return incompletePresentation(reason, command: command, cause: result.cause, voice: voice)
     case .deny(let deny):
         let notice = stopNotice(command: command, deny: deny, kind: .deny, unlock: unlockCode, voice: voice)
         return HookDenyPresentation(
@@ -133,7 +133,7 @@ func askDenyPresentation(
     case .allow:
         return incompletePresentation(nil, command: command, voice: voice)
     case .indeterminate(let reason):
-        return incompletePresentation(reason, command: command, voice: voice)
+        return incompletePresentation(reason, command: command, cause: result.cause, voice: voice)
     case .deny(let deny):
         let notice = stopNotice(
             command: command, deny: deny, kind: .ask(recorded: askRecorded), unlock: unlockCode, voice: voice)
@@ -158,7 +158,7 @@ func fileDenyPresentation(
     case .allow:
         return nil
     case .indeterminate(let reason):
-        let notice = indeterminateStopNotice(reason, command: nil, voice: voice)
+        let notice = indeterminateStopNotice(reason, command: nil, cause: result.cause, voice: voice)
         return HookDenyPresentation(reason: noticeText(notice, path: path), nextText: notice.who)
     case .deny(let deny):
         let notice = fileStopNotice(path: path, deny: deny, voice: voice)
@@ -181,9 +181,10 @@ private func noticeText(_ notice: StopNotice, path: FileToolPath?) -> String {
 private func incompletePresentation(
     _ reason: IndeterminateReason?,
     command: ShellCommand,
+    cause: StopCause? = nil,
     voice: StopVoice
 ) -> HookDenyPresentation {
-    let notice = indeterminateStopNotice(reason, command: command, voice: voice)
+    let notice = indeterminateStopNotice(reason, command: command, cause: cause, voice: voice)
     return HookDenyPresentation(reason: notice.text, nextText: notice.who)
 }
 

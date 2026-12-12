@@ -42,6 +42,8 @@ enum BoxMCPPickup {
             case .claude: claude
             case .codex: Source(host: .codex, pathSuffix: "/config.toml", name: "Codex")
             case .agy: Source(host: .antigravity, pathSuffix: "/" + BoxMCPStandIns.agyConfigPath, name: "Antigravity")
+            // `~/.config/opencode/opencode.json(c)`: both are user scope.
+            case .opencode: Source(host: .opencode, pathSuffix: nil, name: "OpenCode")
             }
         }
 
