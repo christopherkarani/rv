@@ -10,12 +10,18 @@
 /// no I/O.
 
 /// What `rv-box-turns` is asked to do. The Mac may ask for ``list``,
-/// ``undo`` and ``runs`` only; ``start`` is the holder's own, at a
-/// session's start.
+/// ``undo``, ``now``, ``log`` and ``runs`` only; ``start`` is the holder's
+/// own, at a session's start.
 package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     case list
     case undo
     case start
+    /// Busy or idle since when, and what changed since the newest
+    /// checkpoint (`rv term`). Reads only: records nothing.
+    case now
+    /// Every busy and idle mark (`rv term`): a turn that changed no
+    /// files leaves no checkpoint. Reads only.
+    case log
     /// The newest OpenCode run receipt's summary (`rv opencode`'s receipt
     /// on the way home): read only, a fixed script, no image change.
     case runs
@@ -45,6 +51,8 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
         switch self {
         case .list: return [Self.guestPath] + chosen + ["list"]
         case .undo: return [Self.guestPath] + chosen + ["undo"]
+        case .now: return [Self.guestPath] + chosen + ["now"]
+        case .log: return [Self.guestPath] + chosen + ["log"]
         case .start: return [Self.guestPath, "checkpoint", "start"]
         case .runs: return ["/bin/sh", "-c", Self.runsScript]
         }
@@ -79,6 +87,10 @@ package enum BoxTurnVerb: String, Codable, Equatable, Sendable, CaseIterable {
     package static let hookCommand = "[ ! -x \(guestPath) ] || \(guestPath) checkpoint turn"
     /// The same, for a session's start (Claude Code's SessionStart).
     package static let startHookCommand = "[ ! -x \(guestPath) ] || \(guestPath) checkpoint start"
+    /// A turn began (Claude Code's UserPromptSubmit): the seat is busy. An
+    /// image whose script has no `mark` prints its usage and the test
+    /// keeps the hook from failing the prompt.
+    package static let busyHookCommand = "[ ! -x \(guestPath) ] || \(guestPath) mark busy 2>/dev/null || true"
 }
 
 extension BoxAttachRequest {

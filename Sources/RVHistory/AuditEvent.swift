@@ -26,6 +26,9 @@ public struct AuditEventKind: RawRepresentable, Sendable, Hashable, Codable {
     /// bytes counted, asked past the limit, allowed, refused. `detail.bytes`
     /// is the count at that moment; never content.
     public static let egressUpload = AuditEventKind(rawValue: "egress.upload")
+    /// The first call a runtime's proxy dialed to an external host, once per
+    /// host per proxy. `detail.port` only; never a path, header or body.
+    public static let egressAllowed = AuditEventKind(rawValue: "egress.allowed")
     public static let admission = AuditEventKind(rawValue: "admission")
     public static let runtimeSession = AuditEventKind(rawValue: "runtime.session")
     public static let runtimeStarted = AuditEventKind(rawValue: "runtime.started")
@@ -84,9 +87,9 @@ extension AuditEventKind: CaseIterable {
     /// checks this list against the declarations above, so a new kind must
     /// be added here and get an OCSF fixture.
     public static let allCases: [AuditEventKind] = [
-        .commandDenied, .commandObserved, .commandOverride, .egressDenied, .egressObserved, .egressUpload, .admission,
-        .runtimeSession, .runtimeStarted, .runtimeEnded, .secretUse, .secretMisuse, .mcpCall, .mcpApproval,
-        .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged, .ownerAction,
+        .commandDenied, .commandObserved, .commandOverride, .egressDenied, .egressObserved, .egressUpload,
+        .egressAllowed, .admission, .runtimeSession, .runtimeStarted, .runtimeEnded, .secretUse, .secretMisuse,
+        .mcpCall, .mcpApproval, .mcpToolChanged, .mcpHostsUngoverned, .policyChanged, .policyManaged, .configChanged, .ownerAction,
         .auditGap,
     ]
 }

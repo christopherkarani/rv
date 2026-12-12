@@ -31,6 +31,9 @@ struct Term: AsyncParsableCommand {
     @Option(name: .long, help: "Open on glance, stream or needs-you.")
     var view: String?
 
+    @Argument(help: "A box run to open (its short id, like cc8a1), or box for the newest running one.")
+    var run: String?
+
     @Flag(name: .long, help: "Print one frame and exit (also what a pipe gets).")
     var once = false
 
@@ -48,10 +51,18 @@ struct Term: AsyncParsableCommand {
         var sources = TermSources(home: home)
         var state = TermState(now: Date(), mode: sources.mode(), start: start)
         state.pausedUntil = sources.pausedUntil()
+        state.closedRuns = sources.closedRuns()
         state.guardOffer = sources.guardOffer()
         // v5b's Watched lives on as Stream's would-stop filter.
         if view?.lowercased() == "watched" { state.wouldStopsOnly = true }
-        sources.refresh(&state)
+        state.hostName = Self.hostName()
+        sources.refresh(&state, askBoxes: true)
+        if let run {
+            let id = run.lowercased() == "box" ? (state.runs.first(where: \.isRunning) ?? state.runs.first)?.id : run
+            guard let id, state.open(run: id) else {
+                throw ValidationError("rv term: no box run \(run). Running ones show on Glance.")
+            }
+        }
         let interactive = !once && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
         let depth = ColorDepth(environment: CLIProcess.environment(), stdoutIsTTY: isatty(STDOUT_FILENO) == 1)
         let palette = TermPaint.Palette(
@@ -73,6 +84,13 @@ struct Term: AsyncParsableCommand {
     /// the owner's terminal (stdin and stdout, not CI), and no agent's
     /// marker in the environment. An agent holding a pseudo-terminal
     /// (`script`, `expect`) gets the command to type instead.
+    /// This Mac's short name, for the breadcrumb.
+    static func hostName() -> String? {
+        let name = ProcessInfo.processInfo.hostName
+        let short = name.split(separator: ".").first.map(String.init) ?? name
+        return short.isEmpty || short == "localhost" ? nil : short
+    }
+
     static func canAnswer(interactive: Bool, ownerTerminal: Bool, environment: [String: String]) -> Bool {
         interactive && ownerTerminal && AgentHostMarkers.underAnAgent(in: environment) == false
     }
@@ -89,6 +107,21 @@ struct TermSources: Sendable {
     init(home: HomeDirectory) {
         self.home = home
         self.configDirectory = RVPolicyPaths.configDirectory(home: home)
+    }
+
+    /// Runs closed with `x`, one runtime id a line, newest last.
+    var closedRunsFile: URL { configDirectory.appendingPathComponent("term-closed-runs") }
+
+    func closedRuns() -> Set<String> {
+        guard let text = try? String(contentsOf: closedRunsFile, encoding: .utf8) else { return [] }
+        return Set(text.split(separator: "\n").map { String($0).lowercased() }.filter { !$0.isEmpty && $0.count <= 64 })
+    }
+
+    /// Keeps the newest 200; a failed write only means they show again
+    /// next launch.
+    func saveClosedRuns(_ runs: Set<String>) {
+        let lines = runs.sorted().suffix(200).joined(separator: "\n") + "\n"
+        try? Data(lines.utf8).write(to: closedRunsFile, options: .atomic)
     }
 
     /// Watching while paused, else the stored machine-wide mode.
@@ -110,7 +143,7 @@ struct TermSources: Sendable {
 
     /// Reads whatever is new since the last call into `state`. `now` is
     /// the clock "today" and the week window are counted from.
-    mutating func refresh(_ state: inout TermState, now: Date = Date()) {
+    mutating func refresh(_ state: inout TermState, now: Date = Date(), askBoxes: Bool = false) {
         state.mode = mode(now: now)
         state.pausedUntil = pausedUntil(now: now)
         let ledger = AuditLedger(configDirectory: configDirectory)
@@ -134,6 +167,8 @@ struct TermSources: Sendable {
         state.absorb(audit: audit, now: now)
         state.guardOffer = guardOffer()
         state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
+        // The interactive loop asks boxes itself, off its thread.
+        if askBoxes { TermBox.refresh(&state) }
     }
 }
 
@@ -144,8 +179,15 @@ enum TermLoop {
         /// A key, and the reader's generation when it was read.
         case key(TermKey, generation: UInt64)
         case tick
+        /// A spinner frame: redraw only, read nothing.
+        case frame
+        /// What the boxes answered, asked off this loop.
+        case boxes([TermBox.Answer])
         case resize
     }
+
+    /// How often a spinner moves while something on screen is working.
+    static let frameMilliseconds = 100
 
     static func run(state initial: TermState, sources initialSources: TermSources, palette: TermPaint.Palette) async throws {
         guard TermTerminal.engage() else {
@@ -176,8 +218,27 @@ enum TermLoop {
                 continuation.yield(.tick)
             }
         }
+        let frames = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(Self.frameMilliseconds))
+                continuation.yield(.frame)
+            }
+        }
+        var asking: Task<Void, Never>?
+        var askedBoxes = Date.distantPast
+        /// Boxes are asked off this loop: their helpers can take seconds,
+        /// and the screen and keys must not wait on them.
+        func askBoxes(_ state: TermState) {
+            guard asking == nil else { return }
+            let targets = TermBox.targets(state)
+            guard !targets.isEmpty else { return }
+            askedBoxes = Date()
+            asking = Task.detached { continuation.yield(.boxes(TermBox.ask(targets))) }
+        }
         defer {
             ticker.cancel()
+            frames.cancel()
+            asking?.cancel()
             stops.forEach { $0.cancel() }
         }
         var state = initial
@@ -186,6 +247,13 @@ enum TermLoop {
             switch input {
             case .tick:
                 sources.refresh(&state)
+                if Date().timeIntervalSince(askedBoxes) >= TermBox.askEvery { askBoxes(state) }
+            case .frame:
+                guard state.animating else { continue }
+                state.tick(Date())
+            case .boxes(let answers):
+                asking = nil
+                TermBox.apply(answers, to: &state)
             case .resize:
                 break
             case .key(.exit, _):
@@ -197,11 +265,24 @@ enum TermLoop {
                 continue
             case .key(.input(let key), _):
                 let width = TermTerminal.size()?.columns ?? 80
+                let closed = state.closedRuns
                 guard state.press(key, width: width) else { return }
+                if state.closedRuns != closed { sources.saveClosedRuns(state.closedRuns) }
                 if let request = state.takeRequest() {
                     let outcome = await answer(request)
                     state.finish(request, ok: outcome.ok, line: outcome.line)
                     sources.refresh(&state)
+                }
+                if let home = state.takeHome() {
+                    let outcome = await bringHome(home)
+                    state.finishHome(ok: outcome.ok, line: outcome.line)
+                    sources.refresh(&state)
+                }
+                if let undo = state.takeUndo() {
+                    draw(state, palette: palette)
+                    let outcome = TermBox.undo(undo)
+                    state.finishUndo(ok: outcome.ok, line: outcome.line)
+                    sources.refresh(&state, askBoxes: true)
                 }
             }
             draw(state, palette: palette)
@@ -228,6 +309,27 @@ enum TermLoop {
         TermTerminal.dropTypedAhead()
         TermTerminal.resumeKeys()
         return outcome
+    }
+
+    /// Runs `rv box done` in a finished run's folder on the normal
+    /// screen, where its review asks keep or drop, then takes the screen
+    /// back.
+    static func bringHome(_ request: TermHomeRequest) async -> (ok: Bool, line: String) {
+        await TermTerminal.pauseKeys()
+        TermTerminal.restore()
+        TermTerminal.write("\(CommandVocabulary.Glyph.rv.rawValue) rv term  cd \(request.project) && rv box done\n\n")
+        let status = TermBox.boxDone(in: request.project)
+        let ok = status == 0
+        let line = ok ? "Run \(request.run) came home" : "Run \(request.run) did not come home; nothing changed here"
+        if !ok {
+            TermTerminal.write("\n\(CommandVocabulary.Glyph.stopped.rawValue) \(line)\n"
+                + "\(CommandVocabulary.Glyph.next.rawValue) press return to go back to rv term\n")
+            await TermTerminal.waitForReturn()
+        }
+        _ = TermTerminal.engage()
+        TermTerminal.dropTypedAhead()
+        TermTerminal.resumeKeys()
+        return (ok, line)
     }
 
     static func draw(_ state: TermState, palette: TermPaint.Palette) {
@@ -269,7 +371,6 @@ enum TermKey: Equatable, Sendable {
             case 0x0D, 0x0A: return .input(.enter)
             case UInt8(ascii: "j"): return .input(.down)
             case UInt8(ascii: "k"): return .input(.up)
-            case UInt8(ascii: "h"): return .input(.left)
             case UInt8(ascii: "l"): return .input(.right)
             case UInt8(ascii: "f"): return .input(.filter)
             case UInt8(ascii: "?"): return .input(.keys)
@@ -277,6 +378,11 @@ enum TermKey: Equatable, Sendable {
             case UInt8(ascii: "a"): return .input(.allow)
             case UInt8(ascii: "d"): return .input(.deny)
             case UInt8(ascii: "q"): return .input(.quit)
+            case UInt8(ascii: "u"): return .input(.undo)
+            case UInt8(ascii: "b"): return .input(.boxOnly)
+            case UInt8(ascii: "h"): return .input(.bringHome)
+            case UInt8(ascii: "w"): return .input(.why)
+            case UInt8(ascii: "x"): return .input(.close)
             case 0x03, 0x04: return .exit
             default: return .other
             }

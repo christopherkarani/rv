@@ -5,7 +5,7 @@ import Foundation
 import RVMicroVMCore
 
 /// `rv-microvm turn --box-id <id> --workspace <project> [--seat <seat>]
-/// list|undo|runs`: asks
+/// list|undo|now|log|runs`: asks
 /// the project's running holder to run one ``BoxTurnVerb`` in the guest
 /// (`rv undo` on the Mac calls it). Never starts a holder: with no agent
 /// running there is no box to rewind, and it exits
@@ -13,7 +13,7 @@ import RVMicroVMCore
 /// with its status, 125 when the holder refused.
 struct Turn: ParsableCommand {
     static let configuration = CommandConfiguration(
-        abstract: "List or rewind the agent turns in a project's running box (rv undo).",
+        abstract: "List or rewind the agent turns in a project's running box (rv undo), or say how it is now.",
         shouldDisplay: false
     )
 
@@ -26,7 +26,7 @@ struct Turn: ParsableCommand {
     @Option(help: "A joining agent's seat (<agent>-<n>); the main seat without it.")
     var seat: String?
 
-    @Argument(help: "list, undo or runs.")
+    @Argument(help: "list, undo, now, log or runs.")
     var verb: String
 
     func run() throws {
@@ -34,7 +34,7 @@ struct Turn: ParsableCommand {
         guard let id = BoxProjectID(boxId), workspace.hasPrefix("/"), workspace != "/",
             let verb = BoxTurnVerb.requested(verb), seat.map(BoxAgentSeat.isSeatName) ?? true
         else {
-            report("turn takes --box-id <16-64 hex>, an absolute --workspace, an optional --seat <agent>-<n> and list, undo or runs")
+            report("turn takes --box-id <16-64 hex>, an absolute --workspace, an optional --seat <agent>-<n> and list, undo, now, log or runs")
             throw ExitCode(MicroVMExit.usage)
         }
         let uid = getuid()

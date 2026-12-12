@@ -83,6 +83,8 @@ public enum AuditOCSF {
             let pieces = event.subject.split(separator: ":")
             var endpoint: [String: Any] = ["hostname": pieces.first.map(String.init) ?? event.subject]
             if pieces.count == 2, let port = Int(pieces[1]) { endpoint["port"] = port }
+            // `egress.allowed` names the host alone and keeps its port in `detail`.
+            if pieces.count == 1, let port = event.detail["port"].flatMap(Int.init) { endpoint["port"] = port }
             object["dst_endpoint"] = endpoint
             object["src_endpoint"] = ["hostname": hostName]
         case 1007:
@@ -154,6 +156,9 @@ public enum AuditOCSF {
         }
         if kind == .egressObserved {
             return Class(uid: 4001, name: "Network Activity", category: 4, categoryName: "Network Activity", activity: 6, activityName: "Traffic", profiles: securityControlProfiles)
+        }
+        if kind == .egressAllowed {
+            return Class(uid: 4001, name: "Network Activity", category: 4, categoryName: "Network Activity", activity: 1, activityName: "Open", profiles: securityControlProfiles)
         }
         if kind == .commandDenied || kind == .commandObserved {
             return Class(uid: 1007, name: "Process Activity", category: 1, categoryName: "System Activity", activity: 1, activityName: "Launch", profiles: securityControlProfiles)
