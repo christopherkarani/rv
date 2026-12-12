@@ -97,9 +97,13 @@ struct CommandReadingTests {
         #expect(refspec == "feature")
     }
 
-    @Test("a redirect to a file is still no git argument")
-    func gitFileRedirectStaysUnparsed() {
-        #expect(analyzeGit(ShellCommand(rawValue: "git branch -d feature >&out.txt")) == .unknown)
-        #expect(analyzeGit(ShellCommand(rawValue: "git branch -d feature 2>&1x")) == .unknown)
+    /// The redirect is the shell's, never a git word (`gitWords`); the file
+    /// it writes is judged by the filesystem rules, not by the git parse.
+    @Test("a redirect to a file is no git argument either")
+    func gitFileRedirectIsNoGitWord() {
+        #expect(analyzeGit(ShellCommand(rawValue: "git branch -d feature >&out.txt"))
+            == .git(.deleteBranch(name: "feature", force: false)))
+        #expect(analyzeGit(ShellCommand(rawValue: "git branch -d feature 2>&1x"))
+            == .git(.deleteBranch(name: "feature", force: false)))
     }
 }
