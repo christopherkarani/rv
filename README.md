@@ -16,7 +16,7 @@
   <a href="https://github.com/christopherkarani/rv/releases/latest"><img src="https://img.shields.io/github/v/release/christopherkarani/rv?color=0f172a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0f172a" alt="Apache 2.0"></a>
   <img src="https://img.shields.io/badge/macOS%2015%2B%20%C2%B7%20Linux-111827" alt="macOS 15+ and Linux">
-  <img src="https://img.shields.io/badge/rule%20packs-95-7928ca" alt="95 rule packs">
+  <img src="https://img.shields.io/badge/rule%20packs-96-7928ca" alt="96 rule packs">
   <a href="https://discord.gg/uZn9MDUYKx"><img src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -46,27 +46,30 @@ approve itself.
 Every decision happens on your machine. No account, and your commands
 never leave it.
 
-## Five words
+## The words you'll use
 
 ```sh
-rv claude        # or rv codex, rv agy: your agent in its own box, signed in
-rv               # what's happening now, and anything waiting for your y/n
-rv undo          # take back the last turn, a reset or a delete
-rv why "cmd"     # why rv stopped a command, or would
-rv keys          # every key your agents use but never see: add, list, forget
+rv claude        # your agent in its own box, signed in (also codex, agy, pi, opencode)
+rv               # what's running now, and anything waiting on you
+rv undo          # take back the agent's last turn (not pushes, API calls or uploads)
+rv keys          # keys your agents use but never see; rv keys add keeps the one you copied
 ```
 
-Ten more are one door down in `rv --help`, and `rv help all` lists every
-command. Older names (`rv keep`, `rv week`, `rv test`, …) still work.
+Nine more are one door down in `rv --help`. `rv help "undo a delete"`
+finds a command by the job you want done, and `rv help all` lists every
+command. Older names (`rv keep`, `rv week`, `rv login`, …) still work.
 
 ## Install
 
 ```sh
 curl -fsSL https://rykanv.com/install | sh
-rv setup --dry-run   # optional: see which hooks setup would write
-rv setup             # finds the agents on this machine and wires their hooks
-rv doctor            # checks that the service, packs and hooks are live
 ```
+
+The installer checks the release's signature, puts rv in place and runs
+`rv setup`, which finds the agents on this machine, wires their hooks and
+starts rv's local service. Run the same line again to upgrade. Every
+release is signed, and the macOS build is notarized by Apple. `rv doctor`
+proves rv is really guarding each agent, and fixes what isn't.
 
 Then watch it work. `rv try` makes a throwaway repo, has a fake agent
 run `git reset --hard` on it, and shows rv stopping it. `rv test` checks
@@ -109,7 +112,7 @@ covers all of them. `rv guard <agent>` stops commands for one agent,
 
 ### Stops the command you'd regret
 
-95 rule packs cover git, the filesystem, disks, cloud CLIs, Kubernetes,
+96 rule packs cover git, the filesystem, disks, cloud CLIs, Kubernetes,
 Terraform, databases, CI, payments and more. Three are on from day one:
 
 | On by default | Stops things like |
@@ -122,7 +125,7 @@ Secret files such as `.env`, SSH keys and cloud credentials are guarded
 too, in shell commands and, for Claude Code, Cursor and Grok, in the
 agent's own file tools.
 
-See what's on with `rv packs` (`rv packs --all` browses all 95) and
+See what's on with `rv packs` (`rv packs --all` browses all 96) and
 protect another tool with `rv protect <tool>`. Packs read what a command *does*, not just its
 first word, so `npm test` can't hide a payload: rv checks the scripts in
 `package.json` that it would actually run.
@@ -153,12 +156,19 @@ exactly as you reviewed them (`rv mcp trust`), servers can run sandboxed,
 and `rv mcp check` fails if anything goes around rv.
 → [MCP gateway guide](docs/guides/mcp-gateway.md)
 
-### Give it a box (macOS)
+### Gives your agent its own computer (macOS)
 
-`rv box` runs an agent on a private copy of your project. It can write
-only inside that copy, reach only the hosts you allow, and never sees
-your Keychain. `rv box done` shows what changed, in numbers, and lets you
-keep, pick or drop it (dropped work waits 7 days in a trash).
+`rv claude` (or `rv codex`, `rv agy`, `rv pi`, `rv opencode`) starts the
+agent in a small Linux virtual machine on your Mac, on a live copy of your
+project. Claude signs in once and every box on the Mac stays signed in.
+Your MCP servers, `gh` and the keys in your `.env` work inside, but the
+agent only ever holds stand-ins; rv keeps the real keys. It can't reach
+the rest of your Mac or your Keychain.
+
+While it runs, `rv undo` takes back its last turn, one turn at a time.
+When it exits, rv shows what changed and asks before bringing the work
+home (dropped work waits 7 days in a trash). A second agent in the same
+project gets its own git branch, such as `rv/codex-1`.
 → [What the box does and doesn't cover](docs/security/runtime-acceptance.md)
 
 ### Keeps the receipts
@@ -180,8 +190,8 @@ It asks for Touch ID or your password, so an agent can't use it. The
 same check guards every command that loosens rv. For a permanent
 exception, use `rv allowlist add`.
 
-If an agent is blocked and you don't know why, `rv doctor` tells you
-what's wrong and how to fix it. The
+If an agent is blocked and you don't know why, `rv doctor` finds what's
+wrong and offers to fix it. The
 [troubleshooting guide](docs/guides/troubleshooting.md) lists every
 message rv can show.
 
@@ -189,7 +199,7 @@ message rv can show.
 
 ```text
 agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ your policy ──▶ runs / stopped
-                   local     95 packs,      allowlist,
+                   local     96 packs,      allowlist,
                    daemon    safe first     unlock codes
 ```
 
@@ -217,33 +227,33 @@ and [`docs/architecture`](docs/architecture).
 | --- | :-: | :-: | :-: |
 | Stops `git reset --hard` before it runs | ✅ | if you read every prompt | ❌ the damage happens inside |
 | One policy for 10 agents | ✅ | ❌ set up per agent | — |
-| Reads what a command does, not its prefix | ✅ 95 packs | ❌ prefix rules | — |
+| Reads what a command does, not its prefix | ✅ 96 packs | ❌ prefix rules | — |
 | Agent never holds your real API keys | ✅ | ❌ | only if you don't mount them |
 | Per-tool rules for MCP servers | ✅ | partly | ❌ |
 | Agent can't approve its own override | ✅ Touch ID / password | ❌ in auto-approve modes | — |
 | Keeps your normal dev loop | ✅ | ✅ | ❌ |
 | Tamper-evident log of every stop | ✅ | ❌ | ❌ |
 
-rv works alongside a sandbox, not instead of one. Use both if you like:
-`rv box` is rv's own.
+rv works alongside a sandbox, not instead of one. `rv claude` gives your
+agent both: rv's own box, with rv guarding inside it.
 
-## Everyday commands
+## One door down
 
 ```sh
-rv try                # watch rv stop a fake agent in a throwaway repo
-rv test '<cmd>'       # would rv stop this? (doesn't run it)
+rv log                # every run and what rv stopped; rv log week for your week
 rv why '<cmd>'        # which rule, why, and a safer way
-rv log                # every decision, newest first
-rv unlock <code>      # run a stopped command once (Touch ID or password)
-rv packs              # what's on; rv packs --all browses the 95 packs
-rv guard <agent>      # stop commands for that agent (rv watch only logs)
-rv host list          # each agent's mode
-rv scan               # replay past agent sessions: what would rv have stopped?
-rv doctor             # is everything wired and healthy?
+rv protect terraform  # turn on a tool's rules; or say one: rv protect "never force-push to main"
+rv mcp                # your MCP servers, behind rv
+rv doctor             # check everything, and fix what it can
+rv connect            # link this machine to your team's rv Console
+rv pause              # pause rv for up to an hour with Touch ID
 rv uninstall          # remove rv's hooks, service and binaries
+rv try                # watch rv stop a fake agent in a throwaway repo
 ```
 
-`rv --help` lists everything. Every command speaks `--json` for scripts
+A few more you may want: `rv test '<cmd>'` (would rv stop this?),
+`rv unlock <code>`, `rv auth login <app>` (app sign-ins), and
+`rv guard <agent>` or `rv watch <agent>`. `rv help all` lists everything. Every command speaks `--json` for scripts
 and agents. The old names (`rv explain`, `rv allow-once`, `rv host mode`)
 still work.
 
@@ -256,7 +266,7 @@ still work.
 | `rv run --secret` (stand-ins for one command) | ✅ | ✅ (Linux 5.9+) |
 | MCP gateway | ✅ | ✅ |
 | MCP server sandbox | ✅ Seatbelt | ✅ Landlock + seccomp (Linux 6.7+) |
-| `rv box` | ✅ | — |
+| `rv claude` and the other box agents | ✅ micro-VM | — |
 | On-device model | ✅ | — (packs only) |
 
 Details and edge cases: [install guide](docs/guides/install.md) ·
@@ -278,10 +288,10 @@ wired. Turn them off with `"analytics": {"enabled": false}` in
 
 What's coming next, in the open:
 
-- **Agents ask, you decide.** A menu bar app and a fuller `rv term` (the
-  live terminal dashboard) where you answer an agent's ask from the keyboard.
-- **Later:** a week of watching turns into one confident "start guarding",
-  and recap views of what rv stopped for you.
+- **Answer from anywhere.** Approve or refuse an agent's ask from your
+  phone or with Touch ID, not only at the terminal.
+- **A Mac for your agent.** A macOS box, for agents that need Xcode or
+  Mac apps.
 
 ## Words rv uses
 
