@@ -117,10 +117,21 @@ struct TermCommandTests {
         #expect(TermKey.decode([0x1B, 0x5B, 0x41]) == [.input(.up)])
         #expect(TermKey.decode([0x1B, 0x5B, 0x44]) == [.input(.left)])
         #expect(TermKey.decode([0x1B, 0x5B, 0x31, 0x7E]) == [.other])
-        #expect(TermKey.decode(Array("2 f?qjG".utf8)) == [
-            .input(.navigation(.digit(2))), .input(.navigation(.space)), .input(.filter), .input(.keys), .input(.quit),
-            .input(.down), .input(.startGuarding),
+        // Printable keys stay characters; TermState maps them.
+        let typed = TermKey.decode(Array("2 f?qjG".utf8))
+        #expect(typed == [
+            .input(.character("2")), .input(.navigation(.space)), .input(.character("f")), .input(.character("?")),
+            .input(.character("q")), .input(.character("j")), .input(.character("G")),
         ])
+        let meant: [TermInput] = typed.compactMap {
+            guard case .input(let input) = $0 else { return nil }
+            if case .character(let character) = input { return TermInput.command(for: character) }
+            return input
+        }
+        #expect(meant == [.navigation(.digit(2)), .navigation(.space), .filter, .keys, .quit, .down, .startGuarding])
+        #expect(TermKey.decode([0x0B]) == [.input(.palette)])
+        #expect(TermKey.decode([0x7F]) == [.input(.backspace)])
+        #expect(TermKey.decode([0xC3, 0xA9]) == [.other, .other])
         #expect(TermKey.decode([0x0D]) == [.input(.enter)])
         #expect(TermKey.decode([0x03]) == [.exit])
         #expect(TermKey.decode([0x09]) == [.input(.navigation(.tab))])
