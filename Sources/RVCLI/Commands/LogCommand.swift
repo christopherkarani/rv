@@ -28,7 +28,7 @@ enum LogRun {
         let configDirectory = RVPolicyPaths.configDirectory(home: home)
         let records = DenialLedger(configDirectory: configDirectory).records(asOf: now)
         let decisions = decisionLog(configDirectory: configDirectory, now: now)
-        let entries = LogSources.entries(ledger: records, decisions: decisions, home: home)
+        let entries = LogSources.entries(ledger: records, decisions: decisions, home: home, leanCuts: query.all)
         let model = LogViewModel(
             entries: entries,
             query: query,

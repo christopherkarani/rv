@@ -9,6 +9,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 ### Added
 
 - A copy before an outside overwrite. When an agent's `cp`, `mv`, `install`, `tee`, `>` or the like, which the lean stop list (or watch mode) lets run, replaces an existing file outside the project, rv keeps the old file first, with the same limits as in-project deletes (256 MB, 20,000 entries, 1 GB free, within the hook's 1.5 s, 50 copies / 2 GB, owner-only `~/.config/rv/undo`). It never follows a link, never copies a secrets file, a file with other hard links or anything in rv's own folder, and a new file needs no copy. Over a limit it keeps a one-line note and the command still runs; protected paths still stop. `rv undo` shows it anywhere (`✓ Newest copy: cp report.pdf ~/Downloads/report.pdf  codex · 1m ago`), asks `Put the old ~/Downloads/report.pdf back?  [y/N]`, and puts it back without overwriting: the agent's version is renamed beside it (`✓ Put back report.pdf  the new one is report.pdf.from-agent [0.1s]`). A copy record that points at a secrets file, rv's own folder, a `.git` folder or a relative path is refused. The copy never lets a stop run: the ask tier's way back does not count it.
+### Changed
+
+- The box boots the published agent image by digest: `ghcr.io/christopherkarani/rv-agent:2026.12.0` (Claude Code, Codex, OpenCode, Antigravity, Pi) is pinned at `sha256:54c1790d…`.
+- A quiet log. Commands the lean stop list lets run (a plain `git push`, cleanup inside the project, writes outside it that delete nothing, the disk-admin rules that lose no data) are no longer counted or listed as near misses: `rv log`, bare `rv`'s status, rv term and the week leave them out, so "would stop" again means watch mode let something through. `rv log --all` still lists every one. New rows carry `"lean": true` in the denial ledger and the decision log's `would_be`, and `detail.lean: "true"` on their `command.observed` audit event (the chain still records each one); rows written before this are shown as before.
 
 ## [0.3.1] - 2026-12-12
 

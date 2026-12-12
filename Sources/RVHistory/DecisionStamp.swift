@@ -9,12 +9,20 @@ public struct DecisionWouldBe: Sendable, Equatable, Codable {
     public var rule: String
     /// Guarding would have asked a human rather than stopped it.
     public var ask: Bool
+    /// The lean stop list let it run under guard (`LeanStops`): not a near
+    /// miss, so the person's views leave it out unless asked for
+    /// everything. Nil (not written) for watch mode and older rows.
+    public var lean: Bool?
 
-    public init(verdict: DecisionVerdict, rule: String, ask: Bool = false) {
+    public init(verdict: DecisionVerdict, rule: String, ask: Bool = false, lean: Bool = false) {
         self.verdict = verdict
         self.rule = rule
         self.ask = ask
+        self.lean = lean ? true : nil
     }
+
+    /// Whether the lean stop list let it run (see `lean`).
+    public var isLeanCut: Bool { lean == true }
 }
 
 /// One hook call's id: minted once before evaluation, carried by the
