@@ -1,6 +1,6 @@
 # rv: one concurrency style and one typed JSON (migration plan)
 
-Status: approved 2026-12-12 with every recommendation in §8. Stage 0 (C0 + J0 ratchets) is implemented by `Scripts/agent-rules.py` checks `concurrency-style`, `unsafe-kept`, `untyped-json` and `one-json-type`. Counts were taken with grep from the repo at `56652b9` (main, 12 Dec 2026, one merge after the review commit `6bbb6cf`). Anything marked *(inferred)* was not checked by running code. Swift was not built for this plan. Every `@unchecked Sendable` site is classified in [`concurrency-json-sites.tsv`](concurrency-json-sites.tsv).
+Status: approved 2026-12-12 with every recommendation in §8. Stage 0 (C0 + J0 ratchets) is implemented by `Scripts/agent-rules.py` checks `concurrency-style`, `unsafe-kept`, `untyped-json` and `one-json-type`. Stage C1 is implemented: `DiskImageResultSlot` and the `diskImageValue…` helpers in `DiskImageClockedSyscalls.swift` removed 30 holders (96 → 66). Five holders in the C1 files wrap handles that are not Sendable (`DIR*` in `DiskImageDirectoryEnumeration`, the `FileManager` enumerator in `IsolationApply`) and move to C2. Counts were taken with grep from the repo at `56652b9` (main, 12 Dec 2026, one merge after the review commit `6bbb6cf`). Anything marked *(inferred)* was not checked by running code. Swift was not built for this plan. Every `@unchecked Sendable` site is classified in [`concurrency-json-sites.tsv`](concurrency-json-sites.tsv).
 
 ## 1. Where we are
 

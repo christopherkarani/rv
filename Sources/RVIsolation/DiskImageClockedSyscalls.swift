@@ -156,6 +156,140 @@ func diskImagePerformWithinCancelClock(_ body: @escaping @Sendable () -> Bool) -
     )
 }
 
+/// The value one pooled call produced. The worker stores it before the
+/// pool marks the call finished, so a caller that saw the call finish
+/// reads it. A caller whose clock stopped first abandons the slot; a value
+/// stored before or after that goes to `abandoned` and is never read.
+///
+/// This replaces the `final class Box: @unchecked Sendable` out-parameters
+/// the Bool-only clock helpers used to need (stage C1 of
+/// docs/plans/concurrency-json-plan.md).
+final class DiskImageResultSlot<Value: Sendable>: Sendable {
+    private enum Phase {
+        case empty
+        case stored(Value)
+        case taken
+        case abandoned
+    }
+
+    private let phase = Mutex(Phase.empty)
+    private let abandoned: @Sendable (Value) -> Void
+
+    init(abandoned: @escaping @Sendable (Value) -> Void = { _ in }) {
+        self.abandoned = abandoned
+    }
+
+    /// Worker side. A value that arrives after `abandon` goes to `abandoned`.
+    func store(_ value: Value) {
+        let late = phase.withLock { phase -> Bool in
+            if case .abandoned = phase { return true }
+            phase = .stored(value)
+            return false
+        }
+        if late { abandoned(value) }
+    }
+
+    /// Caller side, after the call finished. Nil when the body never ran.
+    func take() -> Value? {
+        phase.withLock { phase -> Value? in
+            guard case .stored(let value) = phase else { return nil }
+            phase = .taken
+            return value
+        }
+    }
+
+    /// Caller side, after its clock stopped. No later `take` returns a value.
+    func abandon() {
+        let stored = phase.withLock { phase -> Value? in
+            defer { phase = .abandoned }
+            if case .stored(let value) = phase { return value }
+            return nil
+        }
+        if let stored { abandoned(stored) }
+    }
+}
+
+/// Runs `body` through one of the Bool clock helpers and hands back its
+/// value. `nil` is a stop (or a refused or never-started call), never a
+/// finished result.
+func diskImageValue<Value: Sendable>(
+    abandoned: @escaping @Sendable (Value) -> Void = { _ in },
+    perform: (@escaping @Sendable () -> Bool) -> Bool?,
+    _ body: @escaping @Sendable () -> Value
+) -> Value? {
+    let slot = DiskImageResultSlot<Value>(abandoned: abandoned)
+    let finished = perform {
+        slot.store(body())
+        return true
+    }
+    guard finished != nil else {
+        slot.abandon()
+        return nil
+    }
+    return slot.take()
+}
+
+/// `diskImagePerformWithinCopyClock` for a call that produces a value.
+/// `nil` is the copy clock, not a finished failure.
+func diskImageValueWithinCopyClock<Value: Sendable>(
+    abandoned: @escaping @Sendable (Value) -> Void = { _ in },
+    _ body: @escaping @Sendable () -> Value
+) -> Value? {
+    diskImageValue(abandoned: abandoned, perform: diskImagePerformWithinCopyClock, body)
+}
+
+/// `diskImagePerformWithinCancelClock` for a call that produces a value.
+func diskImageValueWithinCancelClock<Value: Sendable>(
+    abandoned: @escaping @Sendable (Value) -> Void = { _ in },
+    _ body: @escaping @Sendable () -> Value
+) -> Value? {
+    diskImageValue(abandoned: abandoned, perform: diskImagePerformWithinCancelClock, body)
+}
+
+/// `diskImagePerformWithinCopyClock(duplicating:)` for a call that produces
+/// a value. `body` owns the copy and must close it. `nil` is the copy clock.
+/// A failed duplicate never runs `body`; it returns `duplicateFailed`, which
+/// is `nil` unless the caller tells a finished failure from a stop.
+func diskImageValueWithinCopyClock<Value: Sendable>(
+    duplicating fd: Int32,
+    duplicateFailed: Value? = nil,
+    abandoned: @escaping @Sendable (Value) -> Void = { _ in },
+    _ body: @escaping @Sendable (Int32) -> Value
+) -> Value? {
+    diskImageValue(
+        duplicateFailed: duplicateFailed,
+        abandoned: abandoned,
+        performDuplicating: { diskImagePerformWithinCopyClock(duplicating: fd, $0) },
+        body
+    )
+}
+
+/// `diskImageValue` for the duplicating helpers (`diskImageWaitForStat(duplicating:)`
+/// and its clock wrappers): `perform` takes the caller-side duplicate, and a
+/// failed duplicate (a finished `false` that never ran `body`) returns
+/// `duplicateFailed`.
+func diskImageValue<Value: Sendable>(
+    duplicateFailed: Value? = nil,
+    abandoned: @escaping @Sendable (Value) -> Void = { _ in },
+    performDuplicating perform: (@escaping @Sendable (Int32) -> Bool) -> Bool?,
+    _ body: @escaping @Sendable (Int32) -> Value
+) -> Value? {
+    let slot = DiskImageResultSlot<Value>(abandoned: abandoned)
+    let finished = perform { copy in
+        slot.store(body(copy))
+        return true
+    }
+    switch finished {
+    case nil:
+        slot.abandon()
+        return nil
+    case false?:
+        return duplicateFailed
+    case true?:
+        return slot.take()
+    }
+}
+
 /// Duplicates `fd` at or above 256 so a worker thread does not take a low
 /// number the spawn floor still probes. `dup` would reuse the descriptor
 /// `relocateDescriptor` just closed.
@@ -193,24 +327,18 @@ private func diskImageObservePath(
     _ path: String,
     perform: (@escaping @Sendable () -> Bool) -> Bool?
 ) -> DiskImagePathObservation {
-    final class Box: @unchecked Sendable {
+    let observed = diskImageValue(perform: perform) { () -> DiskImagePathObservation in
         var status = stat()
-        var found = false
-    }
-    let box = Box()
-    let ok = perform {
-        box.found = path.withCString { lstat($0, &box.status) == 0 }
-        return true
-    }
-    if ok == nil { return .stopped }
-    guard box.found else { return .missing }
-    return .value(
-        DiskImagePathSnapshot(
-            device: UInt64(box.status.st_dev),
-            inode: UInt64(box.status.st_ino),
-            mode: box.status.st_mode
+        guard path.withCString({ lstat($0, &status) }) == 0 else { return .missing }
+        return .value(
+            DiskImagePathSnapshot(
+                device: UInt64(status.st_dev),
+                inode: UInt64(status.st_ino),
+                mode: status.st_mode
+            )
         )
-    )
+    }
+    return observed ?? .stopped
 }
 
 /// `stat` (follows symlinks), for the directory check `fileExists` used to
@@ -234,19 +362,12 @@ private func diskImageDirectoryPresence(
     _ path: String,
     perform: (@escaping @Sendable () -> Bool) -> Bool?
 ) -> DiskImageDirectoryPresence {
-    final class Box: @unchecked Sendable {
+    let presence = diskImageValue(perform: perform) { () -> DiskImageDirectoryPresence in
         var status = stat()
-        var found = false
+        guard path.withCString({ stat($0, &status) }) == 0 else { return .missing }
+        return (status.st_mode & S_IFMT) == S_IFDIR ? .directory : .notDirectory
     }
-    let box = Box()
-    let ok = perform {
-        box.found = path.withCString { stat($0, &box.status) == 0 }
-        return true
-    }
-    if ok == nil { return .stopped }
-    guard box.found else { return .missing }
-    if (box.status.st_mode & S_IFMT) == S_IFDIR { return .directory }
-    return .notDirectory
+    return presence ?? .stopped
 }
 
 /// One `open` of a path. `nil` is the copy clock: the caller does not close
@@ -256,17 +377,13 @@ func diskImageOpenPathWithinCopyClock(
     _ flags: Int32,
     _ mode: mode_t = 0
 ) -> Int32? {
-    let hold = DiskImageOpenedFD()
-    let ok = diskImagePerformWithinCopyClock {
-        let opened = path.withCString { open($0, flags, mode) }
-        hold.store(opened)
-        return true
+    // A stop leaks a descriptor the worker opens late instead of closing a
+    // number the caller cannot see (the default `abandoned` does nothing),
+    // as the hand-written holder did.
+    let target = path
+    return diskImageValueWithinCopyClock {
+        target.withCString { open($0, flags, mode) }
     }
-    if ok == nil {
-        hold.leak()
-        return nil
-    }
-    return hold.take()
 }
 
 /// `ftruncate` on a duplicate of `fd`. The duplicate shares the open file
@@ -346,23 +463,18 @@ enum DiskImageNodeObservation {
 
 /// `lstat` including link count. `.stopped` is not a missing path.
 func diskImageLstatNode(_ path: String) -> DiskImageNodeObservation {
-    final class Box: @unchecked Sendable {
+    let target = path
+    let observed = diskImageValueWithinCopyClock { () -> DiskImageNodeObservation in
         var status = stat()
-        var found = false
-    }
-    let box = Box()
-    let ok = diskImagePerformWithinCopyClock {
-        box.found = path.withCString { lstat($0, &box.status) == 0 }
-        return true
-    }
-    if ok == nil { return .stopped }
-    guard box.found else { return .missing }
-    return .value(
-        DiskImageNodeSnapshot(
-            mode: box.status.st_mode,
-            nlink: UInt64(box.status.st_nlink)
+        guard target.withCString({ lstat($0, &status) }) == 0 else { return .missing }
+        return .value(
+            DiskImageNodeSnapshot(
+                mode: status.st_mode,
+                nlink: UInt64(status.st_nlink)
+            )
         )
-    )
+    }
+    return observed ?? .stopped
 }
 
 /// Read an already-open descriptor until EOF. `nil` is the copy clock or a
@@ -449,25 +561,24 @@ func diskImageRemoveOwnedRegular(path: String, device: UInt64, inode: UInt64) ->
 /// install path while this one is still inside the syscall. A finished
 /// failure copies the worker's `errno` back.
 func diskImageRenameWithinCopyClock(_ from: String, _ to: String) -> Bool? {
-    final class Box: @unchecked Sendable { var err: Int32 = 0 }
-    let box = Box()
     let source = from
     let destination = to
-    let ok = diskImagePerformWithinCopyClock {
+    // 0 when the rename succeeded; otherwise the worker's errno (EIO if unset).
+    let failure = diskImageValueWithinCopyClock { () -> Int32 in
         let renamed = source.withCString { src in
             destination.withCString { dst in
                 rename(src, dst) == 0
             }
         }
-        if renamed == false { box.err = errno }
-        return renamed
+        if renamed { return 0 }
+        return errno == 0 ? EIO : errno
     }
-    if ok == nil {
+    guard let failure else {
         errno = EIO
         return nil
     }
-    if ok == false {
-        errno = box.err == 0 ? EIO : box.err
+    if failure != 0 {
+        errno = failure
         return false
     }
     return true
@@ -476,52 +587,13 @@ func diskImageRenameWithinCopyClock(_ from: String, _ to: String) -> Bool? {
 /// `stat` size off the caller. `nil` is a clock stop or a finished miss,
 /// not a zero-length file.
 func diskImageFileSizeWithinCopyClock(_ path: String) -> off_t? {
-    final class Box: @unchecked Sendable {
-        var size: off_t = 0
-        var found = false
-    }
-    let box = Box()
     let target = path
-    let ok = diskImagePerformWithinCopyClock {
+    let size = diskImageValueWithinCopyClock { () -> off_t? in
         var status = stat()
-        let found = target.withCString { stat($0, &status) == 0 }
-        if found { box.size = status.st_size }
-        box.found = found
-        return true
+        guard target.withCString({ stat($0, &status) }) == 0 else { return nil }
+        return status.st_size
     }
-    guard ok == true, box.found else { return nil }
-    return box.size
-}
-
-/// An fd opened on a worker. A clock stop leaks it instead of closing a
-/// number `open` may not have stored yet, or may store after the caller left.
-private final class DiskImageOpenedFD: @unchecked Sendable {
-    private let lock = NSLock()
-    private var fd: Int32 = -1
-    private var leaked = false
-
-    func store(_ opened: Int32) {
-        lock.lock()
-        if leaked == false {
-            fd = opened
-        }
-        lock.unlock()
-    }
-
-    func take() -> Int32 {
-        lock.lock()
-        let opened = fd
-        fd = -1
-        lock.unlock()
-        return opened
-    }
-
-    func leak() {
-        lock.lock()
-        leaked = true
-        fd = -1
-        lock.unlock()
-    }
+    return size ?? nil
 }
 
 /// An `EINTR` from `read` or `write` may be retried only while the copy
@@ -536,30 +608,23 @@ struct DiskImageIOResult: Sendable {
     var bytes: [UInt8]
 }
 
-private final class DiskImageReadBox: @unchecked Sendable {
-    var count = -1
-    var errnoValue: Int32 = 0
-    var bytes: [UInt8]
-    init(size: Int) { bytes = [UInt8](repeating: 0, count: max(size, 1)) }
-}
-
 /// One `read`, on a duplicate fd, off the caller. `nil` is the copy clock.
 /// `EINTR` is returned to the caller so the retry can see the clock.
 func diskImageReadWithinCopyClock(_ fd: Int32, maxCount: Int) -> DiskImageIOResult? {
-    let box = DiskImageReadBox(size: maxCount)
-    let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-        let count = box.bytes.withUnsafeMutableBytes { raw -> Int in
+    // The buffer belongs to the worker, so a stopped read never writes
+    // into memory the caller still holds.
+    let size = max(maxCount, 1)
+    return diskImageValueWithinCopyClock(duplicating: fd) { copy -> DiskImageIOResult in
+        var bytes = [UInt8](repeating: 0, count: size)
+        let count = bytes.withUnsafeMutableBytes { raw -> Int in
             guard let base = raw.baseAddress else { return -1 }
             return read(copy, base, raw.count)
         }
-        box.count = count
-        box.errnoValue = count < 0 ? errno : 0
+        let errnoValue = count < 0 ? errno : 0
         close(copy)
-        return true
+        let kept = count > 0 ? Array(bytes.prefix(count)) : []
+        return DiskImageIOResult(count: count, errnoValue: errnoValue, bytes: kept)
     }
-    guard ok == true else { return nil }
-    let kept = box.count > 0 ? Array(box.bytes.prefix(box.count)) : []
-    return DiskImageIOResult(count: box.count, errnoValue: box.errnoValue, bytes: kept)
 }
 
 /// One `write`, on a duplicate fd, off the caller. The bytes live in the
@@ -570,21 +635,17 @@ func diskImageWriteWithinCopyClock(
     offset: Int,
     count: Int
 ) -> DiskImageIOResult? {
-    let box = DiskImageReadBox(size: 1)
     let payload = bytes
-    let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
+    return diskImageValueWithinCopyClock(duplicating: fd) { copy -> DiskImageIOResult in
         let wrote = payload.withUnsafeBytes { raw -> Int in
             guard let base = raw.baseAddress else { return -1 }
             let start = base.advanced(by: offset)
             return write(copy, start, count)
         }
-        box.count = wrote
-        box.errnoValue = wrote < 0 ? errno : 0
+        let errnoValue = wrote < 0 ? errno : 0
         close(copy)
-        return true
+        return DiskImageIOResult(count: wrote, errnoValue: errnoValue, bytes: [])
     }
-    guard ok == true else { return nil }
-    return DiskImageIOResult(count: box.count, errnoValue: box.errnoValue, bytes: [])
 }
 
 /// One publication stat on the cancel clock. `nil` means the clock was

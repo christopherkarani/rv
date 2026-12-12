@@ -9,26 +9,37 @@ import Synchronization
 /// Records how large a single xattr get or set was. A user attribute is
 /// transferred in `chunkBytes` windows. One `fgetxattr` or `fsetxattr` of
 /// the whole value is not a chunked copy.
-final class XattrCopyTrace: @unchecked Sendable {
-    var largestRead = 0
-    var largestWrite = 0
-    var forkBytesWritten = 0
-    var fcopyfileInvoked = false
+final class XattrCopyTrace: Sendable {
+    private struct State {
+        var largestRead = 0
+        var largestWrite = 0
+        var forkBytesWritten = 0
+        var fcopyfileInvoked = false
+    }
+
+    private let state = Mutex(State())
+
+    init() {}
+
+    var largestRead: Int { state.withLock { $0.largestRead } }
+    var largestWrite: Int { state.withLock { $0.largestWrite } }
+    var forkBytesWritten: Int { state.withLock { $0.forkBytesWritten } }
+    var fcopyfileInvoked: Bool { state.withLock { $0.fcopyfileInvoked } }
 
     func noteRead(_ count: Int) {
-        if count > largestRead { largestRead = count }
+        state.withLock { $0.largestRead = max($0.largestRead, count) }
     }
 
     func noteWrite(_ count: Int) {
-        if count > largestWrite { largestWrite = count }
+        state.withLock { $0.largestWrite = max($0.largestWrite, count) }
     }
 
     func noteFork(_ count: Int) {
-        if count > forkBytesWritten { forkBytesWritten = count }
+        state.withLock { $0.forkBytesWritten = max($0.forkBytesWritten, count) }
     }
 
     func noteFcopyfile() {
-        fcopyfileInvoked = true
+        state.withLock { $0.fcopyfileInvoked = true }
     }
 }
 
@@ -152,20 +163,18 @@ func xattrSetKeepsDetachReserve(mayContinue: () -> Bool) -> Bool {
 /// position argument is not used for names other than the resource fork.
 func readXattrWindow(_ fd: Int32, _ name: String, offset: Int, length: Int) -> [UInt8]? {
     if offset != 0 || length <= 0 { return nil }
-    final class Box: @unchecked Sendable { var bytes: [UInt8]? }
-    let box = Box()
     let label = name
     let limit = length
-    let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
+    // Inner nil: a finished failure. Outer nil: the copy clock.
+    let bytes = diskImageValueWithinCopyClock(duplicating: fd) { copy -> [UInt8]? in
         let needed = label.withCString { xattrValueSize(copy, $0) }
         if needed < 0 || needed > limit {
             close(copy)
-            return false
+            return nil
         }
         if needed == 0 {
             close(copy)
-            box.bytes = []
-            return true
+            return []
         }
         var buffer = [UInt8](repeating: 0, count: limit)
         let got = buffer.withUnsafeMutableBytes { raw in
@@ -174,12 +183,10 @@ func readXattrWindow(_ fd: Int32, _ name: String, offset: Int, length: Int) -> [
             }
         }
         close(copy)
-        guard got == needed, got >= 0 else { return false }
-        box.bytes = Array(buffer.prefix(got))
-        return true
+        guard got == needed, got >= 0 else { return nil }
+        return Array(buffer.prefix(got))
     }
-    guard ok == true else { return nil }
-    return box.bytes
+    return bytes ?? nil
 }
 
 /// Walk `byteCount` in chunks. Each chunk checks the clock before it counts.
@@ -201,25 +208,21 @@ func copyXattrBytesObservingClock(
 }
 
 func listXattrNames(_ fd: Int32) -> [String]? {
-    final class SizeBox: @unchecked Sendable { var count = 0 }
-    let sizeBox = SizeBox()
-    let sized = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-        sizeBox.count = xattrListSize(copy)
+    let sized = diskImageValueWithinCopyClock(duplicating: fd) { copy -> Int in
+        let count = xattrListSize(copy)
         close(copy)
-        return true
+        return count
     }
-    guard sized == true else { return nil }
-    let needed = sizeBox.count
+    guard let needed = sized else { return nil }
     guard needed > 0 else { return [] }
-    final class NameBox: @unchecked Sendable { var names: [String] = [] }
-    let nameBox = NameBox()
-    let listed = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
+    // Inner nil: a finished failure. Outer nil: the copy clock.
+    let listed = diskImageValueWithinCopyClock(duplicating: fd) { copy -> [String]? in
         var buffer = [CChar](repeating: 0, count: needed)
         let count = buffer.withUnsafeMutableBufferPointer { raw in
             xattrList(copy, raw.baseAddress, needed)
         }
         close(copy)
-        guard count > 0 else { return count == 0 }
+        guard count > 0 else { return count == 0 ? [] : nil }
         let bytes = buffer.map { UInt8(bitPattern: $0) }
         let limit = min(count, bytes.count)
         var names: [String] = []
@@ -234,27 +237,23 @@ func listXattrNames(_ fd: Int32) -> [String]? {
             }
             index += 1
         }
-        nameBox.names = names
-        return true
+        return names
     }
-    guard listed == true else { return nil }
-    return nameBox.names
+    return listed ?? nil
 }
 
 func readXattr(_ fd: Int32, _ name: String) -> [UInt8]? {
-    final class Box: @unchecked Sendable { var bytes: [UInt8]? }
-    let box = Box()
     let label = name
-    let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
+    // Inner nil: a finished failure. Outer nil: the copy clock.
+    let bytes = diskImageValueWithinCopyClock(duplicating: fd) { copy -> [UInt8]? in
         let needed = label.withCString { xattrValueSize(copy, $0) }
         if needed < 0 {
             close(copy)
-            return false
+            return nil
         }
         if needed == 0 {
             close(copy)
-            box.bytes = []
-            return true
+            return []
         }
         var buffer = [UInt8](repeating: 0, count: needed)
         let read = buffer.withUnsafeMutableBytes { raw in
@@ -263,12 +262,10 @@ func readXattr(_ fd: Int32, _ name: String) -> [UInt8]? {
             }
         }
         close(copy)
-        guard read == needed else { return false }
-        box.bytes = buffer
-        return true
+        guard read == needed else { return nil }
+        return buffer
     }
-    guard ok == true else { return nil }
-    return box.bytes
+    return bytes ?? nil
 }
 
 func writeXattr(_ fd: Int32, _ name: String, _ value: [UInt8]) -> Bool {
@@ -294,17 +291,14 @@ private enum ClockedXattrSize {
 }
 
 private func xattrByteCountWithinCopyClock(_ fd: Int32, _ name: String) -> ClockedXattrSize {
-    final class Box: @unchecked Sendable { var count = -1 }
-    let box = Box()
     let label = name
-    let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
-        box.count = label.withCString { xattrValueSize(copy, $0) }
+    // A failed duplicate is a finished failure (-1), not a stop.
+    let count = diskImageValueWithinCopyClock(duplicating: fd, duplicateFailed: -1) { copy -> Int in
+        let size = label.withCString { xattrValueSize(copy, $0) }
         close(copy)
-        return true
+        return size
     }
-    if ok == nil { return .stopped }
-    guard ok == true else { return .bytes(-1) }
-    return .bytes(box.count)
+    return count.map(ClockedXattrSize.bytes) ?? .stopped
 }
 
 #if canImport(Darwin)
@@ -358,20 +352,17 @@ func copyResourceForkObservingClock(
 }
 
 func pathForFileDescriptor(_ fd: Int32) -> String? {
-    final class Box: @unchecked Sendable { var path: String? }
-    let box = Box()
-    let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
+    // Inner nil: a finished failure. Outer nil: the copy clock.
+    let path = diskImageValueWithinCopyClock(duplicating: fd) { copy -> String? in
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
         // Darwin's pointer overlay. The variadic C `fcntl` is unavailable in Swift.
         let got = fcntl(copy, F_GETPATH, &buffer) == 0
         close(copy)
-        guard got else { return false }
+        guard got else { return nil }
         let count = buffer.firstIndex(of: 0) ?? buffer.count
-        box.path = String(decoding: buffer[..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        return true
+        return String(decoding: buffer[..<count].map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
-    guard ok == true else { return nil }
-    return box.path
+    return path ?? nil
 }
 
 func copyXattrsWithFcopyfile(

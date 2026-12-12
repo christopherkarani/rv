@@ -2,4 +2,4 @@
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 nonisolated-unsafe 17
 preconcurrency 16
-unchecked-sendable 96
+unchecked-sendable 66

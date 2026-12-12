@@ -90,19 +90,17 @@ func diskImageSamePath(_ lhs: String, _ rhs: String) -> Bool {
 }
 
 func diskImageSameDevice(_ lhs: String, _ rhs: String) -> Bool {
-    final class Pair: @unchecked Sendable {
-        var left = stat()
-        var right = stat()
+    // nil: the stat failed or the clock stopped. Either way not the same device.
+    let device: @Sendable (String) -> UInt64? = { path in
+        let stated = diskImageValueWithinCopyClock { () -> UInt64? in
+            var status = stat()
+            guard path.withCString({ stat($0, &status) }) == 0 else { return nil }
+            return UInt64(status.st_dev)
+        }
+        return stated ?? nil
     }
-    let pair = Pair()
-    let statedLeft = diskImagePerformWithinCopyClock {
-        lhs.withCString { stat($0, &pair.left) == 0 }
-    }
-    let statedRight = diskImagePerformWithinCopyClock {
-        rhs.withCString { stat($0, &pair.right) == 0 }
-    }
-    guard statedLeft == true, statedRight == true else { return false }
-    return pair.left.st_dev == pair.right.st_dev
+    guard let left = device(lhs), let right = device(rhs) else { return false }
+    return left == right
 }
 
 /// An empty `hdiutil info`, or a mount point hdiutil does not report, is
