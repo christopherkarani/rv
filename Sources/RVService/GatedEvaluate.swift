@@ -604,13 +604,13 @@ public struct GatedEvaluate: Sendable {
             var effects: [GatedEffect] = []
             let result = HookTiming.measure(.policy) {
                 evaluateWithSemantics(
-                    request, cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects
+                    request.literalsResolved(home), cwd: cwd, home: home, store: gathered.store, now: now, effects: &effects
                 )
             }
             let screened = HookTiming.measure(.screen) {
                 posture(
                     result,
-                    door: .shell(request, inputs: gathered, isPeek: isPeek),
+                    door: .shell(request.literalsResolved(home), inputs: gathered, isPeek: isPeek),
                     guardMode: gathered.guardMode,
                     cwd: cwd,
                     home: home,

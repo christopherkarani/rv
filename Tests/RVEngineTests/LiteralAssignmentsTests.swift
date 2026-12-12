@@ -1,0 +1,99 @@
+import Testing
+import RVDomain
+@testable import RVEngine
+
+/// `resolvingLiteralAssignments`: a variable the same command set to a
+/// literal reads as that literal; anything rv cannot be sure of stays as
+/// written.
+@Suite("Literal assignments")
+struct LiteralAssignmentsTests {
+    private func resolved(_ raw: String, home: String? = "/home/u") -> String {
+        resolvingLiteralAssignments(ShellCommand(rawValue: raw), home: home).rawValue
+    }
+
+    @Test(
+        "resolves",
+        arguments: [
+            ("OUT=/tmp/run1 && mkdir -p $OUT && swift test > $OUT/t.log 2>&1",
+             "OUT=/tmp/run1 && mkdir -p /tmp/run1 && swift test > /tmp/run1/t.log 2>&1"),
+            ("W=/usr/bin/true; $W --help", "W=/usr/bin/true; /usr/bin/true --help"),
+            ("C=~/.local/x/cli; $C mcp --help 2>&1 | head -40",
+             "C=~/.local/x/cli; /home/u/.local/x/cli mcp --help 2>&1 | head -40"),
+            ("R=~/proj/Sources; cd $R; grep -rn x .", "R=~/proj/Sources; cd /home/u/proj/Sources; grep -rn x ."),
+            ("D=.build/x; cp a ${D}/rv", "D=.build/x; cp a .build/x/rv"),
+            ("export L=/tmp/l\nswift build > \"$L/b.log\" 2>&1", "export L=/tmp/l\nswift build > \"/tmp/l/b.log\" 2>&1"),
+            ("cd /x && P=/tmp/p && git show H:a.py > $P/a.py", "cd /x && P=/tmp/p && git show H:a.py > /tmp/p/a.py"),
+            ("B=/tmp/b; (cd /y && make > $B/m.log; echo \"exit $?\" >> $B/m.log)",
+             "B=/tmp/b; (cd /y && make > /tmp/b/m.log; echo \"exit $?\" >> /tmp/b/m.log)"),
+            ("X=/tmp/a; for f in *; do cp $f $X/; done", "X=/tmp/a; for f in *; do cp $f /tmp/a/; done"),
+            ("X=/tmp/a; echo \"$(cat $X/f)\"", "X=/tmp/a; echo \"$(cat /tmp/a/f)\""),
+            ("cd /x && git log | tail -1 && P=/tmp/p && git show H:a > $P/a",
+             "cd /x && git log | tail -1 && P=/tmp/p && git show H:a > /tmp/p/a"),
+            ("for b in 1 2; do echo $b; done; L=/tmp/l; rm -f $L/x.log", "for b in 1 2; do echo $b; done; L=/tmp/l; rm -f /tmp/l/x.log"),
+            ("cd /x && O=/tmp/o && for f in a b; do make > $O/$f.log; done",
+             "cd /x && O=/tmp/o && for f in a b; do make > /tmp/o/$f.log; done"),
+        ]
+    )
+    func resolves(raw: String, expected: String) {
+        #expect(resolved(raw) == expected)
+    }
+
+    @Test(
+        "stays as written",
+        arguments: [
+            "$W --help",
+            "W=$(which tool); $W --help",
+            "W=`which tool`; $W --help",
+            "W=\"a b\"; $W --help",
+            "W=*.txt; rm $W",
+            "W=\"~/x\"; rm -rf $W",
+            "rm -rf $X; X=/tmp/a",
+            "X=/tmp/a | cat; rm -rf $X",
+            "X=/tmp/a & rm -rf $X",
+            "true || X=/tmp/a; rm -rf $X",
+            "test -d y && X=/tmp/a; rm -rf $X",
+            "true || X=/tmp/a && rm -rf $X",
+            "X=/tmp/a; X=/; rm -rf $X",
+            "X=/tmp/a; read X; rm -rf $X",
+            "X=/tmp/a; for X in / ~; do rm -rf $X; done",
+            "X=/tmp/a; eval \"$CMD\"; rm -rf $X",
+            "X=/tmp/a; source ./env.sh; rm -rf $X",
+            "X=/tmp/a; . ./env.sh; rm -rf $X",
+            "X=/tmp/a; declare -n Y=Z; rm -rf $X",
+            "X=/tmp/a; printf -v \"$N\" /; rm -rf $X",
+            "X=/tmp/a; unset X; rm -rf $X",
+            "(X=/tmp/a); rm -rf $X",
+            "if true; then X=/tmp/a; fi; rm -rf $X",
+            "while false; do\nX=/tmp/a\ndone\nrm -rf $X",
+            "X=/tmp/a cmd; rm -rf $X",
+            "IFS=/; X=/tmp/a; rm -rf $X",
+            "X=/tmp/a; cat <<EOF\n$X\nEOF",
+            "X=/tmp/a # note; rm -rf $X",
+            "PWD=/tmp/a; cd ..; rm -rf $PWD",
+            "HOME=/tmp/h; X=~/a; rm -rf $X",
+            "X=$'/tmp/a'; rm -rf $X",
+            "f() { X=/; }; X=/tmp/a; f; rm -rf $X",
+            "cd /x && X=/tmp/a; rm -rf $X",
+            "git log | X=/tmp/a && rm -rf $X",
+            "cd /x && X=/tmp/a && for f in a; do :; done; rm -rf $X",
+        ]
+    )
+    func staysAsWritten(raw: String) {
+        let out = resolved(raw)
+        // Only the uses before a reachable literal assignment may change;
+        // none of these has one.
+        #expect(out.contains("rm -rf /tmp/a") == false && out.contains("/tmp/a --help") == false, "\(raw) -> \(out)")
+        #expect(out == raw, "\(raw) -> \(out)")
+    }
+
+    @Test("single quotes and escapes keep the name")
+    func quotedUsesStay() {
+        #expect(resolved("X=/tmp/a; echo '$X' \\$X \"$X\"") == "X=/tmp/a; echo '$X' \\$X \"/tmp/a\"")
+        #expect(resolved("X=/tmp/a; echo \"$(echo '$X')\" $Xy") == "X=/tmp/a; echo \"$(echo '$X')\" $Xy")
+    }
+
+    @Test("a tilde value needs a home")
+    func tildeNeedsHome() {
+        #expect(resolved("X=~/a; cat $X", home: nil) == "X=~/a; cat $X")
+    }
+}
