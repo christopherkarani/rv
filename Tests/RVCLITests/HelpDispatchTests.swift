@@ -309,7 +309,13 @@ import RVTheme
 
 @Test func helpText_scopesPlatformByFeature() {
     let root = HelpDispatch.text(.root, palette: colorOffPalette)
+    // Round two (Chris, 2026-12-11): a Mac doesn't need telling the box
+    // is macOS only; everywhere else the root still says so.
+    #if os(macOS)
+    #expect(root.contains("each in its own box, signed in"))
+    #else
     #expect(root.contains("macOS only"), "root must scope contained runtime to macOS")
+    #endif
     let opencode = HelpDispatch.text(.opencode, palette: colorOffPalette)
     #expect(opencode.contains("macOS-only") || opencode.contains("macOS only"))
     #expect(opencode.contains("Hook guard"))
