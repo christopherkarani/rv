@@ -1,6 +1,6 @@
 == reset-hard, minted code
 exit 0
-stdout {"systemMessage":"✕ Stopped · throws away changes you haven't committed\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    rv unlock a7c835  runs it once; rv keeps a copy first","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"rv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.","ruleId":"core.git:reset-hard","packId":"core.git","severity":"critical"}}
+stdout {"systemMessage":"✕ Stopped · throws away changes you haven't committed\n\n  Safer  git stash\n         sets them aside; git stash pop brings them back\n  You    rv unlock a7c835  runs it once; rv keeps a copy first\n         no always for this one: it loses work","hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"rv stopped this: it throws away changes you haven't committed.\nDo now:  git stash  (sets them aside; git stash pop brings them back)\nIf Chris wants it: ask them to run  rv unlock a7c835,\n         then wait with  rv wait a7c835  and run it once.\nNever ask for --always on this one.","ruleId":"core.git:reset-hard","packId":"core.git","severity":"critical"}}
 
 == rm -rf home, who_acts
 exit 0

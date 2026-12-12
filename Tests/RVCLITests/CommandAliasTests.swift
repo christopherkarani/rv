@@ -16,6 +16,7 @@ struct CommandAliasTests {
         #expect(CommandAlias.expanded(["why", "--json", "rm -rf ~"]) == ["explain", "--json", "rm -rf ~"])
         #expect(CommandAlias.expanded(["unlock", "a1b2c3"]) == ["allow-once", "a1b2c3"])
         #expect(CommandAlias.expanded(["unlock", "list"]) == ["allow-once", "list"])
+        #expect(CommandAlias.expanded(["unlock", "a1b2c3", "--always"]) == ["allow-once", "a1b2c3", "--always"])
         #expect(CommandAlias.expanded(["guard", "claude"]) == ["host", "mode", "claude", "block"])
         #expect(CommandAlias.expanded(["guard", "--json", "claude"]) == ["host", "mode", "--json", "claude", "block"])
         #expect(CommandAlias.expanded(["watch", "claude", "--json"]) == ["host", "mode", "claude", "observe", "--json"])
@@ -103,6 +104,7 @@ struct CommandAliasTests {
         (["explain", "--help"], ["why", "--help"]),
         (["help", "explain"], ["help", "why"]),
         (["allow-once", "a1b2c3"], ["unlock", "a1b2c3"]),
+        (["allow-once", "a1b2c3", "--always"], ["unlock", "a1b2c3", "--always"]),
         (["allow-once", "list", "--json"], ["unlock", "list", "--json"]),
         (["allow-once", "--help"], ["unlock", "--help"]),
         (["host", "mode", "claude", "block", "--json"], ["guard", "claude", "--json"]),

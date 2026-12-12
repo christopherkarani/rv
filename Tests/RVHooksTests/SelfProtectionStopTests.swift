@@ -89,7 +89,10 @@ struct SelfProtectionStopTests {
 
     /// Acceptance: one instruction, the rule id, never an unlock or
     /// allow-once for the agent itself.
-    @Test(arguments: ["rv uninstall", "rv allowlist add 'git push'", "rv allow-once abc123", "rv packs disable core.git"])
+    @Test(arguments: [
+        "rv uninstall", "rv allowlist add 'git push'", "rv allow-once abc123", "rv packs disable core.git",
+        "rv unlock abc123 --always",
+    ])
     func everySelfProtectionStop_hasOneWhoAndNoWayPast(_ command: String) throws {
         let text = try #require(Self.text(command))
         #expect(text.contains("(rv.indeterminate/selfProtection)"))

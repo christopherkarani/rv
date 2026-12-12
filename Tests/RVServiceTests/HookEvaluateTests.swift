@@ -502,8 +502,10 @@ private func assertGrokMintedResetHard(_ json: [String: Any]) throws {
     let lines = reason.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
     #expect(lines.first == "✕ Stopped · throws away changes you haven't committed")
     #expect(lines.contains("rv stopped this: it throws away changes you haven't committed."))
-    #expect(lines.last == "You:     \(you)")
-    #expect(json["next"] as? String == you)
+    // A work-losing stop: once only, never always.
+    let never = "no always for this one: it loses work"
+    #expect(Array(lines.suffix(2)) == ["You:     \(you)", "         \(never)"])
+    #expect(json["next"] as? String == "\(you); \(never)")
     #expect(json["rule"] as? String == "core.git/reset-hard")
 }
 
