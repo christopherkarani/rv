@@ -78,6 +78,10 @@ Available checks:
   unsafe-total          Count of @unchecked Sendable/nonisolated(unsafe)/@preconcurrency only goes down
   test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
   disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
+  concurrency-style     NSLock/NSCondition, queue.sync and @unchecked *Box classes only go down
+  unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
+  untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
+  one-json-type         JSON value enums live in RVDomain only (ratchet)
 EOF
 }
 
@@ -697,6 +701,10 @@ ALL_CHECKS=(
   unsafe-total
   test-force-unwrap
   disabled-tests
+  concurrency-style
+  unsafe-kept
+  untyped-json
+  one-json-type
 )
 
 run_check() {
@@ -735,6 +743,10 @@ run_check() {
     unsafe-total) check_agent_rule unsafe-total ;;
     test-force-unwrap) check_agent_rule test-force-unwrap ;;
     disabled-tests) check_agent_rule disabled-tests ;;
+    concurrency-style) check_agent_rule concurrency-style ;;
+    unsafe-kept) check_agent_rule unsafe-kept ;;
+    untyped-json) check_agent_rule untyped-json ;;
+    one-json-type) check_agent_rule one-json-type ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
