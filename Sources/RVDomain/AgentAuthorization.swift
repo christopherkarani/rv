@@ -47,9 +47,35 @@ public enum RuntimeAskReason: String, Sendable, Equatable, Codable {
 }
 
 /// Human click the agent door can apply. Ledger `ApprovalDecision.createRule` is not a case.
-public enum AgentHumanDecision: Sendable, Equatable {
+///
+/// Also the IPC `pendingResolve` answer (RVIPC's `PendingResolveDecision`
+/// alias): the raw values are wire strings, and decoding is closed, so an
+/// unknown answer fails instead of reading as one rv knows.
+public enum AgentHumanDecision: String, Sendable, Equatable {
     case allowOnce
     case deny
+}
+
+extension AgentHumanDecision: Codable {
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        guard let decision = AgentHumanDecision(rawValue: raw) else {
+            throw DecodingError.dataCorrupted(
+                .init(
+                    codingPath: decoder.codingPath,
+                    debugDescription:
+                        "Cannot initialize PendingResolveDecision from invalid String value \(raw)"
+                )
+            )
+        }
+        self = decision
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
 }
 
 /// ASK intent. Human approval is required before an allowed value can exist.
