@@ -1,0 +1,14 @@
+# stored String ids/sessions/workspaces/digests per file (RVDomain, RVPolicy, RVEngine)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Sources/RVDomain/AgentDefinition.swift 3
+Sources/RVDomain/AgentInstance.swift 3
+Sources/RVDomain/AgentRequest.swift 1
+Sources/RVDomain/BoxHelper.swift 1
+Sources/RVDomain/PolicyLoadStatus.swift 2
+Sources/RVDomain/RuntimeAdmission.swift 4
+Sources/RVDomain/RuntimeAdmissionCodec.swift 3
+Sources/RVDomain/WorkspaceLaunchIntent.swift 3
+Sources/RVPolicy/AgentDefinitionStore.swift 2
+Sources/RVPolicy/AllowOnceStore.swift 2
+Sources/RVPolicy/Allowlist.swift 2
+Sources/RVPolicy/RulePinning.swift 1

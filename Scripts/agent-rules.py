@@ -818,6 +818,39 @@ def check_one_test_rng(_: bool) -> list[str]:
     return errors + [ONE_TEST_RNG_HELP] if errors else []
 
 
+# ─── stringly-id: ids, sessions, workspaces and digests have types ──────────
+#
+# A stored `session: String` accepts a workspace path, a request id or "".
+# RVDomain has validated newtypes (SessionID, WorkingDirectory, PackID,
+# AgentDefinitionID, ContentPayloadDigest, RuntimeSessionID,
+# WorkspaceSessionID …). Untrusted raw input (Raw* structs) and wire DTOs
+# may stay String; convert at the edge.
+
+STRINGLY_ID = re.compile(
+    r"^\s*(?:(?:public|package|internal|private|fileprivate|private\(set\)|public\s+private\(set\))\s+)*"
+    r"(?:let|var)\s+(\w*ID|\w*Id|session|workspace|fingerprint|\w*[dD]igest\w*|configDirectory)\s*:\s*String\??\s*(?:$|=|//)"
+)
+STRINGLY_ID_HELP = """
+  a stored id, session, workspace or digest in RVDomain/RVPolicy/RVEngine is a type, not a String:
+    bad:  public let definitionID: String?          // anything fits, "" included
+    good: public let definitionID: AgentDefinitionID? // validated once, at the edge
+          // wire DTO: keep String there and convert with AgentDefinitionID(rawValue:)
+  New ids get a RawRepresentable struct in RVDomain with a validating init?(rawValue:)."""
+
+
+def check_stringly_id(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVDomain", "RVPolicy", "RVEngine"):
+        for p in swift_files(SOURCES / module):
+            n = sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if STRINGLY_ID.search(code_part(line)))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("stringly-id", "stored String ids/sessions/workspaces/digests per file (RVDomain, RVPolicy, RVEngine)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [STRINGLY_ID_HELP] if errs else []
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -839,6 +872,7 @@ CHECKS = {
     "floor-shape": check_floor_shape,
     "comparable-law": check_comparable_law,
     "one-test-rng": check_one_test_rng,
+    "stringly-id": check_stringly_id,
 }
 
 

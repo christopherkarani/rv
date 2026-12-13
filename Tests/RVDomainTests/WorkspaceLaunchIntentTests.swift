@@ -911,7 +911,7 @@ struct WorkspaceLaunchIntentTests {
         let before = named.canonicalBytes
         let summary = named.auditSummary
         #expect(summary.kind == .named)
-        #expect(summary.definitionID == "trusted-agent")
+        #expect(summary.definitionID?.rawValue == "trusted-agent")
         #expect(summary.definitionRevisionDigest == AgentDefinitionRevision.resolve(launchIntentTestDefinition()).digestHex)
         #expect(summary.executable == "/bin/cat")
         #expect(summary.expectedContentDigestSHA256 == nil)

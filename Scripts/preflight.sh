@@ -87,6 +87,7 @@ Available checks:
   one-json-type         JSON value enums live in RVDomain only (ratchet)
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   one-test-rng          Tests draw randomness from RVTestLaws.SplitMix64, no private copies
+  stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
 EOF
 }
 
@@ -721,6 +722,7 @@ ALL_CHECKS=(
   one-json-type
   comparable-law
   one-test-rng
+  stringly-id
 )
 
 run_check() {
@@ -768,6 +770,7 @@ run_check() {
     one-json-type) check_agent_rule one-json-type ;;
     comparable-law) check_agent_rule comparable-law ;;
     one-test-rng) check_agent_rule one-test-rng ;;
+    stringly-id) check_agent_rule stringly-id ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
