@@ -84,6 +84,7 @@ Available checks:
   untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
   one-json-type         JSON value enums live in RVDomain only (ratchet)
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
+  no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
 EOF
 }
 
@@ -715,6 +716,7 @@ ALL_CHECKS=(
   untyped-json
   one-json-type
   comparable-law
+  no-rank-int
 )
 
 run_check() {
@@ -759,6 +761,7 @@ run_check() {
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
     comparable-law) check_agent_rule comparable-law ;;
+    no-rank-int) check_agent_rule no-rank-int ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

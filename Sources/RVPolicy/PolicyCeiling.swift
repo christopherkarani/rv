@@ -231,7 +231,7 @@ public enum PolicyCeilingDiff {
                 lines.append("drops \(rule.verdict.rawValue) rule \(id) (\(predicate))")
                 continue
             }
-            if PolicyDiffRisk.restrictionRank(kept.verdict) < PolicyDiffRisk.restrictionRank(rule.verdict) {
+            if kept.verdict < rule.verdict {
                 lines.append("downgrades rule \(id) (\(predicate)) from \(rule.verdict.rawValue) to \(kept.verdict.rawValue)")
             }
         }
