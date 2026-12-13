@@ -30,8 +30,9 @@ struct MidWordRedirectSplitTests {
         // Substitution spans may hide the operator inside the expansion.
         #expect(tokenizeFilesystemWords("a$(x>b)") == ["a$(x>b)"])
         #expect(tokenizeFilesystemWords("a>${x:-b}c") == ["a>${x:-b}c"])
-        // Backslash-escaped metachars never split.
-        #expect(tokenizeFilesystemWords(#"a\>b"#) == [#"a\>b"#])
+        // Backslash-escaped metachars never split; the shell removes the
+        // backslash, leaving one word.
+        #expect(tokenizeFilesystemWords(#"a\>b"#) == ["a>b"])
     }
 
     @Test func split_plainDynamicTargetSplitsLikeSpacedForm() {

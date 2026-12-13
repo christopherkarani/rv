@@ -8,29 +8,29 @@ enum ShellParseKnownDifferences {
     /// Plain corpus commands whose parsed words differ from
     /// `ShellPipeline.tokenize`.
     static let plainWords: Set<String> = [
-        // Legacy glues `|` to a word that ends in a closing quote
-        // (`"a"|xargs` is one token); the parse splits the pipe as bash does.
-        // S1 makes tokenize a projection of the parse, which removes it.
+        // Tokens are runs between blanks, so `|` stays glued to a word that
+        // ends in a closing quote (`"a"|xargs` is one token); the parse
+        // splits the pipe as bash does. S2 (segments from the parse)
+        // removes it.
         "door-bypass.json#db.deny.r9-ls-quoted-pipe-xargs",
     ]
 
     /// Corpus allow rows the shadow verdict would move off allow.
-    static let allowRowFlips: Set<String> = [
-        // Brace expansion gives `cp f f.bak`, a copy with a relative
-        // destination. The shadow's door has no working directory, so an
-        // unresolved destination denies (fail closed); the legacy matcher
-        // read `f{,.bak}` as one operand and saw no destination at all. In a
-        // session with a probed working directory the copy is allowed.
-        "door-bypass.json#db.sp.allow-r4-02",
-    ]
+    static let allowRowFlips: Set<String> = []
 
     /// Metamorphic rewrites of allow rows the shadow verdict would deny.
-    static let rewrittenAllowDenies: Set<String> = [
-        // `cp f{,.bak}` wrapped; see allowRowFlips.
-        "door-bypass.json#db.sp.allow-r4-02 wrap.trailing true",
-        "door-bypass.json#db.sp.allow-r4-02 wrap.if true",
-        "door-bypass.json#db.sp.allow-r4-02 wrap.leading blank",
-        "door-bypass.json#db.sp.allow-r4-02 wrap.true &&",
-        "door-bypass.json#db.sp.allow-r4-02 wrap.echo $()",
+    static let rewrittenAllowDenies: Set<String> = []
+
+    /// Corpus allow rows the door itself moves off allow since S1 judges
+    /// resolved spellings too (`DoorBypassCorpusTests`).
+    static let doorAllowRowFlips: Set<String> = [
+        // Brace expansion gives `cp f f.bak`, a copy with a relative
+        // destination. The corpus door has no working directory, so an
+        // unresolved destination denies (fail closed), exactly as plain
+        // `cp f f.bak` does there; the legacy matcher read `f{,.bak}` as one
+        // operand and saw no destination at all. With a working directory,
+        // as in a session, the copy is allowed:
+        // `DoorBypassCorpusTests.braceCopyAllowsWithAWorkingDirectory`.
+        "door-bypass.json#db.sp.allow-r4-02",
     ]
 }

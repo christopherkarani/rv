@@ -17,10 +17,19 @@ public func evaluate<E: PatternEngine>(
 ) -> EvaluationResult {
     var budget = patternBudget
     var memo = EvaluationMemo()
-    return evaluateGated(
-        request.strippingInertComments(memo: &memo), packs: packs, secretPaths: secretPaths, engine: engine,
-        compiled: compiled, patternBudget: &budget, floorUnresolved: true, memo: &memo
-    )
+    let request = request.strippingInertComments(memo: &memo)
+    func gated(_ request: EvaluationRequest) -> EvaluationResult {
+        evaluateGated(
+            request, packs: packs, secretPaths: secretPaths, engine: engine,
+            compiled: compiled, patternBudget: &budget, floorUnresolved: true, memo: &memo
+        )
+    }
+    // `pu\sh` is judged as `push` too; only a deny of that reading counts.
+    return resolvingSpellings(gated(request), command: request.command) { resolved in
+        var inner = request
+        inner.command = resolved
+        return gated(inner)
+    }
 }
 
 extension EvaluationRequest {
@@ -318,8 +327,8 @@ extension SecretPathDecider {
     /// caller adds the single-segment condition.
     fileprivate func isGlobOnlyQueryOperand(_ command: ShellCommand, deniedBy ruleID: RuleID) -> Bool {
         guard ruleID.pack.isIn(namespace: "database") else { return false }
-        var words = rawShellWords(command.rawValue)[...]
-        while let first = words.first, first.redirect == false, isShellAssignment(first.text) { words = words.dropFirst() }
+        guard let shellWords = queryWords(command.rawValue) else { return false }
+        let words = shellWords[...]
         guard let head = words.first, head.redirect == false,
               databaseTools.contains(head.text.split(separator: "/").last.map(String.init) ?? head.text)
         else { return false }
@@ -449,59 +458,44 @@ private func carriesClientShellEscape(_ text: String) -> Bool {
 /// Client commands that run a program or read a file (mysql, mariadb).
 private let clientEscapeWords: Set<String> = ["system", "source", "pager", "tee"]
 
-/// One shell word as written: its text with quotes removed, whether a
-/// glob character in it is unquoted (and unescaped), and whether it holds
-/// an unquoted redirect operator (`>`, `2>`, `<x`). A bare operator has
-/// empty text, and the next word is its target.
-private struct RawShellWord {
-    var text = ""
+/// One word of a database command as the shell parse read it: its text
+/// with quotes removed and globs kept as written, whether a glob in it is
+/// unquoted (and unescaped), and whether it is a redirect target.
+private struct QueryWord {
+    var text: String
     var unquotedGlob = false
     var redirect = false
 }
 
-private func rawShellWords(_ raw: String) -> [RawShellWord] {
-    var words: [RawShellWord] = []
-    var current = RawShellWord()
-    var started = false
-    var quote: Character?
-    var escaped = false
-    func finish() {
-        if started { words.append(current) }
-        current = RawShellWord()
-        started = false
+/// The command's words after its `NAME=value` assignments, in source
+/// order, with redirect targets in place; nil unless the parse read one
+/// complete simple command whose words are all static apart from globs.
+/// Nil ends the exception, so anything the parse cannot read keeps the
+/// secret-path deny.
+private func queryWords(_ raw: String) -> [QueryWord]? {
+    let parse = ShellSyntax.parse(raw)
+    guard parse.coverage == .complete, parse.ambiguous == false,
+          parse.script.simpleCommands.count == 1, let simple = parse.script.simpleCommands.first
+    else { return nil }
+    var items: [(start: Int, word: QueryWord)] = []
+    for word in simple.words {
+        guard let text = word.patternText else { return nil }
+        items.append((word.span.utf8.lowerBound, QueryWord(text: text, unquotedGlob: word.hasUnquotedGlob)))
     }
-    for char in raw {
-        if escaped {
-            escaped = false
-            current.text.append(char)
-            continue
-        }
-        if let open = quote {
-            if char == open { quote = nil } else if open == "\"" && char == "\\" { escaped = true } else { current.text.append(char) }
-            continue
-        }
-        switch char {
-        case "\\":
-            escaped = true
-            started = true
-        case "'", "\"":
-            quote = char
-            started = true
-        case " ", "\t", "\n":
-            finish()
-        case "<", ">":
-            current.redirect = true
-            started = true
-            // An operator carries no target text: `2>`/`>`/`<` alone.
-            if current.text.allSatisfy(\.isNumber) { current.text = "" }
-        default:
-            if "*?[".contains(char) { current.unquotedGlob = true }
-            current.text.append(char)
-            started = true
+    for redirect in simple.redirects {
+        guard let target = redirect.target, let text = target.patternText else { return nil }
+        items.append((redirect.span.utf8.lowerBound, QueryWord(text: text, unquotedGlob: target.hasUnquotedGlob, redirect: true)))
+        // A heredoc body is the query text the client runs from stdin: its
+        // words face the same escape and secret checks as argument words.
+        if let body = redirect.heredoc?.body {
+            for piece in body.split(whereSeparator: \.isWhitespace) {
+                items.append((target.span.utf8.upperBound, QueryWord(text: String(piece), unquotedGlob: false)))
+            }
         }
     }
-    finish()
-    return words
+    // Body words share their delimiter's offset; the index keeps their order.
+    return items.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+        .map(\.element.word)
 }
 
 private func isShellAssignment(_ word: String) -> Bool {
