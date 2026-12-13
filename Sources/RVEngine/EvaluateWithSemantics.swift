@@ -74,12 +74,21 @@ public func evaluateWithSemantics<E: PatternEngine>(
             return judge(inner)
         }
     }
-    // `pu\sh` is judged as `push` too; only a deny of that reading counts.
-    return resolvingSpellings(door(request), command: request.command) { resolved in
-        var inner = request
-        inner.command = resolved
-        return door(inner)
+    // `pu\sh` is judged as `push` too, and what runs inside `$( )` and
+    // backticks is judged as a command of its own; each only tightens.
+    func full(_ request: EvaluationRequest) -> EvaluationResult {
+        let spelled = resolvingSpellings(door(request), command: request.command) { resolved in
+            var inner = request
+            inner.command = resolved
+            return door(inner)
+        }
+        return judgingSubstitutions(spelled, command: request.command) { body in
+            var inner = request
+            inner.command = body
+            return full(inner)
+        }
     }
+    return full(request)
 }
 
 private func evaluateSemanticsOnce<E: PatternEngine>(

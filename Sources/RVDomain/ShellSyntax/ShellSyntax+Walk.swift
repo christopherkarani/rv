@@ -10,6 +10,17 @@ extension ShellSyntax.Script {
         return out
     }
 
+    /// The bodies of the command and process substitutions bash runs for
+    /// this script, in order: in words, assignments, redirect targets,
+    /// parameter operands, arithmetic and unquoted heredoc bodies, and in
+    /// compound and function bodies. A substitution inside one of these
+    /// bodies is not listed; it is in that body's own `substitutionBodies`.
+    public var substitutionBodies: [ShellSyntax.Script] {
+        var out: [ShellSyntax.Script] = []
+        ShellSyntax.visit(self, { _ in }, substitution: { out.append($0); return false })
+        return out
+    }
+
     /// The commands of every pipeline of every list, in order, without
     /// descending into compound bodies or substitutions.
     public var topLevelCommands: [ShellSyntax.Command] {
@@ -18,67 +29,71 @@ extension ShellSyntax.Script {
 }
 
 extension ShellSyntax {
-    static func visit(_ script: Script, _ body: (SimpleCommand) -> Void) {
+    /// `substitution` sees each substitution body first and says whether
+    /// to walk into it.
+    typealias Substitution = (Script) -> Bool
+
+    static func visit(_ script: Script, _ body: (SimpleCommand) -> Void, substitution: Substitution = { _ in true }) {
         for list in script.lists {
             for pipeline in list.pipelines {
                 for command in pipeline.commands {
-                    visit(command, body)
+                    visit(command, body, substitution: substitution)
                 }
             }
         }
     }
 
-    static func visit(_ command: Command, _ body: (SimpleCommand) -> Void) {
+    static func visit(_ command: Command, _ body: (SimpleCommand) -> Void, substitution: Substitution = { _ in true }) {
         switch command {
         case .simple(let simple):
             body(simple)
             for assignment in simple.assignments {
-                visit(assignment.expansions, body)
-                visit(assignment.value.parts, body)
+                visit(assignment.expansions, body, substitution: substitution)
+                visit(assignment.value.parts, body, substitution: substitution)
                 for word in assignment.array ?? [] {
-                    visit(word.parts, body)
+                    visit(word.parts, body, substitution: substitution)
                 }
             }
             for word in simple.words {
-                visit(word.parts, body)
+                visit(word.parts, body, substitution: substitution)
             }
-            visit(simple.redirects, body)
+            visit(simple.redirects, body, substitution: substitution)
         case .subshell(let script, let bounds), .group(let script, let bounds), .function(_, let script, let bounds):
-            visit(script, body)
-            visit(bounds.redirects, body)
+            visit(script, body, substitution: substitution)
+            visit(bounds.redirects, body, substitution: substitution)
         case .compound(_, let words, let parts, let bounds):
             for word in words {
-                visit(word.parts, body)
+                visit(word.parts, body, substitution: substitution)
             }
             for part in parts {
-                visit(part, body)
+                visit(part, body, substitution: substitution)
             }
-            visit(bounds.redirects, body)
+            visit(bounds.redirects, body, substitution: substitution)
         }
     }
 
-    static func visit(_ redirects: [Redirect], _ body: (SimpleCommand) -> Void) {
+    static func visit(_ redirects: [Redirect], _ body: (SimpleCommand) -> Void, substitution: Substitution = { _ in true }) {
         for redirect in redirects {
-            visit(redirect.target?.parts ?? [], body)
-            visit(redirect.heredoc?.parts ?? [], body)
+            visit(redirect.target?.parts ?? [], body, substitution: substitution)
+            visit(redirect.heredoc?.parts ?? [], body, substitution: substitution)
         }
     }
 
-    static func visit(_ parts: [WordPart], _ body: (SimpleCommand) -> Void) {
+    static func visit(_ parts: [WordPart], _ body: (SimpleCommand) -> Void, substitution: Substitution = { _ in true }) {
         for part in parts {
             switch part {
             case .doubleQuoted(let inner):
-                visit(inner, body)
+                visit(inner, body, substitution: substitution)
             case .parameter(let parameter):
-                visit(parameter.expansions, body)
-                visit(parameter.operand, body)
+                visit(parameter.expansions, body, substitution: substitution)
+                visit(parameter.operand, body, substitution: substitution)
             case .arithmetic(_, let expansions):
-                visit(expansions, body)
+                visit(expansions, body, substitution: substitution)
             case .commandSubstitution(let script, _), .processSubstitution(let script, _):
-                visit(script, body)
+                if substitution(script) { visit(script, body, substitution: substitution) }
             case .brace(let alternatives):
                 for alternative in alternatives {
-                    visit(alternative, body)
+                    visit(alternative, body, substitution: substitution)
                 }
             case .literal, .singleQuoted, .escaped, .lineContinuation, .ansiC, .glob, .tilde:
                 break
