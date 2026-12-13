@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 import RVPolicy
 
 extension JSONValue {
