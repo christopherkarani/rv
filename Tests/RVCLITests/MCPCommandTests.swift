@@ -87,7 +87,7 @@ struct MCPCommandTests {
 
         let rv = fixture.home.appendingPathComponent("bin/rv")
         try FileManager.default.createDirectory(at: rv.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: rv.path, contents: Data())
+        _ = FileManager.default.createFile(atPath: rv.path, contents: Data())
         let setup = try MCPRun.setup(
             host: .cursor, names: [], project: nil, undo: false, rvPath: rv.path, environment: fixture.environment()
         ).get()

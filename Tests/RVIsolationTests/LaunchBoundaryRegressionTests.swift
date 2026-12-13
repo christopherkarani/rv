@@ -27,8 +27,7 @@ struct LaunchBoundaryRegressionTests {
             Issue.record("Linux contained launch must be refused, got exit \(run.exitStatus)")
         }
         #expect(FileManager.default.fileExists(atPath: output.path) == false)
-        return
-        #endif
+        #else
         let run = try await IsolationBackends.applyOffPool(tree.contained, command: command).get()
         #expect(run.exitStatus == 0)
         let lines = try String(contentsOf: output, encoding: .utf8).split(separator: "\n")
@@ -78,6 +77,7 @@ struct LaunchBoundaryRegressionTests {
                 #expect(values["ANTHROPIC_API_KEY"] != live)
             }
         }
+        #endif
     }
 
     @Test func preparedWorkspaceRetargetDoesNotChangeGrantOrWorkingDirectory() throws {
@@ -98,8 +98,7 @@ struct LaunchBoundaryRegressionTests {
         }
         #expect(FileManager.default.fileExists(atPath: tree.workspaceURL.appendingPathComponent("marker").path) == false)
         #expect(FileManager.default.fileExists(atPath: tree.siblingURL.appendingPathComponent("marker").path) == false)
-        return
-        #endif
+        #else
         let request = try backend.prepare(plan, command).get()
         try FileManager.default.removeItem(at: alias)
         try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: tree.siblingURL)
@@ -107,6 +106,7 @@ struct LaunchBoundaryRegressionTests {
         if case .success = result { Issue.record("retargeted workspace must reject launch") }
         #expect(!FileManager.default.fileExists(atPath: tree.workspaceURL.appendingPathComponent("marker").path))
         #expect(!FileManager.default.fileExists(atPath: tree.siblingURL.appendingPathComponent("marker").path))
+        #endif
     }
 
     @Test(arguments: ["quote\"name", "slash\\name", "close\") (allow default) ;", "tab\tname", "carriage\rname"])

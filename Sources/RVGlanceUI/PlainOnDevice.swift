@@ -26,6 +26,7 @@ public struct PlainOnDeviceExplainer: PlainExplainer {
         SystemLanguageModel.default.availability == .available
     }
 
+    @diagnose(DeprecatedDeclaration, as: warning, reason: "deprecated by the macOS 27 SDK; release runners also build with the macOS 26 SDK, which may lack init(samplingMode:)")
     public func explain(_ request: PlainRequest) async -> PlainLine {
         let template = PlainTemplate.line(for: request)
         guard Self.isAvailable else { return template }

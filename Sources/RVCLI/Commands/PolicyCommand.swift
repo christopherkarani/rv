@@ -334,7 +334,7 @@ struct Policy: AsyncParsableCommand {
                     "apply policy from \(path) to the \(repo ? "repo" : "machine") layer")
                 let saved: PolicyDocument
                 do {
-                    saved = try await ConfigChangeAudit.$authorization.withValue(authorization) {
+                    saved = try ConfigChangeAudit.$authorization.withValue(authorization) {
                         try session.mergeIncoming(incoming, layer: layer, save: true)
                     }
                 } catch let unrecorded as ConfigChangeUnrecorded {

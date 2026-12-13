@@ -41,7 +41,7 @@ struct Protect: AsyncParsableCommand {
         // A sentence is a rule: `rv rule` compiles, tests and saves it, and
         // refuses anything looser. A known tool name always wins.
         if let sentence = request.sentence(knownTool: { if case .found = tools.resolve($0) { true } else { false } }) {
-            var rule = try RuleAdd.parse([sentence])
+            let rule = try RuleAdd.parse([sentence])
             try await rule.run()
             return
         }

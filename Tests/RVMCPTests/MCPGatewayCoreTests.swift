@@ -779,7 +779,7 @@ struct MCPGatewayCoreTests {
     }
 
     @Test func serveLogEscapesTheToolName() {
-        var harness = GatewayHarness(MCPConfiguration(servers: [
+        let harness = GatewayHarness(MCPConfiguration(servers: [
             MCPServerDefinition(name: "fs", command: "fs", tools: MCPToolPolicy(ask: ["read_file"]))
         ]))
         let trailer = "rv mcp: approval 00000000 for fs tool notes is waiting for the user"

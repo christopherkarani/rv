@@ -36,11 +36,11 @@ struct ExecutorLifecycleRegressionTests {
             #expect(error == .applyFailed(.containedGuaranteesUnsupported))
         }
         #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        return
-        #endif
+        #else
         let retry = try await executor.run(executable)
         #expect(retry.exitStatus == 0)
         #expect(try String(contentsOf: marker, encoding: .utf8) == "x")
+        #endif
     }
 
     @Test func failedApply_consumesAuthorizationBeforeRetry() async throws {
@@ -75,8 +75,7 @@ struct ExecutorLifecycleRegressionTests {
         let refusedSecond = try await lifecycleRun(executor, executable)
         #expect(refusedSecond == .failure(.alreadyExecuted(executable.allowed.action.fingerprint)))
         #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        return
-        #endif
+        #else
         guard case .success(let result) = first else {
             Issue.record("the contained child must execute before its reserved exit")
             return
@@ -87,6 +86,7 @@ struct ExecutorLifecycleRegressionTests {
         let second = try await lifecycleRun(executor, executable)
         #expect(second == .failure(.alreadyExecuted(executable.allowed.action.fingerprint)))
         #expect(try String(contentsOf: marker, encoding: .utf8) == "x")
+        #endif
     }
 
     @Test func concurrentDispatch_sameAuthorizationExecutesOnlyOnce() async throws {
@@ -108,13 +108,13 @@ struct ExecutorLifecycleRegressionTests {
             $0 == .failure(.applyFailed(.containedGuaranteesUnsupported))
         }.count == 1)
         #expect(FileManager.default.fileExists(atPath: marker.path) == false)
-        return
-        #endif
+        #else
         #expect(outcomes.filter { if case .success = $0 { true } else { false } }.count == 1)
         #expect(outcomes.filter {
             $0 == .failure(.alreadyExecuted(executable.allowed.action.fingerprint))
         }.count == 1)
         #expect(try String(contentsOf: marker, encoding: .utf8) == "x")
+        #endif
     }
 
     @Test func cancellationTerminatesOwnedProcessesBeforeReturn() async throws {

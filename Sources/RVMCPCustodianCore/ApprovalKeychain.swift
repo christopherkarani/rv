@@ -457,6 +457,7 @@ enum ApprovalKeychain {
         return nil
     }
 
+    @diagnose(DeprecatedDeclaration, as: warning, reason: "kSecUseAuthenticationUIFail keeps the probe silent; moving to LAContext.interactionNotAllowed changes a security path and needs its own change and proof")
     static func existenceQuery(
         account: String = MCPApprovalKeyIdentity.keychainAccount, accessGroup: String?
     ) -> [String: Any] {
@@ -501,6 +502,7 @@ enum ApprovalKeychain {
 
     /// `silent` is the second-process copy that must not succeed. The live
     /// read leaves authentication UI at its default, which prompts.
+    @diagnose(DeprecatedDeclaration, as: warning, reason: "kSecUseAuthenticationUIFail keeps the probe silent; moving to LAContext.interactionNotAllowed changes a security path and needs its own change and proof")
     static func copyQuery(
         silent: Bool, account: String = MCPApprovalKeyIdentity.keychainAccount, accessGroup: String?
     ) -> [String: Any] {

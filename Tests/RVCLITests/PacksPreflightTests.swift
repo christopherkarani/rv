@@ -70,8 +70,8 @@ struct PacksPreflightTests {
         let home = try isolatedHome()
         try writeConfig("[packs]\nenabled = [database.redis]\n", home: home)
         let before = try Data(contentsOf: PacksConfigStore.configURL(home: home))
-        try await withCLIProcess(home: home) {
-            await #expect(throws: ExitCode(1)) {
+        try withCLIProcess(home: home) {
+            #expect(throws: ExitCode(1)) {
                 try applyPackMutation(ids: ["core.git"], enabling: true)
             }
         }

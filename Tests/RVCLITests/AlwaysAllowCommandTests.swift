@@ -132,11 +132,11 @@ struct AlwaysAllowCommandTests {
         let stop = try await pending("rm -rf /opt/cache/pnpm", rule: "core.filesystem:rm-rf-general", in: "code/app")
         let out = CLIOutputCapture()
         try await withCLIProcess(home: stop.home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
-            var command = try AllowOnceRedeem.parse([stop.code, "--always"])
+            let command = try AllowOnceRedeem.parse([stop.code, "--always"])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
-            var robot = try AllowOnceRedeem.parse(["--json", stop.code, "--always"])
+            let robot = try AllowOnceRedeem.parse(["--json", stop.code, "--always"])
             await #expect(throws: ExitCode(2)) {
                 try await robot.run()
             }

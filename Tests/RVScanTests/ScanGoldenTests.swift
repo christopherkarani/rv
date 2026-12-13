@@ -254,7 +254,7 @@ private func goldenSQLiteDB(at url: URL, ddl: String, insert: String, bindings: 
     guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
         throw GoldenSQLiteError.openFailed
     }
-    defer { sqlite3_close(db) }
+    defer { _ = sqlite3_close(db) }
     guard sqlite3_exec(db, ddl, nil, nil, nil) == SQLITE_OK else {
         throw GoldenSQLiteError.execFailed
     }
@@ -262,7 +262,7 @@ private func goldenSQLiteDB(at url: URL, ddl: String, insert: String, bindings: 
     guard sqlite3_prepare_v2(db, insert, -1, &statement, nil) == SQLITE_OK, let statement else {
         throw GoldenSQLiteError.prepareFailed
     }
-    defer { sqlite3_finalize(statement) }
+    defer { _ = sqlite3_finalize(statement) }
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     for (index, value) in bindings.enumerated() {
         _ = value.withCString { sqlite3_bind_text(statement, Int32(index + 1), $0, -1, transient) }
@@ -326,7 +326,7 @@ private func goldenHermesCases() throws -> [GoldenCase] {
         guard sqlite3_open(noMessages.path, &db) == SQLITE_OK, let db else {
             throw GoldenSQLiteError.openFailed
         }
-        defer { sqlite3_close(db) }
+        defer { _ = sqlite3_close(db) }
         guard sqlite3_exec(db, "CREATE TABLE other (id TEXT);", nil, nil, nil) == SQLITE_OK else {
             throw GoldenSQLiteError.execFailed
         }
@@ -395,7 +395,7 @@ private func goldenOpenClawCases() throws -> [GoldenCase] {
         guard sqlite3_open(noEvents.path, &db) == SQLITE_OK, let db else {
             throw GoldenSQLiteError.openFailed
         }
-        defer { sqlite3_close(db) }
+        defer { _ = sqlite3_close(db) }
         guard sqlite3_exec(db, "CREATE TABLE other (id TEXT);", nil, nil, nil) == SQLITE_OK else {
             throw GoldenSQLiteError.execFailed
         }
@@ -448,7 +448,7 @@ private func goldenOpenCodeCases() throws -> [GoldenCase] {
         guard sqlite3_open(noPart.path, &db) == SQLITE_OK, let db else {
             throw GoldenSQLiteError.openFailed
         }
-        defer { sqlite3_close(db) }
+        defer { _ = sqlite3_close(db) }
         guard sqlite3_exec(db, "CREATE TABLE other (id TEXT);", nil, nil, nil) == SQLITE_OK else {
             throw GoldenSQLiteError.execFailed
         }

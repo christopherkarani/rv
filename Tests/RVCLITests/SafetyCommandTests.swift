@@ -63,7 +63,7 @@ struct SafetyCommandTests {
             let log = AuditLog.fileURL(configDirectory: config)
             try FileManager.default.removeItem(at: log)
             try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
-            var command = try Safety.parse(["normal"])
+            let command = try Safety.parse(["normal"])
             do {
                 try await command.run()
                 Issue.record("an unrecordable loosening was stored")

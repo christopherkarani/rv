@@ -1,5 +1,6 @@
 #if os(Linux)
 import Foundation
+import RVDomain
 import Glibc
 import Synchronization
 
@@ -127,7 +128,7 @@ public final class UnixServiceConnection: Sendable {
         let count = readlink(path, &buffer, Int(PATH_MAX))
         guard count > 0, count < Int(PATH_MAX) else { return nil }
         buffer[count] = 0
-        return String(cString: buffer)
+        return String(nulTerminated: buffer)
     }
 
     private static func realPath(_ path: String) -> String? {

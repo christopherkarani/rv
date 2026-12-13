@@ -144,7 +144,7 @@ enum PolicyDraftRun {
                 // The typed rule, never the model's words, goes in the prompt.
                 let authorization = try await OwnerConfirmation.require(
                     "save the policy rule \(formatDocumentRule(preview.rule))")
-                savedDocument = try await ConfigChangeAudit.$authorization.withValue(authorization) {
+                savedDocument = try ConfigChangeAudit.$authorization.withValue(authorization) {
                     try PolicyWorkspace(home: home, workspace: workspace).upsert(
                         preview.rule,
                         layer: repo ? .repo : .machine

@@ -170,7 +170,7 @@ func withCLIProcess<T>(
         englishCompiler: englishCompiler,
         output: output?.sink
     )
-    return try await CLIProcess.$context.withValue(context, operation: body)
+    return try await CLIProcess.$context.withValue(context) { try await body() }
 }
 
 func writeExecutableScript(at url: URL, source: String) throws {

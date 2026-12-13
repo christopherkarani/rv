@@ -162,7 +162,7 @@ private func writeSQLiteDatabase(at url: URL, sql: String? = nil) throws {
     guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
         throw HermesFixtureError.openFailed
     }
-    defer { sqlite3_close(db) }
+    defer { _ = sqlite3_close(db) }
     if let sql {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
             throw HermesFixtureError.execFailed
@@ -175,7 +175,7 @@ private func writeHermesFixtureDatabase(at url: URL, sessionID: String, toolCall
     guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
         throw HermesFixtureError.openFailed
     }
-    defer { sqlite3_close(db) }
+    defer { _ = sqlite3_close(db) }
 
     guard sqlite3_exec(db, hermesMessagesDDL, nil, nil, nil) == SQLITE_OK else {
         throw HermesFixtureError.execFailed
@@ -186,7 +186,7 @@ private func writeHermesFixtureDatabase(at url: URL, sessionID: String, toolCall
     guard sqlite3_prepare_v2(db, insert, -1, &statement, nil) == SQLITE_OK, let statement else {
         throw HermesFixtureError.prepareFailed
     }
-    defer { sqlite3_finalize(statement) }
+    defer { _ = sqlite3_finalize(statement) }
 
     let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     _ = sessionID.withCString { sqlite3_bind_text(statement, 1, $0, -1, transient) }

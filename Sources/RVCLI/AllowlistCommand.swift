@@ -101,7 +101,7 @@ struct AllowlistAdd: AsyncParsableCommand {
             addedAt: Date()
         )
         do {
-            try await ConfigChangeAudit.$authorization.withValue(authorization) {
+            try ConfigChangeAudit.$authorization.withValue(authorization) {
                 try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty)
             }
             ctx.writeStdout("added \(DisplayedText.field(ruleID.rawValue))\n")
@@ -158,7 +158,7 @@ struct AllowlistAddCommand: AsyncParsableCommand {
             invocationDigest: maskedPayloadContentDigest(Normalize.invocationPrefix(of: shell))
         )
         do {
-            try await ConfigChangeAudit.$authorization.withValue(authorization) {
+            try ConfigChangeAudit.$authorization.withValue(authorization) {
                 try AllowlistCLI.store(home: try ctx.requireHome()).add(entry, tty: ctx.tty)
             }
             ctx.writeStdout("added exact command\n")
@@ -194,7 +194,7 @@ struct AllowlistRemove: AsyncParsableCommand {
         do {
             let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalized = EvaluationWorld.matchingView(of: ShellCommand(rawValue: trimmed)).rawValue
-            let removed = try await ConfigChangeAudit.$authorization.withValue(authorization) {
+            let removed = try ConfigChangeAudit.$authorization.withValue(authorization) {
                 try AllowlistCLI.store(home: try ctx.requireHome()).remove(
                     matching: trimmed,
                     tty: ctx.tty,

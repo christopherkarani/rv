@@ -1050,7 +1050,7 @@ struct SecretsCommandTests {
         #expect(reinstalled.contains("/usr/bin/true") == false)
 
         let value = "hook-secret-value-xyz"
-        var configuration = SecretsConfiguration(secrets: [
+        let configuration = SecretsConfiguration(secrets: [
             SecretDefinition(name: "GH_TOKEN", source: .hostEnvironment(variable: "GH_TOKEN"), delivery: .environment),
         ])
         _ = try configuration.write(configDirectory: fixture.directory).get()

@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 
 /// Why a copy was not kept, or not kept whole. Each one reads as the note
 /// `rv undo` shows.
@@ -347,7 +348,7 @@ enum UndoTree {
         let count = readlinkat(directory, name, &buffer, capacity)
         guard count >= 0 else { throw .io(shown, errno: errno) }
         buffer[count] = 0
-        return String(cString: buffer)
+        return String(nulTerminated: buffer)
     }
 
     /// The entries of an open directory, without `.` and `..`. A huge

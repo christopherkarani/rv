@@ -24,6 +24,9 @@ before claiming done. Done claims follow VERIFY.md when it exists.
   reads goes through RVPresentation or `DisplayedText` (RVDomain), not a
   `description`.
 - Never wipe `.build` or run `swift package clean` to prove a compile.
+- Every target treats warnings as errors. Fix the warning; when it must stay,
+  put `@diagnose(Group, as: warning, reason: "...")` on that one declaration
+  (it does not reach code inside `#expect`), never a module-wide flag.
 - Spec-named symbols are constraints: report a bad name, don't rename it.
 
 ## Swift 6.4

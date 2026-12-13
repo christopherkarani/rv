@@ -122,7 +122,7 @@ struct LayaEvalHarnessTests {
         let contexts: [(String, URL)] = [("in-repo", inRepo), ("no-repo", noRepo)]
         let start = Int(ProcessInfo.processInfo.environment["RV_LAYA_EVAL_START"] ?? "") ?? 0
         let out = Self.outDir.appendingPathComponent("results.jsonl")
-        if start == 0 || !fm.fileExists(atPath: out.path) { fm.createFile(atPath: out.path, contents: nil) }
+        if start == 0 || !fm.fileExists(atPath: out.path) { _ = fm.createFile(atPath: out.path, contents: nil) }
         let handle = try FileHandle(forWritingTo: out)
         _ = try handle.seekToEnd()
         defer { try? handle.close() }

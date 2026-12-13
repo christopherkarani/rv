@@ -39,7 +39,7 @@ struct RVDHealthTests {
         let directory = (log.path as NSString).deletingLastPathComponent
         try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
         let target = directory + "/elsewhere"
-        FileManager.default.createFile(atPath: target, contents: Data())
+        _ = FileManager.default.createFile(atPath: target, contents: Data())
         #expect(symlink(target, log.path) == 0)
         log.append(RVDHealthEvent(event: .stall, ms: 3000))
         #expect(try Data(contentsOf: URL(fileURLWithPath: target)).isEmpty)

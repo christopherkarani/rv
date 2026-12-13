@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import RVDomain
 
 /// Test-only PTY-open failure stage. Request-scoped like
 /// `RuntimeSpawnFault`: a global flag would fail parallel sibling opens
@@ -137,7 +138,7 @@ final class RuntimeTerminal: @unchecked Sendable {
             Darwin.close(master)
             return nil
         }
-        let slavePath = String(cString: name)
+        let slavePath = String(nulTerminated: name)
         if injected(.slaveOpen) {
             Darwin.close(master)
             return nil
