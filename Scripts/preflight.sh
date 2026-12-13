@@ -84,7 +84,7 @@ Available checks:
   one-json-type         JSON value enums live in RVDomain only (ratchet)
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
-  error-description     An Error with a message/reason property is CustomStringConvertible
+  error-description     An Error with a computed message/reason/text property is CustomStringConvertible
 EOF
 }
 

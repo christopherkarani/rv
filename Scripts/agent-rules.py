@@ -734,9 +734,10 @@ def check_no_rank_int(_: bool) -> list[str]:
 # property (message, reason, …) must conform, so interpolation, logs and
 # agents all reach the same text.
 
-ERROR_DECL = re.compile(r"(?<![\w.])(?:struct|enum)\s+(\w+)\s*(?:<[^>{]*>)?\s*:\s*([^{]*)\{")
+ERROR_DECL = re.compile(r"(?<![\w.])(?:struct|enum|class|actor)\s+(\w+)\s*(?:<[^>{]*>)?\s*:\s*([^{]*)\{")
 ERROR_TEXT_PROP = re.compile(
-    r"^\s*(?:(?:public|package|internal|fileprivate)\s+)?var\s+(message|reason|summary|detail|text|explanation|line)\s*:\s*String\s*\{",
+    r"^\s*(?:@\w+\s+)*(?:(?:public|package|internal|fileprivate|nonisolated)\s+)*"
+    r"var\s+(message|reason|summary|detail|text|explanation|line)\s*:\s*String\s*\{",
     re.M)
 ERROR_DESCRIPTION_HELP = """
   an Error with a text property conforms to CustomStringConvertible:
@@ -747,26 +748,37 @@ ERROR_DESCRIPTION_HELP = """
               var description: String { message }
               var message: String { ... }
           }
-  Text a person reads still goes through RVPresentation / DisplayedText;
-  quote payloads (`x.debugDescription`) so no newline or ESC reaches a log."""
+  description is diagnostic text: payloads in it are raw unless you quote
+  them (`x.debugDescription`). Text for a person or a log line still goes
+  through RVPresentation / DisplayedText."""
 
 
 def check_error_description(_: bool) -> list[str]:
     errors = []
-    # `extension X: CustomStringConvertible` anywhere in Sources counts.
-    described = {m.group(1) for p in swift_files(SOURCES)
-                 for m in re.finditer(r"extension\s+(?:\w+\.)*(\w+)\b[^{]*CustomStringConvertible",
-                                      _code_only(p.read_text(encoding="utf-8", errors="replace")))}
-    for p in swift_files(SOURCES):
-        text = p.read_text(encoding="utf-8", errors="replace")
-        code = _code_only(text)
+    # `extension X: CustomStringConvertible` counts in the same file, or in
+    # any file when X names one error type only (12 types are `Refusal`).
+    sources = {p: _code_only(p.read_text(encoding="utf-8", errors="replace")) for p in swift_files(SOURCES)}
+    declared: dict[str, int] = {}
+    for code in sources.values():
+        for m in ERROR_DECL.finditer(code):
+            declared[m.group(1)] = declared.get(m.group(1), 0) + 1
+    described_anywhere = {m.group(1) for code in sources.values()
+                          for m in re.finditer(r"extension\s+((?:\w+\.)*\w+)\b[^{]*CustomStringConvertible", code)}
+    for p, code in sources.items():
+        described_here = {m.group(1).split(".")[-1] for m in
+                          re.finditer(r"extension\s+((?:\w+\.)*\w+)\b[^{]*CustomStringConvertible", code)}
         for m in ERROR_DECL.finditer(code):
             name, inherits = m.group(1), [c.strip() for c in m.group(2).split(",")]
-            if "Error" not in inherits or "CustomStringConvertible" in inherits or name in described:
+            if not {"Error", "Swift.Error", "LocalizedError"} & set(inherits) or "CustomStringConvertible" in inherits:
+                continue
+            if name in described_here or (declared.get(name) == 1 and any(
+                    d.split(".")[-1] == name for d in described_anywhere)):
                 continue
             body = _braced_body(code, m.end() - 1)
             extensions = "".join(_braced_body(code, e.end() - 1)
                                  for e in re.finditer(rf"extension\s+(?:\w+\.)*{name}\b[^{{]*\{{", code))
+            # Computed text properties only: a stored `let message` already
+            # prints quoted in the default dump (`T(message: "…")`).
             if (prop := ERROR_TEXT_PROP.search(body + extensions)):
                 line = code.count("\n", 0, m.start()) + 1
                 errors.append(f"{rel(p)}:{line}: {name} has `{prop.group(1)}` but is not CustomStringConvertible")
