@@ -89,14 +89,14 @@ struct MCPPlatformSupportCommandTests {
                 name: "remote", remote: MCPRemoteServer(url: try #require(URL(string: "https://mcp.example.com/mcp")))),
         ])
         let directory = URL(fileURLWithPath: "/nonexistent")
-        let uncaged = MCPRun.sandboxProblems(configuration, configDirectory: directory, requireSandbox: false)
+        let uncaged = MCPInventoryReport.sandboxProblems(configuration, configDirectory: directory, requireSandbox: false)
         #expect(uncaged.map(\.message) == [
             MCPPlatformSupport.runsUncaged(server: "bare"),
             MCPPlatformSupport.sandboxUnenforced(server: "closed"),
         ])
 
         configuration.managed = try ManagedPolicy.decode(Data(#"{"version":1,"mcp":{"requireSandbox":true}}"#.utf8)).get()
-        let required = MCPRun.sandboxProblems(configuration, configDirectory: directory, requireSandbox: false)
+        let required = MCPInventoryReport.sandboxProblems(configuration, configDirectory: directory, requireSandbox: false)
         #expect(required.map(\.message) == [
             MCPPlatformSupport.organizationSandboxUnenforced(server: "bare"),
             MCPPlatformSupport.organizationSandboxUnenforced(server: "closed"),

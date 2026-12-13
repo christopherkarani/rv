@@ -234,7 +234,7 @@ struct MCPServeHostCheckTests {
         for text in lines + [row] {
             #expect(text.contains("evil") == false, "\(text)")
             #expect(text.contains("cursor") == false, "\(text)")
-            #expect(MCPRun.reviewConceals(text) == false, "\(text)")
+            #expect(MCPReview.reviewConceals(text) == false, "\(text)")
         }
     }
 }

@@ -201,7 +201,7 @@ enum MCPAdoptRun {
     }
 
     static func changedSinceConfirmed(_ path: String, again: String, home: URL) -> String {
-        let shown = MCPDisplayedText.field(MCPRun.abbreviate(path, home: home))
+        let shown = MCPDisplayedText.field(MCPReview.abbreviate(path, home: home))
         return "\(CommandVocabulary.Glyph.stopped.rawValue) \(shown) changed since you confirmed; nothing rewritten\n"
             + "\(CommandVocabulary.Glyph.next.rawValue) \(again)"
     }
@@ -210,7 +210,7 @@ enum MCPAdoptRun {
     /// rewritten, and the person learns what is now in mcp.json.
     static func changedAfterImport(_ path: String, _ imports: MCPImportPlan, again: String, home: URL) -> String {
         guard imports.servers.isEmpty == false else { return changedSinceConfirmed(path, again: again, home: home) }
-        let shown = MCPDisplayedText.field(MCPRun.abbreviate(path, home: home))
+        let shown = MCPDisplayedText.field(MCPReview.abbreviate(path, home: home))
         var lines = ["\(CommandVocabulary.Glyph.stopped.rawValue) \(shown) changed since you confirmed; no host was rewritten"]
         let names = imports.servers.map { MCPDisplayedText.field($0.name) }.joined(separator: ", ")
         lines.append("  already in mcp.json: \(names)")
@@ -287,7 +287,7 @@ enum MCPAdoptRun {
                 : MCPAdoptText.success(apps: reach.apps, servers: reach.servers, took: took()))
             var undoLine = "  undo  \(undo)"
             if let backup = result.backups.first {
-                let folder = MCPRun.abbreviate((backup as NSString).deletingLastPathComponent, home: environment.home)
+                let folder = MCPReview.abbreviate((backup as NSString).deletingLastPathComponent, home: environment.home)
                 undoLine += " · backups in " + MCPDisplayedText.field(folder)
             }
             lines.append(undoLine)

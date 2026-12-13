@@ -1,6 +1,5 @@
 # Sources/**/*.swift over 1000 lines
 # path count  (may shrink, never grow; regenerate with --rebaseline)
-Sources/RVCLI/Commands/MCPCommand.swift 2253
 Sources/RVCLI/Commands/SecretsCommand.swift 1387
 Sources/RVCLI/Commands/WorkspaceCommand.swift 1193
 Sources/RVCLI/Help/HelpCatalog.swift 1337

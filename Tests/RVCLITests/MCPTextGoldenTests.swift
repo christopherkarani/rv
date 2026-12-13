@@ -16,14 +16,14 @@ struct MCPTextGoldenTests {
         configPath: String = "/home/o/.cursor/mcp.json", command: String = "npx srv",
         environmentNames: [String] = [], headerNames: [String] = [], plaintextCredentials: [String] = [],
         offReason: String? = nil, next: String? = nil
-    ) -> MCPRun.Row {
-        MCPRun.Row(
+    ) -> MCPInventoryReport.Row {
+        MCPInventoryReport.Row(
             host: host, scope: scope, configPath: configPath, name: name, status: status, command: command,
             environmentNames: environmentNames, headerNames: headerNames, plaintextCredentials: plaintextCredentials,
             governedServer: status == "governed" || status == "off" ? name : nil, offReason: offReason, next: next)
     }
 
-    static let failingReport = MCPRun.Report(
+    static let failingReport = MCPInventoryReport(
         servers: 3, direct: 1, blocked: 1, integrity: "untrusted",
         integrityProblem: "mcp.json changed outside rv",
         rows: [
@@ -40,24 +40,24 @@ struct MCPTextGoldenTests {
             row("nope", status: "blocked", host: "claude", configPath: "/home/o/.claude.json"),
             row("plain", status: "direct", host: "claude", configPath: "/home/o/.claude.json"),
         ],
-        problems: [MCPRun.Problem(path: "/home/o/.config/rv/mcp.json", message: "wax has no sandbox\u{7}")],
+        problems: [MCPInventoryReport.Problem(path: "/home/o/.config/rv/mcp.json", message: "wax has no sandbox\u{7}")],
         sandboxAudit: ["wax"], sandboxAuditIgnored: ["ink"])
 
-    static let passingReport = MCPRun.Report(
+    static let passingReport = MCPInventoryReport(
         servers: 1, direct: 0, blocked: 0, integrity: "trusted", integrityProblem: nil,
         rows: [row("wax", status: "governed", plaintextCredentials: ["KEY"])], problems: [])
 
-    static let emptyReport = MCPRun.Report(
+    static let emptyReport = MCPInventoryReport(
         servers: 0, direct: 0, blocked: 0, integrity: "none", integrityProblem: nil, rows: [], problems: [])
 
     static let pending = [
-        MCPRun.PendingRow(
+        MCPPendingRow(
             id: "a1", server: "fs", tool: "write_file", argumentKeys: ["path", "contents"], argumentKeysBound: true,
             requestedAt: Date(timeIntervalSince1970: 1_800_000_000)),
-        MCPRun.PendingRow(
+        MCPPendingRow(
             id: "b2", server: "fs", tool: "list", argumentKeys: [], argumentKeysBound: true,
             requestedAt: Date(timeIntervalSince1970: 1_800_000_060)),
-        MCPRun.PendingRow(
+        MCPPendingRow(
             id: "c\u{202E}3", server: "x", tool: "y", argumentKeys: [], argumentKeysBound: false,
             requestedAt: Date(timeIntervalSince1970: 1_800_000_120)),
     ]
@@ -82,7 +82,7 @@ struct MCPTextGoldenTests {
     /// The write paths serve discloses for `fs` on this platform.
     static func fsWritable() throws -> String {
         let fs = try #require(try trustConfiguration().servers.first { $0.name == "fs" })
-        return MCPRun.quotedReviewFields(MCPSandbox.disclosedWritePaths(server: fs.name, policy: try #require(fs.sandbox)))
+        return MCPReview.quotedReviewFields(MCPSandbox.disclosedWritePaths(server: fs.name, policy: try #require(fs.sandbox)))
     }
 
     /// Lines joined by newlines; `trailing` adds the final one.
@@ -116,7 +116,7 @@ struct MCPTextGoldenTests {
             "note: ink asks for sandbox audit mode, but organization policy or an untrusted mcp.json keeps it off; sandbox.hosts is enforced",
             "→ rv mcp trust",
         ], trailing: true)
-        #expect(MCPRun.listText(Self.failingReport, home: Self.home) == expected)
+        #expect(MCPReview.listText(Self.failingReport, home: Self.home) == expected)
     }
 
     @Test func goldenListPassing() throws {
@@ -129,7 +129,7 @@ struct MCPTextGoldenTests {
             "",
             "1 host entry in 1 file: 1 governed",
         ], trailing: true)
-        #expect(MCPRun.listText(Self.passingReport, home: Self.home) == expected)
+        #expect(MCPReview.listText(Self.passingReport, home: Self.home) == expected)
     }
 
     @Test func goldenListEmpty() throws {
@@ -139,7 +139,7 @@ struct MCPTextGoldenTests {
             "",
             "0 host entries in 0 files",
         ], trailing: true)
-        #expect(MCPRun.listText(Self.emptyReport, home: Self.home) == expected)
+        #expect(MCPReview.listText(Self.emptyReport, home: Self.home) == expected)
     }
 
     @Test func goldenCheckFailing() throws {
@@ -169,7 +169,7 @@ struct MCPTextGoldenTests {
             "note: ink asks for sandbox audit mode, but organization policy or an untrusted mcp.json keeps it off; sandbox.hosts is enforced",
             "→ rv mcp trust",
         ], trailing: true)
-        #expect(MCPRun.checkText(Self.failingReport, home: Self.home) == expected)
+        #expect(MCPReview.checkText(Self.failingReport, home: Self.home) == expected)
     }
 
     @Test func goldenCheckPassing() throws {
@@ -177,7 +177,7 @@ struct MCPTextGoldenTests {
             "ok: every MCP server is governed by rv, allowed direct, or disabled (1 checked)",
             "warning: 1 host entry holds plaintext credentials (wax); `rv mcp import` moves them into rv secrets",
         ], trailing: true)
-        #expect(MCPRun.checkText(Self.passingReport, home: Self.home) == expected)
+        #expect(MCPReview.checkText(Self.passingReport, home: Self.home) == expected)
     }
 
     @Test func goldenPending() throws {
@@ -189,7 +189,7 @@ struct MCPTextGoldenTests {
             "approving needs you present: \(OwnerAuthWording.method). A pseudo-terminal cannot approve",
             "the confirmation code is in the terminal where the agent runs; an agent retry keeps the same code",
         ], trailing: true)
-        #expect(MCPRun.pendingText(Self.pending) == expected)
+        #expect(MCPReview.pendingText(Self.pending, ownerAuthMethod: OwnerAuthWording.method) == expected)
     }
 
     @Test func goldenPendingEmpty() throws {
@@ -197,7 +197,7 @@ struct MCPTextGoldenTests {
             "no MCP tool calls are waiting for approval",
             "",
         ])
-        #expect(MCPRun.pendingText([]) == expected)
+        #expect(MCPReview.pendingText([], ownerAuthMethod: OwnerAuthWording.method) == expected)
     }
 
     @Test func goldenTrust() throws {
@@ -241,7 +241,7 @@ struct MCPTextGoldenTests {
             "  direct: \"dx\"",
             "  blocked: \"bx\"",
         ])
-        #expect(MCPRun.trustReview(try Self.trustConfiguration()) == expected)
+        #expect(MCPReview.trustReview(try Self.trustConfiguration()) == expected)
     }
 
     @Test func goldenTrustSecretsUnreadable() throws {
@@ -285,7 +285,7 @@ struct MCPTextGoldenTests {
             "  direct: \"dx\"",
             "  blocked: \"bx\"",
         ])
-        #expect(MCPRun.trustReview(try Self.trustConfiguration(), secrets: .failure(.unreadable)) == expected)
+        #expect(MCPReview.trustReview(try Self.trustConfiguration(), secrets: .failure(.unreadable)) == expected)
     }
 
     @Test func goldenBindings() throws {
@@ -302,15 +302,15 @@ struct MCPTextGoldenTests {
             "no sandbox",
             "no sandbox",
         ])
-        #expect(try Self.trustConfiguration().servers.flatMap { MCPRun.bindingLines($0, indent: "  ") + MCPRun.sandboxLines($0) }.joined(separator: "\n") == expected)
+        #expect(try Self.trustConfiguration().servers.flatMap { MCPReview.bindingLines($0, indent: "  ") + MCPReview.sandboxLines($0) }.joined(separator: "\n") == expected)
     }
 
     @Test func goldenShellQuoted() throws {
-        #expect(MCPRun.shellQuotedReviewFields(["a b", "$(x)`y`\"z\\"]) == "\"a b\", \"\\$(x)\\`y\\`\\\"z\\\\\\\\\"")
+        #expect(MCPReview.shellQuotedReviewFields(["a b", "$(x)`y`\"z\\"]) == "\"a b\", \"\\$(x)\\`y\\`\\\"z\\\\\\\\\"")
     }
 
     @Test func goldenVisible() throws {
-        #expect(MCPRun.visible("a\tb\rc\u{1B}d\u{202E}e\u{200B}f\ng") == "a\\tb\\rc\\u{001B}d\\u{202E}e\\u{200B}f\\ng")
+        #expect(MCPReview.visible("a\tb\rc\u{1B}d\u{202E}e\u{200B}f\ng") == "a\\tb\\rc\\u{001B}d\\u{202E}e\\u{200B}f\\ng")
     }
 
     @Test func goldenDenied() throws {
@@ -318,10 +318,10 @@ struct MCPTextGoldenTests {
             "refused s\\u001b t",
             "",
         ])
-        #expect(MCPRun.deniedLine(server: "s\u{1B}", tool: "t") == expected)
+        #expect(MCPReview.deniedLine(server: "s\u{1B}", tool: "t") == expected)
     }
 
     @Test func goldenPin() throws {
-        #expect([MCPToolPinStatus.pinned, .changed, .new, .unverified].map(MCPRun.pinStatusText).joined(separator: "|") == "trusted|CHANGED since you trusted it|not yet trusted|not checked against your trusted tools")
+        #expect([MCPToolPinStatus.pinned, .changed, .new, .unverified].map(MCPReview.pinStatusText).joined(separator: "|") == "trusted|CHANGED since you trusted it|not yet trusted|not checked against your trusted tools")
     }
 }

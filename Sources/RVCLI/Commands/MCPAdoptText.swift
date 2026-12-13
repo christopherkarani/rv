@@ -170,7 +170,7 @@ enum MCPAdoptText {
         var lines: [String] = []
         let width = survey.rows.map { label($0).count }.max() ?? 0
         for host in survey.hosts {
-            let file = changedFiles[host].map { "  " + MCPDisplayedText.field(MCPRun.abbreviate($0, home: home)) } ?? ""
+            let file = changedFiles[host].map { "  " + MCPDisplayedText.field(MCPReview.abbreviate($0, home: home)) } ?? ""
             lines.append("  \(host.displayName)\(file)")
             for row in survey.rows where row.host == host {
                 lines.append("    " + rowLine(row, width: width))
@@ -225,7 +225,7 @@ enum MCPAdoptText {
     }
 
     static func problemLine(_ problem: MCPInventoryProblem, home: URL) -> String {
-        "\(Glyph.stopped.rawValue) \(MCPDisplayedText.field(MCPRun.abbreviate(problem.path, home: home)))  "
+        "\(Glyph.stopped.rawValue) \(MCPDisplayedText.field(MCPReview.abbreviate(problem.path, home: home)))  "
             + MCPDisplayedText.field(problem.message) + "; rv left it alone"
     }
 
@@ -235,7 +235,7 @@ enum MCPAdoptText {
         var lines: [String] = []
         var seen = Set<String>()
         for change in changes where seen.insert(change.path).inserted {
-            let shown = MCPDisplayedText.field(MCPRun.abbreviate(change.path, home: home))
+            let shown = MCPDisplayedText.field(MCPReview.abbreviate(change.path, home: home))
             lines.append("  " + shown + (relaid.contains(change.path) ? " (rv writes it back in its own layout)" : ""))
             for entry in changes where entry.path == change.path {
                 lines.append("  - " + entry.before)
