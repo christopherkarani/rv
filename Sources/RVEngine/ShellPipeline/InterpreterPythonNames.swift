@@ -52,6 +52,7 @@ private func pythonLiteralBinding(_ name: String, in code: String) -> String? {
     else { return nil }
     let original = slice.trimmingCharacters(in: .whitespaces)
     let literal = #"^"# + word + #"\s*=\s*(?:'([^'"\\\n]*)'|"([^'"\\\n]*)")$"#
+    // swallow: no regex means no literal value is proven, so the name stays unknown
     guard let regex = try? NSRegularExpression(pattern: literal),
         let match = regex.firstMatch(in: original, range: NSRange(original.startIndex..., in: original))
     else { return nil }

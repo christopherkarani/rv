@@ -3,6 +3,7 @@ import Foundation
 import RVGlance
 import Synchronization
 import UserNotifications
+import RVDomain
 
 /// Hands the etiquette's notices to UserNotifications. A banner can't
 /// answer anything: most carry no actions, and the one about a single

@@ -365,7 +365,7 @@ let serviceLibraryAndDaemon: [Target] = [
     ),
     .executableTarget(
         name: "rv-hook-local",
-        dependencies: ["RVService"]
+        dependencies: ["RVDomain", "RVService"]
     ),
 ] + macOSOperatorUITargets + macOSCustodianTargets
 let serviceProducts: [Product] = [
@@ -385,7 +385,7 @@ let cliTargets: [Target] = [
         dependencies: [
             "RVDomain", "RVEngine", "RVPolicy", "RVHooks", "RVIPC",
             "RVPresentation", "RVScan", "RVTheme", "RVTUI", "RVWorkspaceTUI", "RVService", "RVHistory", "RVTerm",
-            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVMCP", "RVFileStore", "RVXPC", "RVUndo",
+            "RVAnalytics", "RVIsolation", "RVIsolationCore", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
         resources: [
@@ -517,3 +517,12 @@ let package = Package(
         + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]
 )
+
+// Every file in this package imports the modules it uses (SE-0444,
+// MemberImportVisibility). Packages/ has its own manifests.
+// Without it, a file compiles only because some other file in the module
+// imported what it needs, and moving or deleting that file breaks the build
+// somewhere unrelated.
+for target in package.targets where [.regular, .executable, .test].contains(target.type) {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.enableUpcomingFeature("MemberImportVisibility")]
+}

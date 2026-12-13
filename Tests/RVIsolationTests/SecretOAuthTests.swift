@@ -2,6 +2,9 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVIsolation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Polls `condition` for up to `seconds`. File-private: other test files keep their own copy.
 private func eventually(seconds: Int = 2, _ condition: () -> Bool) -> Bool {

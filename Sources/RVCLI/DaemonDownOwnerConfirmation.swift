@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVPolicy
 import RVService
+import RVIPC
 
 /// Daemon-free owner confirmation for the commands that let a human take rv
 /// back out when rvd is gone: `rv uninstall` and loosening `rv host mode`.

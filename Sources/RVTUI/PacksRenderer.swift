@@ -1,5 +1,6 @@
 import RVPresentation
 import RVTheme
+import RVDomain
 
 /// Grouped catalog plus the flags the pretty packs frame needs.
 public struct PacksGroupedFrame: Equatable, Sendable {

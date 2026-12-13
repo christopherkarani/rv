@@ -2,6 +2,7 @@ import Foundation
 import RVIPC
 import Testing
 @testable import RVGlance
+import RVDomain
 
 /// The plain-English line: the template table, the sanitizer, and the
 /// fallback around a primary explainer.

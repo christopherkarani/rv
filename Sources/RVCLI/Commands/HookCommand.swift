@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVDomain
 import RVService
+import RVHooks
 
 extension HookHost: ExpressibleByArgument {}
 
