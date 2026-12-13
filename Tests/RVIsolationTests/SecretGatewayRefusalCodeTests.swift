@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+import RVHistory
 
 /// Pins the audit/OCSF spelling of every gateway refusal. Audit detail, OCSF
 /// finding types and SIEM rules key on these strings.

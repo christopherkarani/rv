@@ -4,6 +4,7 @@ import SQLite3
 #endif
 import Testing
 @testable import RVScan
+import RVDomain
 
 @Test func ownedSQLiteDatabase_readsDeserializedImageInsideConnectionBorrow() throws {
     try withTempHome { homeURL in

@@ -1,5 +1,6 @@
 import Testing
 @testable import RVEngine
+import Foundation
 
 /// An unquoted heredoc body runs its substitutions: each becomes its own
 /// `: $(...)` line; the rest of the body stays data.

@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVIsolation
+import RVIPC
 
 /// Plan pieces 4.1-4.3 at the gateway: a box's key to GitHub goes through
 /// the one rule table, an ask binds the push's ref tuple (not its pack

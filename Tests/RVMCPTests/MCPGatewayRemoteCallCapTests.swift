@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVMCP
+import Synchronization
 
 /// A remote server gets at most `maximumRemoteCallsInFlight` calls at once:
 /// past it a call is refused unsent, and nothing in flight is touched.

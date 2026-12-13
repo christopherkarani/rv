@@ -1,0 +1,11 @@
+# `expect-any-error` sites per module (only goes down)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+RVAnalyticsTests 1
+RVCLITests 42
+RVDomainTests 1
+RVIPCTests 24
+RVIsolationTests 1
+RVLayaTests 1
+RVPolicyTests 5
+RVScanTests 2
+RVServiceTests 2

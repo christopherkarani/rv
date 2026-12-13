@@ -6,6 +6,7 @@ import RVIPC
 import RVPolicy
 import Synchronization
 @testable import RVService
+import RVHistory
 
 /// A clock tests move by hand.
 private final class StepClock: Sendable {

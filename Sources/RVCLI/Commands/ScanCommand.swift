@@ -7,6 +7,7 @@ import RVScan
 import RVService
 import RVTheme
 import RVTUI
+import RVPacks
 
 struct ScanSessionsFlags: ParsableArguments {
     @Option(name: .customLong("host"), help: "Restrict to one host session store.")
