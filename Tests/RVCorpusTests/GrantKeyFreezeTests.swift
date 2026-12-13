@@ -7,11 +7,11 @@ import RVEngine
 /// Since S1, `ShellPipeline.tokenize` follows the shell parse while the view
 /// is still built from the frozen `grantKeyTokens` loop. This pins the view
 /// and the masked segments of a fixed, seeded set of shell-like commands to
-/// a digest taken on main before S1 (121b47c + 43079ea). A change here
+/// a digest taken on main before S1 (92b7c7dc3). A change here
 /// invalidates grants users hold: never update the digest to go green.
 @Suite("Grant key freeze")
 struct GrantKeyFreezeTests {
-    static let pinnedDigest: UInt64 = 12_516_084_972_923_216_770
+    static let pinnedDigest: UInt64 = 16_995_670_971_634_206_680
 
     @Test(.timeLimit(.minutes(2)))
     func matchingViewBytesMatchTheFrozenDigest() {

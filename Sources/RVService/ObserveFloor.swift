@@ -226,7 +226,9 @@ enum ObserveFloor {
         for text in [command.rawValue] + ObserveShellPayloads.payloads(command.rawValue) {
             guard inTime() else { return nil }
             let launched = launchedCommands(text).map(shellText).filter(nonEmpty)
-            let outer = shellChainSegments(text).filter(nonEmpty)
+            // Groups stay whole (`(a; b)`): `launched` reads their commands,
+            // and a cut-open `(a` reads as a wrapper rv cannot unwrap.
+            let outer = shellChainSegments(text, keepingGroups: true).filter(nonEmpty)
             let candidates = [text].filter(nonEmpty) + launched + (outer.count > 1 ? outer : [])
             segments += candidates.filter { seen.insert($0).inserted }
         }
@@ -240,7 +242,11 @@ enum ObserveFloor {
         argv.map { word in
             let operatorLike = word.isEmpty == false && word.allSatisfy { "0123456789<>&|".contains($0) }
                 && word.contains(where: { "<>".contains($0) })
-            guard operatorLike == false, word.isEmpty || word.contains(where: { " \t\n'\";|&()<>`\\".contains($0) }) else {
+            // A redirect glued to a plain target (`2>/dev/null`, `>out.log`)
+            // is the shell's too, never a quoted word.
+            let gluedRedirect = word.range(
+                of: #"^[0-9]*(>>|>|<|&>>|&>)[^\s'";|&()<>`\\$]+$"#, options: .regularExpression) != nil
+            guard operatorLike == false, gluedRedirect == false, word.isEmpty || word.contains(where: { " \t\n'\";|&()<>`\\".contains($0) }) else {
                 return word
             }
             return "'" + word.replacingOccurrences(of: "'", with: "'\\''") + "'"

@@ -84,7 +84,35 @@ func applyRoleAwareQuotesDetailed(
     var sedScriptPending = false
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
 
+    // The tokenizer splits on blanks only, so a separator glued to a word
+    // (`cd /x; grep 'a|b' f`, `ls|grep 'p'`) never reaches the separator
+    // arm below. The glued form must read like the spaced one: the next
+    // command starts fresh, or its data (a grep pattern) stays unmasked.
+    func resetCommandState() {
+        commandBase = nil
+        gitSubcommand = nil
+        pendingGitGlobalArg = false
+        pendingDataFlag = false
+        gitGrepPatternPending = false
+        gitConfigValuePending = false
+        pendingGitConfigArg = false
+        wrapperSeek = .none
+        sedScriptPending = false
+    }
+
     for index in tokens.indices {
+        if index > tokens.startIndex, endsWithGluedSeparator(tokens[index - 1]) {
+            resetCommandState()
+        }
+        if let head = commandGluedAfterSeparator(tokens[index]) {
+            resetCommandState()
+            switch consumeWrapper(decoded: head, seek: &wrapperSeek) {
+            case .some(let wrapped): commandBase = wrapped
+            case nil: commandBase = basename(head)
+            }
+            sedScriptPending = (commandBase == "sed")
+            continue
+        }
         if tokens[index].wasAnsiC,
            let surfaced = surfacedAnsiC(
                tokens[index],
@@ -417,6 +445,49 @@ private func consumeWrapper(decoded: String, seek: inout WrapperSeek) -> String?
 
 private func isShellSeparator(_ token: String) -> Bool {
     token == "&&" || token == "||" || token == ";" || token == "|" || token == "\n"
+}
+
+/// A word that ends in an unquoted command separator glued to it (`x;`,
+/// `x|`, `x&&`, `x&`): the next word starts a new command. Redirect
+/// spellings that end the same way (`>|`, `>&`, `2>&`) are not separators.
+/// A quoted word counts only for a trailing `;` the tokenizer marked as
+/// structure (`"x";`): its other metacharacters may sit inside the quotes.
+private func endsWithGluedSeparator(_ token: ShellPipeline.Token) -> Bool {
+    guard token.isRedirectStructural, token.containsInlineCode == false else { return false }
+    let word = token.lexeme
+    if token.wasQuoted { return word.hasSuffix(";") }
+    if word.hasSuffix(";") || word.hasSuffix("&&") || word.hasSuffix("||") { return word.count > 1 }
+    guard let last = word.last, last == "|" || last == "&", word.count > 1 else { return false }
+    let before = word[word.index(before: word.index(before: word.endIndex))]
+    return before != ">" && before != "<" && before != "&"
+}
+
+/// The command word glued after an unquoted separator inside one word
+/// (`x;grep`, `;grep`, `a&&b`), or nil when the word holds no such
+/// separator before its end (`endsWithGluedSeparator`). Quoted words never split:
+/// their separator may be data.
+private func commandGluedAfterSeparator(_ token: ShellPipeline.Token) -> String? {
+    guard token.isRedirectStructural, token.wasQuoted == false, token.containsInlineCode == false
+    else { return nil }
+    let chars = Array(token.lexeme)
+    var cut: Int?
+    var index = 0
+    while index < chars.count {
+        let current = chars[index]
+        let previous: Character? = index > 0 ? chars[index - 1] : nil
+        if current == "\\" { index += 2; continue }
+        if current == ";" || (current == "|" && previous != ">")
+            || (current == "&" && previous != ">" && previous != "<" && index + 1 < chars.count && chars[index + 1] != ">")
+        {
+            cut = index + 1
+        }
+        index += 1
+    }
+    guard let cut, cut < chars.count else { return nil }
+    let rest = String(chars[cut...])
+    // `2>&1`, `a>b`: a redirect follows, not a command word.
+    if rest.first.map({ $0.isNumber || "<>&|;".contains($0) }) == true { return nil }
+    return rest
 }
 
 /// Tokenizer is whitespace-only, so `echo ok; git reset --hard` is one

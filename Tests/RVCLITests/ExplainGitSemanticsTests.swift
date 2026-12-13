@@ -28,9 +28,22 @@ struct ExplainGitSemanticsTests {
             requested: .automatic
         )
         #expect(result.exitCode == 0)
-        #expect(result.stdout.contains("Decision: DENY"))
+        // Lean copy-first: a named-file discard runs once rv keeps a copy of
+        // the uncommitted file, so explain reports it as a logged would-stop.
+        #expect(result.stdout.contains("Decision: ◐ Would stop"))
         #expect(result.stdout.contains("working-tree overwrite/discard"))
         #expect(result.stdout.contains("file.swift"))
+        #expect(result.stdout.contains("core.git/checkout-discard"))
+    }
+
+    @Test func explain_checkoutDiscardAll_staysDenied() async throws {
+        let result = try await cliRun(
+            kind: .explain,
+            command: "git checkout -- .",
+            probe: prettyProbe(),
+            requested: .automatic
+        )
+        #expect(result.stdout.contains("Decision: DENY"))
         #expect(result.stdout.contains("core.git/checkout-discard"))
     }
 

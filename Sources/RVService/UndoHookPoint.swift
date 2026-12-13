@@ -26,13 +26,18 @@ enum UndoHookPoint {
     /// The copy to keep before `result`'s command runs, or nil.
     static func request(
         for result: EvaluationResult, command: ShellCommand, cwd: WorkingDirectory?, host: LedgerHost,
-        reason: UndoReason, outside: Bool = false, deadline: HookDeadline? = HookDeadline.current,
+        reason: UndoReason, outside: Bool = false, keptFirst: Bool = false,
+        deadline: HookDeadline? = HookDeadline.current,
         now: ContinuousClock.Instant = .now
     ) -> UndoRequest? {
         guard case .hook(let hookHost) = host, let cwd else { return nil }
         // `outside`: a write outside the repository rv lets run also keeps
         // the files it replaces. Only where the command runs anyway: never
         // on the ask-tier path, where a kept way back is what lets it run.
+        // A copy-first lean cut kept its copy before it was let through.
+        if keptFirst, case .deny(let deny) = result.decision, LeanStops.copyFirstRules.contains(deny.ruleID) {
+            return nil
+        }
         let planned = UndoPlan.target(for: result.analysis, cwd: cwd.rawValue)
             ?? (outside ? UndoPlan.outsideTarget(for: result.analysis, cwd: cwd.rawValue) : nil)
         guard let target = planned else { return nil }
@@ -44,6 +49,39 @@ enum UndoHookPoint {
         return UndoRequest(
             target: target, cwd: cwd.rawValue, command: LiveEventRedaction.command(command.rawValue, home: nil),
             host: hookHost.rawValue, reason: reason, budget: budget, deadline: now + budget)
+    }
+
+    /// Keeps, now, every copy a copy-first lean cut needs
+    /// (`LeanStops.demotion`), and says whether each was kept whole: only
+    /// then does the command run. Over a limit, past the deadline, on a
+    /// door that is not an agent's hook or with no home, it stops. A folder
+    /// with no repository at or above it has nothing git could overwrite.
+    /// A peek keeps nothing: it says what an agent's run would do once the
+    /// copy is kept.
+    static func keepFirst(
+        _ copies: [CopyFirst], command: ShellCommand, host: LedgerHost, home: HomeDirectory?, isPeek: Bool,
+        deadline: ContinuousClock.Instant? = JudgeOffload.hookDeadline ?? HookDeadline.current?.expiresAt,
+        now: ContinuousClock.Instant = .now
+    ) -> Bool {
+        guard copies.isEmpty == false else { return true }
+        // With no home there is no store to keep a copy in.
+        guard let home else { return false }
+        if isPeek { return true }
+        guard case .hook(let hookHost) = host else { return false }
+        var budget = Self.budget
+        if let deadline { budget = min(budget, deadline - now - replyMargin) }
+        guard budget >= smallestUseful else { return false }
+        let until = now + budget
+        let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))
+        for copy in copies {
+            if UndoRepository.isOutsideEveryRepository(copy.cwd) { continue }
+            let request = UndoRequest(
+                target: copy.target, cwd: copy.cwd,
+                command: LiveEventRedaction.command(command.rawValue, home: nil), host: hookHost.rawValue,
+                reason: .watched, budget: until - .now, deadline: until)
+            guard UndoKeeper.keptWholly(UndoKeeper.keep(request, in: store)) else { return false }
+        }
+        return true
     }
 
     /// Keeps the copy in the owner's store. Never fails the decision.
