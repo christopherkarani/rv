@@ -36,16 +36,6 @@ public actor AllowOnceStore {
         AllowOnceStore(baseDirectory: RVPolicyPaths.configDirectory(home: home))
     }
 
-    /// Production config dir: `$HOME/.config/rv` only. Does not read `XDG_CONFIG_HOME`.
-    nonisolated public static func processHomeConfigDirectory() -> URL? {
-        guard let home = HomeDirectory.process() else {
-            return nil
-        }
-        return URL(fileURLWithPath: home.rawValue, isDirectory: true)
-            .appendingPathComponent(".config", isDirectory: true)
-            .appendingPathComponent("rv", isDirectory: true)
-    }
-
     public func mint(
         matchingView: MatchingView,
         cwd: WorkingDirectory,

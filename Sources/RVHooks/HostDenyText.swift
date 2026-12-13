@@ -202,11 +202,6 @@ let commandGap = "  "
 
 // MARK: - Unlock next steps
 
-/// Six lowercase hex characters minted for TTY redeem.
-public func isAllowOnceUnlockCode(_ code: String) -> Bool {
-    AllowOnceUnlockCode.isValid(code)
-}
-
 /// Next-step on host deny/ask JSON. Prefer `.none` over `HookVoiceNext?`.
 public enum HookVoiceNext: Sendable, Equatable {
     case none

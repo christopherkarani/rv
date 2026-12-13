@@ -245,11 +245,6 @@ public struct ContainedCredentialBroker: Sendable, Equatable {
         self.grants = folded
     }
 
-    /// Names-only audit surface. Values are never enumerated.
-    public var credentialNames: [String] {
-        credentials.keys.sorted()
-    }
-
     /// Non-secret entries the supervisor may apply after the environment
     /// strip. Selectors cross with their value; secrets cross only as a
     /// `rv-brokered:<name>@<revision>` marker when they opt into a

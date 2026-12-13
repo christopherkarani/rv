@@ -207,15 +207,6 @@ public struct ActionReview: Sendable, Equatable, Codable {
         )
     }
 
-    public var hasConflictingRationale: Bool {
-        switch body {
-        case .conflicting:
-            return true
-        case .aligned:
-            return false
-        }
-    }
-
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let decision = try container.decode(ReviewDecision.self, forKey: .decision)

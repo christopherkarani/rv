@@ -58,7 +58,7 @@ struct CommandContextTests {
         // the explicit-flags bit stays false (historical `format.json ||
         // format.robot` behavior for JSON-or-plain-text commands).
         #expect(ctx.appearance == .robot)
-        #expect(ctx.isRobot)
+        #expect(ctx.appearance == .robot)
         #expect(ctx.explicitRobot == false)
     }
 
@@ -157,7 +157,7 @@ struct CommandContextTests {
         }
         #expect(ctx.requested == .automatic)
         #expect(ctx.explicitRobot == false)
-        #expect(ctx.isRobot == false)
+        #expect(ctx.appearance != .robot)
         #expect(ctx.appearance == .pretty(Palette(for: ColorCapability(colorsEnabled: true))))
     }
 
@@ -209,7 +209,7 @@ struct CommandContextTests {
         }
         #expect(ctx.requested == .pretty)
         #expect(ctx.explicitRobot == false)
-        #expect(ctx.isRobot == false)
+        #expect(ctx.appearance != .robot)
         #expect(ctx.appearance == .pretty(colorOffPalette))
     }
 
@@ -218,7 +218,7 @@ struct CommandContextTests {
             CommandContext.current(command: "doctor", json: false, robot: false, plain: true, noColor: false)
         }
         #expect(ctx.requested == .pretty)
-        #expect(ctx.isRobot == false)
+        #expect(ctx.appearance != .robot)
         #expect(ctx.appearance == .pretty(colorOffPalette))
     }
 
@@ -228,7 +228,7 @@ struct CommandContextTests {
             CommandContext.current(command: "explain", format: format)
         }
         #expect(ctx.requested == .pretty)
-        #expect(ctx.isRobot == false)
+        #expect(ctx.appearance != .robot)
         #expect(ctx.appearance == .pretty(colorOffPalette))
     }
 

@@ -320,11 +320,6 @@ public struct LogViewModel: Equatable, Sendable {
         }
     }
 
-    /// `3 of 47`, or `3` when every row is shown.
-    public var countLabel: String {
-        rows.count < matching ? "\(rows.count) of \(matching)" : "\(matching)"
-    }
-
     /// The one summary line, as parts joined with ` · `: `1 stopped`,
     /// `2 would stop`, `41 judge notes in shadow` (folded away), and
     /// `commands not recorded` when the decision log is off or missing

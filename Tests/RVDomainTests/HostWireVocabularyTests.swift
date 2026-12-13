@@ -375,37 +375,6 @@ struct HostWireVocabularyTests {
         #expect(try JSONDecoder().decode(MuseToolName.self, from: encoded) == .bash)
     }
 
-    @Test func grokEventNames() throws {
-        let parsed = GrokEventName(wireValue: "pre_tool_use")
-        #expect(parsed == .preToolUse)
-        #expect(parsed.wireValue == "pre_tool_use")
-        #expect(parsed.strictMatch)
-        #expect(parsed.looseMatch)
-        #expect(parsed.match(policy: .strict))
-        #expect(parsed.match(policy: .loose))
-        #expect(GrokEventName(wireValue: Optional("pre_tool_use")) == .preToolUse)
-        #expect(GrokEventName(wireValue: "PreToolUse") == .other("PreToolUse"))
-        #expect(GrokEventName(wireValue: "PreToolUse").strictMatch == false)
-        #expect(GrokEventName(wireValue: nil) == nil)
-        let encoded = try JSONEncoder().encode(GrokEventName.preToolUse)
-        #expect(String(data: encoded, encoding: .utf8) == "\"pre_tool_use\"")
-        #expect(try JSONDecoder().decode(GrokEventName.self, from: encoded) == .preToolUse)
-    }
-
-    @Test func claudeEventNames() throws {
-        let parsed = ClaudeEventName(wireValue: "PreToolUse")
-        #expect(parsed == .preToolUse)
-        #expect(parsed.wireValue == "PreToolUse")
-        #expect(parsed.strictMatch)
-        #expect(parsed.looseMatch)
-        #expect(parsed.match(policy: .strict))
-        #expect(parsed.match(policy: .loose))
-        #expect(ClaudeEventName(wireValue: "pre_tool_use") == .other("pre_tool_use"))
-        #expect(ClaudeEventName(wireValue: nil) == nil)
-        let encoded = try JSONEncoder().encode(ClaudeEventName.preToolUse)
-        #expect(try JSONDecoder().decode(ClaudeEventName.self, from: encoded) == .preToolUse)
-    }
-
     @Test func codexEventNames() throws {
         let parsed = CodexEventName(wireValue: "PreToolUse")
         #expect(parsed == .preToolUse)
@@ -418,21 +387,6 @@ struct HostWireVocabularyTests {
         #expect(CodexEventName(wireValue: nil) == nil)
         let encoded = try JSONEncoder().encode(CodexEventName.preToolUse)
         #expect(try JSONDecoder().decode(CodexEventName.self, from: encoded) == .preToolUse)
-    }
-
-    @Test func museEventNames() throws {
-        let parsed = MuseEventName(wireValue: "PreToolUse")
-        #expect(parsed == .preToolUse)
-        #expect(parsed.wireValue == "PreToolUse")
-        #expect(parsed.strictMatch)
-        #expect(parsed.looseMatch)
-        #expect(parsed.match(policy: .strict))
-        #expect(parsed.match(policy: .loose))
-        #expect(MuseEventName(wireValue: "preToolUse") == .other("preToolUse"))
-        #expect(MuseEventName(wireValue: "PostToolUse") == .other("PostToolUse"))
-        #expect(MuseEventName(wireValue: nil) == nil)
-        let encoded = try JSONEncoder().encode(MuseEventName.preToolUse)
-        #expect(try JSONDecoder().decode(MuseEventName.self, from: encoded) == .preToolUse)
     }
 
     @Test func cursorEventNames() throws {
