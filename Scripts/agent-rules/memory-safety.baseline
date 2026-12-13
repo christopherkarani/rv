@@ -1,0 +1,25 @@
+# unsafe-API spellings per module not yet strict (only goes down)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+RVAnalytics 1
+RVCLI 28
+RVFileStore 18
+RVHistory 13
+RVHooks 5
+RVIPC 1
+RVIsolation 262
+RVJudgePool 8
+RVLaya 5
+RVMCP 50
+RVMCPCustodianCore 1
+RVPolicy 10
+RVScan 54
+RVService 63
+RVTheme 3
+RVUndo 8
+RVWorkspaceTUI 1
+RVXPC 2
+rv-judge 3
+rv-mcp-custodian-linux 13
+rv-mcp-probe 13
+rv-mcp-signal-probe 3
+rv-run-probe 4

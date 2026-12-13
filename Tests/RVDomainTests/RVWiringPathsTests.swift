@@ -188,4 +188,28 @@ struct RVWiringPathsTests {
         #expect(expandTildeUser("~") == .notTildeUser)
         #expect(expandTildeUser("a/~b") == .notTildeUser)
     }
+
+    @Test("~user lookups running at once each get their own user's home")
+    func tildeUserConcurrent() async throws {
+        let user = NSUserName()
+        let home = try #require(FileManager.default.homeDirectory(forUser: user)).path
+        let rootHome = try #require(FileManager.default.homeDirectory(forUser: "root")).path
+        let cases = [("~\(user)/x", TildeUserExpansion.expanded(home + "/x")),
+                     ("~root/x", .expanded(rootHome + "/x")),
+                     ("~no-such-user-rv-test/x", .unknownUser)]
+        let wrong = await withTaskGroup(of: Int.self) { group in
+            for worker in 0..<16 {
+                group.addTask {
+                    var misses = 0
+                    for round in 0..<300 {
+                        let (path, expected) = cases[(worker + round) % cases.count]
+                        if expandTildeUser(path) != expected { misses += 1 }
+                    }
+                    return misses
+                }
+            }
+            return await group.reduce(0, +)
+        }
+        #expect(wrong == 0)
+    }
 }
