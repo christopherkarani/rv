@@ -81,7 +81,7 @@ public enum RuleEffect: String, Sendable, Hashable, CaseIterable {
 }
 
 extension PackID {
-    public static let strictGit = PackID(rawValue: "strict_git")
+    public static let strictGit = PackID(unchecked: "strict_git")
 
     /// Whether this pack sits under `namespace` (`database` holds
     /// `database.mysql`, not a pack named `database`).

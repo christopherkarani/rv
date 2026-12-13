@@ -13,8 +13,8 @@ struct LeanCutRecordTests {
     static func row(observed: Bool, lean: Bool) -> DenialLedgerRecord {
         DenialLedgerRecord(
             timestamp: at, host: .hook(.codex), tool: .bash,
-            ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "out-of-repo-write"),
-            category: .pack(PackID(rawValue: "builtin.action")), path: "", observed: observed, lean: lean)
+            ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "out-of-repo-write"),
+            category: .pack(PackID(unchecked: "builtin.action")), path: "", observed: observed, lean: lean)
     }
 
     static func json<T: Encodable>(_ value: T) throws -> String {

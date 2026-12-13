@@ -1,12 +1,19 @@
 public struct PackID: RawRepresentable, Hashable, Sendable, Equatable, Codable {
     public let rawValue: String
 
-    public init(rawValue: String) {
+    /// A spelling from the wire, a file or a person: nil unless valid.
+    public init?(rawValue: String) {
+        guard Self.isValid(rawValue) else { return nil }
         self.rawValue = rawValue
     }
 
     public init?(validating rawValue: String) {
-        guard Self.isValid(rawValue) else { return nil }
+        self.init(rawValue: rawValue)
+    }
+
+    /// The one unvalidated way in, for spellings rv itself writes down
+    /// (the constants below, tests). Not for text that came from outside.
+    package init(unchecked rawValue: String) {
         self.rawValue = rawValue
     }
 
@@ -27,18 +34,18 @@ public struct PackID: RawRepresentable, Hashable, Sendable, Equatable, Codable {
         try container.encode(rawValue)
     }
 
-    public static let coreFilesystem = PackID(rawValue: "core.filesystem")
-    public static let coreGit = PackID(rawValue: "core.git")
-    public static let coreSecrets = PackID(rawValue: "core.secrets")
+    public static let coreFilesystem = PackID(unchecked: "core.filesystem")
+    public static let coreGit = PackID(unchecked: "core.git")
+    public static let coreSecrets = PackID(unchecked: "core.secrets")
     /// Laya judge denies (`laya-block` pins, `laya-review` asks). Not a
     /// loadable pack; the ID exists so pin derivation survives IPC, where
     /// `boundReview` is intentionally stripped.
-    public static let coreJudge = PackID(rawValue: "core.judge")
+    public static let coreJudge = PackID(unchecked: "core.judge")
     /// Host MCP config writes while rv's MCP gateway is in use
     /// (`MCPHostConfigPaths`). Not a loadable pack: an owner may approve
     /// one through allow-once, so it must not pin like `core.secrets`.
-    public static let coreMCP = PackID(rawValue: "core.mcp")
-    public static let systemDisk = PackID(rawValue: "system.disk")
+    public static let coreMCP = PackID(unchecked: "core.mcp")
+    public static let systemDisk = PackID(unchecked: "system.disk")
 
     public static func isValid(_ rawValue: String) -> Bool {
         let scalars = Array(rawValue.unicodeScalars)

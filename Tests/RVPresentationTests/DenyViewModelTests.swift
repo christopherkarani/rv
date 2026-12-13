@@ -21,7 +21,7 @@ private func denyResult(
     pattern: String = "reset-hard",
     reason: String = "git reset --hard destroys uncommitted changes. Use 'git stash' first."
 ) -> EvaluationResult {
-    let rule = RuleID(pack: PackID(rawValue: pack), pattern: pattern)
+    let rule = RuleID(pack: PackID(unchecked: pack), pattern: pattern)
     return EvaluationResult(
         outcome: .deny(
             Deny(ruleID: rule, reason: reason),

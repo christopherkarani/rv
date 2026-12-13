@@ -451,7 +451,7 @@ private final class EncodeDoorSpy: HostCodec {
 
 @Test func hookWire_boundMandatoryHumanPiEncodesAskDeny() {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let spy = EncodeDoorSpy(host: .pi)
@@ -472,7 +472,7 @@ private final class EncodeDoorSpy: HostCodec {
 
 @Test func hookWire_boundMandatoryHumanClaudeEncodesAskDeny() {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let spy = EncodeDoorSpy(host: .claude)

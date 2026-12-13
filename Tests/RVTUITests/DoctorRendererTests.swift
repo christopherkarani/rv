@@ -174,9 +174,9 @@ private let doctorRendererFixture = DoctorViewModel(
     var fixture = doctorRendererFixture
     fixture.packs = DoctorPacksView(
         enabled: dayOnePackIDs + [
-            PackID(rawValue: "core.network"),
-            PackID(rawValue: "strict_git"),
-            PackID(rawValue: "database.sqlite"),
+            PackID(unchecked: "core.network"),
+            PackID(unchecked: "strict_git"),
+            PackID(unchecked: "database.sqlite"),
         ],
         registry: .ready
     )
@@ -253,7 +253,7 @@ private let doctorRendererFixture = DoctorViewModel(
 
     var extra = doctorRendererFixture
     extra.packs = DoctorPacksView(
-        enabled: dayOnePackIDs + [PackID(rawValue: "core.network")],
+        enabled: dayOnePackIDs + [PackID(unchecked: "core.network")],
         registry: .ready
     )
     #expect(

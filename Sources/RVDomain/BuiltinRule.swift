@@ -24,7 +24,7 @@ public enum BuiltinRule: String, CaseIterable, Sendable {
     /// asks (`NestedAgentLaunch`).
     case nestedAgentBypass = "nested-agent-bypass"
 
-    static let pack = PackID(rawValue: "builtin.action")
+    static let pack = PackID(unchecked: "builtin.action")
 
     public var ruleID: RuleID { RuleID(pack: Self.pack, pattern: rawValue) }
 

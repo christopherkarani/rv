@@ -82,5 +82,5 @@ public struct PolicyDocumentRule: Sendable, Equatable, Codable {
 }
 
 extension PackID {
-    public static let typedGit = PackID(rawValue: "typed.git")
+    public static let typedGit = PackID(unchecked: "typed.git")
 }

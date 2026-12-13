@@ -80,7 +80,7 @@ struct AllowOnceOwnerPromptTests {
             cwd: pending.row.cwd,
             codeHash: CodeHash(rawValue: sha256Hex(code.rawValue)),
             clientSemver: ProtocolVersion.serviceSemver,
-            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:)))
+            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(unchecked:)))
     }
 
     private func attest(
@@ -148,7 +148,7 @@ struct AllowOnceOwnerPromptTests {
         let params = AttestTTYRedemptionParams(
             fingerprint: GrantFingerprint(rawValue: pending.fingerprint), cwd: pending.row.cwd,
             codeHash: CodeHash(rawValue: sha256Hex(code)), clientSemver: ProtocolVersion.serviceSemver,
-            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:)))
+            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(unchecked:)))
         guard case .attestTTYRedemption(let reply) = await attest(params, rig) else {
             Issue.record("the owner's approval must plant")
             return
@@ -589,7 +589,7 @@ struct AllowOnceOwnerPromptTests {
         return AttestTTYRedemptionParams(
             fingerprint: GrantFingerprint(rawValue: pending.fingerprint), cwd: pending.row.cwd,
             codeHash: CodeHash(rawValue: sha256Hex(code)), clientSemver: ProtocolVersion.serviceSemver,
-            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:)))
+            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(unchecked:)))
     }
 
     @Test func aPreArmedCodeNamesTheWholeCommandAndRedeemsThroughRvdsPrompt() async throws {

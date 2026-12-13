@@ -833,7 +833,7 @@ struct PendingDispatchTests {
         #expect(earlyReply.terminal)
         #expect(await store.list(now: now).filter { $0.kind == .granted }.isEmpty)
 
-        let sqlite = PackID(rawValue: "database.sqlite")
+        let sqlite = PackID(unchecked: "database.sqlite")
         _ = try PacksFacade.enable(home: home, ids: [sqlite.rawValue])
         let catalog = try PacksFacade.makeCatalog(home: home)
         #expect(catalog.records.first(where: { $0.id == sqlite })?.isEnabled == true)

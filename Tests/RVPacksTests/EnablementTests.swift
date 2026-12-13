@@ -27,7 +27,7 @@ import RVDomain
     let index = try PackRegistry.loadIndex()
     let ids = try PackSet.effectiveOrdered(
         enabled: [.category("database")],
-        disabled: [.id(PackID(rawValue: "database.redis"))],
+        disabled: [.id(PackID(unchecked: "database.redis"))],
         index: index
     )
     let raw = Set(ids.map(\.rawValue))
@@ -40,7 +40,7 @@ import RVDomain
     let index = try PackRegistry.loadIndex()
     let ids = try PackSet.effectiveOrdered(
         enabled: SelectionToken.tokens(from: "careful_company_running_windows", index: index),
-        disabled: [.id(PackID(rawValue: "remote.rsync"))],
+        disabled: [.id(PackID(unchecked: "remote.rsync"))],
         index: index
     )
     let raw = Set(ids.map(\.rawValue))
@@ -55,9 +55,9 @@ import RVDomain
 
 @Test func enablement_windowsOSPackIsRejected() throws {
     let index = try PackRegistry.loadIndex()
-    #expect(throws: PackSetError.unknownID(.id(PackID(rawValue: "windows.filesystem")))) {
+    #expect(throws: PackSetError.unknownID(.id(PackID(unchecked: "windows.filesystem")))) {
         _ = try PackSet.expand(
-            [.id(PackID(rawValue: "windows.filesystem"))],
+            [.id(PackID(unchecked: "windows.filesystem"))],
             index: index,
             rejectUnknown: true
         )
@@ -68,7 +68,7 @@ import RVDomain
     let index = try PackRegistry.loadIndex()
     let ids = try PackSet.effectiveOrdered(
         enabled: [
-            .id(PackID(rawValue: "strict_git")),
+            .id(PackID(unchecked: "strict_git")),
             .category("package_managers"),
         ],
         disabled: [],
@@ -81,8 +81,8 @@ import RVDomain
 
 @Test func enablement_unknownRejectedWhenAsked() throws {
     let index = try PackRegistry.loadIndex()
-    #expect(throws: PackSetError.unknownID(.id(PackID(rawValue: "paranoid")))) {
-        _ = try PackSet.expand([.id(PackID(rawValue: "paranoid"))], index: index, rejectUnknown: true)
+    #expect(throws: PackSetError.unknownID(.id(PackID(unchecked: "paranoid")))) {
+        _ = try PackSet.expand([.id(PackID(unchecked: "paranoid"))], index: index, rejectUnknown: true)
     }
 }
 
@@ -90,24 +90,24 @@ import RVDomain
     let index = try PackRegistry.loadIndex()
     let expanded = try PackSet.expand(
         [
-            .id(PackID(rawValue: "paranoid")),
+            .id(PackID(unchecked: "paranoid")),
             .category("nosuchcategory"),
             .preset("nosuchpreset"),
-            .id(PackID(rawValue: "strict_git")),
+            .id(PackID(unchecked: "strict_git")),
         ],
         index: index,
         rejectUnknown: false
     )
-    #expect(expanded == [PackID(rawValue: "strict_git")])
+    #expect(expanded == [PackID(unchecked: "strict_git")])
 }
 
 @Test func enablement_orderIsTierThenName() throws {
     let index = try PackRegistry.loadIndex()
     let ordered = PackSet.order(
         [
-            PackID(rawValue: "system.disk"),
-            PackID(rawValue: "core.git"),
-            PackID(rawValue: "database.sqlite"),
+            PackID(unchecked: "system.disk"),
+            PackID(unchecked: "core.git"),
+            PackID(unchecked: "database.sqlite"),
         ],
         index: index
     )
@@ -121,12 +121,12 @@ import RVDomain
         pinCommit: "commit",
         packCount: 1,
         defaultEnabled: [],
-        categories: ["core": [PackID(rawValue: "core.git")]],
+        categories: ["core": [PackID(unchecked: "core.git")]],
         presets: [:],
         tiers: ["core": 1]
     )
     let ordered = PackSet.order(
-        Set([PackID(rawValue: "core.git"), PackID(rawValue: "not.declared")]),
+        Set([PackID(unchecked: "core.git"), PackID(unchecked: "not.declared")]),
         index: index
     )
     #expect(ordered.map(\.rawValue) == ["core.git"])

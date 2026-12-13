@@ -36,7 +36,7 @@ import RVPacks
 /// Run: `tools/gate.sh --quiet RVCorpusTests --filter RuleGuidance`
 @Suite("Rule guidance")
 struct RuleGuidanceTests {
-    static let strictGit = PackID(rawValue: "strict_git")
+    static let strictGit = PackID(unchecked: "strict_git")
     static let unreachablePlaceholderCount = 52
     static let keywordlessPackRuleCount = 89
 

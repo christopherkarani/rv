@@ -175,7 +175,7 @@ struct ParkHarness {
             askBackend: backend
         )
         let definition = AgentDefinition(
-            id: AgentDefinitionID(rawValue: "park-agent"),
+            id: AgentDefinitionID(unchecked: "park-agent"),
             displayName: "Park",
             blurb: "",
             executableRequirement: ExecutableRequirement(allowsUnsigned: true),

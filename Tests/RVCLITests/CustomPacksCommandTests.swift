@@ -63,7 +63,7 @@ struct CustomPacksCommandTests {
         try Self.install(Self.acme, "acme.json", home: home)
         let capture = try await Self.run(home) { try await Protect.parse(["acme"]).run() }
         #expect(capture.stdout == "  ✓ Acme is protected. 1 rule checks its commands.\n  → Undo: rv protect acme off\n")
-        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "custom.acme")))
+        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(unchecked: "custom.acme")))
     }
 
     @Test func brokenPack_testSaysWhy_protectChangesNothing() async throws {

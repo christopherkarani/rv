@@ -43,12 +43,12 @@ import Testing
     /// The relaxing effect comes only from the exact list, never a guess.
     @Test func guessNeverRelaxesAPin() {
         for pattern in ["rm-rf-anything", "unlink-x", "shred-y", "find-delete-z", "truncate-zero-w"] {
-            #expect(RuleEffect.of(RuleID(pack: PackID(rawValue: "custom.pack"), pattern: pattern)).contains(.destroysOperandOnly) == false)
+            #expect(RuleEffect.of(RuleID(pack: PackID(unchecked: "custom.pack"), pattern: pattern)).contains(.destroysOperandOnly) == false)
         }
     }
 
     @Test func customPackForcePushStillRefusesAlways() {
-        let rule = RuleID(pack: PackID(rawValue: "custom.git"), pattern: "push-force-anywhere")
+        let rule = RuleID(pack: PackID(unchecked: "custom.git"), pattern: "push-force-anywhere")
         #expect(StopReach(rule: rule) == .rewritesShared)
     }
 

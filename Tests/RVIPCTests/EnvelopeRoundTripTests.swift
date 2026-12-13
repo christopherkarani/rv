@@ -553,7 +553,7 @@ extension IPCResult {
             NamedResult(
                 key: "error",
                 id: id,
-                result: .error(.packNotFound(PackID(rawValue: "core.unknown")))
+                result: .error(.packNotFound(PackID(unchecked: "core.unknown")))
             ),
             NamedResult(
                 key: "pendingList",

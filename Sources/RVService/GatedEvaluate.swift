@@ -1469,7 +1469,7 @@ public struct GatedEvaluate: Sendable {
     /// `rv.indeterminate:<reason>`, the stable `IndeterminateReason` raw
     /// value. Not a pack rule; no allowlist entry or grant ever applies.
     static func indeterminateRuleID(_ reason: IndeterminateReason) -> RuleID {
-        RuleID(pack: PackID(rawValue: "rv.indeterminate"), pattern: reason.rawValue)
+        RuleID(pack: PackID(unchecked: "rv.indeterminate"), pattern: reason.rawValue)
     }
 
     /// The bound hook request's session id, if it is an opaque token.

@@ -6,7 +6,7 @@ import RVDomain
     let index = try PackRegistry.loadIndex()
     #expect(
         SelectionToken.tokens(from: "database.redis", index: index)
-            == [.id(PackID(rawValue: "database.redis"))]
+            == [.id(PackID(unchecked: "database.redis"))]
     )
     #expect(SelectionToken.tokens(from: "database", index: index) == [.category("database")])
     #expect(
@@ -22,22 +22,22 @@ import RVDomain
     let index = try PackRegistry.loadIndex()
     let tokens = SelectionToken.tokens(from: "strict_git", index: index)
     #expect(Set(tokens) == [
-        .id(PackID(rawValue: "strict_git")),
+        .id(PackID(unchecked: "strict_git")),
         .category("strict_git"),
     ])
     let expanded = try PackSet.expand(tokens, index: index, rejectUnknown: true)
-    #expect(expanded == [PackID(rawValue: "strict_git")])
+    #expect(expanded == [PackID(unchecked: "strict_git")])
 }
 
 @Test func selectionToken_unknownBecomesIDCarryingOperatorSpelling() throws {
     let index = try PackRegistry.loadIndex()
     #expect(
         SelectionToken.tokens(from: "paranoid", index: index)
-            == [.id(PackID(rawValue: "paranoid"))]
+            == [.id(PackID(unchecked: "paranoid"))]
     )
     #expect(
         SelectionToken.tokens(from: "Not A Pack!", index: index)
-            == [.id(PackID(rawValue: "Not A Pack!"))]
+            == [.unknown("Not A Pack!")]
     )
 }
 

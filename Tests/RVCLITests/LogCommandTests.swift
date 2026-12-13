@@ -413,8 +413,8 @@ struct LogCommandTests {
         let parts = rule.split(separator: ":")
         return DenialLedgerRecord(
             timestamp: at, host: .hook(.claude), tool: .bash,
-            ruleID: RuleID(pack: PackID(rawValue: String(parts[0])), pattern: String(parts[1])),
-            category: .pack(PackID(rawValue: String(parts[0]))), path: "", observed: observed, session: "cc8a1", id: id
+            ruleID: RuleID(pack: PackID(unchecked: String(parts[0])), pattern: String(parts[1])),
+            category: .pack(PackID(unchecked: String(parts[0]))), path: "", observed: observed, session: "cc8a1", id: id
         )
     }
 

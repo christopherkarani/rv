@@ -37,7 +37,7 @@ struct StopShapeGoldenTests {
     }
 
     static func rmRfHome() -> EvaluationResult {
-        let ruleID = RuleID(pack: PackID(rawValue: "core.filesystem"), pattern: "rm-rf-root-home")
+        let ruleID = RuleID(pack: PackID(unchecked: "core.filesystem"), pattern: "rm-rf-root-home")
         let reason = "rm -rf on root or home paths is EXTREMELY DANGEROUS. This command will NOT be executed. "
             + "Ask the user to run it manually if truly needed."
         let match = RuleMatch(ruleID: ruleID, severity: .critical, reason: reason)

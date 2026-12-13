@@ -324,7 +324,7 @@ public struct PlainEnglishRuleCompiler: ReasonedEnglishCompiler {
         }
     }
 
-    private static let typedFilesystem = PackID(rawValue: "typed.filesystem")
+    private static let typedFilesystem = PackID(unchecked: "typed.filesystem")
 
     private static let connectors: Set<String> = ["to", "on", "onto", "into", "in", "at", "for", "of", "by", "with"]
     private static let changeWords: Set<String> = ["changes", "change", "uncommitted", "unstaged", "edits", "work"]

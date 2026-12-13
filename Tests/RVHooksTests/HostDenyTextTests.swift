@@ -212,7 +212,7 @@ private func words(_ text: String) -> Int {
 /// toward the owner: the agent never reads "you, in your own terminal" as
 /// its own step.
 @Test func hostDenyText_whoActsSpeaksForTheOwner() {
-    let truncate = Deny(ruleID: RuleID(pack: PackID(rawValue: "acme.ops"), pattern: "truncate"), reason: "Truncates the file.")
+    let truncate = Deny(ruleID: RuleID(pack: PackID(unchecked: "acme.ops"), pattern: "truncate"), reason: "Truncates the file.")
     let voice = StopVoice(owner: OwnerName(gecos: "Chris")) { _ in
         StopAdvice(whoActs: "you, in your own terminal, after checking no one else reads it")
     }
@@ -461,7 +461,7 @@ private func words(_ text: String) -> Int {
 /// the stop's single step; a reason naming any other command does not.
 @Test func reasonNamedRepairCommandBecomesTheWho() {
     let judge = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "rv.judge"), pattern: "unavailable"),
+        ruleID: RuleID(pack: PackID(unchecked: "rv.judge"), pattern: "unavailable"),
         reason: "Laya judge pool could not load the model (bad bundle); judged calls go to review. Ask the owner to run `rv doctor`."
     )
     let notice = stopNotice(command: ShellCommand(rawValue: "python3 -c 'x'"), deny: judge)

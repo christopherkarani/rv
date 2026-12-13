@@ -30,7 +30,7 @@ func launchIntentTestDefinition(
         links.append(RuntimeResourceProfile.ExecutableLink(name: id, target: executableTarget))
     }
     return AgentDefinition(
-        id: AgentDefinitionID(rawValue: id),
+        id: AgentDefinitionID(unchecked: id),
         displayName: "Test agent",
         blurb: "",
         executableRequirement: executableRequirement,
