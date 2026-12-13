@@ -31,7 +31,7 @@ public enum MCPDisplayedText {
         shown.unicodeScalars.reserveCapacity(text.unicodeScalars.count)
         for scalar in text.unicodeScalars {
             if scalar != "\n", scalar != "\t", DisplayedText.needsEscape(scalar) {
-                shown += String(format: "\\u%04x", scalar.value)
+                shown += "\\u" + scalar.value.paddedDigits(width: 4, radix: 16)
             } else {
                 shown.unicodeScalars.append(scalar)
             }

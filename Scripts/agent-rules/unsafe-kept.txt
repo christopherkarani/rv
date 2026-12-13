@@ -7,7 +7,7 @@ Sources/RVJudgePool/JudgePoolXPCListener.swift | JudgePoolHeld | xpc_object_t ho
 Sources/RVMCPCustodianCore/CustodianXPCListener.swift | CustodianHeld | xpc_object_t holder, as XPCHeld; to fold into XPCHeld where the module graph allows
 Sources/RVMCP/CustodianXPCClient.swift | CustodianXPCHeld | xpc_object_t holder, as XPCHeld; to fold into XPCHeld where the module graph allows
 Sources/RVEngine/ICUPatternEngine.swift | ICUCompiledPattern | wraps an immutable NSRegularExpression, documented safe to share; swift-corelibs does not mark it Sendable
-Sources/RVMCP/MCPSandbox.swift | ProfileCompiler | two @convention(c) pointers set once by dlsym and never changed
+Sources/RVMCP/MCPSandbox+ProfileCompiler.swift | ProfileCompiler | two @convention(c) pointers set once by dlsym and never changed
 Sources/RVService/UnixSocketListener.swift | ReadSource | DispatchSourceRead is a thread-safe handle, touched only under the listener's Mutex
 Sources/RVService/UnixFrameTransport.swift | ReadSource | DispatchSourceRead is a thread-safe handle, touched only under the transport's Mutex
 Sources/RVLaya/LayaJudge.swift | LayaCoreMLJudge | MLModel is not marked Sendable; loaded once, predictions serialized (check before stage C5)

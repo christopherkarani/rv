@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// `rv mcp add` for Codex: points one `[mcp_servers.NAME]` table in
 /// `config.toml` at rv's gateway by editing that table's text alone, so
@@ -379,7 +380,7 @@ enum MCPCodexRewrite {
             case "\r": out += "\\r"
             default:
                 if scalar.value < 0x20 || scalar.value == 0x7f {
-                    out += String(format: "\\u%04X", scalar.value)
+                    out += "\\u" + scalar.value.paddedDigits(width: 4, radix: 16, uppercase: true)
                 } else {
                     out.unicodeScalars.append(scalar)
                 }

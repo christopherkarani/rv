@@ -149,9 +149,11 @@ public enum MCPExecutable {
         #if canImport(Darwin)
         var size = UInt32(1024)
         var buffer = [CChar](repeating: 0, count: Int(size))
-        if _NSGetExecutablePath(&buffer, &size) == 0 { return String(cString: buffer) }
+        // unsafe: `&` passes pointers to locals (`buffer`, `size`) that outlive the call; C strings are
+        // copied into a String at once.
+        if unsafe _NSGetExecutablePath(&buffer, &size) == 0 { return String(cString: buffer) }
         buffer = [CChar](repeating: 0, count: Int(size))
-        if _NSGetExecutablePath(&buffer, &size) == 0 { return String(cString: buffer) }
+        if unsafe _NSGetExecutablePath(&buffer, &size) == 0 { return String(cString: buffer) }
         #endif
         return Bundle.main.executableURL?.path ?? ""
     }

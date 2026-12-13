@@ -185,9 +185,10 @@ final class MCPProcessGroup: MCPSupervisedGroup {
     #if canImport(Darwin)
     private static func addChangeDirectory(_ actions: inout posix_spawn_file_actions_t?, _ path: String) -> Int32 {
         if #available(macOS 26, *) {
-            posix_spawn_file_actions_addchdir(&actions, path)
+            // unsafe: `&` passes pointers to locals (`actions`) that outlive the call.
+            unsafe posix_spawn_file_actions_addchdir(&actions, path)
         } else {
-            posix_spawn_file_actions_addchdir_np(&actions, path)
+            unsafe posix_spawn_file_actions_addchdir_np(&actions, path)
         }
     }
     #else
@@ -225,7 +226,8 @@ struct MCPPipe {
     static func make() -> MCPPipe? {
         var fds: [Int32] = [-1, -1]
         #if canImport(Darwin)
-        guard pipe(&fds) == 0 else { return nil }
+        // unsafe: `&` passes pointers to locals (`fds`) that outlive the call.
+        guard unsafe pipe(&fds) == 0 else { return nil }
         #else
         let made = fds.withUnsafeMutableBufferPointer { buffer -> Int32 in
             guard let base = buffer.baseAddress else { return -1 }

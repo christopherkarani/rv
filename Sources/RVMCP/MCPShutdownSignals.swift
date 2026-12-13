@@ -38,7 +38,7 @@ package final class MCPShutdownSignals {
     private var previous: [(number: Int32, action: sigaction)] = []
     /// The thread that installed this, and the signals it unblocked there
     /// that were blocked before: `cancel` on that thread blocks them again.
-    private let owner = pthread_self()
+    private let owner = MCPShutdownSignals.currentThreadID()
     private var reblock: [Int32] = []
     /// Whether signals are heard at all. False only on Linux when the relay
     /// pipe could not be made: then nothing was installed, and serve must
@@ -98,7 +98,7 @@ package final class MCPShutdownSignals {
             sources.append(source)
             guard catching else { continue }
             var handler = sigaction()
-            handler.__sigaction_u.__sa_handler = { _ in }
+            unsafe handler.__sigaction_u.__sa_handler = { _ in }
             #else
             var handler = sigaction()
             unsafe handler.__sigaction_handler.sa_handler = mcpShutdownSignalHandler
@@ -145,6 +145,19 @@ package final class MCPShutdownSignals {
         for _ in 0..<pending { action() }
     }
 
+    /// The calling thread's identity, compared with `==` (a stored
+    /// `pthread_t` is a raw pointer on Darwin).
+    private static func currentThreadID() -> UInt64 {
+        #if canImport(Darwin)
+        var id: UInt64 = 0
+        // unsafe: nil asks for the calling thread; `&id` points at a local that outlives the call.
+        _ = unsafe pthread_threadid_np(nil, &id)
+        return id
+        #else
+        return UInt64(pthread_self())
+        #endif
+    }
+
     /// Restores the dispositions (and, called on the thread that installed
     /// them, the signal mask), then stops hearing signals. Idempotent. In
     /// that order a signal in between has its restored action (or is still
@@ -157,7 +170,7 @@ package final class MCPShutdownSignals {
             _ = unsafe sigaction(entry.number, &action, nil)
         }
         previous = []
-        if reblock.isEmpty == false, pthread_equal(pthread_self(), owner) != 0 {
+        if reblock.isEmpty == false, Self.currentThreadID() == owner {
             var set = sigset_t()
             unsafe sigemptyset(&set)
             for number in reblock { unsafe sigaddset(&set, number) }
@@ -215,7 +228,7 @@ package final class MCPShutdownSignals {
         guard unsafe sigaction(SIGCHLD, nil, &current) == 0, ignores(current) else { return }
         var standard = sigaction()
         #if canImport(Darwin)
-        standard.__sigaction_u.__sa_handler = SIG_DFL
+        unsafe standard.__sigaction_u.__sa_handler = SIG_DFL
         #else
         unsafe standard.__sigaction_handler.sa_handler = SIG_DFL
         #endif
@@ -224,10 +237,11 @@ package final class MCPShutdownSignals {
     }
 
     private static func ignores(_ action: sigaction) -> Bool {
+        // unsafe: reads the handler member of sigaction's C union and compares its address with SIG_IGN's;
+        // nothing is called through it.
         #if canImport(Darwin)
-        let handler = action.__sigaction_u.__sa_handler
+        let handler = unsafe action.__sigaction_u.__sa_handler
         #else
-        // unsafe: compares the handler's address with SIG_IGN's; nothing is called through it.
         let handler = unsafe action.__sigaction_handler.sa_handler
         #endif
         return unsafe unsafeBitCast(handler, to: Int.self) == unsafeBitCast(SIG_IGN as sig_t?, to: Int.self)
