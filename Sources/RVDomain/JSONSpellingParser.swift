@@ -1,5 +1,4 @@
 import Foundation
-import RVDomain
 
 /// JSON that keeps each number's source spelling and each object's entry
 /// order. `JSONDecoder` reads numbers through `Double`, so an integer above

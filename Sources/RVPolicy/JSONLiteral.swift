@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// The managed-policy adapter at the `JSONSpellingParser` seam. The parser
 /// and the `domainValue()` conversion live in that module; this name keeps
