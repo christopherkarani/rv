@@ -32,7 +32,15 @@ Run options:
   --summary FILE     append a Markdown summary (CI passes $GITHUB_STEP_SUMMARY)
   --swift BIN        swift executable (default: swift on PATH)
   --budget-minutes M stop starting new mutants after M minutes (default none)
-  --fail-on-survivor exit 1 when any mutant survives (default: report only)
+  --stop-at EPOCH    start no mutant that would likely end after this Unix
+                     time (estimate: the slowest mutant so far, or the
+                     baseline test time plus a build); for a job time cap
+  --known-survivors R  a mutant matching a survivor in report R (same file,
+                     operator, original and mutated text; any line) is
+                     "known", not new (repeatable)
+  --fail-on-survivor exit 1 when any mutant survives that is not known
+                     (default: report only)
+  --annotate         print a GitHub ::error annotation at each new survivor
 
 The JSON report (schema 1) lists every mutant with file, line, column,
 operator, the original and mutated text, its status and the tests that
@@ -101,6 +109,10 @@ class Mutant:
     status: str = "pending"
     killedBy: list = field(default_factory=list)
     seconds: float = 0.0
+    known: bool = False  # survived, and a --known-survivors report has it
+
+    def key(self) -> tuple:
+        return (self.file, self.operator, self.original, self.mutated)
 
     def public(self) -> dict:
         d = asdict(self)
@@ -411,9 +423,20 @@ def _run(cmd: list[str], timeout: float, log: Path) -> tuple[int | None, float]:
     return code, time.monotonic() - started
 
 
+def _timing_tests() -> list[str]:
+    """Scripts/ci-timing-tests.txt: wall-clock tests a loaded runner can miss
+    while the code is fine. They neither redden the baseline nor kill a mutant."""
+    path = ROOT / "Scripts" / "ci-timing-tests.txt"
+    if not path.exists():
+        return []
+    lines = (ln.strip() for ln in path.read_text().splitlines())
+    return [ln for ln in lines if ln and not ln.startswith("#")]
+
+
 def _test_cmd(swift: str, module: dict, xunit: Path) -> list[str]:
     pattern = "|".join(f"{t}\\." for t in module["filter"])
-    return [swift, "test", "--skip-build", "--filter", pattern, "--xunit-output", str(xunit)]
+    skip = ["--skip", "|".join(timing)] if (timing := _timing_tests()) else []
+    return [swift, "test", "--skip-build", "--filter", pattern, *skip, "--xunit-output", str(xunit)]
 
 
 def _xunit_results(xunit: Path) -> tuple[set[str], set[str]] | None:
@@ -446,6 +469,14 @@ def _stdout_failures(log: Path) -> set[str]:
         if m:
             out.add(m.group(1).strip())
     return out
+
+
+def _print_failures(log: Path) -> None:
+    """The failing tests and the log's tail, so a CI run that keeps no
+    work directory still says why the baseline is red."""
+    lines = log.read_text(errors="replace").splitlines()
+    failing = [ln for ln in lines if _STDOUT_FAIL.search(ln) or "recorded an issue" in ln]
+    print("mutate: baseline failures:", *(failing[:40] or lines[-40:]), sep="\n  ", file=sys.stderr)
 
 
 def _stdout_test_count(log: Path) -> int:
@@ -490,6 +521,7 @@ def run(args) -> int:
     code, test_s = _run(_test_cmd(swift, module, xunit), args.build_timeout, work / "baseline-test.log")
     if code != 0:
         print(f"mutate: baseline tests are red; nothing can be measured. See {work/'baseline-test.log'}", file=sys.stderr)
+        _print_failures(work / "baseline-test.log")
         return 2
     baseline = _xunit_results(xunit)
     universe = baseline[0] if baseline else set()
@@ -504,11 +536,17 @@ def run(args) -> int:
     print(f"mutate: baseline green: {len(universe)} tests in {test_s:.0f}s; per-mutant test timeout {test_timeout:.0f}s", flush=True)
 
     deadline = time.monotonic() + args.budget_minutes * 60 if args.budget_minutes else None
+    if args.stop_at:
+        # Wall-clock cap: the next mutant must be expected to finish by then.
+        cap = time.monotonic() + (args.stop_at - time.time())
+        deadline = min(deadline, cap) if deadline else cap
+    known = known_survivor_keys(args.known_survivors or [])
+    estimate = test_s + 60.0  # one incremental build plus the filtered tests
     killers: set[str] = set()
     originals: dict[str, str] = {}
     try:
         for i, mu in enumerate(mutants, 1):
-            if deadline and time.monotonic() > deadline:
+            if deadline and time.monotonic() + (estimate if args.stop_at else 0) > deadline:
                 mu.status = "not-run"
                 continue
             path = ROOT / mu.file
@@ -542,7 +580,9 @@ def run(args) -> int:
             finally:
                 path.write_text(original, encoding="utf-8")
             mu.seconds = round(time.monotonic() - started, 1)
-            mark = {"killed": "✓", "survived": "✗ SURVIVED"}.get(mu.status, mu.status)
+            estimate = max(estimate, mu.seconds)
+            mu.known = mu.status == "survived" and mu.key() in known
+            mark = {"killed": "✓", "survived": "✗ SURVIVED (known)" if mu.known else "✗ SURVIVED"}.get(mu.status, mu.status)
             print(f"[{i}/{len(mutants)}] {mark}  {mu.file}:{mu.line}:{mu.column} {mu.operator}  "
                   f"{mu.original!r} -> {mu.mutated!r}", flush=True)
     except (Interrupted, KeyboardInterrupt):
@@ -560,6 +600,7 @@ def run(args) -> int:
     report["totals"] = {"mutants": len(mutants), **counts}
     report["score"] = round(counts.get("killed", 0) / judged, 4) if judged else None
     report["survivors"] = [m.public() for m in mutants if m.status == "survived"]
+    report["newSurvivors"] = [m.public() for m in mutants if m.status == "survived" and not m.known]
     complete = (counts.get("not-run", 0) == 0 and not args.shard and args.max_mutants is None
                 and not args.changed_since and not args.files and not args.operators)
     # A shard covers its slice completely when nothing in it was sampled
@@ -580,9 +621,34 @@ def run(args) -> int:
           f"{counts.get('unviable', 0)} unviable; score {report['score']}; report {out_path}")
     for s in survivors:
         print(f"  SURVIVED {s['file']}:{s['line']}:{s['column']} {s['operator']}: {s['original']!r} -> {s['mutated']!r}")
+    fresh = report["newSurvivors"]
+    if args.annotate:
+        for s in fresh:
+            change = f"{s['original']} -> {s['mutated']}".replace("\n", " ")[:160]
+            print(f"::error file={s['file']},line={s['line']},col={s['column']},title=mutant survived ({s['operator']})::"
+                  f"No {' or '.join(report['testFilter'])} test fails when this changes: {change}. "
+                  "Add a test or corpus row that kills it (docs/mutation-testing.md).")
+        if counts.get("not-run"):
+            print(f"::warning title=mutation time cap::{counts['not-run']} mutant(s) on changed lines were not run "
+                  "before the time cap; nightly and `Scripts/mutate.py run --changed-since` cover them.")
     if args.summary:
         write_summary(Path(args.summary), report)
-    return 1 if survivors and args.fail_on_survivor else 0
+    return 1 if fresh and args.fail_on_survivor else 0
+
+
+def known_survivor_keys(paths: list[str]) -> set[tuple]:
+    """Survivors already reported by earlier runs (e.g. the nightly merged
+    report), keyed without the line so unrelated edits above don't move them."""
+    keys = set()
+    for p in paths:
+        try:
+            report = json.loads(Path(p).read_text())
+        except (OSError, ValueError) as err:
+            print(f"mutate: ignoring known-survivors report {p}: {err}", file=sys.stderr)
+            continue
+        for s in report.get("survivors") or []:
+            keys.add((s.get("file"), s.get("operator"), s.get("original"), s.get("mutated")))
+    return keys
 
 
 def write_summary(path: Path, report: dict) -> None:
@@ -686,6 +752,9 @@ def main(argv: list[str]) -> int:
             p.add_argument("--build-timeout", type=float, default=1800)
             p.add_argument("--timeout-factor", type=float, default=3.0)
             p.add_argument("--fail-on-survivor", action="store_true")
+            p.add_argument("--stop-at", type=float)
+            p.add_argument("--known-survivors", action="append")
+            p.add_argument("--annotate", action="store_true")
     args = ap.parse_args(argv)
     return {"list": list_cmd, "run": run, "merge": merge_cmd}[args.cmd](args)
 
