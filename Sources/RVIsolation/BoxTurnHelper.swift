@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Runs `rv-microvm turn` for `rv undo` (``BoxTurns/helperArguments``):
 /// its status and output, both read to the end so neither pipe fills.
@@ -15,7 +16,7 @@ package enum BoxTurnHelper {
         process.standardOutput = out
         process.standardError = err
         do { try process.run() } catch { return nil }
-        let errors = LockedData()
+        let errors = Locked(Data())
         let group = DispatchGroup()
         group.enter()
         DispatchQueue.global().async {
@@ -28,15 +29,6 @@ package enum BoxTurnHelper {
         let cap = 1 << 20
         return (
             process.terminationStatus, String(decoding: output.prefix(cap), as: UTF8.self),
-            String(decoding: errors.get().prefix(cap), as: UTF8.self)
+            String(decoding: errors.value.prefix(cap), as: UTF8.self)
         )
-    }
-
-    // Safe: every access to `data` holds `lock`.
-    private final class LockedData: @unchecked Sendable {
-        private let lock = NSLock()
-        private var data = Data()
-        func set(_ value: Data) { lock.lock(); data = value; lock.unlock() }
-        func get() -> Data { lock.lock(); defer { lock.unlock() }; return data }
-    }
-}
+    }}

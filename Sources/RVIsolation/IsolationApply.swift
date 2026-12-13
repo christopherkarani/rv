@@ -901,35 +901,36 @@ func rejectWorkspaceInodeAlias(_ root: String) -> Result<Void, IsolationApplyErr
 #else
     let ownersIgnored = false
 #endif
-    // FileManager calls this handler synchronously on the scanning thread.
-    let scan = InodeAliasScan()
-    guard
-        let enumerator = FileManager.default.enumerator(
-            at: rootURL,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .linkCountKey],
-            options: [],
-            errorHandler: { _, _ in
-                scan.failed = true
-                return false
-            }
-        )
-    else {
-        return .failure(.workspaceContainsInodeAlias)
-    }
     let keys: Set<URLResourceKey> = [
         .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .linkCountKey,
     ]
-    let walk = AliasWalk(enumerator, scan: scan)
     // The whole walk runs in one clocked worker: the caller still
-    // returns at the copy-clock stop (and parks the walk), while a
+    // returns at the copy-clock stop (the worker is parked), while a
     // fast scan does not pay a thread per entry. When a cancel clock
     // is already armed, the worker also re-checks it between entries
     // so it stops scanning soon after the stop; the thread-local
-    // flag itself is not visible on the worker thread.
+    // flag itself is not visible on the worker thread. The enumerator
+    // is made and used only on that worker, which holds it until it
+    // leaves the call, so a stop never frees it under `nextObject`.
     let armedClock = CooperativeLaunchStop.cancelClock
     let scanned = diskImagePerformWithinCopyClock {
-        while let url = walk.enumerator.nextObject() as? URL {
-            if scan.failed { return false }
+        // FileManager calls this handler synchronously on the scanning thread.
+        let failed = Locked(false)
+        guard
+            let enumerator = FileManager.default.enumerator(
+                at: rootURL,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .linkCountKey],
+                options: [],
+                errorHandler: { _, _ in
+                    failed.set(true)
+                    return false
+                }
+            )
+        else {
+            return false
+        }
+        while let url = enumerator.nextObject() as? URL {
+            if failed.value { return false }
             if let armedClock,
                 DiskImageCancelBudget.copyMayContinue(deadline: armedClock.deadline, now: Date()) == false
             {
@@ -955,7 +956,7 @@ func rejectWorkspaceInodeAlias(_ root: String) -> Result<Void, IsolationApplyErr
                 ownerUid: status.st_uid,
                 ownersIgnored: ownersIgnored
             ) {
-                walk.enumerator.skipDescendants()
+                enumerator.skipDescendants()
                 continue
             }
             if values.isSymbolicLink == true {
@@ -965,11 +966,7 @@ func rejectWorkspaceInodeAlias(_ root: String) -> Result<Void, IsolationApplyErr
                 return false
             }
         }
-        return scan.failed == false
-    }
-    if scanned == nil {
-        diskImageRetainAcrossPark(walk)
-        return .failure(.workspaceContainsInodeAlias)
+        return failed.value == false
     }
     guard scanned == true else {
         return .failure(.workspaceContainsInodeAlias)
@@ -994,21 +991,3 @@ func containedLaunchResult(
     }
 }
 
-/// Mutable flag for `rejectWorkspaceInodeAlias`. FileManager calls the error
-/// handler on the scanning thread, which is the copy-clock worker.
-private final class InodeAliasScan: @unchecked Sendable {
-    var failed = false
-}
-
-/// The enumerator a clocked scan walks. Not Sendable on its own; the
-/// walk runs off the caller and this box crosses that boundary, and a
-/// parked walk retains it until the worker leaves the call.
-private final class AliasWalk: @unchecked Sendable {
-    let enumerator: FileManager.DirectoryEnumerator
-    private let scan: InodeAliasScan
-
-    init(_ enumerator: FileManager.DirectoryEnumerator, scan: InodeAliasScan) {
-        self.enumerator = enumerator
-        self.scan = scan
-    }
-}

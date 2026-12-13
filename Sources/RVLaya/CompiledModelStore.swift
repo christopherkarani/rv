@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 
 /// One file of a compiled model as installed.
 struct CompiledFileRecord: Codable, Equatable, Sendable {
@@ -324,11 +325,11 @@ struct CompiledModelStore<Model> {
     /// in the protected root means something other than the store put it
     /// there (and a hard-linked file could be rewritten through the link).
     static func manifest(of dir: URL, digest: (URL) -> String?) -> [String: CompiledFileRecord]? {
-        let walkFailed = WalkFailure()
+        let walkFailed = Locked(false)
         guard isOwnedDirectory(dir),
               let walker = FileManager.default.enumerator(
                 at: dir, includingPropertiesForKeys: nil, options: [],
-                errorHandler: { _, _ in walkFailed.set(); return false })
+                errorHandler: { _, _ in walkFailed.set(true); return false })
         else { return nil }
         let base = dir.resolvingSymlinksInPath().path + "/"
         var records: [String: CompiledFileRecord] = [:]
@@ -392,10 +393,10 @@ struct CompiledModelStore<Model> {
     /// or regular file, or a directory that cannot be walked.
     static func restrictToOwner(_ dir: URL) -> Bool {
         guard isOwnedDirectory(dir), chmod(dir.path, 0o700) == 0 else { return false }
-        let walkFailed = WalkFailure()
+        let walkFailed = Locked(false)
         guard let walker = FileManager.default.enumerator(
             at: dir, includingPropertiesForKeys: nil, options: [],
-            errorHandler: { _, _ in walkFailed.set(); return false })
+            errorHandler: { _, _ in walkFailed.set(true); return false })
         else { return false }
         for case let url as URL in walker {
             var info = stat()
@@ -413,10 +414,10 @@ struct CompiledModelStore<Model> {
     /// `lstat` (nothing is opened, so a FIFO cannot block the walk); false
     /// on anything else or a directory that cannot be walked.
     static func holdsOnlyFilesAndDirectories(_ dir: URL) -> Bool {
-        let walkFailed = WalkFailure()
+        let walkFailed = Locked(false)
         guard let walker = FileManager.default.enumerator(
             at: dir, includingPropertiesForKeys: nil, options: [],
-            errorHandler: { _, _ in walkFailed.set(); return false })
+            errorHandler: { _, _ in walkFailed.set(true); return false })
         else { return false }
         for case let url as URL in walker {
             var info = stat()
@@ -526,11 +527,3 @@ private func systemRead(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count
     #endif
 }
 
-/// Set by the directory walker's error handler: a directory it could not
-/// read means the manifest does not cover the tree.
-private final class WalkFailure: @unchecked Sendable {
-    private let lock = NSLock()
-    private var failed = false
-    func set() { lock.withLock { failed = true } }
-    var value: Bool { lock.withLock { failed } }
-}

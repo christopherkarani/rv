@@ -143,7 +143,8 @@ def check_disabled_tests(rebaseline: bool) -> list[str]:
 # ─── core-imports: hexagonal law for the functional core ────────────────────
 
 CORE_IMPORTS = {
-    "RVDomain": {"Foundation", "Darwin", "Glibc"},
+    # Synchronization is the standard library's Mutex/Atomic, for SharedState.swift.
+    "RVDomain": {"Foundation", "Darwin", "Glibc", "Synchronization"},
     "RVEngine": {"Foundation", "Darwin", "Glibc", "RVDomain"},
     "RVHooks": {"Foundation", "RVDomain"},
 }
