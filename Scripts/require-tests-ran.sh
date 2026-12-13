@@ -10,7 +10,9 @@
 #
 #   --no-skips   fail if any test was skipped or cancelled (for a run of one
 #                named test); a test that cancels itself (Test.cancel) did
-#                not run what it names
+#                not run what it names. A cancelled case of a parameterized
+#                test prints as passed (Swift Testing 6.4), so this cannot
+#                see it: keep --no-skips targets free of case cancels
 #   --suites N   also require at least N suites to have passed
 #
 # The command's output goes to a file, not a pipe: test children that

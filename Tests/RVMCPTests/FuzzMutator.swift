@@ -52,7 +52,9 @@ extension FuzzBudget {
             found.isEmpty, "seed \(seed): \(found.count) \(what), first \(found.prefix(shown))",
             sourceLocation: sourceLocation)
         guard found.isEmpty == false else { return }
-        let test = (Test.current?.name ?? "fuzz").filter { $0.isLetter || $0.isNumber }
+        // "Module.Suite/function()/File.swift:1:2" without the source location.
+        let id = (Test.current.map { "\($0.id)" } ?? "fuzz").split(separator: "/").dropLast().joined(separator: "-")
+        let test = String(id.map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "_" })
         Attachment.record(
             found.joined(separator: "\n") + "\n", named: "\(test)-seed-\(seed).txt", sourceLocation: sourceLocation)
     }

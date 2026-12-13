@@ -36,8 +36,8 @@ struct PlainModelTests {
     }
 
     #if canImport(FoundationModels)
-    @Test func theModelsEffectsMatchPlainEffect() {
-        guard #available(macOS 26.0, *) else { return }
+    @Test func theModelsEffectsMatchPlainEffect() throws {
+        guard #available(macOS 26.0, *) else { try Test.cancel("needs macOS 26") }
         #expect(GenerableEffect.allCases.map(\.rawValue) == PlainEffect.allCases.map(\.rawValue))
     }
     #endif

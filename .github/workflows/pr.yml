@@ -429,13 +429,15 @@ jobs:
       # keeps it away from the runner's configuration. SwiftPM's lock files
       # in /tmp belong to the runner, and the kernel does not let root
       # reopen another user's file in a sticky directory.
+      # About 103 of these pass as root: root-only skips and the cancelled
+      # "unreadable half" of two ProcFS tests no longer count as passed.
       - name: Secrets gateway peer binding as root (strict)
         if: ${{ !cancelled() }}
         run: |
           sudo git config --global --add safe.directory "$GITHUB_WORKSPACE"
           sudo find /tmp -maxdepth 1 -name '*.build*.lock' -delete
           sudo env "PATH=$PATH" HOME=/root RV_LINUX_PEER_STRICT=1 \
-            Scripts/require-tests-ran.sh --suites 6 100 timeout 900 swift test --skip-build \
+            Scripts/require-tests-ran.sh --suites 6 95 timeout 900 swift test --skip-build \
             --filter 'ProcFS|GatewayPeerBindingTests|SecretGatewayLinuxPeerTests|SecretGatewayLinuxAttackTests'
 
       # The two tests that need root, by name and with no skip allowed;

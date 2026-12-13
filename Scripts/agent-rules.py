@@ -147,7 +147,7 @@ def check_disabled_tests(rebaseline: bool) -> list[str]:
 # `try Test.cancel("why")` when it is found mid-test. A printed "skipped"
 # marker is the same silence, in a log nobody reads.
 
-ENV_PROBE = re.compile(r"\b(?:getuid|geteuid)\(\)|isExecutableFile|hostReaches|ContainedLaunch|\bunprivileged\b")
+ENV_PROBE = re.compile(r"\b(?:getuid|geteuid)\(\)|isExecutableFile|hostReaches|ContainedLaunch|\bunprivileged\b|#available")
 BARE_RETURN = re.compile(r"^else\s*\{\s*return\s*\}")
 ROOT_RETURN = re.compile(r"\bif\b.*\b(?:getuid|geteuid)\(\)\s*==\s*0\b.*\{\s*return\s*\}")
 SKIP_PRINT = re.compile(r"print\(.*(?:NOT-TESTED|skipped:)")
@@ -163,10 +163,14 @@ def check_silent_skips(_: bool) -> list[str]:
                 errs.append(f"{where}: printed skip marker")
             elif ROOT_RETURN.search(code):
                 errs.append(f"{where}: bare return on the uid")
-            elif re.search(r"\bguard\b", code) and ENV_PROBE.search(code):
-                at = code.rfind("else")
-                tail = " ".join([code[at:] if at >= 0 else ""] + lines[i + 1:i + 3]).strip()
-                if BARE_RETURN.match(tail):
+            elif re.search(r"\bguard\b", code):
+                # The guard up to its else, which may sit a few lines down,
+                # plus the line before it (`let x = probe; guard let x else`).
+                window = " ".join(lines[i:i + 4])
+                at = window.find(" else")
+                if at < 0 or not ENV_PROBE.search(" ".join(lines[max(i - 1, 0):i]) + window[:at]):
+                    continue
+                if BARE_RETURN.match(window[at:].strip()):
                     errs.append(f"{where}: bare return on an environment check")
     return [e + " — use .enabled(if:, \"why\") or try Test.cancel(\"why\") so it reports skipped" for e in errs]
 

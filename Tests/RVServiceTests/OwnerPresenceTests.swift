@@ -462,14 +462,14 @@ struct OwnerPresenceTests {
         #expect(await checker.check("") == false)
     }
 
-    @Test func helperThatExitsWithoutReadingIsRefusedNotACrash() async {
+    @Test func helperThatExitsWithoutReadingIsRefusedNotACrash() async throws {
         // The password write must not raise SIGPIPE in rvd when the helper
         // exits before reading its stdin. Exit 1 is not pam_unix's
         // wrong-password status, so the answer is "cannot check" (refused,
         // no lockout strike), never a match.
         guard let quitter = ["/bin/false", "/usr/bin/false"].first(where: {
             FileManager.default.isExecutableFile(atPath: $0)
-        }) else { return }
+        }) else { try Test.cancel("no /bin/false or /usr/bin/false here") }
         var checker = UnixChkpwdChecker()
         checker.helpers = [quitter]
         for _ in 0..<20 {
