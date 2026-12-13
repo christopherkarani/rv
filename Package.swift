@@ -497,3 +497,11 @@ let package = Package(
         + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]
 )
+
+// Every file imports the modules it uses (SE-0444, MemberImportVisibility).
+// Without it, a file compiles only because some other file in the module
+// imported what it needs, and moving or deleting that file breaks the build
+// somewhere unrelated.
+for target in package.targets where target.type != .plugin {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.enableUpcomingFeature("MemberImportVisibility")]
+}

@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVPresentation
 @testable import RVCLI
+import ArgumentParser
 
 /// `rv setup` installs one rv-owned SKILL.md per host with a user skill
 /// directory. These tests drive the installer against a throwaway HOME.

@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVPresentation
 
 @Suite struct AdapterRuntimeSetupTests {
     @Test func setupRefusesPythonHostsWhenPython3DoesNotRun() throws {

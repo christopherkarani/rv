@@ -2,6 +2,7 @@ import Foundation
 import Synchronization
 import Testing
 @testable import RVMCP
+import RVHistory
 
 final class PinRecorder: Sendable {
     let changed = Mutex<[String: [String: JSONValue]]>([:])

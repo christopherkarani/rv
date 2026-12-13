@@ -5,6 +5,7 @@ import RVGlance
 import RVHistory
 import RVIPC
 import RVPolicy
+import RVIsolation
 
 /// K2, Approvals with Touch ID: the menu bar's answer to a stop that handed
 /// the agent an allow-once code.

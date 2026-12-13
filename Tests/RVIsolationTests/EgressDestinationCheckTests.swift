@@ -9,6 +9,7 @@ import RVDomain
 import Synchronization
 import Testing
 @testable import RVIsolation
+import SwiftOverlayShims
 
 /// Destination-address checks after the proxy resolves a CONNECT host: the
 /// judgment the proxy asks of the dial-address table, the bounded resolver,

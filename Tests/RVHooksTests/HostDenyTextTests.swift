@@ -1,6 +1,7 @@
 import Testing
 import RVDomain
 @testable import RVHooks
+import Foundation
 
 private let resetHard = ShellCommand(rawValue: "git reset --hard")
 private let resetHardRule = RuleID(pack: .coreGit, pattern: "reset-hard")

@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Keeps an agent from adding ungoverned MCP servers by rewriting a host's
 /// MCP config (`MCPHostConfigPaths`) while rv's MCP gateway is in use. The

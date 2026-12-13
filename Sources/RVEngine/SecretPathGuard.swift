@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 enum SecretPathGuard {
     static let candidateCap = 64

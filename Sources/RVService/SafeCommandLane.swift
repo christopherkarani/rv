@@ -1,5 +1,6 @@
 import Foundation
 import RVHooks
+import RVDomain
 
 /// Positive safe-command lane (laya-guard `safe_commands` parity).
 ///

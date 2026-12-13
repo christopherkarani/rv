@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Observe floor: true when part of `command` that rv cannot read can
 /// occupy a command position, so the line may run any program at all.

@@ -4,6 +4,7 @@ import RVIPC
 import RVPolicy
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 /// `rv wait` can wait; it can never decide. The agent runs it, so nothing
 /// it does may unlock, resolve, mint or prompt: these tests hold that
