@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// Seeded fuzz over the `/proc` text readers the secrets gateway's Linux
 /// peer binding trusts (`ProcFSParse`): `stat`, `status`, the socket

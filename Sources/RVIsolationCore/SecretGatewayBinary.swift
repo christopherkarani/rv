@@ -9,7 +9,7 @@ import Foundation
 /// lease was made. A different file at the path, or the same one changed,
 /// no longer matches. The change time is kept rather than the modification
 /// time: `utimes` can restore an mtime, but nothing in user space sets ctime.
-struct GatewayBinaryPin: Sendable, Equatable {
+package struct GatewayBinaryPin: Sendable, Equatable {
     var path: String
     var device: UInt64
     var inode: UInt64
@@ -18,7 +18,7 @@ struct GatewayBinaryPin: Sendable, Equatable {
     var changedNanoseconds: Int64
 
     /// Why a configured path cannot be pinned. Each reason names what to list instead.
-    enum Unpinnable: Error, Equatable, Sendable {
+    package enum Unpinnable: Error, Equatable, Sendable {
         case notAFile
         /// The file starts with `#!`: the kernel reports its interpreter as
         /// the running binary, so no process ever runs as this path.
@@ -27,7 +27,7 @@ struct GatewayBinaryPin: Sendable, Equatable {
         /// process, so no process ever runs as this path. `real` is the tool it forwards to.
         case developerShim(real: String)
 
-        var reason: String {
+        package var reason: String {
             switch self {
             case .notAFile: "is not a file on this host"
             case .script:
@@ -43,7 +43,7 @@ struct GatewayBinaryPin: Sendable, Equatable {
     /// The regular file `configured` resolves to now, symlinks followed:
     /// the kernel reports a process's executable by its real path. Scripts
     /// and developer shims are refused: nothing would ever match them.
-    static func pin(
+    package static func pin(
         _ configured: String, shimDirectory: String = "/usr/bin",
         developerDirectories: [String] = Self.developerDirectories()
     ) -> Result<GatewayBinaryPin, Unpinnable> {
@@ -120,7 +120,7 @@ struct GatewayBinaryPin: Sendable, Equatable {
     }
 }
 
-enum GatewayBinaryVerdict: Equatable, Sendable {
+package enum GatewayBinaryVerdict: Equatable, Sendable {
     case allowed
     case mismatch
     /// A process in the chain could not be read, or changed while it was.
@@ -129,13 +129,19 @@ enum GatewayBinaryVerdict: Equatable, Sendable {
 
 /// A process holding the connection, with the start time read before its
 /// descriptors were, so a pid reused in between is caught.
-struct GatewayHolder: Equatable, Sendable {
+package struct GatewayHolder: Equatable, Sendable {
     var pid: pid_t
     var startSeconds: UInt64
     var startMicroseconds: UInt64
+
+    package init(pid: pid_t, startSeconds: UInt64, startMicroseconds: UInt64) {
+        self.pid = pid
+        self.startSeconds = startSeconds
+        self.startMicroseconds = startMicroseconds
+    }
 }
 
-enum GatewayBinaryScan {
+package enum GatewayBinaryScan {
     /// OpenShell walks the same depth.
     static let maximumAncestors = 64
 
@@ -158,7 +164,7 @@ enum GatewayBinaryScan {
     /// process whose descriptors were read, when the walk ends before the
     /// leader or the top of the tree (a parent of 0 or 1: launchd, init), or
     /// when any process walked changed meanwhile.
-    static func verdict(
+    package static func verdict(
         holder: GatewayHolder, leader: pid_t, pins: [GatewayBinaryPin], limit: Int = maximumAncestors,
         in table: some ProcessTable
     ) -> GatewayBinaryVerdict {
@@ -204,7 +210,7 @@ enum GatewayBinaryScan {
     }
 
     #if os(macOS)
-    static func executablePath(_ pid: pid_t) -> String? {
+    package static func executablePath(_ pid: pid_t) -> String? {
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))  // PROC_PIDPATHINFO_MAXSIZE
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
         return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)

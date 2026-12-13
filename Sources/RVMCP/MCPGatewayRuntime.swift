@@ -9,6 +9,7 @@ import RVHistory
 import RVIsolation
 import Synchronization
 import RVPolicy
+import RVIsolationCore
 
 /// Whether the leases for this plan's placeholder servers can be bound
 /// here, asked once and only when a server lists placeholders.

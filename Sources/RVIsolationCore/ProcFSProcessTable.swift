@@ -7,7 +7,7 @@ import Glibc
 /// One read under `/proc`. `absent` is a path that is gone (the process
 /// exited, the descriptor closed); `unavailable` is anything else the
 /// kernel refused or a read that could not be finished.
-enum ProcFSRead<Value> {
+package enum ProcFSRead<Value> {
     case value(Value)
     case absent
     case unavailable
@@ -15,7 +15,7 @@ enum ProcFSRead<Value> {
 
 /// Plain POSIX reads. Nothing here is Linux-only, so it is tested on macOS
 /// against an ordinary directory tree.
-enum ProcFSReader {
+package enum ProcFSReader {
     /// `/proc/net/tcp` on a busy host is a few MB; past this the read fails.
     static let maximumFileBytes = 64 << 20
 
@@ -106,7 +106,7 @@ enum ProcFSReader {
 /// directory entries), and every read past that is `unavailable`, so a
 /// host with more processes, threads or descriptors than one decision can
 /// look at is a decision that cannot tell.
-final class ProcFSProcessTable: ProcessTable {
+package final class ProcFSProcessTable: ProcessTable {
     /// A descriptor scan is threads times descriptors per process; a listing
     /// is one read per process on the host. A million reads is about a
     /// second of `/proc`.
@@ -125,7 +125,7 @@ final class ProcFSProcessTable: ProcessTable {
     private lazy var listing: Listing? = listProcesses()
     private var resolved: (peer: GatewayPeer, inode: UInt64?)?
 
-    init(
+    package init(
         root: String = "/proc", uid: uid_t = getuid(), selfPID: pid_t = getpid(), hz: UInt64? = clockTicks(),
         maximumReads: Int = ProcFSProcessTable.maximumReads
     ) {
@@ -136,14 +136,14 @@ final class ProcFSProcessTable: ProcessTable {
         reads = maximumReads
     }
 
-    var failedListingIsEmptySession: Bool { false }
+    package var failedListingIsEmptySession: Bool { false }
 
     static func clockTicks() -> UInt64? {
         let ticks = sysconf(Int32(_SC_CLK_TCK))
         return ticks > 0 ? UInt64(ticks) : nil
     }
 
-    func lookup(_ pid: pid_t) -> ProcessLookup {
+    package func lookup(_ pid: pid_t) -> ProcessLookup {
         state(pid).lookup
     }
 
@@ -176,25 +176,25 @@ final class ProcFSProcessTable: ProcessTable {
         }
     }
 
-    func session(of pid: pid_t) -> pid_t? {
+    package func session(of pid: pid_t) -> pid_t? {
         guard pid > 0, own, case .value(let stat) = readStat(pid), stat.pid == UInt32(pid) else { return nil }
         return pid_t(bitPattern: stat.session)
     }
 
     /// From one pass over every process's `stat`. Any `stat` that cannot be
     /// read makes the listing incomplete: that process could be a child.
-    func children(of pid: pid_t) -> [pid_t]? {
+    package func children(of pid: pid_t) -> [pid_t]? {
         listing.map { $0.children[pid] ?? [] }
     }
 
     /// The live processes whose process group is `group`. Nil when the
     /// processes could not be listed.
-    func groupMembers(_ group: pid_t) -> [pid_t]? {
+    package func groupMembers(_ group: pid_t) -> [pid_t]? {
         listing.map { $0.groups[group] ?? [] }
     }
 
     /// The chain of parents above `pid`, as far as it can be read.
-    func ancestors(of pid: pid_t) -> Set<pid_t> {
+    package func ancestors(of pid: pid_t) -> Set<pid_t> {
         var ancestors: Set<pid_t> = []
         var current = pid
         while ancestors.count < 256, case .found(let process) = lookup(current) {
@@ -204,7 +204,7 @@ final class ProcFSProcessTable: ProcessTable {
         return ancestors
     }
 
-    func userProcesses() -> [pid_t]? {
+    package func userProcesses() -> [pid_t]? {
         guard let pids = processes() else { return nil }
         var mine: [pid_t] = []
         for pid in pids where pid > 1 {
@@ -227,7 +227,7 @@ final class ProcFSProcessTable: ProcessTable {
         return mine
     }
 
-    func holdsSocket(_ pid: pid_t, _ peer: GatewayPeer) -> Bool? {
+    package func holdsSocket(_ pid: pid_t, _ peer: GatewayPeer) -> Bool? {
         guard let inode = socketInode(peer) else { return nil }
         let (lookup, mainThreadExited) = state(pid)
         guard case .found(let before) = lookup else { return nil }
@@ -294,7 +294,7 @@ final class ProcFSProcessTable: ProcessTable {
         }
     }
 
-    func executable(_ pid: pid_t) -> ProcessExecutable? {
+    package func executable(_ pid: pid_t) -> ProcessExecutable? {
         guard case .found(let before) = lookup(pid) else { return nil }
         let link = "\(root)/\(pid)/exe"
         // `stat` follows the link to the file the process runs, deleted or not.

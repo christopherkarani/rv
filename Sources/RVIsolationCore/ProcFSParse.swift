@@ -3,7 +3,7 @@
 /// for anything it does not fully understand, so a caller can fail closed.
 /// They work on bytes, not `Character`s: a process names itself (`comm`), and
 /// grapheme clustering could otherwise merge a delimiter into its name.
-enum ProcFSParse {
+package enum ProcFSParse {
     /// `/proc/<pid>/stat`: the fields the binding needs.
     struct Stat: Equatable, Sendable {
         var pid: UInt32
