@@ -1,0 +1,9 @@
+# functions with 4+ Bool state locals per file (RVDomain, RVEngine, RVHooks)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Sources/RVDomain/ShellSyntax/ShellSyntax+Words.swift 1
+Sources/RVEngine/LaunchedCommands.swift 1
+Sources/RVEngine/ParseGitWorktree.swift 4
+Sources/RVEngine/RVDStopGuard.swift 1
+Sources/RVEngine/SecretPathGuard.swift 1
+Sources/RVEngine/SecretsScanHeredocs.swift 1
+Sources/RVEngine/ShellPipeline/Tokenize.swift 1

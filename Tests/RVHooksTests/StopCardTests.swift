@@ -221,7 +221,7 @@ struct StopCardTests {
 
     /// A rule with no `harm` keeps today's why as its headline.
     @Test func ruleWithoutHarm_fallsBackToWhy() throws {
-        let rule = RuleID(pack: PackID(rawValue: "cloud.aws"), pattern: "s3-rm-recursive")
+        let rule = RuleID(pack: PackID(unchecked: "cloud.aws"), pattern: "s3-rm-recursive")
         let texts = try Self.claude(
             Self.deny(rule, "Deletes every object under the prefix."),
             "aws s3 rm s3://bucket --recursive", verdict: .ask, code: try Self.code("abc123"))

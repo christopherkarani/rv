@@ -1122,6 +1122,206 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+# ─── rule-name-sniff: a rule's meaning is a type, not its name ──────────────
+# Bad:   if rule.pattern.contains("push-force") || rule.pattern.hasPrefix("push-main") { … }
+#        guard ruleID.pack.rawValue.hasPrefix("database.") else { … }
+# Good:  if RuleEffect.of(rule).contains(.forcePush) { … }
+#        guard ruleID.pack.isIn(namespace: "database") else { … }
+# A renamed rule, or a custom pack that names one differently, silently
+# changes what a substring test decides. Add a case to RuleEffect
+# (Sources/RVDomain/RuleEffect.swift) and list the bundled rules there.
+
+RULE_NAME_SNIFF = re.compile(
+    r"\b(?:pattern|patternName|pack|packID)(?:\.rawValue)?\.(?:hasPrefix|hasSuffix|contains)\(\s*\""
+)
+RULE_NAME_HOME = "Sources/RVDomain/RuleEffect.swift"
+
+
+def check_rule_name_sniff(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(SOURCES):
+        if rel(p) == RULE_NAME_HOME:
+            continue
+        n = sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                if RULE_NAME_SNIFF.search(code_part(line)))
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("rule-name-sniff", "substring tests on rule pattern / pack names outside RuleEffect.swift",
+                   counts, 0, rebaseline, admit_new=False)
+    advice = (" — ask RuleEffect.of(rule).contains(.forcePush) (or PackID.isIn(namespace:) / isRVOwned)"
+              " instead of rule.pattern.contains(\"push-force\"); add a RuleEffect case if none fits")
+    return [e + advice for e in errs]
+
+
+# ─── floor-shape: every verdict floor goes through VerdictFloor.hold ───────
+# Bad:   static func tighten(_ r: EvaluationResult, command: ShellCommand) -> EvaluationResult {
+#            guard case .allow = r.decision, launches(command) else { return r }
+#            return EvaluationResult(outcome: .deny(deny, matched: nil), …)
+#        }
+# Good:  static func tighten(_ r: EvaluationResult, command: ShellCommand) -> EvaluationResult {
+#            guard case .allow = r.decision, launches(command) else { return r }
+#            return VerdictFloor.hold(r, EvaluationResult(outcome: .deny(deny, matched: nil), …))
+#        }
+# hold keeps the original when the proposal would turn a stop into allow or
+# a pinned deny into an unlockable one (RVDomain/VerdictFloor.swift).
+# A function named proposed… computes a proposal and is wrapped by its caller.
+
+FLOOR_FUNC = re.compile(r"\bfunc\s+(\w+)\s*\(\s*_\s+\w+\s*:\s*EvaluationResult\b[^{]*?->\s*EvaluationResult\s*\{", re.S)
+
+
+def _body(text: str, start: int) -> str:
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
+    return text[start:]
+
+
+def check_floor_shape(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVEngine", "RVService", "RVHooks"):
+        for p in swift_files(SOURCES / module):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            n = 0
+            for m in FLOOR_FUNC.finditer(text):
+                if m.group(1).startswith("proposed"):
+                    continue
+                if "VerdictFloor.hold" not in _body(text, m.end() - 1):
+                    n += 1
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("floor-shape", "EvaluationResult -> EvaluationResult functions that skip VerdictFloor.hold",
+                   counts, 0, rebaseline, admit_new=False)
+    advice = (" — a function that takes and returns an EvaluationResult must return"
+              " VerdictFloor.hold(original, proposed), so it can never loosen a stop")
+    return [e + advice for e in errs]
+
+
+# ─── one-test-rng: tests draw from RVTestLaws.SplitMix64 ────────────────────
+#
+# A failing property or fuzz test prints its seed; the seed only replays if
+# every test draws from the same generator. Seven private SplitMix64 copies
+# and three copied FuzzMutator files drifted apart once already.
+
+RNG_COPY = re.compile(r"0x9E37_?79B9_?7F4A_?7C15|:\s*RandomNumberGenerator\b|\bmutating\s+func\s+next\(\)\s*->\s*UInt64")
+ONE_TEST_RNG_HELP = """
+  tests use the shared seeded generator and property kit in Tests/RVTestLaws:
+    bad:  struct Seeded: RandomNumberGenerator {
+              var state: UInt64
+              mutating func next() -> UInt64 { state &+= 0x9E37_79B9_7F4A_7C15; … }
+          }
+    good: import RVTestLaws
+          var random = SplitMix64(seed: 0x5EED)          // or SplitMix64(fnv1aOf: bytes)
+          let found = Property.counterexample(gen, seed: 7, shrink: Shrink.array) { holds($0) }
+          #expect(found == nil, "\\(found!)")
+  Add "RVTestLaws" to the test target's dependencies. Byte fuzzing:
+  FuzzMutator / FuzzBudget (Tests/RVTestLaws/Fuzz.swift)."""
+
+
+def check_one_test_rng(_: bool) -> list[str]:
+    errors = []
+    for p in swift_files(TESTS):
+        if p.relative_to(TESTS).parts[0] == "RVTestLaws":
+            continue
+        for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if RNG_COPY.search(code_part(line)):
+                errors.append(f"{rel(p)}:{n}: private random generator in a test")
+    return errors + [ONE_TEST_RNG_HELP] if errors else []
+
+
+# ─── stringly-id: ids, sessions, workspaces and digests have types ──────────
+#
+# A stored `session: String` accepts a workspace path, a request id or "".
+# RVDomain has validated newtypes (SessionID, WorkingDirectory, PackID,
+# AgentDefinitionID, ContentPayloadDigest, RuntimeSessionID,
+# WorkspaceSessionID …). Untrusted raw input (Raw* structs) and wire DTOs
+# may stay String; convert at the edge.
+
+STRINGLY_ID = re.compile(
+    r"^\s*(?:(?:public|package|internal|private|fileprivate|private\(set\)|public\s+private\(set\))\s+)*"
+    r"(?:let|var)\s+(\w*ID|\w*Id|session|workspace|fingerprint|\w*[dD]igest\w*|configDirectory)\s*:\s*String\??\s*(?:$|=|//)"
+)
+STRINGLY_ID_HELP = """
+  a stored id, session, workspace or digest in RVDomain/RVPolicy/RVEngine is a type, not a String:
+    bad:  public let definitionID: String?          // anything fits, "" included
+    good: public let definitionID: AgentDefinitionID? // validated once, at the edge
+          // wire DTO: keep String there and convert with AgentDefinitionID(rawValue:)
+  New ids get a RawRepresentable struct in RVDomain with a validating init?(rawValue:)."""
+
+
+def check_stringly_id(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVDomain", "RVPolicy", "RVEngine"):
+        for p in swift_files(SOURCES / module):
+            n = sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if STRINGLY_ID.search(code_part(line)))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("stringly-id", "stored String ids/sessions/workspaces/digests per file (RVDomain, RVPolicy, RVEngine)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [STRINGLY_ID_HELP] if errs else []
+
+
+# ─── flag-soup: argv walkers keep their state in one value ──────────────────
+#
+# A walker with four or more `var x = false` locals lets states exist that
+# mean nothing (`expectRegexp && expectFile`), and option-value confusion is
+# the bypass class the metamorphic suite keeps finding. Model the grammar
+# as data and the pending role as one enum.
+
+FUNC_START = re.compile(r"\bfunc\s+[\w<>]+[^{]*\{")
+BOOL_LOCAL = re.compile(r"^\s*var\s+\w+\s*(?::\s*Bool\s*)?=\s*(?:true|false)\s*$")
+FLAG_SOUP_HELP = """
+  a function holds 4 or more Bool state flags; keep a walk's state in one value:
+    bad:  var expectRegexp = false; var expectFile = false; var afterDoubleDash = false; var skipValues = 0
+          for word in words { if skipValues > 0 { … } if expectRegexp { … } if expectFile { … } … }
+    good: enum Pending { case none, pattern, file, glob(fold: Bool), skip(count: Int, thenFile: Bool) }
+          struct Walk { var pending = Pending.none; mutating func step(_ word: String, spec: ArgvSpec, …) }
+          for word in words { walk.step(word, spec: .of(head), into: &scan) }
+  Example: GrepArgvSpec / GrepArgvScan in Sources/RVEngine/SecretPathGuard.swift."""
+
+
+def flag_soup_functions(text: str) -> int:
+    lines = text.splitlines()
+    found = 0
+    i = 0
+    while i < len(lines):
+        if FUNC_START.search(code_part(lines[i])):
+            depth, j, bools = 0, i, 0
+            while j < len(lines):
+                code = code_part(lines[j])
+                if j > i and FUNC_START.search(code):
+                    pass
+                if BOOL_LOCAL.match(code):
+                    bools += 1
+                depth += code.count("{") - code.count("}")
+                if depth <= 0 and j > i:
+                    break
+                j += 1
+            if bools >= 4:
+                found += 1
+            i = j + 1
+            continue
+        i += 1
+    return found
+
+
+def check_flag_soup(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVDomain", "RVEngine", "RVHooks"):
+        for p in swift_files(SOURCES / module):
+            n = flag_soup_functions(p.read_text(encoding="utf-8", errors="replace"))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("flag-soup", "functions with 4+ Bool state locals per file (RVDomain, RVEngine, RVHooks)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [FLAG_SOUP_HELP] if errs else []
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -1145,6 +1345,11 @@ CHECKS = {
     "modern-idioms": check_modern_idioms,
     "memory-safety": check_memory_safety,
     "comparable-law": check_comparable_law,
+    "rule-name-sniff": check_rule_name_sniff,
+    "floor-shape": check_floor_shape,
+    "one-test-rng": check_one_test_rng,
+    "stringly-id": check_stringly_id,
+    "flag-soup": check_flag_soup,
 }
 
 

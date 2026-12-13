@@ -448,11 +448,11 @@ struct HTTPEgressTests {
             }
         )
         #expect(decision.execute != nil)
-        #expect(decision.event.httpMethod == "GET")
-        #expect(decision.event.httpDestination == "https://example.com:443/a")
-        #expect(decision.event.httpAddress == "1.1.1.1")
-        #expect(decision.event.httpQueryPresent == true)
-        #expect(decision.event.httpDestination?.contains("secret") == false)
+        #expect(decision.event.http?.method == "GET")
+        #expect(decision.event.http?.destination == "https://example.com:443/a")
+        #expect(decision.event.http?.address == "1.1.1.1")
+        #expect(decision.event.http?.queryPresent == true)
+        #expect(decision.event.http?.destination.contains("secret") == false)
         #expect(decision.event.fingerprint?.contains("secret") == false)
         let sameID = frame
         var bindingReplay: RuntimeChannelBinding? = binding

@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 @testable import RVEngine
 
@@ -48,17 +49,6 @@ private func referenceKeywordHits(_ keyword: String, in text: String) -> Bool {
     return false
 }
 
-private struct SplitMix: RandomNumberGenerator {
-    var state: UInt64
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-}
-
 /// Pieces that sit on every branch of the scans: word bytes on both sides of
 /// a keyword, case folding, whitespace inside parens, multi-byte UTF-8, and a
 /// long run so the string is heap-stored rather than small-string inline.
@@ -71,13 +61,13 @@ private let keywords = [
     "git", "rm", "kubectl", "a", "z", "docker", "> /", ">/", "Git", "rm-", "日本", "é", "",
 ]
 
-private func randomText(_ rng: inout SplitMix) -> String {
+private func randomText(_ rng: inout SplitMix64) -> String {
     let count = Int.random(in: 0...12, using: &rng)
     return (0..<count).map { _ in fragments.randomElement(using: &rng)! }.joined()
 }
 
 @Test func quickRejectSpan_emptyParenMatchesReference() {
-    var rng = SplitMix(state: 0x5_9A11)
+    var rng = SplitMix64(seed: 0x5_9A11)
     let fixed = ["", "(", ")", "()", "( )", "(\t\r\n )", "(x)", "a ( ) b", "((", ")(", "( \u{00A0})"]
     for text in fixed + (0..<4_000).map({ _ in randomText(&rng) }) {
         #expect(
@@ -88,7 +78,7 @@ private func randomText(_ rng: inout SplitMix) -> String {
 }
 
 @Test func quickRejectSpan_keywordHitsMatchesReference() {
-    var rng = SplitMix(state: 0xC0_FFEE)
+    var rng = SplitMix64(seed: 0xC0_FFEE)
     let fixed = ["", "git", "GIT status", ".gitignore", "digit", "git-lfs", "a git", "x_git", "git_",
                  "$(git reset --hard)", "日本git", "gité", "\u{0301}git"]
     for text in fixed + (0..<4_000).map({ _ in randomText(&rng) }) {
@@ -118,7 +108,7 @@ private func randomText(_ rng: inout SplitMix) -> String {
 /// The macOS 15 path never runs on Linux or macOS 26 through QuickReject
 /// (`#available` picks the storage view), so check its bytes directly.
 @Test func quickRejectSpan_beforeMacOS26PathSeesTheSameBytes() {
-    var rng = SplitMix(state: 0x15)
+    var rng = SplitMix64(seed: 0x15)
     for text in ["", "a", "日本🙂"] + (0..<500).map({ _ in randomText(&rng) }) {
         let seen = utf8SpanBeforeMacOS26(text) { span in (0..<span.count).map { span[$0] } }
         #expect(seen == Array(text.utf8), "fallback bytes diverged on \(text.debugDescription)")

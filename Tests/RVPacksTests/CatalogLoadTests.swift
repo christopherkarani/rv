@@ -44,7 +44,7 @@ let frozenPackIDs: Set<String> = [
     #expect(index.categories["careful_company_running_windows"]?.count == 6)
     #expect(
         index.presets["careful_company_running_windows"]?
-            .contains(PackID(rawValue: "windows.filesystem")) == false
+            .contains(PackID(unchecked: "windows.filesystem")) == false
     )
     #expect(index.presets["careful_company_running_windows"]?.count == 26)
     #expect(Set(index.defaultEnabled) == Set(dayOnePackIDs))

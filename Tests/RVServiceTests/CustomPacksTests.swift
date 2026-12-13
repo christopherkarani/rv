@@ -9,7 +9,7 @@ import RVIPC
 /// G5: the owner's packs in `~/.config/rv/packs`, loaded beside the
 /// bundled catalog. They only add stops; a bad one is refused alone.
 @Suite struct CustomPacksTests {
-    static let acme = PackID(rawValue: "custom.acme")
+    static let acme = PackID(unchecked: "custom.acme")
 
     static func acmeJSON(pattern: String = #"\bacme\s+rollback\s+--env\s+prod\b"#) -> String {
         """
@@ -155,9 +155,9 @@ import RVIPC
 
         let library = try PackLibraries.current(home: home)
         #expect(library.customDocuments.map(\.id) == [Self.acme])
-        let broken = try #require(library.custom.problem(for: PackID(rawValue: "custom.broken")))
+        let broken = try #require(library.custom.problem(for: PackID(unchecked: "custom.broken")))
         #expect(broken.why.hasPrefix("rule prod-rollback: pattern does not compile"))
-        #expect(library.custom.problem(for: PackID(rawValue: "custom.garbled"))?.why == "not valid JSON (a pack is one JSON object)")
+        #expect(library.custom.problem(for: PackID(unchecked: "custom.garbled"))?.why == "not valid JSON (a pack is one JSON object)")
         #expect(CustomPacksFacade.refusal(for: "custom.broken", home: home) == broken)
         #expect(CustomPacksFacade.refusal(for: "broken", home: home) == broken)
 
@@ -180,8 +180,8 @@ import RVIPC
 
         let library = try PackLibraries.current(home: home)
         #expect(library.customDocuments.isEmpty)
-        #expect(library.custom.problem(for: PackID(rawValue: "custom.shared"))?.why.contains("chmod go-w") == true)
-        #expect(library.custom.problem(for: PackID(rawValue: "custom.linked"))?.why.contains("not a regular file") == true)
+        #expect(library.custom.problem(for: PackID(unchecked: "custom.shared"))?.why.contains("chmod go-w") == true)
+        #expect(library.custom.problem(for: PackID(unchecked: "custom.linked"))?.why.contains("not a regular file") == true)
     }
 
     // MARK: - Evaluation
@@ -275,8 +275,8 @@ import RVIPC
         #expect(deny.ruleID.rawValue == "custom.acme:prod-rollback")
         let library = try PackLibraries.current(home: home)
         #expect(library.customDocuments.map(\.id) == [Self.acme])
-        #expect(library.custom.problem(for: PackID(rawValue: "custom.aaa"))?.why == "the key id is written twice in one object")
-        #expect(library.index.categories["custom"]?.contains(PackID(rawValue: "database.redis")) != true)
+        #expect(library.custom.problem(for: PackID(unchecked: "custom.aaa"))?.why == "the key id is written twice in one object")
+        #expect(library.index.categories["custom"]?.contains(PackID(unchecked: "database.redis")) != true)
         let list = try PacksFacade.list(home: home)
         #expect(list.packs.first { $0.id.rawValue == "database.redis" }?.isCustom == false)
         #expect(list.packs.filter { $0.id.rawValue == "database.redis" }.count == 1)

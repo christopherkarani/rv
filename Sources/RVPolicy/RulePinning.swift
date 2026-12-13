@@ -147,9 +147,8 @@ public enum RulePinning: Sendable {
     }
 
     private static func packedID(polarity: PinnedRulePolarity, seed: String) -> RuleID {
-        let packName = polarity == .allow ? "pin.allow" : "pin.block"
         return RuleID(
-            pack: PackID(rawValue: packName),
+            pack: polarity == .allow ? PackID(unchecked: "pin.allow") : PackID(unchecked: "pin.block"),
             pattern: String(sha256Hex(seed).prefix(16))
         )
     }

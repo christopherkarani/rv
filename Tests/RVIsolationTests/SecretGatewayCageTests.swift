@@ -306,7 +306,7 @@ private func compileSpawnProbe(in workspace: URL) throws -> URL {
 
 private func cageStagingTag(_ tag: String) -> DefinitionStagingTag {
     DefinitionStagingTag(AgentDefinition(
-        id: AgentDefinitionID(rawValue: "test"),
+        id: AgentDefinitionID(unchecked: "test"),
         displayName: "Test",
         blurb: "",
         executableRequirement: ExecutableRequirement(allowsUnsigned: true),

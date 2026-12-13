@@ -92,7 +92,7 @@ struct WorkspaceOperatorAuthorizerTests {
             switch kind {
             case .launchAgent:
                 self.definition = WorkspaceOperationDefinitionBinding(
-                    definitionID: AgentDefinitionID(rawValue: "test-agent"),
+                    definitionID: AgentDefinitionID(unchecked: "test-agent"),
                     revision: AgentDefinitionRevision(digestHex: String(repeating: "c", count: 64)))
             case .launchCustom:
                 self.definition = nil
@@ -233,7 +233,7 @@ struct WorkspaceOperatorAuthorizerTests {
         let auth = authorizer(clock: clock)
         let fx = Fixture(kind: .launchCustom)
         let rogue = WorkspaceOperationDefinitionBinding(
-            definitionID: AgentDefinitionID(rawValue: "smuggled"),
+            definitionID: AgentDefinitionID(unchecked: "smuggled"),
             revision: AgentDefinitionRevision(digestHex: String(repeating: "d", count: 64)))
         await #expect(throws: WorkspaceOperatorAuthorizationError.invalidRequest) {
             try await auth.createOperation(
@@ -547,7 +547,7 @@ struct WorkspaceOperatorAuthorizerTests {
                 registration: base.registration, preparedLaunch: base.preparedLaunch,
                 intentDigest: base.intentDigest, kind: base.kind,
                 definition: WorkspaceOperationDefinitionBinding(
-                    definitionID: AgentDefinitionID(rawValue: "other-agent"),
+                    definitionID: AgentDefinitionID(unchecked: "other-agent"),
                     revision: AgentDefinitionRevision(
                         digestHex: String(repeating: "d", count: 64)))),
         ]
@@ -601,7 +601,7 @@ struct WorkspaceOperatorAuthorizerTests {
         let auth = authorizer(clock: clock)
         let fx = Fixture()
         let altDefinition = WorkspaceOperationDefinitionBinding(
-            definitionID: AgentDefinitionID(rawValue: "renamed-agent"),
+            definitionID: AgentDefinitionID(unchecked: "renamed-agent"),
             revision: AgentDefinitionRevision(digestHex: String(repeating: "e", count: 64)))
         let ref = try await auth.createOperation(
             requester: fx.requester, clientRequestID: nil, workspace: fx.workspace,

@@ -20,7 +20,7 @@ struct ProtectCommandTests {
         }
         #expect(capture.stdout == "  ✓ Redis is protected. 13 rules check its commands.\n  → Undo: rv protect redis off\n")
         #expect(capture.stderr.isEmpty)
-        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")))
+        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(unchecked: "database.redis")))
     }
 
     /// Two names for one pack (`terraform`, `tofu`): the undo names the
@@ -59,7 +59,7 @@ struct ProtectCommandTests {
         }
         #expect(capture.stderr.contains("needs owner authentication"))
         #expect(try Data(contentsOf: PacksConfigStore.configURL(home: home)) == before)
-        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")))
+        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(unchecked: "database.redis")))
     }
 
     @Test func protect_off_withTheOwner_turnsItOff() async throws {
@@ -72,7 +72,7 @@ struct ProtectCommandTests {
             try await Protect.parse(["redis", "off"]).run()
         }
         #expect(capture.stdout == "  ✓ Redis is no longer protected.\n  → Turn it back on: rv protect redis\n")
-        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "database.redis")) == false)
+        #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(unchecked: "database.redis")) == false)
     }
 
     @Test func protect_off_whenOff_asksNobody() async throws {
@@ -172,7 +172,7 @@ struct ProtectCommandTests {
             let capture = CLIOutputCapture()
             try await withCLIProcess(home: home, output: capture) { try await Protect.parse(words).run() }
             #expect(capture.stderr.isEmpty, "\(words)")
-            #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: id)), "\(words)")
+            #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(unchecked: id)), "\(words)")
         }
         // Off still needs the owner, and reads the joined name.
         let request = try ProtectRequest(words: ["docker", "off", "compose"])

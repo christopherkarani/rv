@@ -92,7 +92,7 @@ struct OperatorVocabularyGoldenTests {
                               (RuntimeAskReason.reviewAsk, "reviewAsk")] {
             let dto = HostActionApprovalCreateDTO(
                 reference: ref, action: action, reason: reason, policyContext: "c",
-                definitionID: AgentDefinitionID(rawValue: "a"),
+                definitionID: AgentDefinitionID(unchecked: "a"),
                 definitionRevision: AgentDefinitionRevision(
                     digestHex: String(repeating: "c", count: 64)))
             let object = try #require(
@@ -114,7 +114,7 @@ struct OperatorVocabularyGoldenTests {
             supportingCommand: ShellCommand(rawValue: "echo hello"))))
         let dto = HostActionApprovalCreateDTO(
             reference: ref, action: action, reason: .reviewAsk, policyContext: "c",
-            definitionID: AgentDefinitionID(rawValue: "a"),
+            definitionID: AgentDefinitionID(unchecked: "a"),
             definitionRevision: AgentDefinitionRevision(
                 digestHex: String(repeating: "c", count: 64)))
         let text = String(decoding: try IPCJSON.encode(dto), as: UTF8.self)

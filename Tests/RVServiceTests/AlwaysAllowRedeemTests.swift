@@ -86,7 +86,7 @@ struct AlwaysAllowRedeemTests {
         return AttestTTYRedemptionParams(
             fingerprint: GrantFingerprint(rawValue: pending.fingerprint), cwd: pending.row.cwd,
             codeHash: CodeHash(rawValue: sha256Hex(code.rawValue)), clientSemver: ProtocolVersion.serviceSemver,
-            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:)), always: true)
+            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(unchecked:)), always: true)
     }
 
     private func attest(_ params: AttestTTYRedemptionParams, _ rig: Rig) async -> AttestTTYRedemptionReply? {
@@ -221,7 +221,7 @@ struct AlwaysAllowRedeemTests {
         let params = AttestTTYRedemptionParams(
             fingerprint: GrantFingerprint(rawValue: pending.fingerprint), cwd: pending.row.cwd,
             codeHash: CodeHash(rawValue: sha256Hex(code.rawValue)), clientSemver: ProtocolVersion.serviceSemver,
-            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:)), always: true)
+            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(unchecked:)), always: true)
         let reply = try #require(await attest(params, rig))
         #expect(reply.alwaysRefused == why, "\(command)")
         #expect(reply.planted == false)

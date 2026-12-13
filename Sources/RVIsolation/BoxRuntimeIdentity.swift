@@ -21,7 +21,7 @@ enum BoxRuntimeIdentity {
         let id = AgentDefinitionStore.reservedBoxRuntimeID
         let name = host.map { "\($0.rawValue) in the box" } ?? "Runtime in the box"
         return AgentDefinition(
-            id: AgentDefinitionID(rawValue: id),
+            id: AgentDefinitionID(unchecked: id),
             displayName: name,
             blurb: "A box runtime rv launched. Names who asked; carries no authority and no credential grants.",
             executableRequirement: ExecutableRequirement(allowsUnsigned: true),

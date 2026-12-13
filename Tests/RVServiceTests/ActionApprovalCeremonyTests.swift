@@ -49,7 +49,7 @@ struct ActionApprovalCeremonyTests {
             action: action ?? self.action(),
             reason: reason,
             policyContext: policyContext,
-            definitionID: AgentDefinitionID(rawValue: "test-agent"),
+            definitionID: AgentDefinitionID(unchecked: "test-agent"),
             definitionRevision: AgentDefinitionRevision(digestHex: String(repeating: "c", count: 64)))
     }
 

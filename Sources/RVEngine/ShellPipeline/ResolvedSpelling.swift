@@ -221,6 +221,14 @@ func resolvingSpellings(
     command: ShellCommand,
     judge: (ShellCommand) -> EvaluationResult
 ) -> EvaluationResult {
+    VerdictFloor.hold(written, proposedResolvingSpellings(written, command: command, judge: judge))
+}
+
+private func proposedResolvingSpellings(
+    _ written: EvaluationResult,
+    command: ShellCommand,
+    judge: (ShellCommand) -> EvaluationResult
+) -> EvaluationResult {
     // Only an allow is reconsidered: a deny stands, and an indeterminate
     // (self-protection, an unresolved invocation) already refused to allow
     // and keeps its own route.

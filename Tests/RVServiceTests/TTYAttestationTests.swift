@@ -358,7 +358,7 @@ struct TTYAttestationTests {
             fingerprint: GrantFingerprint(rawValue: pending.fingerprint), cwd: pending.row.cwd,
             codeHash: CodeHash(rawValue: sha256Hex(code.rawValue)),
             clientSemver: ProtocolVersion.serviceSemver,
-            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:)))
+            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(unchecked:)))
     }
 
     private func attestParams(

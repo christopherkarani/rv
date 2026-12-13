@@ -41,10 +41,10 @@ import RVPacks
 
         let before = try PacksConfigStore.load(home: home)
 
-        #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "windows.filesystem")))) {
+        #expect(throws: PacksCommandError.unknownID(.id(PackID(unchecked: "windows.filesystem")))) {
             _ = try PacksFacade.enable(home: home, ids: ["windows.filesystem"])
         }
-        #expect(throws: PacksCommandError.unknownID(.id(PackID(rawValue: "paranoid")))) {
+        #expect(throws: PacksCommandError.unknownID(.id(PackID(unchecked: "paranoid")))) {
             _ = try PacksFacade.enable(home: home, ids: ["paranoid"])
         }
         let after = try PacksConfigStore.load(home: home)
@@ -110,7 +110,7 @@ import RVPacks
         // owner's packs back to day-one.
         try Data([0xFF, 0xFE, 0x5B, 0x70]).write(to: PacksConfigStore.configURL(home: home))
         let ids = try PacksFacade.effectiveIDs(home: home)
-        #expect(ids.contains(PackID(rawValue: "cloud.aws")))
+        #expect(ids.contains(PackID(unchecked: "cloud.aws")))
         #expect(ids.count == 95)
         let snapshot = try PacksFacade.list(home: home)
         #expect(snapshot.enabledCount == 95)
@@ -131,7 +131,7 @@ import RVPacks
         // stat fails with EACCES, not ENOENT: the config exists but cannot be
         // read. That must not read as "no config" (day-one).
         let ids = try PacksFacade.effectiveIDs(home: home)
-        #expect(ids.contains(PackID(rawValue: "cloud.aws")))
+        #expect(ids.contains(PackID(unchecked: "cloud.aws")))
         #expect(ids.count == 95)
         #expect(throws: PacksConfigError.unreadable) {
             _ = try PacksConfigStore.load(home: home)
@@ -167,7 +167,7 @@ import RVPacks
         )
         let ids = try PacksFacade.effectiveIDs(home: home)
         #expect(Set(dayOnePackIDs).isSubset(of: Set(ids)))
-        #expect(ids.contains(PackID(rawValue: "database.sqlite")))
+        #expect(ids.contains(PackID(unchecked: "database.sqlite")))
     }
 
     @Test func tokenRoundTrip_persistsOperatorStringsVerbatim() throws {
@@ -178,9 +178,9 @@ import RVPacks
         _ = try PacksFacade.enable(home: home, selections: [
             .category("kubernetes"),
             .preset("careful_company_running_windows"),
-            .id(PackID(rawValue: "strict_git")),
+            .id(PackID(unchecked: "strict_git")),
         ])
-        _ = try PacksFacade.disable(home: home, selections: [.id(PackID(rawValue: "core.git"))])
+        _ = try PacksFacade.disable(home: home, selections: [.id(PackID(unchecked: "core.git"))])
 
         let text = try String(contentsOf: url, encoding: .utf8)
         let config = PacksConfigStore.parse(text)

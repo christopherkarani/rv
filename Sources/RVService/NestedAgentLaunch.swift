@@ -21,12 +21,12 @@ enum NestedAgentLaunch {
     /// kept: it already stops.
     static func tighten(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult {
         guard case .allow = result.decision, launchesUnprompted(command.rawValue) else { return result }
-        return EvaluationResult(
+        return VerdictFloor.hold(result, EvaluationResult(
             outcome: .deny(deny, matched: nil),
             matchingView: result.matchingView,
             analysis: result.analysis,
             boundReview: .mandatoryHuman(deny)
-        )
+        ))
     }
 
     static func launchesUnprompted(_ command: String) -> Bool {

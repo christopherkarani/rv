@@ -1,3 +1,4 @@
+import RVTestLaws
 import Testing
 @testable import RVDomain
 
@@ -5,18 +6,6 @@ import Testing
 /// so a failing `#expect` reads `deny core.git:reset-hard "…"` instead of
 /// nested `RVDomain.PackID(rawValue:)` dumps.
 @Suite struct RuleIDDiagnosticsTests {
-    /// Seeded SplitMix64: the same ids on every run and platform.
-    struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-    }
-
     static let packHeads = ["core", "strict_git", "package_managers", "a", "system"]
     static let packTails = ["", ".git", ".filesystem", ".x", ".disk"]
     /// Pattern characters include the separator itself: only the first
@@ -24,7 +13,7 @@ import Testing
     static let patternAlphabet = Array("abz-_/:.*é ")
 
     static func ruleIDs(count: Int, seed: UInt64) -> [RuleID] {
-        var rng = Seeded(state: seed)
+        var rng = SplitMix64(seed: seed)
         return (0..<count).compactMap { _ in
             let raw = packHeads.randomElement(using: &rng)! + packTails.randomElement(using: &rng)!
             guard let pack = PackID(validating: raw) else { return nil }

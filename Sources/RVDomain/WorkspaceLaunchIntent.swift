@@ -553,7 +553,7 @@ extension WorkspaceLaunchIntent {
         case .named(let named):
             WorkspaceLaunchIntentSummary(
                 kind: .named,
-                definitionID: named.definitionID.rawValue,
+                definitionID: named.definitionID,
                 definitionRevisionDigest: named.definitionRevision.digestHex,
                 executable: named.resolvedExecutable,
                 expectedContentDigestSHA256: nil,
@@ -632,7 +632,7 @@ public enum WorkspaceLaunchKind: String, Hashable, Sendable, Equatable, Codable,
 /// Sensitive as a whole: never log wholesale.
 public struct WorkspaceLaunchIntentSummary: Hashable, Sendable, Equatable {
     public let kind: WorkspaceLaunchKind
-    public let definitionID: String?
+    public let definitionID: AgentDefinitionID?
     public let definitionRevisionDigest: String?
     public let executable: String
     public let expectedContentDigestSHA256: String?
@@ -645,7 +645,7 @@ public struct WorkspaceLaunchIntentSummary: Hashable, Sendable, Equatable {
 
     fileprivate init(
         kind: WorkspaceLaunchKind,
-        definitionID: String?,
+        definitionID: AgentDefinitionID?,
         definitionRevisionDigest: String?,
         executable: String,
         expectedContentDigestSHA256: String?,

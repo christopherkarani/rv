@@ -349,7 +349,7 @@ func cursorDecode_grepCwdWideBenignIsForeign(input: String) {
 
 @Test func cursorHookWire_mandatoryHumanIsAskDeny() throws {
     let deny = Deny(
-        ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "remote-branch-mutation"),
+        ruleID: RuleID(pack: PackID(unchecked: "builtin.action"), pattern: "remote-branch-mutation"),
         reason: "Remote branch mutation requires a human."
     )
     let result = EvaluationResult(

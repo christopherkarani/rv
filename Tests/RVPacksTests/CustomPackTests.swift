@@ -69,7 +69,7 @@ import RVDomain
         #expect(Self.index.packIDs.allSatisfy { CustomPack.stem(of: $0) == nil })
         #expect(Self.index.categories["custom"] == nil && Self.index.presets["custom"] == nil)
         var clashing = Self.index
-        clashing.categories["custom"] = [PackID(rawValue: "custom.acme")]
+        clashing.categories["custom"] = [PackID(unchecked: "custom.acme")]
         let result = CustomPack.load(fileName: "acme.json", data: Self.pack(), builtIn: clashing) { _ in nil }
         #expect(Self.why(result)?.contains("rv's own packs use the name custom") == true)
     }
@@ -244,13 +244,13 @@ import RVDomain
 
     @Test func library_addsLoadedPacksAsTheCustomCategory() throws {
         let document = try Self.load(Self.pack()).get()
-        let refused = CustomPackProblem(fileName: "bad.json", packID: PackID(rawValue: "custom.bad"), why: "x")
+        let refused = CustomPackProblem(fileName: "bad.json", packID: PackID(unchecked: "custom.bad"), why: "x")
         let library = PackLibrary(builtInIndex: Self.index, custom: CustomPackSet(loaded: [document], refused: [refused]))
         #expect(library.index.categories["custom"] == [document.id])
         #expect(library.index.packCount == Self.index.packCount + 1)
         #expect(library.index.packIDs.contains(document.id))
-        #expect(library.index.packIDs.contains(PackID(rawValue: "custom.bad")) == false)
-        #expect(library.custom.problem(for: PackID(rawValue: "custom.bad"))?.why == "x")
+        #expect(library.index.packIDs.contains(PackID(unchecked: "custom.bad")) == false)
+        #expect(library.custom.problem(for: PackID(unchecked: "custom.bad"))?.why == "x")
         // Selection treats it like any pack; the bundled order is unchanged.
         let ordered = PackSet.order(Set(Self.index.packIDs).union([document.id]), index: library.index)
         #expect(ordered.filter { $0 != document.id } == PackSet.order(Set(Self.index.packIDs), index: Self.index))

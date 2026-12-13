@@ -3,6 +3,8 @@
 
 RVEngine stays forbidden. rv-isolation-exec (Linux) and rv-pty-claim (Darwin)
 are C trampolines, the same class as each other, not extra Swift modules.
+RVTestLaws is the dependency-free test kit (seeded generator, fuzz mutator,
+law checks); it pulls in no rv module, so it cannot hide an RVEngine edge.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "Package.swift"
-ALLOWED = {"RVIsolation", "rv-isolation-exec", "rv-pty-claim"}
+ALLOWED = {"RVIsolation", "rv-isolation-exec", "rv-pty-claim", "RVTestLaws"}
 
 
 def isolation_test_dependency_blocks(text: str) -> list[str]:
@@ -70,7 +72,7 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
-    if len(unique) > 3:
+    if len(unique) > len(ALLOWED):
         print(
             "check-swift-test-preflight: RVIsolationTests has "
             f"{len(unique)} modules: {unique}",

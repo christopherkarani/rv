@@ -65,7 +65,7 @@ public struct AdHocAgentSnapshot: Sendable, Equatable {
     public static func make(expectedContentDigestSHA256 digest: String) -> AdHocAgentSnapshot? {
         guard isSHA256HexDigest(digest) else { return nil }
         let definition = AgentDefinition(
-            id: AgentDefinitionID(rawValue: AgentDefinitionStore.reservedSnapshotID),
+            id: AgentDefinitionID(unchecked: AgentDefinitionStore.reservedSnapshotID),
             displayName: "Ad-hoc custom executable",
             blurb: "Operator-selected custom executable. Carries no named identity and no credential grants.",
             executableRequirement: ExecutableRequirement(expectedContentDigestSHA256: digest),

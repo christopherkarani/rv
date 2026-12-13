@@ -1,0 +1,6 @@
+# EvaluationResult -> EvaluationResult functions that skip VerdictFloor.hold
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+Sources/RVEngine/Evaluate.swift 2
+Sources/RVEngine/SecretPathDecider.swift 2
+Sources/RVService/GatedEvaluate.swift 1
+Sources/RVService/JudgeGate.swift 1

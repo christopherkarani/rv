@@ -529,10 +529,10 @@ public struct GatedEvaluate: Sendable {
     private static func unrecordedOverride(_ result: EvaluationResult, effects: [GatedEffect]) -> EvaluationResult {
         for effect in effects {
             guard case .overrideAudit(let row) = effect else { continue }
-            return EvaluationResult(
+            return VerdictFloor.hold(result, EvaluationResult(
                 outcome: .deny(Deny(ruleID: row.ruleID, reason: unrecordedOverrideReason), matched: nil),
                 matchingView: result.matchingView, analysis: result.analysis
-            )
+            ))
         }
         return result
     }
@@ -1470,7 +1470,7 @@ public struct GatedEvaluate: Sendable {
     /// `rv.indeterminate:<reason>`, the stable `IndeterminateReason` raw
     /// value. Not a pack rule; no allowlist entry or grant ever applies.
     static func indeterminateRuleID(_ reason: IndeterminateReason) -> RuleID {
-        RuleID(pack: PackID(rawValue: "rv.indeterminate"), pattern: reason.rawValue)
+        RuleID(pack: PackID(unchecked: "rv.indeterminate"), pattern: reason.rawValue)
     }
 
     /// The bound hook request's session id, if it is an opaque token.

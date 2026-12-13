@@ -5,6 +5,9 @@ public enum SelectionToken: Hashable, Sendable {
     case id(PackID)
     case category(String)
     case preset(String)
+    /// Not a pack id, category or preset, and not even a valid pack id
+    /// spelling. Kept as typed so a rejection can name it.
+    case unknown(String)
 
     public var rawValue: String {
         switch self {
@@ -14,6 +17,8 @@ public enum SelectionToken: Hashable, Sendable {
             return name
         case .preset(let name):
             return name
+        case .unknown(let raw):
+            return raw
         }
     }
 
@@ -29,8 +34,11 @@ public enum SelectionToken: Hashable, Sendable {
         if index.presets[raw] != nil {
             tokens.append(.preset(raw))
         }
-        if tokens.isEmpty || index.packIDs.contains(PackID(rawValue: raw)) {
-            tokens.append(.id(PackID(rawValue: raw)))
+        guard let id = PackID(rawValue: raw) else {
+            return tokens.isEmpty ? [.unknown(raw)] : tokens
+        }
+        if tokens.isEmpty || index.packIDs.contains(id) {
+            tokens.append(.id(id))
         }
         return tokens
     }
