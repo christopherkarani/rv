@@ -242,7 +242,7 @@ public enum PolicyDiffRisk {
         var merged: [PolicyDocumentRule] = []
         for rule in rules {
             if let index = merged.firstIndex(where: { $0.predicate == rule.predicate }) {
-                if restrictionRank(rule.verdict) > restrictionRank(merged[index].verdict) {
+                if rule.verdict > merged[index].verdict {
                     merged[index] = rule
                 }
             } else {
@@ -607,7 +607,7 @@ public enum PolicyDiffRisk {
                 }
                 continue
             }
-            if restrictionRank(rule.verdict) < restrictionRank(oldVerdict) {
+            if rule.verdict < oldVerdict {
                 findings.append(
                     PolicyDiffRiskFinding(
                         kind: .verdictRelaxed,
@@ -655,18 +655,6 @@ public enum PolicyDiffRisk {
                 severity: severity,
                 detail: $0
             )
-        }
-    }
-
-    /// The one verdict ranking for the module: allow < ask < deny.
-    /// Tighten-only merges (`PolicyDocumentTOML.mergeLayer`, the store
-    /// layer merge) read it through this seam, so the ordering has
-    /// depth here and locality everywhere else.
-    static func restrictionRank(_ verdict: TypedRuleVerdict) -> Int {
-        switch verdict {
-        case .allow: 0
-        case .ask: 1
-        case .deny: 2
         }
     }
 

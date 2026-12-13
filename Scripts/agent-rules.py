@@ -708,6 +708,61 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+# ─── no-rank-int: verdict and mode order lives in one Comparable ─────────────
+#
+# allow < ask < deny was once written as five Int rank tables. A new table can
+# drift from the others. Compare `TypedRuleVerdict` / `HostMode` values (or map
+# to them) and take `max()` for a tighten-only merge.
+
+# An Int-valued function or computed property (signature may span lines,
+# `throws`, `Int?`), or an `[Enum: Int]` table over the ordered types.
+RANK_INT_HEAD = re.compile(
+    r"(?:func\s+(\w+)\s*\([^)]*\)\s*(?:async\s+)?(?:throws(?:\([^)]*\))?\s+)?->\s*Int\??"
+    r"|var\s+(\w+)\s*:\s*Int\??)\s*\{", re.S)
+RANK_INT_TABLE = re.compile(r"\[\s*(?:TypedRuleVerdict|HostMode|MCPToolDecision|ManagedPolicy\.Decision)\s*:\s*Int\??\s*\]")
+# The two canonical tables, and only as `private var`.
+RANK_INT_KEEP = {("Sources/RVDomain/TypedRule.swift", "strictness"), ("Sources/RVDomain/GuardConfig.swift", "oversight")}
+VERDICT_WORDS = (("allow", "deny"), ("off", "block"))
+NO_RANK_INT_HELP = """
+  verdict and mode order lives in one Comparable:
+    bad:  static func rank(_ v: TypedRuleVerdict) -> Int {
+              switch v { case .allow: 0; case .ask: 1; case .deny: 2 }
+          }
+          matched.max { rank($0) < rank($1) }
+    good: rule.verdict > current.verdict      // TypedRuleVerdict: Comparable
+          matched.max()                       // tighten-only merge
+  A type with the same words maps to TypedRuleVerdict (see
+  ManagedPolicy.Decision.verdict) instead of carrying its own table."""
+
+
+def _braced_body(code: str, open_at: int) -> str:
+    """Text from the `{` at open_at to its matching `}`."""
+    depth = 0
+    for i in range(open_at, len(code)):
+        depth += {"{": 1, "}": -1}.get(code[i], 0)
+        if depth == 0:
+            return code[open_at:i + 1]
+    return code[open_at:]
+
+
+def check_no_rank_int(_: bool) -> list[str]:
+    errors = []
+    for p in swift_files(SOURCES):
+        code = _code_only(p.read_text(encoding="utf-8", errors="replace"))
+        for m in RANK_INT_TABLE.finditer(code):
+            errors.append(f"{rel(p)}:{code.count(chr(10), 0, m.start()) + 1}: Int table over an ordered verdict/mode type")
+        for m in RANK_INT_HEAD.finditer(code):
+            name = m.group(1) or m.group(2)
+            line_start = code.rfind("\n", 0, m.start()) + 1
+            if (rel(p), name) in RANK_INT_KEEP and re.match(r"\s*private\s+var\b", code[line_start:m.start() + 3]):
+                continue
+            body = _braced_body(code, m.end() - 1)
+            if any(re.search(rf"\.{lo}\b", body) and re.search(rf"\.{hi}\b", body) for lo, hi in VERDICT_WORDS):
+                errors.append(f"{rel(p)}:{code.count(chr(10), 0, m.start()) + 1}: {name} ranks verdicts or modes as Int")
+    if errors:
+        errors.append(NO_RANK_INT_HELP)
+    return errors
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -726,6 +781,7 @@ CHECKS = {
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
     "comparable-law": check_comparable_law,
+    "no-rank-int": check_no_rank_int,
 }
 
 

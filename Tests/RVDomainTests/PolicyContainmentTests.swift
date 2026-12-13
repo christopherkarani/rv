@@ -223,6 +223,8 @@ struct PolicyContainmentTests {
         #expect(rank(witness.candidateVerdict) < rank(witness.ceilingVerdict))
     }
 
+    /// The oracle's own order, kept independent of `TypedRuleVerdict: Comparable`
+    /// on purpose: it checks the code, so it must not share its table.
     private func rank(_ verdict: TypedRuleVerdict) -> Int {
         switch verdict {
         case .allow: 0
