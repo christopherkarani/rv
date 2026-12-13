@@ -23,7 +23,7 @@ It never lengthens a PR's wall clock: it needs nothing from `pr.yml`, runs
 beside it, and each shard starts no mutant it expects to finish more than
 20 minutes after the shard started (`--stop-at`), under the `swift test`
 job's ~23 minute median. Mutants left at the cap are a warning, not a
-failure. To judge them all locally:
+failure. Tests on `Scripts/ci-timing-tests.txt` are skipped in every mutation run (baseline and mutants): a wall-clock miss on a loaded runner is neither a red baseline nor a kill. To judge them all locally:
 `Scripts/mutate.py run --changed-since origin/main --operators deny-to-allow,indeterminate-to-allow,drop-early-return,negate-guard`.
 
 ## Operators
