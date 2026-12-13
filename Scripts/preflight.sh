@@ -87,6 +87,7 @@ Available checks:
   swallowed-errors      try? per decision-core file can't grow (ratchet; docs/swift.md)
   verdict-default       No default: arm in a switch over allow/deny/ask/indeterminate (ratchet)
   modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
+  memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
 EOF
 }
@@ -722,6 +723,7 @@ ALL_CHECKS=(
   swallowed-errors
   verdict-default
   modern-idioms
+  memory-safety
   comparable-law
 )
 
@@ -770,6 +772,7 @@ run_check() {
     swallowed-errors) check_agent_rule swallowed-errors ;;
     verdict-default) check_agent_rule verdict-default ;;
     modern-idioms) check_agent_rule modern-idioms ;;
+    memory-safety) check_agent_rule memory-safety ;;
     comparable-law) check_agent_rule comparable-law ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac

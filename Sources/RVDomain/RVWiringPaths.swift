@@ -183,10 +183,11 @@ public enum RVWiringPaths {
     /// The fixed wiring file `path` is a hard link to, if any.
     public static func wiringFileSharingInode(_ path: String, home: String) -> String? {
         var info = stat()
-        guard stat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink > 1 else { return nil }
+        // unsafe: `&info` / `&other` pass pointers to local stats that stat() fills.
+        guard unsafe stat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_nlink > 1 else { return nil }
         return fixedFiles(home: home).first { file in
             var other = stat()
-            return stat(file, &other) == 0 && other.st_dev == info.st_dev && other.st_ino == info.st_ino
+            return unsafe stat(file, &other) == 0 && other.st_dev == info.st_dev && other.st_ino == info.st_ino
         }
     }
 

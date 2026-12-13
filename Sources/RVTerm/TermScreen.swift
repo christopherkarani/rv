@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Draws a `TermState` at a size, as the v5c mock lays it out: tabs and
 /// the mode in the top row, one view, and the keys that view takes on the
@@ -535,8 +536,8 @@ public enum TermScreen {
 
     static func clock(_ time: Date, calendar: Calendar, seconds: Bool) -> String {
         let parts = calendar.dateComponents([.hour, .minute, .second], from: time)
-        let hm = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
-        return seconds ? hm + String(format: ":%02d", parts.second ?? 0) : hm
+        let hm = (parts.hour ?? 0).paddedDigits(width: 2) + ":" + (parts.minute ?? 0).paddedDigits(width: 2)
+        return seconds ? hm + ":" + (parts.second ?? 0).paddedDigits(width: 2) : hm
     }
 
     /// 1284 as "1,284".

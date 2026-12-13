@@ -35,45 +35,50 @@ public func normalizeRuntimeAdmission(
 /// produces no HTTP action. This call blocks. Contained launch uses
 /// `resolveAdmittedHTTPHost`, which keeps the session reaper running.
 public func resolveHTTPHost(_ name: String) -> Result<[HTTPIPAddress], HTTPResolutionError> {
-    var hints = addrinfo()
-    hints.ai_flags = AI_ADDRCONFIG
-    hints.ai_family = AF_UNSPEC
+    // unsafe: getaddrinfo is C. `addrinfo` holds raw pointers, and the result
+    // list is walked through `pointee` until `ai_next` is nil. Every node is
+    // read before the one `freeaddrinfo` in the defer; no pointer outlives it.
+    var hints = unsafe addrinfo()
+    unsafe hints.ai_flags = AI_ADDRCONFIG
+    unsafe hints.ai_family = AF_UNSPEC
     #if canImport(Darwin)
-    hints.ai_socktype = SOCK_STREAM
-    hints.ai_protocol = IPPROTO_TCP
+    unsafe hints.ai_socktype = SOCK_STREAM
+    unsafe hints.ai_protocol = IPPROTO_TCP
     #else
-    hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
-    hints.ai_protocol = Int32(IPPROTO_TCP)
+    unsafe hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+    unsafe hints.ai_protocol = Int32(IPPROTO_TCP)
     #endif
     var info: UnsafeMutablePointer<addrinfo>?
-    let code = getaddrinfo(name, nil, &hints, &info)
-    guard code == 0, let info else { return .failure(.failed) }
-    defer { freeaddrinfo(info) }
+    let code = unsafe getaddrinfo(name, nil, &hints, &info)
+    guard code == 0, let info = unsafe info else { return .failure(.failed) }
+    defer { unsafe freeaddrinfo(info) }
     var addresses: [HTTPIPAddress] = []
-    var cursor: UnsafeMutablePointer<addrinfo>? = info
-    while let node = cursor {
-        if let address = httpAddress(node.pointee.ai_addr) {
+    var cursor: UnsafeMutablePointer<addrinfo>? = unsafe info
+    while let node = unsafe cursor {
+        if let address = unsafe httpAddress(node.pointee.ai_addr) {
             if addresses.contains(address) == false {
                 addresses.append(address)
             }
         }
-        cursor = node.pointee.ai_next
+        unsafe cursor = node.pointee.ai_next
     }
     guard addresses.isEmpty == false else { return .failure(.empty) }
     return .success(addresses)
 }
 
 private func httpAddress(_ pointer: UnsafePointer<sockaddr>?) -> HTTPIPAddress? {
-    guard let pointer else { return nil }
-    if pointer.pointee.sa_family == sa_family_t(AF_INET) {
-        let bytes = pointer.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { rebound in
-            withUnsafeBytes(of: rebound.pointee.sin_addr) { Array($0) }
+    // unsafe: `ai_addr` is rebound to the sockaddr type its `sa_family` names,
+    // as the sockets API defines, and only the address bytes are copied out.
+    guard let pointer = unsafe pointer else { return nil }
+    if unsafe pointer.pointee.sa_family == sa_family_t(AF_INET) {
+        let bytes = unsafe pointer.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { rebound in
+            unsafe withUnsafeBytes(of: rebound.pointee.sin_addr) { unsafe Array($0) }
         }
         return HTTPIPAddress(ipv4: bytes)
     }
-    if pointer.pointee.sa_family == sa_family_t(AF_INET6) {
-        let bytes = pointer.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { rebound in
-            withUnsafeBytes(of: rebound.pointee.sin6_addr) { Array($0) }
+    if unsafe pointer.pointee.sa_family == sa_family_t(AF_INET6) {
+        let bytes = unsafe pointer.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { rebound in
+            unsafe withUnsafeBytes(of: rebound.pointee.sin6_addr) { unsafe Array($0) }
         }
         return HTTPIPAddress(ipv6: bytes)
     }

@@ -133,6 +133,9 @@ Set in `Package.swift`; the compiler is the check.
   Two modules with the same type name (`RVMCP.JSONValue`,
   `RVDomain.JSONValue`): pick one with a module selector,
   `private typealias JSONValue = RVMCP::JSONValue` (SE-0491).
+- Strict memory safety (SE-0458) on the decision core and the modules that
+  were already clean (`memorySafe`, checked by `memory-safety`): an `unsafe`
+  expression there needs `unsafe` and a reason.
 - Warnings are errors in the decision core (`warningFree`). Silence one
   warning on one declaration with `@diagnose`, never with a module flag.
 - Not yet: `ExistentialAny` (at least 230 sites in Sources need `any P`), and
