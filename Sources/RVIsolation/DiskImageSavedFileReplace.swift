@@ -330,21 +330,13 @@ enum BackupInstall: Equatable, Sendable {
 }
 
 func descriptorSize(_ fd: Int32) -> off_t? {
-    final class Box: @unchecked Sendable {
-        var size: off_t = 0
-        var found = false
-    }
-    let box = Box()
-    let ok = diskImagePerformWithinCopyClock(duplicating: fd) { copy in
+    let size = diskImageValueWithinCopyClock(duplicating: fd) { copy -> off_t? in
         var status = stat()
         let found = fstat(copy, &status) == 0
         close(copy)
-        if found { box.size = status.st_size }
-        box.found = found
-        return true
+        return found ? status.st_size : nil
     }
-    guard ok == true, box.found else { return nil }
-    return box.size
+    return size ?? nil
 }
 
 func installBackupFile(

@@ -1,0 +1,15 @@
+# Concurrency escape hatches that stay, each with the reason it is sound.
+# `path | type | reason`. Checked by `agent-rules.py unsafe-kept`: a listed
+# type that is no longer @unchecked Sendable fails, so drop its line.
+# Everything else @unchecked is scheduled to go (docs/plans/concurrency-json-plan.md).
+Sources/RVXPC/XPCHeld.swift | XPCHeld | xpc_object_t is reference-counted and thread-safe; the SDK does not mark it Sendable
+Sources/RVJudgePool/JudgePoolXPCListener.swift | JudgePoolHeld | xpc_object_t holder, as XPCHeld; to fold into XPCHeld where the module graph allows
+Sources/RVMCPCustodianCore/CustodianXPCListener.swift | CustodianHeld | xpc_object_t holder, as XPCHeld; to fold into XPCHeld where the module graph allows
+Sources/RVMCP/CustodianXPCClient.swift | CustodianXPCHeld | xpc_object_t holder, as XPCHeld; to fold into XPCHeld where the module graph allows
+Sources/RVEngine/ICUPatternEngine.swift | ICUCompiledPattern | wraps an immutable NSRegularExpression, documented safe to share; swift-corelibs does not mark it Sendable
+Sources/RVMCP/MCPSandbox.swift | ProfileCompiler | two @convention(c) pointers set once by dlsym and never changed
+Sources/RVIsolation/DiskImageSyscallPool.swift | DiskImageParkedObject | keeps an object alive by reference count only and never touches it
+Sources/RVService/UnixSocketListener.swift | ReadSource | DispatchSourceRead is a thread-safe handle, touched only under the listener's Mutex
+Sources/RVService/UnixFrameTransport.swift | ReadSource | DispatchSourceRead is a thread-safe handle, touched only under the transport's Mutex
+Sources/RVLaya/LayaJudge.swift | LayaCoreMLJudge | MLModel is not marked Sendable; loaded once, predictions serialized (check before stage C5)
+Sources/RVLaya/FineTunedJudge.swift | FineTunedJudge | MLModel is not marked Sendable; loaded once, predictions serialized (check before stage C5)

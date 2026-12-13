@@ -53,12 +53,15 @@ def write_baseline(name: str, header: str, counts: dict[str, int]) -> None:
     (BASELINES / f"{name}.baseline").write_text("\n".join(lines) + "\n")
 
 
-def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int, rebaseline: bool) -> list[str]:
-    """counts: per-file measure. Unlisted files must be <= limit_unlisted."""
+def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int, rebaseline: bool,
+            admit_new: bool = True) -> list[str]:
+    """counts: per-file measure. Unlisted files must be <= limit_unlisted.
+    admit_new=False: a rebaseline never adds a file the baseline did not list."""
     if rebaseline:
         old = read_baseline(name)
         # Never loosen: a listed file keeps the smaller of its old and new count.
-        new = {k: min(v, old.get(k, v)) for k, v in counts.items() if v > limit_unlisted}
+        new = {k: min(v, old.get(k, v)) for k, v in counts.items()
+               if v > limit_unlisted and (admit_new or k in old or not old)}
         write_baseline(name, header, new)
         return []
     base = read_baseline(name)
@@ -435,6 +438,152 @@ def check_unsafe_total(rebaseline: bool) -> list[str]:
     return errors
 
 
+# ─── concurrency-style: one way to share state (docs/plans/concurrency-json-plan.md) ─
+#
+# Stage C0 of the migration to Mutex/Atomic and checked Sendable. Each kind is
+# a total over Sources that only goes down, like unsafe-total. A new NSLock, a
+# queue used as a lock, or a new `*Box` class with @unchecked Sendable fails.
+
+CONCURRENCY_STYLE_KINDS = {
+    # Foundation locks and conditions; Synchronization.Mutex replaces them.
+    "nslock": re.compile(r"\bNS(?:Recursive)?Lock\(\)|\bNSCondition\(\)"),
+    # A serial queue's sync block used to guard state.
+    "dispatch-sync": re.compile(r"\.sync\s*(?:\{|\(execute)"),
+    # Out-parameter holders: return the value from the closure instead.
+    "box-class": re.compile(r"\bclass\s+\w*Box\w*\s*(?:<[^>]*>)?\s*:[^{]*@unchecked\s+Sendable"),
+}
+
+
+def _total_ratchet(name: str, header: str, kinds: dict[str, "re.Pattern[str]"], rebaseline: bool, advice: str) -> list[str]:
+    counts = {k: 0 for k in kinds}
+    for p in swift_files(SOURCES):
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            code = line.split("//", 1)[0]
+            for kind, rx in kinds.items():
+                counts[kind] += len(rx.findall(code))
+    base = read_baseline(name)
+    if rebaseline:
+        write_baseline(name, header, {k: min(v, base.get(k, v)) for k, v in counts.items()})
+        return []
+    errors = []
+    for kind, n in counts.items():
+        cap = base.get(kind)
+        if cap is None:
+            errors.append(f"{kind}: no cap in Scripts/agent-rules/{name}.baseline")
+        elif n > cap:
+            errors.append(f"{kind}: {n} in Sources, cap {cap} — {advice}")
+        elif n < cap:
+            errors.append(f"{kind}: {n} in Sources, cap {cap} — lower the cap: python3 Scripts/agent-rules.py {name} --rebaseline")
+    return errors
+
+
+def check_concurrency_style(rebaseline: bool) -> list[str]:
+    return _total_ratchet(
+        "concurrency-style", "Foundation locks, queue-as-lock and @unchecked Box classes in Sources (only goes down)",
+        CONCURRENCY_STYLE_KINDS, rebaseline,
+        "use Mutex<State> (Synchronization) or return the value from the closure instead")
+
+
+# ─── unsafe-kept: the escape hatches that stay, each with its reason ─────────
+#
+# Scripts/agent-rules/unsafe-kept.txt lists `path | type | reason`. Every
+# listed type must still be declared @unchecked Sendable in that file, so the
+# list cannot go stale. (Stage C5 turns this around: a hatch not on the list
+# fails.)
+
+UNSAFE_KEPT = BASELINES / "unsafe-kept.txt"
+
+
+def check_unsafe_kept(rebaseline: bool) -> list[str]:
+    errors = []
+    if not UNSAFE_KEPT.exists():
+        return [f"{rel(UNSAFE_KEPT)} is missing"]
+    for n, line in enumerate(UNSAFE_KEPT.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = [x.strip() for x in line.split("|")]
+        if len(parts) != 3 or not all(parts):
+            errors.append(f"unsafe-kept.txt:{n}: want `path | type | reason`")
+            continue
+        path, name, _ = parts
+        src = ROOT / path
+        if not src.exists():
+            errors.append(f"unsafe-kept.txt:{n}: {path} does not exist")
+            continue
+        rx = re.compile(r"\b(?:class|struct|enum|extension)\s+" + re.escape(name) + r"\b[^{]*@unchecked\s+Sendable")
+        code = "\n".join(code_part(l) for l in src.read_text(encoding="utf-8", errors="replace").splitlines())
+        if not rx.search(code):
+            errors.append(f"unsafe-kept.txt:{n}: {name} is no longer @unchecked Sendable in {path} — drop the line")
+    return errors
+
+
+# ─── untyped-json: [String: Any] and JSONSerialization only go down ─────────
+#
+# Stage J0. Per file; a file not in the baseline must have none. Use
+# RVDomain.JSONValue to edit a document rv does not own, Codable for rv's own
+# files, and PropertyListDecoder for plists.
+
+UNTYPED_JSON = re.compile(r"\[String\s*:\s*Any\]|\bDictionary<String,\s*Any>|\bNSDictionary\b|\bJSONSerialization\b")
+
+
+def code_part(line: str) -> str:
+    """`line` without a trailing // comment. A // inside a string literal
+    (a URL) is code, not a comment."""
+    in_string = False
+    i = 0
+    while i < len(line):
+        c = line[i]
+        if c == "\\" and in_string:
+            i += 2
+            continue
+        if c == '"':
+            in_string = not in_string
+        elif not in_string and line.startswith("//", i):
+            return line[:i]
+        i += 1
+    return line
+
+
+def check_untyped_json(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(SOURCES):
+        n = 0
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            n += len(UNTYPED_JSON.findall(code_part(line)))
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("untyped-json", "[String: Any] / NSDictionary / JSONSerialization uses per Sources file", counts, 0,
+                   rebaseline, admit_new=False)
+    return [e + " — use RVDomain.JSONValue, a Codable struct, or PropertyListDecoder" for e in errs]
+
+
+# ─── one-json-type: one JSON value enum, in RVDomain ────────────────────────
+
+JSON_TYPE_DECL = re.compile(r"\benum\s+(JSONValue|JSONSpellingValue)\b")
+
+
+def check_one_json_type(rebaseline: bool) -> list[str]:
+    outside = []
+    for p in swift_files(SOURCES):
+        if rel(p).startswith("Sources/RVDomain/"):
+            continue
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            if JSON_TYPE_DECL.search(line.split("//", 1)[0]):
+                outside.append(rel(p))
+    base = read_baseline("one-json-type")
+    if rebaseline:
+        write_baseline("one-json-type", "JSON value enums declared outside RVDomain (only goes down)",
+                       {"outside-rvdomain": min(len(outside), base.get("outside-rvdomain", len(outside)))})
+        return []
+    cap = base.get("outside-rvdomain", 0)
+    if len(outside) > cap:
+        return [f"{len(outside)} JSON value enums outside RVDomain, cap {cap}: {', '.join(outside)} — use RVDomain.JSONValue"]
+    if len(outside) < cap:
+        return [f"{len(outside)} outside RVDomain, cap {cap} — lower the cap: python3 Scripts/agent-rules.py one-json-type --rebaseline"]
+    return []
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -447,6 +596,10 @@ CHECKS = {
     "unsafe-total": check_unsafe_total,
     "test-force-unwrap": check_test_force_unwrap,
     "disabled-tests": check_disabled_tests,
+    "concurrency-style": check_concurrency_style,
+    "unsafe-kept": check_unsafe_kept,
+    "untyped-json": check_untyped_json,
+    "one-json-type": check_one_json_type,
 }
 
 

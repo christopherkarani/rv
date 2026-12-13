@@ -1082,20 +1082,14 @@ enum PosixRealpathRead {
 }
 
 func posixRealpathRead(_ path: String) -> PosixRealpathRead {
-    final class Box: @unchecked Sendable {
-        var text: String?
+    let target = path
+    let resolved = diskImageValueWithinCopyClock { () -> String? in
+        guard let resolved = target.withCString({ realpath($0, nil) }) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
-    let box = Box()
-    let ok = diskImagePerformWithinCopyClock {
-        let resolved = path.withCString { realpath($0, nil) }
-        guard let resolved else { return false }
-        box.text = String(cString: resolved)
-        free(resolved)
-        return true
-    }
-    if ok == nil { return .stopped }
-    if let text = box.text { return .path(text) }
-    return .unresolved
+    guard let resolved else { return .stopped }
+    return resolved.map(PosixRealpathRead.path) ?? .unresolved
 }
 
 func posixRealpath(_ path: String) -> String? {
