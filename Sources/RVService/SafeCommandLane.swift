@@ -48,6 +48,12 @@ func shellChainSegments(_ raw: String, keepingGroups: Bool = false) -> [String] 
         else if ch == "\"" && !inSingle { inDouble.toggle() }
         else if keepingGroups, ch == "(" && !inSingle { depth += 1 }
         else if keepingGroups, ch == ")" && !inSingle && depth > 0 { depth -= 1 }
+        // A brace group (`{ a; b; } > f`) is a group too: `{`/`}` as words.
+        else if keepingGroups, !inSingle, !inDouble, ch == "{" || ch == "}",
+            i == 0 || " \t\n;&|(".unicodeScalars.contains(scalars[i - 1]),
+            i + 1 == scalars.count || " \t\n;&|)<>".unicodeScalars.contains(scalars[i + 1]),
+            ch == "{" || depth > 0
+        { depth += ch == "{" ? 1 : -1 }
         else if !inSingle && !inDouble && depth == 0 {
             if ch == ";" || ch == "\n" || ch == "\r" { cut(); i += 1; continue }
             // A redirect, not a separator: `2>&1`, `<&3`, `&>f`, `>|f`.

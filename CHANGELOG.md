@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- More everyday commands run in guard (second round): new files and folders outside the repo (installing a tool, a new LaunchAgent plist then `launchctl load`), output redirected into a log under your home folder (the file it replaces is copied first), long file lists (up to 1,024 paths are each checked for secrets), quoted Python/Node heredocs read as programs, `nohup`/`timeout` chains and `{ …; } > file` groups. Still stopped: shell startup files, `~/.local/bin`, `~/.ssh`, rv's own files, rv's LaunchAgents, a written script that is then run, shell arithmetic over a value rv can't see, and anything piped into a shell.
 - Far fewer false stops in guard. On a replay of 1,179 real agent commands, stops fell from 172 to 87:
   - rv reads the command as the shell does. A separator glued to a word (`cd x;grep "a|b"`) starts a new command, and regex text, `--jq` filters and test filters inside quotes are data, not commands or secret paths. `2>&1`, `2>/dev/null` and `| tail` around a git command are no longer git words, so `git branch -d x 2>&1` and `git push -u origin x 2>&1 | tail -3` read as what they are.
   - A variable assigned a plain value earlier in the same command is read as that value (`OUT=/tmp/run && swift test > $OUT/t.log`, `W=/opt/tool; $W --help`). Values from a substitution, a loop or anything ambiguous are read as before.
