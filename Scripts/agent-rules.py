@@ -245,7 +245,7 @@ def check_corpus_landmines(_: bool) -> list[str]:
 
 # ─── agent-text-refs: agent-facing text may not point at things that don't exist
 
-AGENT_TEXT = ["CLAUDE.md", "AGENTS.md", "CONTEXT.md", "VERIFY.md"]
+AGENT_TEXT = ["CLAUDE.md", "AGENTS.md", "CONTEXT.md", "VERIFY.md", "docs/swift.md"]
 PATH_LIKE = re.compile(r"`((?:Sources|Tests|Scripts|docs|spec|verify|\.github|\.claude|Fuzz|sdk|Resources|Packages)/[A-Za-z0-9_./*-]+|[A-Za-z0-9_-]+\.(?:md|swift|py|sh))`")
 SKILL_REF = re.compile(r"`/?((?:swift|principle|codebase)-[a-z0-9-]+)`")
 MD_LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
@@ -584,6 +584,146 @@ def check_one_json_type(rebaseline: bool) -> list[str]:
     return []
 
 
+# ─── Swift 6.4 idioms: docs/swift.md ─────────────────────────────────────────
+#
+# Each check below has a section in docs/swift.md with a good and a bad
+# example from rv and the reason. The failure message names the section, so
+# an agent that trips a check reads the guidance at the moment it applies.
+
+SWIFT_GUIDE = "docs/swift.md"
+_CHAR_LITERAL = re.compile(r'#*"""|"(?:\\.|[^"\\])*"')
+
+
+def code_only(line: str) -> str:
+    """`line` without its trailing comment and with string literals blanked."""
+    return _CHAR_LITERAL.sub('""', code_part(line))
+
+
+def _cap_totals(name: str, header: str, counts: dict[str, int], rebaseline: bool, advice: str) -> list[str]:
+    """Totals that only go down, one cap per kind (like unsafe-total)."""
+    base = read_baseline(name)
+    if rebaseline:
+        write_baseline(name, header, {k: min(v, base.get(k, v)) for k, v in counts.items()})
+        return []
+    errors = []
+    for kind, n in counts.items():
+        cap = base.get(kind)
+        if cap is None:
+            errors.append(f"{kind}: no cap in Scripts/agent-rules/{name}.baseline")
+        elif n > cap:
+            errors.append(f"{kind}: {n}, cap {cap} — {advice}")
+        elif n < cap:
+            errors.append(f"{kind}: {n}, cap {cap} — lower the cap: python3 Scripts/agent-rules.py {name} --rebaseline")
+    return errors
+
+
+# typed-throws: the decision core declares what it throws (SE-0413).
+# `throws` and `throws(any Error)` are untyped. Codable's own requirements
+# (`init(from:)`, `encode(to:)`) and `rethrows` are not counted.
+TYPED_THROWS_MODULES = ["RVDomain", "RVEngine", "RVHooks", "RVPolicy", "RVPacks"]
+UNTYPED_THROWS = re.compile(r"\bthrows\b(?!\s*\()|\bthrows\s*\(\s*any\s+Error\s*\)")
+CODABLE_REQUIREMENT = re.compile(r"\binit\s*\(\s*from\s+\w+\s*:|\bfunc\s+encode\s*\(\s*to\s+\w+\s*:")
+
+
+def check_typed_throws(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(*(SOURCES / m for m in TYPED_THROWS_MODULES)):
+        n = 0
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            code = code_only(line)
+            if CODABLE_REQUIREMENT.search(code):
+                continue
+            n += len(UNTYPED_THROWS.findall(code))
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("typed-throws", f"untyped `throws` per file in {', '.join(TYPED_THROWS_MODULES)}", counts, 0,
+                   rebaseline, admit_new=False)
+    return [e + f" — declare `throws(YourError)` so callers switch over every failure; {SWIFT_GUIDE}#typed-throws"
+            for e in errs]
+
+
+# swallowed-errors: `try?` in the decision core turns a failure into nil,
+# and nil must never be read as allow. Per file; a new file has none.
+SWALLOW_MODULES = ["RVDomain", "RVEngine", "RVHooks", "RVPolicy", "RVPacks"]
+TRY_OPTIONAL = re.compile(r"\btry\?")
+
+
+def check_swallowed_errors(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(*(SOURCES / m for m in SWALLOW_MODULES)):
+        n = sum(len(TRY_OPTIONAL.findall(code_only(line)))
+                for line in p.read_text(encoding="utf-8", errors="replace").splitlines())
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("swallowed-errors", f"`try?` per file in {', '.join(SWALLOW_MODULES)}", counts, 0,
+                   rebaseline, admit_new=False)
+    return [e + f" — catch the typed error and end in deny or indeterminate, or keep the error beside the value; "
+            f"{SWIFT_GUIDE}#no-swallowed-errors" for e in errs]
+
+
+# verdict-default: a switch over a verdict (allow/deny/ask/indeterminate)
+# lists every case. A `default:` arm silently routes the next new case.
+VERDICT_CASE = re.compile(r"^\s*case\s+(?:let\s+)?\.(?:allow|deny|ask|indeterminate)\b")
+SWITCH_OPEN = re.compile(r"\bswitch\b.*\{\s*$")
+DEFAULT_ARM = re.compile(r"^\s*default\s*:")
+
+
+def verdict_default_sites(path: Path) -> list[int]:
+    lines = [code_only(l) for l in path.read_text(encoding="utf-8", errors="replace").splitlines()]
+    out = []
+    for i, line in enumerate(lines):
+        m = DEFAULT_ARM.match(line)
+        if not m:
+            continue
+        indent = len(line) - len(line.lstrip())
+        verdict = False
+        for j in range(i - 1, -1, -1):
+            prev = lines[j]
+            if not prev.strip():
+                continue
+            pind = len(prev) - len(prev.lstrip())
+            if pind < indent and SWITCH_OPEN.search(prev):
+                break  # reached this default's own switch
+            if pind < indent and prev.strip() != "}":
+                if not prev.strip().startswith(("case", "@unknown", "#if", "#else", "#endif")):
+                    break  # left the switch body without finding its head
+            if pind == indent and VERDICT_CASE.match(prev):
+                verdict = True
+        if verdict:
+            out.append(i + 1)
+    return out
+
+
+def check_verdict_default(rebaseline: bool) -> list[str]:
+    sites = [f"{rel(p)}:{n}" for p in swift_files(SOURCES) for n in verdict_default_sites(p)]
+    errs = _cap_totals("verdict-default", "`default:` arms in switches over allow/deny/ask/indeterminate (only goes down)",
+                       {"default-arm": len(sites)}, rebaseline,
+                       f"list every verdict case instead of `default:`; {SWIFT_GUIDE}#exhaustive-verdicts")
+    if errs and not errs[0].endswith("--rebaseline"):
+        errs += [f"    {s}" for s in sites]
+    return errs
+
+
+# modern-idioms: older spellings with a direct 6.x replacement. Totals over
+# Sources and Tests that only go down.
+MODERN_IDIOMS = {
+    # SE-0220: `xs.count(where:)` does not build an array to count it.
+    "filter-count": (re.compile(r"\.filter\s*(?:\{[^{}]*\}|\([^()]*\))\s*\.count\b"), (SOURCES, ROOT / "Tests")),
+    # A test that accepts any error passes when the code fails for the wrong reason.
+    "expect-any-error": (re.compile(r"#(?:expect|require)\(\s*throws:\s*\(?\s*(?:any\s+)?Error\s*\)?\.self"), (ROOT / "Tests",)),
+}
+
+
+def check_modern_idioms(rebaseline: bool) -> list[str]:
+    counts = {}
+    for kind, (rx, roots) in MODERN_IDIOMS.items():
+        counts[kind] = sum(len(rx.findall(code_part(line)))
+                           for p in swift_files(*roots)
+                           for line in p.read_text(encoding="utf-8", errors="replace").splitlines())
+    return _cap_totals("modern-idioms", "pre-6.x spellings in Sources + Tests (only goes down)", counts, rebaseline,
+                       f"use the replacement in {SWIFT_GUIDE}#idioms")
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -600,6 +740,10 @@ CHECKS = {
     "unsafe-kept": check_unsafe_kept,
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
+    "typed-throws": check_typed_throws,
+    "swallowed-errors": check_swallowed_errors,
+    "verdict-default": check_verdict_default,
+    "modern-idioms": check_modern_idioms,
 }
 
 

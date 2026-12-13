@@ -1,0 +1,3 @@
+# `default:` arms in switches over allow/deny/ask/indeterminate (only goes down)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+default-arm 1

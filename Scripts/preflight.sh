@@ -82,6 +82,10 @@ Available checks:
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
   untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
   one-json-type         JSON value enums live in RVDomain only (ratchet)
+  typed-throws          Decision-core files declare what they throw (ratchet; docs/swift.md)
+  swallowed-errors      try? per decision-core file can't grow (ratchet; docs/swift.md)
+  verdict-default       No default: arm in a switch over allow/deny/ask/indeterminate (ratchet)
+  modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
 EOF
 }
 
@@ -705,6 +709,10 @@ ALL_CHECKS=(
   unsafe-kept
   untyped-json
   one-json-type
+  typed-throws
+  swallowed-errors
+  verdict-default
+  modern-idioms
 )
 
 run_check() {
@@ -747,6 +755,10 @@ run_check() {
     unsafe-kept) check_agent_rule unsafe-kept ;;
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
+    typed-throws) check_agent_rule typed-throws ;;
+    swallowed-errors) check_agent_rule swallowed-errors ;;
+    verdict-default) check_agent_rule verdict-default ;;
+    modern-idioms) check_agent_rule modern-idioms ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }
