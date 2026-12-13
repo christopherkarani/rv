@@ -8,8 +8,9 @@ public func analyzeGit(
     let view = Normalize.matchingView(of: command.rawValue).rawValue
     if view.isEmpty { return .unknown }
     guard let single = singleEffectiveSegment(view) else { return .unknown }
-    let tokens = tokenizeCommand(single).map(\.decoded)
-    guard let parsed = parseGitInvocation(tokens, context: context) else {
+    let plumbing = shellPlumbingIsUnquoted(command.rawValue)
+    let tokens = gitWords(single, dropRedirects: plumbing)
+    guard let parsed = parseGitInvocation(tokens, context: context, dropPlumbing: plumbing) else {
         return .unknown
     }
     return .git(parsed)
@@ -27,21 +28,69 @@ public func analyzeGit(
 /// still cover the full text, and the policy stage evaluates each parsed
 /// action. Used by the apply stage so a benign prefix cannot hide a risky
 /// later segment (Step 8B §24).
+///
+/// `raw` is the command as written: the view has dropped its quotes, so
+/// only when no quoted word in it holds a `<` or `>` (`shellPlumbingIsUnquoted`)
+/// are the view's redirects the shell's own.
 func parseGitSegments(
     _ view: String,
+    raw: String,
     context: GitAnalysisContext
 ) -> [GitAction] {
-    splitSegments(view).flatMap { splitSegments(ShellPipeline.stripLeadingAssignmentPrefixes($0)) }
+    let plumbing = shellPlumbingIsUnquoted(raw)
+    return splitSegments(view).flatMap { splitSegments(ShellPipeline.stripLeadingAssignmentPrefixes($0)) }
         .flatMap(peeledSegments)
         .compactMap { segment in
-            parseGitInvocation(tokenizeCommand(segment).map(\.decoded), context: context)
+            parseGitInvocation(gitWords(segment, dropRedirects: plumbing), context: context, dropPlumbing: plumbing)
         }
 }
 
+/// Whether no quoted word of `raw` holds a `<` or `>`. The matching view
+/// drops quotes, so a quoted `'>'` (`git clean '>' -fdx .`) reads there as
+/// the shell's redirect; git receives it as a word. When one is quoted, no
+/// redirect is left out of the git words: every one stays a word, as
+/// written, and the parse fails closed.
+func shellPlumbingIsUnquoted(_ raw: String) -> Bool {
+    ShellPipeline.tokenize(raw).allSatisfy { token in
+        token.wasQuoted == false || token.lexeme.contains(where: { $0 == "<" || $0 == ">" }) == false
+    }
+}
+
+/// The words git itself receives: the shell's redirects and their targets
+/// left out (`2>&1`, `> out.log`, `2>/dev/null`, `main>&2` is `main`), so
+/// `git checkout --detach X 2>&1` never reads `2>&1` as a path to discard
+/// and `git push origin x 2>&1` is the push it is. Only unquoted operators
+/// go: a quoted `'>x'` stays a word. The writes a redirect makes are read
+/// on their own (`gitClaimRedirectResult`).
+func gitWords(_ text: String, dropRedirects: Bool = true) -> [String] {
+    let tokens = splitMidWordRedirects(tokenizeCommand(text))
+    guard dropRedirects else { return tokens.map(\.decoded) }
+    var words: [String] = []
+    var index = 0
+    while index < tokens.count {
+        let token = tokens[index]
+        if token.wasQuoted == false, token.wasAnsiC == false {
+            if RedirectOperatorLexer.classify(token.decoded) != nil {
+                index += 2
+                continue
+            }
+            if RedirectOperatorLexer.isAttachedRedirectWord(token.decoded) {
+                index += 1
+                continue
+            }
+        }
+        words.append(token.decoded)
+        index += 1
+    }
+    return words
+}
+
 private func parseGitInvocation(
-    _ tokens: [String],
-    context: GitAnalysisContext
+    _ words: [String],
+    context: GitAnalysisContext,
+    dropPlumbing: Bool
 ) -> GitAction? {
+    let tokens = dropPlumbing ? droppingStreamPlumbing(words) : words
     guard let first = tokens.first,
         unescapeBackslashPairs(basename(first)).lowercased() == "git"
     else {
@@ -146,4 +195,51 @@ private let gitGlobalEqualsPrefixes = [
 
 private func isDynamicToken(_ token: String) -> Bool {
     token.contains("$") || token.contains("`")
+}
+
+/// Drops the redirects that open no file: descriptor duplication and
+/// closing (`2>&1`, `>&2`, `2>&-`) and output to `/dev/null` (`2>/dev/null`,
+/// `> /dev/null`, `&>/dev/null`). They are shell plumbing, never a git
+/// argument: `git branch -d x 2>&1` deletes exactly what `git branch -d x`
+/// does. Any other redirect stays a word and keeps failing the parse.
+private func droppingStreamPlumbing(_ words: [String]) -> [String] {
+    var kept: [String] = []
+    var index = 0
+    while index < words.count {
+        let word = words[index]
+        if isDescriptorDuplication(word) || nullRedirect(word) == .attached {
+            index += 1
+            continue
+        }
+        if nullRedirect(word) == .operatorOnly, index + 1 < words.count, words[index + 1] == "/dev/null" {
+            index += 2
+            continue
+        }
+        kept.append(word)
+        index += 1
+    }
+    return kept
+}
+
+/// `N>&M`, `N<&M`, `>&M`, `N>&-`: digits only, so `>&file` (a write) stays.
+private func isDescriptorDuplication(_ word: String) -> Bool {
+    let body = word.drop(while: \.isNumber)
+    guard body.hasPrefix(">&") || body.hasPrefix("<&") else { return false }
+    let target = body.dropFirst(2)
+    return target == "-" || (target.isEmpty == false && target.allSatisfy(\.isNumber))
+}
+
+private enum NullRedirect { case attached, operatorOnly, none }
+
+/// `2>/dev/null` (attached), `2>` (an operator whose target is the next word).
+private func nullRedirect(_ word: String) -> NullRedirect {
+    var body = Substring(word)
+    if body.hasPrefix("&>") { body = body.dropFirst(2) } else {
+        body = body.drop(while: \.isNumber)
+        guard body.hasPrefix(">") else { return .none }
+        body = body.dropFirst()
+    }
+    if body.hasPrefix(">") { body = body.dropFirst() }
+    if body.isEmpty { return .operatorOnly }
+    return body == "/dev/null" ? .attached : .none
 }

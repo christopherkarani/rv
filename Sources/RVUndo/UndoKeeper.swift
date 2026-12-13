@@ -68,6 +68,15 @@ public enum UndoKeeper {
         case .gitWorkingTree:
             nothingUnsaved = keepGit(
                 into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+        case .gitPathspecs(let pathspecs, let source):
+            if let skip = UndoPathspecs.problem(
+                pathspecs, source: source, cwd: request.cwd, root: root, git: git, deadline: deadline)
+            {
+                notes.append(skip.note)
+            } else {
+                nothingUnsaved = keepGit(
+                    into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
+            }
         case .gitUntracked:
             keepUntracked(into: &manifest, copy: copy, store: store, root: root, git: git, budget: budget, notes: &notes)
         case .paths(let paths):

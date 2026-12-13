@@ -60,7 +60,7 @@ public func applyGitSemantics(
         {
             return denied
         }
-        for action in parseGitSegments(view, context: gitContext) {
+        for action in parseGitSegments(view, raw: command.rawValue, context: gitContext) {
             if let denied = gitSegmentResult(
                 action: action,
                 pack: pack,

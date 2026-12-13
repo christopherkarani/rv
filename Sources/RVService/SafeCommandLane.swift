@@ -14,15 +14,20 @@ import RVHooks
 /// either — see `JudgeRuntime.apply`). Installs, `git push`, and `npx`
 /// are deliberately absent.
 /// Split on top-level `&&`, `||`, `;`, `&`, `|`, and newlines outside
-/// quotes (laya-guard chain handling: each segment is judged on its own).
+/// quotes and escapes (laya-guard chain handling: each segment is judged
+/// on its own). A redirect's `&` or `|` (`2>&1`, `&>f`, `>|f`) is no
+/// separator: splitting there cut `cmd > log 2>&1` into `cmd > log 2>`.
+/// With `keepingGroups`, nor is one inside `( )` or `$( )`: `(a; b)` stays
+/// one segment, for a caller that reads the inner commands on their own.
 /// Scans unicode scalars, not Characters: a grapheme cluster joins a
 /// separator to its neighbour (`"\r\n"`, `"\u{600};"`), but the shell
 /// reads the byte. A lone `\r` splits too, as the engine tokenizer does.
-func shellChainSegments(_ raw: String) -> [String] {
+func shellChainSegments(_ raw: String, keepingGroups: Bool = false) -> [String] {
     var segments: [String] = []
     var current = String.UnicodeScalarView()
     var inSingle = false
     var inDouble = false
+    var depth = 0
     let scalars = Array(raw.unicodeScalars)
     var i = 0
     func cut() {
@@ -31,11 +36,25 @@ func shellChainSegments(_ raw: String) -> [String] {
     }
     while i < scalars.count {
         let ch = scalars[i]
+        if ch == "\\", !inSingle, i + 1 < scalars.count {
+            // An escaped byte is literal (`find -exec rm {} \;`).
+            current.append(ch)
+            current.append(scalars[i + 1])
+            i += 2
+            continue
+        }
         if ch == "'" && !inDouble { inSingle.toggle() }
         else if ch == "\"" && !inSingle { inDouble.toggle() }
-        else if !inSingle && !inDouble {
+        else if keepingGroups, ch == "(" && !inSingle { depth += 1 }
+        else if keepingGroups, ch == ")" && !inSingle && depth > 0 { depth -= 1 }
+        else if !inSingle && !inDouble && depth == 0 {
             if ch == ";" || ch == "\n" || ch == "\r" { cut(); i += 1; continue }
-            if ch == "&" || ch == "|" {
+            // A redirect, not a separator: `2>&1`, `<&3`, `&>f`, `>|f`.
+            let previous = i > 0 ? scalars[i - 1] : " "
+            let next = i + 1 < scalars.count ? scalars[i + 1] : " "
+            let redirect = (ch == "&" && (previous == ">" || previous == "<" || next == ">"))
+                || (ch == "|" && previous == ">")
+            if (ch == "&" || ch == "|"), redirect == false {
                 // `&&`/`||` take two scalars; a single `|` is a pipe: the
                 // receiving segment is a command of its own and must pass
                 // on its own.
