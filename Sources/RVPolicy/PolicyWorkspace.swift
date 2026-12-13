@@ -269,7 +269,7 @@ public struct PolicyWorkspace: Sendable {
         expected: PolicyRollbackBinding,
         now: Date
     ) throws -> PolicyRevision {
-        let admit = { (document: PolicyDocument) throws in try admitWithinCeiling(document, at: now) }
+        let admit = { (document: PolicyDocument) in try admitWithinCeiling(document, at: now) }
         switch layer {
         case .machine:
             guard let directory = machineDirectory else {
