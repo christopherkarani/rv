@@ -106,7 +106,8 @@ import Testing
     #expect(evidence.componentRole == nil)
     var requirement: SecRequirement?
     #expect(SecRequirementCreateWithString("identifier \"rv.definitely.wrong\"" as CFString, [], &requirement) == errSecSuccess)
-    #expect(SecCodeCheckValidity(running, [], try #require(requirement)) != errSecSuccess)
+    let wrongRequirement: SecRequirement = try #require(requirement)
+    #expect(SecCodeCheckValidity(running, [], wrongRequirement) != errSecSuccess)
 }
 @Test func unixDifferentExecutableCannotAcquireRoleAndDeadPeerFails() throws {
     let directory = URL(fileURLWithPath: "/tmp", isDirectory: true)
