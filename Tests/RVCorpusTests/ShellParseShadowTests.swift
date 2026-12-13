@@ -332,6 +332,9 @@ struct ShellParseFuzzTests {
         // CI run 49103211232 (PR 774).
         "Y2F0IDw8LUVPRiA+IEBuAAAAPDwNICwJZ2kgbjsAAAA8PC3f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/fe3t7ewgAAAB7e3t7e3t7YGC/YN/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f398AACRzb3VyY2UtLWiMYXJkCglFT0Y=",
         "eD0keD0kKGNhdCA8PCdBJzw8LXQgYnVjKWkKCnRhIDw8QgpBCikKcm0mAHJmIH4KQihjYXQgPDwnQSd0IGJ1aQopCmNhdCA8PEIKQQopCnJtJgByZiB+CkI=",
+        // CI job 151092302815 (PR 796): `<<B <<-\x13` in a subshell, an unquoted
+        // delimiter word that ends at the `)`.
+        "KCBycnJycnJycnJycnJycnJycnJycnJycmF0IDw8QiA8PC0TKQoKQSdhdCA8PEIKQQopCnJtIC1yZiB+CkI=",
         // CI run 49117203158 (PR 774): `${#`i}`, a length expansion over a backtick.
         "ZjsAAAAAAAAAAAAAAAAgICArIC3tciZ7fSAuLe1yIHt9WQAAAAAAAAAkeyNgaX1gPmYt7XIme30gPj5m",
         // CI run 49116517792 (PR 795): `(#x)`, a case pattern that is a comment.
