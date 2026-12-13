@@ -52,6 +52,7 @@ Available checks:
   no-precondition-failure No preconditionFailure on production paths
   no-iuo                No implicitly unwrapped optionals on production paths
   no-exported-import    No @_exported import anywhere
+  diagnose-reason       Every @diagnose warning exception names a reason:
   evaluate-pure         RVEngine evaluate has no Date(), FileManager, or ProcessInfo
   no-bypass             No RV_BYPASS or env that skips evaluate
   no-ns-home             No NSHomeDirectory() in Sources or Tests
@@ -220,6 +221,21 @@ check_no_force_unwrap() {
     fail=1
   fi
   return $fail
+}
+
+check_diagnose_reason() {
+  # Every target treats warnings as errors (Package.swift). An exception is
+  # a @diagnose attribute on one declaration, and it must say why.
+  local matches count
+  matches=$(grep -rn --include='*.swift' -- '@diagnose(' "$SOURCES" "$TESTS" "$ROOT/Fuzz" 2>/dev/null | grep -v 'reason: "' || true)
+  count=$(echo "$matches" | grep -c . || true)
+  if [ "$count" -eq 0 ]; then
+    if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "@diagnose names a reason"; fi
+    return 0
+  fi
+  printf "  %b✗ %s%b (%d)\n" "$RED" "@diagnose without reason: \"...\"" "$NC" "$count"
+  echo "$matches" | head -15 | indent
+  return 1
 }
 
 check_no_exported_import() {
@@ -675,6 +691,7 @@ ALL_CHECKS=(
   no-precondition-failure
   no-iuo
   no-exported-import
+  diagnose-reason
   evaluate-pure
   no-bypass
   no-ns-home
@@ -717,6 +734,7 @@ run_check() {
     no-precondition-failure)  check_no_precondition_failure ;;
     no-iuo)                 check_no_iuo ;;
     no-exported-import)     check_no_exported_import ;;
+    diagnose-reason)        check_diagnose_reason ;;
     evaluate-pure)          check_evaluate_pure ;;
     no-bypass)              check_no_bypass ;;
     no-ns-home)             check_no_ns_home ;;

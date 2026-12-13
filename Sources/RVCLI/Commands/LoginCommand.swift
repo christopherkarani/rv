@@ -390,7 +390,6 @@ struct LoginCheck: AsyncParsableCommand {
         for raw in providers {
             guard let provider = LoginProvider.named(raw) else {
                 try ctx.fail("rv auth status: \(LoginRun.unknownProvider(raw))\n")
-                return
             }
             names.append(provider.secretName)
         }
@@ -480,7 +479,6 @@ struct LoginConnect: AsyncParsableCommand {
         }
         guard let known = LoginProvider.named(provider) else {
             try ctx.fail("rv auth login: \(LoginRun.unknownProvider(provider))\n")
-            return
         }
         if let profile {
             switch RuntimeResourcePolicyStore.load(from: environment.configDirectory) {
@@ -527,7 +525,6 @@ struct LoginConnect: AsyncParsableCommand {
             {
             case .failure(let failure):
                 try ctx.fail("rv auth login: \(failure.message)\n")
-                return
             case .success(let found): acquired = found
             }
         } else if readStdin {
@@ -543,7 +540,6 @@ struct LoginConnect: AsyncParsableCommand {
         }
         guard let acquired, acquired.value.isEmpty == false else {
             try ctx.fail("rv auth login: no token found for \(known.displayName); log in with its CLI first, or paste one\n")
-            return
         }
         switch LoginRun.connect(
             provider: provider, value: acquired.value, origin: acquired.origin, environment: environment)

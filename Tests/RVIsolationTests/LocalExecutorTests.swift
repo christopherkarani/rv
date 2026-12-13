@@ -288,8 +288,7 @@ struct LocalExecutorTests {
                 Issue.record("expected alreadyExecuted, got \(error)")
             }
         }
-        return
-        #endif
+        #else
         let first = try await executor.run(executable)
         #expect(first.exitStatus == 0)
         #expect(FileManager.default.fileExists(atPath: inside))
@@ -310,6 +309,7 @@ struct LocalExecutorTests {
         } catch {
             Issue.record("second run must throw LocalExecutorError, got \(error)")
         }
+        #endif
     }
 
     @Test func localExecutor_applyFailure_consumesFingerprint() async throws {
@@ -744,7 +744,7 @@ private func recordUnexpectedApplyError(
         )
     case .processSpawnFailed:
         Issue.record("expected \(expected), got processSpawnFailed", sourceLocation: sourceLocation)
-    case .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved, .resourceStagingFailed:
+    case .commandExecutableMustBeAbsolute, .sessionRecordFailed, .seatbeltNotEstablished, .lifetimeBoundaryFailed, .cancelled, .workspaceUnresolved:
         Issue.record(
             "expected \(expected), got commandExecutableMustBeAbsolute",
             sourceLocation: sourceLocation

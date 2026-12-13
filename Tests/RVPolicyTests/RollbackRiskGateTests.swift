@@ -405,7 +405,7 @@ struct RollbackRiskGateTests {
         let plantedDocument = PolicyDocument(rules: [keep, narrowing, planted])
 
         let report = try expectBlockedReport {
-            try store.rollbackRepo(to: 2, workspace: workspace, expected: nil, interlock: RepoRollbackInterlock(
+            _ = try store.rollbackRepo(to: 2, workspace: workspace, expected: nil, interlock: RepoRollbackInterlock(
                 beforeLiveRead: {
                     probe.readLockHeld = RepoRollbackInterlock.policyLockIsHeld(at: lock)
                     try? Data(PolicyDocumentTOML.render(plantedDocument).utf8).write(to: file)

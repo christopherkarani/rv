@@ -423,7 +423,7 @@ struct HTTPEgressTests {
             action: .http(method: "GET", url: "https://example.com/")
         )
         let encoded = try RuntimeAdmissionCodec.encodeRequest(ok).get()
-        var body = encoded.dropFirst(4)
+        let body = encoded.dropFirst(4)
         let decoded = try RuntimeAdmissionCodec.decodeRequest(Data(body)).get()
         #expect(decoded.action == ok.action)
         let extra = Data(
@@ -455,7 +455,7 @@ struct HTTPEgressTests {
         #expect(decision.event.httpDestination?.contains("secret") == false)
         #expect(decision.event.fingerprint?.contains("secret") == false)
         let sameID = frame
-        var bindingReplay: RuntimeChannelBinding? = binding
+        let bindingReplay: RuntimeChannelBinding? = binding
         _ = bindingReplay
         let replay = RuntimeAdmissionGate.submitLegacy(
             binding: &binding,
@@ -463,7 +463,7 @@ struct HTTPEgressTests {
         ) { fixture.propose($0) }
         #expect(replay.execute == nil)
         #expect(replay.response == .rejected(.replay))
-        var fresh: RuntimeChannelBinding? = fixture.binding
+        let fresh: RuntimeChannelBinding? = fixture.binding
         _ = fresh
         let repeatedID = RuntimeAdmissionGate.submitLegacy(
             binding: &binding,

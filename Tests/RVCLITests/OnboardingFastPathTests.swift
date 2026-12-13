@@ -176,7 +176,7 @@ struct OnboardingFastPathTests {
             #"{"mcpServers": {"github": {"command": "npx", "args": ["-y", "srv"], "env": {"GITHUB_TOKEN": "ghp_testtoken"}}}}"#)
         let rv = fixture.home.appendingPathComponent("bin/rv")
         try FileManager.default.createDirectory(at: rv.deletingLastPathComponent(), withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: rv.path, contents: Data())
+        _ = FileManager.default.createFile(atPath: rv.path, contents: Data())
         let onboarded = try await MCPRun.onboard(
             host: .cursor, names: [], project: nil, dryRun: false,
             rvPath: rv.path, environment: fixture.environment()).get()

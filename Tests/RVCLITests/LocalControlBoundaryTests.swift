@@ -124,9 +124,9 @@ struct LocalControlBoundaryTests {
     }
 
     @Test func permanentAllowlistMutationsRequireOwnerAuthorization() async throws {
-        var add = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "operator exception"])
-        var exact = try AllowlistAddCommand.parse(["echo harmless", "--reason", "operator exception"])
-        var remove = try AllowlistRemove.parse(["core.git:reset-hard"])
+        let add = try AllowlistAdd.parse(["core.git:reset-hard", "--reason", "operator exception"])
+        let exact = try AllowlistAddCommand.parse(["echo harmless", "--reason", "operator exception"])
+        let remove = try AllowlistRemove.parse(["core.git:reset-hard"])
         // No owner authentication given: every mutation refuses.
         try await withCLIProcess(home: try isolatedHome()) {
             await #expect(throws: ExitCode(EX_NOPERM)) { try await add.run() }
@@ -218,15 +218,15 @@ struct LocalControlBoundaryTests {
         let answering = ScriptedTransport(ack: ack, responseResult: .doctorSnapshot(DoctorSnapshotReply(
             serviceSemver: "1.0.0", state: .running, idleExitSeconds: 300, packsEnabled: [], checks: []
         )))
-        #expect(await try isolatedClient(transport: answering).probeHookService() == nil)
+        #expect(try await isolatedClient(transport: answering).probeHookService() == nil)
         // Only a positive absence is `.unreachable`; busy or dropped is not.
         let absent = ScriptedTransport(ack: ack, sendError: .connectFailed)
-        #expect(await try isolatedClient(transport: absent).probeHookService() == .unreachable)
+        #expect(try await isolatedClient(transport: absent).probeHookService() == .unreachable)
         let slow = ScriptedTransport(ack: ack, sendError: .timeout)
-        #expect(await try isolatedClient(transport: slow).probeHookService() == .timeout)
+        #expect(try await isolatedClient(transport: slow).probeHookService() == .timeout)
         let dropped = ScriptedTransport(ack: ack, sendError: .interrupted)
-        #expect(await try isolatedClient(transport: dropped).probeHookService() == .connection)
-        #expect(await try isolatedClient(transport: nil).probeHookService() == .connection)
+        #expect(try await isolatedClient(transport: dropped).probeHookService() == .connection)
+        #expect(try await isolatedClient(transport: nil).probeHookService() == .connection)
     }
 
     @Test func setupOutcomeRunsTheFlowWithTheCallersContext() async throws {
@@ -268,22 +268,22 @@ struct LocalControlBoundaryTests {
             serviceSemver: "1.0.0", state: .running, idleExitSeconds: 300, packsEnabled: [], checks: []
         ))
         let verified = ScriptedTransport(ack: ack, responseResult: snapshot)
-        #expect(await try isolatedClient(transport: verified).verifyHookService(attempts: 1, retryDelayNanoseconds: 0))
+        #expect(try await isolatedClient(transport: verified).verifyHookService(attempts: 1, retryDelayNanoseconds: 0))
         #expect(verified.helloCount == 1)
         let probed = ScriptedTransport(ack: ack, responseResult: snapshot)
-        #expect(await try isolatedClient(transport: probed).probeHookService() == nil)
+        #expect(try await isolatedClient(transport: probed).probeHookService() == nil)
         #expect(probed.helloCount == 1)
         // A daemon that is gone fails the hello itself: positive absence.
         let absent = ScriptedTransport(ack: ack, helloError: .connectFailed)
-        #expect(await try isolatedClient(transport: absent).probeHookService() == .unreachable)
+        #expect(try await isolatedClient(transport: absent).probeHookService() == .unreachable)
         #expect(absent.sendCount == 0)
         // A skewed rvd answered, but hooks would not trust it.
         let skewed = ScriptedTransport(
             ack: HelloAckView(protocolName: ProtocolVersion.name, serviceSemver: "1.0.0", status: .skew(.majorVersion)),
             responseResult: snapshot
         )
-        #expect(await try isolatedClient(transport: skewed).probeHookService() == .protocol)
-        #expect(await try isolatedClient(transport: skewed).verifyHookService(attempts: 1, retryDelayNanoseconds: 0) == false)
+        #expect(try await isolatedClient(transport: skewed).probeHookService() == .protocol)
+        #expect(try await isolatedClient(transport: skewed).verifyHookService(attempts: 1, retryDelayNanoseconds: 0) == false)
     }
     #endif
 

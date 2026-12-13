@@ -28,7 +28,6 @@ struct Explain: AsyncParsableCommand {
                 code: code, home: home, json: ctx.explicitRobot, palette: ctx.appearance.palette
             )
             try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
-            return
         }
         try await CommandInvocation.emit(kind: .explain, commandParts: commandParts, format: format)
     }

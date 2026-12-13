@@ -174,6 +174,7 @@ private struct ModeCase {
     #expect(probe.isBrowseEligible == false)
 }
 
+@diagnose(DeprecatedDeclaration, as: ignored, reason: "this test covers the deprecated wrappers until they are removed")
 @Test func themeProbe_composedInitAndDeprecatedWrappers() {
     let terminal = TTYPair(stdinIsTTY: true, stdoutIsTTY: false)
     let forbid = OutputForbid(
@@ -187,9 +188,13 @@ private struct ModeCase {
     #expect(probe.columns == 120)
     #expect(probe.terminal.isBrowseEligible == false)
     #expect(forbid.canCarryColor == false)
-    #expect(resolveOutputMode(probe: probe, requested: .automatic) == .robot)
-    #expect(colorCapability(probe: probe, mode: .pretty).colorsEnabled == false)
-    #expect(palette(for: ColorCapability(colorsEnabled: false)) == colorOffPalette)
+    // Outside `#expect`: `@diagnose` does not reach into a macro expansion.
+    let mode = resolveOutputMode(probe: probe, requested: .automatic)
+    let capability = colorCapability(probe: probe, mode: .pretty)
+    let offPalette = palette(for: ColorCapability(colorsEnabled: false))
+    #expect(mode == .robot)
+    #expect(capability.colorsEnabled == false)
+    #expect(offPalette == colorOffPalette)
 }
 
 @Test func outputForbid_robotKeepsColorUntilPlainOrCI() {

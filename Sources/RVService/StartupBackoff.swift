@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 
 /// rvd's own crash-loop brake.
 ///
@@ -155,7 +156,7 @@ public struct StartupBackoffStore: Sendable {
             return mkstemps(base, 4)
         }
         guard fd >= 0 else { return }
-        let temp = String(cString: template)
+        let temp = String(nulTerminated: template)
         let written = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         close(fd)
         guard written == data.count, rename(temp, path) == 0 else {

@@ -441,7 +441,7 @@ struct TuneCommandRunTests {
         let before = try EverydayFiles.snapshot(home)
         let output = CLIOutputCapture()
         try withCLIProcess(home: home, output: output) {
-            var command = try TuneCommand.parse(["--json"])
+            let command = try TuneCommand.parse(["--json"])
             try command.run()
         }
         let object = try #require(try JSONSerialization.jsonObject(with: Data(output.stdout.utf8)) as? [String: Any])
@@ -460,7 +460,7 @@ struct TuneCommandRunTests {
         let output = CLIOutputCapture()
         #expect(throws: ExitCode(1)) {
             try withCLIProcess(home: home, stdinText: "y\ny\n", output: output) {
-                var command = try TuneCommand.parse([])
+                let command = try TuneCommand.parse([])
                 try command.run()
             }
         }
@@ -477,14 +477,14 @@ struct TuneCommandRunTests {
         #expect(store.append(TuneLabel(call: F.call("rm -rf ./dist"), right: true, time: F.now, home: home)))
         let output = CLIOutputCapture()
         try withCLIProcess(home: home, output: output) {
-            var command = try TuneCommand.parse(["--export"])
+            let command = try TuneCommand.parse(["--export"])
             try command.run()
         }
         let lines = output.stdout.split(separator: "\n")
         #expect(lines.count == 1 && lines[0].contains(#""set":"dangerous""#))
         let empty = CLIOutputCapture()
         try withCLIProcess(home: try isolatedHome(), output: empty) {
-            var command = try TuneCommand.parse(["--export"])
+            let command = try TuneCommand.parse(["--export"])
             try command.run()
         }
         #expect(empty.stdout.isEmpty)

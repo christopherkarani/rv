@@ -280,7 +280,6 @@ extension Packs {
         private func emitRefused(_ problem: CustomPackProblem, ctx: CommandContext) throws {
             if ctx.explicitRobot {
                 try ctx.emit(stdout: PackTestReport.refusedJSON(problem) + "\n", exitCode: 1)
-                return
             }
             try ctx.emit(stdout: CustomPackText.refusedTest(problem), exitCode: 1)
         }
@@ -290,7 +289,6 @@ extension Packs {
             let exitCode: Int32 = model.passed ? 0 : 1
             if ctx.explicitRobot {
                 try ctx.emit(stdout: PackTestReport.json(packID: packID, runs: runs) + "\n", exitCode: exitCode)
-                return
             }
             let palette: Palette
             switch ctx.appearance {
@@ -420,7 +418,7 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
     else {
         return
     }
-    try await ConfigChangeAudit.$authorization.withValue(authorization) {
+    try ConfigChangeAudit.$authorization.withValue(authorization) {
         try applyPackMutation(ids: ids, enabling: false)
     }
 }

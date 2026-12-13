@@ -44,7 +44,8 @@ struct ShellActionCodableTests {
             )
         )
         let filesystemObject = try jsonObject(filesystemShell)
-        object["filesystemAction"] = try #require(filesystemObject["filesystemAction"])
+        let filesystemAction: Any = try #require(filesystemObject["filesystemAction"])
+        object["filesystemAction"] = filesystemAction
         let data = try JSONSerialization.data(withJSONObject: object)
         #expect(throws: DecodingError.self) {
             _ = try JSONDecoder().decode(ShellAction.self, from: data)

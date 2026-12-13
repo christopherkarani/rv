@@ -37,7 +37,7 @@ struct RuleCommandTests {
             ownerAuthOutcome: owner, englishCompiler: compiler, output: out
         ) {
             do {
-                var command = try RuleAdd.parse(args)
+                let command = try RuleAdd.parse(args)
                 try await command.run()
             } catch let code as ExitCode {
                 exit = code.rawValue
@@ -131,7 +131,7 @@ struct RuleCommandTests {
             ownerAuthOutcome: owner, output: out
         ) {
             do {
-                var command = try RuleKeep.parse([id])
+                let command = try RuleKeep.parse([id])
                 try await command.run()
             } catch let code as ExitCode {
                 exit = code.rawValue
@@ -222,7 +222,7 @@ struct RuleCommandTests {
             ownerAuthOutcome: owner, output: out
         ) {
             do {
-                var command = try RuleUndo.parse([])
+                let command = try RuleUndo.parse([])
                 try await command.run()
             } catch let code as ExitCode {
                 exit = code.rawValue

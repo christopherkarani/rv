@@ -148,7 +148,7 @@ struct ServiceRuntimeEvaluateTests {
         defer { try? FileManager.default.removeItem(at: homeURL) }
         let home = try #require(HomeDirectory(validating: homeURL.path))
         let runtime = ServiceRuntime(home: home, allowOnceDirectory: try isolatedAllowOnceDirectory())
-        try await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
+        _ = await runtime.insertGranted(matchingView: "git reset --hard", cwd: wd("/tmp/ws"))
         let request = EvaluationRequest(
             command: ShellCommand(rawValue: "git reset --hard"),
             enabledPacks: dayOnePackIDs

@@ -106,13 +106,8 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
     ? [.define("RV_TEST_OWNER_PRESENCE", .when(configuration: .debug))]
     : []
 
-// The decision core builds warning-free: a warning there (a deprecated call,
-// an unused result, a dead branch) fails the build. Widen this list as other
-// modules reach zero warnings on both platforms.
-let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
-
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")]),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
@@ -134,12 +129,11 @@ let coreLibraryTargets: [Target] = [
         resources: [.embedInCode("Resources/providers")]
     ),
     .target(name: "RVTheme"),
-    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: warningFree),
+    .target(name: "RVEngine", dependencies: ["RVDomain"]),
     .target(
         name: "RVPacks",
         dependencies: ["RVDomain"],
-        resources: [.copy("Resources/packs")],
-        swiftSettings: warningFree
+        resources: [.copy("Resources/packs")]
     ),
     .target(
         name: "RVScan",
@@ -148,14 +142,12 @@ let coreLibraryTargets: [Target] = [
     ),
     .target(
         name: "RVPolicy",
-        dependencies: policyTargetDependencies,
-        swiftSettings: warningFree
+        dependencies: policyTargetDependencies
     ),
     .target(
         name: "RVHooks",
         dependencies: ["RVDomain"],
-        resources: [.embedInCode("Resources/hosts")],
-        swiftSettings: warningFree
+        resources: [.embedInCode("Resources/hosts")]
     ),
     .target(
         name: "RVLaya",
@@ -180,8 +172,8 @@ let coreLibraryTargets: [Target] = [
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.
-    .target(name: "RVJudgePool", dependencies: ["RVIPC", "RVIsolation"]),
-    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: warningFree),
+    .target(name: "RVJudgePool", dependencies: ["RVDomain", "RVIPC", "RVIsolation"]),
+    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"]),
     .target(name: "RVTUI", dependencies: ["RVDomain", "RVTheme", "RVPresentation"]),
     .target(
         name: "RVWorkspaceTUI",
@@ -497,3 +489,16 @@ let package = Package(
         + macOSMenuTargets + macOSMenuTestTargets,
     swiftLanguageModes: [.v6]
 )
+
+// Every Swift target builds warning-free on macOS and Linux: a warning (a
+// deprecated call, an unused result, a dead branch, a needless `await`)
+// fails the build. A deliberate exception is a `@diagnose` attribute on the
+// one declaration that needs it, naming the diagnostic group and a reason:
+//
+//     @diagnose(DeprecatedDeclaration, as: warning, reason: "no replacement before macOS 26")
+//
+// Never a module-wide flag. Group names are in the bracket the compiler
+// prints after each warning, e.g. [#DeprecatedDeclaration].
+for target in package.targets where [.regular, .executable, .test].contains(target.type) {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.treatAllWarnings(as: .error)]
+}

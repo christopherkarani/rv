@@ -3,7 +3,7 @@
 Sources/RVCLI/Commands/HiddenLinePrompt.swift 7
 Sources/RVCLI/Commands/TermCommand.swift 1
 Sources/RVCLI/Keep/LeakRewrite.swift 1
-Sources/RVCLI/Setup/SetupFlow.swift 3
+Sources/RVCLI/Setup/SetupFlow.swift 2
 Sources/RVEngine/ICUPatternEngine.swift 1
 Sources/RVIsolation/DirectHTTP.swift 1
 Sources/RVIsolation/DiskImageDirectoryEnumeration.swift 2

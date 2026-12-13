@@ -1,6 +1,7 @@
 import Foundation
 import RVIsolation
 import RVMCP
+import RVTheme
 import Testing
 @testable import RVCLI
 

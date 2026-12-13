@@ -10,7 +10,7 @@ import Synchronization
 struct AllowOnceCommandRunTests {
     @Test func redeem_missingCodePrintsUsage() async throws {
         try await withCLIProcess(environment: [:]) {
-            var command = try AllowOnceRedeem.parse([])
+            let command = try AllowOnceRedeem.parse([])
             await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
                 try await command.run()
             }
@@ -19,7 +19,7 @@ struct AllowOnceCommandRunTests {
 
     @Test func redeem_missingHome() async throws {
         try await withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceRedeem.parse(["abcdef"])
+            let command = try AllowOnceRedeem.parse(["abcdef"])
             await #expect(throws: ExitCode(1)) {
                 try await command.run()
             }
@@ -30,7 +30,7 @@ struct AllowOnceCommandRunTests {
         let home = try isolatedHome()
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
-            var command = try AllowOnceRedeem.parse(["abcdef"])
+            let command = try AllowOnceRedeem.parse(["abcdef"])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -42,11 +42,11 @@ struct AllowOnceCommandRunTests {
         let home = try isolatedHome()
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: out) {
-            var command = try AllowOnceRedeem.parse(["--json", "abcdef"])
+            let command = try AllowOnceRedeem.parse(["--json", "abcdef"])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
-            var robot = try AllowOnceRedeem.parse(["--robot", "abcdef"])
+            let robot = try AllowOnceRedeem.parse(["--robot", "abcdef"])
             await #expect(throws: ExitCode(2)) {
                 try await robot.run()
             }
@@ -60,7 +60,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .authenticated
         ) {
-            var command = try AllowOnceRedeem.parse(["ffffff"])
+            let command = try AllowOnceRedeem.parse(["ffffff"])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -83,7 +83,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .authenticated
         ) {
-            var command = try AllowOnceRedeem.parse([code.rawValue])
+            let command = try AllowOnceRedeem.parse([code.rawValue])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -108,11 +108,11 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .authenticated
         ) {
-            var first = try AllowOnceRedeem.parse([code.rawValue])
+            let first = try AllowOnceRedeem.parse([code.rawValue])
             await #expect(throws: ExitCode(2)) {
                 try await first.run()
             }
-            var second = try AllowOnceRedeem.parse([code.rawValue])
+            let second = try AllowOnceRedeem.parse([code.rawValue])
             await #expect(throws: ExitCode(2)) {
                 try await second.run()
             }
@@ -258,7 +258,7 @@ struct AllowOnceCommandRunTests {
     @Test func redeem_whitespaceCodeIsNotRedeemable() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceRedeem.parse(["   "])
+            let command = try AllowOnceRedeem.parse(["   "])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -267,11 +267,11 @@ struct AllowOnceCommandRunTests {
 
     @Test func mintAndClear_missingHome() async throws {
         try await withCLIProcess(environment: [:], stdinIsTTY: true, stdoutIsTTY: true) {
-            var mint = try AllowOnceMint.parse(["git", "status"])
+            let mint = try AllowOnceMint.parse(["git", "status"])
             await #expect(throws: ExitCode(1)) {
                 try await mint.run()
             }
-            var clear = try AllowOnceClear.parse([])
+            let clear = try AllowOnceClear.parse([])
             await #expect(throws: ExitCode(1)) {
                 try await clear.run()
             }
@@ -287,7 +287,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .authenticated, output: out
         ) {
-            var command = try AllowOnceRedeem.parse(["abcdef"])
+            let command = try AllowOnceRedeem.parse(["abcdef"])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -298,7 +298,7 @@ struct AllowOnceCommandRunTests {
     @Test func mint_missingCommand() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceMint.parse([])
+            let command = try AllowOnceMint.parse([])
             await #expect(throws: ExitCode(ExitStatus.usage.rawValue)) {
                 try await command.run()
             }
@@ -309,7 +309,7 @@ struct AllowOnceCommandRunTests {
         let home = try isolatedHome()
         let ttyOut = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: ttyOut) {
-            var tty = try AllowOnceMint.parse(["git", "status"])
+            let tty = try AllowOnceMint.parse(["git", "status"])
             await #expect(throws: ExitCode(2)) {
                 try await tty.run()
             }
@@ -317,7 +317,7 @@ struct AllowOnceCommandRunTests {
         #expect(ttyOut.stderr == "rv allow-once mint: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
         let robotOut = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: robotOut) {
-            var robot = try AllowOnceMint.parse(["--robot", "git", "status"])
+            let robot = try AllowOnceMint.parse(["--robot", "git", "status"])
             await #expect(throws: ExitCode(2)) {
                 try await robot.run()
             }
@@ -332,7 +332,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .authenticated
         ) {
-            var command = try AllowOnceMint.parse(["git", "status"])
+            let command = try AllowOnceMint.parse(["git", "status"])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -349,7 +349,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .authenticated, output: out
         ) {
-            var command = try AllowOnceMint.parse(long.split(separator: " ").map(String.init))
+            let command = try AllowOnceMint.parse(long.split(separator: " ").map(String.init))
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -367,7 +367,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .authenticated, output: out
         ) {
-            var command = try AllowOnceMint.parse(["git", "status"])
+            let command = try AllowOnceMint.parse(["git", "status"])
             await #expect(throws: ExitCode(EX_NOPERM)) {
                 try await command.run()
             }
@@ -380,9 +380,9 @@ struct AllowOnceCommandRunTests {
     @Test func list_emptyPrettyAndRobot() async throws {
         let home = try isolatedHome()
         try await withCLIProcess(home: home) {
-            var pretty = try AllowOnceList.parse([])
+            let pretty = try AllowOnceList.parse([])
             try await pretty.run()
-            var robot = try AllowOnceList.parse(["--json"])
+            let robot = try AllowOnceList.parse(["--json"])
             try await robot.run()
         }
     }
@@ -399,16 +399,16 @@ struct AllowOnceCommandRunTests {
             now: Date()
         )
         try await withCLIProcess(home: home) {
-            var pretty = try AllowOnceList.parse([])
+            let pretty = try AllowOnceList.parse([])
             try await pretty.run()
-            var robot = try AllowOnceList.parse(["--robot"])
+            let robot = try AllowOnceList.parse(["--robot"])
             try await robot.run()
         }
     }
 
     @Test func list_missingHome() async throws {
         try await withCLIProcess(environment: [:]) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             await #expect(throws: ExitCode(1)) {
                 try await command.run()
             }
@@ -419,14 +419,14 @@ struct AllowOnceCommandRunTests {
         let home = try isolatedHome()
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
-            var tty = try AllowOnceClear.parse([])
+            let tty = try AllowOnceClear.parse([])
             await #expect(throws: ExitCode(2)) {
                 try await tty.run()
             }
         }
         #expect(out.stderr == "rv allow-once clear: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var ok = try AllowOnceClear.parse([])
+            let ok = try AllowOnceClear.parse([])
             try await ok.run()
         }
     }
@@ -437,7 +437,7 @@ struct AllowOnceCommandRunTests {
         try FileManager.default.createDirectory(at: lock, withIntermediateDirectories: true)
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, output: out) {
-            var command = try AllowOnceClear.parse([])
+            let command = try AllowOnceClear.parse([])
             await #expect(throws: ExitCode(2)) {
                 try await command.run()
             }
@@ -461,7 +461,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .cancelled, output: out
         ) {
-            var command = try AllowOnceRedeem.parse([code.rawValue])
+            let command = try AllowOnceRedeem.parse([code.rawValue])
             await #expect(throws: ExitCode(EX_NOPERM)) {
                 try await command.run()
             }
@@ -485,7 +485,7 @@ struct AllowOnceCommandRunTests {
             now: Date()
         )
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
-            var command = try AllowOnceRedeem.parse([code.rawValue])
+            let command = try AllowOnceRedeem.parse([code.rawValue])
             await #expect(throws: ExitCode(EX_NOPERM)) {
                 try await command.run()
             }
@@ -501,7 +501,7 @@ struct AllowOnceCommandRunTests {
             home: home, stdinIsTTY: true, stdoutIsTTY: true,
             ownerAuthOutcome: .failed, output: out
         ) {
-            var command = try AllowOnceMint.parse(["git", "status"])
+            let command = try AllowOnceMint.parse(["git", "status"])
             await #expect(throws: ExitCode(EX_NOPERM)) {
                 try await command.run()
             }
@@ -566,7 +566,7 @@ struct AllowOnceCommandRunTests {
         #expect(parsed.contains { $0["cwd"] as? String == raw })
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             try await command.run()
         }
         let text = capture.stdout
@@ -596,7 +596,7 @@ struct AllowOnceCommandRunTests {
             invocationDisplay: tag)
         let capture = CLIOutputCapture()
         try await withCLIProcess(home: home, output: capture) {
-            var command = try AllowOnceList.parse([])
+            let command = try AllowOnceList.parse([])
             try await command.run()
         }
         let text = capture.stdout

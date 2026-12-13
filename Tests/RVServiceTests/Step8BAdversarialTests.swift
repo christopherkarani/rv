@@ -166,7 +166,7 @@ struct Step8BAdversarialTests {
         )
         _ = created
         let world = {
-            await LiveEvaluateWorld(home: home, store: grants, grants: memory, clock: { self.now })
+            LiveEvaluateWorld(home: home, store: grants, grants: memory, clock: { self.now })
         }
         let forced = ShellCommand(rawValue: "git push --force origin main")
         guard case .deny = await world().apply(command: forced, cwd: cwd).decision else {

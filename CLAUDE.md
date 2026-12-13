@@ -21,6 +21,9 @@ before claiming done. Done claims follow VERIFY.md when it exists.
   secret files, or the commit check.
 - A type two modules need belongs in the lower module (usually RVDomain).
 - Never wipe `.build` or run `swift package clean` to prove a compile.
+- Every target treats warnings as errors. Fix the warning; when it must stay,
+  put `@diagnose(Group, as: warning, reason: "...")` on that one declaration
+  (it does not reach code inside `#expect`), never a module-wide flag.
 - Spec-named symbols are constraints: report a bad name, don't rename it.
 
 Vocabulary: `CONTEXT.md` (one meaning per term).

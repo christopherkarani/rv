@@ -229,8 +229,7 @@ struct AgentTurnTests {
         case .success(.denied):
             Issue.record("second perform must not deny")
         }
-        return
-        #endif
+        #else
         try expectExecutedContained(first, matching: tree.contained)
         #expect(FileManager.default.fileExists(atPath: inside))
         let second = await executor.perform(authorization, plan: try tree.containedPlan())
@@ -246,6 +245,7 @@ struct AgentTurnTests {
         case .success(.denied):
             Issue.record("second perform must not deny")
         }
+        #endif
     }
 }
 
