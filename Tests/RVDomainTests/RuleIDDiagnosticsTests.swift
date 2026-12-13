@@ -2,7 +2,7 @@ import Testing
 @testable import RVDomain
 
 /// `RuleID`, `PackID`, `Deny` and `Decision` describe themselves in one line,
-/// so a failing `#expect` reads `deny core.git:reset-hard (…)` instead of
+/// so a failing `#expect` reads `deny core.git:reset-hard "…"` instead of
 /// nested `RVDomain.PackID(rawValue:)` dumps.
 @Suite struct RuleIDDiagnosticsTests {
     /// Seeded SplitMix64: the same ids on every run and platform.
@@ -40,25 +40,28 @@ import Testing
         #expect(PackID.coreGit.description == "core.git")
     }
 
-    /// LosslessStringConvertible law: description parses back to the same id.
-    @Test func losslessRoundTrip() {
+    /// Valid pack, nonempty pattern: the text parses back to the same id.
+    @Test func textRoundTrip() {
         let ids = Self.ruleIDs(count: 500, seed: 0x5EED)
         #expect(ids.count == 500)
         for id in ids {
-            #expect(RuleID(id.description) == id, "\(id)")
+            #expect(RuleID(rawValue: id.description) == id, "\(id)")
         }
     }
 
     @Test(arguments: ["", "core.git", "core.git:", ":reset-hard", "Core.Git:x"])
     func nonIDsDoNotParse(text: String) {
-        #expect(RuleID(text) == nil)
+        #expect(RuleID(rawValue: text) == nil)
     }
 
     @Test func decisionOneLine() {
         let deny = Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "discards work")
         #expect(Decision.allow.description == "allow")
-        #expect(Decision.deny(deny).description == "deny core.git:reset-hard (discards work)")
+        #expect(Decision.deny(deny).description == #"deny core.git:reset-hard "discards work""#)
         #expect(Decision.indeterminate(.budgetExhausted).description == "indeterminate budgetExhausted")
+        let hostile = Deny(ruleID: RuleID(pack: .coreJudge, pattern: "laya-block"), reason: "a\n\u{1B}[2Jb")
+        #expect(hostile.description.contains("\n") == false)
+        #expect(hostile.description.contains("\u{1B}") == false)
     }
 
     /// Ids are leaves in test output: no children for Swift Testing to expand.

@@ -43,7 +43,7 @@ public enum Decision: Sendable, Equatable {
 }
 
 /// One line for logs and test failures: `allow`,
-/// `deny core.git:reset-hard (discards work)`, `indeterminate budgetExhausted`.
+/// `deny core.git:reset-hard "discards work"`, `indeterminate budgetExhausted`.
 /// Not user text: hooks and the CLI word a decision through RVPresentation.
 extension Decision: CustomStringConvertible {
     public var description: String {
@@ -55,7 +55,8 @@ extension Decision: CustomStringConvertible {
     }
 }
 
-/// `core.git:reset-hard (discards work)`.
+/// `core.git:reset-hard "discards work"`. The reason is quoted and escaped:
+/// it can be judge text, so a newline or ESC must not reach a log raw.
 extension Deny: CustomStringConvertible {
-    public var description: String { "\(ruleID) (\(reason))" }
+    public var description: String { "\(ruleID) \(reason.debugDescription)" }
 }
