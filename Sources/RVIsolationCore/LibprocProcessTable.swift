@@ -3,10 +3,12 @@ import Darwin
 
 /// `ProcessTable` from libproc. These are the reads `GatewayPeerScan` made
 /// before the scan was shared with Linux, unchanged.
-struct LibprocProcessTable: ProcessTable {
-    var failedListingIsEmptySession: Bool { true }
+package struct LibprocProcessTable: ProcessTable {
+    package init() {}
 
-    func lookup(_ pid: pid_t) -> ProcessLookup {
+    package var failedListingIsEmptySession: Bool { true }
+
+    package func lookup(_ pid: pid_t) -> ProcessLookup {
         switch ProcessGroupRecovery.lookup(pid) {
         case .found(let info):
             .found(ProcessIdentity(
@@ -17,18 +19,18 @@ struct LibprocProcessTable: ProcessTable {
         }
     }
 
-    func session(of pid: pid_t) -> pid_t? {
+    package func session(of pid: pid_t) -> pid_t? {
         let session = getsid(pid)
         return session < 0 ? nil : session
     }
 
     /// Never nil: libproc's child listing reports a failure as no children.
-    func children(of pid: pid_t) -> [pid_t]? {
+    package func children(of pid: pid_t) -> [pid_t]? {
         listedPIDs(proc_listchildpids, pid)
     }
 
     /// Runtimes run as rv's user, and `proc_listpids` counts bytes.
-    func userProcesses() -> [pid_t]? {
+    package func userProcesses() -> [pid_t]? {
         let uid = getuid()
         let estimate = proc_listpids(UInt32(PROC_UID_ONLY), uid, nil, 0)
         guard estimate > 0 else { return nil }
@@ -46,7 +48,7 @@ struct LibprocProcessTable: ProcessTable {
     /// errno tells them apart. A child spawned with `CLOEXEC_DEFAULT` and no
     /// file actions has no descriptors; reading that as unreadable turned
     /// every outside spend of its placeholder into `runtimeUnverified`.
-    func holdsSocket(_ pid: pid_t, _ peer: GatewayPeer) -> Bool? {
+    package func holdsSocket(_ pid: pid_t, _ peer: GatewayPeer) -> Bool? {
         errno = 0
         let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard needed > 0 else { return Self.holdsNothing(errno) }
@@ -67,7 +69,7 @@ struct LibprocProcessTable: ProcessTable {
         error == ESRCH || error == 0 ? false : nil
     }
 
-    func executable(_ pid: pid_t) -> ProcessExecutable? {
+    package func executable(_ pid: pid_t) -> ProcessExecutable? {
         GatewayBinaryScan.executablePath(pid).map(ProcessExecutable.path)
     }
 

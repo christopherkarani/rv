@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Security
+import RVIsolationCore
 
 /// The live reads behind `BoxHelperFacts`: this user's running
 /// `rv-workspace-host` processes, each with its workspace, whether the

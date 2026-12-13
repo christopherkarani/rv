@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVIPC
 @testable import RVIsolation
+@testable import RVIsolationCore
 
 /// Scripted `ActionApprovalAsking`. No service, no XPC: drives the session
 /// park/waiter/resume machinery through its exact production seam.

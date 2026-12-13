@@ -1,6 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
+import RVIsolationCore
 
 /// Which of this user's processes stand in a mounted volume: a working
 /// folder or an open file on it. A volume someone is still in must not be

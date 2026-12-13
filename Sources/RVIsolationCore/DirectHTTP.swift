@@ -66,8 +66,8 @@ public enum DirectHTTP {
         return outcome.withLock { $0 } ?? .failed("no response")
     }
 
-    final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(
+    package final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        package func urlSession(
             _ session: URLSession, task: URLSessionTask,
             willPerformHTTPRedirection response: HTTPURLResponse,
             newRequest request: URLRequest,

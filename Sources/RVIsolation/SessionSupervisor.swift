@@ -3,6 +3,7 @@ import Darwin
 import Foundation
 import RVDomain
 import Synchronization
+import RVIsolationCore
 
 /// Seatbelt launch: persist the session, spawn into an RV process group,
 /// read a handshake byte string that only the in-sandbox wrapper can write,
@@ -1632,25 +1633,6 @@ private func visibleSessionPIDs(root: pid_t) -> Set<pid_t> {
         found.insert(member)
     }
     return found
-}
-
-/// `proc_listchildpids` and `proc_listpgrppids` return a pid count, not
-/// bytes like `proc_listpids`.
-func listedPIDs(
-    _ call: (pid_t, UnsafeMutableRawPointer?, Int32) -> Int32,
-    _ pid: pid_t
-) -> [pid_t] {
-    let capacity = 512
-    var buffer = [Int32](repeating: 0, count: capacity)
-    let listed = buffer.withUnsafeMutableBytes { raw -> Int32 in
-        guard let base = raw.baseAddress else { return -1 }
-        return call(pid, base, Int32(raw.count))
-    }
-    guard listed > 0 else { return [] }
-    let count = min(Int(listed), capacity)
-    return buffer.prefix(count).compactMap { value in
-        value > 1 ? pid_t(value) : nil
-    }
 }
 
 /// `POSIX_SPAWN_START_SUSPENDED` stops the child before its image runs.

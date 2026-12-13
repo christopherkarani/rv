@@ -9,6 +9,7 @@ import RVDomain
 import RVFileStore
 import RVPolicy
 import Synchronization
+import RVIsolationCore
 
 /// Why one CONNECT was denied. Raw values are the `egress-denials.jsonl`
 /// spellings: existing values are preserved, and the old catch-all

@@ -8,6 +8,7 @@ import Foundation
 import RVHistory
 import RVIsolation
 import Synchronization
+import RVIsolationCore
 
 /// How to start one upstream server process.
 public struct MCPUpstreamLaunch: Sendable, Equatable {

@@ -3,7 +3,7 @@
 // In-suite twin: ProcFSFuzzTests, which holds the same properties, so a
 // crash file replays there through `violations(_:)`.
 import Foundation
-@testable import RVIsolation
+@testable import RVIsolationCore
 
 @_cdecl("LLVMFuzzerTestOneInput")
 public func rvFuzzProcFS(_ data: UnsafePointer<UInt8>, _ size: Int) -> CInt {

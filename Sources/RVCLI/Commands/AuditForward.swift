@@ -14,6 +14,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVIsolationCore
 
 /// HTTP seam for `rv audit forward`.
 struct AuditForwardTransport: Sendable {

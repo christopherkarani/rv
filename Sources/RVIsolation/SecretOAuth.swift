@@ -10,6 +10,7 @@ import FoundationNetworking
 import RVDomain
 import RVFileStore
 import Synchronization
+import RVIsolationCore
 
 /// What has to happen before an `oauth` source can mint again.
 enum OAuthRecovery: String, Sendable, Equatable {
