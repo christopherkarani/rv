@@ -81,8 +81,9 @@ extension ShellPipeline {
 }
 
 /// The most hidden commands one evaluation judges, resolved spellings and
-/// substitution bodies together, nested ones included. Past it the
-/// evaluation is indeterminate (`budgetExhausted`), never allow.
+/// substitution bodies and dynamic-head readings together, nested ones
+/// included. Past it the evaluation is indeterminate (`budgetExhausted`),
+/// never allow.
 public struct HiddenCommandBudget: Sendable {
     public static let judgements = 64
     private var remaining = HiddenCommandBudget.judgements
@@ -131,7 +132,8 @@ public func judgingHiddenCommands(
 }
 
 /// `door`'s verdict on `request` with every command it hides judged by
-/// `door` too, recursively, within one `HiddenCommandBudget`.
+/// `door` too, recursively, within one `HiddenCommandBudget` that each
+/// dynamic-head reading spends from as well.
 public func judgingHiddenCommands(
     _ request: EvaluationRequest,
     door: (EvaluationRequest) -> EvaluationResult
@@ -141,6 +143,7 @@ public func judgingHiddenCommands(
         judgingHiddenCommands(
             door(request), command: request.command,
             door: { reading in
+                guard hidden.spend() else { return HiddenCommandBudget.spent(reading) }
                 var next = request
                 next.command = reading
                 return door(next)

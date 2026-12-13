@@ -22,9 +22,8 @@ struct DynamicHeadTests {
         "${PAGER:-less} README.md",
         "$(which python3) -m pytest",
         "\"$(npm bin)/eslint\" src",
-        "`npm bin`/eslint .",
         "$SHELL -lc 'echo ready'",
-        "$X src/old.txt",
+        "\"$(command -v node)\" scripts/build.js",
         "d=src; ls $d",
     ]
 
@@ -61,7 +60,39 @@ struct DynamicHeadTests {
         "( mt2=-D; git branch $mt2 feature\n)",
         "$EDITOR notes.md && cp a /etc/x",
         "$(npm bin)/rm -rf ~",
+        "$EDITOR && rm Documents/thesis.docx",
+        "$EDITOR 'rm ~/Documents/thesis.docx'",
+        "$SHELL -c 'rm -rf ~'",
+        "${PAGER:-rm} -rf ~",
+        "$(which git) pf",
+        "$(which node) -e \"require('fs').rmSync('/Users/me/x')\"",
     ]
+
+    /// A head nothing names keeps the filesystem reader's stop: it could
+    /// be any program, `eval` and `cd` included, or split into another
+    /// command.
+    static let unnamed: [String] = [
+        "$X src/old.txt",
+        "$(echo eval) 'rm ~/Documents/thesis.docx'",
+        "$SH 'rm ~/x'",
+        "$(echo cd) && rm Documents/thesis.docx",
+        "$(printf diskutil) eraseDisk APFS X disk2",
+        "$CLAUDE --dangerously-skip-permissions -p x",
+        "$D/eslint src",
+        "`npm bin`/eslint .",
+        "X=git; $X pf",
+        "export EDITOR=diskutil; $EDITOR eraseDisk APFS X disk2",
+        "source ./env.sh; $EDITOR eraseDisk APFS X disk2",
+        "cd sub && $EDITOR notes.md",
+        "${EDITOR:=rm} notes.md",
+    ]
+
+    @Test(arguments: unnamed)
+    func anUnnamedHeadStillStops(command: String) throws {
+        let harness = try StressHarness.dayOne()
+        let result = try Self.door(harness, command)
+        #expect(result.decision != .allow, "\(describeDecision(result)): \(command.debugDescription)")
+    }
 
     @Test(arguments: hidden)
     func aHiddenStopStillStops(command: String) throws {
@@ -70,12 +101,13 @@ struct DynamicHeadTests {
         #expect(result.decision != .allow, "\(describeDecision(result)): \(command.debugDescription)")
     }
 
-    /// The grant key stays the written line; the reading that stopped is
-    /// named for the lean cut rules.
-    @Test func aReadingKeepsTheWrittenMatchingView() throws {
+    /// The grant key stays the written line, and the verdict is reported
+    /// on it, so the lean cut rules see the head they cannot name.
+    @Test func aReadingKeepsTheWrittenLine() throws {
         let harness = try StressHarness.dayOne()
         let result = try Self.door(harness, "$X reset --hard")
+        #expect(result.decision != .allow)
         #expect(result.matchingView == Normalize.matchingView(of: "$X reset --hard"))
-        #expect(result.judgedText == ShellCommand(rawValue: "git reset --hard"))
+        #expect(result.judgedText == nil)
     }
 }
