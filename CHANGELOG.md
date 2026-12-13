@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Fixed
+
+- A database client's heredoc no longer hides the client's own shell escapes. `mysql <<EOF` holding `system rm -rf ~` (also `\!`, `pager`; psql `\!` and `\g |cmd`; sqlite and duckdb `.shell`, `.system`, `.output |cmd`; sqlcmd `!!`) is judged as the command it runs. Plain SQL in a heredoc still runs without a stop. Escapes rv cannot read (`.load`, `COPY … PROGRAM`, mongo program runners) stop.
+
 ## [0.3.2] - 2026-12-13
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.1.

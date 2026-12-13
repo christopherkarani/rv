@@ -27,8 +27,12 @@ public func selfProtectionLaunchView(_ raw: String) -> String {
           let range = heredoc.bodyRange
     else { return raw }
     let body = raw[range]
-    let blanked = heredoc.delimiterQuoted
+    var blanked = heredoc.delimiterQuoted
         ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(String(body))
+    // A database client's shell escapes (`system rv disable`) launch commands.
+    if let escapes = heredocClientEscapeLines(header: heredoc.header, body: String(body)), escapes.isEmpty == false {
+        blanked += "\n" + escapes.joined(separator: "\n")
+    }
     let view = raw.replacingCharacters(in: range, with: blanked)
     if startsShellOnStdin(raw) { return raw }
     let launched = followingFindExec(launchedCommandHeads(view))
