@@ -39,10 +39,6 @@ func workspacePathIdentity(_ path: String) -> WorkspacePathIdentity? {
     )
 }
 
-private final class MountStatBox: @unchecked Sendable {
-    var info = statfs()
-}
-
 struct WorkspaceMountFacts: Equatable {
     var source: String
     var point: String
@@ -62,23 +58,24 @@ func workspaceMountFacts(_ path: String) -> WorkspaceMountFacts? {
     case .limited(let left):
         limit = left
     }
-    let box = MountStatBox()
-    let ok = diskImageWaitForStat(allowance: limit) {
-        path.withCString { statfs($0, &box.info) == 0 }
-    }
-    guard ok == true else { return nil }
-    let info = box.info
-    let source = withUnsafePointer(to: info.f_mntfromname) {
-        $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: info.f_mntfromname)) {
-            String(cString: $0)
+    let target = path
+    let facts = diskImageValue(perform: { diskImageWaitForStat(allowance: limit, stat: $0) }) {
+        () -> WorkspaceMountFacts? in
+        var info = statfs()
+        guard target.withCString({ statfs($0, &info) }) == 0 else { return nil }
+        let source = withUnsafePointer(to: info.f_mntfromname) {
+            $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: info.f_mntfromname)) {
+                String(cString: $0)
+            }
         }
-    }
-    let point = withUnsafePointer(to: info.f_mntonname) {
-        $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: info.f_mntonname)) {
-            String(cString: $0)
+        let point = withUnsafePointer(to: info.f_mntonname) {
+            $0.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: info.f_mntonname)) {
+                String(cString: $0)
+            }
         }
+        return WorkspaceMountFacts(source: source, point: point)
     }
-    return WorkspaceMountFacts(source: source, point: point)
+    return facts ?? nil
 }
 
 func workspaceMountSource(_ path: String) -> String? {

@@ -31,7 +31,7 @@ enum NestedAgentLaunch {
 
     static func launchesUnprompted(_ command: String) -> Bool {
         let texts = [command] + ObserveShellPayloads.payloads(command)
-        return texts.flatMap(shellChainSegments).contains { segment in
+        return texts.flatMap { shellChainSegments($0) }.contains { segment in
             unprompted(words(segment))
         }
     }
