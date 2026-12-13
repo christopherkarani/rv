@@ -70,6 +70,7 @@ public func resolvingArithmeticLiterals(_ command: ShellCommand) -> ShellCommand
     for name in numbers {
         let escaped = NSRegularExpression.escapedPattern(for: name)
         guard raw.range(of: #"\bfor\s+"# + escaped + #"\b"#, options: .regularExpression) == nil,
+              // swallow: no regex leaves this name unresolved, as for any unproven name
               let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_$])"# + escaped + #"=([0-9]+)(?![0-9])"#)
         else { continue }
         let found = regex.matches(in: raw, range: NSRange(raw.startIndex..., in: raw))
@@ -119,6 +120,7 @@ func arithmeticIsStatic(_ body: String, numbers: Set<String>) -> Bool {
         of: #"\$\{([A-Za-z_][A-Za-z0-9_]*)\}"#, with: " $1 ", options: .regularExpression)
     text = text.replacingOccurrences(of: #"\$([A-Za-z_][A-Za-z0-9_]*)"#, with: " $1 ", options: .regularExpression)
     guard text.contains(where: { "$`'\"[]#\\{}".contains($0) }) == false else { return false }
+    // swallow: no regex means not proven static, which keeps the command checked
     guard let regex = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*"#) else {
         return false
     }
@@ -172,6 +174,7 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
     }
     let whole = #"^(?:export\s+)?(?:"# + name + #"=(?:[0-9]+|\$\(date \+%s\))(?:\s+|$))+$"#
     guard firstMatch(whole, in: piece) != nil,
+          // swallow: no regex proves no assignment, so no name is treated as a number
           let regex = try? NSRegularExpression(pattern: "(" + name + #")=([0-9]+|\$\(date \+%s\))"#)
     else { return [] }
     var found: [(String, Int, Bool)] = []
@@ -185,6 +188,7 @@ private func numberAssignments(_ piece: String, loopsOK: Bool) -> [(String, Int,
 }
 
 private func firstMatch(_ pattern: String, in text: String) -> NSTextCheckingResult? {
+    // swallow: no regex is no match, which proves nothing
     (try? NSRegularExpression(pattern: pattern))?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text))
 }
 
