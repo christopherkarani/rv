@@ -75,10 +75,25 @@ def ratchet(name: str, header: str, counts: dict[str, int], limit_unlisted: int,
 
 # ─── file-lines: thermo-nuclear rule "no Swift file over 1000 lines" ─────────
 
+FILE_LINES_CAP = 800
+
+
 def check_file_lines(rebaseline: bool) -> list[str]:
     counts = {rel(p): sum(1 for _ in p.open(encoding="utf-8", errors="replace")) for p in swift_files(SOURCES)}
-    errs = ratchet("file-lines", "Sources/**/*.swift over 1000 lines", counts, 1000, rebaseline)
-    return [e + " — split the file by responsibility; do not grow a listed file" for e in errs]
+    header = f"Sources/**/*.swift over {FILE_LINES_CAP} lines"
+    errs = ratchet("file-lines", header, counts, FILE_LINES_CAP, rebaseline, admit_new=False)
+    errs = [e + " — split the file by responsibility; do not grow a listed file" for e in errs]
+    if rebaseline:
+        return errs
+    # Ratchet down: a listed file that shrank, fell under the cap, or is gone
+    # must leave the baseline, so the headroom can't be spent again later.
+    for path, allowed in sorted(read_baseline("file-lines").items()):
+        n = counts.get(path)
+        if n is None:
+            errs.append(f"{path}: listed in file-lines.baseline but no longer exists — run: python3 Scripts/agent-rules.py file-lines --rebaseline")
+        elif n < allowed:
+            errs.append(f"{path}: {n} lines, baseline says {allowed} — lower it: python3 Scripts/agent-rules.py file-lines --rebaseline")
+    return errs
 
 
 # ─── unsafe-concurrency: every escape hatch states its invariant ────────────
