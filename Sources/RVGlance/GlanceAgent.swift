@@ -78,6 +78,6 @@ public enum GlanceClock {
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         let hour = parts.hour ?? 0
         let minute = parts.minute ?? 0
-        return String(format: "%02d:%02d", hour, minute)
+        return hour.paddedDigits(width: 2) + ":" + minute.paddedDigits(width: 2)
     }
 }
