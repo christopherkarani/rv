@@ -1,0 +1,29 @@
+# `filter-count` sites per module (only goes down)
+# path count  (may shrink, never grow; regenerate with --rebaseline)
+RVCLI 21
+RVCLITests 12
+RVCorpusTests 1
+RVDomain 3
+RVEngine 3
+RVGlance 2
+RVGlanceTests 1
+RVHistory 1
+RVHooksTests 5
+RVIsolation 11
+RVIsolationTests 34
+RVJudgePoolTests 4
+RVLayaTests 4
+RVMCP 6
+RVMCPTests 20
+RVPacksTests 1
+RVPolicy 2
+RVPolicyTests 7
+RVPresentation 9
+RVService 10
+RVServiceTests 16
+RVTUI 1
+RVTUITests 5
+RVTerm 8
+RVTermTests 1
+RVWorkspaceTUI 2
+RVWorkspaceTUITests 1

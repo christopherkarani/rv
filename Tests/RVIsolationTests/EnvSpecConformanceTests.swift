@@ -1,5 +1,6 @@
 import Testing
 @testable import RVIsolation
+import Foundation
 
 // Conformance corpus adapted from Varlock's env-spec-parser tests
 // (packages/env-spec-parser/test/*.test.ts; MIT License, Copyright (c) 2026 DMNO Inc.).

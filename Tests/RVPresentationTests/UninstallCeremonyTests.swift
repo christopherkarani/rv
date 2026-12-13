@@ -1,5 +1,6 @@
 import Testing
 @testable import RVPresentation
+import RVDomain
 
 @Test func uninstallCeremony_alreadyClean_singleCloser() {
     let frames = uninstallCeremonyFrames(.alreadyClean(occupied: []))

@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVCLI
+import RVPresentation
 
 /// `CommandVocabulary` names every command rv has, and nothing a person
 /// reads names a command it does not: the parser, every help page, the

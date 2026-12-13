@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 import RVIPC
 @testable import RVCLI
+import RVDomain
 
 /// `ServiceClient.liveEvents` against the answers a real rvd gives,
 /// through the client's own send path (no hand-decoding).

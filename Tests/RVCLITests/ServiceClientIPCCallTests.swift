@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVIPC
 @testable import RVCLI
+import RVHooks
 
 @Suite(.timeLimit(.minutes(5)))
 struct ServiceClientIPCCallTests {

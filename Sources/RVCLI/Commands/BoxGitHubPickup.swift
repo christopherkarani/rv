@@ -1,5 +1,6 @@
 import Foundation
 import RVFileStore
+import RVIsolation
 
 /// `rv claude|codex|agy` takes the user's existing GitHub login the way
 /// it takes their MCP servers (zero setup, decided 2026-12-09): when rv
