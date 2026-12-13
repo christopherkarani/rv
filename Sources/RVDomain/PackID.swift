@@ -82,3 +82,10 @@ extension Unicode.Scalar {
         isLowercaseASCIILetter || (48...57).contains(value) || self == "_"
     }
 }
+
+/// The pack name (`core.git`). Diagnostic text; see `RuleID`.
+extension PackID: CustomStringConvertible, CustomReflectable {
+    public var description: String { rawValue }
+
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
