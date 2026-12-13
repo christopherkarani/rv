@@ -14,14 +14,9 @@ public enum StopReach: Sendable, Equatable {
     /// Unlock once at most: it rewrites or pushes to a shared remote branch.
     case rewritesShared
 
-    /// `core.git` rules whose command throws away work git never kept.
-    static let workLosingGitRules: Set<String> = [
-        "reset-hard", "reset-merge", "checkout-discard", "checkout-ref-discard",
-        "restore-worktree", "restore-worktree-explicit", "clean-force", "stash-clear",
-    ]
-
     public init(rule: RuleID) {
-        if rule.pack == .coreGit, Self.workLosingGitRules.contains(rule.pattern) {
+        let effects = RuleEffect.of(rule)
+        if effects.contains(.losesUncommittedWork) {
             self = .losesWork
             return
         }
@@ -37,13 +32,7 @@ public enum StopReach: Sendable, Equatable {
                 break
             }
         }
-        // Any pack's force push (`core.git:push-force-long`,
-        // `strict_git:push-force-any`) or push to a shared branch
-        // (`strict_git:push-main`).
-        let pattern = rule.pattern
-        if pattern.contains("push-force") || pattern.contains("force-push") || pattern.hasPrefix("push-main")
-            || pattern.hasPrefix("push-master") || pattern.hasPrefix("push-mirror")
-        {
+        if effects.contains(.forcePush) || effects.contains(.pushesSharedBranch) {
             self = .rewritesShared
             return
         }

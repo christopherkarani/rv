@@ -264,14 +264,13 @@ private func secretBehind(
 /// archives first, `dd if=` reads, `mv` moves the secret somewhere
 /// readable) gives way to the `core.secrets` pin.
 private func destroysWithoutCopying(_ ruleID: RuleID, command: ShellCommand) -> Bool {
-    guard ruleID.pack == PackID(rawValue: "core.filesystem") else { return false }
-    let name = ruleID.pattern
-    if name.hasPrefix("find-delete-") {
+    let effects = RuleEffect.of(ruleID)
+    guard effects.contains(.destroysOperandOnly) else { return false }
+    if effects.contains(.findSelectsOperand) {
         // `-exec`/`-ok` run another command on what find selects.
         return ["-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls"].allSatisfy { command.rawValue.contains($0) == false }
     }
-    return name.hasPrefix("rm-") || name.hasPrefix("unlink-") || name.hasPrefix("shred-")
-        || name.hasPrefix("truncate-zero-")
+    return true
 }
 
 /// rv's own config folder: deleting or writing it behind a pack deny is
@@ -305,7 +304,7 @@ extension SecretPathDecider {
     /// unquoted option value or a redirect that hits never qualifies. The
     /// caller adds the single-segment condition.
     fileprivate func isGlobOnlyQueryOperand(_ command: ShellCommand, deniedBy ruleID: RuleID) -> Bool {
-        guard ruleID.pack.rawValue.hasPrefix("database.") else { return false }
+        guard ruleID.pack.isIn(namespace: "database") else { return false }
         var words = rawShellWords(command.rawValue)[...]
         while let first = words.first, first.redirect == false, isShellAssignment(first.text) { words = words.dropFirst() }
         guard let head = words.first, head.redirect == false,

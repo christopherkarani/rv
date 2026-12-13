@@ -584,6 +584,37 @@ def check_one_json_type(rebaseline: bool) -> list[str]:
     return []
 
 
+# ─── rule-name-sniff: a rule's meaning is a type, not its name ──────────────
+# Bad:   if rule.pattern.contains("push-force") || rule.pattern.hasPrefix("push-main") { … }
+#        guard ruleID.pack.rawValue.hasPrefix("database.") else { … }
+# Good:  if RuleEffect.of(rule).contains(.forcePush) { … }
+#        guard ruleID.pack.isIn(namespace: "database") else { … }
+# A renamed rule, or a custom pack that names one differently, silently
+# changes what a substring test decides. Add a case to RuleEffect
+# (Sources/RVDomain/RuleEffect.swift) and list the bundled rules there.
+
+RULE_NAME_SNIFF = re.compile(
+    r"\b(?:pattern|patternName|pack|packID)(?:\.rawValue)?\.(?:hasPrefix|hasSuffix|contains)\(\s*\""
+)
+RULE_NAME_HOME = "Sources/RVDomain/RuleEffect.swift"
+
+
+def check_rule_name_sniff(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(SOURCES):
+        if rel(p) == RULE_NAME_HOME:
+            continue
+        n = sum(1 for line in p.read_text(encoding="utf-8", errors="replace").splitlines()
+                if RULE_NAME_SNIFF.search(code_part(line)))
+        if n:
+            counts[rel(p)] = n
+    errs = ratchet("rule-name-sniff", "substring tests on rule pattern / pack names outside RuleEffect.swift",
+                   counts, 0, rebaseline, admit_new=False)
+    advice = (" — ask RuleEffect.of(rule).contains(.forcePush) (or PackID.isIn(namespace:) / isRVOwned)"
+              " instead of rule.pattern.contains(\"push-force\"); add a RuleEffect case if none fits")
+    return [e + advice for e in errs]
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -600,6 +631,7 @@ CHECKS = {
     "unsafe-kept": check_unsafe_kept,
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
+    "rule-name-sniff": check_rule_name_sniff,
 }
 
 
