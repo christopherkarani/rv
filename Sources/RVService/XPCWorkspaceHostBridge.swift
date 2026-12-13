@@ -163,7 +163,7 @@ enum XPCWorkspaceHostBridge {
         guard liveness.isLive else { throw LiveWorkspaceHostError.disconnected }
         let bytes = try JSONEncoder().encode(reference)
         return try await withCheckedThrowingContinuation { continuation in
-            let pending = HostValidityPending(continuation)
+            let pending = OnceResume(continuation)
             let request = xpc_dictionary_create_empty()
             HostBridgeWire.set(bytes, key: HostBridgeWire.validityKey, on: request)
             xpc_connection_send_message_with_reply(connection.object, request, nil) { reply in
@@ -175,10 +175,10 @@ enum XPCWorkspaceHostBridge {
                     guard current == peer else { throw LiveWorkspaceHostError.peerMismatch }
                     return try Self.validityResult(from: reply)
                 }
-                pending.finish(value)
+                pending.resume(with: value)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-                pending.finish(.failure(LiveWorkspaceHostError.validityRPCFailed))
+                pending.resume(with: .failure(LiveWorkspaceHostError.validityRPCFailed))
             }
         }
     }
@@ -194,7 +194,7 @@ enum XPCWorkspaceHostBridge {
         guard liveness.isLive else { throw LiveWorkspaceHostError.disconnected }
         let bytes = try JSONEncoder().encode(request)
         return try await withCheckedThrowingContinuation { continuation in
-            let pending = HostPreparePending(continuation)
+            let pending = OnceResume(continuation)
             let message = xpc_dictionary_create_empty()
             HostBridgeWire.set(bytes, key: HostBridgeWire.prepareKey, on: message)
             xpc_connection_send_message_with_reply(connection.object, message, nil) { reply in
@@ -209,10 +209,10 @@ enum XPCWorkspaceHostBridge {
                     }
                     return try JSONDecoder().decode(HostPrepareResponseDTO.self, from: data)
                 }
-                pending.finish(value)
+                pending.resume(with: value)
             }
             DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
-                pending.finish(.failure(LiveWorkspaceHostError.prepareRPCFailed))
+                pending.resume(with: .failure(LiveWorkspaceHostError.prepareRPCFailed))
             }
         }
     }
@@ -231,7 +231,7 @@ enum XPCWorkspaceHostBridge {
         guard liveness.isLive else { throw LiveWorkspaceHostError.disconnected }
         let bytes = try JSONEncoder().encode(request)
         return try await withCheckedThrowingContinuation { continuation in
-            let pending = HostRedeemPending(continuation)
+            let pending = OnceResume(continuation)
             let message = xpc_dictionary_create_empty()
             HostBridgeWire.set(bytes, key: HostBridgeWire.redeemKey, on: message)
             xpc_connection_send_message_with_reply(connection.object, message, nil) { reply in
@@ -246,62 +246,14 @@ enum XPCWorkspaceHostBridge {
                     }
                     return try JSONDecoder().decode(HostRedeemResponseDTO.self, from: data)
                 }
-                pending.finish(value)
+                pending.resume(with: value)
             }
             DispatchQueue.global().asyncAfter(
                 deadline: .now() + Double(HostBridgeWire.redeemTimeoutSeconds)
             ) {
-                pending.finish(.failure(LiveWorkspaceHostError.redeemRPCFailed))
+                pending.resume(with: .failure(LiveWorkspaceHostError.redeemRPCFailed))
             }
         }
-    }
-}
-
-private final class HostValidityPending: Sendable {
-    private let continuation: Mutex<CheckedContinuation<AgentPrincipalValidity?, any Error>?>
-    init(_ value: CheckedContinuation<AgentPrincipalValidity?, any Error>) {
-        continuation = Mutex(value)
-    }
-    func finish(_ result: Result<AgentPrincipalValidity?, any Error>) {
-        let pending = continuation.withLock { value in
-            let current = value
-            value = nil
-            return current
-        }
-        pending?.resume(with: result)
-    }
-}
-
-private final class HostPreparePending: Sendable {
-    private let continuation: Mutex<CheckedContinuation<HostPrepareResponseDTO, any Error>?>
-    init(_ value: CheckedContinuation<HostPrepareResponseDTO, any Error>) {
-        continuation = Mutex(value)
-    }
-    func finish(_ result: Result<HostPrepareResponseDTO, any Error>) {
-        let pending = continuation.withLock { value in
-            let current = value
-            value = nil
-            return current
-        }
-        pending?.resume(with: result)
-    }
-}
-
-/// Once-resume guard for the redeem reverse-RPC: whichever of the reply
-/// handler or the timeout fires first wins; the loser is dropped. Internal
-/// for the resume-once unit test.
-final class HostRedeemPending: Sendable {
-    private let continuation: Mutex<CheckedContinuation<HostRedeemResponseDTO, any Error>?>
-    init(_ value: CheckedContinuation<HostRedeemResponseDTO, any Error>) {
-        continuation = Mutex(value)
-    }
-    func finish(_ result: Result<HostRedeemResponseDTO, any Error>) {
-        let pending = continuation.withLock { value in
-            let current = value
-            value = nil
-            return current
-        }
-        pending?.resume(with: result)
     }
 }
 #endif

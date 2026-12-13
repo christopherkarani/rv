@@ -52,7 +52,7 @@ package final class LiveCompileSet: Sendable {
         var custom: CustomPackScan = .empty
     }
 
-    private let state: UnfairLock<State>
+    private let state: Locked<State>
     /// The bundled snapshots, or the provided ones (tests).
     private let snapshots: [PackSnapshot]
     /// Whether the owner's custom packs join `snapshots`: only when the
@@ -97,7 +97,7 @@ package final class LiveCompileSet: Sendable {
         self.uptimeNanoseconds = uptimeNanoseconds
         self.judge = judge
         self.corePacksReady = session.corePacksReady
-        self.state = UnfairLock(State(
+        self.state = Locked(State(
             catalog: catalog,
             door: GatedEvaluate(session, judge: judge),
             compiledPackIDs: session.compiledPackIDs,

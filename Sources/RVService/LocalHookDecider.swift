@@ -272,7 +272,7 @@ package struct LocalHookDecider: Sendable {
         let home = self.home
         let ledger = LedgerHost.hook(host)
         // The shell stop's inputs, kept for its safer-command vet.
-        let shellInputs = UnfairLock<EvaluationInputs?>(nil)
+        let shellInputs = Locked<EvaluationInputs?>(nil)
         let world = HookEvaluateWorld(
             // One id per call, minted before evaluation: the ledger row
             // `performBounded` writes and the decision-log row share it.
@@ -372,7 +372,7 @@ private final class LocalHookProbe: JudgePort, Sendable {
         var decisionRow: DecisionRecord?
     }
 
-    private let state = UnfairLock(State())
+    private let state = Locked(State())
     private let asker: LocalJudgeAsker
 
     init(asker: LocalJudgeAsker) {
@@ -495,7 +495,7 @@ private final class LocalJudgeAsker: Sendable {
     private let client: (any JudgeClient)?
     private let started: ContinuousClock.Instant
     private let localDeadline: Duration
-    private let asked = UnfairLock<Asked?>(nil)
+    private let asked = Locked<Asked?>(nil)
 
     init(client: (any JudgeClient)?, started: ContinuousClock.Instant, localDeadline: Duration) {
         self.client = client

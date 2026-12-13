@@ -65,18 +65,18 @@ package enum CustomPackDirectory {
     private static let maxFiles = CustomPackLimits.maxPacks * 4
 
     /// Validated results by path, reused while the file's stat is the same.
-    private static let cache = UnfairLock<[String: (CustomPackScan.Stamp, Result<PackDocument, CustomPackProblem>)]>([:])
+    private static let cache = Locked<[String: (CustomPackScan.Stamp, Result<PackDocument, CustomPackProblem>)]>([:])
 
     /// Recovered keywords by path while the folder itself is refused, so a
     /// group-writable folder does not re-read every file on every evaluate.
-    private static let folderRefusedKeywords = UnfairLock<[String: (CustomPackScan.Stamp, [String])]>([:])
+    private static let folderRefusedKeywords = Locked<[String: (CustomPackScan.Stamp, [String])]>([:])
 
     /// The keywords each pack last loaded with, for this process. A pack
     /// that later fails without readable keywords (a syntax error, over
     /// 64 KB, a symlink, past the file cap, or gone) still stands in with
     /// these, so an enabled one keeps stopping its commands. Keyed by the
     /// packs folder, then the pack id.
-    private static let lastGoodKeywords = UnfairLock<[String: [PackID: [String]]]>([:])
+    private static let lastGoodKeywords = Locked<[String: [PackID: [String]]]>([:])
 
     /// Records what loaded and fills in remembered keywords for what did
     /// not: a refusal with none, a file past `maxFiles`, or a file gone.
@@ -264,7 +264,7 @@ package enum PackLibraries {
         return index
     }
 
-    private static let indexCache = UnfairLock<PackIndex?>(nil)
+    private static let indexCache = Locked<PackIndex?>(nil)
 
     /// The custom packs folder for a door, or nil with no home or no index.
     package static func scan(home: HomeDirectory?) -> CustomPackScan {

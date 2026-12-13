@@ -16,7 +16,7 @@ import RVPolicy
 /// a corrupt compile cache). The packs-only floor would make that an
 /// unjudged allow. Doctor's `judgePool` check names the load failure.
 extension JudgeRuntime {
-    private static let clientBox = UnfairLock<(any JudgeClient)?>(nil)
+    private static let clientBox = Locked<(any JudgeClient)?>(nil)
 
     /// The pool client rvd binds at startup on macOS. Nil keeps the
     /// in-process judge (CLI, tests, Linux).

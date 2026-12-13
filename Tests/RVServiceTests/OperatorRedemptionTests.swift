@@ -5,6 +5,7 @@ import Synchronization
 import Testing
 @testable import RVIsolation
 @testable import RVService
+import RVXPC
 
 /// Ceremony redemption against a closure-backed host registry: consume-once,
 /// exact-registration binding, single commit, bounded outcomes, and the
@@ -618,17 +619,17 @@ struct OperatorRedemptionTests {
         // Reply racing timeout: the first finish wins, the second is
         // dropped. A double resume would trap and fail the test.
         let won: HostRedeemResponseDTO = try await withCheckedThrowingContinuation { continuation in
-            let pending = HostRedeemPending(continuation)
-            pending.finish(.success(HostRedeemResponseDTO(
+            let pending = OnceResume(continuation)
+            pending.resume(with: .success(HostRedeemResponseDTO(
                 accepted: true, runtimeSessionID: UUID(), agentInstanceID: UUID())))
-            pending.finish(.failure(LiveWorkspaceHostError.redeemRPCFailed))
+            pending.resume(with: .failure(LiveWorkspaceHostError.redeemRPCFailed))
         }
         #expect(won.accepted == true)
         await #expect(throws: LiveWorkspaceHostError.redeemRPCFailed) {
             let _: HostRedeemResponseDTO = try await withCheckedThrowingContinuation { continuation in
-                let pending = HostRedeemPending(continuation)
-                pending.finish(.failure(LiveWorkspaceHostError.redeemRPCFailed))
-                pending.finish(.success(HostRedeemResponseDTO(
+                let pending = OnceResume(continuation)
+                pending.resume(with: .failure(LiveWorkspaceHostError.redeemRPCFailed))
+                pending.resume(with: .success(HostRedeemResponseDTO(
                     accepted: false, error: .unknown)))
             }
         }

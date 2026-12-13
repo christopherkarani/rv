@@ -190,7 +190,7 @@ struct SaferCommandModeTests {
 
 /// A judge that counts its calls and answers unavailable.
 private final class CountingJudge: JudgePort, Sendable {
-    private let count = UnfairLock(0)
+    private let count = Locked(0)
     var calls: Int { count.withLock { $0 } }
 
     func judge(_ call: JudgeCall) -> JudgeRuntime.JudgeRun {
