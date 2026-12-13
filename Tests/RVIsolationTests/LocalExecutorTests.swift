@@ -213,9 +213,7 @@ struct LocalExecutorTests {
             fingerprint: "shell:local-executor:contained-in",
             plan: try tree.containedPlan()
         )
-        guard let result = try await runContainedOrRefuseOnLinux(executable, absentPath: inside) else {
-            return
-        }
+        let result = try await runContainedOrRefuseOnLinux(executable, absentPath: inside)
         #expect(result.exitStatus == 0)
         #expect(FileManager.default.fileExists(atPath: inside))
         expectContainedPlatform(result.established, matching: tree.contained)
@@ -235,9 +233,7 @@ struct LocalExecutorTests {
             fingerprint: "shell:local-executor:contained-out",
             plan: try tree.containedPlan()
         )
-        guard let result = try await runContainedOrRefuseOnLinux(executable, absentPath: outside) else {
-            return
-        }
+        let result = try await runContainedOrRefuseOnLinux(executable, absentPath: outside)
         #expect(result.exitStatus != 0)
         #expect(FileManager.default.fileExists(atPath: outside) == false)
         expectContainedPlatform(result.established, matching: tree.contained)
@@ -373,9 +369,7 @@ struct LocalExecutorTests {
         let pending = try requirePendingReviewAsk(action)
         let allowed = try requireResolvedAllowOnce(pending)
         let executable = try requireExecutable(allowed, plan: try tree.containedPlan())
-        guard let result = try await runContainedOrRefuseOnLinux(executable, absentPath: inside) else {
-            return
-        }
+        let result = try await runContainedOrRefuseOnLinux(executable, absentPath: inside)
         #expect(result.exitStatus == 0)
         #expect(FileManager.default.fileExists(atPath: inside))
         expectContainedPlatform(result.established, matching: tree.contained)
@@ -419,12 +413,12 @@ private func runContainedOrRefuseOnLinux(
     _ executable: ExecutableAction,
     executor: LocalExecutor = LocalExecutor(),
     absentPath: String
-) async throws -> IsolatedRunResult? {
+) async throws -> IsolatedRunResult {
     do {
         let result = try await executor.run(executable)
         #if os(Linux)
         Issue.record("Linux contained launch must be refused, got exit \(result.exitStatus)")
-        return nil
+        try Test.cancel("the contained run needs the macOS cage")
         #else
         return result
         #endif
@@ -432,7 +426,7 @@ private func runContainedOrRefuseOnLinux(
         #if os(Linux)
         #expect(error == .applyFailed(.containedGuaranteesUnsupported))
         #expect(FileManager.default.fileExists(atPath: absentPath) == false)
-        return nil
+        try Test.cancel("the contained run needs the macOS cage; this host refused it")
         #else
         throw error
         #endif

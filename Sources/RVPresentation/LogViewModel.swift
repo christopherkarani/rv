@@ -415,7 +415,7 @@ public struct LogViewModel: Equatable, Sendable {
 
     static func timeLabel(_ time: Date, calendar: Calendar) -> String {
         let parts = calendar.dateComponents([.hour, .minute], from: time)
-        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        return (parts.hour ?? 0).paddedDigits(width: 2) + ":" + (parts.minute ?? 0).paddedDigits(width: 2)
     }
 
     /// `Sat 21 Nov`, in English whatever the locale, like the rest of rv.

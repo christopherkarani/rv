@@ -217,11 +217,13 @@ struct BoxTurnControlTests {
 
     // MARK: the real guest script, through the Mac's argv and parsers
 
-    @Test func theGuestsRealAnswersReadAsTheMacExpects() throws {
+    @Test(.enabled(
+        if: ["/usr/bin/git", "/usr/bin/flock"].allSatisfy(FileManager.default.isExecutableFile(atPath:)),
+        "needs /usr/bin/git and /usr/bin/flock"))
+    func theGuestsRealAnswersReadAsTheMacExpects() throws {
         let here = URL(fileURLWithPath: #filePath)
         let script = here.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Packages/rv-microvm/image/guest-init/rv-box-turns").path
-        guard ["/usr/bin/git", "/usr/bin/flock"].allSatisfy(FileManager.default.isExecutableFile(atPath:)) else { return }
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("rv-turns-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: work) }
         let tree = work.appendingPathComponent("tree")

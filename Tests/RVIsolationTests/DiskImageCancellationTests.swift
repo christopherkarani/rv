@@ -1924,27 +1924,6 @@ struct DiskImageCancellationTests {
         ) == .failed)
     }
 
-    /// A parked object is released once the workers parked at its
-    /// retain time finish, instead of leaking one enumerator (and its
-    /// directory fd) per cancelled scan for the process lifetime.
-    @Test func parkedObjectIsReleasedAfterItsWorkersFinish() {
-        final class ParkMarker {}
-        weak var weakMarker: ParkMarker?
-        do {
-            let marker = ParkMarker()
-            weakMarker = marker
-            diskImageRetainAcrossPark(marker)
-        }
-        #expect(weakMarker != nil)
-        // Each further retain prunes entries whose workers finished;
-        // earlier tests' parked workers drain within this bound.
-        for _ in 0..<100 where weakMarker != nil {
-            diskImageRetainAcrossPark(ParkMarker())
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        #expect(weakMarker == nil)
-    }
-
     /// Completion wakes the waiter; 2,000 trivial syscalls must not
     /// each pay a poll interval (that was ~1.5 ms per call).
     @Test func waitForStatDoesNotPayAPollIntervalPerCall() {

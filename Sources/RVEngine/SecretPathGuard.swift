@@ -1,7 +1,11 @@
 import RVDomain
 
 enum SecretPathGuard {
-    static let candidateCap = 64
+    /// Path candidates one segment scans in full. A perf bound, not a
+    /// policy: an agent that reads, greps or copies a long file list (60,
+    /// 200 notes) is scanned operand by operand; only past this many does
+    /// the scan stop and the command fail closed (`operand-overflow`).
+    static let candidateCap = 1_024
 
     /// Synthetic ruleID for commands whose operand count makes them
     /// unverifiable: more path candidates exist than `candidateCap` scans.
@@ -232,7 +236,7 @@ enum SecretPathGuard {
         // C1: lex via the shared pipeline, then route on the head word. The
         // args array is built manually (not via Argv(tokens:)) so newline
         // lexemes survive: they are load-bearing operands below, exactly as
-        // when the legacy tokenizeCommand stream carried them. A leading "\n"
+        // when the old `tokenizeCommand` stream carried them. A leading "\n"
         // routes to `.other` (basename can never equal a head name), and
         // interior "\n" words count as grep positionals and find path operands.
         // Routing happens first so `.nonPath` and metadata-excluded inputs

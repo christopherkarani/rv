@@ -20,8 +20,10 @@ struct UnwrapInterpreterTests {
             inner: "git status",
             layers: [.python]
         )
+        // Inside double quotes the shell turns each `\\\\` into `\\`, so
+        // python reads `'a\\b'`, and its own escape gives one backslash.
         expectComplete(
-            #"python -c "os.system('a\\b')""#,
+            #"python -c "os.system('a\\\\b')""#,
             inner: "a\\b",
             layers: [.python]
         )

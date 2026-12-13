@@ -88,6 +88,9 @@ enum LeanStops {
         if deny.ruleID.pack == .systemDisk {
             return benignDiskRules.contains(deny.ruleID)
         }
+        if deny.ruleID == homeRedirectRule {
+            return result.analysis.gitAction == nil && cutsHomeRedirect(command, cwd: cwd, home: home)
+        }
         if inRepoCleanupRules.contains(deny.ruleID) {
             guard let action = result.analysis.filesystemAction else { return false }
             return cleansInsideRepository(action, cwd: cwd) || cleansTemporary(action, cwd: cwd)
@@ -161,14 +164,24 @@ enum LeanStops {
         guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID) else { return nil }
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
+        if wholeCut, deny.ruleID == homeRedirectRule {
+            copies += homeRedirectCopies(command.rawValue, cwd: cwd, home: home)
+        }
         if let target = copyFirstTarget(result, segment: command.rawValue) {
             guard let cwd else { return nil }
             copies.append(CopyFirst(cwd: cwd.rawValue, target: target))
             wholeCut = true
         }
-        if result.analysis != .unknown, wholeCut == false { return nil }
+        // A chain whose first command a plain launcher runs (`nohup a > log
+        // 2>&1 & b`) reads as that launcher around the compound: its
+        // segments decide, as for any compound.
+        let compound = result.analysis.innermost == .unknown
+            && result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout].contains($0) }
+        if compound == false, wholeCut == false { return nil }
         guard let segmentVerdict else { return nil }
-        let segments = ObserveFloor.catastropheSegments(command, inTime: { true }) ?? []
+        // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
+        let masked = ShellCommand(rawValue: maskNonExecutingHeredocBodies(command.rawValue))
+        let segments = ObserveFloor.catastropheSegments(masked, inTime: { true }) ?? []
         let chain = ChainPlaces(command: command, cwd: cwd, home: home)
         // A `cd` moves every later segment away from the folder it is read
         // in, so a segment read on its own means little: a segment's
@@ -206,6 +219,21 @@ enum LeanStops {
                           let folders = chain.folders(before: segment)
                     else { return nil }
                     copies += folders.map { CopyFirst(cwd: $0, target: target) }
+                    cutSegment = true
+                    continue
+                }
+                if segmentDeny.ruleID == homeRedirectRule {
+                    // Read in every folder a `cd` before it may leave: a
+                    // relative `> .zshrc` after `cd ~` lands in home.
+                    let here = movesDirectory ? chain.folders(before: segment) : cwd.map { [$0.rawValue] }
+                    // Each with what the segment runs besides its redirects.
+                    guard let folders = here, folders.isEmpty == false else { return nil }
+                    for folder in folders {
+                        guard let kept = homeRedirectCut(
+                            segment, cwd: WorkingDirectory(validating: folder), home: home, verdict: segmentVerdict)
+                        else { return nil }
+                        copies += kept
+                    }
                     cutSegment = true
                     continue
                 }
@@ -257,7 +285,8 @@ enum LeanStops {
     /// git would accept for one), and no config that rewrites the push
     /// (`git -c remote.origin.push=+…`, `--config-env`, `GIT_CONFIG_*`).
     static func isPlainPush(_ command: String) -> Bool {
-        let words = ShellPipeline.tokenize(command).map(\.lexeme)
+        let tokens = ShellPipeline.tokenize(command)
+        let words = tokens.map(\.lexeme)
         guard let push = words.firstIndex(of: "push") else { return false }
         let before = words[..<push]
         if before.contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") || $0.contains("GIT_CONFIG") }) {
@@ -265,14 +294,18 @@ enum LeanStops {
         }
         var expectsValue = false
         var redirectTarget = false
-        for word in words[words.index(after: push)...] {
+        for index in tokens.indices where index > push {
+            let token = tokens[index]
+            let word = words[index]
             if expectsValue { expectsValue = false; continue }
             if redirectTarget { redirectTarget = false; continue }
             if word == "--" { break }
             // Output plumbing (`2>&1`, `| tail -3`): the pipe's reader is a
             // command of its own, read as its own segment.
-            if ["|", "||", "&&", ";", "&", "|&", "\n"].contains(word) { break }
-            if word.contains(">") || word.contains("<") {
+            if token.wasQuoted == false, ["|", "||", "&&", ";", "&", "|&", "\n"].contains(word) { break }
+            // A quoted `"x>"` is git's word, not the shell's redirect: it
+            // must not hide the flag after it (`git push origin "x>" --mirror`).
+            if token.wasQuoted == false || token.isRedirectStructural, word.contains(">") || word.contains("<") {
                 redirectTarget = word.last == ">" || word.last == "<"
                 continue
             }
@@ -322,18 +355,20 @@ enum LeanStops {
     private static func isCuttableRule(_ ruleID: RuleID) -> Bool {
         if ruleID.pack == .systemDisk { return benignDiskRules.contains(ruleID) }
         if inRepoCleanupRules.contains(ruleID) || copyFirstRules.contains(ruleID)
-            || movesWithinHomeRules.contains(ruleID) { return true }
+            || movesWithinHomeRules.contains(ruleID) || ruleID == homeRedirectRule { return true }
         return BuiltinRule(ruleID) == .remoteBranchMutation || isWriteRule(ruleID)
     }
 
     /// A create, overwrite, mode change or move: nothing is thrown away
     /// outside the repository. A delete there stops.
-    private static func writesWithoutDeleting(_ action: FilesystemAction) -> Bool {
+    static func writesWithoutDeleting(_ action: FilesystemAction) -> Bool {
         switch action {
         case .delete, .read:
             return false
         case .create, .overwrite, .chmod, .move:
-            return action.targets.allSatisfy { $0.protectedMatch == nil && isGitPath($0) == false }
+            return action.targets.allSatisfy {
+                $0.protectedMatch == nil && isGitPath($0) == false && namesStartupPlace($0.canonical) == false
+            }
         }
     }
 
@@ -397,7 +432,7 @@ enum LeanStops {
     }
 
     /// A read of unprotected targets that are not `.git`.
-    private static func readsOnly(_ action: FilesystemAction) -> Bool {
+    static func readsOnly(_ action: FilesystemAction) -> Bool {
         guard case .read(let targets) = action, targets.isEmpty == false else { return false }
         return targets.allSatisfy { $0.protectedMatch == nil && isGitPath($0) == false }
     }

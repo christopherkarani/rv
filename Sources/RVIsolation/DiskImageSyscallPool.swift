@@ -23,13 +23,6 @@ final class DiskImageSyscallCall: Sendable {
         self.body = body
     }
 
-    var isFinished: Bool {
-        phase.withLock {
-            if case .finished = $0 { return true }
-            return false
-        }
-    }
-
     fileprivate var result: Bool? {
         phase.withLock {
             if case let .finished(value) = $0 { return value }
@@ -101,12 +94,6 @@ private final class DiskImageSyscallWorker: Sendable {
     }
 }
 
-/// Keeps an object alive without touching it. Only the reference count
-/// is used, so sharing it across threads is safe.
-private struct DiskImageParkedObject: @unchecked Sendable {
-    let object: AnyObject
-}
-
 /// Bounded, reusable workers for blocking vnode syscalls. A call that
 /// outlives its caller's stop quarantines its worker: it is not handed
 /// new work until the call returns. A replacement starts for the next
@@ -118,7 +105,6 @@ final class DiskImageSyscallPool: Sendable {
     private struct State {
         var idle: [DiskImageSyscallWorker] = []
         var wedged: [DiskImageSyscallCall] = []
-        var parked: [(object: DiskImageParkedObject, calls: [DiskImageSyscallCall])] = []
         var threadsStarted = 0
     }
 
@@ -181,7 +167,6 @@ final class DiskImageSyscallPool: Sendable {
         let keep = state.withLock { state in
             if call.finish(value) {
                 state.wedged.removeAll { $0 === call }
-                state.parked.removeAll { $0.calls.allSatisfy(\.isFinished) }
             }
             guard state.idle.count < maxIdle else { return false }
             state.idle.append(worker)
@@ -197,15 +182,6 @@ final class DiskImageSyscallPool: Sendable {
             guard let index = state.idle.firstIndex(where: { $0 === worker }) else { return false }
             state.idle.remove(at: index)
             return true
-        }
-    }
-
-    /// Keeps `object` alive until every call wedged right now returns.
-    func retainAcrossWedged(_ object: AnyObject) {
-        let parked = DiskImageParkedObject(object: object)
-        state.withLock { state in
-            state.parked.removeAll { $0.calls.allSatisfy(\.isFinished) }
-            state.parked.append((parked, state.wedged))
         }
     }
 

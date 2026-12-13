@@ -16,53 +16,29 @@ private typealias DirectoryStream = UnsafeMutablePointer<DIR>
 private typealias DirectoryStream = OpaquePointer
 #endif
 
-/// Holds a `DIR` opened off the caller. A clock stop leaks it instead of
-/// closing it while `readdir` or `fdopendir` may still be inside the call.
-private final class DirectoryHold: @unchecked Sendable {
-    private let lock = NSLock()
-    private var dir: DirectoryStream?
-    private var leaked = false
+/// A `DIR` opened on a clocked worker, carried back to the caller by its
+/// address, as a descriptor is carried by its number. One thread uses it at
+/// a time: the caller hands it to one clocked `readdir` and waits. After a
+/// clock stop it is leaked, never closed, because the worker may still be
+/// inside `readdir` or `fdopendir` with it.
+private struct DirectoryAddress: Sendable {
+    private let bits: UInt
 
-    func store(_ opened: DirectoryStream?) {
-        lock.lock()
-        dir = opened
-        lock.unlock()
+    init(_ stream: DirectoryStream) {
+        bits = UInt(bitPattern: stream)
     }
 
-    func take() -> DirectoryStream? {
-        lock.lock()
-        let opened = dir
-        lock.unlock()
-        return opened
-    }
-
-    func leak() {
-        lock.lock()
-        leaked = true
-        lock.unlock()
-    }
-
-    func closeUnlessLeaked() {
-        lock.lock()
-        let opened = dir
-        let shouldClose = leaked == false
-        dir = nil
-        lock.unlock()
-        if shouldClose, let opened {
-            closedir(opened)
-        }
+    /// Never nil: an address is built only from an open stream.
+    var stream: DirectoryStream? {
+        DirectoryStream(bitPattern: bits)
     }
 }
 
-private final class DirectoryPointer: @unchecked Sendable {
-    let dir: DirectoryStream
-    init(_ dir: DirectoryStream) { self.dir = dir }
-}
-
-private final class DirectoryEntryBox: @unchecked Sendable {
-    var name: String?
-    var ended = false
-    var err: Int32 = 0
+/// One finished `readdir`.
+private enum DirectoryEntryRead: Sendable {
+    case name(String)
+    /// The end of the stream; `errno` was non-zero when the read failed.
+    case end(errno: Int32)
 }
 
 /// `readdir` stops while detach time is still left. A partial listing is
@@ -74,19 +50,12 @@ func readDirectoryNamesStoppingForDetachReserve(
     mayContinue: () -> Bool
 ) -> [String]? {
     if directoryReadMayContinue(mayContinue()) == false { return nil }
-    let hold = DirectoryHold()
-    defer { hold.closeUnlessLeaked() }
-    let opened = diskImagePerformWithinCopyClock {
-        let dir = path.withCString { opendir($0) }
-        hold.store(dir)
-        return dir != nil
+    // A stop leaks a stream that opens late (the default `abandoned`).
+    let opened = diskImageValueWithinCopyClock { () -> DirectoryAddress? in
+        path.withCString { opendir($0) }.map(DirectoryAddress.init)
     }
-    if opened == nil {
-        hold.leak()
-        return nil
-    }
-    guard opened == true, let dir = hold.take() else { return nil }
-    return readDirectoryEntries(DirectoryPointer(dir), mayContinue: mayContinue, hold: hold)
+    guard let opened, let dir = opened else { return nil }
+    return readDirectoryEntries(dir, mayContinue: mayContinue)
 }
 
 /// Same stop, on a directory fd. `fdopendir` consumes a duplicate so the
@@ -96,62 +65,50 @@ func readDirectoryNames(
     mayContinue: () -> Bool
 ) -> [String]? {
     if directoryReadMayContinue(mayContinue()) == false { return nil }
-    let hold = DirectoryHold()
-    defer { hold.closeUnlessLeaked() }
-    let opened = diskImagePerformWithinCopyClock(duplicating: dirfd) { copy in
+    let opened = diskImageValueWithinCopyClock(duplicating: dirfd) { copy -> DirectoryAddress? in
         if lseek(copy, 0, SEEK_SET) < 0 {
             close(copy)
-            return false
+            return nil
         }
-        let dir = fdopendir(copy)
-        if dir == nil {
+        guard let dir = fdopendir(copy) else {
             close(copy)
-            hold.store(nil)
-            return false
+            return nil
         }
-        hold.store(dir)
-        return true
+        return DirectoryAddress(dir)
     }
-    if opened == nil {
-        hold.leak()
-        return nil
-    }
-    guard opened == true, let dir = hold.take() else { return nil }
-    return readDirectoryEntries(DirectoryPointer(dir), mayContinue: mayContinue, hold: hold)
+    guard let opened, let dir = opened else { return nil }
+    return readDirectoryEntries(dir, mayContinue: mayContinue)
 }
 
+/// Reads `dir` to its end and closes it. A clock stop leaks it instead.
 private func readDirectoryEntries(
-    _ dir: DirectoryPointer,
-    mayContinue: () -> Bool,
-    hold: DirectoryHold
+    _ dir: DirectoryAddress,
+    mayContinue: () -> Bool
 ) -> [String]? {
     var names: [String] = []
     while true {
-        if directoryReadMayContinue(mayContinue()) == false { return nil }
-        let box = DirectoryEntryBox()
-        let ok = diskImagePerformWithinCopyClock {
-            errno = 0
-            if let entry = readdir(dir.dir) {
-                box.name = directoryEntryName(entry)
-            } else {
-                box.ended = true
-                box.err = errno
-            }
-            return true
-        }
-        if ok == nil {
-            hold.leak()
+        if directoryReadMayContinue(mayContinue()) == false {
+            if let stream = dir.stream { closedir(stream) }
             return nil
         }
-        if box.ended {
-            if box.err != 0 { return nil }
-            break
+        let read = diskImageValueWithinCopyClock { () -> DirectoryEntryRead in
+            errno = 0
+            guard let stream = dir.stream else { return .end(errno: EBADF) }
+            guard let entry = readdir(stream) else { return .end(errno: errno) }
+            return .name(directoryEntryName(entry))
         }
-        if let name = box.name, name != ".", name != ".." {
-            names.append(name)
+        switch read {
+        case nil:
+            return nil
+        case .end(let err)?:
+            if let stream = dir.stream { closedir(stream) }
+            return err == 0 ? names : nil
+        case .name(let name)?:
+            if name != ".", name != ".." {
+                names.append(name)
+            }
         }
     }
-    return names
 }
 
 private func directoryEntryName(_ entry: UnsafeMutablePointer<dirent>) -> String {

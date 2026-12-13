@@ -124,8 +124,8 @@ struct MCPCommandTests {
         #expect(fixture.text(".cursor/mcp.json").contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"))
     }
 
-    @Test func setupReportsWhatLandedBeforeALaterWriteFails() throws {
-        guard geteuid() != 0 else { return }
+    @Test(.enabled(if: geteuid() != 0, "root writes through a read-only directory"))
+    func setupReportsWhatLandedBeforeALaterWriteFails() throws {
         let fixture = Fixture()
         try fixture.write(".config/rv/mcp.json", #"{"version":1,"servers":[{"name":"wax","command":"wax-mcp"}]}"#)
         chmod(fixture.home.appendingPathComponent(".config/rv/mcp.json").path, 0o600)

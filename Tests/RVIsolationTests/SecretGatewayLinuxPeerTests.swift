@@ -500,12 +500,7 @@ struct SecretGatewayLinuxPeerTests {
         let result = try report.receive()
         if result == UInt8(EPERM) {
             // Docker's default seccomp profile refuses `unshare` without CAP_SYS_ADMIN.
-            if SecretGatewayLinuxAttackTests.strict {
-                Issue.record("unshare(CLONE_FILES) is refused here, and RV_LINUX_PEER_STRICT=1 requires it")
-            } else {
-                print("skipped: unshare(CLONE_FILES) is refused here (EPERM)")
-            }
-            return
+            try SecretGatewayLinuxAttackTests.unavailable("unshare(CLONE_FILES) (EPERM)")
         }
         try #require(result == 0, "unshare failed with errno \(result)")
         let socket = try inode(client)
