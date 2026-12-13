@@ -697,7 +697,7 @@ struct PreparedWorkspaceLaunchTests {
         // Mutate every source: proposal argv, definition source, live host
         // state, and the selection value itself.
         argv.append("three")
-        var changed = preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])
+        let changed = preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])
         _ = changed
         let liveChanged = preparedNamedSelection(
             preparedDefinition(target: "/bin/false", projects: [tree.workspaceURL.path])
