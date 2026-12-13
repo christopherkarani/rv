@@ -2,19 +2,18 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVCLI
-import RVWorkspaceTUI
 
 #if os(macOS)
-@Test func workspaceShellLauncherDisablesZshPromptSp() {
+@Test func workspaceShellLauncherDisablesZshPromptSp() throws {
     let choices = WorkspaceTUICommand.launcherChoices()
     let shell = choices.first { $0.id == "shell" }
-    let entry: RuntimeLaunchChoice? = try? #require(shell)
-    #expect(entry?.hook == nil)
-    if entry?.executable == "/bin/zsh" {
-        #expect(entry?.arguments == ["-o", "NO_PROMPT_SP"])
+    let entry = try #require(shell)
+    #expect(entry.hook == nil)
+    if entry.executable == "/bin/zsh" {
+        #expect(entry.arguments == ["-o", "NO_PROMPT_SP"])
     } else {
-        #expect(entry?.executable == "/bin/sh")
-        #expect(entry?.arguments == [])
+        #expect(entry.executable == "/bin/sh")
+        #expect(entry.arguments == [])
     }
 }
 
@@ -72,7 +71,7 @@ private func agentProfile(
     #expect(enriched == base)
 }
 
-@Test func launcherProfilesAttachUniqueAgentMatch() {
+@Test func launcherProfilesAttachUniqueAgentMatch() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -81,19 +80,19 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile()], project: "/proj"
     )
-    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
-    #expect(muse?.executable == "/real/muse-bin")
-    #expect(muse?.resourceProfileID == "agents")
-    #expect(muse?.title == "muse · agents")
-    let codex: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "codex" })
-    #expect(codex?.executable == "/real/codex")
-    #expect(codex?.resourceProfileID == "agents")
+    let muse = try #require(enriched.first { $0.id == "muse" })
+    #expect(muse.executable == "/real/muse-bin")
+    #expect(muse.resourceProfileID == "agents")
+    #expect(muse.title == "muse · agents")
+    let codex = try #require(enriched.first { $0.id == "codex" })
+    #expect(codex.executable == "/real/codex")
+    #expect(codex.resourceProfileID == "agents")
     #expect(enriched.first { $0.id == "claude" } == nil)
-    let run: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "run" })
-    #expect(run?.resourceProfileID == nil)
+    let run = try #require(enriched.first { $0.id == "run" })
+    #expect(run.resourceProfileID == nil)
 }
 
-@Test func launcherProfilesLeaveAmbiguousAgentDirect() {
+@Test func launcherProfilesLeaveAmbiguousAgentDirect() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -103,13 +102,13 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile(), other], project: "/proj"
     )
-    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
-    #expect(muse?.executable == "/test/bin/muse")
-    #expect(muse?.resourceProfileID == nil)
-    #expect(muse?.title == "muse")
+    let muse = try #require(enriched.first { $0.id == "muse" })
+    #expect(muse.executable == "/test/bin/muse")
+    #expect(muse.resourceProfileID == nil)
+    #expect(muse.title == "muse")
 }
 
-@Test func launcherProfilesAppendShellVariants() {
+@Test func launcherProfilesAppendShellVariants() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -118,18 +117,18 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile()], project: "/proj"
     )
-    let shell: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "shell" })
-    #expect(shell?.resourceProfileID == nil)
-    let variant: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "shell:agents" })
-    #expect(variant?.title == "shell · agents")
-    #expect(variant?.executable == shell?.executable)
-    #expect(variant?.arguments == shell?.arguments)
-    #expect(variant?.hook == shell?.hook)
-    #expect(variant?.resourceProfileID == "agents")
+    let shell = try #require(enriched.first { $0.id == "shell" })
+    #expect(shell.resourceProfileID == nil)
+    let variant = try #require(enriched.first { $0.id == "shell:agents" })
+    #expect(variant.title == "shell · agents")
+    #expect(variant.executable == shell.executable)
+    #expect(variant.arguments == shell.arguments)
+    #expect(variant.hook == shell.hook)
+    #expect(variant.resourceProfileID == "agents")
     #expect(enriched.map(\.id) == ["shell", "run", "codex", "muse", "shell:agents"])
 }
 
-@Test func launcherProfilesDeriveMarkedAgentsWithoutBaseEntries() {
+@Test func launcherProfilesDeriveMarkedAgentsWithoutBaseEntries() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -143,12 +142,12 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [profile], project: "/proj"
     )
-    let grok: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "grok" })
-    #expect(grok?.title == "grok · agents")
-    #expect(grok?.executable == "/real/grok")
-    #expect(grok?.arguments == [])
-    #expect(grok?.resourceProfileID == "agents")
-    #expect(grok?.hook == HookHost.grok.rawValue)
+    let grok = try #require(enriched.first { $0.id == "grok" })
+    #expect(grok.title == "grok · agents")
+    #expect(grok.executable == "/real/grok")
+    #expect(grok.arguments == [])
+    #expect(grok.resourceProfileID == "agents")
+    #expect(grok.hook == HookHost.grok.rawValue)
 }
 
 @Test func launcherProfilesSkipAmbiguousDerivedMarks() {
@@ -235,7 +234,7 @@ private func agentProfile(
     #expect(WorkspaceTUICommand.loadResourceProfiles(home: nil) == .empty)
 }
 
-@Test func launcherAgentMarksClaimWithoutLinks() {
+@Test func launcherAgentMarksClaimWithoutLinks() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -244,14 +243,14 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile(agents: ["muse"], links: [])], project: "/proj"
     )
-    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
-    #expect(muse?.executable == "/test/bin/muse")
-    #expect(muse?.resourceProfileID == "agents")
-    #expect(muse?.title == "muse · agents")
+    let muse = try #require(enriched.first { $0.id == "muse" })
+    #expect(muse.executable == "/test/bin/muse")
+    #expect(muse.resourceProfileID == "agents")
+    #expect(muse.title == "muse · agents")
     #expect(enriched.first { $0.id == "codex" } == nil)
 }
 
-@Test func launcherAgentMarksBeatLinkNames() {
+@Test func launcherAgentMarksBeatLinkNames() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -263,13 +262,13 @@ private func agentProfile(
         project: "/proj"
     )
     #expect(enriched.first { $0.id == "muse" } == nil)
-    let codex: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "codex" })
-    #expect(codex?.executable == "/test/bin/codex")
-    #expect(codex?.resourceProfileID == "agents")
-    #expect(codex?.title == "codex · agents")
+    let codex = try #require(enriched.first { $0.id == "codex" })
+    #expect(codex.executable == "/test/bin/codex")
+    #expect(codex.resourceProfileID == "agents")
+    #expect(codex.title == "codex · agents")
 }
 
-@Test func launcherMarksAmbiguityLeavesAgentDirect() {
+@Test func launcherMarksAmbiguityLeavesAgentDirect() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -283,14 +282,14 @@ private func agentProfile(
         ],
         project: "/proj"
     )
-    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
-    #expect(muse?.executable == "/test/bin/muse")
-    #expect(muse?.resourceProfileID == nil)
-    #expect(muse?.title == "muse")
+    let muse = try #require(enriched.first { $0.id == "muse" })
+    #expect(muse.executable == "/test/bin/muse")
+    #expect(muse.resourceProfileID == nil)
+    #expect(muse.title == "muse")
     #expect(enriched.map(\.id) == ["shell", "run", "muse", "shell:one", "shell:two"])
 }
 
-@Test func launcherShellVariantsSortByIDWithDefaultFirst() {
+@Test func launcherShellVariantsSortByIDWithDefaultFirst() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     let base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -309,11 +308,11 @@ private func agentProfile(
     #expect(variants.map(\.id) == ["shell:zeta", "shell:alpha"])
     #expect(variants.first?.title == "shell · zeta (default)")
     #expect(variants.last?.title == "shell · alpha")
-    let shell: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "shell" })
-    #expect(shell?.title == "shell")
-    #expect(shell?.resourceProfileID == nil)
-    let run: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "run" })
-    #expect(run?.resourceProfileID == nil)
+    let shell = try #require(enriched.first { $0.id == "shell" })
+    #expect(shell.title == "shell")
+    #expect(shell.resourceProfileID == nil)
+    let run = try #require(enriched.first { $0.id == "run" })
+    #expect(run.resourceProfileID == nil)
 }
 
 @Test func launcherUnknownDefaultIsIgnoredSilently() {
@@ -393,7 +392,7 @@ private func agentProfile(
     #expect(enriched.first { $0.id == "run" }?.resourceProfileID == nil)
 }
 
-@Test func launcherProfilesPreserveStaticEntryHook() {
+@Test func launcherProfilesPreserveStaticEntryHook() throws {
     let available: Set<String> = ["/test/bin/claude", "/test/bin/codex", "/test/bin/opencode", "/test/bin/muse"]
     var base = WorkspaceTUICommand.launcherChoices(
         path: "/test/bin:/other/bin",
@@ -411,10 +410,10 @@ private func agentProfile(
     )
     // A static per-entry hook survives the profile rewrite: hook and profile
     // travel the launch path together, neither derived from the other.
-    let opencode: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "opencode" })
-    #expect(opencode?.hook == "opencode")
-    #expect(opencode?.resourceProfileID == "agents")
-    #expect(opencode?.title == "opencode · agents")
+    let opencode = try #require(enriched.first { $0.id == "opencode" })
+    #expect(opencode.hook == "opencode")
+    #expect(opencode.resourceProfileID == "agents")
+    #expect(opencode.title == "opencode · agents")
 }
 
 @Test func launcherDerivedFromPolicyListsClaimedAndMarkedAgents() {
