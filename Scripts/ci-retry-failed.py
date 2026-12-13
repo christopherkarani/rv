@@ -12,6 +12,12 @@ watchdog kill, a build error), when it names no failed test, or when more
 than RV_CI_RETRY_MAX (default 8) tests failed: that is a real break, and
 the first run's exit status stands. Only the named tests are re-run, so a
 deterministic failure fails twice and stays red.
+
+Never a second chance when a failed test is in a decision module
+(NO_RETRY_MODULES: RVEngine, RVPacks, RVPolicy, the corpus): an allow or
+deny that changes from run to run is a bug in rv's verdict, not runner
+noise, so the first red stands. A timing-bound test in those modules goes
+on Scripts/ci-timing-tests.txt like any other.
 """
 import os
 import re
@@ -35,6 +41,15 @@ def failed_tests(xunit_dir: Path) -> list[tuple[str, str]] | None:
             if case.find("failure") is not None or case.find("error") is not None:
                 failed.append((case.get("classname", ""), case.get("name", "")))
     return sorted(set(failed))
+
+
+# Test modules whose failures are verdicts: retrying one could pass an
+# allow/deny that only holds some of the time.
+NO_RETRY_MODULES = ("RVEngineTests", "RVPacksTests", "RVPolicyTests", "RVCorpusTests")
+
+
+def decision_tests(failed: list[tuple[str, str]]) -> list[str]:
+    return [f"{c}/{n}" for c, n in failed if c.split(".", 1)[0] in NO_RETRY_MODULES]
 
 
 def filter_for(classname: str, name: str) -> str:
@@ -80,6 +95,12 @@ def main() -> int:
     limit = int(os.environ.get("RV_CI_RETRY_MAX", "8"))
     if not failed:
         print(f"ci-retry: {name} failed (exit {first}) with no failed test in its xUnit output (crash, watchdog or build); no retry")
+        return first
+    decisions = decision_tests(failed)
+    if decisions:
+        print(f"ci-retry: {name}: decision test(s) failed; no retry (a verdict that flips is a bug):")
+        for n in decisions:
+            print(f"  {n}")
         return first
     if len(failed) > limit:
         print(f"ci-retry: {name}: {len(failed)} tests failed (more than {limit}); no retry")
