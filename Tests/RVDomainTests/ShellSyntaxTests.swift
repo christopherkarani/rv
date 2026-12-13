@@ -115,6 +115,9 @@ struct ShellSyntaxTests {
         (">/dev/null }; echo ok", "> /dev/null }; echo ok"),
         ("function x= { echo hi; }", "function x=() { echo hi; }"),
         ("function while { rm -r x; }", "function while() { rm -r x; }"),
+        // `while$()` would read as `while` + `$( )`.
+        ("function while$ { rm -r x; }", "function while$ () { rm -r x; }"),
+        ("function a@ { x; }", "a@ () { x; }"),
         ("\u{FFFD}() ( (x); x )", "function \u{FFFD}() ( ( x ); x )"),
         ("(cat <<A) && echo x\nbody", "( cat << A ) && echo x\nbody"),
         ("cmd & }", "cmd & }"),
@@ -314,6 +317,10 @@ struct ShellSyntaxReadingTests {
         ("echo ${:-x}", [.syntax]),
         ("echo ${`i`}", [.syntax]),
         ("echo ${#} ${!} ${@} ${10}", []),
+        // An open heredoc has no faithful rendering.
+        ("cat <<EOF\nno end", [.syntax]),
+        ("cat <<EOF; echo hi", [.syntax]),
+        ("cat <<EOF\nbody\nEOF", []),
         // Option layouts that still end in a dynamic `-c` payload.
         ("bash -eo pipefail -c \"$X\"", [.dynamicShellPayload]),
         ("bash -c -- \"$X\"", [.dynamicShellPayload]),

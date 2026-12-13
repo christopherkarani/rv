@@ -858,6 +858,11 @@ extension ShellSyntax.Parser {
                 index = next
                 bodyEnd = index
             }
+            // Bash reads an open heredoc to the end of the text (with a
+            // warning). A command after its operator on the same line runs,
+            // but a rendering puts the bodies first and the open body
+            // swallows it: no faithful rendering, so a syntax site.
+            if terminated == false { recordSyntax(at: max(bodyStart - 1, 0)) }
             let parts: [ShellSyntax.WordPart]
             if heredoc.quoted {
                 parts = body.isEmpty ? [] : [.literal(String(decoding: body, as: UTF8.self))]
