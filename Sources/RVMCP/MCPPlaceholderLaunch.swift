@@ -8,7 +8,10 @@ import RVIsolation
 
 /// Why a server that lists `placeholders` is not started. It is refused on
 /// its own: the other servers still start.
-public enum MCPPlaceholderRefusal: Error, Sendable, Equatable {
+public enum MCPPlaceholderRefusal: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unsupportedPlatform
     /// The platform could cage it, but this launch does not enforce the cage.
     case cageUnavailable

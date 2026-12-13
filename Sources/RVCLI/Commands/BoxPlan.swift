@@ -63,7 +63,10 @@ enum BoxTarget: Equatable, Sendable {
 }
 
 /// Why a box did not start, as one line and the one thing to do next.
-struct BoxRefusal: Error, Equatable, Sendable {
+struct BoxRefusal: Error, Equatable, Sendable, CustomStringConvertible {
+    /// `"\(error)"` prints `text`, never the case name.
+    var description: String { text }
+
     enum Mark: Sendable {
         /// It cannot start as asked.
         case stopped

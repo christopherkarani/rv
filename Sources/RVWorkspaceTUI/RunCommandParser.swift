@@ -10,7 +10,10 @@ public struct ParsedRuntimeCommand: Equatable, Sendable {
     }
 }
 
-public enum RunCommandParseError: Error, Equatable, Sendable {
+public enum RunCommandParseError: Error, Equatable, Sendable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case empty
     case trailingEscape
     case unterminatedQuote

@@ -727,6 +727,54 @@ def check_no_rank_int(_: bool) -> list[str]:
         errors.append(NO_RANK_INT_HELP)
     return errors
 
+# ─── error-description: an error's text is its description ───────────────────
+#
+# `"\(error)"` prints the case name (`commandExecutableMustBeAbsolute`) unless
+# the error is CustomStringConvertible. An Error type that already has a text
+# property (message, reason, …) must conform, so interpolation, logs and
+# agents all reach the same text.
+
+ERROR_DECL = re.compile(r"(?<![\w.])(?:struct|enum)\s+(\w+)\s*(?:<[^>{]*>)?\s*:\s*([^{]*)\{")
+ERROR_TEXT_PROP = re.compile(
+    r"^\s*(?:(?:public|package|internal|fileprivate)\s+)?var\s+(message|reason|summary|detail|text|explanation|line)\s*:\s*String\s*\{",
+    re.M)
+ERROR_DESCRIPTION_HELP = """
+  an Error with a text property conforms to CustomStringConvertible:
+    bad:  enum OpenCodeLaunchError: Error {
+              var message: String { ... }      // "\\(error)" prints the case name
+          }
+    good: enum OpenCodeLaunchError: Error, CustomStringConvertible {
+              var description: String { message }
+              var message: String { ... }
+          }
+  Text a person reads still goes through RVPresentation / DisplayedText;
+  quote payloads (`x.debugDescription`) so no newline or ESC reaches a log."""
+
+
+def check_error_description(_: bool) -> list[str]:
+    errors = []
+    # `extension X: CustomStringConvertible` anywhere in Sources counts.
+    described = {m.group(1) for p in swift_files(SOURCES)
+                 for m in re.finditer(r"extension\s+(?:\w+\.)*(\w+)\b[^{]*CustomStringConvertible",
+                                      _code_only(p.read_text(encoding="utf-8", errors="replace")))}
+    for p in swift_files(SOURCES):
+        text = p.read_text(encoding="utf-8", errors="replace")
+        code = _code_only(text)
+        for m in ERROR_DECL.finditer(code):
+            name, inherits = m.group(1), [c.strip() for c in m.group(2).split(",")]
+            if "Error" not in inherits or "CustomStringConvertible" in inherits or name in described:
+                continue
+            body = _braced_body(code, m.end() - 1)
+            extensions = "".join(_braced_body(code, e.end() - 1)
+                                 for e in re.finditer(rf"extension\s+(?:\w+\.)*{name}\b[^{{]*\{{", code))
+            if (prop := ERROR_TEXT_PROP.search(body + extensions)):
+                line = code.count("\n", 0, m.start()) + 1
+                errors.append(f"{rel(p)}:{line}: {name} has `{prop.group(1)}` but is not CustomStringConvertible")
+    if errors:
+        errors.append(ERROR_DESCRIPTION_HELP)
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -745,6 +793,7 @@ CHECKS = {
     "one-json-type": check_one_json_type,
     "comparable-law": check_comparable_law,
     "no-rank-int": check_no_rank_int,
+    "error-description": check_error_description,
 }
 
 
