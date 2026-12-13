@@ -1,6 +1,7 @@
 import Testing
 import RVDomain
 @testable import RVHooks
+import Foundation
 
 private let resetHard = ShellCommand(rawValue: "git reset --hard")
 private let resetHardRule = RuleID(pack: .coreGit, pattern: "reset-hard")
@@ -242,7 +243,8 @@ private func words(_ text: String) -> Int {
     let staged = hostDenyLine(command: resetHard, deny: resetHardDeny, kind: .ask(recorded: true))
     #expect(staged.hasSuffix("\nYou:     approve it in RV"))
     let unrecorded = hostDenyLine(command: resetHard, deny: resetHardDeny, kind: .ask(recorded: false))
-    #expect(unrecorded.hasSuffix("who     ask your user to run it in their own terminal"))
+    #expect(unrecorded.contains("\nOwner:   only your user can run it, in their own terminal."))
+    #expect(unrecorded.hasSuffix("\nYou:     run it yourself, in your terminal"))
 }
 #endif
 

@@ -11,6 +11,7 @@ import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
+import RVHooks
 
 /// rv doctor's speed piece through its seams: the timed check, today's
 /// hook miss notes, two rvds or a stale socket, the restart fix, and the

@@ -5,6 +5,7 @@ import RVFileStore
 import RVHistory
 import RVHooks
 import RVPolicy
+import RVUndo
 
 /// Peek shows a matching grant without consuming it. Apply spends it.
 public enum EvaluationIntent: Sendable, Equatable {

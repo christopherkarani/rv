@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 // Routes into rv that the launcher parser (`launchedCommandHeads`) does not
 // follow: a script an interpreter or runner executes, the command

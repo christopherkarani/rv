@@ -1,5 +1,6 @@
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 // UX-06: a missing --resource-profile warning must name the remedy: the flag
 // itself, the operator file where profile IDs are defined, and `rv init`,

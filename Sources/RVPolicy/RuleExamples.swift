@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// The commands a typed rule is tested on (`rv rule "…"`, F4): a few the
 /// rule must cover and a few it must leave alone, chosen from the rule's

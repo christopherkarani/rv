@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// A box run drawn like a deploy: a breadcrumb, a header of facts, turns as
 /// steps (finished ones folded to one line, the one in progress open with
@@ -201,10 +202,10 @@ public enum TermRunScreen {
     /// `0.4s`, `48s`, `3m 02s`, `1h 05m`.
     public static func duration(_ seconds: TimeInterval) -> String {
         let whole = max(0, Int(seconds))
-        if seconds < 10 { return String(format: "%.1fs", max(0, seconds)) }
+        if seconds < 10 { return tenths(max(0, seconds)) + "s" }
         if whole < 60 { return "\(whole)s" }
-        if whole < 3_600 { return "\(whole / 60)m " + String(format: "%02ds", whole % 60) }
-        return "\(whole / 3_600)h " + String(format: "%02dm", (whole % 3_600) / 60)
+        if whole < 3_600 { return "\(whole / 60)m " + (whole % 60).paddedDigits(width: 2) + "s" }
+        return "\(whole / 3_600)h " + ((whole % 3_600) / 60).paddedDigits(width: 2) + "m"
     }
 
     /// `/Users/chris/code/app` as `~/code/app`.
@@ -219,4 +220,15 @@ public enum TermRunScreen {
     static func host(_ state: TermState) -> String {
         state.hostName.map { TermScreen.fit($0, 18) } ?? "this Mac"
     }
+}
+
+/// `%.1f`, as before. `String(format:)` is `@unsafe` in Darwin Foundation
+/// (C varargs) and plain in swift-corelibs-foundation, so only Darwin marks it.
+private func tenths(_ value: Double) -> String {
+    #if canImport(Darwin)
+    // unsafe: the format names exactly one Double, and one Double is passed.
+    return unsafe String(format: "%.1f", value)
+    #else
+    return String(format: "%.1f", value)
+    #endif
 }

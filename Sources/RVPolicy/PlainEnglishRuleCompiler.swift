@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Plain sentences → a typed rule, with no model. "never force push to main",
 /// "ask before git reset --hard", "block rm -rf". It reads a verdict word,
