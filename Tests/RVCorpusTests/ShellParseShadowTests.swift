@@ -332,6 +332,8 @@ struct ShellParseFuzzTests {
         // CI run 49103211232 (PR 774).
         "Y2F0IDw8LUVPRiA+IEBuAAAAPDwNICwJZ2kgbjsAAAA8PC3f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/fe3t7ewgAAAB7e3t7e3t7YGC/YN/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f39/f398AACRzb3VyY2UtLWiMYXJkCglFT0Y=",
         "eD0keD0kKGNhdCA8PCdBJzw8LXQgYnVjKWkKCnRhIDw8QgpBCikKcm0mAHJmIH4KQihjYXQgPDwnQSd0IGJ1aQopCmNhdCA8PEIKQQopCnJtJgByZiB+CkI=",
+        // CI run 49106208844 (PR 787): two open `<<'A'` heredocs in a subshell.
+        "KGYgY2F0ACA8PCdBJyBjYXQAIDw8J0EnDykKY2F0IDw8QgpBCikKY2F0IDw8QgpBCikKcpPf0o2Z34HuQg==",
         // CI run 49102296121 (PR 777): a function named `while$` rendered as `while$() {`.
         "ZnVuY3Rpb24gd2hpbGUkIHsgcm0gLXIgdW7jdGlvbiBuIC14IGV4ZWMgLS0gcm0gb24gbiAteCBleGVjIC0tIHJtIC17IHJtIC1yCQkJCQkJCQk8PAkJCQkJCQkJCQkJCQkJCQkJCQkJJHsJCQkJCQkJY29tbWFuZCAJCQkJIH47LXggeyBybSAtciB+MTsgfTsAeH47LXhleGVjciEgfi18fHIgeyBybSAtfTsgeA==",
         // CI run 49061707811: a function named `while` rendered as `while() {`.
