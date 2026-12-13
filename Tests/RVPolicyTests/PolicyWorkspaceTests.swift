@@ -16,8 +16,8 @@ struct PolicyWorkspaceTests {
 
         #expect(try session.loadMachineDocument() == PolicyDocument())
         #expect(try session.loadRepoDocument() == PolicyDocument())
-        #expect(try session.loadEffectiveRules() == [])
-        let layers = try session.loadLayers()
+        #expect(try session.loadEffectiveRules(now: Date()) == [])
+        let layers = try session.loadLayers(now: Date())
         #expect(layers.builtin == [])
         #expect(layers.machine == [])
         #expect(layers.repo == [])
@@ -45,9 +45,9 @@ struct PolicyWorkspaceTests {
 
         let session = PolicyWorkspace(home: home, workspace: workspace)
         let document = try session.loadMachineDocument()
-        #expect(document.typedRules(origin: .machine) == [rule])
-        #expect(try session.loadEffectiveRules() == [rule])
-        #expect(try session.loadLayers().machine == [rule])
+        #expect(document.typedRules(origin: .machine, at: Date()) == [rule])
+        #expect(try session.loadEffectiveRules(now: Date()) == [rule])
+        #expect(try session.loadLayers(now: Date()).machine == [rule])
         #expect(
             FileManager.default.fileExists(atPath: store.machineLegacyJSONURL.path) == false
         )
@@ -78,7 +78,7 @@ struct PolicyWorkspaceTests {
         try store.saveRepo([repoAllow], workspace: workspace)
 
         let session = PolicyWorkspace(home: home, workspace: workspace)
-        let effective = try session.loadEffectiveRules()
+        let effective = try session.loadEffectiveRules(now: Date())
         #expect(
             effective == TypedRuleStore.merge(
                 builtin: [],
@@ -87,7 +87,7 @@ struct PolicyWorkspaceTests {
             )
         )
         #expect(effective == [machineDeny])
-        #expect(try session.loadLayers().repo == [repoAllow])
+        #expect(try session.loadLayers(now: Date()).repo == [repoAllow])
     }
 
     @Test func nilHomeLoadsRepoOnlyLikeGatedEvaluate() throws {
@@ -98,12 +98,12 @@ struct PolicyWorkspaceTests {
 
         let session = PolicyWorkspace(home: nil, workspace: workspace)
         #expect(try session.loadMachineDocument() == PolicyDocument())
-        #expect(try session.loadRepoDocument().typedRules(origin: .repo) == [repo])
+        #expect(try session.loadRepoDocument().typedRules(origin: .repo, at: Date()) == [repo])
         #expect(
-            try session.loadEffectiveRules()
+            try session.loadEffectiveRules(now: Date())
                 == TypedRuleStore.merge(builtin: [], machine: [], repo: [repo])
         )
-        #expect(try session.loadEffectiveRules() == [repo])
+        #expect(try session.loadEffectiveRules(now: Date()) == [repo])
     }
 
     @Test func configDirectoryInitPersistsMachineWithoutHome() throws {
@@ -116,11 +116,11 @@ struct PolicyWorkspaceTests {
             predicate: .gitPush(force: .exactly(.force), branch: "main")
         )
 
-        try session.upsert(rule, layer: .machine)
+        try session.upsert(rule, layer: .machine, now: Date())
 
         let loaded = try session.loadMachineDocument()
         #expect(loaded.rules == [rule])
-        #expect(try session.loadEffectiveRules() == [rule.typedRule(origin: .machine)])
+        #expect(try session.loadEffectiveRules(now: Date()) == [rule.typedRule(origin: .machine)])
         #expect(
             FileManager.default.fileExists(
                 atPath: RVPolicyPaths.policyFile(inConfigDir: config).path
@@ -150,11 +150,11 @@ struct PolicyWorkspaceTests {
             english: "Never allow force-push to main"
         )
 
-        try session.upsert(allow, layer: .machine)
-        try session.upsert(deny, layer: .machine)
+        try session.upsert(allow, layer: .machine, now: Date())
+        try session.upsert(deny, layer: .machine, now: Date())
         #expect(try session.loadMachineDocument().rules == [deny])
 
-        try session.upsert(allow, layer: .machine)
+        try session.upsert(allow, layer: .machine, now: Date())
         #expect(try session.loadMachineDocument().rules == [deny])
 
         let other = PolicyDocumentRule(
@@ -162,7 +162,7 @@ struct PolicyWorkspaceTests {
             verdict: .ask,
             predicate: .gitDiscardWorktree(pathspec: nil)
         )
-        try session.upsert(other, layer: .repo)
+        try session.upsert(other, layer: .repo, now: Date())
         let repo = try session.loadRepoDocument()
         #expect(repo.rules == [other])
         #expect(try session.loadMachineDocument().safetyLevel == nil)
@@ -177,7 +177,7 @@ struct PolicyWorkspaceTests {
             verdict: .allow,
             predicate: .gitPush(force: .exactly(.force), branch: "main")
         )
-        try session.upsert(existing, layer: .machine)
+        try session.upsert(existing, layer: .machine, now: Date())
         let incoming = PolicyDocument(
             rules: [
                 PolicyDocumentRule(
@@ -188,11 +188,11 @@ struct PolicyWorkspaceTests {
             ]
         )
 
-        let preview = try session.mergeIncoming(incoming, layer: .machine, save: false)
+        let preview = try session.mergeIncoming(incoming, layer: .machine, save: false, now: Date())
         #expect(preview.rules == incoming.rules)
         #expect(try session.loadMachineDocument().rules == [existing])
 
-        let saved = try session.mergeIncoming(incoming, layer: .machine, save: true)
+        let saved = try session.mergeIncoming(incoming, layer: .machine, save: true, now: Date())
         #expect(saved.rules == incoming.rules)
         #expect(try session.loadMachineDocument().rules == incoming.rules)
     }
@@ -238,10 +238,10 @@ struct PolicyWorkspaceTests {
             predicate: .gitPush(force: .exactly(.force), branch: "main")
         )
         #expect(throws: PolicyWorkspaceError.missingLayer(.machine)) {
-            try session.upsert(rule, layer: .machine)
+            try session.upsert(rule, layer: .machine, now: Date())
         }
         #expect(throws: PolicyWorkspaceError.missingLayer(.repo)) {
-            try session.upsert(rule, layer: .repo)
+            try session.upsert(rule, layer: .repo, now: Date())
         }
     }
 
@@ -256,10 +256,10 @@ struct PolicyWorkspaceTests {
         try "not-toml".write(to: store.machineFileURL, atomically: true, encoding: .utf8)
         let session = PolicyWorkspace(home: home)
         #expect(throws: TypedRuleStoreError.invalidFile) {
-            _ = try session.loadEffectiveRules()
+            _ = try session.loadEffectiveRules(now: Date())
         }
         #expect(throws: TypedRuleStoreError.invalidFile) {
-            _ = try session.loadLayers()
+            _ = try session.loadLayers(now: Date())
         }
         #expect(session.documentSafetyLevel() == nil)
     }

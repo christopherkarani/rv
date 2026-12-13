@@ -155,6 +155,7 @@ struct RuntimeAdmissionBrokerInjectionTests {
             destination: action.destination,
             transfer: capture.transfer(),
             deadline: Date().addingTimeInterval(5),
+            now: { Date() },
             credential: credential
         ).get()
         #expect(receipt.status == 200)
@@ -180,6 +181,7 @@ struct RuntimeAdmissionBrokerInjectionTests {
             destination: action.destination,
             transfer: capture.transfer(),
             deadline: Date().addingTimeInterval(5),
+            now: { Date() },
             credential: nil
         ).get()
         #expect(receipt.status == 200)
@@ -214,6 +216,7 @@ struct RuntimeAdmissionBrokerInjectionTests {
                 destination: action.destination,
                 transfer: capture.transfer(),
                 deadline: Date().addingTimeInterval(5),
+                now: { Date() },
                 credential: bad
             )
             #expect(result == .failure(.notOpened(.unavailable)), "value: \(bad.debugDescription)")

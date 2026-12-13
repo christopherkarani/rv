@@ -93,7 +93,7 @@ struct RuleAdd: AsyncParsableCommand {
         let result: RuleSaveResult
         do {
             result = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.saveRule(rule, layer: layer, confirmed: confirmed)
+                try session.saveRule(rule, layer: layer, confirmed: confirmed, now: Date())
             }
         } catch let error as PolicyCeilingError {
             try CommandContext.fail("rv \(command): refused: \(error.refusal). Nothing changed.\n")
@@ -156,7 +156,7 @@ struct RuleKeep: AsyncParsableCommand {
         let kept: PolicyDocumentRule?
         do {
             kept = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.keepRule(ruleID, layer: repo ? .repo : .machine)
+                try session.keepRule(ruleID, layer: repo ? .repo : .machine, now: Date())
             }
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
@@ -201,7 +201,7 @@ struct RuleUndo: AsyncParsableCommand {
         let session = PolicyWorkspace(home: home, workspace: workspace)
         let plan: RuleUndoPlan
         do {
-            plan = try session.planRuleUndo(last.rule, revision: last.revision, hash: last.hash, layer: layer)
+            plan = try session.planRuleUndo(last.rule, revision: last.revision, hash: last.hash, layer: layer, now: Date())
         } catch {
             try CommandContext.fail(
                 "rv \(command): the policy changed since rv rule saved, so there is nothing to take back. "

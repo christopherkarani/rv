@@ -249,7 +249,7 @@ struct PolicyCeilingCommandTests {
             try writeCeiling(ceilingText, home: home)
             let session = PolicyWorkspace(home: home, workspace: workspace)
             do {
-                _ = try session.mergeIncoming(try PolicyDocumentTOML.parse(askForce), layer: .repo, save: true)
+                _ = try session.mergeIncoming(try PolicyDocumentTOML.parse(askForce), layer: .repo, save: true, now: Date())
                 Issue.record("expected a ceiling refusal")
             } catch let error as PolicyCeilingError {
                 #expect(error.refusal.hasPrefix("git push --force origin main exceeds the policy ceiling"))

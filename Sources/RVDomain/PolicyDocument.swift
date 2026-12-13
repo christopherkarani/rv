@@ -25,7 +25,7 @@ public struct PolicyDocument: Sendable, Equatable {
 
     /// The rules that apply at `now`: a rule past its `expiresAt` is kept
     /// in the file (as the agent's cooldown record) but never matches.
-    public func typedRules(origin: TypedRuleOrigin, at now: Date = Date()) -> [TypedRule] {
+    public func typedRules(origin: TypedRuleOrigin, at now: Date) -> [TypedRule] {
         rules.filter { $0.isLive(at: now) }.map { $0.typedRule(origin: origin) }
     }
 }

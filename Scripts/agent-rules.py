@@ -840,6 +840,31 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+# ─── clock-injected: the decision core reads time only from its caller ──────
+
+WALL_CLOCK = re.compile(r"\bDate\(\)|\bDate\.now\b|\bDate\.init\b|\bDate\(timeIntervalSinceNow")
+# A line may keep a wall-clock seam only with this marker and a reason.
+CLOCK_SEAM = "// wall-clock seam:"
+CLOCK_MODULES = ("RVDomain", "RVPolicy")
+CLOCK_HELP = """  RVDomain and RVPolicy take time as a value, default arguments included:
+    bad:  func typedRules(origin: TypedRuleOrigin, at now: Date = Date())
+    good: func typedRules(origin: TypedRuleOrigin, at now: Date)
+  The shell (RVCLI, RVService, rvd) reads its clock once and passes it in.
+  A deliberate seam keeps `// wall-clock seam: <why>` on the same line."""
+
+
+def check_clock_injected(_: bool) -> list[str]:
+    errors = []
+    for module in CLOCK_MODULES:
+        for p in swift_files(SOURCES / module):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            raw = text.splitlines()
+            for i, line in enumerate(_code_only(text).splitlines(), 1):
+                if WALL_CLOCK.search(line) and CLOCK_SEAM not in raw[i - 1]:
+                    errors.append(f"{rel(p)}:{i}: reads the wall clock")
+    return errors + [CLOCK_HELP] if errors else []
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -859,6 +884,7 @@ CHECKS = {
     "one-json-type": check_one_json_type,
     "memory-safety": check_memory_safety,
     "comparable-law": check_comparable_law,
+    "clock-injected": check_clock_injected,
 }
 
 

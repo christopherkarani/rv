@@ -169,6 +169,7 @@ private func openAndExchange(
             destination: action.destination,
             transfer: transfer,
             deadline: deadline,
+            now: { Date() },
             shouldStop: shouldStop,
             credential: credential
         )

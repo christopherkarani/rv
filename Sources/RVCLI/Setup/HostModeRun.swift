@@ -81,7 +81,7 @@ enum HostModeRun {
             var unpaused = config
             unpaused.pause = nil
             let guardMode = GuardModeResolution.resolve(
-                unpaused, host: nil, environment: ProcessInfo.processInfo.environment)
+                unpaused, host: nil, environment: ProcessInfo.processInfo.environment, now: now)
             let shown = HookHost.allCases
                 .filter { only == nil || $0 == only }
                 .sorted { $0.rawValue < $1.rawValue }

@@ -262,6 +262,7 @@ private final class HTTPSpy: Sendable {
                 destination: action.destination,
                 transfer: script.transfer(),
                 deadline: Date().addingTimeInterval(2),
+                now: { Date() },
                 shouldStop: shouldStop
             )
         case .blockUntilCancel:

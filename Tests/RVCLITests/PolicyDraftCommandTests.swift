@@ -109,7 +109,7 @@ struct PolicyDraftCommandTests {
             let store = TypedRuleStore(
                 baseDirectory: RVPolicyPaths.configDirectory(home: home)
             )
-            let machine = try store.loadMachine()
+            let machine = try store.loadMachine(now: Date())
             #expect(machine.count == 1)
             #expect(machine[0].predicate == .gitPush(force: .exactly(.force), branch: "main"))
             #expect(machine[0].verdict == .deny)
@@ -156,7 +156,7 @@ struct PolicyDraftCommandTests {
             )
             #expect(second.outcome == .preview(saved: true))
 
-            let machine = try store.loadMachine()
+            let machine = try store.loadMachine(now: Date())
             #expect(machine.count == 2)
             #expect(machine.contains(where: { $0.predicate == other.predicate && $0.verdict == .deny }))
             #expect(
@@ -253,7 +253,7 @@ struct PolicyDraftCommandTests {
             let store = TypedRuleStore(
                 baseDirectory: RVPolicyPaths.configDirectory(home: home)
             )
-            let machine = try store.loadMachine()
+            let machine = try store.loadMachine(now: Date())
             #expect(machine.count == 1)
             #expect(machine[0].predicate == .gitPush(force: .exactly(.force), branch: "main"))
             #expect(machine[0].verdict == .deny)
@@ -326,7 +326,8 @@ struct PolicyDocumentCommandTests {
                 verdict: .allow,
                 predicate: .gitPush(force: .exactly(.force), branch: "main")
             ),
-            layer: .machine
+            layer: .machine,
+            now: Date()
         )
         let incoming = PolicyDocument(
             rules: [
@@ -337,7 +338,7 @@ struct PolicyDocumentCommandTests {
                 ),
             ]
         )
-        let merged = try session.mergeIncoming(incoming, layer: .machine, save: true)
+        let merged = try session.mergeIncoming(incoming, layer: .machine, save: true, now: Date())
         #expect(merged.rules.count == 1)
         #expect(merged.rules[0].verdict == .deny)
         let loaded = try session.loadMachineDocument()

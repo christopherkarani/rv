@@ -55,7 +55,7 @@ public enum JudgeRuntime {
         case .hook(let hook): hookHost = hook
         }
         return ManagedGate.guardMode(
-            GuardModeResolution.resolve(config, host: hookHost, environment: environment), home: home)
+            GuardModeResolution.resolve(config, host: hookHost, environment: environment, now: Date()), home: home)
     }
 
     /// Testable engine resolution. `config` is injected (only

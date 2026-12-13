@@ -54,7 +54,7 @@ struct PolicyRevisionTests {
         let head = try store.rollbackMachine(to: 1)
 
         #expect(head.revision == 3)
-        #expect(try store.loadMachine() == first)
+        #expect(try store.loadMachine(now: Date()) == first)
         let entries = try store.listMachineRevisions()
         #expect(entries.map(\.revision) == [1, 2, 3])
         #expect(entries[2].hash == entries[0].hash)
@@ -178,7 +178,7 @@ struct PolicyRevisionTests {
         }
         // The rejected save must not move the document: no history gap.
         #expect(try Data(contentsOf: store.machineFileURL) == before)
-        #expect(try store.loadMachine() == [forcePushMainDeny()])
+        #expect(try store.loadMachine(now: Date()) == [forcePushMainDeny()])
     }
 
     @Test func forgedLogLinesFailClosed() throws {
@@ -258,7 +258,7 @@ struct PolicyRevisionTests {
         try store.saveMachine(PolicyDocument(rules: [], safetyLevel: .normal))
         _ = try store.rollbackMachine(to: 1)
 
-        let effective = try PolicyWorkspace(configDirectory: config, workspace: workspace).loadEffectiveRules()
+        let effective = try PolicyWorkspace(configDirectory: config, workspace: workspace).loadEffectiveRules(now: Date())
         #expect(effective == [machineDeny])
         #expect(try store.loadMachineDocument().safetyLevel == .strict)
     }
@@ -276,8 +276,8 @@ struct PolicyRevisionTests {
             verdict: .deny,
             predicate: .gitPush(force: .exactly(.force), branch: "main")
         )
-        try session.upsert(deny, layer: .machine)
-        try session.upsert(deny, layer: .repo)
+        try session.upsert(deny, layer: .machine, now: Date())
+        try session.upsert(deny, layer: .repo, now: Date())
 
         #expect(try session.listRevisions(layer: .machine).count == 1)
         #expect(try session.listRevisions(layer: .repo).count == 1)
@@ -288,11 +288,12 @@ struct PolicyRevisionTests {
                 verdict: .allow,
                 predicate: .gitDiscardWorktree(pathspec: nil)
             ),
-            layer: .machine
+            layer: .machine,
+            now: Date()
         )
-        let preview = try session.previewRollback(layer: .machine, to: 1)
+        let preview = try session.previewRollback(layer: .machine, to: 1, now: Date())
         let head = try session.rollback(
-            layer: .machine, to: 1, expected: PolicyRollbackBinding(target: preview.target, head: preview.head))
+            layer: .machine, to: 1, expected: PolicyRollbackBinding(target: preview.target, head: preview.head), now: Date())
         #expect(head.revision == 3)
         #expect(try session.loadMachineDocument().rules == [deny])
         #expect(try session.listRevisions(layer: .machine).count == 3)
@@ -310,7 +311,7 @@ struct PolicyRevisionTests {
             _ = try session.listRevisions(layer: .repo)
         }
         #expect(throws: PolicyWorkspaceError.missingLayer(.machine)) {
-            _ = try session.rollback(layer: .repo, to: 1, expected: .unchecked)
+            _ = try session.rollback(layer: .repo, to: 1, expected: .unchecked, now: Date())
         }
         #expect(try session.loadRepoDocument() == PolicyDocument())
     }
@@ -324,10 +325,10 @@ struct PolicyRevisionTests {
             _ = try session.listRevisions(layer: .repo)
         }
         #expect(throws: PolicyWorkspaceError.missingLayer(.machine)) {
-            _ = try session.rollback(layer: .machine, to: 1, expected: .unchecked)
+            _ = try session.rollback(layer: .machine, to: 1, expected: .unchecked, now: Date())
         }
         #expect(throws: PolicyWorkspaceError.missingLayer(.repo)) {
-            _ = try session.rollback(layer: .repo, to: 1, expected: .unchecked)
+            _ = try session.rollback(layer: .repo, to: 1, expected: .unchecked, now: Date())
         }
     }
 
@@ -375,7 +376,7 @@ struct PolicyRevisionTests {
         #expect(throws: TypedRuleStoreError.logCorrupted) {
             try store.saveMachine([discardAsk()])
         }
-        #expect(try store.loadMachine() == [forcePushMainDeny(), discardAsk()])
+        #expect(try store.loadMachine(now: Date()) == [forcePushMainDeny(), discardAsk()])
         #expect(try Data(contentsOf: store.machineFileURL) == before)
     }
 
@@ -454,7 +455,7 @@ struct PolicyRevisionTests {
         let entries = try store.listMachineRevisions()
         #expect(entries.map(\.revision) == [1])
         #expect(try store.machineHistory().map(\.revision) == [1])
-        #expect(try store.loadMachine() == [forcePushMainDeny(), discardAsk()])
+        #expect(try store.loadMachine(now: Date()) == [forcePushMainDeny(), discardAsk()])
 
         try store.saveMachine([forcePushMainDeny()])
         #expect(try store.listMachineRevisions().map(\.revision) == [1, 2])

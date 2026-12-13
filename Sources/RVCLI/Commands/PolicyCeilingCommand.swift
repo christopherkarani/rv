@@ -177,8 +177,9 @@ struct PolicyCeilingLayerResult: Equatable, Sendable, Codable {
     /// Advisory notes only for a layer that is otherwise within: one
     /// witness per layer is enough, and it skips a second enumeration.
     init(layer: String, ceiling: PolicyCeiling, document: PolicyDocument) {
-        let result = ceiling.check(document)
-        self.init(layer: layer, result: result, advisory: result.isContained ? ceiling.advisory(document) : .contained)
+        let now = Date()
+        let result = ceiling.check(document, at: now)
+        self.init(layer: layer, result: result, advisory: result.isContained ? ceiling.advisory(document, at: now) : .contained)
     }
 
     /// A layer whose policy file could not be read; nothing was checked.
@@ -312,7 +313,7 @@ enum PolicyCeilingRun {
         let authorization = try await OwnerConfirmation.require("replace the policy ceiling from \(file.path)")
         do {
             try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.replaceCeiling(ceiling)
+                try session.replaceCeiling(ceiling, now: Date())
             }
         } catch let unrecorded as ConfigChangeUnrecorded {
             throw unrecorded
