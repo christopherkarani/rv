@@ -29,8 +29,10 @@ func containsAnyWord(_ code: String, _ words: [String]) -> Bool {
     words.contains { containsWord(code, $0) }
 }
 
+/// Whether `code` has a match for `pattern`. Every caller asks "is this
+/// program suspect?", so a pattern that does not compile matches.
 func matches(_ code: String, pattern: String) -> Bool {
-    code.range(of: pattern, options: .regularExpression) != nil
+    EngineRegex(pattern).isMatched(in: code, whenBroken: true)
 }
 
 // MARK: python
@@ -79,19 +81,20 @@ func pythonCodeCanSpawn(_ code: String) -> Bool {
     if pythonModuleAttributeIsDangerous(program) { return true }
     // Any remaining bare mention escapes the checks above: `x = os`, and
     // `from os import ...` (whose names are then called without the module).
-    let bare = program
-        .replacingOccurrences(
-            of: "\\b(\(pythonGuardedModules))\\s*\\.\\s*\\w+", with: " ", options: .regularExpression
-        )
-        .replacingOccurrences(of: #"\bimport\s+[\w.]+(\s*,\s*[\w.]+)*"#, with: " ", options: .regularExpression)
+    // Kept text keeps the module names, which read as a bare mention.
+    let bare = EngineRegex.pythonImportList.replacingOrKeeping(
+        in: EngineRegex.pythonModuleAttribute.replacingOrKeeping(in: program, with: " "), with: " ")
     return containsAnyWord(bare, pythonGuardedModules.split(separator: "|").map(String.init))
 }
 
 private func pythonModuleAttributeIsDangerous(_ code: String) -> Bool {
-    let pattern = "\\b(\(pythonGuardedModules))\\s*\\.\\s*(\\w+)"
-    guard let regex = try? NSRegularExpression(pattern: pattern) else { return true }
-    let whole = NSRange(code.startIndex..., in: code)
-    for match in regex.matches(in: code, range: whole) {
+    let found: [NSTextCheckingResult]
+    do {
+        found = try EngineRegex.pythonModuleAttribute.matches(in: code)
+    } catch {
+        return true
+    }
+    for match in found {
         guard let moduleRange = Range(match.range(at: 1), in: code),
             let attributeRange = Range(match.range(at: 2), in: code)
         else { continue }
@@ -162,9 +165,14 @@ func rubyCodeCanSpawn(_ code: String) -> Bool {
 /// open file" does not count; the literal check reads the original text.
 private func rubyOpenIsUnsafe(_ code: String) -> Bool {
     let masked = maskingLiteralsAndComments(code, language: .ruby)
-    guard let regex = try? NSRegularExpression(pattern: #"(?<![.\w])open\b(?>\s*(?:\(\s*)?)"#) else { return true }
+    let found: [NSTextCheckingResult]
+    do {
+        found = try EngineRegex.rubyBareOpen.matches(in: masked)
+    } catch {
+        return true
+    }
     let units = Array(code.utf16)
-    for match in regex.matches(in: masked, range: NSRange(masked.startIndex..., in: masked)) {
+    for match in found {
         let end = match.range.location + match.range.length
         guard end + 1 < units.count else { return true }
         let quote = units[end]
@@ -225,4 +233,11 @@ private let luaDangerousWords: [String] = [
 
 func luaCodeCanSpawn(_ code: String) -> Bool {
     containsAnyWord(code, luaDangerousWords)
+}
+
+extension EngineRegex {
+    /// `os.system`, `shutil . rmtree`: the module in group 1, the attribute in group 2.
+    static let pythonModuleAttribute = EngineRegex("\\b(\(pythonGuardedModules))\\s*\\.\\s*(\\w+)")
+    static let pythonImportList = EngineRegex(#"\bimport\s+[\w.]+(\s*,\s*[\w.]+)*"#)
+    static let rubyBareOpen = EngineRegex(#"(?<![.\w])open\b(?>\s*(?:\(\s*)?)"#)
 }

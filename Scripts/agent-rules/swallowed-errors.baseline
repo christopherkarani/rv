@@ -1,7 +1,7 @@
 # `try?` and empty or nil-returning catches per decision-core module (only goes down)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 RVDomain 19
-RVEngine 7
+RVEngine 0
 RVHooks 15
-RVPacks 2
-RVPolicy 64
+RVPacks 0
+RVPolicy 0

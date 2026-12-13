@@ -98,8 +98,9 @@ extension ShellPipeline {
         return ParsedCommand(
             tokens: tokens,
             peeled: peeled,
-            unwrapped: try? unwrapped.get(),
-            segments: (try? segments.get()) ?? [],
+            // A failed stage keeps its error beside the empty value.
+            unwrapped: unwrapped.success,
+            segments: segments.success ?? [],
             matching: matching,
             error: error
         )
@@ -662,5 +663,12 @@ extension ShellPipeline {
             name = name.dropLast()
         }
         return String(name)
+    }
+}
+
+extension Result {
+    /// The value, or nil for a failure whose error the caller keeps elsewhere.
+    fileprivate var success: Success? {
+        if case .success(let value) = self { value } else { nil }
     }
 }

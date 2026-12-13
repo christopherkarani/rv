@@ -763,7 +763,9 @@ def check_typed_throws(rebaseline: bool) -> list[str]:
 # `try?` whose line (or the line above) says `// swallow: <why nil is safe>`
 # is on record and not counted.
 TRY_OPTIONAL = re.compile(r"\btry\?")
-EMPTY_CATCH = re.compile(r"\bcatch\b[^{]*\{\s*(?:return\s+nil\s*)?\}")
+# Only a bare `catch` (or `catch let e`): one that names the error it handles
+# (`catch TypedRuleStoreError.invalidFile`, `catch is Stop`) is typed handling.
+EMPTY_CATCH = re.compile(r"\bcatch(?:\s+let\s+\w+)?\s*\{\s*(?:return\s+nil\s*)?\}")
 
 
 def swallowed_lines(path: Path, lines: list[str]) -> list[int]:
@@ -775,7 +777,12 @@ def swallowed_lines(path: Path, lines: list[str]) -> list[int]:
                 continue
             out.append(i + 1)
     text = "\n".join(lines)
-    out += [_line_of(text, m.start()) for m in EMPTY_CATCH.finditer(text)]
+    for m in EMPTY_CATCH.finditer(text):
+        first, last = _line_of(text, m.start()), _line_of(text, m.end())
+        # A catch whose body (or the line above it) says `// swallow:` is on record too.
+        if any("// swallow:" in raw[n - 1] for n in range(max(1, first - 1), last + 1)):
+            continue
+        out.append(first)
     return sorted(out)
 
 
@@ -785,6 +792,43 @@ def check_swallowed_errors(rebaseline: bool) -> list[str]:
         _sites(DECISION_CORE, swallowed_lines), rebaseline,
         "catch the typed error and end in deny or indeterminate, keep the error beside the value, or say "
         f"`// swallow: <why nil is safe>`; {SWIFT_GUIDE}#no-swallowed-errors")
+
+
+# engine-regex: a regex rv writes compiles through `EngineRegex`, whose
+# queries throw the typed compile error or take a stated `whenBroken:`
+# answer. `try? NSRegularExpression(...)` and `options: .regularExpression`
+# both read a pattern that does not compile as "no match", which is how
+# `callArguments` once reported no file write at all. ICUPatternEngine is
+# the one place that builds an NSRegularExpression. Every
+# `static let … = EngineRegex(` is listed in `EngineRegex.catalog`, which
+# EngineRegexTests compiles.
+RAW_REGEX = re.compile(r"\bNSRegularExpression\s*\(|\.regularExpression\b|\btry\s*\?\s*Regex\s*\(")
+STATIC_ENGINE_REGEX = re.compile(r"\bstatic\s+let\s+(\w+)\s*=\s*(?:EngineRegex|CallPattern)\s*\(")
+REGEX_HOME = "Sources/RVEngine/ICUPatternEngine.swift"
+CATALOG_FILE = SOURCES / "RVEngine" / "EngineRegex.swift"
+
+
+def check_engine_regex(rebaseline: bool) -> list[str]:
+    errors = []
+    statics: list[tuple[str, str]] = []
+    for module in DECISION_CORE:
+        for p in swift_files(SOURCES / module):
+            lines = code_lines(p)
+            for n, code in enumerate(lines, 1):
+                if RAW_REGEX.search(code) and rel(p) != REGEX_HOME:
+                    errors.append(
+                        f"{rel(p)}:{n}: build the regex with `EngineRegex(pattern)` (RVEngine) and pass "
+                        "`whenBroken:` the answer that keeps the command checked, or catch its typed "
+                        "PatternCompileError; a regex that does not compile must never read as no match")
+            raw = p.read_text(encoding="utf-8", errors="replace")
+            statics += [(m.group(1), f"{rel(p)}:{_line_of(raw, m.start())}") for m in STATIC_ENGINE_REGEX.finditer(raw)]
+    catalog = CATALOG_FILE.read_text(encoding="utf-8") if CATALOG_FILE.exists() else ""
+    listed = set(re.findall(r'\(\s*"(\w+)"\s*,', catalog))
+    for name, where in statics:
+        if name not in listed:
+            errors.append(f"{where}: static pattern `{name}` is not in EngineRegex.catalog "
+                          f"({rel(CATALOG_FILE)}); add (\"{name}\", …) so EngineRegexTests compiles it")
+    return errors
 
 
 # verdict-default: a switch whose cases name a verdict (allow, deny, ask,
@@ -924,6 +968,7 @@ CHECKS = {
     "one-json-type": check_one_json_type,
     "typed-throws": check_typed_throws,
     "swallowed-errors": check_swallowed_errors,
+    "engine-regex": check_engine_regex,
     "verdict-default": check_verdict_default,
     "modern-idioms": check_modern_idioms,
 }

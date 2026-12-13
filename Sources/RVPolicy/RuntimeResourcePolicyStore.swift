@@ -71,7 +71,10 @@ public enum RuntimeResourcePolicyStore {
 
     public static func decode(_ data: Data) -> Result<RuntimeResourcePolicy, RuntimeResourcePolicyError> {
         guard data.count <= maximumBytes else { return .failure(.oversized) }
-        guard let document = try? JSONDecoder().decode(RuntimeResourcePolicy.self, from: data) else {
+        let document: RuntimeResourcePolicy
+        do {
+            document = try JSONDecoder().decode(RuntimeResourcePolicy.self, from: data)
+        } catch {
             return .failure(.invalidDocument)
         }
         guard document.version == 1 else { return .failure(.unsupportedVersion) }

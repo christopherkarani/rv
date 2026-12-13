@@ -82,6 +82,7 @@ public struct RulePinStore: Sendable {
             }
             return body.predicate
         } catch {
+            // swallow: not a v2 draft; the v1 path needs a matching view or throws
             return nil
         }
     }

@@ -573,8 +573,13 @@ public enum ManagedPolicyVerifier {
         {
             let text = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty || text.hasPrefix("#") { continue }
-            guard let bytes = Data(base64Encoded: text), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: bytes) else {
-                return .failure(ManagedPolicyError("\(file) line \(number + 1) is not a base64 Ed25519 public key"))
+            let notAKey = ManagedPolicyError("\(file) line \(number + 1) is not a base64 Ed25519 public key")
+            guard let bytes = Data(base64Encoded: text) else { return .failure(notAKey) }
+            let key: Curve25519.Signing.PublicKey
+            do {
+                key = try Curve25519.Signing.PublicKey(rawRepresentation: bytes)
+            } catch {
+                return .failure(notAKey)
             }
             guard keys.count < maximumKeys else {
                 return .failure(ManagedPolicyError("\(file) holds more than \(maximumKeys) keys"))
@@ -591,10 +596,14 @@ public enum ManagedPolicyVerifier {
     }
 
     public static func sign(_ data: Data, privateKey: Data) -> String? {
-        guard let bytes = base64(privateKey), let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: bytes),
-            let signature = try? key.signature(for: data)
-        else { return nil }
-        return signature.base64EncodedString()
+        guard let bytes = base64(privateKey) else { return nil }
+        do {
+            let key = try Curve25519.Signing.PrivateKey(rawRepresentation: bytes)
+            return try key.signature(for: data).base64EncodedString()
+        } catch {
+            // swallow: nil is reported as "could not sign"; nothing is signed
+            return nil
+        }
     }
 
     static func base64(_ data: Data) -> Data? {
