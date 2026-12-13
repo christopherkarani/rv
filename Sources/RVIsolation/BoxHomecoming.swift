@@ -93,14 +93,6 @@ public struct BoxPathChange: Equatable, Sendable {
     }
 
     var isFolder: Bool { (box ?? saved)?.isDirectory == true }
-
-    /// A change you choose to keep or drop; the rest are always applied.
-    var isChoosable: Bool {
-        switch kind {
-        case .added, .changed, .removed: true
-        case .yoursKept, .bothKept, .cannotComeHome, .kindChanged: false
-        }
-    }
 }
 
 /// One line of the review: a file, or a folder that came or went whole,

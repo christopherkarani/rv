@@ -505,3 +505,11 @@ struct ActionReviewerTests {
         )
     }
 }
+
+extension ActionReview {
+    /// The body is `.conflicting`: production switches on `body` directly.
+    var hasConflictingRationale: Bool {
+        if case .conflicting = body { return true }
+        return false
+    }
+}

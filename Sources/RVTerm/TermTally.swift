@@ -45,19 +45,6 @@ public struct TermMark: Equatable, Hashable, Sendable {
     }
 }
 
-/// How often one rule fired in the week, for the Watched view.
-public struct TermRuleCount: Equatable, Sendable {
-    public var rule: String
-    public var count: Int
-    public var last: Date
-
-    public init(rule: String, count: Int, last: Date) {
-        self.rule = rule
-        self.count = count
-        self.last = last
-    }
-}
-
 /// The running numbers behind Glance, Watched and Week, folded from audit
 /// events as they arrive. A value: feed it events and the clock, read the
 /// counts. It never reads files and never looks at the real time itself.
@@ -121,44 +108,6 @@ public struct TermTally: Equatable, Sendable {
     public mutating func advance(to now: Date, calendar: Calendar = .current) {
         roll(now: now, calendar: calendar)
         prune(now: now)
-    }
-
-    /// Rules by how often they fired this week with `verdict`, most first;
-    /// ties go to the most recent.
-    public func weekByRule(_ verdict: TermVerdict = .watched) -> [TermRuleCount] {
-        var byRule: [String: TermRuleCount] = [:]
-        for mark in week where mark.verdict == verdict {
-            if var count = byRule[mark.rule] {
-                count.count += 1
-                count.last = max(count.last, mark.time)
-                byRule[mark.rule] = count
-            } else {
-                byRule[mark.rule] = TermRuleCount(rule: mark.rule, count: 1, last: mark.time)
-            }
-        }
-        return byRule.values.sorted {
-            $0.count != $1.count ? $0.count > $1.count : ($0.last != $1.last ? $0.last > $1.last : $0.rule < $1.rule)
-        }
-    }
-
-    /// Watched and stopped marks per local day of the last seven days,
-    /// oldest day first, for the Week bars.
-    public func weekByDay(now: Date, calendar: Calendar = .current) -> [(day: Date, watched: Int, stopped: Int)] {
-        let today = calendar.startOfDay(for: now)
-        var days: [(day: Date, watched: Int, stopped: Int)] = []
-        for offset in (0..<7).reversed() {
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
-            days.append((day: day, watched: 0, stopped: 0))
-        }
-        for mark in week {
-            let day = calendar.startOfDay(for: mark.time)
-            guard let index = days.firstIndex(where: { $0.day == day }) else { continue }
-            switch mark.verdict {
-            case .watched: days[index].watched += 1
-            case .stopped: days[index].stopped += 1
-            }
-        }
-        return days
     }
 
     private mutating func roll(now: Date, calendar: Calendar) {

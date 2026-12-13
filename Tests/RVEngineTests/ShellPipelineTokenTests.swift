@@ -161,31 +161,8 @@ private let parityCorpus: [String] = [
     @Test func argv_defaultsAndFullCommand() {
         let argv = Argv(program: "rm")
         #expect(argv.args == [])
-        #expect(argv.redacted == [])
         #expect(argv.fullCommand == ["rm"])
         #expect(Argv(program: "rm", args: ["-rf", "/"]).fullCommand == ["rm", "-rf", "/"])
-    }
-
-    @Test func argv_redactionMarks() {
-        var argv = Argv(program: "git", args: ["commit", "-m", "oops"])
-        #expect(argv.isRedacted(at: 2) == false)
-        #expect(argv.isRedacted(at: 9) == false)
-        #expect(argv.isRedacted(at: -1) == false)
-        argv.markRedacted(at: 2)
-        #expect(argv.isRedacted(at: 2))
-        argv.markRedacted(at: 9)
-        argv.markRedacted(at: -1)
-        #expect(argv.redacted == [2])
-
-        let masked = argv.markingRedacted(at: 0)
-        #expect(masked.redacted == [0, 2])
-        #expect(argv.redacted == [2])
-
-        // Mutating args prunes marks that no longer index an argument.
-        argv.args = ["commit"]
-        #expect(argv.redacted == [])
-
-        #expect(Argv(program: "g", args: ["a"], redacted: [0, 7, -1]).redacted == [0])
     }
 
     @Test func argv_fromTokens() throws {
@@ -208,7 +185,6 @@ private let parityCorpus: [String] = [
         )
         #expect(argv.program == "git")
         #expect(argv.args == ["status", "\n"])
-        #expect(argv.redacted == [])
         // Stops at the first structural newline: multi-segment input never
         // merges into one command.
         let truncated = try #require(
@@ -491,4 +467,38 @@ private func legacyTokenizeCommand(_ text: String) -> [LegacyToken] {
         }
     }
     return tokens
+}
+
+// The legacy tokenizer above is the oracle for these tests; production no
+// longer scans whitespace or newlines this way, so its byte helpers live here.
+
+/// Unquoted `\n` / `\r\n` / `\r` width. Quoted newlines stay inside the token.
+private func newlineWidth(_ utf8: String.UTF8View, at index: String.Index) -> Int? {
+    guard index < utf8.endIndex else { return nil }
+    let byte = utf8[index]
+    if byte == UInt8(ascii: "\n") { return 1 }
+    if byte == UInt8(ascii: "\r") {
+        let next = utf8.index(after: index)
+        if next < utf8.endIndex, utf8[next] == UInt8(ascii: "\n") {
+            return 2
+        }
+        return 1
+    }
+    return nil
+}
+
+private func whitespaceLength(_ utf8: String.UTF8View, at index: String.Index) -> Int {
+    let byte = utf8[index]
+    if byte < 0x80 {
+        switch byte {
+        case 9, 10, 11, 12, 13, 32:
+            return 1
+        default:
+            return 0
+        }
+    }
+    var iterator = utf8[index...].makeIterator()
+    var decoder = UTF8()
+    guard case .scalarValue(let scalar) = decoder.decode(&iterator) else { return 0 }
+    return Character(scalar).isWhitespace ? String(scalar).utf8.count : 0
 }

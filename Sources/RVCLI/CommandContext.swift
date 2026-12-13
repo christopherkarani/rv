@@ -114,9 +114,6 @@ struct CommandContext: Sendable {
         )
     }
 
-    /// CI-aware robot check for appearance-rendered commands.
-    var isRobot: Bool { appearance == .robot }
-
     // MARK: - Output resolution (the single robot/pretty path)
 
     /// Requested-mode derivation, absorbed from `OutputModeResolver`.

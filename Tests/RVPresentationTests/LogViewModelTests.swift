@@ -60,12 +60,11 @@ struct LogViewModelTests {
         #expect(shown.rows.count == LogQuery.defaultLimit)
         #expect(shown.rows.map(\.time) == shown.rows.map(\.time).sorted(by: >))
         #expect(shown.matching == 25)
-        #expect(shown.countLabel == "20 of 25")
         #expect(shown.stopped == 13 && shown.wouldStop == 12)
         #expect(shown.next?.command == "rv log --all")
         let all = model(entries, LogQuery(all: true))
         #expect(all.rows.count == 25)
-        #expect(all.countLabel == "25")
+        #expect(all.matching == 25)
         #expect(all.next == nil)
     }
 

@@ -443,7 +443,7 @@ struct BinaryEgressAdmissionTests {
             "/opt/../dropped",
         ])
         #expect(policy.isBinaryScoped)
-        #expect(policy.sortedRules.map(\.path) == ["/opt/rv/bin/a", "/opt/rv/bin/b"])
+        #expect(policy.rules.sorted().map(\.path) == ["/opt/rv/bin/a", "/opt/rv/bin/b"])
         #expect(policy.match(forBinaryPath: "/opt/rv/bin/a")?.path == "/opt/rv/bin/a")
         #expect(policy.match(forBinaryPath: "/opt/rv/bin/other") == nil)
         #expect(policy.match(forBinaryPath: nil) == nil)

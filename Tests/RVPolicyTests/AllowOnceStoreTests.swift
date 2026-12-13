@@ -335,11 +335,12 @@ struct AllowOnceStoreTests {
             if let previousXDG { setenv("XDG_CONFIG_HOME", previousXDG, 1) }
             else { unsetenv("XDG_CONFIG_HOME") }
         }
-        let dir = try #require(AllowOnceStore.processHomeConfigDirectory())
+        let validated = try #require(HomeDirectory(validating: home.path))
+        let dir = AllowOnceStore.makeLive(home: validated).baseDirectory
         #expect(dir.path == home.appendingPathComponent(".config/rv").path)
         #expect(dir.path.contains("should-not-use-xdg") == false)
         #expect(
-            RVPolicyPaths.configDirectory(home: try #require(HomeDirectory(validating: home.path))).path
+            RVPolicyPaths.configDirectory(home: validated).path
                 == home.appendingPathComponent(".config/rv").path
         )
     }
