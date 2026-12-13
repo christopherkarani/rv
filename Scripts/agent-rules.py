@@ -615,6 +615,54 @@ def check_rule_name_sniff(rebaseline: bool) -> list[str]:
     return [e + advice for e in errs]
 
 
+# ─── floor-shape: every verdict floor goes through VerdictFloor.hold ───────
+# Bad:   static func tighten(_ r: EvaluationResult, command: ShellCommand) -> EvaluationResult {
+#            guard case .allow = r.decision, launches(command) else { return r }
+#            return EvaluationResult(outcome: .deny(deny, matched: nil), …)
+#        }
+# Good:  static func tighten(_ r: EvaluationResult, command: ShellCommand) -> EvaluationResult {
+#            guard case .allow = r.decision, launches(command) else { return r }
+#            return VerdictFloor.hold(r, EvaluationResult(outcome: .deny(deny, matched: nil), …))
+#        }
+# hold keeps the original when the proposal would turn a stop into allow or
+# a pinned deny into an unlockable one (RVDomain/VerdictFloor.swift).
+# A function named proposed… computes a proposal and is wrapped by its caller.
+
+FLOOR_FUNC = re.compile(r"\bfunc\s+(\w+)\s*\(\s*_\s+\w+\s*:\s*EvaluationResult\b[^{]*?->\s*EvaluationResult\s*\{", re.S)
+
+
+def _body(text: str, start: int) -> str:
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i]
+    return text[start:]
+
+
+def check_floor_shape(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVEngine", "RVService", "RVHooks"):
+        for p in swift_files(SOURCES / module):
+            text = p.read_text(encoding="utf-8", errors="replace")
+            n = 0
+            for m in FLOOR_FUNC.finditer(text):
+                if m.group(1).startswith("proposed"):
+                    continue
+                if "VerdictFloor.hold" not in _body(text, m.end() - 1):
+                    n += 1
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("floor-shape", "EvaluationResult -> EvaluationResult functions that skip VerdictFloor.hold",
+                   counts, 0, rebaseline, admit_new=False)
+    advice = (" — a function that takes and returns an EvaluationResult must return"
+              " VerdictFloor.hold(original, proposed), so it can never loosen a stop")
+    return [e + advice for e in errs]
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -632,6 +680,7 @@ CHECKS = {
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
     "rule-name-sniff": check_rule_name_sniff,
+    "floor-shape": check_floor_shape,
 }
 
 

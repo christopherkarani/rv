@@ -470,8 +470,10 @@ enum ObserveFloor {
         case .deny, .indeterminate:
             return result
         }
-        return EvaluationResult(outcome: .indeterminate(.observeUnanalyzable), matchingView: result.matchingView)
-            .causedBy(cause)
+        return VerdictFloor.hold(
+            result,
+            EvaluationResult(outcome: .indeterminate(.observeUnanalyzable), matchingView: result.matchingView)
+                .causedBy(cause))
     }
 
     /// Built-in denies that observe watches (logs as a would-be stop and
@@ -490,8 +492,10 @@ enum ObserveFloor {
     /// An allow becomes "run it in Terminal"; anything else is kept.
     private static func floored(_ result: EvaluationResult, _ cause: StopCause) -> EvaluationResult {
         guard result.decision == .allow else { return result }
-        return EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
-            .causedBy(cause)
+        return VerdictFloor.hold(
+            result,
+            EvaluationResult(outcome: .indeterminate(.selfProtection), matchingView: result.matchingView)
+                .causedBy(cause))
     }
 
     private static let wordBreaks: Set<Character> = [

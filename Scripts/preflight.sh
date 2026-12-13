@@ -79,6 +79,7 @@ Available checks:
   test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
   disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
   rule-name-sniff       No substring tests on rule/pack names outside RuleEffect.swift (ratchet)
+  floor-shape           EvaluationResult -> EvaluationResult functions return VerdictFloor.hold (ratchet)
   concurrency-style     NSLock/NSCondition, queue.sync and @unchecked *Box classes only go down
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
   untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
@@ -702,6 +703,7 @@ ALL_CHECKS=(
   unsafe-total
   test-force-unwrap
   rule-name-sniff
+  floor-shape
   disabled-tests
   concurrency-style
   unsafe-kept
@@ -745,6 +747,7 @@ run_check() {
     unsafe-total) check_agent_rule unsafe-total ;;
     test-force-unwrap) check_agent_rule test-force-unwrap ;;
     rule-name-sniff) check_agent_rule rule-name-sniff ;;
+    floor-shape) check_agent_rule floor-shape ;;
     disabled-tests) check_agent_rule disabled-tests ;;
     concurrency-style) check_agent_rule concurrency-style ;;
     unsafe-kept) check_agent_rule unsafe-kept ;;

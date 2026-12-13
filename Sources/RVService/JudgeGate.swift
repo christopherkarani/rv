@@ -579,11 +579,11 @@ public enum JudgeRuntime {
     static func packsOnlyFloor(_ result: EvaluationResult, command: ShellCommand) -> EvaluationResult {
         guard case .allow = result.decision else { return result }
         guard InlineProgramGuard.requiresJudge(command) else { return result }
-        return EvaluationResult(
+        return VerdictFloor.hold(result, EvaluationResult(
             outcome: .indeterminate(.inlineProgramNeedsJudge),
             matchingView: result.matchingView,
             analysis: result.analysis
-        )
+        ))
     }
 
     /// `unavailable` is the packs-only floor, an allow without a judge. It

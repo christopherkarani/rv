@@ -212,6 +212,19 @@ private func pinBehindPackDeny(
     secretPaths: SecretPathDecider,
     memo: inout EvaluationMemo
 ) -> EvaluationResult {
+    VerdictFloor.hold(
+        result,
+        proposedPinBehindPackDeny(
+            result, command: command, singleSegment: singleSegment, secretPaths: secretPaths, memo: &memo))
+}
+
+private func proposedPinBehindPackDeny(
+    _ result: EvaluationResult,
+    command: ShellCommand,
+    singleSegment: Bool,
+    secretPaths: SecretPathDecider,
+    memo: inout EvaluationMemo
+) -> EvaluationResult {
     guard case .deny(let deny, _) = result.outcome, deny.ruleID.pack != .coreSecrets else { return result }
     let secret = secretBehind(
         result, command: command, singleSegment: singleSegment, secretPaths: secretPaths, memo: &memo)
@@ -501,7 +514,8 @@ private func isShellAssignment(_ word: String) -> Bool {
 /// indeterminate already stands on its own.
 private func floorExhaustion(_ exhausted: Bool, _ result: EvaluationResult) -> EvaluationResult {
     guard exhausted, result.decision == .allow else { return result }
-    return EvaluationResult(outcome: .indeterminate(.budgetExhausted), matchingView: result.matchingView)
+    return VerdictFloor.hold(
+        result, EvaluationResult(outcome: .indeterminate(.budgetExhausted), matchingView: result.matchingView))
 }
 
 /// An allowed `rv` invocation that weakens rv is indeterminate: the owner
@@ -510,10 +524,10 @@ private func floorSelfProtection(
     _ command: ShellCommand, _ result: EvaluationResult, memo: inout EvaluationMemo
 ) -> EvaluationResult {
     guard result.decision == .allow, memo.weakensPolicy(command) else { return result }
-    return EvaluationResult(
+    return VerdictFloor.hold(result, EvaluationResult(
         outcome: .indeterminate(.selfProtection),
         matchingView: result.matchingView
-    ).causedBy(SelfProtectionGuard.cause(command))
+    ).causedBy(SelfProtectionGuard.cause(command)))
 }
 
 private func withMatchingView(_ result: EvaluationResult, _ matchingView: MatchingView) -> EvaluationResult {
