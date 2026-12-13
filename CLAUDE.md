@@ -31,7 +31,8 @@ them and its failure message links to the section. Judgment left over:
 - In the decision core, throw a typed error and switch over every verdict
   case; a `try?` or `default:` there must not be able to reach allow.
 - Shared state is `Mutex<State>` or an actor. Cleanup that must finish
-  (a permit burn, an unmount) runs inside `withTaskCancellationShield`.
+  (a permit burn, an unmount) runs inside `withTaskCancellationShield`,
+  behind `if #available(macOS 27, *)` in code that ships on macOS.
 - Do not enable default `MainActor` isolation or nonsending-by-default:
   rvd moves work off actors on purpose.
 - A test that cannot run here calls `try Test.cancel(...)`, never `return`.

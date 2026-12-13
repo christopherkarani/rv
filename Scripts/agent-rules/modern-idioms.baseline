@@ -1,4 +1,0 @@
-# pre-6.x spellings in Sources + Tests (only goes down)
-# path count  (may shrink, never grow; regenerate with --rebaseline)
-expect-any-error 79
-filter-count 174

@@ -174,7 +174,7 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVHistory", dependencies: ["RVDomain", "RVFileStore"]),
     // rv term's pure core: views, navigation and the tally of audit events.
     // No terminal I/O here; the full-screen view sits on top of it.
-    .target(name: "RVTerm", dependencies: ["RVHistory"]),
+    .target(name: "RVTerm", dependencies: ["RVDomain", "RVHistory"]),
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"]),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
@@ -345,7 +345,7 @@ let serviceLibraryAndDaemon: [Target] = [
     ),
     .executableTarget(
         name: "rv-hook-local",
-        dependencies: ["RVService"]
+        dependencies: ["RVDomain", "RVService"]
     ),
 ] + macOSOperatorUITargets + macOSCustodianTargets
 let serviceProducts: [Product] = [
@@ -365,7 +365,7 @@ let cliTargets: [Target] = [
         dependencies: [
             "RVDomain", "RVEngine", "RVPolicy", "RVHooks", "RVIPC",
             "RVPresentation", "RVScan", "RVTheme", "RVTUI", "RVWorkspaceTUI", "RVService", "RVHistory", "RVTerm",
-            "RVAnalytics", "RVIsolation", "RVMCP", "RVFileStore", "RVXPC", "RVUndo",
+            "RVAnalytics", "RVIsolation", "RVMCP", "RVFileStore", "RVXPC", "RVUndo", "RVPacks",
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ],
         resources: [
@@ -498,10 +498,11 @@ let package = Package(
     swiftLanguageModes: [.v6]
 )
 
-// Every file imports the modules it uses (SE-0444, MemberImportVisibility).
+// Every file in this package imports the modules it uses (SE-0444,
+// MemberImportVisibility). Packages/ has its own manifests.
 // Without it, a file compiles only because some other file in the module
 // imported what it needs, and moving or deleting that file breaks the build
 // somewhere unrelated.
-for target in package.targets where target.type != .plugin {
+for target in package.targets where [.regular, .executable, .test].contains(target.type) {
     target.swiftSettings = (target.swiftSettings ?? []) + [.enableUpcomingFeature("MemberImportVisibility")]
 }
