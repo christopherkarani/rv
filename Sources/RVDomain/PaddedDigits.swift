@@ -1,3 +1,5 @@
+import Foundation
+
 extension BinaryInteger {
     /// The integer as `printf("%0<width>d")` / `%0<width>x` / `%0<width>X`
     /// would write it: at least `width` characters, zeros after the sign.
