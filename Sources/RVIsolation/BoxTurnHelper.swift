@@ -31,4 +31,5 @@ package enum BoxTurnHelper {
             process.terminationStatus, String(decoding: output.prefix(cap), as: UTF8.self),
             String(decoding: errors.value.prefix(cap), as: UTF8.self)
         )
-    }}
+    }
+}

@@ -506,7 +506,8 @@ enum BlockingHTTP {
         ) {
             completionHandler(nil)
         }
-    }}
+    }
+}
 
 /// Runs a provider CLI with a deadline and bounded output.
 package enum BoundedProcess {

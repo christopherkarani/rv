@@ -61,7 +61,7 @@ struct SharedStateTests {
     @Test func oneShotWakesAWaiterOnAnotherThread() {
         let shot = OneShot<Int>()
         Thread.detachNewThread {
-            usleep(10_000)
+            Thread.sleep(forTimeInterval: 0.01)
             shot.fill(42)
         }
         #expect(shot.wait(until: .now() + .seconds(10)) == 42)

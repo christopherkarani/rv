@@ -27,7 +27,7 @@ The 96 `@unchecked Sendable` sites fall into five groups:
 | **B. Lock-guarded state** | 28 | A long-lived class whose mutable fields are guarded by `NSLock`, a serial `DispatchQueue`, or an existing `Mutex` next to other `var`s. | `SecretLaunchBroker`, `EgressProxy`, `MCPGatewayRuntime`, `WorkspaceTUIModel`, `URLSessionStreamingBudget` |
 | **C. Blocking condition waits** | 5 | Producer/consumer with `NSCondition.wait`, called from synchronous code. | `MCPOutbox`, `MCPBacklog`, `EventBoard`, `RuntimeTerminal`, `URLSessionStreamingExchange` |
 | **D. Objective-C delegates** | 6 | `NSObject` subclasses that `URLSession` or `UNUserNotificationCenter` call back on their own queues. | `NoRedirects` ×2, `URLSessionStreamingDelegate`, `MCPRemoteUpstream`, `MCPBoundedOneShot`, `UnlockBannerRouter` |
-| **E. Needed, keep with a reason** | 11 | Wrappers around OS handles the SDK does not mark `Sendable`. | 4 `xpc_object_t` holders, `ICUCompiledPattern`, `ProfileCompiler`, `DiskImageParkedObject`, 2 `ReadSource`, 2 `MLModel` judges |
+| **E. Needed, keep with a reason** | 11 | Wrappers around OS handles the SDK does not mark `Sendable`. | 4 `xpc_object_t` holders, `ICUCompiledPattern`, `ProfileCompiler`, `DiskImageParkedObject` (deleted in C2), 2 `ReadSource`, 2 `MLModel` judges |
 
 Preflight already has the machinery to hold the line: `Scripts/agent-rules.py` `unsafe-concurrency` (every hatch needs an invariant comment) and `unsafe-total` (caps per kind: `unchecked-sendable 96`, `nonisolated-unsafe 17`, `preconcurrency 16`, only goes down). Nothing yet stops a new `NSLock` or a new `DispatchQueue` used as a lock.
 
@@ -150,7 +150,7 @@ Each stage is one PR (C3 and J2 may each be two). Concurrency and JSON can run i
 | `RVXPC/XPCHeld`, `JudgePoolHeld`, `CustodianHeld`, `CustodianXPCHeld` | `xpc_object_t` is reference-counted and thread-safe, but the SDK does not mark it `Sendable`. Same reason as the 15 `@preconcurrency import XPC`. Aim to fold into one. |
 | `RVEngine/ICUCompiledPattern` | Wraps an immutable `NSRegularExpression`, which Apple documents as safe to share. swift-corelibs on Linux does not mark it `Sendable`. RVEngine is in the shell-parse thread's area, so this plan does not touch it. |
 | `RVMCP/MCPSandbox.ProfileCompiler` | Two `@convention(c)` function pointers loaded once by `dlsym`. Already has its invariant comment. |
-| `DiskImageParkedObject` | Keeps an object alive by reference count only; never touches it. |
+| ~~`DiskImageParkedObject`~~ | Deleted in C2: once the alias walk kept its enumerator on the worker, nothing parked objects any more. |
 | `UnixSocketListener.ReadSource`, `UnixFrameTransport.ReadSource` | `DispatchSourceRead` is a thread-safe handle and is only used under the owner's `Mutex`. |
 | `LayaCoreMLJudge`, `FineTunedJudge` | `MLModel` is not marked `Sendable`; the judges load once and predict from one worker *(inferred; check before C5)*. If predictions can overlap, wrap the model in a `Mutex` instead. |
 | `BlockingMailbox` (new) | The one place `NSCondition` is used; the invariant is that every field is touched only while the condition's lock is held. |
