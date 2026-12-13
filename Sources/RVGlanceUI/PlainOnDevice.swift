@@ -2,6 +2,7 @@
 import Foundation
 import FoundationModels
 import RVGlance
+import RVIPC
 
 /// Apple's on-device model (`SystemLanguageModel`, never Private Cloud
 /// Compute): the command or path never leaves the Mac. It explains an

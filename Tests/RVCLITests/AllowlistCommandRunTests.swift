@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import RVIPC
 
 struct AllowlistCommandRunTests {
     @Test func add_missingHome() async throws {

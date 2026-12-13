@@ -7,6 +7,7 @@ import RVPresentation
 import RVService
 import RVTheme
 import RVTUI
+import RVPacks
 
 struct Packs: AsyncParsableCommand {
     static let configuration = CommandConfiguration(

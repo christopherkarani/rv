@@ -29,4 +29,19 @@ before claiming done. Done claims follow VERIFY.md when it exists.
   (it does not reach code inside `#expect`), never a module-wide flag.
 - Spec-named symbols are constraints: report a bad name, don't rename it.
 
+## Swift 6.4
+
+House rules with rv examples: `docs/swift.md`. Preflight checks most of
+them and its failure message links to the section. Judgment left over:
+
+- In the decision core, throw a typed error and switch over every verdict
+  case; a `try?` or `default:` there must not be able to reach allow.
+- Shared state is `Mutex<State>` or an actor. Cleanup that must finish
+  (a permit burn, an unmount) runs inside `withTaskCancellationShield`,
+  behind `if #available(macOS 27, *)` in code that ships on macOS.
+- Do not enable default `MainActor` isolation or nonsending-by-default:
+  rvd moves work off actors on purpose.
+- A test that cannot run here uses `.enabled(if:)` or `try Test.cancel(...)`,
+  never a bare `return`.
+
 Vocabulary: `CONTEXT.md` (one meaning per term).

@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// The file-tool door denies Edit/Write (not Read) to rv's own wiring, and
 /// to case-variant or symlinked spellings of secret paths whose leaf does

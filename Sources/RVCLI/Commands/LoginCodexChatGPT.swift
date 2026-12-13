@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVFileStore
 import RVIsolation
+import RVPolicy
 
 /// `rv auth login codex`: Codex's own ChatGPT sign-in, held by rv
 /// (pieces 3.2, 3.3). rv runs the official `codex login` with `CODEX_HOME`

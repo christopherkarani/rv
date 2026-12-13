@@ -1,6 +1,7 @@
 import RVDomain
 import Testing
 @testable import RVService
+import Foundation
 
 /// `PostureRoute.of` over every input combination, with the tier spelled
 /// out per row (spec-architecture-posture-route-disposition, section 4).

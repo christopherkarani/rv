@@ -6,6 +6,7 @@ import RVHooks
 import RVIPC
 import RVPolicy
 @testable import RVCLI
+import ArgumentParser
 
 private func grokFixture(_ name: String) throws -> String {
     let url = URL(fileURLWithPath: #filePath)

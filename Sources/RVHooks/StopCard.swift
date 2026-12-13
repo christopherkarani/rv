@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 // MARK: - The stop card (launch, two voices)
 //

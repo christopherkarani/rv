@@ -6,6 +6,7 @@ import RVHistory
 import RVPolicy
 import RVTheme
 @testable import RVCLI
+import RVIPC
 
 struct SafetyCommandTests {
     @Test func registeredAndHelpOmitsPackIDs() {

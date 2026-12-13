@@ -4,6 +4,7 @@ import RVMCP
 import RVTheme
 import Testing
 @testable import RVCLI
+import RVTheme
 
 @Suite("rv claude's one start line")
 struct BoxStartLineTests {

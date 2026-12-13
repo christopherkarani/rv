@@ -25,7 +25,7 @@ public func strictTotalOrderViolations<T: Comparable>(_ samples: [T]) -> [String
     }
     for (i, a) in samples.enumerated() {
         for b in samples[(i + 1)...] {
-            let holds = [a < b, b < a, a == b].filter { $0 }.count
+            let holds = [a < b, b < a, a == b].count { $0 }
             if holds != 1 {
                 found.append("trichotomy: \(a) vs \(b): a<b \(a < b), b<a \(b < a), a==b \(a == b)")
             }
