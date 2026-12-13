@@ -128,8 +128,15 @@ struct RealShapesReplayTests {
 
     @Test("a write beside a log redirect into home runs only once the file it replaces is kept")
     func writeBesideRedirectIsCopiedFirst() async throws {
-        let place = try LeanStopsTests.place()
-        defer { LeanStopsTests.remove(place) }
+        // A real home is never below a temp root, where rv lets any write
+        // run: on macOS the test home must be spelled by its real path
+        // (`/private/var/…`), or `/var/folders/…/T` reads as temp.
+        let made = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(made) }
+        let realHome = try #require(UndoKeeper.realPath(made.lean.rawValue))
+        let place = LeanStopsTests.Place(
+            lean: try #require(HomePath(validating: realHome)),
+            full: made.full, cwd: made.cwd, repo: made.repo)
         let documents = URL(fileURLWithPath: place.lean.rawValue).appendingPathComponent("Documents")
         try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
         let thesis = documents.appendingPathComponent("thesis.docx")
