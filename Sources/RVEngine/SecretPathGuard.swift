@@ -1,7 +1,11 @@
 import RVDomain
 
 enum SecretPathGuard {
-    static let candidateCap = 64
+    /// Path candidates one segment scans in full. A perf bound, not a
+    /// policy: an agent that reads, greps or copies a long file list (60,
+    /// 200 notes) is scanned operand by operand; only past this many does
+    /// the scan stop and the command fail closed (`operand-overflow`).
+    static let candidateCap = 1_024
 
     /// Synthetic ruleID for commands whose operand count makes them
     /// unverifiable: more path candidates exist than `candidateCap` scans.

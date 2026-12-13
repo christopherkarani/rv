@@ -300,7 +300,7 @@ func pythonFileWrites(_ code: String) -> InterpreterWrites {
         let methods = callArguments(in: code, pattern: .pythonMethods)
     else { return InterpreterWrites(paths: [], opaque: true) }
     for arguments in functions where callOpensForWrite(arguments, unknownIsWrite: true) {
-        recordOpen(arguments, into: &writes)
+        recordOpen(resolvingPythonName(arguments, in: code), into: &writes)
     }
     // `p.open("w")` / `Path(x).open(mode="w")`: the method takes the mode first
     // and the receiver (the path) is not visible, so a write is unresolvable.
