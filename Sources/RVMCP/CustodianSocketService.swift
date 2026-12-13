@@ -40,7 +40,8 @@ public struct MCPCustodianLedger: Equatable, Sendable, Codable {
         for field in [scope] + fields.dropLast() {
             let bytes = Array(field.utf8)
             var length = UInt64(bytes.count).bigEndian
-            withUnsafeBytes(of: &length) { message += $0 }
+            // unsafe: the bytes of the local `length` are copied out inside the closure.
+            withUnsafeBytes(of: &length) { unsafe message += $0 }
             message += bytes
         }
         return RVDigest.sha256Hex(message)
@@ -145,7 +146,8 @@ extension MCPCustodianPeer {
     public init?(socket fd: Int32) {
         var credentials = SocketCredentials()
         var length = socklen_t(MemoryLayout<SocketCredentials>.size)
-        guard getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0,
+        // unsafe: getsockopt fills the local `credentials`; `length` holds its size.
+        guard unsafe getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0,
             length == socklen_t(MemoryLayout<SocketCredentials>.size), credentials.pid > 0
         else { return nil }
         self.init(uid: credentials.uid)

@@ -1240,12 +1240,12 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         while written < bytes.count {
             let n = bytes.withUnsafeBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return write(fd, base + written, min(raw.count - written, writeChunkBytes))
+                return unsafe write(fd, base + written, min(raw.count - written, writeChunkBytes))  // unsafe: `base + written` stays inside `bytes` (the loop runs while written < bytes.count) and write gets at most what is left; poll reads the local `poller`.
             }
             if n < 0, errno == EINTR { continue }
             if n < 0, errno == EAGAIN || errno == EWOULDBLOCK {
                 var poller = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-                _ = poll(&poller, 1, -1)
+                _ = unsafe poll(&poller, 1, -1)
                 continue
             }
             guard n > 0 else { return }
@@ -1263,7 +1263,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         while true {
             let n = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return read(fd, base, raw.count)
+                return unsafe read(fd, base, raw.count)  // unsafe: read fills at most raw.count bytes of `buffer`, inside the closure.
             }
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { break }
@@ -1337,7 +1337,7 @@ public final class MCPGatewayRuntime: @unchecked Sendable {
         while true {
             let count = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return read(fd, base, raw.count)
+                return unsafe read(fd, base, raw.count)  // unsafe: read fills at most raw.count bytes of `buffer`, through a pointer used only inside the closure.
             }
             if count < 0 {
                 if errno == EINTR { continue }

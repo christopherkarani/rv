@@ -222,7 +222,8 @@ extension MCPAdoption {
     public static func linkTarget(_ path: String) -> String? {
         let target = URL(fileURLWithPath: path).resolvingSymlinksInPath()
         var isDirectory: ObjCBool = false
-        guard target.path != path, FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory),
+        // unsafe: fileExists writes the local `isDirectory` through the pointer it is given.
+        guard target.path != path, unsafe FileManager.default.fileExists(atPath: target.path, isDirectory: &isDirectory),
             isDirectory.boolValue == false, MCPHostSetup.isSymbolicLink(target) == false
         else { return nil }
         return target.path

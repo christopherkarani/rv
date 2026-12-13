@@ -186,7 +186,7 @@ let coreLibraryTargets: [Target] = [
     // No terminal I/O here; the full-screen view sits on top of it.
     .target(name: "RVTerm", dependencies: ["RVDomain", "RVHistory"], swiftSettings: memorySafe),
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
-    .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"]),
+    .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"], swiftSettings: memorySafe),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.

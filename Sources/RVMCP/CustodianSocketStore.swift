@@ -39,7 +39,9 @@ public struct MCPCustodianStore: Sendable {
             loadKey: { uid in
                 let url = keyURL(uid)
                 var info = stat()
-                if lstat(url.path, &info) != 0 {
+                // unsafe: lstat gets each path as a C string and a pointer to the local `info`, both live for
+                // the call.
+                if unsafe lstat(url.path, &info) != 0 {
                     return errno == ENOENT ? .success(nil) : .failure(.init())
                 }
                 // There, and not a key this account may use: not "no key".
@@ -52,8 +54,8 @@ public struct MCPCustodianStore: Sendable {
                 // account, and a full disk between the two leaves a ledger
                 // without a key, which is still a fresh account.
                 var info = stat()
-                let isNew = lstat(keyURL(uid).path, &info) != 0 && errno == ENOENT
-                if isNew, lstat(ledgerURL(uid).path, &info) != 0 {
+                let isNew = unsafe lstat(keyURL(uid).path, &info) != 0 && errno == ENOENT
+                if isNew, unsafe lstat(ledgerURL(uid).path, &info) != 0 {
                     guard errno == ENOENT, let empty = try? JSONEncoder().encode(MCPCustodianLedger()),
                         OwnerOnlyFile.write(empty, to: ledgerURL(uid))
                     else { return .failure(.init()) }
@@ -72,7 +74,9 @@ public struct MCPCustodianStore: Sendable {
                     // starting again from zero would let an old grant's
                     // counter come round again.
                     var info = stat()
-                    guard lstat(keyURL(uid).path, &info) != 0, errno == ENOENT else { return .failure(.init()) }
+                    // unsafe: lstat gets each path as a C string and a pointer to the local `info`, both live
+                    // for the call.
+                    guard unsafe lstat(keyURL(uid).path, &info) != 0, errno == ENOENT else { return .failure(.init()) }
                     return .success(MCPCustodianLedger())
                 case .success(let data?):
                     guard let ledger = try? JSONDecoder().decode(MCPCustodianLedger.self, from: data) else {

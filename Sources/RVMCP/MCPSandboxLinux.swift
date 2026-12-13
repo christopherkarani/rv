@@ -51,21 +51,24 @@ extension MCPSandbox {
 
     /// A directory's entries and what each is, without following links.
     static func listEntries(_ directory: String) -> [MCPLinuxCage.Entry]? {
-        guard let stream = opendir(directory) else { return nil }
-        defer { closedir(stream) }
+        // unsafe: the DIR stream is closed in the defer; each dirent is read before the next readdir, d_name
+        // is NUL-terminated within the struct and copied into a String at once; lstat gets a C string and the
+        // local `info`.
+        guard let stream = unsafe opendir(directory) else { return nil }
+        defer { unsafe closedir(stream) }
         var entries: [MCPLinuxCage.Entry] = []
         while true {
             errno = 0
-            guard let entry = readdir(stream) else { return errno == 0 ? entries : nil }
-            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
-                pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: pointer.pointee)) {
-                    String(cString: $0)
+            guard let entry = unsafe readdir(stream) else { return errno == 0 ? entries : nil }
+            let name = unsafe withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                unsafe pointer.withMemoryRebound(to: CChar.self, capacity: MemoryLayout.size(ofValue: pointer.pointee)) {
+                    unsafe String(cString: $0)
                 }
             }
             guard name != ".", name != ".." else { continue }
             var info = stat()
             // Gone since the listing: nothing to grant.
-            guard lstat(directory == "/" ? "/" + name : directory + "/" + name, &info) == 0 else { continue }
+            guard unsafe lstat(directory == "/" ? "/" + name : directory + "/" + name, &info) == 0 else { continue }
             let kind: MCPLinuxCage.EntryKind =
                 switch info.st_mode & S_IFMT {
                 case S_IFDIR: .directory
@@ -144,7 +147,8 @@ extension MCPSandbox {
         for path in defaults where resolveExisting(path) == nil {
             // What npx and uvx would create on first use; a cage cannot
             // grant a directory that is not there yet.
-            guard mkdir(path, 0o755) == 0 || errno == EEXIST else {
+            // unsafe: mkdir gets the path as a C string that lives for the call.
+            guard unsafe mkdir(path, 0o755) == 0 || errno == EEXIST else {
                 return .failure(.sandbox(scratchCreationFailure(path)))
             }
         }

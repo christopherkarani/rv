@@ -287,12 +287,14 @@ public enum MCPRefusalResponder {
             guard remaining > 0 else { return answered }
             var poller = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
             let wait = min(Int32(idleSeconds) * 1000, Int32(min(remaining * 1000, Double(Int32.max))) + 1)
-            let ready = poll(&poller, 1, wait)
+            // unsafe: poll uses the local `poller`; read fills at most raw.count bytes of `buffer`, inside
+            // its closure.
+            let ready = unsafe poll(&poller, 1, wait)
             if ready < 0, errno == EINTR { continue }
             guard ready > 0 else { return answered }
             let n = buffer.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return read(input, base, raw.count)
+                return unsafe read(input, base, raw.count)
             }
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { break reading }
@@ -338,12 +340,14 @@ public enum MCPRefusalResponder {
             let remaining = deadline.timeIntervalSinceNow
             guard remaining > 0 else { return false }
             var poller = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
-            let ready = poll(&poller, 1, Int32(remaining * 1000) + 1)
+            // unsafe: poll uses the local `poller`; `base + written` stays inside `bytes` (loop runs while
+            // written < bytes.count) and write gets at most what is left.
+            let ready = unsafe poll(&poller, 1, Int32(remaining * 1000) + 1)
             if ready < 0, errno == EINTR { continue }
             guard ready > 0, poller.revents & Int16(POLLOUT) != 0 else { return false }
             let n = bytes.withUnsafeBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return write(fd, base + written, min(chunk, raw.count - written))
+                return unsafe write(fd, base + written, min(chunk, raw.count - written))
             }
             if n < 0, errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK { continue }
             guard n > 0 else { return false }
