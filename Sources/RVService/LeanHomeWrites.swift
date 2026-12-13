@@ -85,11 +85,13 @@ extension LeanStops {
             }
         }
         let base = LexicalPath.normalized(home.rawValue)
+        // macOS spells a temp home both ways (`/var/…`, `/private/var/…`).
+        let bases = [base, "/private" + base, UndoKeeper.realPath(base) ?? base]
         var kept: [String] = []
         for path in targets + written where path.hasPrefix("/dev/") == false && kept.contains(path) == false {
             // A temp file (a log) is worth no copy; a test home below a temp
             // root still is home.
-            if isBelowTemporaryRoot(path), path.hasPrefix(base + "/") == false { continue }
+            if isBelowTemporaryRoot(path), bases.contains(where: { path.hasPrefix($0 + "/") }) == false { continue }
             kept.append(path)
         }
         let paths = kept.map { UndoPath(path: $0, isSecret: false) }
