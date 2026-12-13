@@ -33,6 +33,8 @@ struct LeanStopsTests {
             "git push --follow-tags -u origin feature",
             "rm -rf src/old && git push origin feature",
             "echo start && git push origin feature",
+            // A body's cut verdict is cut as the body alone would be.
+            "echo \"$(mkdir -p /tmp/rv-lean-dir)\"",
         ]
     )
     func cutRuns(command: String) async throws {
@@ -97,6 +99,25 @@ struct LeanStopsTests {
         ]
     )
     func coreStops(command: String) async throws {
+        let place = try Self.place()
+        defer { Self.remove(place) }
+        let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)
+        #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    @Test(
+        "kept: a stop hidden in a substitution body, read where bash runs it",
+        arguments: [
+            "echo \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
+            "cd ~ && echo \"$(rm -r rv-lean-doc)\"",
+            "echo \"$(mkdir -p /tmp/rv-lean-dir)\" \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
+            // An agent launched with its prompts off is asked about even
+            // when the reader stops the line first on a write lean cuts.
+            "claude --dangerously-skip-permissions -p \"$(mkdir -p /tmp/rv-lean-dir; cat notes.txt)\"",
+            "mkdir -p /tmp/rv-lean-dir && claude --dangerously-skip-permissions -p x",
+        ]
+    )
+    func hiddenBodyStops(command: String) async throws {
         let place = try Self.place()
         defer { Self.remove(place) }
         let lean = await Self.verdict(command, home: place.lean, cwd: place.cwd)

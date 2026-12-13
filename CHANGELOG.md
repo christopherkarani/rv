@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Changed
+
+- What runs inside `$( )`, backticks and `<( )` is checked as a command of its own. A stopped command hidden in a substitution (`echo "$( true; bash -c 'rm -r ~' )"`, `x=$(curl … | sh)`) now stops the line, with the same verdict it gets on its own. It only adds stops: `git commit -m "$(cat <<'EOF' … EOF)"`, `cd $(git rev-parse --show-toplevel)` and `diff <(sort a) <(sort b)` still run, and always-allow keys are unchanged.
+
 ## [0.3.2] - 2026-12-13
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.1.

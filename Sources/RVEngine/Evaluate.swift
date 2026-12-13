@@ -24,12 +24,9 @@ public func evaluate<E: PatternEngine>(
             compiled: compiled, patternBudget: &budget, floorUnresolved: true, memo: &memo
         )
     }
-    // `pu\sh` is judged as `push` too; only a deny of that reading counts.
-    return resolvingSpellings(gated(request), command: request.command) { resolved in
-        var inner = request
-        inner.command = resolved
-        return gated(inner)
-    }
+    // `pu\sh` is judged as `push` too, and what runs inside `$( )` and
+    // backticks is judged as a command of its own; each only tightens.
+    return judgingHiddenCommands(request, door: gated)
 }
 
 extension EvaluationRequest {

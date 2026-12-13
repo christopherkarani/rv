@@ -1269,7 +1269,7 @@ public struct GatedEvaluate: Sendable {
         let session = resolvedSession()
         var memo = EvaluationMemoCache.checkOut(request, cwd: cwd, packs: session.memoVersion)
         defer { EvaluationMemoCache.checkIn(memo, request, cwd: cwd, packs: session.memoVersion) }
-        func run(_ secretPaths: SecretPathDecider) -> EvaluationResult {
+        func run(_ request: EvaluationRequest, _ secretPaths: SecretPathDecider) -> EvaluationResult {
             session.evaluateWithSemantics(
                 request,
                 secretPaths: secretPaths,
@@ -1295,22 +1295,30 @@ public struct GatedEvaluate: Sendable {
                 // the judge deadline: a non-hook door's judge bound must not
                 // turn its rule verdict indeterminate.
                 patternBudget: PatternBudget(hardDeadline: JudgeOffload.hookDeadline),
+                judgesHiddenCommands: false,
                 memo: &memo
             )
         }
-        // First pass without resolution: packs and semantics own their
-        // denials with the rich analysis they attach. Only when that pass
-        // would allow does the alias-resolution seam run, escalating allows
-        // whose candidates really land on secret paths (F-2: symlinks
-        // disarming path rules must not buy an allow).
-        let stance = run(secretPaths)
-        let resolved = secretPaths.escalatesToAliasPass(stance)
-            ? run(secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
-            : stance
-        // `git commit --no-verify` or moving core.hooksPath skips rv's
-        // commit check, but only in a repository that has it.
-        let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
-        return NestedAgentLaunch.tighten(scanned, command: request.command)
+        func written(_ request: EvaluationRequest) -> EvaluationResult {
+            // First pass without resolution: packs and semantics own their
+            // denials with the rich analysis they attach. Only when that pass
+            // would allow does the alias-resolution seam run, escalating allows
+            // whose candidates really land on secret paths (F-2: symlinks
+            // disarming path rules must not buy an allow).
+            let stance = run(request, secretPaths)
+            let resolved = secretPaths.escalatesToAliasPass(stance)
+                ? run(request, secretPaths.withResolution(SecretPathCandidateResolver.resolution(home: home, cwd: cwd)))
+                : stance
+            // `git commit --no-verify` or moving core.hooksPath skips rv's
+            // commit check, but only in a repository that has it.
+            let scanned = SecretsScanHookProbe.tighten(resolved, command: request.command, cwd: cwd, home: home)
+            return NestedAgentLaunch.tighten(scanned, command: request.command)
+        }
+        // The commands it hides (`pu\sh`, what runs inside `$( )`) come
+        // after every pass above has tightened the written text alone, so
+        // a body's deny never displaces a stronger stop on the written
+        // text, and each is judged with the same passes.
+        return judgingHiddenCommands(request, door: written)
     }
 
     /// After apply stayed deny. Not peek. Not Ask. Nil when the deny is not unlockable.
