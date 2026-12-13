@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 enum SecretPathGuard {
     /// Path candidates one segment scans in full. A perf bound, not a

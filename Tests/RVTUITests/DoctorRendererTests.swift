@@ -3,6 +3,7 @@ import RVPresentation
 import RVTheme
 import RVTUI
 import Testing
+import Foundation
 
 private let doctorRendererFixture = DoctorViewModel(
     service: DoctorServiceView(

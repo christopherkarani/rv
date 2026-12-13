@@ -5,6 +5,7 @@ import RVDomain
 import RVIPC
 import RVPolicy
 @testable import RVCLI
+import RVPresentation
 
 /// `rv unlock CODE --always` at the owner's terminal: the rv ink lines of
 /// the agreed mockup, and one `✕` line with nothing sent for every stop rv

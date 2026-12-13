@@ -1,3 +1,4 @@
+import Foundation
 /// POSIX shell quoting for paths baked into host hook commands, which hosts
 /// run through `sh -c`. A HOME with a space must not split the command: the
 /// shell would then exit non-zero and most hosts treat that as a

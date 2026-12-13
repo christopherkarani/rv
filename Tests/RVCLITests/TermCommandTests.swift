@@ -5,6 +5,7 @@ import RVPolicy
 import RVTerm
 import Testing
 @testable import RVCLI
+import RVTheme
 
 /// `rv term` over a real config folder: what it reads, and the frame it
 /// draws from it. Never touches `~/.config/rv`.

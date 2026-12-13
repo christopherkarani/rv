@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 import RVService
+import RVPacks
 
 @Suite struct PacksFacadeTests {
     @Test func packsJSON_freshHomeHasDayOneEnabledOfNinetyFive() throws {

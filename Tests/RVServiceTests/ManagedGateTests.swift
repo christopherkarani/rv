@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import RVIPC
 
 /// The signed organization policy's `gate` section reaches every door: its
 /// packs join the walk set every door evaluates under, and it can only raise

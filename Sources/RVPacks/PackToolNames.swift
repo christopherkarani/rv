@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Plain tool names for packs, for `rv protect <tool>` (G6, Packs v6b
 /// "Name the tool. That's it."): `redis` is `database.redis`, `kubernetes`

@@ -2,6 +2,7 @@ import ArgumentParser
 import Foundation
 import RVHistory
 import RVPolicy
+import RVDomain
 
 /// `rv box sent`. Not a registered subcommand: `BoxCommand` hands it the
 /// words after `sent`.

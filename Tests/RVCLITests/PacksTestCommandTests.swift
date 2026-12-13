@@ -6,6 +6,7 @@ import RVPacks
 import RVPolicy
 import RVService
 @testable import RVCLI
+import RVPresentation
 
 /// G4: `rv packs test <pack>` runs a pack's examples and shows each rule.
 @Suite("rv packs test")

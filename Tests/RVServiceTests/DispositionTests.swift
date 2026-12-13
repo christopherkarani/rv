@@ -2,6 +2,7 @@ import RVDomain
 import RVPolicy
 import Testing
 @testable import RVService
+import RVHistory
 
 /// AC-004: every `(guardMode, wouldBe?, observeOnlyStop)` that
 /// `decideVerdict` returned before `Disposition` maps to a disposition

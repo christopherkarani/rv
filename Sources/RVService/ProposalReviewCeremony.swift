@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import RVIPC
 import RVPolicy
+import RVIsolation
 
 /// F2 seam of K2: the menu bar's answer to an agent's loosen proposal.
 ///

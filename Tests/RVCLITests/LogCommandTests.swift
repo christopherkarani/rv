@@ -6,6 +6,7 @@ import RVPolicy
 import RVPresentation
 import RVTheme
 @testable import RVCLI
+import ArgumentParser
 
 /// `rv log` end to end over a real ledger file.
 @Suite("rv log command")

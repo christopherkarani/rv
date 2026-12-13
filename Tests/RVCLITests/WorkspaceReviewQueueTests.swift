@@ -6,6 +6,7 @@ import RVHistory
 import RVPolicy
 import RVWorkspaceTUI
 @testable import RVCLI
+import RVIPC
 
 private func reviewHome() throws -> HomeDirectory {
     let url = FileManager.default.temporaryDirectory

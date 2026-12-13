@@ -238,7 +238,7 @@ public enum AllowlistTOML {
         return blocks.filter { $0.contains("[[allow]]") }
     }
 
-    private static func digest(_ text: String) throws -> ContentPayloadDigest {
+    private static func digest(_ text: String) throws(AllowlistParseError) -> ContentPayloadDigest {
         guard let digest = ContentPayloadDigest(rawValue: text) else { throw AllowlistParseError.invalidDigest(text) }
         return digest
     }
