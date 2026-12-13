@@ -6,6 +6,7 @@ import RVPacks
 import RVPolicy
 import RVService
 @testable import RVCLI
+import RVIPC
 
 /// G6: `rv protect <tool>` adds protection with no owner check and offers
 /// the undo; `rv protect <tool> off` always needs the owner.

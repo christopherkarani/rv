@@ -1,5 +1,6 @@
 import Testing
 @testable import RVCLI
+import ArgumentParser
 #if os(macOS)
 import RVIsolation
 #endif

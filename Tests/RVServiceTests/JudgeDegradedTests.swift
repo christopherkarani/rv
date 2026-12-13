@@ -4,6 +4,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import RVIPC
 
 /// Fixed judge reading that counts its calls.
 private final class CountingJudge: JudgePort, Sendable {

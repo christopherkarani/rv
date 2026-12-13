@@ -3,6 +3,8 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import RVHistory
+import RVIPC
 
 /// The signed organization policy's `shell.rules` (F5) reach rvd's shell
 /// door: an org deny stops a command the packs let run, and pins enforce.

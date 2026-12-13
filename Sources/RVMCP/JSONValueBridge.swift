@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVPolicy
+import RVDomain
 
 extension JSONValue {
     /// The same value in RVDomain's model, which RVPolicy rules evaluate.

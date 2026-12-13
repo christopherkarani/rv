@@ -1,7 +1,7 @@
 import Foundation
 import RVMCP
 import RVPolicy
-import enum RVDomain.JSONExactInteger
+import RVDomain
 
 /// RVDomain's JSON (merge logic). `RVDomain.JSONValue` is shadowed by the
 /// `RVDomain` namespace enum, so reach it through RVPolicy's alias.

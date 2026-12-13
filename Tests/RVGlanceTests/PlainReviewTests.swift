@@ -2,6 +2,7 @@ import Foundation
 import RVIPC
 import Testing
 @testable import RVGlance
+import RVDomain
 
 /// K5 review: rule hints scoped to their pack, the most severe command
 /// wins, and nothing an agent writes can steer the model's line.

@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import RVIPC
 @testable import RVCLI
+import RVDomain
 
 /// `rv operator` argument validation. No service contact: `buildParams` is
 /// pure client-side shape checking; rvd revalidates everything.

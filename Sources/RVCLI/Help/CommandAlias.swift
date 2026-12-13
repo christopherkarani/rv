@@ -1,6 +1,7 @@
 import ArgumentParser
 import RVDomain
 import RVTheme
+import Foundation
 
 /// Q1's new names (`rv why`, `rv unlock`, `rv guard <host>`, `rv watch
 /// <host>`, `rv secrets add`) run the command they name before help, the
