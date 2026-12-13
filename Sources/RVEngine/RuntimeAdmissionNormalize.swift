@@ -33,11 +33,10 @@ public func normalizeRuntimeAdmission(
 /// Literal addresses do not come through here. An empty or failed lookup
 /// produces no HTTP action. This call blocks. Contained launch uses
 /// `resolveAdmittedHTTPHost`, which keeps the session reaper running.
-///
-/// unsafe: getaddrinfo is C. `addrinfo` holds raw pointers, and the result
-/// list is walked through `pointee` until `ai_next` is nil. Every node is read
-/// before the one `freeaddrinfo` in the defer; no pointer outlives this call.
 public func resolveHTTPHost(_ name: String) -> Result<[HTTPIPAddress], HTTPResolutionError> {
+    // unsafe: getaddrinfo is C. `addrinfo` holds raw pointers, and the result
+    // list is walked through `pointee` until `ai_next` is nil. Every node is
+    // read before the one `freeaddrinfo` in the defer; no pointer outlives it.
     var hints = unsafe addrinfo()
     unsafe hints.ai_flags = AI_ADDRCONFIG
     unsafe hints.ai_family = AF_UNSPEC
@@ -66,9 +65,9 @@ public func resolveHTTPHost(_ name: String) -> Result<[HTTPIPAddress], HTTPResol
     return .success(addresses)
 }
 
-/// unsafe: `ai_addr` is rebound to the sockaddr type its `sa_family` names,
-/// as the sockets API defines, and only the address bytes are copied out.
 private func httpAddress(_ pointer: UnsafePointer<sockaddr>?) -> HTTPIPAddress? {
+    // unsafe: `ai_addr` is rebound to the sockaddr type its `sa_family` names,
+    // as the sockets API defines, and only the address bytes are copied out.
     guard let pointer = unsafe pointer else { return nil }
     if unsafe pointer.pointee.sa_family == sa_family_t(AF_INET) {
         let bytes = unsafe pointer.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { rebound in

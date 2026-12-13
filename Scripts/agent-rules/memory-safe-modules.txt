@@ -7,4 +7,3 @@ RVPacks
 RVPresentation
 RVTUI
 RVTerm
-RVWorkspaceTUI
