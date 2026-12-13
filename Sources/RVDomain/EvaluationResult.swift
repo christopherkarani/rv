@@ -270,6 +270,13 @@ public struct EvaluationResult: Sendable, Equatable {
     /// observe floor): a path it protects, or what is in the command.
     /// Presentation only: never part of the verdict, so `==` ignores it.
     public var cause: StopCause?
+    /// The command this verdict was decided on when it is not the written
+    /// one: a resolved spelling (`pu\sh` read as `push`) or the body of a
+    /// `$( )` that bash runs first (`judgingHiddenCommands`). A reader that
+    /// re-reads the command text for this verdict (the lean cut rules)
+    /// reads this. In-process only, like `boundReview`; `matchingView`
+    /// stays the written command's, the grant key.
+    public var judgedText: ShellCommand?
 
     public var decision: Decision { outcome.decision }
 
@@ -312,7 +319,8 @@ public struct EvaluationResult: Sendable, Equatable {
         return copy
     }
 
-    /// The verdict alone: `cause` is presentation and never compared.
+    /// The verdict alone: `cause` is presentation and `judgedText` names
+    /// where it was read; neither is compared.
     public static func == (lhs: EvaluationResult, rhs: EvaluationResult) -> Bool {
         lhs.outcome == rhs.outcome && lhs.matchingView == rhs.matchingView && lhs.analysis == rhs.analysis
             && lhs.boundReview == rhs.boundReview

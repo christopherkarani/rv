@@ -79,6 +79,9 @@ enum LeanStops {
         _ result: EvaluationResult, command: String, cwd: WorkingDirectory?, home: HomePath? = nil
     ) -> Bool {
         guard case .deny(let deny) = result.decision else { return false }
+        // A verdict read on a resolved spelling or a `$( )` body is cut,
+        // or not, on that text: the written one may not show what it does.
+        let command = result.judgedText?.rawValue ?? command
         if result.analysis.innermost == .unwrapLimited { return false }
         if movesWithinHomeRules.contains(deny.ruleID) {
             guard let home, case .move(let sources, let destination)? = result.analysis.filesystemAction
@@ -106,7 +109,7 @@ enum LeanStops {
             // A dynamic command head the reader claims as a write
             // (`flock f -c 'true; $(printf rm) -rf ~'`) is a program rv
             // cannot name, never a write to cut.
-            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
+            let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command))
             return actions.isEmpty == false
                 && actions.allSatisfy { action in
                     action.targets.contains(where: { heads.contains($0.apparent) }) == false
@@ -119,7 +122,7 @@ enum LeanStops {
             return refspec.map { $0.hasPrefix("+") || $0.contains(":+") } != true && isPlainPush(command)
         case .outOfRepoWrite?, .unresolvedPath?:
             guard let action = result.analysis.filesystemAction else { return false }
-            let heads = dynamicSegmentHeads(ShellCommand(rawValue: command))
+            let heads = dynamicHeadsWithBodies(ShellCommand(rawValue: command))
             return action.targets.contains(where: { heads.contains($0.apparent) }) == false
                 && cutsAction(action, rule: BuiltinRule(deny.ruleID), cwd: cwd)
         default:
@@ -162,6 +165,9 @@ enum LeanStops {
         segmentVerdict: ((ShellCommand) -> EvaluationResult)?
     ) -> [CopyFirst]? {
         guard case .deny(let deny) = result.decision, isCuttableRule(deny.ruleID) else { return nil }
+        // A verdict read on a resolved spelling or a `$( )` body is cut on
+        // that text, segments and copies included (`isCut`).
+        let command = result.judgedText ?? command
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
         if wholeCut, deny.ruleID == homeRedirectRule {

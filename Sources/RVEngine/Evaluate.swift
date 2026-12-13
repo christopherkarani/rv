@@ -26,19 +26,7 @@ public func evaluate<E: PatternEngine>(
     }
     // `pu\sh` is judged as `push` too, and what runs inside `$( )` and
     // backticks is judged as a command of its own; each only tightens.
-    func full(_ request: EvaluationRequest) -> EvaluationResult {
-        let spelled = resolvingSpellings(gated(request), command: request.command) { resolved in
-            var inner = request
-            inner.command = resolved
-            return gated(inner)
-        }
-        return judgingSubstitutions(spelled, command: request.command) { body in
-            var inner = request
-            inner.command = body
-            return full(inner)
-        }
-    }
-    return full(request)
+    return judgingHiddenCommands(request, door: gated)
 }
 
 extension EvaluationRequest {

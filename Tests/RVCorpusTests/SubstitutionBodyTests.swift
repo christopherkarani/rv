@@ -92,4 +92,45 @@ struct SubstitutionBodyTests {
         #expect(ShellPipeline.substitutionBodies(of: "cat <<'E'\n$(x)\nE") == [])
         #expect(ShellPipeline.substitutionBodies(of: "cat <<E\n$(x)\nE") == ["x"])
     }
+
+    /// An earlier `cd` and plain assignment run before the body, so it is
+    /// read after them. A pipeline member or a background `cd` moves
+    /// nothing, and an assignment from a substitution stays out.
+    @Test func aBodyIsReadWhereBashRunsIt() {
+        #expect(ShellPipeline.substitutionBodies(of: "cd ~ && echo \"$(rm -r D)\"") == ["cd ~\nrm -r D"])
+        #expect(ShellPipeline.substitutionBodies(of: "d=~/D; echo $(rm -r \"$d\")") == ["d=~/D\nrm -r \"$d\""])
+        #expect(ShellPipeline.substitutionBodies(of: "echo $(a); cd /x; echo $(b)") == ["a", "cd /x\nb"])
+        #expect(ShellPipeline.substitutionBodies(of: "cd /x | cat; echo $(b)") == ["b"])
+        #expect(ShellPipeline.substitutionBodies(of: "cd /x & echo $(b)") == ["b"])
+        #expect(ShellPipeline.substitutionBodies(of: "d=$(a); echo $(b)") == ["a", "b"])
+    }
+
+    /// Past the parse's nesting cap a body could be missing: no list.
+    @Test func aBodyPastTheNestingCapFailsClosed() throws {
+        let deep = String(repeating: "echo \"$(", count: 20) + "true" + String(repeating: ")\"", count: 20)
+        #expect(ShellPipeline.substitutionBodies(of: deep) == nil)
+        let harness = try StressHarness.dayOne()
+        let result = try Self.door(harness, deep + "; echo \"$(true; bash -c 'rm -r ~')\"")
+        #expect(result.decision != .allow)
+    }
+
+    @Test(arguments: [
+        "cd ~ && echo \"$(rm -r Documents)\"",
+        "eval 'echo \"$( true; bash -c \"rm -r ~\"\n)\"'",
+    ])
+    func contextAndEvalBodiesAreJudged(command: String) throws {
+        let harness = try StressHarness.dayOne()
+        let result = try Self.door(harness, command)
+        #expect(result.decision != .allow, "\(describeDecision(result)): \(command.debugDescription)")
+    }
+
+
+    /// Past 64 hidden commands the evaluation stops, never allows.
+    @Test func manyBodiesSpendTheBudget() throws {
+        let harness = try StressHarness.dayOne()
+        let wide = "echo" + String(repeating: " $(true)", count: HiddenCommandBudget.judgements + 1)
+        #expect(try Self.door(harness, wide).decision == .indeterminate(.budgetExhausted))
+        let fits = "echo" + String(repeating: " $(true)", count: 8)
+        #expect(try Self.door(harness, fits).decision == .allow)
+    }
 }

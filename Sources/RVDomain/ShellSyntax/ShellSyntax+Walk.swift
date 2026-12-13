@@ -10,21 +10,23 @@ extension ShellSyntax.Script {
         return out
     }
 
-    /// The bodies of the command and process substitutions bash runs for
-    /// this script, in order: in words, assignments, redirect targets,
-    /// parameter operands, arithmetic and unquoted heredoc bodies, and in
-    /// compound and function bodies. A substitution inside one of these
-    /// bodies is not listed; it is in that body's own `substitutionBodies`.
-    public var substitutionBodies: [ShellSyntax.Script] {
-        var out: [ShellSyntax.Script] = []
-        ShellSyntax.visit(self, { _ in }, substitution: { out.append($0); return false })
-        return out
-    }
-
     /// The commands of every pipeline of every list, in order, without
     /// descending into compound bodies or substitutions.
     public var topLevelCommands: [ShellSyntax.Command] {
         lists.flatMap { $0.pipelines.flatMap(\.commands) }
+    }
+}
+
+extension ShellSyntax.Command {
+    /// The bodies of the command and process substitutions bash runs for
+    /// this command, in order: in words, assignments, redirect targets,
+    /// parameter operands, arithmetic and unquoted heredoc bodies, and in
+    /// compound and function bodies. A substitution inside one of these
+    /// bodies is not listed; it is in that body's own commands.
+    public var substitutionBodies: [ShellSyntax.Script] {
+        var out: [ShellSyntax.Script] = []
+        ShellSyntax.visit(self, { _ in }, substitution: { out.append($0); return false })
+        return out
     }
 }
 
