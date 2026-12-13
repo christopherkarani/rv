@@ -85,9 +85,9 @@ import RVDomain
 }
 
 @Test func normalize_tokenizerPreservesBoundariesAndInlineCode() {
-    let tokens = tokenizeCommand(#""git" reset --'hard' "$(git reset --hard)" `git status`"#)
+    let tokens = ShellPipeline.tokenize(#""git" reset --'hard' "$(git reset --hard)" `git status`"#)
 
-    #expect(tokens.map(\.decoded) == [
+    #expect(tokens.map(\.lexeme) == [
         "git",
         "reset",
         "--hard",
@@ -165,8 +165,8 @@ import RVDomain
 }
 
 @Test func normalize_preservesEmptyQuotedArguments() {
-    let tokens = tokenizeCommand("git commit -m \"\" \"git push --force\"")
-    #expect(tokens.map(\.decoded) == ["git", "commit", "-m", "", "git push --force"])
+    let tokens = ShellPipeline.tokenize("git commit -m \"\" \"git push --force\"")
+    #expect(tokens.map(\.lexeme) == ["git", "commit", "-m", "", "git push --force"])
     #expect(
         applyRoleAwareQuotes("git commit -m \"\" \"git push --force\"")
             == "git commit -m   git push --force"
@@ -179,8 +179,8 @@ import RVDomain
 }
 
 @Test func normalize_concatenatesGluedQuotedRmFlags() {
-    #expect(tokenizeCommand("rm -r'f' /").map(\.decoded) == ["rm", "-rf", "/"])
-    #expect(tokenizeCommand("rm -'r'f /").map(\.decoded) == ["rm", "-rf", "/"])
+    #expect(ShellPipeline.tokenize("rm -r'f' /").map(\.lexeme) == ["rm", "-rf", "/"])
+    #expect(ShellPipeline.tokenize("rm -'r'f /").map(\.lexeme) == ["rm", "-rf", "/"])
     #expect(Normalize.matchingView(of: "rm -r'f' /") == "rm -rf /")
     #expect(Normalize.matchingView(of: "rm -'r'f /") == "rm -rf /")
     #expect(applyRoleAwareQuotes("rm -r'f' /") == "rm -rf /")
@@ -300,16 +300,16 @@ import RVDomain
 }
 
 @Test func normalize_tokenizerKeepsDollarOnAnsiCQuotes() {
-    let tokens = tokenizeCommand("rm $'-rf' /")
-    #expect(tokens.map(\.decoded) == ["rm", "$-rf", "/"])
+    let tokens = ShellPipeline.tokenize("rm $'-rf' /")
+    #expect(tokens.map(\.lexeme) == ["rm", "$-rf", "/"])
     #expect(tokens.map(\.wasQuoted) == [false, true, false])
     #expect(tokens[1].wasAnsiC)
 
-    let payload = tokenizeCommand("bash -c $'git reset --hard'")
-    #expect(payload.map(\.decoded) == ["bash", "-c", "$git reset --hard"])
+    let payload = ShellPipeline.tokenize("bash -c $'git reset --hard'")
+    #expect(payload.map(\.lexeme) == ["bash", "-c", "$git reset --hard"])
     #expect(payload[2].wasQuoted)
     #expect(payload[2].wasAnsiC)
-    #expect(payload[2].decoded.contains("$"))
+    #expect(payload[2].lexeme.contains("$"))
 }
 
 @Test func normalize_optionPositionAnsiC_decodesFlags() {

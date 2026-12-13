@@ -12,13 +12,13 @@ extension OpaqueExecution {
     /// any text it reads or concatenates, so it is floored whatever feeds
     /// it. A dynamic program is floored too, and so is a program file that
     /// is dynamic, stdin or a descriptor (`-f -`, `-f /dev/fd/3`).
-    static func awkRunsOpaque(_ rawArguments: [CommandToken]) -> Bool {
+    static func awkRunsOpaque(_ rawArguments: [ShellPipeline.Token]) -> Bool {
         let arguments = droppingRedirects(rawArguments)
-        var programFiles: [CommandToken] = []
+        var programFiles: [ShellPipeline.Token] = []
         var index = 0
         while index < arguments.count {
             let token = arguments[index]
-            let text = token.decoded
+            let text = token.lexeme
             if text == "--" { index += 1; break }
             // Quoting is the shell's: awk sees `-F'|'` as `-F|` all the same.
             guard text.hasPrefix("-"), text.count > 1 else { break }
@@ -30,26 +30,26 @@ extension OpaqueExecution {
             index += awkValueOptions.contains(text) ? 2 : 1
         }
         if programFiles.isEmpty == false {
-            return programFiles.contains { isDynamic($0) || readsStdin($0.decoded) }
+            return programFiles.contains { isDynamic($0) || readsStdin($0.lexeme) }
         }
         guard index < arguments.count else { return false }
         let program = arguments[index]
-        if program.wasAnsiC || carriesSubstitution(program.decoded) { return true }
-        if program.wasQuoted == false, program.decoded.contains("$") { return true }
-        return awkRunsCommand(program.decoded)
+        if program.wasAnsiC || carriesSubstitution(program.lexeme) { return true }
+        if program.wasQuoted == false, program.lexeme.contains("$") { return true }
+        return awkRunsCommand(program.lexeme)
     }
 
     private static let awkValueOptions: Set<String> = ["-F", "-v", "-W", "--field-separator", "--assign"]
 
     /// A program-file option (`-f F`, `-fF`, `--file F`, `--file=F`): its
     /// value (nil when missing) and how many words it takes.
-    private static func programFileOption(_ text: String, next: CommandToken?) -> (value: CommandToken?, consumed: Int)? {
+    private static func programFileOption(_ text: String, next: ShellPipeline.Token?) -> (value: ShellPipeline.Token?, consumed: Int)? {
         if text == "-f" || text == "--file" { return (next, 2) }
         if text.hasPrefix("--file=") {
-            return (CommandToken(decoded: String(text.dropFirst("--file=".count)), wasQuoted: false), 1)
+            return (ShellPipeline.Token(lexeme: String(text.dropFirst("--file=".count)), wasQuoted: false), 1)
         }
         if text.hasPrefix("-f"), text.hasPrefix("--") == false {
-            return (CommandToken(decoded: String(text.dropFirst(2)), wasQuoted: false), 1)
+            return (ShellPipeline.Token(lexeme: String(text.dropFirst(2)), wasQuoted: false), 1)
         }
         return nil
     }
@@ -149,15 +149,15 @@ extension OpaqueExecution {
     /// space as a command, so any input (or a transform of a literal one)
     /// can run anything. A dynamic script is floored too; a script file
     /// (`-f`) is unread, like a script operand.
-    static func sedRunsOpaque(_ rawArguments: [CommandToken]) -> Bool {
+    static func sedRunsOpaque(_ rawArguments: [ShellPipeline.Token]) -> Bool {
         let arguments = droppingRedirects(rawArguments)
-        var scripts: [CommandToken] = []
+        var scripts: [ShellPipeline.Token] = []
         var sawScriptFlag = false
-        var firstOperand: CommandToken?
+        var firstOperand: ShellPipeline.Token?
         var index = 0
         while index < arguments.count {
             let token = arguments[index]
-            let text = token.decoded
+            let text = token.lexeme
             if token.wasQuoted == false, text == "-e" || text == "--expression" {
                 sawScriptFlag = true
                 if index + 1 < arguments.count { scripts.append(arguments[index + 1]) }
@@ -166,19 +166,19 @@ extension OpaqueExecution {
             }
             if token.wasQuoted == false, text.hasPrefix("--expression=") {
                 sawScriptFlag = true
-                scripts.append(CommandToken(decoded: String(text.dropFirst("--expression=".count)), wasQuoted: true))
+                scripts.append(ShellPipeline.Token(lexeme: String(text.dropFirst("--expression=".count)), wasQuoted: true))
                 index += 1
                 continue
             }
             if token.wasQuoted == false, let file = programFileOption(text, next: arguments.dropFirst(index + 1).first) {
                 sawScriptFlag = true
                 // A script file is unread; stdin or a descriptor is not a file.
-                if let value = file.value, isDynamic(value) || readsStdin(value.decoded) { return true }
+                if let value = file.value, isDynamic(value) || readsStdin(value.lexeme) { return true }
                 index += file.consumed
                 continue
             }
             if token.wasQuoted == false, text == "-i",
-               let suffix = arguments.dropFirst(index + 1).first, suffix.decoded.isEmpty || suffix.decoded.hasPrefix(".")
+               let suffix = arguments.dropFirst(index + 1).first, suffix.lexeme.isEmpty || suffix.lexeme.hasPrefix(".")
             {
                 // BSD `-i ''` / `-i .bak` take a suffix word.
                 index += 2
@@ -188,14 +188,14 @@ extension OpaqueExecution {
                 index += 1
                 continue
             }
-            if firstOperand == nil, token.decoded.isEmpty == false { firstOperand = token }
+            if firstOperand == nil, token.lexeme.isEmpty == false { firstOperand = token }
             index += 1
         }
         if sawScriptFlag == false, let firstOperand { scripts.append(firstOperand) }
         return scripts.contains { script in
-            script.wasAnsiC || carriesSubstitution(script.decoded)
-                || (script.wasQuoted == false && script.decoded.contains("$"))
-                || sedScriptExecutes(script.decoded)
+            script.wasAnsiC || carriesSubstitution(script.lexeme)
+                || (script.wasQuoted == false && script.lexeme.contains("$"))
+                || sedScriptExecutes(script.lexeme)
         }
     }
 
@@ -279,16 +279,16 @@ extension OpaqueExecution {
     /// locally). A literal command is scanned like `sh -c`. Local-command
     /// options (`ProxyCommand`, `LocalCommand`, `KnownHostsCommand`,
     /// `RemoteCommand`) are scanned too.
-    static func sshRunsOpaque(_ rawArguments: [CommandToken], depth: Int, inherited: @escaping () -> Feed, state: inout ScanState) -> Bool {
+    static func sshRunsOpaque(_ rawArguments: [ShellPipeline.Token], depth: Int, inherited: @escaping () -> Feed, state: inout ScanState) -> Bool {
         let arguments = droppingRedirects(rawArguments)
         var index = 0
         while index < arguments.count {
             let token = arguments[index]
-            let text = token.decoded
+            let text = token.lexeme
             if text == "--" { index += 1; break }
             guard text.hasPrefix("-"), text.count > 1, token.wasQuoted == false else { break }
             if text == "-o" || text.hasPrefix("-o") {
-                let value = text == "-o" ? arguments.dropFirst(index + 1).first : CommandToken(decoded: String(text.dropFirst(2)), wasQuoted: true)
+                let value = text == "-o" ? arguments.dropFirst(index + 1).first : ShellPipeline.Token(lexeme: String(text.dropFirst(2)), wasQuoted: true)
                 if let value, sshOptionRunsOpaque(value, depth: depth, state: &state) { return true }
                 index += text == "-o" ? 2 : 1
                 continue
@@ -298,7 +298,7 @@ extension OpaqueExecution {
         let remote = arguments.dropFirst(index + 1)
         guard remote.isEmpty == false else { return false }
         if remote.contains(where: { isDynamic($0) || $0.wasAnsiC }) { return true }
-        return scan(remote.map(\.decoded).joined(separator: " "), depth: depth + 1, inherited: inherited, state: &state)
+        return scan(remote.map(\.lexeme).joined(separator: " "), depth: depth + 1, inherited: inherited, state: &state)
     }
 
     private static let sshValueOptions: Set<String> = [
@@ -310,8 +310,8 @@ extension OpaqueExecution {
         "proxycommand", "localcommand", "knownhostscommand", "remotecommand",
     ]
 
-    private static func sshOptionRunsOpaque(_ option: CommandToken, depth: Int, state: inout ScanState) -> Bool {
-        let text = option.decoded
+    private static func sshOptionRunsOpaque(_ option: ShellPipeline.Token, depth: Int, state: inout ScanState) -> Bool {
+        let text = option.lexeme
         let key = text.prefix { $0 != "=" && $0 != " " && $0 != "\t" }
         guard sshCommandOptions.contains(key.lowercased()) else { return false }
         if isDynamic(option) || option.wasAnsiC { return true }
@@ -330,18 +330,18 @@ extension OpaqueExecution {
     /// reads no job. `crontab -e` installs what its editor reads, and an
     /// agent's editor reads a stdin that is no terminal: opaque.
     static func schedulerRunsOpaque(
-        _ head: String, _ rawArguments: [CommandToken], _ context: Context, state: inout ScanState
+        _ head: String, _ rawArguments: [ShellPipeline.Token], _ context: Context, state: inout ScanState
     ) -> Bool {
         let arguments = droppingRedirects(rawArguments)
         let crontab = head == "crontab"
         let modes: Set<Character> = crontab ? ["l", "r", "c", "V"] : ["l", "d", "r", "c"]
         let valued: Set<Character> = crontab ? ["u"] : ["q", "f", "t"]
-        var file: CommandToken?
+        var file: ShellPipeline.Token?
         var readsNoJob = false
         var index = 0
         while index < arguments.count {
             let token = arguments[index]
-            let text = token.decoded
+            let text = token.lexeme
             if text == "--" {
                 if crontab { file = arguments.dropFirst(index + 1).first }
                 break
@@ -361,7 +361,7 @@ extension OpaqueExecution {
                 if modes.contains(flag) { readsNoJob = true }
                 guard valued.contains(flag) else { continue }
                 let rest = String(text.dropFirst(offset + 2))
-                let value = rest.isEmpty ? arguments.dropFirst(index + 1).first : CommandToken(decoded: rest, wasQuoted: false)
+                let value = rest.isEmpty ? arguments.dropFirst(index + 1).first : ShellPipeline.Token(lexeme: rest, wasQuoted: false)
                 if rest.isEmpty { skip = 2 }
                 if flag == "f" { file = value }
                 break
@@ -501,10 +501,10 @@ extension OpaqueExecution {
 
     /// `trap <action> <signal…>`: the action runs later as a script, so it
     /// is scanned; a dynamic action (`trap "$X" EXIT`) is a dynamic head.
-    static func trapRunsOpaque(_ arguments: [CommandToken], depth: Int, state: inout ScanState) -> Bool {
+    static func trapRunsOpaque(_ arguments: [ShellPipeline.Token], depth: Int, state: inout ScanState) -> Bool {
         var index = 0
         while index < arguments.count {
-            let text = arguments[index].decoded
+            let text = arguments[index].lexeme
             if text == "--" { index += 1; break }
             guard text == "-p" || text == "-l" || text == "-P" else { break }
             index += 1
@@ -512,6 +512,6 @@ extension OpaqueExecution {
         guard index < arguments.count else { return false }
         let action = arguments[index]
         if action.wasAnsiC { return true }
-        return scan(action.decoded, depth: depth + 1, inherited: { .unreadable }, state: &state)
+        return scan(action.lexeme, depth: depth + 1, inherited: { .unreadable }, state: &state)
     }
 }

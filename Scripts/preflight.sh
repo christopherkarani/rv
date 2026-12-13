@@ -87,6 +87,7 @@ Available checks:
   swallowed-errors      try? per decision-core file can't grow (ratchet; docs/swift.md)
   verdict-default       No default: arm in a switch over allow/deny/ask/indeterminate (ratchet)
   modern-idioms         filter{}.count and #expect(throws: any Error) only go down (docs/swift.md)
+  comparable-law        Every hand-written < has a strictTotalOrderViolations test
 EOF
 }
 
@@ -606,7 +607,8 @@ pattern = r'\.testTarget\(\s*name:\s*\"([^\"]+)\"\s*,\s*dependencies:\s*\[([^\]]
 for m in re.finditer(pattern, content):
     name, deps_raw = m.group(1), m.group(2)
     deps = [d.strip().strip('\"') for d in deps_raw.split(',') if d.strip()]
-    module_deps = [d for d in deps if not d.startswith('.')]
+    # RVTestLaws: dependency-free shared test laws, not a module under test.
+    module_deps = [d for d in deps if not d.startswith('.') and d != 'RVTestLaws']
     if len(module_deps) >= 3 and name != 'RVCorpusTests':
         print(f'FAIL\t{name}\t{len(module_deps)} modules: {module_deps}')
     elif len(module_deps) == 2 and name not in ('RVCorpusTests', 'RVServiceTests', 'RVCLITests'):
@@ -720,6 +722,7 @@ ALL_CHECKS=(
   swallowed-errors
   verdict-default
   modern-idioms
+  comparable-law
 )
 
 run_check() {
@@ -767,6 +770,7 @@ run_check() {
     swallowed-errors) check_agent_rule swallowed-errors ;;
     verdict-default) check_agent_rule verdict-default ;;
     modern-idioms) check_agent_rule modern-idioms ;;
+    comparable-law) check_agent_rule comparable-law ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

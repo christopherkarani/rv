@@ -55,6 +55,27 @@ extension ShellSyntax.Word {
     /// another command. A word with only braces and quoting is not dynamic.
     public var isDynamic: Bool { parts.contains { $0.isDynamic } }
 
+    /// The word as a file pattern: its static text with each unquoted glob
+    /// kept as written (`*.*`, `db.*`), or nil when any other part depends
+    /// on the environment or a brace expands it.
+    public var patternText: String? {
+        var text = ""
+        for part in parts {
+            if case .glob(let glob) = part {
+                text += glob
+                continue
+            }
+            guard let value = part.staticValue else { return nil }
+            text += value
+        }
+        return text
+    }
+
+    /// True when the word holds an unquoted, unescaped glob.
+    public var hasUnquotedGlob: Bool {
+        parts.contains { if case .glob = $0 { true } else { false } }
+    }
+
     /// The arguments this static word expands to in `dialect` (brace
     /// expansion in bash and zsh, none in POSIX sh), or nil when the word
     /// is dynamic or expands to more than `max` arguments. An unquoted

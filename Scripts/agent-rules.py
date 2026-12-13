@@ -905,6 +905,94 @@ def check_modern_idioms(rebaseline: bool) -> list[str]:
     return errors
 
 
+# ─── comparable-law: every hand-written `<` is tested for its laws ───────────
+#
+# Swift's sort/min/max and Set-then-sort assume `<` is a strict total order
+# that agrees with `==`. A `<` that skips a field `==` compares makes unequal
+# values tie, and their order then hangs on input (or Set) order. Each type
+# with a hand-written `<` needs a test that runs
+# RVTestLaws.strictTotalOrderViolations on samples of it.
+
+TESTS = ROOT / "Tests"
+# `static func < (lhs: T`, `func <(_ a: T`, `borrowing T`, across newlines.
+LESS_THAN = re.compile(r"\bfunc\s*<\s*\(\s*(?:_\s+)?\w+\s*:\s*(?:(?:borrowing|consuming|inout)\s+)?([\w.]+)")
+# Any modifiers or attributes may precede the keyword; only the name matters.
+TYPE_DECL = re.compile(r"(?<![\w.])(?:struct|enum|class|actor|extension)\s+([A-Za-z_][\w.]*)")
+COMPARABLE_LAW_HELP = """
+  every hand-written `<` needs a law test in its module's test target
+  (Tests/<Module>Tests, kit: Tests/RVTestLaws/ComparableLaws.swift):
+    bad:  static func < (l: Self, r: Self) -> Bool { (l.kind, l.detail) < (r.kind, r.detail) }
+          // == also compares severity: two unequal findings tie
+    good: static func < (l: Self, r: Self) -> Bool {
+              (l.kind, l.detail, l.severity) < (r.kind, r.detail, r.severity)
+          }
+          @Test func laws() { #expect(strictTotalOrderViolations(samples) == []) }
+  Name the type as the test must spell it (nested: Outer.Inner). Add
+  "RVTestLaws" to the test target and include near-equal samples (pairs
+  that differ in one field). See Tests/RVPolicyTests/ComparableLawTests.swift."""
+
+
+def _code_only(text: str) -> str:
+    """Blank out // comments and string literals, keeping offsets and newlines."""
+    return re.sub(r'//[^\n]*|"(?:\\.|[^"\\\n])*"', lambda m: " " * len(m.group(0)), text)
+
+
+def comparable_types() -> list[tuple[str, str, str]]:
+    """(module, qualified type name, file:line) for each hand-written `<` in Sources."""
+    found = []
+    for p in swift_files(SOURCES):
+        module = p.relative_to(SOURCES).parts[0]
+        code = _code_only(p.read_text(encoding="utf-8", errors="replace"))
+        # Type nesting by brace depth: a declaration's name applies from its
+        # first `{` to the matching `}`.
+        opens = {m.start(): m.group(1) for m in TYPE_DECL.finditer(code)
+                 if m.group(1) not in ("func", "var", "let", "subscript", "init")}
+        stack: list[tuple[str, int]] = []
+        depth, pending, path_at = 0, None, {}
+        for i, ch in enumerate(code):
+            if i in opens:
+                pending = opens[i]
+            if ch == "{":
+                depth += 1
+                if pending is not None:
+                    stack.append((pending, depth))
+                    pending = None
+            elif ch == "}":
+                if stack and stack[-1][1] == depth:
+                    stack.pop()
+                depth -= 1
+            path_at[i] = ".".join(name for name, _ in stack)
+        for m in LESS_THAN.finditer(code):
+            enclosing = path_at.get(m.start(), "")
+            name = m.group(1)
+            if name == "Self":
+                name = enclosing
+            elif enclosing and enclosing.split(".")[-1] == name.split(".")[0]:
+                # `Health` inside `MCPGlance.Health` -> `MCPGlance.Health`.
+                outer = enclosing.rsplit(".", 1)[0] if "." in enclosing else ""
+                name = f"{outer}.{name}".strip(".")
+            line = code.count("\n", 0, m.start()) + 1
+            found.append((module, name, f"{rel(p)}:{line}"))
+    return found
+
+
+def check_comparable_law(_: bool) -> list[str]:
+    law_text: dict[str, str] = {}
+    for p in swift_files(TESTS):
+        parts = p.relative_to(TESTS).parts
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if parts[0] != "RVTestLaws" and "strictTotalOrderViolations(" in text:
+            law_text[parts[0]] = law_text.get(parts[0], "") + "\n" + text
+    errors = []
+    for module, name, where in comparable_types():
+        text = law_text.get(f"{module}Tests", "")
+        if re.search(rf"(?<![\w.]){re.escape(name)}\b", text) is None:
+            errors.append(f"{where}: {name} has a hand-written < and no strictTotalOrderViolations "
+                          f"test in Tests/{module}Tests naming {name}")
+    if errors:
+        errors.append(COMPARABLE_LAW_HELP)
+    return errors
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -926,6 +1014,7 @@ CHECKS = {
     "swallowed-errors": check_swallowed_errors,
     "verdict-default": check_verdict_default,
     "modern-idioms": check_modern_idioms,
+    "comparable-law": check_comparable_law,
 }
 
 
