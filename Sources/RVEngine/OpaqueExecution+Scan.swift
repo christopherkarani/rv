@@ -80,13 +80,11 @@ package func observeTexts(_ command: ShellCommand) -> ObserveTexts {
 }
 
 /// Byte-for-byte equality (`==` on String is canonical equivalence). The
-/// readers of one feed share one string, so shared storage answers in O(1).
+/// readers of one feed share one string, so shared storage answers in O(1)
+/// (macOS 26 and Linux; older macOS compares the bytes).
 package func sameBytes(_ lhs: String, _ rhs: String) -> Bool {
     guard lhs.utf8.count == rhs.utf8.count else { return false }
-    let shared = lhs.utf8.withContiguousStorageIfAvailable { left in
-        rhs.utf8.withContiguousStorageIfAvailable { right in left.baseAddress == right.baseAddress }
-    }
-    if shared == true { return true }
+    if #available(macOS 26, *), lhs.utf8.span.isIdentical(to: rhs.utf8.span) { return true }
     return lhs.utf8.elementsEqual(rhs.utf8)
 }
 
