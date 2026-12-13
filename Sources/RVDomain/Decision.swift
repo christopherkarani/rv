@@ -41,3 +41,21 @@ public enum Decision: Sendable, Equatable {
     case deny(Deny)
     case indeterminate(IndeterminateReason)
 }
+
+/// One line for logs and test failures: `allow`,
+/// `deny core.git:reset-hard (discards work)`, `indeterminate budgetExhausted`.
+/// Not user text: hooks and the CLI word a decision through RVPresentation.
+extension Decision: CustomStringConvertible {
+    public var description: String {
+        switch self {
+        case .allow: "allow"
+        case .deny(let deny): "deny \(deny)"
+        case .indeterminate(let reason): "indeterminate \(reason.rawValue)"
+        }
+    }
+}
+
+/// `core.git:reset-hard (discards work)`.
+extension Deny: CustomStringConvertible {
+    public var description: String { "\(ruleID) (\(reason))" }
+}
