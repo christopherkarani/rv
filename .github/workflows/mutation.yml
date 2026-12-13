@@ -1,8 +1,9 @@
 name: mutation
 
-# Mutation testing of the decision core (docs/mutation-testing.md). Not a
-# required check and never a PR gate: a surviving mutant is a lead for a new
-# test, filed from the merged report, not a red build. A pull request that
+# Mutation testing of the decision core (docs/mutation-testing.md). Here a
+# surviving mutant is a lead for a new test, filed from the merged report,
+# not a red build; mutation-pr.yml gates a PR's changed lines and reads
+# this workflow's merged report as the list of known survivors. A pull request that
 # changes the runner itself gets a small smoke run so the script is proved
 # against real `swift` before nightly depends on it.
 on:

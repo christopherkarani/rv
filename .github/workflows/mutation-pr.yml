@@ -1,0 +1,148 @@
+name: mutation (changed lines)
+
+# A pull request that changes RVEngine or RVPacks Swift gets the four
+# fail-closed mutation operators on the lines it changed
+# (docs/mutation-testing.md). A new survivor (one the latest nightly report
+# does not already list) fails the check with an annotation at its line.
+#
+# Never on the critical path: this workflow needs nothing from pr.yml and
+# runs beside it, and every shard stops starting mutants 20 minutes after
+# it starts, under the `swift test` job's ~23 minute median. Mutants left
+# over at the cap are a warning, not a failure; nightly covers them.
+on:
+  pull_request:
+    paths:
+      - "Sources/RVEngine/**.swift"
+      - "Sources/RVPacks/**.swift"
+
+permissions:
+  contents: read
+  actions: read # the nightly report's artifact
+
+concurrency:
+  group: mutation-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  OPERATORS: deny-to-allow,indeterminate-to-allow,drop-early-return,negate-guard
+  # Mutants per shard that fit the cap: ~13 min warm build and baseline,
+  # then ~2.5 min each.
+  PER_SHARD: "3"
+  MAX_SHARDS: "4"
+
+jobs:
+  plan:
+    name: changed-line mutants
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      total: ${{ steps.plan.outputs.total }}
+    steps:
+      # The merge commit and its first parent (the base): HEAD^1...HEAD is
+      # exactly this pull request's change.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: plan
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, math, os, subprocess
+          per, cap = int(os.environ["PER_SHARD"]), int(os.environ["MAX_SHARDS"])
+          entries, total = [], 0
+          for module in ("RVEngine", "RVPacks"):
+              out = subprocess.check_output(["Scripts/mutate.py", "list", "--module", module,
+                                             "--operators", os.environ["OPERATORS"],
+                                             "--changed-since", "HEAD^1", "--json"])
+              n = len(json.loads(out))
+              total += n
+              shards = min(cap, math.ceil(n / per))
+              entries += [{"module": module, "shard": f"{k}/{shards}"} for k in range(1, shards + 1)]
+              print(f"{module}: {n} mutants on changed lines, {shards} shard(s)", file=__import__('sys').stderr)
+          print(f"matrix={json.dumps({'include': entries})}")
+          print(f"total={total}")
+          PY
+
+  mutate:
+    name: mutate ${{ matrix.module }} ${{ matrix.shard }}
+    needs: plan
+    if: ${{ needs.plan.outputs.total != '0' }}
+    runs-on: ubuntu-24.04
+    # Hard stop: the 20-minute start cap plus one mutant's test timeout.
+    timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Start time
+        run: echo "STOP_AT=$(( $(date +%s) + 20 * 60 ))" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Cache official Swift Linux tarball
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/swift
+          key: official-swift-${{ hashFiles('.swift-version') }}-ubuntu24.04-${{ runner.arch }}
+
+      # Restore-only, from the entry pr.yml saves on each merge to main.
+      - name: Restore SwiftPM build
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .build
+            ~/.cache/org.swift.swiftpm
+          key: swiftpm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-${{ github.event.pull_request.base.sha }}
+          restore-keys: |
+            swiftpm-test-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.swift-version', 'Package.resolved', 'Package.swift') }}-
+            swiftpm-test-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Tarball runtime deps (not apt swift)
+        run: |
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d/ || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            binutils gcc git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 \
+            libgcc-13-dev libncurses-dev libpython3-dev libsqlite3-0 libsqlite3-dev \
+            libstdc++-13-dev libxml2-dev libz3-dev pkg-config tzdata zip unzip zlib1g-dev
+
+      - name: Install official Swift 6.4 Linux tarball
+        run: |
+          bin="$(Scripts/install-official-swift-linux.sh --print-bin)"
+          echo "$bin" >> "$GITHUB_PATH"
+
+      # Survivors the nightly already found are known gaps, not this PR's.
+      # Without the report every survivor counts as new (stricter).
+      - name: Latest nightly report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/mutation.yml/runs?event=schedule&status=success&per_page=1" \
+            --jq '.workflow_runs[0].id' || true)"
+          if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name mutation-report --dir nightly; then
+            ls nightly
+          else
+            echo "::notice::no nightly mutation report; every survivor counts as new"
+            mkdir -p nightly
+          fi
+
+      - name: Run mutants on changed lines
+        run: |
+          known=(); for f in nightly/*.json; do [ -e "$f" ] && known+=(--known-survivors "$f"); done
+          Scripts/mutate.py run --module "${{ matrix.module }}" --operators "$OPERATORS" \
+            --changed-since HEAD^1 --shard "${{ matrix.shard }}" \
+            --stop-at "$STOP_AT" --timeout-factor 2 "${known[@]}" \
+            --annotate --fail-on-survivor \
+            --out "mutation-pr-${{ matrix.module }}.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-pr-${{ matrix.module }}-${{ strategy.job-index }}
+          path: mutation-pr-*.json
+          if-no-files-found: warn
+          retention-days: 14
