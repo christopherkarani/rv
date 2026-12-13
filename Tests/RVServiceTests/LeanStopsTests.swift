@@ -111,9 +111,10 @@ struct LeanStopsTests {
             "echo \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
             "cd ~ && echo \"$(rm -r rv-lean-doc)\"",
             "echo \"$(mkdir -p /tmp/rv-lean-dir)\" \"$( true; bash -c \"rm -r ~/rv-lean-doc\"\n)\"",
-            // The nested-agent ask on the written text comes before any
-            // body's verdict, so a cut body never lifts it.
+            // An agent launched with its prompts off is asked about even
+            // when the reader stops the line first on a write lean cuts.
             "claude --dangerously-skip-permissions -p \"$(mkdir -p /tmp/rv-lean-dir; cat notes.txt)\"",
+            "mkdir -p /tmp/rv-lean-dir && claude --dangerously-skip-permissions -p x",
         ]
     )
     func hiddenBodyStops(command: String) async throws {
