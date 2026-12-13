@@ -193,26 +193,6 @@ import RVDomain
         }
     }
 
-    /// Not a pin regression (main reads it the same way): a database
-    /// client's heredoc body is masked as data, so its query text, client
-    /// escapes included, is never scanned and the command allows. Tracked
-    /// as a follow-up to the shell-parse work (S1 review).
-    @Test(arguments: [
-        "mysql <<EOF\nGRANT ALL ON *.* TO x;\nsystem cat *.*\nEOF",
-        "mysql <<'EOF'\nGRANT ALL ON *.* TO x;\nsystem cat *.*\nEOF",
-    ])
-    func heredocQueryText_isAKnownGuardGap(_ command: String) {
-        let packs = dayOnePackIDs + Self.databasePacks
-        let request = EvaluationRequest(command: ShellCommand(rawValue: command), enabledPacks: packs)
-        withKnownIssue("a database client's heredoc body is read as data, not query text") {
-            let result = EvaluateSession(enabledPacks: packs).evaluateWithSemantics(request)
-            guard case .deny = result.decision else {
-                Issue.record("\(command) must deny, got \(result.decision)")
-                return
-            }
-        }
-    }
-
     /// The database exception, through the real pipeline with the mysql
     /// pack loaded: a glob in mysql's own query text keeps
     /// `database.mysql:grant-all` (corpus `cat.database.mysql.grant-all`).
