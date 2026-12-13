@@ -146,8 +146,7 @@ struct SDKVectorTests {
         }
         let results: [(PolicyStatusReply, String)] = [
             (
-                .status(PolicyLoadStatus(
-                    state: .failed, failure: .repoInvalid, problem: .notRegularFile,
+                .status(PolicyLoadStatus.failed(.repoInvalid, problem: .notRegularFile,
                     configDirectory: "/home/u/.config/rv", workspace: "/tmp/repo")),
                 #"{"id":"\#(Self.id)","protocol":"rv.ipc.v1","result":{"policyStatus":{"status":{"configDirectory":"\/home\/u\/.config\/rv","failure":"repo-invalid","problem":"not-regular-file","state":"failed","workspace":"\/tmp\/repo"}}}}"#
             ),

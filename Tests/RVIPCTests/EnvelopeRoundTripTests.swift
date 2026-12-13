@@ -542,13 +542,11 @@ extension IPCResult {
                 id: id,
                 result: .policyStatus(
                     PolicyStatusReply.status(
-                        PolicyLoadStatus(
-                            state: .loaded,
-                            machine: .init(hash: "abc", ruleCount: 2, exceedsCeiling: true),
+                        PolicyLoadStatus.loaded(PolicyLoadStatus.Loaded(machine: .init(hash: "abc", ruleCount: 2, exceedsCeiling: true),
                             repo: .init(hash: "def", ruleCount: 0, exceedsCeiling: false),
                             ceilingRuleCount: 1,
                             effectiveRuleCount: 3
-                        )
+                        ))
                     )
                 )
             ),

@@ -167,8 +167,8 @@ public struct PolicyWorkspace: Sendable {
             case .repo: .repoInvalid
             case .ceiling: .ceilingInvalid
             }
-            return PolicyLoadStatus(
-                state: .failed, failure: failure, problem: problem(at: step),
+            return .failed(
+                failure, problem: problem(at: step),
                 configDirectory: location.configDirectory, workspace: location.workspace)
         }
         func layer(_ document: PolicyDocument) -> PolicyLoadStatus.Layer {
@@ -177,12 +177,12 @@ public struct PolicyWorkspace: Sendable {
                 ruleCount: document.rules.count,
                 exceedsCeiling: load.ceiling.map { $0.check(document).isContained == false } ?? false)
         }
-        return PolicyLoadStatus(
-            state: .loaded,
-            machine: machineDirectory == nil ? nil : layer(load.machine),
-            repo: workspace == nil ? nil : layer(load.repo),
-            ceilingRuleCount: load.ceiling?.rules.count,
-            effectiveRuleCount: load.rules.count,
+        return .loaded(
+            PolicyLoadStatus.Loaded(
+                machine: machineDirectory == nil ? nil : layer(load.machine),
+                repo: workspace == nil ? nil : layer(load.repo),
+                ceilingRuleCount: load.ceiling?.rules.count,
+                effectiveRuleCount: load.rules.count),
             configDirectory: location.configDirectory,
             workspace: location.workspace)
     }
