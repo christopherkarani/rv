@@ -1122,6 +1122,71 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+
+# ─── lock-body-length: the logic a lock guards lives in a pure value ────────
+
+LOCK_CALL = re.compile(r"\.withLock\s*(?:\(\s*)?\{")
+# Inner lines a withLock closure may span: enough for a call, a guard and a
+# return, not for a state machine.
+LOCK_BODY_MAX = 4
+LOCK_BODY_HELP = """  The lock guards a value; the logic belongs in that value's mutating
+  method, which law tests drive without threads (Tests/RVTestLaws/ReducerLaws.swift).
+    bad:  state.withLock { state in
+              if state.inFlight.contains(id) { return false }
+              if let last = state.last[id], now - last < interval { return false }
+              state.inFlight.insert(id)
+              state.last[id] = now
+              return true
+          }
+    good: struct ProposalPrompts: Sendable, Equatable {
+              mutating func begin(_ id: ProposalID, now: Date) -> Bool { ... }
+          }
+          state.withLock { $0.begin(id, now: now) }
+  Resume continuations and call out after the lock: return them from the
+  method (see AdmissionLedger in Sources/RVService/HookAdmission.swift).
+  The baseline is keyed by file name, so moving a file keeps its entry."""
+
+
+def lock_bodies(text: str) -> list[tuple[int, int]]:
+    """(line, inner line count) of each withLock closure in `text`."""
+    code = _code_only(text)
+    found = []
+    for m in LOCK_CALL.finditer(code):
+        depth, i = 0, m.end() - 1
+        while i < len(code):
+            if code[i] == "{":
+                depth += 1
+            elif code[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        first = code.count("\n", 0, m.start()) + 1
+        last = code.count("\n", 0, i) + 1
+        found.append((first, max(0, last - first - 1)))
+    return found
+
+
+def check_lock_body_length(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    where: dict[str, list[str]] = {}
+    for p in swift_files(SOURCES):
+        long = [(line, n) for line, n in lock_bodies(p.read_text(encoding="utf-8", errors="replace"))
+                if n > LOCK_BODY_MAX]
+        if long:
+            counts[p.name] = counts.get(p.name, 0) + len(long)
+            where.setdefault(p.name, []).extend(f"{rel(p)}:{line} ({n} lines)" for line, n in long)
+    errs = ratchet("lock-body-length",
+                   f"withLock closures over {LOCK_BODY_MAX} inner lines, by Sources file name", counts, 0, rebaseline)
+    if not errs:
+        return []
+    out = []
+    for e in errs:
+        name = e.split(":", 1)[0]
+        out.append(e + " — move the logic into the guarded value: " + ", ".join(where.get(name, [])))
+    return out + [LOCK_BODY_HELP]
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -1145,6 +1210,7 @@ CHECKS = {
     "modern-idioms": check_modern_idioms,
     "memory-safety": check_memory_safety,
     "comparable-law": check_comparable_law,
+    "lock-body-length": check_lock_body_length,
 }
 
 
