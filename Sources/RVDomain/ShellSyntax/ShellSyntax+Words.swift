@@ -329,11 +329,14 @@ extension ShellSyntax.Parser {
         }
         defer { leave() }
         let nameStart = index
+        var prefixed = false
         if let first = peek(index), first == Self.hash || first == Self.bang,
            let next = peek(index + 1), next != Self.closeBrace
         {
             index += 1
+            prefixed = true
         }
+        let afterPrefix = index
         if let first = peek(index) {
             if Self.isNameStart(first) {
                 while index < end, Self.isNameByte(bytes[index]) {
@@ -364,6 +367,10 @@ extension ShellSyntax.Parser {
             }
             subscriptExpansions = expansions(from: open + 1, to: max(open + 1, index - 1))
         }
+        // `${#`…`}`, `${!$(…)}`: a length or indirection mark with no name
+        // after it is a bad substitution too, and its render would join
+        // the mark to what follows (`${#` + `$(` is `${#$`).
+        if prefixed, index == afterPrefix { recordSyntax(at: open) }
         let name = text(nameStart, index)
         // `${}`, `${:-x}`, `${`…`}`: bash rejects a braced parameter with no
         // name ("bad substitution"). Reading on keeps the scan total, but the
@@ -859,6 +866,11 @@ extension ShellSyntax.Parser {
                 index = next
                 bodyEnd = index
             }
+            // Bash reads an open heredoc to the end of the text (with a
+            // warning). A command after its operator on the same line runs,
+            // but a rendering puts the bodies first and the open body
+            // swallows it: no faithful rendering, so a syntax site.
+            if terminated == false { recordSyntax(at: max(bodyStart - 1, 0)) }
             let parts: [ShellSyntax.WordPart]
             if heredoc.quoted {
                 parts = body.isEmpty ? [] : [.literal(String(decoding: body, as: UTF8.self))]

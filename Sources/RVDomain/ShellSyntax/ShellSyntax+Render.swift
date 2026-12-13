@@ -111,8 +111,11 @@ extension ShellSyntax {
                 // `x=() {` reads as an array assignment, `x?()` as a glob
                 // and `while() {` as a loop; the keyword form keeps any
                 // other name a name.
+                // A name ending in `$` or an extglob mark would join the
+                // `()` into `$( )` or `@( )`; a blank keeps them apart.
                 let plain = ShellSyntax.quoted(name) == name && Parser.reservedWords.contains(name) == false
-                let head = (plain ? "" : "function ") + name + "() "
+                let joins = name.last.map { "$@?*+!".contains($0) } ?? false
+                let head = (plain ? "" : "function ") + name + (joins ? " () " : "() ")
                 return head + self.script(script).text + redirects(bounds.redirects)
             case .compound(let keyword, let words, let parts, let bounds):
                 return compound(keyword, words, parts) + redirects(bounds.redirects)

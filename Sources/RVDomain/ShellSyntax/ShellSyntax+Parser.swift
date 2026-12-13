@@ -724,6 +724,12 @@ extension ShellSyntax.Parser {
             var patternEnd = index
             while exhausted == false {
                 skipBlanks()
+                // A `#` that starts a pattern word starts a comment in
+                // bash (`(#x)`), so the pattern is never closed.
+                if peek(index) == Self.hash {
+                    recordSyntax(at: index)
+                    break
+                }
                 guard let word = parseWord(.command) else { break }
                 pattern += word.parts
                 patternEnd = index
