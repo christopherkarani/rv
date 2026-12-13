@@ -46,9 +46,9 @@ struct MCPGatewayDenialCodeTests {
             let found = text.matches(of: denyRecord).count + text.matches(of: assigned).count
             if found > 0 { sites.append("\(url.lastPathComponent) x\(found)") }
         }
-        #expect(sites == ["MCPGatewayCore.swift x1"], "deny records outside MCPGatewayCore.refused: \(sites)")
+        #expect(sites == ["MCPGatewayCore+Client.swift x1"], "deny records outside MCPGatewayCore.refused: \(sites)")
         let core = try String(
-            contentsOf: sources.appendingPathComponent("RVMCP/MCPGatewayCore.swift"), encoding: .utf8)
+            contentsOf: sources.appendingPathComponent("RVMCP/MCPGatewayCore+Client.swift"), encoding: .utf8)
         let helper = try #require(core.range(of: "static func refused("))
         let match = try #require(core.firstMatch(of: denyRecord))
         #expect(match.range.lowerBound > helper.lowerBound, "the one deny record is not in refused")
