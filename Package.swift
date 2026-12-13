@@ -359,7 +359,7 @@ let serviceProducts: [Product] = [
 ] + macOSOperatorUIProducts + macOSCustodianProducts
 let serviceTestTargets: [Target] = [
     .testTarget(
-        name: "RVServiceTests", dependencies: ["RVService", "RVAnalytics"], swiftSettings: testOwnerPresence),
+        name: "RVServiceTests", dependencies: ["RVService", "RVAnalytics", "RVTestLaws"], swiftSettings: testOwnerPresence),
 ] + macOSOperatorUITestTargets + macOSCustodianTestTargets
 
 let cliTargets: [Target] = [

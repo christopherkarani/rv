@@ -78,6 +78,7 @@ Available checks:
   unsafe-total          Count of @unchecked Sendable/nonisolated(unsafe)/@preconcurrency only goes down
   test-force-unwrap     No x! inside #expect/#require in Tests (ratchet)
   disabled-tests        .disabled/withKnownIssue per test file can't grow (ratchet)
+  lock-body-length      withLock closures stay short; logic lives in the guarded value (ratchet)
   silent-skips          No bare return or printed skip marker on an environment check in Tests
   concurrency-style     NSLock/NSCondition, queue.sync and @unchecked *Box classes only go down
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
@@ -715,6 +716,7 @@ ALL_CHECKS=(
   untyped-json
   one-json-type
   comparable-law
+  lock-body-length
 )
 
 run_check() {
@@ -758,6 +760,7 @@ run_check() {
     unsafe-kept) check_agent_rule unsafe-kept ;;
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
+    lock-body-length) check_agent_rule lock-body-length ;;
     comparable-law) check_agent_rule comparable-law ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
