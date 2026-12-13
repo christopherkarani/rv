@@ -148,7 +148,12 @@ public func judgingHiddenCommands(
 
 /// When the door allows `command` and judges one of its substitution
 /// bodies as anything but allow (a deny, or an indeterminate such as
-/// self-protection or a spent budget), the strongest body verdict stands.
+/// self-protection or a spent budget), that verdict stands. With more
+/// than one such body, the strongest stands (`stopStrength`), and when
+/// that is a deny the bodies that stop are judged once more as one
+/// script, one per line: a later reader that may let one deny through
+/// (the lean cut rules read `judgedText`) then sees every body that
+/// stops, not only the first.
 func judgingSubstitutions(
     _ written: EvaluationResult,
     command: ShellCommand,
@@ -158,24 +163,31 @@ func judgingSubstitutions(
     guard let bodies = ShellPipeline.substitutionBodies(of: command.rawValue) else {
         return EvaluationResult(outcome: .indeterminate(.unresolvedInvocation), matchingView: written.matchingView)
     }
-    var strongest: EvaluationResult?
+    var stops: [(body: String, result: EvaluationResult)] = []
     for body in bodies {
         let inner = judge(ShellCommand(rawValue: body))
-        if stopStrength(inner) > strongest.map(stopStrength) ?? 0 { strongest = inner }
+        if inner.decision != .allow { stops.append((body, inner)) }
     }
-    guard var strongest else { return written }
+    guard var strongest = stops.map(\.result).max(by: { stopStrength($0) < stopStrength($1) }) else {
+        return written
+    }
+    if stops.count > 1, case .deny = strongest.decision {
+        let together = judge(ShellCommand(rawValue: stops.map(\.body).joined(separator: "\n")))
+        if stopStrength(together) >= stopStrength(strongest) { strongest = together }
+    }
     strongest.matchingView = written.matchingView
     return strongest
 }
 
-/// How hard a verdict stops: a pinned deny (a secret read, a protected
-/// path, a builtin action deny, a bound review) no grant lifts, then an
-/// indeterminate, then a deny a person may unlock. Allow is 0.
+/// How hard a verdict stops: an indeterminate no reader lifts, then a
+/// pinned deny (a secret read, a protected path, a builtin action deny, a
+/// bound review) no grant lifts, then a deny a person may unlock. Allow
+/// is 0.
 private func stopStrength(_ result: EvaluationResult) -> Int {
     switch result.decision {
     case .allow: 0
-    case .deny: HookAuthorization.isPinned(result) ? 3 : 1
-    case .indeterminate: 2
+    case .deny: HookAuthorization.isPinned(result) ? 2 : 1
+    case .indeterminate: 3
     }
 }
 
