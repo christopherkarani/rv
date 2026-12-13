@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// The one work budget for reading text as command lines while judging one
 /// command for the MCP host config guard, passed `inout` down every read.
@@ -395,7 +396,16 @@ private func isInertLine(_ raw: String, _ launched: [LaunchedCommand]) -> Bool {
     guard raw.contains(where: { "|&;<>`\n()".contains($0) }) == false else { return false }
     let subcommandWords = ["git": 1, "gh": 2][commandName(command.head)] ?? 0
     let leading = ShellPipeline.tokenize(raw).prefix(1 + subcommandWords)
-    return leading.first?.lexeme == command.head && leading.allSatisfy { $0.lexeme.contains("\\") == false }
+    // The tokenizer removes backslashes, so look for them in the words as
+    // written: a backslash there still makes the line not inert.
+    let utf8 = Array(raw.utf8)
+    guard let simple = ShellSyntax.parse(raw).script.simpleCommands.first,
+          simple.words.count >= leading.count,
+          simple.words.prefix(leading.count).allSatisfy({ word in
+              utf8[word.span.utf8.clamped(to: 0..<utf8.count)].contains(UInt8(ascii: "\\")) == false
+          })
+    else { return false }
+    return leading.first?.lexeme == command.head
 }
 
 /// Whether `ShellPipeline.tokenize` may split or quote `text` differently

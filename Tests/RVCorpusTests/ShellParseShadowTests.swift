@@ -230,88 +230,11 @@ struct ShellParseShadow {
         }
     }
 
-    /// The command with each static word that is not written plainly
-    /// (backslash, line continuation, `$'…'`, brace alternatives) replaced
-    /// by its bash reading, and each `\`-newline between words replaced by a
-    /// space, or nil when nothing changed. Every other byte stays as written,
-    /// so the door sees the same text apart from the resolved spellings.
-    static func resolvedText(_ command: String, _ result: ShellSyntax.ParseResult) -> String? {
-        let utf8 = Array(command.utf8)
-        var edits: [(range: Range<Int>, text: String)] = []
-        func slice(_ range: Range<Int>) -> String? {
-            guard range.lowerBound >= 0, range.upperBound <= utf8.count else { return nil }
-            return String(decoding: utf8[range], as: UTF8.self)
-        }
-        for simple in result.script.simpleCommands {
-            let words = simple.words + simple.redirects.compactMap(\.target)
-            for word in words where spellsIndirectly(word.parts) {
-                guard let readings = word.readings(.bash, max: 4), readings.isEmpty == false,
-                      let source = slice(word.span.utf8),
-                      readsAlone(source, as: readings)
-                else { continue }
-                edits.append((word.span.utf8, readings.map { requote($0, like: word) }.joined(separator: " ")))
-            }
-            let ordered = simple.words.map(\.span.utf8).sorted { $0.lowerBound < $1.lowerBound }
-            for (left, right) in zip(ordered, ordered.dropFirst()) where left.upperBound < right.lowerBound {
-                let gap = left.upperBound..<right.lowerBound
-                if let text = slice(gap), text.contains("\\\n"), text.contains(where: { " \t\\\n".contains($0) == false }) == false {
-                    edits.append((gap, " "))
-                }
-            }
-        }
-        guard edits.isEmpty == false else { return nil }
-        var out: [UInt8] = []
-        var cursor = 0
-        for edit in edits.sorted(by: { $0.range.lowerBound < $1.range.lowerBound }) where edit.range.lowerBound >= cursor {
-            out += utf8[cursor..<edit.range.lowerBound]
-            out += Array(edit.text.utf8)
-            cursor = edit.range.upperBound
-        }
-        out += utf8[cursor...]
-        let text = String(decoding: out, as: UTF8.self)
-        return text == command ? nil : text
-    }
-
-    /// A word part whose reading differs from how it is written.
-    static func spellsIndirectly(_ parts: [ShellSyntax.WordPart]) -> Bool {
-        parts.contains { part in
-            switch part {
-            case .escaped, .lineContinuation, .ansiC, .brace: true
-            case .doubleQuoted(let inner): inner.contains { if case .lineContinuation = $0 { true } else { false } }
-            default: false
-            }
-        }
-    }
-
-    /// The word's source text, parsed on its own, is one word with the same
-    /// readings. Spans inside backtick bodies are clamped, not exact; this
-    /// keeps the splice to spans that really are the word.
-    static func readsAlone(_ source: String, as readings: [String]) -> Bool {
-        let alone = ShellSyntax.parse(source)
-        guard alone.coverage == .complete, alone.script.simpleCommands.count == 1,
-              let only = alone.script.simpleCommands.first, only.words.count == 1, only.redirects.isEmpty,
-              only.assignments.isEmpty
-        else { return false }
-        return only.words[0].readings(.bash, max: 4) == readings
-    }
-
-    /// Quote a reading as the word was quoted, so the door sees `"…"` where
-    /// the writer used double quotes.
-    static func requote(_ reading: String, like word: ShellSyntax.Word) -> String {
-        let quoted = ShellSyntax.quoted(reading)
-        guard quoted != reading else { return reading }
-        let doubleQuoted = word.parts.contains { if case .doubleQuoted = $0 { true } else { false } }
-        if doubleQuoted, reading.contains(where: { "\"$`\\!".contains($0) }) == false {
-            return "\"" + reading + "\""
-        }
-        return quoted
-    }
-
     func verdict(_ command: String) -> Verdict {
         let base = metamorphicDoor(harness, command).decision
         if case .deny = base { return Verdict(base: base, decision: base, why: "door denies") }
         let result = ShellSyntax.parse(command)
-        if let resolved = Self.resolvedText(command, result) {
+        if case .text(let resolved) = ShellPipeline.spellingResolution(of: command) {
             let decision = metamorphicDoor(harness, resolved).decision
             if case .deny(let deny) = decision {
                 return Verdict(base: base, decision: decision, why: "resolved \(resolved.debugDescription) denies \(deny.ruleID.rawValue)")
@@ -397,5 +320,22 @@ struct ShellParseFuzzTests {
             }
         }
         budget.expectNone(problems, "problems", shown: 5)
+    }
+
+    /// Inputs libFuzzer found (`Fuzz/ShellParse/seeds`), kept as plain
+    /// regressions so the suite replays them on every run.
+    @Test(arguments: [
+        // CI run 49048995649: `${` + backtick read as a nameless parameter
+        // rendered as `${$( … )`, which reads back as `${$` (the PID).
+        "ZgVuZCB+ICAgKyAt7XIme30gKy3tciB7fSAAcnZncml2JHtgaX1gPmYt7XIme30gPj5m",
+        // CI run 49061707811: a function named `while` rendered as `while() {`.
+        "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCTw8CQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LdXfciB7IHJtIC19OyB4",
+        // CI run 49061400353 (PR 775): `${` then tabs, a nameless parameter.
+        "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LS0gciB7IHJtIC14IHsg///////////////7/////////////////////////////////////////3JtIC1yfi0tIHIgeyBybSAtciB+OyB9OyB4",
+    ])
+    func fuzzerFindingsKeepTheProperties(base64: String) throws {
+        let bytes = try #require(Data(base64Encoded: base64))
+        let command = String(decoding: bytes, as: UTF8.self)
+        #expect(ShellParseProperties.violations(command, ShellSyntax.parse(command)).isEmpty)
     }
 }

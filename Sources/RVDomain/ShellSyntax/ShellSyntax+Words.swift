@@ -10,6 +10,11 @@ extension ShellSyntax.Parser {
         case braceAlternative
         /// The text after a `${name` operator: ends at `}`; blanks are text.
         case operand
+        /// The text after `-` `=` `?` `+` (with or without `:`) in a
+        /// `${name…}` inside double quotes or a heredoc body. Bash keeps a
+        /// single quote there as a literal byte and still expands what
+        /// follows it: `"${u:-'$(cmd)'}"` runs `cmd`.
+        case quotedOperand
         /// A heredoc delimiter: quotes count, expansions are text.
         case delimiter
 
@@ -33,7 +38,7 @@ extension ShellSyntax.Parser {
         while index < end, exhausted == false {
             let byte = bytes[index]
             switch context {
-            case .operand:
+            case .operand, .quotedOperand:
                 if byte == Self.closeBrace { return parts }
             case .braceAlternative:
                 if byte == Self.comma || byte == Self.closeBrace { return parts }
@@ -47,7 +52,7 @@ extension ShellSyntax.Parser {
             }
             if byte == Self.backslash {
                 parts.append(scanBackslash())
-            } else if byte == Self.singleQuote {
+            } else if byte == Self.singleQuote, context != .quotedOperand {
                 parts.append(scanSingleQuoted())
             } else if byte == Self.doubleQuote {
                 parts.append(scanDoubleQuoted())
@@ -82,10 +87,11 @@ extension ShellSyntax.Parser {
     }
 
     func stopsLiteral(_ byte: UInt8, _ context: WordContext, at position: Int) -> Bool {
-        if byte == Self.backslash || byte == Self.singleQuote || byte == Self.doubleQuote { return true }
+        if byte == Self.backslash || byte == Self.doubleQuote { return true }
+        if byte == Self.singleQuote, context != .quotedOperand { return true }
         if context.expands, byte == Self.dollar || byte == Self.backtick { return true }
         switch context {
-        case .operand:
+        case .operand, .quotedOperand:
             return byte == Self.closeBrace
         case .braceAlternative:
             if byte == Self.comma || byte == Self.closeBrace { return true }
@@ -311,6 +317,10 @@ extension ShellSyntax.Parser {
         "-", "=", "?", "+", "#", "%", "/", "^", ",", ":", "@",
     ]
 
+    /// Operators whose operand bash reads like the surrounding double
+    /// quotes, so a `'` there is text, not quoting.
+    static let defaultingOperators: Set<String> = [":-", ":=", ":?", ":+", "-", "=", "?", "+"]
+
     mutating func scanBracedParameter(quoted: Bool, open: Int) -> ShellSyntax.WordPart {
         guard enter() else {
             leave()
@@ -354,6 +364,11 @@ extension ShellSyntax.Parser {
             subscriptExpansions = expansions(from: open + 1, to: max(open + 1, index - 1))
         }
         let name = text(nameStart, index)
+        // `${}`, `${:-x}`, `${`…`}`: bash rejects a braced parameter with no
+        // name ("bad substitution"). Reading on keeps the scan total, but the
+        // text is not one bash runs, and a render of it would not read back
+        // the same (`${` + `$(` is `${$`).
+        if name.isEmpty { recordSyntax(at: open) }
         var op: String?
         var operand: [ShellSyntax.WordPart] = []
         if index < end, bytes[index] != Self.closeBrace {
@@ -364,7 +379,8 @@ extension ShellSyntax.Parser {
                     break
                 }
             }
-            operand = scanParts(.operand) ?? []
+            let keepsQuotes = quoted && op.map(Self.defaultingOperators.contains) == true
+            operand = scanParts(keepsQuotes ? .quotedOperand : .operand) ?? []
         }
         if peek(index) == Self.closeBrace {
             index += 1
@@ -486,6 +502,8 @@ extension ShellSyntax.Parser {
         return .brace(alternatives)
     }
 
+    static let braceBound = -1_000_000...1_000_000
+
     /// `{1..5}`, `{a..e}`, `{01..10..2}`: spelled out when short.
     mutating func braceSequence() -> ShellSyntax.WordPart? {
         var close = index + 1
@@ -498,11 +516,14 @@ extension ShellSyntax.Parser {
         guard pieces.count == 2 || pieces.count == 3 else { return nil }
         var step = 1
         if pieces.count == 3 {
-            guard let parsed = Int(pieces[2]), parsed != 0, abs(parsed) <= 1_000_000 else { return nil }
+            // Range-check before `abs`: `abs(Int.min)` traps.
+            guard let parsed = Int(pieces[2]), parsed != 0, Self.braceBound.contains(parsed) else { return nil }
             step = abs(parsed)
         }
         var values: [String] = []
-        if let first = Int(pieces[0]), let last = Int(pieces[1]), abs(first) <= 1_000_000, abs(last) <= 1_000_000 {
+        if let first = Int(pieces[0]), let last = Int(pieces[1]), Self.braceBound.contains(first),
+           Self.braceBound.contains(last)
+        {
             guard abs(last - first) / step < 64 else { return nil }
             let padded = [pieces[0], pieces[1]].contains { $0.hasPrefix("0") && $0.count > 1 || $0.hasPrefix("-0") }
             let width = padded ? max(pieces[0].count, pieces[1].count) : 0
@@ -561,7 +582,7 @@ extension ShellSyntax.Parser {
         switch context {
         case .command, .braceAlternative: index == wordStart
         case .assignment: index == wordStart || (index > 0 && bytes[index - 1] == Self.colon)
-        case .operand, .delimiter: false
+        case .operand, .quotedOperand, .delimiter: false
         }
     }
 
@@ -668,6 +689,9 @@ extension ShellSyntax.Parser {
         }
         if at > index, let next = peek(at), next == Self.less || next == Self.greater {
             fd = Int(text(index, at))
+            // Digits too large for an fd: bash reads them as an ordinary
+            // word, so this is no redirect; the caller reads the word.
+            if fd == nil { at = index }
         } else if peek(index) == Self.openBrace {
             var close = index + 1
             while close < end, Self.isNameByte(bytes[close]) {

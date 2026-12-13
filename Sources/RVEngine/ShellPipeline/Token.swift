@@ -1,8 +1,9 @@
 extension ShellPipeline {
     /// C1 shell-pipeline vocabulary: one lexical token.
     ///
-    /// `lexeme` is the token text with shell quoting removed, exactly as the
-    /// legacy `tokenizeCommand` produced `decoded`. The quoting flags preserve
+    /// `lexeme` is the token text with shell quoting removed (see
+    /// `ShellPipeline.tokenize`; the grant-key tokenizer removes quotes
+    /// only). The quoting flags preserve
     /// provenance so later stages (unwrap, parse, classify) can distinguish
     /// `git`, `"git"`, and `$'git'` even though their lexemes compare equal.
     public struct Token: Sendable, Hashable, CustomStringConvertible {

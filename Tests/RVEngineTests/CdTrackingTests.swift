@@ -53,17 +53,18 @@ struct CdTrackingTests {
         #expect(tracked(["env A=1 cd /tmp"]) == "/repo")
     }
 
-    @Test func escapedHeadPoisonsInsteadOfMissing() {
+    @Test func escapedHeadIsTrackedNotMissed() {
         // `c\d` executes the `cd` builtin; ignoring it would keep a
         // stale inside cwd while the runtime moved outside (fail-open).
-        // The decoded token lost the quote positions needed to decide,
-        // so poison (nil) fails closed instead.
-        #expect(tracked(["c\\d /tmp"]) == nil)
-        #expect(tracked(["\\cd /tmp"]) == nil)
-        #expect(tracked(["push\\d /tmp"]) == nil)
-        // Poison is recoverable: absolute operands do not need the cwd.
+        // The tokens follow the shell's quote removal, so the escaped head
+        // reads as the `cd` it runs and the move is tracked exactly.
+        #expect(tracked(["c\\d /tmp"]) == "/tmp")
+        #expect(tracked(["\\cd /tmp"]) == "/tmp")
+        #expect(tracked(["push\\d /tmp"]) == "/tmp")
         #expect(tracked(["c\\d /tmp", "cd /repo"]) == "/repo")
-        #expect(tracked(["c\\d /tmp", "cd sub"]) == nil)
+        #expect(tracked(["c\\d /tmp", "cd sub"]) == "/tmp/sub")
+        // A head the tokens cannot read still poisons (nil fails closed).
+        #expect(tracked(["c$(echo d) /tmp"]) == nil)
     }
 
     @Test func caseAndPathHeadsDoNotTrack() {
