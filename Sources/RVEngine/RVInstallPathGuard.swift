@@ -49,6 +49,7 @@ public enum RVInstallPathGuard {
             let bases = trackedBases(launched, raw: raw, cwd: cwd, model: model)
             for command in destructive {
                 let operands = command.guardArgv.dropFirst().filter { isAssignmentWord($0) == false }
+                if copiesNamedFilesInto(command.guardArgv, raw: raw, model: model, bases: bases) { continue }
                 if operands.contains(where: { model.touches(word: $0, bases: bases) }) { return true }
             }
             // A redirect writes its exact target, even with no command (`> rvd`).
@@ -79,6 +80,47 @@ public enum RVInstallPathGuard {
 }
 
 // MARK: commands
+
+/// A plain `cp a.plist b.plist ~/Library/LaunchAgents/` (or `install`):
+/// it writes only `<folder>/<name of each source>`. The folder holds rv's
+/// install, but none of those names is rv's, so the install is untouched.
+/// Only bare short flags that change no landing name (`-f -p -v -n -i`),
+/// literal sources with a plain last name, and the folder last; anything
+/// else (`-t`, `-r`, a glob, a variable, `.`) is read as before. A flag
+/// after the first operand (`cp a r -b --suffix=v dir/`: a backup lands
+/// as `rv`), a backup setting in the command (`SIMPLE_BACKUP_SUFFIX`,
+/// `VERSION_CONTROL`), and a folder where any name is rv's (`~/.local/bin`,
+/// the systemd user folder) are read as before too.
+private func copiesNamedFilesInto(_ argv: [String], raw: String, model: InstallPathModel, bases: [[Comp]]?) -> Bool {
+    guard let program = argv.first, program == "cp" || program == "install",
+          raw.contains("SIMPLE_BACKUP_SUFFIX") == false, raw.contains("VERSION_CONTROL") == false
+    else { return false }
+    var words = Array(argv.dropFirst())
+    while let flag = words.first, flag.hasPrefix("-") {
+        guard flag.count > 1, flag.hasPrefix("--") == false, flag.dropFirst().allSatisfy({ "fpvni".contains($0) })
+        else { return false }
+        words.removeFirst()
+    }
+    if words.contains(where: { $0.hasPrefix("-") }) { return false }
+    // The last word names a folder holding the install, never an install
+    // file, nor a folder whose every name (or rv's binary names) is rv's.
+    guard words.count >= 2, let folder = words.last, model.isProtected(word: folder, bases: bases) == false
+    else { return false }
+    let inside = folder.hasSuffix("/") ? folder : folder + "/"
+    if ["rvd", "rv", "rv-install-probe"].contains(where: { model.isProtected(word: inside + $0, bases: bases) }) {
+        return false
+    }
+    let sources = words.dropLast()
+    for source in sources {
+        guard source.contains(where: { "$`*?[]{}\\~\n".contains($0) }) == false, source.hasSuffix("/") == false,
+              let name = source.split(separator: "/").last.map(String.init),
+              name != ".", name != "..", model.touches(word: source, bases: bases) == false
+        else { return false }
+        let landing = (folder.hasSuffix("/") ? folder : folder + "/") + name
+        if model.isProtected(word: landing, bases: bases) || model.touches(word: landing, bases: bases) { return false }
+    }
+    return true
+}
 
 /// Programs that write, move or remove a path operand (directories too), so
 /// a hit on an install file or a directory holding one is a mutation.

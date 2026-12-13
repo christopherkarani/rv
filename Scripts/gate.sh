@@ -214,6 +214,8 @@ infer_filters() {
             RUN_C_UNITS=1
             ;;
           rv-guest-relay) RUN_GUEST_RELAY_UNITS=1 ;;
+          # Shared test laws: run every test target that depends on it.
+          RVTestLaws) changed_modules="${changed_modules:+$changed_modules }RVTestLaws" ;;
           *Tests) add_filter "$m" ;;
           *) add_filter "${m}Tests" ;;
         esac

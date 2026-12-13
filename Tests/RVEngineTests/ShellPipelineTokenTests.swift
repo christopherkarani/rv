@@ -3,14 +3,17 @@ import Testing
 
 // MARK: - Parity with the legacy byte-loop tokenizer
 
+/// `grantKeyTokens` is the frozen byte loop the matching view (the grant
+/// key) is built from: it must keep matching the pre-facade loop exactly.
 @Suite struct ShellPipelineTokenParityTests {
     @Test(arguments: parityCorpus)
-    func tokenize_matchesLegacyByteLoop(input: String) {
+    func grantKeyTokens_matchLegacyByteLoop(input: String) {
         expectParity(input)
     }
 
-    @Test func tokenize_specExample() throws {
-        let tokens = ShellPipeline.tokenize(#"rm -- "a b" 'c"d' --force"#)
+    @Test(arguments: tokenizers)
+    func tokenize_specExample(tokenize: Tokenizer) throws {
+        let tokens = tokenize.run(#"rm -- "a b" 'c"d' --force"#)
         #expect(tokens.map(\.lexeme) == ["rm", "--", "a b", #"c"d"#, "--force"])
         #expect(tokens.map(\.wasQuoted) == [false, false, true, true, false])
         #expect(tokens.allSatisfy { $0.wasAnsiC == false })
@@ -21,32 +24,45 @@ import Testing
     }
 
     /// Direct goldens for behaviors the parity corpus only covers indirectly.
-    @Test func tokenize_keyBehaviors() {
+    @Test(arguments: tokenizers)
+    func tokenize_keyBehaviors(tokenize: Tokenizer) {
         // ANSI-C keeps the `$` marker in the lexeme; decoding happens downstream.
-        let ansi = ShellPipeline.tokenize("rm $'-rf' /")
+        let ansi = tokenize.run("rm $'-rf' /")
         #expect(ansi.map(\.lexeme) == ["rm", "$-rf", "/"])
         #expect(ansi.map(\.wasQuoted) == [false, true, false])
         #expect(ansi.map(\.wasAnsiC) == [false, true, false])
         // Newline runs collapse to one structural token.
-        #expect(ShellPipeline.tokenize("echo a\n\n\nb").map(\.lexeme) == ["echo", "a", "\n", "b"])
+        #expect(tokenize.run("echo a\n\n\nb").map(\.lexeme) == ["echo", "a", "\n", "b"])
         // Empty quotes still emit a token.
-        let empty = ShellPipeline.tokenize(#""""#)
+        let empty = tokenize.run(#""""#)
         #expect(empty.count == 1)
         #expect(empty.first?.lexeme == "")
         #expect(empty.first?.wasQuoted == true)
         // Quotes concatenate with adjacent runs.
-        let concat = ShellPipeline.tokenize(#"one""two"#)
+        let concat = tokenize.run(#"one""two"#)
         #expect(concat.map(\.lexeme) == ["onetwo"])
         #expect(concat.map(\.wasQuoted) == [true])
     }
 }
+
+/// Both tokenizers, for the behaviors they share.
+struct Tokenizer: Sendable, CustomTestStringConvertible {
+    var name: String
+    var run: @Sendable (String) -> [ShellPipeline.Token]
+    var testDescription: String { name }
+}
+
+let tokenizers = [
+    Tokenizer(name: "grantKeyTokens") { ShellPipeline.grantKeyTokens($0) },
+    Tokenizer(name: "tokenize") { ShellPipeline.tokenize($0) },
+]
 
 private func expectParity(
     _ input: String,
     sourceLocation: SourceLocation = #_sourceLocation
 ) {
     let legacy = legacyTokenizeCommand(input)
-    let tokens = ShellPipeline.tokenize(input)
+    let tokens = ShellPipeline.grantKeyTokens(input)
     let context: Comment = "input: \(input.debugDescription)"
     #expect(tokens.map(\.lexeme) == legacy.map(\.decoded), context, sourceLocation: sourceLocation)
     #expect(tokens.map(\.wasQuoted) == legacy.map(\.wasQuoted), context, sourceLocation: sourceLocation)
@@ -234,12 +250,16 @@ private struct XorShift64: Sendable {
 @Suite struct ShellPipelineTokenPropertyTests {
     /// Round-trip: re-emitting lexemes (quoting words with whitespace,
     /// newlines as newlines) and retokenizing yields identical tokens.
-    @Test func tokenize_roundTrip() {
+    /// The grant-key tokens only: the generator writes backticks and `$`
+    /// inside double quotes, which bash reads as substitutions, so the
+    /// parse-based `tokenize` rightly reads these texts differently.
+    @Test(arguments: [tokenizers[0]])
+    func tokenize_roundTrip(tokenize: Tokenizer) {
         var rng = XorShift64(state: 0x29F1_8C88_543A_9B11)
         for _ in 0..<500 {
             let lexemes = randomLexemes(rng: &rng)
             let emitted = emit(lexemes: lexemes, rng: &rng, trailingSeparator: true)
-            let tokens = ShellPipeline.tokenize(emitted.text)
+            let tokens = tokenize.run(emitted.text)
             #expect(tokens.map(\.lexeme) == emitted.expected, "text: \(emitted.text.debugDescription)")
             let requoted = emit(
                 lexemes: tokens.map(\.lexeme),
@@ -248,15 +268,15 @@ private struct XorShift64: Sendable {
                 newlineSeparators: false
             )
             #expect(
-                ShellPipeline.tokenize(requoted.text) == tokens,
+                tokenize.run(requoted.text) == tokens,
                 "requoted: \(requoted.text.debugDescription)"
             )
         }
     }
 
-    /// Differential fuzz: randomized adversarial inputs tokenize identically
-    /// to the legacy byte loop on lexeme and both provenance flags.
-    @Test func tokenize_differentialParity() {
+    /// Differential fuzz: randomized adversarial inputs give the grant-key
+    /// tokens of the legacy byte loop on lexeme and both provenance flags.
+    @Test func grantKeyTokens_differentialParity() {
         var rng = XorShift64(state: 0xC0FF_EE11_1979_0109)
         let alphabet = Array("aZ0-_/. ").map(String.init)
             + ["\"", "'", "$", "(", ")", "`", "\t", "\n", "\r", ";", "|", "&", "<", ">",
@@ -344,11 +364,17 @@ private func quoteIfNeeded(_ lexeme: String) -> String {
 }
 
 /// Frozen pre-facade tokenizer (main's byte loop, verbatim). The
-/// differential oracle for `ShellPipeline.tokenize`: never evolve this to
+/// differential oracle for `ShellPipeline.grantKeyTokens`: never evolve this to
 /// match production — a mismatch here is a production regression.
 /// Source: `Normalize.tokenizeCommand` at the T4 merge base.
-private func legacyTokenizeCommand(_ text: String) -> [CommandToken] {
-    var tokens: [CommandToken] = []
+private struct LegacyToken {
+    var decoded: String
+    var wasQuoted: Bool
+    var wasAnsiC: Bool = false
+}
+
+private func legacyTokenizeCommand(_ text: String) -> [LegacyToken] {
+    var tokens: [LegacyToken] = []
     let utf8 = text.utf8
     var index = utf8.startIndex
 
@@ -357,7 +383,7 @@ private func legacyTokenizeCommand(_ text: String) -> [CommandToken] {
         while index < utf8.endIndex {
             if let width = newlineWidth(utf8, at: index) {
                 if emittedNewline == false {
-                    tokens.append(CommandToken(decoded: "\n", wasQuoted: false))
+                    tokens.append(LegacyToken(decoded: "\n", wasQuoted: false))
                     emittedNewline = true
                 }
                 index = utf8.index(index, offsetBy: width)
@@ -461,7 +487,7 @@ private func legacyTokenizeCommand(_ text: String) -> [CommandToken] {
         }
 
         if index > tokenStart {
-            tokens.append(CommandToken(decoded: decoded, wasQuoted: wasQuoted, wasAnsiC: wasAnsiC))
+            tokens.append(LegacyToken(decoded: decoded, wasQuoted: wasQuoted, wasAnsiC: wasAnsiC))
         }
     }
     return tokens

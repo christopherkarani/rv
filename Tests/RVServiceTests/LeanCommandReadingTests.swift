@@ -99,6 +99,8 @@ struct LeanCommandReadingTests {
             "git reset '>' --hard",
             "git push origin HEAD:main '>' --force",
             #"git push origin "x>" --mirror"#,
+            #"git push origin ";" --mirror"#,
+            #"git push origin "|" --mirror"#,
         ]
     )
     func stops(command: String) async throws {

@@ -84,6 +84,7 @@ Available checks:
   untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
   one-json-type         JSON value enums live in RVDomain only (ratchet)
   memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
+  comparable-law        Every hand-written < has a strictTotalOrderViolations test
 EOF
 }
 
@@ -603,7 +604,8 @@ pattern = r'\.testTarget\(\s*name:\s*\"([^\"]+)\"\s*,\s*dependencies:\s*\[([^\]]
 for m in re.finditer(pattern, content):
     name, deps_raw = m.group(1), m.group(2)
     deps = [d.strip().strip('\"') for d in deps_raw.split(',') if d.strip()]
-    module_deps = [d for d in deps if not d.startswith('.')]
+    # RVTestLaws: dependency-free shared test laws, not a module under test.
+    module_deps = [d for d in deps if not d.startswith('.') and d != 'RVTestLaws']
     if len(module_deps) >= 3 and name != 'RVCorpusTests':
         print(f'FAIL\t{name}\t{len(module_deps)} modules: {module_deps}')
     elif len(module_deps) == 2 and name not in ('RVCorpusTests', 'RVServiceTests', 'RVCLITests'):
@@ -714,6 +716,7 @@ ALL_CHECKS=(
   untyped-json
   one-json-type
   memory-safety
+  comparable-law
 )
 
 run_check() {
@@ -758,6 +761,7 @@ run_check() {
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
     memory-safety) check_agent_rule memory-safety ;;
+    comparable-law) check_agent_rule comparable-law ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

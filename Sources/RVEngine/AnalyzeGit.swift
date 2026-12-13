@@ -5,7 +5,7 @@ public func analyzeGit(
     _ command: ExecutingCommand,
     context: GitAnalysisContext = .empty
 ) -> SemanticAnalysis {
-    let view = Normalize.matchingView(of: command.rawValue).rawValue
+    let view = ShellPipeline.analysisView(of: command.rawValue)
     if view.isEmpty { return .unknown }
     guard let single = singleEffectiveSegment(view) else { return .unknown }
     let plumbing = shellPlumbingIsUnquoted(command.rawValue)
@@ -63,23 +63,23 @@ func shellPlumbingIsUnquoted(_ raw: String) -> Bool {
 /// go: a quoted `'>x'` stays a word. The writes a redirect makes are read
 /// on their own (`gitClaimRedirectResult`).
 func gitWords(_ text: String, dropRedirects: Bool = true) -> [String] {
-    let tokens = splitMidWordRedirects(tokenizeCommand(text))
-    guard dropRedirects else { return tokens.map(\.decoded) }
+    let tokens = splitMidWordRedirects(ShellPipeline.tokenize(text))
+    guard dropRedirects else { return tokens.map(\.lexeme) }
     var words: [String] = []
     var index = 0
     while index < tokens.count {
         let token = tokens[index]
         if token.wasQuoted == false, token.wasAnsiC == false {
-            if RedirectOperatorLexer.classify(token.decoded) != nil {
+            if RedirectOperatorLexer.classify(token.lexeme) != nil {
                 index += 2
                 continue
             }
-            if RedirectOperatorLexer.isAttachedRedirectWord(token.decoded) {
+            if RedirectOperatorLexer.isAttachedRedirectWord(token.lexeme) {
                 index += 1
                 continue
             }
         }
-        words.append(token.decoded)
+        words.append(token.lexeme)
         index += 1
     }
     return words
