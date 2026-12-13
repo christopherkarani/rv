@@ -88,6 +88,7 @@ Available checks:
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   one-test-rng          Tests draw randomness from RVTestLaws.SplitMix64, no private copies
   stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
+  flag-soup             Functions with 4+ Bool state locals only go down (ratchet)
 EOF
 }
 
@@ -723,6 +724,7 @@ ALL_CHECKS=(
   comparable-law
   one-test-rng
   stringly-id
+  flag-soup
 )
 
 run_check() {
@@ -771,6 +773,7 @@ run_check() {
     comparable-law) check_agent_rule comparable-law ;;
     one-test-rng) check_agent_rule one-test-rng ;;
     stringly-id) check_agent_rule stringly-id ;;
+    flag-soup) check_agent_rule flag-soup ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

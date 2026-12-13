@@ -851,6 +851,62 @@ def check_stringly_id(rebaseline: bool) -> list[str]:
     return errs + [STRINGLY_ID_HELP] if errs else []
 
 
+# ─── flag-soup: argv walkers keep their state in one value ──────────────────
+#
+# A walker with four or more `var x = false` locals lets states exist that
+# mean nothing (`expectRegexp && expectFile`), and option-value confusion is
+# the bypass class the metamorphic suite keeps finding. Model the grammar
+# as data and the pending role as one enum.
+
+FUNC_START = re.compile(r"\bfunc\s+[\w<>]+[^{]*\{")
+BOOL_LOCAL = re.compile(r"^\s*var\s+\w+\s*(?::\s*Bool\s*)?=\s*(?:true|false)\s*$")
+FLAG_SOUP_HELP = """
+  a function holds 4 or more Bool state flags; keep a walk's state in one value:
+    bad:  var expectRegexp = false; var expectFile = false; var afterDoubleDash = false; var skipValues = 0
+          for word in words { if skipValues > 0 { … } if expectRegexp { … } if expectFile { … } … }
+    good: enum Pending { case none, pattern, file, glob(fold: Bool), skip(count: Int, thenFile: Bool) }
+          struct Walk { var pending = Pending.none; mutating func step(_ word: String, spec: ArgvSpec, …) }
+          for word in words { walk.step(word, spec: .of(head), into: &scan) }
+  Example: GrepArgvSpec / GrepArgvScan in Sources/RVEngine/SecretPathGuard.swift."""
+
+
+def flag_soup_functions(text: str) -> int:
+    lines = text.splitlines()
+    found = 0
+    i = 0
+    while i < len(lines):
+        if FUNC_START.search(code_part(lines[i])):
+            depth, j, bools = 0, i, 0
+            while j < len(lines):
+                code = code_part(lines[j])
+                if j > i and FUNC_START.search(code):
+                    pass
+                if BOOL_LOCAL.match(code):
+                    bools += 1
+                depth += code.count("{") - code.count("}")
+                if depth <= 0 and j > i:
+                    break
+                j += 1
+            if bools >= 4:
+                found += 1
+            i = j + 1
+            continue
+        i += 1
+    return found
+
+
+def check_flag_soup(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for module in ("RVDomain", "RVEngine", "RVHooks"):
+        for p in swift_files(SOURCES / module):
+            n = flag_soup_functions(p.read_text(encoding="utf-8", errors="replace"))
+            if n:
+                counts[rel(p)] = n
+    errs = ratchet("flag-soup", "functions with 4+ Bool state locals per file (RVDomain, RVEngine, RVHooks)",
+                   counts, 0, rebaseline, admit_new=False)
+    return errs + [FLAG_SOUP_HELP] if errs else []
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -873,6 +929,7 @@ CHECKS = {
     "comparable-law": check_comparable_law,
     "one-test-rng": check_one_test_rng,
     "stringly-id": check_stringly_id,
+    "flag-soup": check_flag_soup,
 }
 
 
