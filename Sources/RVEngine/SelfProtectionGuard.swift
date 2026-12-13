@@ -176,7 +176,8 @@ private func xargsFeedsWeakeningInvocation(_ launched: LaunchedCommand, depth: I
     let substituted = substitutingReplaceStrings(parsed.replaceStrings, in: program)
     if substituted != program { variants.append(substituted + stdin) }
     return variants.contains { argv in
-        scriptTakesStdin(argv) || splitStringTakesStdin(argv)
+        if let reaches = positionalShellScriptReachesRV(argv, depth: depth) { return reaches }
+        return scriptTakesStdin(argv) || splitStringTakesStdin(argv)
             || launchedCommandHeads(argv: argv, depth: depth + 1).contains { fed in
                 fed.head.contains(xargsStdinWord) || launchWeakens(fed, xargsDepth: depth + 1)
             }
@@ -194,6 +195,27 @@ private func scriptTakesStdin(_ argv: [String]) -> Bool {
     let split = argv.flatMap { scriptTokens($0, separators: "'\";&|()<>`") }
     let joined = argv.flatMap { scriptTokens($0.filter { "'\"\\".contains($0) == false }, separators: ";&|()<>`") }
     return shellBeforeStdin(split) || shellBeforeStdin(joined)
+}
+
+/// `sh -c 'echo $(grep -c x "$0") $0'` with the stdin words after the
+/// script: they are the script's positional parameters, never script text.
+/// Nil unless argv is exactly a shell, `-c`, a script holding no stand-in,
+/// then operands. Otherwise the script is read with every positional
+/// parameter (`$0`, `$1`, `${2}`, `$@`, `$*`) as the stand-in: it reaches rv
+/// when one is a command head, a shell or `eval` runs it, or it runs rv.
+private func positionalShellScriptReachesRV(_ argv: [String], depth: Int) -> Bool? {
+    guard argv.count >= 3, shellNames.contains(commandName(argv[0])), argv[1] == "-c",
+          argv[2].contains(xargsStdinWord) == false,
+          argv[3...].contains(where: { $0.contains(xargsStdinWord) })
+    else { return nil }
+    let script = argv[2].replacingOccurrences(
+        of: #"\$(?:[0-9@*]|\{[0-9@*]+\})"#, with: xargsStdinWord, options: .regularExpression)
+    // Anything else naming parameters (`$#`, `${@:1}`, `shift`) is not modelled.
+    if script.contains("${") || script.range(of: #"\bshift\b"#, options: .regularExpression) != nil { return true }
+    return scriptTakesStdin([script]) || splitStringTakesStdin([script])
+        || launchedCommandHeads(script).contains { fed in
+            fed.truncated || fed.head.contains(xargsStdinWord) || launchWeakens(fed, xargsDepth: depth + 1)
+        }
 }
 
 private func scriptTokens(_ word: String, separators: String) -> [String] {

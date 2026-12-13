@@ -1,0 +1,80 @@
+import Foundation
+
+/// Whether text after a heredoc runs a file the heredoc's header line
+/// writes (`cat > ~/x/run.sh <<'EOF'` … `bash ~/x/run.sh`, `chmod +x
+/// run.sh && ./run.sh`, `. run.sh`, `python3 x.py`). A file is the same
+/// when its spelling, without a leading `./`, or its last name matches:
+/// erring wide only reads a body as commands. It runs when it heads a
+/// command (after any launcher such as `nohup`, `env`, `sudo`) or is an
+/// operand of a shell or interpreter.
+func runsWrittenFile(header: String, after: String) -> Bool {
+    let written = headerWriteTargets(header)
+    guard written.isEmpty == false else { return false }
+    func same(_ word: String) -> Bool {
+        let spelled = trimmedDotSlash(word)
+        guard spelled.isEmpty == false else { return false }
+        let name = spelled.split(separator: "/").last.map(String.init) ?? spelled
+        return written.contains { target in
+            target == spelled || (target.split(separator: "/").last.map(String.init) ?? target) == name
+        }
+    }
+    for segment in splitSegments(after) {
+        let words = ShellPipeline.tokenize(segment).filter { $0.isNewline == false }.map(\.lexeme)
+        var index = 0
+        // Launchers and assignments before the command word.
+        while index < words.count,
+              launcherWords.contains(basename(words[index])) || words[index].hasPrefix("-")
+                || (words[index].contains("=") && words[index].hasPrefix("=") == false) {
+            index += 1
+        }
+        guard index < words.count else { continue }
+        let head = basename(words[index])
+        if same(words[index]) { return true }
+        if runnerWords.contains(head) || head.hasPrefix("python") {
+            if words[(index + 1)...].contains(where: same) { return true }
+        }
+    }
+    return false
+}
+
+private let launcherWords: Set<String> = [
+    "nohup", "env", "sudo", "time", "nice", "timeout", "command", "exec", "xargs", "caffeinate", "stdbuf",
+]
+
+private let runnerWords: Set<String> = [
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "node", "ruby", "perl", "php", "osascript",
+    "deno", "bun", "tsx", "lua", "Rscript", "swift", "pwsh", "eval",
+]
+
+private func trimmedDotSlash(_ word: String) -> String {
+    var spelled = word
+    while spelled.hasPrefix("./") { spelled.removeFirst(2) }
+    return spelled
+}
+
+/// The words the header line's output redirects write to.
+private func headerWriteTargets(_ header: String) -> [String] {
+    var targets: [String] = []
+    var pending = false
+    for token in ShellPipeline.tokenize(header) {
+        let word = token.lexeme
+        if pending {
+            pending = false
+            targets.append(trimmedDotSlash(word))
+            continue
+        }
+        guard token.isRedirectStructural, let last = word.lastIndex(of: ">") else { continue }
+        var target = String(word[word.index(after: last)...])
+        if target.hasPrefix("|") || target.hasPrefix("&") { target.removeFirst() }
+        if target.isEmpty { pending = true } else if target.allSatisfy(\.isNumber) == false {
+            targets.append(trimmedDotSlash(target))
+        }
+    }
+    // `tee x.sh <<EOF`: the file operands of a `tee` head the header.
+    let words = ShellPipeline.tokenize(header).map(\.lexeme)
+    if let tee = words.firstIndex(where: { basename($0) == "tee" }) {
+        targets += words[(tee + 1)...].filter { $0.hasPrefix("-") == false && $0.hasPrefix("<") == false }
+            .map(trimmedDotSlash)
+    }
+    return targets
+}

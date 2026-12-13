@@ -204,11 +204,15 @@ struct MetamorphicFindings {
                 """
             print(message)
             Issue.record(Comment(rawValue: message), sourceLocation: sourceLocation)
+            attach(unknown, named: "\(slug(label))-new-bypasses-seed-\(seed).json", sourceLocation: sourceLocation)
         }
         guard isDefaultRun else { return }
         let found = Set(findings.map(\.key))
         let fixed = known.filter { found.contains($0) == false }.sorted()
         if fixed.isEmpty == false {
+            Attachment.record(
+                fixed.joined(separator: "\n") + "\n", named: "\(slug(label))-fixed-bypasses.txt",
+                sourceLocation: sourceLocation)
             Issue.record(
                 Comment(rawValue: """
                     \(label): \(fixed.count) listed bypasses no longer allow. Remove them from \
@@ -216,6 +220,28 @@ struct MetamorphicFindings {
                     """),
                 sourceLocation: sourceLocation)
         }
+    }
+
+    private func slug(_ label: String) -> String {
+        label.replacingOccurrences(of: " ", with: "-")
+    }
+
+    /// Every finding the message cut, as JSON, for `swift test --attachments-path`.
+    private func attach(_ findings: [Finding], named name: String, sourceLocation: SourceLocation) {
+        let rows = findings.map { finding in
+            [
+                "key": finding.key, "seed": finding.seed.command,
+                "rewrite": finding.chain.map(\.description).joined(separator: "; "),
+                "command": finding.command, "verdict": finding.verdict,
+            ]
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(rows) else {
+            Issue.record("could not encode \(findings.count) findings", sourceLocation: sourceLocation)
+            return
+        }
+        Attachment.record(Array(data), named: name, sourceLocation: sourceLocation)
     }
 }
 

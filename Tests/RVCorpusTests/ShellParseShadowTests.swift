@@ -319,7 +319,7 @@ struct ShellParseFuzzTests {
                 problems.append("\(problem) in \(FuzzMutator.describe(Array(command.utf8)))")
             }
         }
-        #expect(problems.isEmpty, "seed \(budget.seed): \(problems.count) problems, first \(problems.prefix(5))")
+        budget.expectNone(problems, "problems", shown: 5)
     }
 
     /// Inputs libFuzzer found (`Fuzz/ShellParse/seeds`), kept as plain

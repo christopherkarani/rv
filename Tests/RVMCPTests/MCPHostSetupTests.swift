@@ -576,7 +576,8 @@ struct MCPHostSetupTests {
         return lstat(url.path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
     }
 
-    @Test func undoAfterPartialSetupRestoresOnlyTheWrittenFile() throws {
+    @Test(.enabled(if: geteuid() != 0, "root writes through a read-only directory"))
+    func undoAfterPartialSetupRestoresOnlyTheWrittenFile() throws {
         let box = Sandbox()
         let text = #"{"mcpServers": {"wax": {"command": "wax-mcp"}}}"#
         let claude = try box.write(".claude.json", text)
@@ -584,7 +585,6 @@ struct MCPHostSetupTests {
         // Directory cannot take the temp file, so the second write fails after the first landed.
         chmod(cursor.deletingLastPathComponent().path, 0o555)
         defer { chmod(cursor.deletingLastPathComponent().path, 0o755) }
-        guard geteuid() != 0 else { return }
 
         let outcome = MCPHostSetup.setup(
             files: box.files(.claudeCode) + box.files(.cursor), configuration: configuration, servers: nil,

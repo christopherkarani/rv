@@ -6,6 +6,7 @@ import Glibc
 import Dispatch
 import Foundation
 import RVDomain
+import Synchronization
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -953,21 +954,16 @@ public final class SecretGateway: @unchecked Sendable {
 }
 
 /// One connection's hold on the gateway's connection slots, given back once.
-final class GatewaySlot: @unchecked Sendable {
+final class GatewaySlot: Sendable {
     private let slots: DispatchSemaphore
-    private let lock = NSLock()
-    private var held = true
+    private let held = Atomic<Bool>(true)
 
     init(_ slots: DispatchSemaphore) {
         self.slots = slots
     }
 
     func release() {
-        lock.lock()
-        let was = held
-        held = false
-        lock.unlock()
-        if was { slots.signal() }
+        if held.exchange(false, ordering: .acquiringAndReleasing) { slots.signal() }
     }
 }
 

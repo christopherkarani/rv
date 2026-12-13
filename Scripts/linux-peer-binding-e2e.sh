@@ -147,8 +147,10 @@ regime_container() {
   # CAP_SYS_PTRACE), the container's own pid namespace and /proc. The
   # checkout and toolchain are mounted at their host paths, so the bundle
   # built outside runs unchanged. Kernel features the profile refuses
-  # (io_uring, unshare) print `skipped:` there: not strict.
-  "$RAN" --suites 3 25 docker run --rm \
+  # (io_uring, IPv6, unshare) cancel those tests there (Test.cancel): not
+  # strict. A cancelled test does not count as passed, so about 26 of the
+  # 35 pass here; 20 leaves room for one more refused feature.
+  "$RAN" --suites 3 20 docker run --rm \
     -v "$ROOT:$ROOT" -v "$toolchain:$toolchain:ro" -w "$ROOT" \
     -e PATH="$toolchain/usr/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     -e RV_PROC_REGIME=noptrace -e HOME=/tmp \
