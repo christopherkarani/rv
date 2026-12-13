@@ -89,7 +89,8 @@ private extension Duration {
 /// CPU time consumed by the calling thread, in seconds.
 func threadCPUSeconds() -> Double {
     var spec = timespec()
-    guard clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spec) == 0 else {
+    // unsafe: `&spec` passes a pointer to a local timespec that clock_gettime fills.
+    guard unsafe clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spec) == 0 else {
         // No thread clock: charge nothing and let the wall ceiling bound it.
         return 0
     }
