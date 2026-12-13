@@ -253,6 +253,9 @@ import RVDomain
         #"mysql -e "GRANT ALL ON *.* TO x" -e "pager cat *.*""#,
         #"mysql -e "GRANT ALL ON *.* TO x" -e "tee *.*""#,
         #"mysql -e "GRANT ALL ON *.* TO x ! cat *.*""#,
+        // Query text read from a heredoc body is query text too.
+        "mysql <<EOF\nGRANT ALL ON *.* TO x;\nsystem cat *.*\nEOF",
+        "mysql <<'EOF'\nGRANT ALL ON *.* TO x;\nsystem cat *.*\nEOF",
     ])
     func databaseClientShellEscape_isPinned(_ command: String) {
         let packs = dayOnePackIDs + Self.databasePacks

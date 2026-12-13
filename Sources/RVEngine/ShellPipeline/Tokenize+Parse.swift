@@ -23,8 +23,17 @@ extension ShellPipeline {
         let bytes = Array(input.utf8)
         guard bytes.isEmpty == false else { return [] }
         var inWord = [Bool](repeating: false, count: bytes.count)
+        var inComment = [Bool](repeating: false, count: bytes.count)
         let count = bytes.count
-        markWords(ShellSyntax.parse(input).script) { span in
+        let script = ShellSyntax.parse(input).script
+        // A comment ends at its newline: a `\` there continues nothing.
+        markComments(script) { span in
+            for index in span.utf8.clamped(to: 0..<count) { inComment[index] = true }
+        }
+        func blank(_ index: Int) -> Int {
+            blankWidth(bytes, at: index, continues: inComment[index] == false)
+        }
+        markWords(script) { span in
             let range = span.utf8.clamped(to: 0..<count)
             for index in range { inWord[index] = true }
             // A carriage return that ends a word before a newline (CRLF
@@ -46,7 +55,7 @@ extension ShellPipeline {
             // Blanks between tokens; one "\n" token per run holding a newline.
             var sawNewline = false
             while index < count, inWord[index] == false {
-                let width = blankWidth(bytes, at: index)
+                let width = blank(index)
                 guard width > 0 else { break }
                 if bytes[index] == newline || bytes[index] == carriageReturn { sawNewline = true }
                 index += width
@@ -57,7 +66,7 @@ extension ShellPipeline {
             }
             guard index < count else { break }
             let start = index
-            while index < count, inWord[index] || blankWidth(bytes, at: index) == 0 {
+            while index < count, inWord[index] || blank(index) == 0 {
                 index += 1
             }
             let raw = Substring(String(decoding: bytes[start..<index], as: UTF8.self))
@@ -82,12 +91,13 @@ extension ShellPipeline {
     private static let closeParen = UInt8(ascii: ")")
 
     /// Bytes of the blank at `index` outside any word, or 0. `\` + newline
-    /// counts as a blank (the shell removes it); Unicode whitespace counts
-    /// too, as it did for the grant-key tokenizer, so a no-break space
-    /// between words still splits them for the checks.
-    private static func blankWidth(_ bytes: [UInt8], at index: Int) -> Int {
+    /// counts as a blank (the shell removes it) unless `continues` is false
+    /// (inside a comment); Unicode whitespace counts too, as it did for the
+    /// grant-key tokenizer, so a no-break space between words still splits
+    /// them for the checks.
+    private static func blankWidth(_ bytes: [UInt8], at index: Int, continues: Bool) -> Int {
         let byte = bytes[index]
-        if byte == backslash, index + 1 < bytes.count, bytes[index + 1] == newline { return 2 }
+        if continues, byte == backslash, index + 1 < bytes.count, bytes[index + 1] == newline { return 2 }
         if byte < 0x80 {
             switch byte {
             case 9, 10, 11, 12, 13, 32: return 1
@@ -112,10 +122,16 @@ extension ShellPipeline {
             let byte = bytes[index]
             if byte == backslash {
                 // Outside quotes a backslash quotes the next character and
-                // is removed; before a newline both go.
-                if let escaped = next(index), escaped != newline {
-                    quoted = true
-                    out.append(escaped)
+                // is removed; before a newline both go. With nothing after
+                // it (the end of the input, or of a comment line) it is a
+                // literal backslash.
+                if let escaped = next(index) {
+                    if escaped != newline {
+                        quoted = true
+                        out.append(escaped)
+                    }
+                } else {
+                    out.append(byte)
                 }
                 index += 2
             } else if byte == singleQuote {
@@ -222,6 +238,24 @@ extension ShellPipeline {
             index += bytes[index] == backslash ? 2 : 1
         }
         return min(index + 1, end)
+    }
+
+    /// Calls `mark` with the span of every comment, compound bodies included.
+    private static func markComments(_ script: ShellSyntax.Script, _ mark: (ShellSyntax.Span) -> Void) {
+        script.comments.forEach(mark)
+        for list in script.lists {
+            for pipeline in list.pipelines {
+                for command in pipeline.commands {
+                    switch command {
+                    case .simple: break
+                    case .subshell(let body, _), .group(let body, _), .function(_, let body, _):
+                        markComments(body, mark)
+                    case .compound(_, _, let parts, _):
+                        parts.forEach { markComments($0, mark) }
+                    }
+                }
+            }
+        }
     }
 
     /// Calls `mark` with the span of every word, assignment and redirect

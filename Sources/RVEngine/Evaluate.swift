@@ -493,8 +493,17 @@ private func queryWords(_ raw: String) -> [QueryWord]? {
     for redirect in simple.redirects {
         guard let target = redirect.target, let text = target.patternText else { return nil }
         items.append((redirect.span.utf8.lowerBound, QueryWord(text: text, unquotedGlob: target.hasUnquotedGlob, redirect: true)))
+        // A heredoc body is the query text the client runs from stdin: its
+        // words face the same escape and secret checks as argument words.
+        if let body = redirect.heredoc?.body {
+            for piece in body.split(whereSeparator: \.isWhitespace) {
+                items.append((target.span.utf8.upperBound, QueryWord(text: String(piece), unquotedGlob: false)))
+            }
+        }
     }
-    return items.sorted { $0.start < $1.start }.map(\.word)
+    // Body words share their delimiter's offset; the index keeps their order.
+    return items.enumerated().sorted { ($0.element.start, $0.offset) < ($1.element.start, $1.offset) }
+        .map(\.element.word)
 }
 
 private func isShellAssignment(_ word: String) -> Bool {

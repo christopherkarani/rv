@@ -38,6 +38,10 @@ import Testing
         Case(input: #"rm $'-\x72f' /"#, lexemes: ["rm", #"$-\x72f"#, "/"], quoted: [false, true, false]),
         // Single quotes keep backslashes.
         Case(input: #"echo 'a\b'"#, lexemes: ["echo", #"a\b"#]),
+        // A comment ends at its newline: a `\` there joins nothing.
+        Case(input: "echo hi # note \\\ncat ~/.ssh/id_rsa", lexemes: ["echo", "hi", "#", "note", "\\", "\n", "cat", "~/.ssh/id_rsa"]),
+        // A backslash with nothing after it is a literal backslash.
+        Case(input: "printf %s a\\", lexemes: ["printf", "%s", "a\\"]),
     ]
 
     @Test(arguments: cases)
@@ -55,6 +59,19 @@ import Testing
         let tokens = ShellPipeline.tokenize(#"echo hi > "/tmp/x" "a>b""#)
         #expect(tokens.map(\.lexeme) == ["echo", "hi", ">", "/tmp/x", "a>b"])
         #expect(tokens.map(\.isRedirectStructural) == [false, false, true, true, false])
+    }
+
+    /// The analysis view keeps the quotes around quoted text a second
+    /// tokenize would misread: a backslash, a quote, an operator.
+    @Test func analysisViewKeepsQuotedEscapesQuoted() {
+        for (input, lexemes) in [
+            (#"rm -rf '\' /home/u/other"#, ["rm", "-rf", "\\", "/home/u/other"]),
+            (#"rm -rf "'" /home/u/other"#, ["rm", "-rf", "'", "/home/u/other"]),
+            (#"tee -- ';' f"#, ["tee", "--", ";", "f"]),
+        ] {
+            let view = ShellPipeline.analysisView(of: input)
+            #expect(ShellPipeline.tokenize(view).map(\.lexeme) == lexemes, "\(input) -> \(view)")
+        }
     }
 
     /// Commands written plainly tokenize as the grant-key tokens do.

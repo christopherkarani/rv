@@ -18,10 +18,11 @@ public enum ShellPipeline {
     /// unquoted newline runs collapse to one `"\n"` token.
     ///
     /// `keepingQuotedOperators` is for `analysisView` only (never a key): a
-    /// quoted span holding a shell operator character keeps its quotes in
-    /// the lexeme (`tee -- ';' f`), so a single-command analyzer does not
-    /// read it as a separator. Off, the loop is the frozen one, byte for
-    /// byte.
+    /// quoted span holding a shell operator character, a backslash or a
+    /// quote keeps its quotes in the lexeme (`tee -- ';' f`, `rm '\' x`),
+    /// so a single-command analyzer, which tokenizes the view again, does
+    /// not read it as a separator, an escape or an opening quote. Off, the
+    /// loop is the frozen one, byte for byte.
     public static func grantKeyTokens(_ input: String, keepingQuotedOperators: Bool = false) -> [Token] {
         var tokens: [Token] = []
         let utf8 = input.utf8
@@ -109,7 +110,7 @@ public enum ShellPipeline {
                     }
                     let inner = input[innerStart..<index]
                     if keepingQuotedOperators, index < utf8.endIndex,
-                       inner.unicodeScalars.contains(where: { ";&|<>()\n\r".unicodeScalars.contains($0) }) {
+                       inner.unicodeScalars.contains(where: { ";&|<>()\n\r\\'\"".unicodeScalars.contains($0) }) {
                         decoded.append(Character(Unicode.Scalar(byte)))
                         decoded.append(contentsOf: inner)
                         decoded.append(Character(Unicode.Scalar(byte)))
