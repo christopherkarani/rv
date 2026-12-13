@@ -356,8 +356,8 @@ struct IsolationApplyTests {
         #expect(FileManager.default.fileExists(atPath: savedAgain.path))
     }
 
-    @Test func orphanRecoveryBlocksWhenParentIsUnreadable() throws {
-        guard getuid() != 0 else { return }
+    @Test(.enabled(if: getuid() != 0, "root reads through an unreadable parent"))
+    func orphanRecoveryBlocksWhenParentIsUnreadable() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("rv-orphan-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

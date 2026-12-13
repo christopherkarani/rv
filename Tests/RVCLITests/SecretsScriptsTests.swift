@@ -200,9 +200,8 @@ struct SecretsScriptsTests {
         #expect(report.complete == false)
     }
 
-    @Test func anUnreadableFile_failsTheScan() throws {
-        // Root reads every file whatever its mode, so this runs only as a normal user.
-        guard getuid() != 0 else { return }
+    @Test(.enabled(if: getuid() != 0, "root reads every file whatever its mode"))
+    func anUnreadableFile_failsTheScan() throws {
         let root = try tree()
         defer {
             chmod(root.appendingPathComponent("src/config.ts").path, 0o644)

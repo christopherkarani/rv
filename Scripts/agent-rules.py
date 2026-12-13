@@ -140,6 +140,37 @@ def check_disabled_tests(rebaseline: bool) -> list[str]:
     return [e + " — fix the test, or rebaseline in the same PR and say why in its description" for e in errs]
 
 
+# ─── silent-skips: a test that cannot run here says so ──────────────────────
+# A bare `return` on an environment check reports "passed" for a test that
+# checked nothing. Use a trait when the condition is known before the test
+# starts (`@Test(.enabled(if: getuid() != 0, "why"))`) and
+# `try Test.cancel("why")` when it is found mid-test. A printed "skipped"
+# marker is the same silence, in a log nobody reads.
+
+ENV_PROBE = re.compile(r"\b(?:getuid|geteuid)\(\)|isExecutableFile|hostReaches|ContainedLaunch|\bunprivileged\b")
+BARE_RETURN = re.compile(r"^else\s*\{\s*return\s*\}")
+ROOT_RETURN = re.compile(r"\bif\b.*\b(?:getuid|geteuid)\(\)\s*==\s*0\b.*\{\s*return\s*\}")
+SKIP_PRINT = re.compile(r"print\(.*(?:NOT-TESTED|skipped:)")
+
+
+def check_silent_skips(_: bool) -> list[str]:
+    errs: list[str] = []
+    for p in swift_files(TESTS):
+        lines = [l.split("//", 1)[0] for l in p.read_text(encoding="utf-8", errors="replace").splitlines()]
+        for i, code in enumerate(lines):
+            where = f"{rel(p)}:{i + 1}"
+            if SKIP_PRINT.search(code):
+                errs.append(f"{where}: printed skip marker")
+            elif ROOT_RETURN.search(code):
+                errs.append(f"{where}: bare return on the uid")
+            elif re.search(r"\bguard\b", code) and ENV_PROBE.search(code):
+                at = code.rfind("else")
+                tail = " ".join([code[at:] if at >= 0 else ""] + lines[i + 1:i + 3]).strip()
+                if BARE_RETURN.match(tail):
+                    errs.append(f"{where}: bare return on an environment check")
+    return [e + " — use .enabled(if:, \"why\") or try Test.cancel(\"why\") so it reports skipped" for e in errs]
+
+
 # ─── core-imports: hexagonal law for the functional core ────────────────────
 
 CORE_IMPORTS = {
@@ -596,6 +627,7 @@ CHECKS = {
     "unsafe-total": check_unsafe_total,
     "test-force-unwrap": check_test_force_unwrap,
     "disabled-tests": check_disabled_tests,
+    "silent-skips": check_silent_skips,
     "concurrency-style": check_concurrency_style,
     "unsafe-kept": check_unsafe_kept,
     "untyped-json": check_untyped_json,

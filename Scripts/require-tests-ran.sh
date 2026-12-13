@@ -8,7 +8,9 @@
 # the run's tests, so a renamed test or a condition that stopped enabling
 # it would otherwise pass by not running.
 #
-#   --no-skips   fail if any test was skipped (for a run of one named test)
+#   --no-skips   fail if any test was skipped or cancelled (for a run of one
+#                named test); a test that cancels itself (Test.cancel) did
+#                not run what it names
 #   --suites N   also require at least N suites to have passed
 #
 # The command's output goes to a file, not a pipe: test children that
@@ -40,6 +42,9 @@ self_test() {
   check 1 "a skip under --no-skips" --no-skips 1 printf '%s\n%s\n%s\n' "$pass" '➜ Test b() skipped: "x"' '✔ Test run with 2 tests in 1 suite passed after 0.1 seconds.'
   check 1 "a display-named skip under --no-skips" --no-skips 1 printf '%s\n%s\n%s\n' "$pass" '➜ Test "b c" skipped.' '✔ Test run with 2 tests in 1 suite passed after 0.1 seconds.'
   check 1 "a skipped suite under --no-skips" --no-skips 1 printf '%s\n%s\n%s\n' "$pass" '➜ Suite B skipped: "x"' '✔ Test run with 2 tests in 1 suite passed after 0.1 seconds.'
+  check 1 "a cancelled test under --no-skips" --no-skips 1 printf '%s\n%s\n%s\n' "$pass" '➜ Test b() was cancelled after 0.1 seconds: "x"' '✔ Test run with 2 tests in 1 suite passed after 0.1 seconds.'
+  check 1 "a warned cancelled test under --no-skips" --no-skips 1 printf '%s\n%s\n%s\n' "$pass" '➜ Test "b c" was cancelled after 0.1 seconds with 1 warning: "x"' '✔ Test run with 2 tests in 1 suite passed after 0.1 seconds.'
+  check 1 "only a cancelled test" 1 printf '%s\n%s\n' '➜ Test a() was cancelled after 0.1 seconds: "x"' '✔ Test run with 1 test in 1 suite passed after 0.1 seconds.'
   check 0 "colour and arguments in a passed line" 1 printf '\033[32m✔\033[0m Test a(x:) with 2 argument values passed after 0.1 seconds.\n%s\n' '✔ Test run with 1 test in 1 suite passed after 0.1 seconds.'
   check 0 "a skip without --no-skips" 1 printf '%s\n%s\n%s\n' "$pass" '➜ Test b() skipped.' '✔ Test run with 2 tests in 1 suite passed after 0.1 seconds.'
   check 1 "too few tests" 2 printf '%s\n%s\n' "$pass" '✔ Test run with 1 test in 1 suite passed after 0.1 seconds.'
@@ -82,14 +87,15 @@ plain="$(sed 's/\x1b\[[0-9;]*m//g' "$log")"
 count() { printf '%s\n' "$plain" | grep -Ec "$1" || true; }
 # A test's name ends in its parameter list; "Test run with ..." has none.
 passed="$(count '^✔ Test [^ ]+\(.* passed after ')"
-# Any skip, a display-named test's or a whole suite's included.
-skipped="$(count '^➜ (Test|Suite) .* skipped')"
+# Any skip, a display-named test's or a whole suite's included, and any
+# test that cancelled itself (Test.cancel).
+skipped="$(count '^➜ (Test|Suite) .* (skipped|was cancelled)')"
 suites_passed="$(count '^✔ Suite .* passed after ')"
 summary="$(count '^✔ Test run with [0-9]+ tests? in [0-9]+ suites? passed after ')"
 
 fail() { printf 'require-tests-ran: %s\n' "$1" >&2; exit 1; }
 [[ "$summary" -ge 1 ]] || fail "no passed test run was reported"
 [[ "$passed" -ge "$minimum" ]] || fail "$passed tests ran and passed, at least $minimum were required"
-if [[ "$no_skips" -eq 1 && "$skipped" -ne 0 ]]; then fail "$skipped tests were skipped, none may be"; fi
+if [[ "$no_skips" -eq 1 && "$skipped" -ne 0 ]]; then fail "$skipped tests were skipped or cancelled, none may be"; fi
 [[ "$suites_passed" -ge "$suites" ]] || fail "$suites_passed suites passed, at least $suites were required"
 printf 'require-tests-ran: %s tests ran and passed (%s skipped, %s suites)\n' "$passed" "$skipped" "$suites_passed" >&2

@@ -241,17 +241,29 @@ jobs:
       # here and run in the non-blocking step at the end of this job. The
       # watchdog names and kills a hang (pgrep tree) at 30 min instead of
       # the job timeout cancelling it with no hint at 40.
+      # Tests attach what a failure message cuts (every fuzz input, every
+      # metamorphic finding); the artifact step below keeps them.
       - name: Swift tests
         run: |
           set -o pipefail
+          mkdir -p "$RUNNER_TEMP/attachments"
           # Failed tests get one more run alone (Scripts/ci-retry-failed.py);
           # a pass there is a ::warning, not a red PR.
           if ! Scripts/ci-retry-failed.py 'swift test' "$RUNNER_TEMP/xunit-swift-test" -- \
-            Scripts/ci-watchdog.sh 1800 swift test --skip "$(Scripts/ci-timing-tests.sh pattern)" 2>&1 \
+            Scripts/ci-watchdog.sh 1800 swift test --skip "$(Scripts/ci-timing-tests.sh pattern)" \
+            --attachments-path "$RUNNER_TEMP/attachments" 2>&1 \
             | tee "$RUNNER_TEMP/swift-test.log"; then
             Scripts/ci-test-failures.sh 'swift test' "$RUNNER_TEMP/swift-test.log"
             exit 1
           fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-attachments-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/attachments
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: ~/.config/rv untouched by swift test
         run: |
@@ -560,11 +572,13 @@ jobs:
           set -o pipefail
           skip="injectedOneSecondIdleFiresWithoutKeepAlive|CHookPipeTests.cHookProof|$(Scripts/ci-timing-tests.sh pattern)"
           failed=''
+          mkdir -p "$RUNNER_TEMP/attachments"
           for product in RVServiceTests RVCLITests; do
             printf '== %s\n' "$product"
             if ! Scripts/ci-retry-failed.py "$product" "$RUNNER_TEMP/xunit-$product" -- \
               Scripts/ci-watchdog.sh 600 Scripts/swift-6.4 test --skip-build \
-              --test-product "$product" --filter "$product" --skip "$skip" 2>&1 \
+              --test-product "$product" --filter "$product" --skip "$skip" \
+              --attachments-path "$RUNNER_TEMP/attachments" 2>&1 \
               | tee "$RUNNER_TEMP/darwin-swift-$product.log"; then
               failed="$failed $product"
             fi
@@ -573,6 +587,14 @@ jobs:
             Scripts/ci-test-failures.sh "$product" "$RUNNER_TEMP/darwin-swift-$product.log"
           done
           [ -z "$failed" ]
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: test-attachments-darwin-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/attachments
+          if-no-files-found: ignore
+          retention-days: 30
 
       - name: Timing tests (non-blocking)
         if: ${{ !cancelled() }}

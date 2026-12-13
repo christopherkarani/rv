@@ -45,11 +45,10 @@ struct PlainModelTests {
     /// Opt-in: `RV_PLAIN_ONDEVICE=1` runs Apple's on-device model once.
     /// Never needed in CI; skipped when the model is unavailable.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["RV_PLAIN_ONDEVICE"] == "1"))
-    func onDeviceModelExplainsResetHard() async {
+    func onDeviceModelExplainsResetHard() async throws {
         #if canImport(FoundationModels)
         guard #available(macOS 26.0, *), PlainOnDeviceExplainer.isAvailable else {
-            print("plain: on-device model unavailable on this Mac")
-            return
+            try Test.cancel("the on-device model is unavailable on this Mac")
         }
         for command in ["git reset --hard", "docker system prune -af", "kubectl delete namespace staging"] {
             let request = PlainRequest(host: .claude, tool: .bash, text: command, outcome: .stopped)

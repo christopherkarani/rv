@@ -451,13 +451,13 @@ struct OwnerPresenceTests {
     // Linux allow-once redeem: see AllowOnceOwnerPromptTests (it needs a
     // code rvd issued).
 
-    @Test func realUnixChkpwdRejectsAWrongPassword() async {
+    @Test(.enabled(
+        if: UnixChkpwdChecker.candidates.contains(where: { FileManager.default.isExecutableFile(atPath: $0) }),
+        "no unix_chkpwd helper on this host"))
+    func realUnixChkpwdRejectsAWrongPassword() async {
         // Runs against the system helper when present; a random password
         // never matches any account's.
         let checker = UnixChkpwdChecker()
-        guard UnixChkpwdChecker.candidates.contains(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            return
-        }
         #expect(await checker.check("rv-test-\(UUID().uuidString)") == false)
         #expect(await checker.check("") == false)
     }

@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 
 // Deterministic, seeded byte mutator for the in-suite fuzz properties.
 // Kept identical in Tests/RVCorpusTests, Tests/RVIsolationTests and
@@ -34,6 +35,26 @@ struct FuzzBudget {
         let seed = environment["RV_FUZZ_SEED"].flatMap { UInt64($0) } ?? defaultSeed
         let iterations = environment["RV_FUZZ_ITERATIONS"].flatMap { Int($0) } ?? defaultIterations
         return FuzzBudget(seed: seed, iterations: max(1, iterations))
+    }
+}
+
+extension FuzzBudget {
+    /// Expects `found` to be empty. A failure names the first few in its
+    /// message and attaches the whole list, which CI keeps (`swift test
+    /// --attachments-path`), so every failing input survives without a rerun.
+    func expectNone(
+        _ found: [String],
+        _ what: String,
+        shown: Int = 3,
+        sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+        #expect(
+            found.isEmpty, "seed \(seed): \(found.count) \(what), first \(found.prefix(shown))",
+            sourceLocation: sourceLocation)
+        guard found.isEmpty == false else { return }
+        let test = (Test.current?.name ?? "fuzz").filter { $0.isLetter || $0.isNumber }
+        Attachment.record(
+            found.joined(separator: "\n") + "\n", named: "\(test)-seed-\(seed).txt", sourceLocation: sourceLocation)
     }
 }
 
