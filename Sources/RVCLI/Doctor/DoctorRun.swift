@@ -357,7 +357,8 @@ enum DoctorRun {
         model.rvdUptime = environment.rvdUptime
         let config = GuardConfig.read(home: environment.home)
         model.modeWord = modeWord(
-            GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
+            GuardModeResolution.resolve(
+                config, host: nil, environment: ProcessInfo.processInfo.environment, now: Date()),
             paused: config.activePause(at: Date()) != nil)
         return model
     }

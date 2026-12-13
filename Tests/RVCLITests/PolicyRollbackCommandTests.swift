@@ -202,8 +202,8 @@ struct PolicyRollbackCommandTests {
     @Test func repoScopePreviewsAndRestoresTheRepoLayer() async throws {
         try await withRollbackFixture { fixture in
             try fixture.saveMachine([denyPush])
-            try fixture.session.upsert(askReset, layer: .repo)
-            try fixture.session.upsert(allowDiscard, layer: .repo)
+            try fixture.session.upsert(askReset, layer: .repo, now: Date())
+            try fixture.session.upsert(allowDiscard, layer: .repo, now: Date())
             let preview = CLIOutputCapture()
             let saved = CLIOutputCapture()
 

@@ -77,13 +77,13 @@ public struct PolicyRevision: Sendable, Equatable, Codable {
     }
 
     /// Verified-record convenience: metadata is derived from the document,
-    /// which is already parsed. Only the recorded time is new.
-    public init(revision: Int, toml: String, document: PolicyDocument) {
+    /// which is already parsed.
+    public init(revision: Int, toml: String, document: PolicyDocument, recordedAt: Date) {
         self.init(
             revision: revision,
             hash: PolicyRevisionIdentity.hash(document),
             ruleCount: document.rules.count,
-            recordedAt: Date(),
+            recordedAt: recordedAt,
             toml: toml,
             document: document
         )
@@ -223,7 +223,7 @@ public struct TypedRuleStore: Sendable {
     private let now: @Sendable () -> Date
 
     public init(baseDirectory: URL) {
-        self.init(baseDirectory: baseDirectory, now: Date.init)
+        self.init(baseDirectory: baseDirectory, now: Date.init) // wall-clock seam: revision timestamps; tests use init(baseDirectory:now:)
     }
 
     init(baseDirectory: URL, now: @escaping @Sendable () -> Date) {
@@ -239,9 +239,9 @@ public struct TypedRuleStore: Sendable {
         RVPolicyPaths.typedRulesFile(inConfigDir: baseDirectory)
     }
 
-    public func loadMachine() throws -> [TypedRule] {
+    public func loadMachine(now: Date) throws -> [TypedRule] {
         try loadDocument(toml: machineFileURL, json: machineLegacyJSONURL)
-            .typedRules(origin: .machine)
+            .typedRules(origin: .machine, at: now)
     }
 
     public func loadMachineDocument() throws -> PolicyDocument {
@@ -528,8 +528,8 @@ public struct TypedRuleStore: Sendable {
             .appendingPathComponent("typed-rules.json", isDirectory: false)
     }
 
-    public func loadRepo(workspace: URL) throws -> [TypedRule] {
-        try loadRepoDocument(workspace: workspace).typedRules(origin: .repo)
+    public func loadRepo(workspace: URL, now: Date) throws -> [TypedRule] {
+        try loadRepoDocument(workspace: workspace).typedRules(origin: .repo, at: now)
     }
 
     public func loadRepoDocument(workspace: URL) throws -> PolicyDocument {

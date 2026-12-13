@@ -49,7 +49,7 @@ struct PolicyStoreInputs: Sendable {
         // nil and the door denies `typed-rules-invalid` (fail closed).
         let policy = try? EffectiveActionPolicy(
             rules: PolicyWorkspace(home: home, workspace: workspace)
-                .loadEffectiveRules(builtin: [], organization: ManagedGate.requiredShellRules(home: home))
+                .loadEffectiveRules(builtin: [], organization: ManagedGate.requiredShellRules(home: home), now: Date())
         )
         // The organization's gate can only raise safety to strict.
         let safety = ManagedGate.safety(SafetyStore.loadEffective(home: home, workspace: workspace), home: home)
@@ -61,7 +61,7 @@ struct PolicyStoreInputs: Sendable {
     /// `rv policy status`: the typed-policy load `gather` runs, for the
     /// same (home, cwd), reported instead of enforced.
     static func loadStatus(home: HomeDirectory?, cwd: WorkingDirectory?) -> PolicyLoadStatus {
-        PolicyWorkspace(home: home, workspace: workspaceURL(cwd)).loadStatus()
+        PolicyWorkspace(home: home, workspace: workspaceURL(cwd)).loadStatus(now: Date())
     }
 
     private static func workspaceURL(_ cwd: WorkingDirectory?) -> URL? {

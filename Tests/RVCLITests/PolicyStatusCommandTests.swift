@@ -372,7 +372,7 @@ private struct StatusFixture {
     var rvdAnswer: PolicyStatusSource {
         let home = home
         return { cwd, _ in
-            .rvd(PolicyWorkspace(home: home, workspace: cwd.map { URL(fileURLWithPath: $0.rawValue) }).loadStatus())
+            .rvd(PolicyWorkspace(home: home, workspace: cwd.map { URL(fileURLWithPath: $0.rawValue) }).loadStatus(now: Date()))
         }
     }
 

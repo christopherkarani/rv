@@ -114,7 +114,7 @@ enum PolicyRollbackRun {
         let repo = layer == .repo
         let preview: PolicyWorkspace.RollbackPreview
         do {
-            preview = try session.previewRollback(layer: layer, to: revision)
+            preview = try session.previewRollback(layer: layer, to: revision, now: Date())
         } catch {
             try CommandContext.fail(failure(error, revision: revision, repo: repo))
         }
@@ -145,7 +145,7 @@ enum PolicyRollbackRun {
             restored = try ConfigChangeAudit.$authorization.withValue(authorization) {
                 try session.rollback(
                     layer: layer, to: revision,
-                    expected: PolicyRollbackBinding(target: preview.target, head: preview.head))
+                    expected: PolicyRollbackBinding(target: preview.target, head: preview.head), now: Date())
             }
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: "policy rollback", unrecorded)

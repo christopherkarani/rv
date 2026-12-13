@@ -178,7 +178,7 @@ public enum HTTPExchange {
         destination: HTTPDestination,
         transfer: HTTPTransfer,
         deadline: Date,
-        now: @escaping @Sendable () -> Date = { Date() },
+        now: @escaping @Sendable () -> Date,
         shouldStop: @escaping @Sendable () -> Bool = { false },
         limits: HTTPExchangeLimits = .production,
         credential: String? = nil

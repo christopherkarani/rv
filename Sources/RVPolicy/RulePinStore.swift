@@ -36,7 +36,8 @@ public struct RulePinStore: Sendable {
                     predicate: predicate,
                     verdict: polarity == .block ? .deny : .allow,
                     origin: .machine
-                )
+                ),
+                now: now
             )
             return RuleSaveOutcome(ruleID: ruleID)
         }
@@ -86,14 +87,15 @@ public struct RulePinStore: Sendable {
         }
     }
 
-    private func persistTypedRule(_ rule: TypedRule) throws {
+    private func persistTypedRule(_ rule: TypedRule, now: Date) throws {
         try PolicyWorkspace(configDirectory: baseDirectory).upsert(
             PolicyDocumentRule(
                 id: rule.id,
                 verdict: rule.verdict,
                 predicate: rule.predicate
             ),
-            layer: .machine
+            layer: .machine,
+            now: now
         )
     }
 }

@@ -67,7 +67,7 @@ public enum DoctorSnapshotBuilder {
         poolBound: Bool = JudgeRuntime.boundClient != nil
     ) -> DoctorCheck {
         let mode = GuardModeResolution.resolve(
-            GuardConfig.read(home: home), host: nil, environment: ProcessInfo.processInfo.environment)
+            GuardConfig.read(home: home), host: nil, environment: ProcessInfo.processInfo.environment, now: Date())
         switch JudgeRuntime.bundleHealth(home: home) {
         case .off:
             return DoctorCheck(

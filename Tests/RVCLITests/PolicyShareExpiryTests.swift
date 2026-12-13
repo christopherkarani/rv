@@ -40,7 +40,7 @@ struct PolicyShareExpiryTests {
         let (home, workspace) = try scratch()
         defer { cleanup(home, workspace) }
         let ask = PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-ask"), verdict: .ask, predicate: Self.push)
-        try PolicyWorkspace(home: home).upsert(ask, layer: .machine)
+        try PolicyWorkspace(home: home).upsert(ask, layer: .machine, now: Date())
         let share = workspace.appendingPathComponent("share.toml")
         try Self.endingShare.write(to: share, atomically: true, encoding: .utf8)
         let out = CLIOutputCapture()
@@ -69,9 +69,9 @@ struct PolicyShareExpiryTests {
         let session = PolicyWorkspace(home: home)
         let kept = PolicyDocumentRule(
             id: RuleID(pack: .typedGit, pattern: "t-reset"), verdict: .deny, predicate: .gitReset(mode: .hard))
-        try session.upsert(kept, layer: .machine)
+        try session.upsert(kept, layer: .machine, now: Date())
         let agent = PolicyDocumentRule(id: RuleID(pack: .typedGit, pattern: "t-push"), verdict: .deny, predicate: Self.push)
-        guard case .saved = try session.saveRule(agent, layer: .machine, confirmed: false) else {
+        guard case .saved = try session.saveRule(agent, layer: .machine, confirmed: false, now: Date()) else {
             Issue.record("expected the agent's rule to save")
             return
         }

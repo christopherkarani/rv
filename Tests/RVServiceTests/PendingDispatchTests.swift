@@ -590,7 +590,7 @@ struct PendingDispatchTests {
         let snap = AllowlistStore(baseDirectory: allowOnceDirectory)
             .loadUserSnapshot(workspacePath: nil, now: now)
         #expect(snap.entries.isEmpty)
-        #expect(try TypedRuleStore(baseDirectory: allowOnceDirectory).loadMachine().isEmpty)
+        #expect(try TypedRuleStore(baseDirectory: allowOnceDirectory).loadMachine(now: Date()).isEmpty)
         let listed = try requireList(await runtime.dispatch(IPCRequest(method: .pendingList), context: peerServiceContext()))
         #expect(listed.items.map(\.id) == [wait.id])
     }

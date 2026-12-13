@@ -109,7 +109,7 @@ enum StatusRun {
     /// The mode rvd applies to `host`: an organization gate pins enforce,
     /// as `rv host list` shows it; otherwise the config's own mode.
     static func mode(_ config: GuardConfig, host: HookHost, pinnedByOrganization: Bool) -> GuardMode {
-        pinnedByOrganization ? .enforce : GuardModeResolution.resolve(config, host: host, environment: [:])
+        pinnedByOrganization ? .enforce : GuardModeResolution.resolve(config, host: host, environment: [:], now: Date())
     }
 
     /// A ledger row as status shows it: the rule, or the tool and its
