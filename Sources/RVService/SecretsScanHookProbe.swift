@@ -136,7 +136,9 @@ enum SecretsScanHookProbe {
         for part in parts {
             current += "/" + part
             var info = stat()
-            guard lstat(current, &info) == 0 else {
+            // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+            // locals (`info`) that outlive the call.
+            guard unsafe lstat(current, &info) == 0 else {
                 guard errno == ENOENT else { return false }
                 break
             }

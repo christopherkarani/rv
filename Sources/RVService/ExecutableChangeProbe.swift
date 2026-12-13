@@ -16,7 +16,9 @@ struct FileIdentity: Sendable, Equatable {
 
     static func read(path: String) -> FileIdentity? {
         var status = stat()
-        guard stat(path, &status) == 0 else { return nil }
+        // unsafe: stat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`status`) that outlive the call.
+        guard unsafe stat(path, &status) == 0 else { return nil }
         #if canImport(Darwin)
         let modified = status.st_mtimespec
         #else
@@ -66,9 +68,11 @@ final class ExecutableChangeProbe: Sendable {
 
     private static func resolvedExecutablePath() -> String? {
         guard let raw = rawExecutablePath() else { return nil }
-        guard let resolved = realpath(raw, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        // unsafe: realpath gets String arguments as C strings that live for the call; C strings are copied
+        // into a String at once; memory the C call malloc'd is freed once, after the copy.
+        guard let resolved = unsafe realpath(raw, nil) else { return nil }
+        defer { unsafe free(resolved) }
+        return unsafe String(cString: resolved)
     }
 
     #if canImport(Darwin)

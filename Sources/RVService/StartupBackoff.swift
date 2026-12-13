@@ -119,15 +119,17 @@ public struct StartupBackoffStore: Sendable {
     /// record: rvd then starts without backoff. Opened without following a
     /// symlink and without blocking, so a FIFO swapped in cannot hang rvd.
     public func load() -> StartupBackoff.Record? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`buffer`, `info`) that outlive the call.
+        let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
             Int(info.st_size) <= Self.maxBytes
         else { return nil }
         var buffer = [UInt8](repeating: 0, count: Self.maxBytes + 1)
-        let count = read(fd, &buffer, buffer.count)
+        let count = unsafe read(fd, &buffer, buffer.count)
         guard count >= 0, count <= Self.maxBytes else { return nil }
         return try? JSONDecoder().decode(StartupBackoff.Record.self, from: Data(buffer[0..<count]))
     }
@@ -135,7 +137,8 @@ public struct StartupBackoffStore: Sendable {
     /// Forgets the early exits: setup and the service restart/start
     /// commands call this, so the operator's own restart never waits.
     public func reset() {
-        unlink(path)
+        // unsafe: unlink gets String arguments as C strings that live for the call.
+        unsafe unlink(path)
     }
 
     /// Best effort: a record that cannot be written only loses the backoff.
@@ -152,14 +155,16 @@ public struct StartupBackoffStore: Sendable {
         var template = Array((path + ".XXXXXX.tmp").utf8CString)
         let fd = template.withUnsafeMutableBufferPointer { buffer -> Int32 in
             guard let base = buffer.baseAddress else { return -1 }
-            return mkstemps(base, 4)
+            // unsafe: rename, unlink get String arguments as C strings that live for the call; buffer
+            // pointers are used only inside their closure, with the buffer's own count.
+            return unsafe mkstemps(base, 4)
         }
         guard fd >= 0 else { return }
         let temp = String(cString: template)
-        let written = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let written = unsafe data.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
         close(fd)
-        guard written == data.count, rename(temp, path) == 0 else {
-            unlink(temp)
+        guard written == data.count, unsafe rename(temp, path) == 0 else {
+            unsafe unlink(temp)
             return
         }
     }

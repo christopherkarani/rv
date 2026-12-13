@@ -86,7 +86,8 @@ public enum DoctorHistoryLog {
         let lines = events.compactMap(line)
         guard lines.isEmpty == false, lines.count == events.count else { return false }
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: configDirectory.path, isDirectory: &isDirectory),
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        guard unsafe FileManager.default.fileExists(atPath: configDirectory.path, isDirectory: &isDirectory),
               isDirectory.boolValue
         else { return false }
         let url = url(configDirectory: configDirectory)
@@ -97,14 +98,16 @@ public enum DoctorHistoryLog {
 
     /// Runs under the lock.
     private static func appendLocked(_ bytes: [UInt8], to url: URL, now: Int64) -> Bool {
-        var fd = open(url.path, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
+        // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`last`) that outlive the call.
+        var fd = unsafe open(url.path, O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
         guard fd >= 0 else { return false }
         defer { if fd >= 0 { close(fd) } }
         guard var size = ownedSize(fd) else { return false }
         if size + bytes.count > maxBytes {
             guard compact(url, fd: fd, now: now) else { return false }
             close(fd)
-            fd = open(url.path, O_RDWR | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+            fd = unsafe open(url.path, O_RDWR | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
             guard fd >= 0, let compacted = ownedSize(fd) else { return false }
             size = compacted
         }
@@ -112,20 +115,21 @@ public enum DoctorHistoryLog {
         var record = bytes
         if size > 0 {
             var last: UInt8 = 0
-            if pread(fd, &last, 1, off_t(size - 1)) == 1, last != UInt8(ascii: "\n") {
+            if unsafe pread(fd, &last, 1, off_t(size - 1)) == 1, last != UInt8(ascii: "\n") {
                 record.insert(UInt8(ascii: "\n"), at: 0)
             }
         }
         return record.withUnsafeBytes { buffer in
             guard let base = buffer.baseAddress else { return false }
-            return write(fd, base, buffer.count) == buffer.count
+            return unsafe write(fd, base, buffer.count) == buffer.count
         }
     }
 
     /// The size of an owner-only regular file with one link this user owns.
     static func ownedSize(_ fd: Int32) -> Int? {
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
+        // unsafe: `&` passes pointers to locals (`info`) that outlive the call.
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
               info.st_nlink == 1, (info.st_mode & mode_t(S_IRWXG | S_IRWXO)) == 0
         else { return nil }
         return Int(info.st_size)
@@ -134,11 +138,13 @@ public enum DoctorHistoryLog {
     /// Up to `limit` bytes of a regular file this user owns, never through
     /// a symlink.
     public static func ownedRead(_ url: URL, limit: Int) -> Data? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+        // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        let fd = unsafe open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return nil }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid() else { return nil }
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid() else { return nil }
         return try? handle.read(upToCount: limit) ?? Data()
     }
 
@@ -148,7 +154,8 @@ public enum DoctorHistoryLog {
         guard end >= 0 else { return false }
         let from = max(0, Int(end) - 2 * maxBytes)
         var bytes = [UInt8](repeating: 0, count: Int(end) - from)
-        let got = bytes.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, off_t(from)) }
+        // unsafe: buffer pointers are used only inside their closure, with the buffer's own count.
+        let got = bytes.withUnsafeMutableBytes { unsafe pread(fd, $0.baseAddress, $0.count, off_t(from)) }
         guard got >= 0 else { return false }
         let kept = retain(String(decoding: bytes.prefix(got), as: UTF8.self), now: now, budget: maxBytes / 2)
         return replace(url, with: Array(kept.utf8))
@@ -158,14 +165,16 @@ public enum DoctorHistoryLog {
     /// rename, never through a link.
     static func replace(_ url: URL, with data: [UInt8]) -> Bool {
         let temp = url.path + ".tmp"
-        unlink(temp)
-        let out = open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // unsafe: open, rename, unlink get String arguments as C strings that live for the call; buffer
+        // pointers are used only inside their closure, with the buffer's own count.
+        unsafe unlink(temp)
+        let out = unsafe open(temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard out >= 0 else { return false }
-        let wrote = data.withUnsafeBytes { data.isEmpty ? 0 : write(out, $0.baseAddress, $0.count) }
+        let wrote = data.withUnsafeBytes { unsafe data.isEmpty ? 0 : write(out, $0.baseAddress, $0.count) }
         let synced = fsync(out) == 0
         close(out)
-        guard wrote == data.count, synced, rename(temp, url.path) == 0 else {
-            unlink(temp)
+        guard wrote == data.count, synced, unsafe rename(temp, url.path) == 0 else {
+            unsafe unlink(temp)
             return false
         }
         return true
@@ -189,7 +198,8 @@ public enum DoctorHistoryLog {
     @discardableResult
     public static func markSeen(configDirectory: URL, now: Int64) -> Bool {
         var isDirectory: ObjCBool = false
-        guard now >= 0, FileManager.default.fileExists(atPath: configDirectory.path, isDirectory: &isDirectory),
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        guard now >= 0, unsafe FileManager.default.fileExists(atPath: configDirectory.path, isDirectory: &isDirectory),
               isDirectory.boolValue
         else { return false }
         let url = configDirectory.appendingPathComponent(seenFileName, isDirectory: false)

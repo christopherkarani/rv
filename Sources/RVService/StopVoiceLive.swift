@@ -18,15 +18,16 @@ extension OwnerName {
 }
 
 private func passwdGecos() -> String? {
-    var entry = passwd()
+    // unsafe: `&` passes pointers to locals (`entry`, `result`) that outlive the call.
+    var entry = unsafe passwd()
     var result: UnsafeMutablePointer<passwd>?
     var buffer = [CChar](repeating: 0, count: 16 * 1024)
     let status = buffer.withUnsafeMutableBufferPointer { pointer -> Int32 in
         guard let base = pointer.baseAddress else { return ERANGE }
-        return getpwuid_r(getuid(), &entry, base, pointer.count, &result)
+        return unsafe getpwuid_r(getuid(), &entry, base, pointer.count, &result)
     }
-    guard status == 0, result != nil, let gecos = entry.pw_gecos else { return nil }
-    return String(validatingCString: gecos)
+    guard status == 0, unsafe result != nil, let gecos = unsafe entry.pw_gecos else { return nil }
+    return unsafe String(validatingCString: gecos)
 }
 
 extension StopVoice {

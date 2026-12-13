@@ -46,7 +46,8 @@ public struct RVDHealthLog: Sendable {
         guard let line = Self.encode(event) else { return }
         guard let fd = try? RVDLogFile.open(path: path, maxBytes: Self.maxBytes) else { return }
         defer { close(fd) }
-        _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        // unsafe: buffer pointers are used only inside their closure, with the buffer's own count.
+        _ = unsafe line.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
     }
 
     /// Marks rvd alive now: creates the alive file or bumps its mtime.
@@ -55,14 +56,17 @@ public struct RVDHealthLog: Sendable {
         guard fd >= 0 else { return }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid() else { return }
+        // unsafe: `&` passes pointers to locals (`info`) that outlive the call.
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid() else { return }
         _ = futimes(fd, nil)
     }
 
     /// When the alive file was last touched; nil when absent or unusable.
     public func lastAlive() -> Date? {
         var info = stat()
-        guard lstat(alivePath, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid() else {
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        guard unsafe lstat(alivePath, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid() else {
             return nil
         }
         #if canImport(Darwin)
@@ -84,7 +88,8 @@ public struct RVDHealthLog: Sendable {
         guard fd >= 0 else { return [] }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
+        // unsafe: `&` passes pointers to locals (`info`) that outlive the call.
+        guard unsafe fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == geteuid(),
             Int(info.st_size) <= maxBytes * 2
         else { return [] }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
@@ -111,7 +116,8 @@ public struct RVDHealthLog: Sendable {
         #if canImport(Darwin)
         Darwin.open(path, flags, mode)
         #else
-        Glibc.open(path, flags, mode)
+        // unsafe: open gets String arguments as C strings that live for the call.
+        unsafe Glibc.open(path, flags, mode)
         #endif
     }
 

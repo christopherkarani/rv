@@ -7,7 +7,8 @@ enum ThreadCPUClock {
     /// and a `CheckBudget`'s wall backstop alone ends the check.
     static func now() -> Duration {
         var spec = timespec()
-        guard clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spec) == 0 else { return .zero }
+        // unsafe: `&` passes pointers to locals (`spec`) that outlive the call.
+        guard unsafe clock_gettime(CLOCK_THREAD_CPUTIME_ID, &spec) == 0 else { return .zero }
         return .seconds(Int64(spec.tv_sec)) + .nanoseconds(Int64(spec.tv_nsec))
     }
 }

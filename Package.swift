@@ -352,7 +352,7 @@ let serviceLibraryAndDaemon: [Target] = [
             // from its own raw copy of the command. Display only.
             "RVGlance",
         ],
-        swiftSettings: testOwnerPresence
+        swiftSettings: testOwnerPresence + memorySafeDarwinDiscovery
     ),
     .executableTarget(
         name: "rvd",

@@ -11,6 +11,7 @@ import Glibc
 /// requests concurrently) could read each other's account.
 public struct UserRecord: Sendable, Equatable {
     public let uid: UInt32
+    public let name: String
     public let home: String
 
     /// The account called `name`; nil when there is none or the lookup fails.
@@ -32,8 +33,9 @@ public struct UserRecord: Sendable, Equatable {
         self = record
     }
 
-    private init(uid: UInt32, home: String) {
+    private init(uid: UInt32, name: String, home: String) {
         self.uid = uid
+        self.name = name
         self.home = home
     }
 
@@ -57,8 +59,11 @@ public struct UserRecord: Sendable, Equatable {
                 guard let base = storage.baseAddress else { return .some(nil) }
                 let code = unsafe call(&entry, base, storage.count, &found)
                 if code == ERANGE { return .none }
-                guard code == 0, unsafe found != nil, let dir = unsafe entry.pw_dir else { return .some(nil) }
-                return .some(UserRecord(uid: UInt32(unsafe entry.pw_uid), home: unsafe String(cString: dir)))
+                guard code == 0, unsafe found != nil, let dir = unsafe entry.pw_dir,
+                    let name = unsafe entry.pw_name
+                else { return .some(nil) }
+                return .some(UserRecord(
+                    uid: UInt32(unsafe entry.pw_uid), name: unsafe String(cString: name), home: unsafe String(cString: dir)))
             }
             if let record { return record }
             size *= 2

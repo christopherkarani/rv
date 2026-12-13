@@ -45,14 +45,16 @@ public struct HookProofNonce: Equatable, Sendable {
         let nonce = HookProofNonce(value: value, expires: expires, file: file(in: configDirectory))
         try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
         let temporary = configDirectory.appendingPathComponent(".\(fileName).\(value.prefix(12))")
-        let fd = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // unsafe: open, rename, unlink get String arguments as C strings that live for the call; buffer
+        // pointers are used only inside their closure, with the buffer's own count.
+        let fd = unsafe open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
         let bytes = Array("\(value) \(Int(expires.timeIntervalSince1970.rounded(.down)))\n".utf8)
-        let wrote = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let wrote = bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
         let mode = fchmod(fd, 0o600)
         close(fd)
-        guard wrote == bytes.count, mode == 0, rename(temporary.path, nonce.file.path) == 0 else {
-            unlink(temporary.path)
+        guard wrote == bytes.count, mode == 0, unsafe rename(temporary.path, nonce.file.path) == 0 else {
+            unsafe unlink(temporary.path)
             throw CocoaError(.fileWriteUnknown)
         }
         return nonce
@@ -61,7 +63,8 @@ public struct HookProofNonce: Equatable, Sendable {
     /// Removes the file if it still holds this nonce (a later run may have
     /// replaced it).
     public func retire() {
-        if Self.readValue(file) == value { unlink(file.path) }
+        // unsafe: unlink gets String arguments as C strings that live for the call.
+        if Self.readValue(file) == value { unsafe unlink(file.path) }
     }
 
     /// Whether `candidate` is the live nonce in `configDirectory` at `now`:
@@ -80,18 +83,21 @@ public struct HookProofNonce: Equatable, Sendable {
     static func readValue(_ file: URL) -> String? { readEntry(file)?.0 }
 
     private static func readEntry(_ file: URL) -> (String, TimeInterval)? {
-        let fd = open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        // unsafe: open gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call; buffer pointers are used only inside their closure, with the
+        // buffer's own count.
+        let fd = unsafe open(file.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0,
+        guard unsafe fstat(fd, &info) == 0,
               (info.st_mode & S_IFMT) == S_IFREG,
               info.st_uid == geteuid(),
               (info.st_mode & 0o077) == 0,
               info.st_size > 0, info.st_size <= maxFileBytes
         else { return nil }
         var buffer = [UInt8](repeating: 0, count: maxFileBytes)
-        let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, maxFileBytes) }
+        let count = buffer.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress, maxFileBytes) }
         guard count > 0, let text = String(bytes: buffer[0..<count], encoding: .utf8) else { return nil }
         let parts = text.trimmingCharacters(in: .newlines).split(separator: " ", omittingEmptySubsequences: false)
         guard parts.count == 2, HookProof.isNonceShaped(String(parts[0])),
