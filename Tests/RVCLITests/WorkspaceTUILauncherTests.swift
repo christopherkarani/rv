@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVCLI
+import RVWorkspaceTUI
 
 #if os(macOS)
 @Test func workspaceShellLauncherDisablesZshPromptSp() {
