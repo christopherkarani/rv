@@ -91,7 +91,7 @@ public enum DisplayedText {
             case 0x0D: escaped += "\\r"
             default:
                 if needsEscape(scalar) {
-                    escaped += String(format: "\\u%04x", scalar.value)
+                    escaped += "\\u" + scalar.value.paddedDigits(width: 4, radix: 16)
                 } else {
                     escaped.unicodeScalars.append(scalar)
                 }
@@ -111,7 +111,7 @@ public enum DisplayedText {
         for scalar in text.unicodeScalars {
             if needsEscape(scalar), scalar.value >= 0x80 {
                 for unit in String(scalar).utf16 {
-                    escaped += String(format: "\\u%04x", unit)
+                    escaped += "\\u" + unit.paddedDigits(width: 4, radix: 16)
                 }
             } else {
                 escaped.unicodeScalars.append(scalar)

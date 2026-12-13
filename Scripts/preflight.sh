@@ -85,6 +85,7 @@ Available checks:
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
   untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
   one-json-type         JSON value enums live in RVDomain only (ratchet)
+  memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   one-test-rng          Tests draw randomness from RVTestLaws.SplitMix64, no private copies
   stringly-id           Stored String ids/sessions/digests in RVDomain/RVPolicy/RVEngine only go down
@@ -721,6 +722,7 @@ ALL_CHECKS=(
   unsafe-kept
   untyped-json
   one-json-type
+  memory-safety
   comparable-law
   one-test-rng
   stringly-id
@@ -770,6 +772,7 @@ run_check() {
     unsafe-kept) check_agent_rule unsafe-kept ;;
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
+    memory-safety) check_agent_rule memory-safety ;;
     comparable-law) check_agent_rule comparable-law ;;
     one-test-rng) check_agent_rule one-test-rng ;;
     stringly-id) check_agent_rule stringly-id ;;

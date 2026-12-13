@@ -47,13 +47,15 @@ public struct ICUPatternEngine: PatternEngine, Sendable {
         let full = NSRange(text.startIndex..., in: text)
         var found: NSRange?
         var exhausted = false
-        compiled.regex.enumerateMatches(in: text, options: [.reportProgress], range: full) { result, _, stop in
+        // unsafe: Foundation hands the block a stop flag as a raw pointer; it
+        // is only written inside the block, while the enumeration owns it.
+        unsafe compiled.regex.enumerateMatches(in: text, options: [.reportProgress], range: full) { result, _, stop in
             if let result {
                 found = result.range
-                stop.pointee = true
+                unsafe stop.pointee = true
             } else if search.shouldStop {
                 exhausted = true
-                stop.pointee = true
+                unsafe stop.pointee = true
             }
         }
         if let found {

@@ -19,7 +19,7 @@ public struct RuntimeCapability: Hashable, Sendable, Equatable {
         for index in bytes.indices {
             bytes[index] = UInt8.random(in: 0...255, using: &generator)
         }
-        rawValue = bytes.map { String(format: "%02x", $0) }.joined()
+        rawValue = bytes.map { $0.paddedDigits(width: 2, radix: 16) }.joined()
     }
 
     public init?(validating rawValue: String) {

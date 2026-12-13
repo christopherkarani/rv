@@ -264,7 +264,8 @@ public struct EgressBinaryFingerprint: Sendable, Equatable {
     /// here instead of blocking the hashing thread on open/read.
     public static func capture(path: String) -> EgressBinaryFingerprint? {
         var status = stat()
-        guard stat(path, &status) == 0 else { return nil }
+        // unsafe: `&status` passes a pointer to a local stat that stat() fills.
+        guard unsafe stat(path, &status) == 0 else { return nil }
         guard status.st_mode & S_IFMT == S_IFREG else { return nil }
         #if canImport(Darwin)
         let mtime = status.st_mtimespec

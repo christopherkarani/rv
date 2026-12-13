@@ -157,9 +157,12 @@ enum PackResourceBundle {
     /// `Bundle(for: SomeClassInThisModule.self)` without a class: the bundle
     /// whose executable is the image this code is linked into, else main.
     private static func imageBundle() -> Bundle {
-        var info = Dl_info()
-        guard dladdr(#dsohandle, &info) != 0, let name = info.dli_fname else { return .main }
-        let image = URL(fileURLWithPath: String(cString: name)).resolvingSymlinksInPath()
+        // unsafe: dladdr fills a local Dl_info about this image; dli_fname
+        // points at loader-owned storage that lives while the image is
+        // loaded, and is copied into a String at once.
+        var info = unsafe Dl_info()
+        guard unsafe dladdr(#dsohandle, &info) != 0, let name = unsafe info.dli_fname else { return .main }
+        let image = URL(fileURLWithPath: unsafe String(cString: name)).resolvingSymlinksInPath()
         let owner = (Bundle.allFrameworks + Bundle.allBundles).first {
             $0.executableURL?.resolvingSymlinksInPath() == image
         }
