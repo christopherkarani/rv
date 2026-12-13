@@ -50,13 +50,13 @@ let isolationExecTargets: [Target] = [
 let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-isolation-exec"]
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "rv-mcp-custodian"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "rv-mcp-custodian", "RVTestLaws"]
 #else
 let isolationExecProducts: [Product] = []
 let isolationExecTargets: [Target] = []
 let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-pty-claim"]
 let mcpTestHelperDependencies: [Target.Dependency] = []
-let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService"]
+let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVTestLaws"]
 #endif
 
 #if os(macOS)
@@ -83,7 +83,7 @@ let terminalProbeTargets: [Target] = [
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
 let mcpTestDependencies: [Target.Dependency] =
-    ["RVMCP", "RVIsolation", "rv-mcp-probe", "rv-mcp-signal-probe"] + mcpTestHelperDependencies
+    ["RVMCP", "RVIsolation", "rv-mcp-probe", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #else
 let terminalProbeProducts: [Product] = [
     .executable(name: "rv-mcp-signal-probe", targets: ["rv-mcp-signal-probe"]),
@@ -92,7 +92,7 @@ let terminalProbeTargets: [Target] = [
     // RVMCPTests' child for serve's real signals, on macOS and Linux.
     .executableTarget(name: "rv-mcp-signal-probe", dependencies: ["RVMCP"]),
 ]
-let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "rv-mcp-signal-probe"] + mcpTestHelperDependencies
+let mcpTestDependencies: [Target.Dependency] = ["RVMCP", "RVIsolation", "rv-mcp-signal-probe", "RVTestLaws"] + mcpTestHelperDependencies
 #endif
 
 // Test owner presence (docs/security/test-owner-presence.md): rvd checks
@@ -221,7 +221,10 @@ let coreProducts: [Product] = [
 ]
 
 let coreTestTargets: [Target] = [
-    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain"]),
+    // Shared test laws (Comparable, …). No dependencies, no `import Testing`;
+    // preflight test-target-isolation does not count it.
+    .target(name: "RVTestLaws", path: "Tests/RVTestLaws"),
+    .testTarget(name: "RVDomainTests", dependencies: ["RVDomain", "RVTestLaws"]),
     .testTarget(name: "RVFileStoreTests", dependencies: ["RVFileStore"]),
     .testTarget(name: "RVUndoTests", dependencies: ["RVUndo"]),
     .testTarget(name: "RVIsolationTests", dependencies: isolationTestDependencies),
@@ -237,7 +240,7 @@ let coreTestTargets: [Target] = [
         exclude: ["Fixtures"],
         linkerSettings: scanLinkerSettings
     ),
-    .testTarget(name: "RVPolicyTests", dependencies: ["RVPolicy", "RVHistory"]),
+    .testTarget(name: "RVPolicyTests", dependencies: ["RVPolicy", "RVHistory", "RVTestLaws"]),
     .testTarget(
         name: "RVHooksTests",
         dependencies: ["RVHooks", "RVEngine"],
@@ -248,7 +251,7 @@ let coreTestTargets: [Target] = [
     .testTarget(name: "RVIPCTests", dependencies: ["RVIPC"]),
     .testTarget(name: "RVGlanceTests", dependencies: ["RVGlance", "RVIPC"]),
     .testTarget(name: "RVPresentationTests", dependencies: ["RVPresentation"]),
-    .testTarget(name: "RVThemeTests", dependencies: ["RVTheme"]),
+    .testTarget(name: "RVThemeTests", dependencies: ["RVTheme", "RVTestLaws"]),
     .testTarget(
         name: "RVTUITests",
         dependencies: ["RVTUI"],
@@ -256,7 +259,7 @@ let coreTestTargets: [Target] = [
     ),
     .testTarget(
         name: "RVWorkspaceTUITests",
-        dependencies: ["RVWorkspaceTUI", "RVIsolation"]
+        dependencies: ["RVWorkspaceTUI", "RVIsolation", "RVTestLaws"]
     ),
     .testTarget(name: "RVHistoryTests", dependencies: ["RVHistory"], exclude: ["Fixtures"]),
     .testTarget(name: "RVTermTests", dependencies: ["RVTerm"]),

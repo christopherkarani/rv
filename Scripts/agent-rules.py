@@ -584,6 +584,59 @@ def check_one_json_type(rebaseline: bool) -> list[str]:
     return []
 
 
+# ─── comparable-law: every hand-written `<` is tested for its laws ───────────
+#
+# Swift's sort/min/max and Set-then-sort assume `<` is a strict total order
+# that agrees with `==`. A `<` that skips a field `==` compares makes unequal
+# values tie, and their order then hangs on input (or Set) order. Each type
+# with a hand-written `<` needs a test that runs
+# RVTestLaws.strictTotalOrderViolations on samples of it.
+
+TESTS = ROOT / "Tests"
+LESS_THAN = re.compile(r"static func < ?\(\s*\w+:\s*([\w.]+)")
+TYPE_DECL = re.compile(r"^\s*(?:(?:public|package|internal|fileprivate|private)\s+)?(?:struct|enum|class|actor|extension)\s+([\w.]+)")
+COMPARABLE_LAW_HELP = """
+  every hand-written `<` needs a law test (Tests/RVTestLaws/ComparableLaws.swift):
+    bad:  static func < (l: Self, r: Self) -> Bool { (l.kind, l.detail) < (r.kind, r.detail) }
+          // == also compares severity: two unequal findings tie
+    good: static func < (l: Self, r: Self) -> Bool {
+              (l.kind, l.detail, l.severity) < (r.kind, r.detail, r.severity)
+          }
+          @Test func laws() { #expect(strictTotalOrderViolations(samples) == []) }
+  Add "RVTestLaws" to the test target and include near-equal samples
+  (pairs that differ in one field). See Tests/RVPolicyTests/ComparableLawTests.swift."""
+
+
+def comparable_types() -> list[tuple[str, str]]:
+    """(type name, file:line) for each hand-written `<` in Sources."""
+    found = []
+    for p in swift_files(SOURCES):
+        enclosing = None
+        for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if (m := TYPE_DECL.match(line)):
+                enclosing = m.group(1)
+            if (m := LESS_THAN.search(line.split("//", 1)[0])):
+                name = m.group(1)
+                if name == "Self" and enclosing:
+                    name = enclosing
+                found.append((name.split(".")[-1], f"{rel(p)}:{n}"))
+    return found
+
+
+def check_comparable_law(_: bool) -> list[str]:
+    law_text = "\n".join(
+        p.read_text(encoding="utf-8", errors="replace")
+        for p in swift_files(TESTS)
+        if "strictTotalOrderViolations(" in p.read_text(encoding="utf-8", errors="replace")
+    )
+    errors = [f"{where}: {name} has a hand-written < and no strictTotalOrderViolations test"
+              for name, where in comparable_types()
+              if re.search(rf"\b{re.escape(name)}\b", law_text) is None]
+    if errors:
+        errors.append(COMPARABLE_LAW_HELP)
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -600,6 +653,7 @@ CHECKS = {
     "unsafe-kept": check_unsafe_kept,
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
+    "comparable-law": check_comparable_law,
 }
 
 

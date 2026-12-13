@@ -73,8 +73,11 @@ public struct PolicyDiffRiskFinding: Sendable, Equatable, Hashable, Comparable {
         self.detail = detail
     }
 
+    /// Every field `==` compares, so two findings tie only when equal
+    /// (`PolicyComparableLawTests`). Severity last: it never reorders
+    /// findings that differ in kind or detail.
     public static func < (lhs: PolicyDiffRiskFinding, rhs: PolicyDiffRiskFinding) -> Bool {
-        (lhs.kind.rawValue, lhs.detail) < (rhs.kind.rawValue, rhs.detail)
+        (lhs.kind.rawValue, lhs.detail, lhs.severity.rawValue) < (rhs.kind.rawValue, rhs.detail, rhs.severity.rawValue)
     }
 
     public var line: String {
@@ -83,7 +86,7 @@ public struct PolicyDiffRiskFinding: Sendable, Equatable, Hashable, Comparable {
 }
 
 public struct PolicyDiffRiskReport: Sendable, Equatable {
-    /// Deduplicated and sorted by `(kind, detail)`: evaluation order and
+    /// Deduplicated and sorted by `(kind, detail, severity)`: evaluation order and
     /// input order never affect the report.
     public var findings: [PolicyDiffRiskFinding]
 
