@@ -87,7 +87,10 @@ public func applyFilesystemSemantics(
         let assignmentValues = ShellPipeline.collectTopLevelAssignmentValues(
             ShellPipeline.peelStage(command.rawValue)
         )
-        for action in parseFilesystemSegments(view, context: segmentContext, assignmentValues: assignmentValues) {
+        let commandWords = possibleCommandWords(command)
+        for action in parseFilesystemSegments(
+            view, context: segmentContext, assignmentValues: assignmentValues, commandWords: commandWords
+        ) {
             if let denied = filesystemSegmentResult(
                 action: action,
                 pack: pack,
@@ -149,7 +152,10 @@ private func gitClaimRedirectResult(
     let assignmentValues = ShellPipeline.collectTopLevelAssignmentValues(
         ShellPipeline.peelStage(command.rawValue)
     )
-    for action in parseFilesystemSegments(view, context: segmentContext, assignmentValues: assignmentValues) {
+    for action in parseFilesystemSegments(
+        view, context: segmentContext, assignmentValues: assignmentValues,
+        commandWords: possibleCommandWords(command)
+    ) {
         if let denied = filesystemSegmentResult(
             action: action,
             pack: pack,
