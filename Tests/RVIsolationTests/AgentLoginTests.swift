@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVIsolation
+import Synchronization
 
 @Suite("AgentLogin")
 struct AgentLoginTests {

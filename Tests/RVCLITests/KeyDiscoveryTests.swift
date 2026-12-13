@@ -2,6 +2,7 @@ import Foundation
 import RVIsolation
 import Testing
 @testable import RVCLI
+import RVDomain
 
 /// The keys step's pure core: what the scan finds in shell files, the
 /// environment and tool logins, what the plan offers, and the words. Every

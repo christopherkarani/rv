@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVService
+import RVDomain
 
 extension SetupRun {
     /// Renders the plist and, when this HOME owns the real launchd session,

@@ -8,6 +8,7 @@ import RVIsolation
 import Synchronization
 import Testing
 @testable import RVMCP
+import RVDomain
 
 /// Prints the descriptors it has open, by number: what it lists in
 /// `/proc/self/fd` (or `/dev/fd`) and can still `fstat` once the listing's

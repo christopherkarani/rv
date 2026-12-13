@@ -2,6 +2,7 @@ import Foundation
 import RVDomain
 import Testing
 @testable import RVCLI
+import RVPresentation
 
 private let antigravityRvPath = "/usr/local/bin/rv"
 private let antigravityAdapter = "/tmp/home/.gemini/config/hooks/rv-guard.py"

@@ -5,6 +5,7 @@ import RVPolicy
 import RVUndo
 import Testing
 @testable import RVService
+import RVHistory
 
 /// Ask-tier routing: the agent's own prompt where it has one; with no
 /// prompt, a run only after rv kept the way back, else the stop.

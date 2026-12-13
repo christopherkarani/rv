@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import RVPolicy
+import RVDomain
 
 @Suite struct HomeDirectoryTests {
     @Test func validatingRejectsEmptyString() {

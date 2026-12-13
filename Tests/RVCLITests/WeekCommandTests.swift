@@ -6,6 +6,7 @@ import RVPresentation
 import RVTheme
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 /// `rv week` (J2 printout): the frame's lines, honest gaps, JSON and card.
 @Suite("rv week")
