@@ -460,6 +460,14 @@ def _stdout_failures(log: Path) -> set[str]:
     return out
 
 
+def _print_failures(log: Path) -> None:
+    """The failing tests and the log's tail, so a CI run that keeps no
+    work directory still says why the baseline is red."""
+    lines = log.read_text(errors="replace").splitlines()
+    failing = [ln for ln in lines if _STDOUT_FAIL.search(ln) or "recorded an issue" in ln]
+    print("mutate: baseline failures:", *(failing[:40] or lines[-40:]), sep="\n  ", file=sys.stderr)
+
+
 def _stdout_test_count(log: Path) -> int:
     text = log.read_text(errors="replace")
     counts = [int(n) for n in re.findall(r"Test run with (\d+) tests?\b", text)]
@@ -502,6 +510,7 @@ def run(args) -> int:
     code, test_s = _run(_test_cmd(swift, module, xunit), args.build_timeout, work / "baseline-test.log")
     if code != 0:
         print(f"mutate: baseline tests are red; nothing can be measured. See {work/'baseline-test.log'}", file=sys.stderr)
+        _print_failures(work / "baseline-test.log")
         return 2
     baseline = _xunit_results(xunit)
     universe = baseline[0] if baseline else set()
