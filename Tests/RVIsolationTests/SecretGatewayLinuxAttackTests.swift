@@ -25,12 +25,13 @@ struct SecretGatewayLinuxAttackTests {
     static let strict = ProcessInfo.processInfo.environment["RV_LINUX_PEER_STRICT"] == "1"
     static let regime = ProcessInfo.processInfo.environment["RV_PROC_REGIME"]
 
-    private func unavailable(_ what: String) {
-        if Self.strict {
-            Issue.record("\(what) is unavailable here, and RV_LINUX_PEER_STRICT=1 requires it")
-        } else {
-            print("skipped: \(what) is unavailable here")
+    /// Ends the test: cancelled with the reason, or failed when
+    /// RV_LINUX_PEER_STRICT=1 requires the feature.
+    static func unavailable(_ what: String, sourceLocation: SourceLocation = #_sourceLocation) throws -> Never {
+        if strict {
+            Issue.record("\(what) is unavailable here, and RV_LINUX_PEER_STRICT=1 requires it", sourceLocation: sourceLocation)
         }
+        try Test.cancel("\(what) is unavailable here", sourceLocation: sourceLocation)
     }
 
     private func verdict(_ peer: GatewayPeer, _ leader: pid_t) throws -> GatewayPeerVerdict {
@@ -106,8 +107,7 @@ struct SecretGatewayLinuxAttackTests {
         let result = try report.receive()
         guard result == 0 else {
             // Docker's seccomp profile and `kernel.io_uring_disabled` refuse it.
-            unavailable("io_uring (errno \(result))")
-            return
+            try Self.unavailable("io_uring (errno \(result))")
         }
         #expect(links(try inode(client), pid: child.pid) == false)
         #expect(try verdict(connection.peer, child.pid) == .member)
@@ -206,9 +206,8 @@ struct SecretGatewayLinuxAttackTests {
     /// not in `tcp`. It is still found, and its holder is a member.
     @Test func aDualStackClientSocketIsFoundInTheIPv6Table() throws {
         guard let sockets = try Loopback(dualStackClient: true) else {
-            unavailable("IPv6")
             #expect(access("/proc/self/net/tcp6", F_OK) != 0, "tcp6 exists, so a dual-stack socket should too")
-            return
+            try Self.unavailable("IPv6")
         }
         defer { sockets.close() }
         let client = try inode(sockets.client)
@@ -287,8 +286,7 @@ struct SecretGatewayLinuxAttackTests {
         }
         let result = try report.receive()
         guard result != UInt8(EPERM) else {
-            unavailable("unshare(CLONE_NEWNET)")
-            return
+            try Self.unavailable("unshare(CLONE_NEWNET)")
         }
         try #require(result == 0, "the other namespace's connection could not be made (\(result))")
         // The same rows, in its table, with its own inodes.
@@ -392,8 +390,7 @@ struct SecretGatewayLinuxAttackTests {
             return inner != nil
         }
         guard found, let inner else {
-            unavailable("unshare --pid")
-            return
+            try Self.unavailable("unshare --pid")
         }
         #expect(links(try inode(connection.client), pid: leader.pid) == false)
         #expect(GatewayPeerScan.verdict(connection.peer, group: group, in: ProcFSProcessTable()) == .member)

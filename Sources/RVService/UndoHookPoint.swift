@@ -74,7 +74,11 @@ enum UndoHookPoint {
         let until = now + budget
         let store = UndoStore.inConfigDirectory(RVPolicyPaths.configDirectory(home: home))
         for copy in copies {
-            if UndoRepository.isOutsideEveryRepository(copy.cwd) { continue }
+            // Files a write replaces are kept wherever they are; a git
+            // copy needs a repository.
+            if case .outsidePaths = copy.target {} else if UndoRepository.isOutsideEveryRepository(copy.cwd) {
+                continue
+            }
             let request = UndoRequest(
                 target: copy.target, cwd: copy.cwd,
                 command: LiveEventRedaction.command(command.rawValue, home: nil), host: hookHost.rawValue,

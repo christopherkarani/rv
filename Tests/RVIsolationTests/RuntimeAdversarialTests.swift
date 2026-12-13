@@ -15,8 +15,9 @@ struct RuntimeAdversarialTests {
     @Test(arguments: AdversarialLauncher.allCases)
     func descendantsCannotWriteOutsideWorkspace(_ launcher: AdversarialLauncher) async throws {
         guard let executable = launcher.installedExecutable, launcher.runsUnderBaseline(executable) else {
-            print("adversarial technique=\(launcher.rawValue) coverage=NOT-TESTED reason=outside-baseline-or-stub")
-            return
+            // A cancelled case still prints as passed, so say so where it shows.
+            Issue.record("\(launcher.rawValue) not tested: outside the baseline or a stub", severity: .warning)
+            try Test.cancel("\(launcher.rawValue) is outside the baseline or a stub")
         }
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
@@ -360,14 +361,12 @@ struct RuntimeAdversarialTests {
         initialize.waitUntilExit()
         let gitConfig = tree.workspaceURL.appendingPathComponent(".git/config")
         guard initialize.terminationStatus == 0, let original = try? String(contentsOf: gitConfig, encoding: .utf8) else {
-            print("adversarial technique=git-config coverage=NOT-TESTED reason=no-host-git")
-            return
+            try Test.cancel("no working host git")
         }
         let workspace = quote(tree.workspaceURL.path)
         let probe = try await runShell(tree.contained, "cd \(workspace) && /usr/bin/git rev-parse --git-dir")
         guard probe.exitStatus == 0 else {
-            print("adversarial technique=git-config coverage=NOT-TESTED reason=git-unavailable-in-cage")
-            return
+            try Test.cancel("git does not run in the cage")
         }
         for setting in ["core.hooksPath planted", "core.fsmonitor ./planted", "core.sshCommand ./planted"] {
             let run = try await runShell(tree.contained, "cd \(workspace) && /usr/bin/git config \(setting)")

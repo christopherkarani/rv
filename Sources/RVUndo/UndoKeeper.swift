@@ -185,7 +185,10 @@ public enum UndoKeeper {
     /// Whether `manifest` holds a way back: something was kept and nothing
     /// was left out, or there was nothing unsaved to lose.
     public static func keptWholly(_ manifest: UndoManifest) -> Bool {
-        if manifest.notes == [nothingUnsavedNote] { return true }
+        // Nothing unsaved, or no file yet where a write lands: nothing to lose.
+        if manifest.notes == [nothingUnsavedNote] || manifest.notes == [UndoOutside.nothingReplacedNote] {
+            return true
+        }
         return manifest.kind != .skipped && manifest.notes.isEmpty
     }
 
