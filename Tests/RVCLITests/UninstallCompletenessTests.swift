@@ -378,9 +378,8 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
 
     /// An owned path that survives fails the command, and the values purge
     /// could not delete are still named.
-    @Test func purgeNamesUndeletedValuesWhenAnOwnedPathSurvives() throws {
-        // Root ignores the mode that keeps the file below.
-        guard getuid() != 0 else { return }
+    @Test(.enabled(if: getuid() != 0, "root ignores the mode that keeps the file"))
+    func purgeNamesUndeletedValuesWhenAnOwnedPathSurvives() throws {
         try withTempHome { home, layout, launchctl in
             try writeUserData(layout)
             let stuck = layout.modelsDirectory + "/stuck"

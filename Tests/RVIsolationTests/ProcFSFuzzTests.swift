@@ -261,7 +261,7 @@ struct ProcFSFuzzTests {
             let broken = Self.violations(bytes)
             if broken.isEmpty == false { failures.append("\(broken) \(FuzzMutator.describe(bytes))") }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     /// Every one- and two-byte process name, on every reader that takes one.

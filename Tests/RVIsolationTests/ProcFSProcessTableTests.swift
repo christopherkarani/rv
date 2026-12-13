@@ -195,8 +195,8 @@ struct ProcFSProcessTableTests {
 
     /// Another user's process is not listed; a setuid one of this user's
     /// (real uid ours) is, and unreadable descriptors leave it undecided.
-    @Test func aSetuidSessionMemberWithUnreadableDescriptorsIsUnverifiable() throws {
-        guard unprivileged else { return }
+    @Test(.enabled(if: getuid() != 0, "root reads through chmod 0"))
+    func aSetuidSessionMemberWithUnreadableDescriptorsIsUnverifiable() throws {
         let proc = try ProcFixture()
         try proc.process(200, parent: 1, group: 200, session: 200)
         try proc.process(400, parent: 1, group: 400, session: 200, uids: [0, 0, 0, 0], sockets: [ProcFixture.clientInode])
@@ -208,8 +208,8 @@ struct ProcFSProcessTableTests {
 
     // MARK: failing closed
 
-    @Test func unreadableDescriptorsBelowTheLeaderAreUnverifiableUnlessAMemberIsFound() throws {
-        guard unprivileged else { return }
+    @Test(.enabled(if: getuid() != 0, "root reads through chmod 0"))
+    func unreadableDescriptorsBelowTheLeaderAreUnverifiableUnlessAMemberIsFound() throws {
         let proc = try ProcFixture()
         try proc.process(200, parent: 1, group: 200)
         try proc.process(201, parent: 200, group: 200)
@@ -222,7 +222,11 @@ struct ProcFSProcessTableTests {
     /// Any `stat` that cannot be read could be a child of the leader.
     @Test(arguments: ["garbage", "locked"])
     func anyUnreadableStatMakesTheTreeIncomplete(kind: String) throws {
-        guard unprivileged || kind == "garbage" else { return }
+        if kind == "locked" && unprivileged == false {
+            // A cancelled case still prints as passed, so say so where it shows.
+            Issue.record("not tested as root: root reads through chmod 0", severity: .warning)
+            try Test.cancel("root reads through chmod 0")
+        }
         let proc = try ProcFixture()
         try proc.process(200, parent: 1, group: 200)
         try proc.process(999, parent: 1, group: 999)
@@ -275,7 +279,7 @@ struct ProcFSProcessTableTests {
         try proc.process(200, parent: 1, group: 200, sockets: [ProcFixture.clientInode])
         try proc.remove("\(proc.selfPID)/net/tcp6")
         #expect(proc.verdict(try proc.group(200)) == .member)
-        guard unprivileged else { return }
+        if unprivileged == false { try Test.cancel("the unreadable half: root reads through chmod 0") }
         try proc.write("\(proc.selfPID)/net/tcp6", ProcFixture.tcpHeader)
         proc.lock("\(proc.selfPID)/net/tcp6")
         #expect(proc.verdict(try proc.group(200)) == .unverifiable)
@@ -566,8 +570,8 @@ struct ProcFSProcessTableTests {
             == [GatewayHolder(pid: 201, startSeconds: 10, startMicroseconds: 0)])
     }
 
-    @Test func aThreadWhoseDescriptorsCannotBeReadIsUnverifiable() throws {
-        guard unprivileged else { return }
+    @Test(.enabled(if: getuid() != 0, "root reads through chmod 0"))
+    func aThreadWhoseDescriptorsCannotBeReadIsUnverifiable() throws {
         let proc = try ProcFixture()
         try proc.process(200, parent: 1, group: 200)
         try proc.thread(200, 205, sockets: [])
@@ -722,7 +726,7 @@ struct ProcFSProcessTableTests {
             Issue.record("listing")
             return
         }
-        guard unprivileged else { return }
+        if unprivileged == false { try Test.cancel("the unreadable half: root reads through chmod 0") }
         proc.lock("200/stat")
         guard case .unavailable = ProcFSReader.file(proc.root + "/200/stat") else { Issue.record("locked"); return }
         proc.lock("200/fd")
