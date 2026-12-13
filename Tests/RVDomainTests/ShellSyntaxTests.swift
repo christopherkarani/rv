@@ -114,6 +114,7 @@ struct ShellSyntaxTests {
     @Test(arguments: [
         (">/dev/null }; echo ok", "> /dev/null }; echo ok"),
         ("function x= { echo hi; }", "function x=() { echo hi; }"),
+        ("function while { rm -r x; }", "function while() { rm -r x; }"),
         ("\u{FFFD}() ( (x); x )", "function \u{FFFD}() ( ( x ); x )"),
         ("(cat <<A) && echo x\nbody", "( cat << A ) && echo x\nbody"),
         ("cmd & }", "cmd & }"),

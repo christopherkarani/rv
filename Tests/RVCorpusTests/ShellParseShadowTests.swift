@@ -328,6 +328,8 @@ struct ShellParseFuzzTests {
         // CI run 49048995649: `${` + backtick read as a nameless parameter
         // rendered as `${$( … )`, which reads back as `${$` (the PID).
         "ZgVuZCB+ICAgKyAt7XIme30gKy3tciB7fSAAcnZncml2JHtgaX1gPmYt7XIme30gPj5m",
+        // CI run 49061707811: a function named `while` rendered as `while() {`.
+        "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCTw8CQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LdXfciB7IHJtIC19OyB4",
         // CI run 49061400353 (PR 775): `${` then tabs, a nameless parameter.
         "ZnVuY3Rpb24gd2hpbGUgeyBybSAtciB1buN0aW9uIG4gLXggZXhlYyAtLSBybSBvbiBuIC14IGV4ZWMgLS0gcm0gLXsgcm0gLXIJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkkewkJCQkJCQkJCQkJCQkJCQkJCQkgfjsteCB7IHJtIC1yIH4yOyB9OwB4fjsteGV4ZWNyISB+LS0gciB7IHJtIC14IHsg///////////////7/////////////////////////////////////////3JtIC1yfi0tIHIgeyBybSAtciB+OyB9OyB4",
     ])
