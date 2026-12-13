@@ -47,14 +47,14 @@ let isolationExecTargets: [Target] = [
         ]
     ),
 ]
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-isolation-exec"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-isolation-exec", "RVTestLaws"]
 // The products these suites run: the cage's helper, the custodian binary.
 let mcpTestHelperDependencies: [Target.Dependency] = ["rv-isolation-exec"]
 let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "rv-mcp-custodian", "RVTestLaws"]
 #else
 let isolationExecProducts: [Product] = []
 let isolationExecTargets: [Target] = []
-let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-pty-claim"]
+let isolationTestDependencies: [Target.Dependency] = ["RVIsolation", "rv-pty-claim", "RVTestLaws"]
 let mcpTestHelperDependencies: [Target.Dependency] = []
 let cliTestDependencies: [Target.Dependency] = ["RVCLI", "RVService", "RVTestLaws"]
 #endif
@@ -230,7 +230,7 @@ let coreTestTargets: [Target] = [
     .testTarget(name: "RVIsolationTests", dependencies: isolationTestDependencies),
     .testTarget(
         name: "RVEngineTests",
-        dependencies: ["RVEngine"],
+        dependencies: ["RVEngine", "RVTestLaws"],
         exclude: ["Fixtures"]
     ),
     .testTarget(name: "RVPacksTests", dependencies: ["RVPacks"]),
@@ -267,7 +267,7 @@ let coreTestTargets: [Target] = [
     .testTarget(name: "RVMCPTests", dependencies: mcpTestDependencies),
     .testTarget(
         name: "RVCorpusTests",
-        dependencies: ["RVDomain", "RVEngine", "RVPacks"],
+        dependencies: ["RVDomain", "RVEngine", "RVPacks", "RVTestLaws"],
         exclude: ["disk-rule-coverage.json"]
     ),
 ]

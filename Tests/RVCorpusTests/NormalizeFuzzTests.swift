@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 import RVDomain
 import RVEngine
@@ -51,7 +52,7 @@ struct NormalizeFuzzTests {
         let harness = try StressHarness.dayOne()
         let seeds = try Self.seeds()
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EED_0001, defaultIterations: 2_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         let clock = ContinuousClock()
         var slow: [String] = []
         for _ in 0..<budget.iterations {
@@ -87,7 +88,7 @@ struct NormalizeFuzzTests {
         let denied = try Self.deniedFirstLines(harness)
         #expect(denied.count >= 10, "deny.json should seed at least ten single-line denies")
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EED_0002, defaultIterations: 1_500)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var allowed: [String] = []
         for _ in 0..<budget.iterations {
             let suffix = String(decoding: FuzzMutator.mutate(
@@ -121,7 +122,7 @@ struct NormalizeFuzzTests {
     @Test func oversizedCommandsAreIndeterminate() throws {
         let harness = try StressHarness.dayOne()
         let seeds = try Self.seeds()
-        var random = FuzzRandom(seed: 0x5EED_0003)
+        var random = SplitMix64(seed: 0x5EED_0003)
         for _ in 0..<20 {
             var bytes: [UInt8] = []
             while bytes.count <= commandByteCap {

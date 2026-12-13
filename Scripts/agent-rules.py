@@ -786,6 +786,38 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+# ─── one-test-rng: tests draw from RVTestLaws.SplitMix64 ────────────────────
+#
+# A failing property or fuzz test prints its seed; the seed only replays if
+# every test draws from the same generator. Seven private SplitMix64 copies
+# and three copied FuzzMutator files drifted apart once already.
+
+RNG_COPY = re.compile(r"0x9E37_?79B9_?7F4A_?7C15|:\s*RandomNumberGenerator\b|\bmutating\s+func\s+next\(\)\s*->\s*UInt64")
+ONE_TEST_RNG_HELP = """
+  tests use the shared seeded generator and property kit in Tests/RVTestLaws:
+    bad:  struct Seeded: RandomNumberGenerator {
+              var state: UInt64
+              mutating func next() -> UInt64 { state &+= 0x9E37_79B9_7F4A_7C15; … }
+          }
+    good: import RVTestLaws
+          var random = SplitMix64(seed: 0x5EED)          // or SplitMix64(fnv1aOf: bytes)
+          let found = Property.counterexample(gen, seed: 7, shrink: Shrink.array) { holds($0) }
+          #expect(found == nil, "\\(found!)")
+  Add "RVTestLaws" to the test target's dependencies. Byte fuzzing:
+  FuzzMutator / FuzzBudget (Tests/RVTestLaws/Fuzz.swift)."""
+
+
+def check_one_test_rng(_: bool) -> list[str]:
+    errors = []
+    for p in swift_files(TESTS):
+        if p.relative_to(TESTS).parts[0] == "RVTestLaws":
+            continue
+        for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            if RNG_COPY.search(code_part(line)):
+                errors.append(f"{rel(p)}:{n}: private random generator in a test")
+    return errors + [ONE_TEST_RNG_HELP] if errors else []
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -806,6 +838,7 @@ CHECKS = {
     "rule-name-sniff": check_rule_name_sniff,
     "floor-shape": check_floor_shape,
     "comparable-law": check_comparable_law,
+    "one-test-rng": check_one_test_rng,
 }
 
 

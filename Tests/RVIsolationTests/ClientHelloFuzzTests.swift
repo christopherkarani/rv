@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 @testable import RVIsolation
 
@@ -36,11 +37,11 @@ struct ClientHelloFuzzTests {
         return Extension(kind: 0x0000, data: u16(list.count) + list)
     }
 
-    static func randomBytes(_ count: Int, using random: inout FuzzRandom) -> [UInt8] {
+    static func randomBytes(_ count: Int, using random: inout SplitMix64) -> [UInt8] {
         (0..<count).map { _ in UInt8.random(in: 0...255, using: &random) }
     }
 
-    static func randomHost(using random: inout FuzzRandom) -> String {
+    static func randomHost(using random: inout SplitMix64) -> String {
         let letters = Array("abcdefghijklmnopqrstuvwxyz0123456789-")
         let labels = (0..<Int.random(in: 1...4, using: &random)).map { _ in
             String((0..<Int.random(in: 1...20, using: &random)).map { _ in letters.randomElement(using: &random)! })
@@ -48,7 +49,7 @@ struct ClientHelloFuzzTests {
         return labels.joined(separator: ".")
     }
 
-    static func randomExtensions(using random: inout FuzzRandom) -> [Extension] {
+    static func randomExtensions(using random: inout SplitMix64) -> [Extension] {
         (0..<Int.random(in: 0...4, using: &random)).map { _ in
             Extension(
                 kind: UInt16.random(in: 1...0xFFFF, using: &random),
@@ -61,7 +62,7 @@ struct ClientHelloFuzzTests {
         [0xFF, 0xFF], [0x40, 0x00], [0x40, 0x01], Array("api.example.com".utf8), [0x2E], [0xC0, 0x80],
     ]
 
-    static func seeds(using random: inout FuzzRandom) -> [[UInt8]] {
+    static func seeds(using random: inout SplitMix64) -> [[UInt8]] {
         (0..<32).map { _ in
             clientHello(
                 sessionID: randomBytes(Int.random(in: 0...32, using: &random), using: &random),
@@ -99,7 +100,7 @@ struct ClientHelloFuzzTests {
     /// first host_name entry, whatever surrounds it.
     @Test func generatedClientHellosRoundTripTheirServerName() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x7115_0001, defaultIterations: 3_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
             let host = Self.randomHost(using: &random)
@@ -127,7 +128,7 @@ struct ClientHelloFuzzTests {
     @Test(.timeLimit(.minutes(2)))
     func mutatedClientHellosKeepParserInvariants() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x7115_0002, defaultIterations: 20_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         let seeds = Self.seeds(using: &random)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
@@ -145,7 +146,7 @@ struct ClientHelloFuzzTests {
     @Test(.timeLimit(.minutes(2)))
     func mutatedStreamsKeepRecordReaderInvariants() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x7115_0003, defaultIterations: 1_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         let seeds = Self.seeds(using: &random)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
@@ -181,7 +182,7 @@ struct ClientHelloFuzzTests {
         let dictionary = [":", "@", "[", "]", "/", "?", "#", " ", "\r\n", "http://", "65536", "0", "-1", "é"]
             .map { Array($0.utf8) }
         let budget = FuzzBudget.resolve(defaultSeed: 0x7115_0004, defaultIterations: 20_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
             let bytes = FuzzMutator.mutate(

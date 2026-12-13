@@ -1,3 +1,4 @@
+import RVTestLaws
 import Testing
 
 @testable import RVDomain
@@ -146,7 +147,7 @@ struct GitReceivePackRequestTests {
 
     /// Random and mutated inputs never trap and never read past the bound.
     @Test func survivesMutatedInputs() {
-        var generator = SplitMix(seed: 0x5EED)
+        var generator = SplitMix64(seed: 0x5EED)
         let seeds = [Self.capturedTagDeleteAndBranch, Self.capturedMainDelete]
         for round in 0..<3000 {
             var bytes = seeds[round % seeds.count]
@@ -195,18 +196,5 @@ struct GitReceivePackRequestTests {
         var bands: [UInt8] = []
         while case .success(.data(let payload)) = reader.next() { bands.append(payload[0]) }
         #expect(bands == [2, 2, 1])
-    }
-}
-
-/// Deterministic generator for the fuzz-style tests.
-struct SplitMix: RandomNumberGenerator {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
     }
 }

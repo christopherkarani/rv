@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 import RVDomain
 import RVEngine
@@ -123,7 +124,7 @@ struct ShellParseShadowTests {
         let shadow = ShellParseShadow(harness: harness)
         let seeds = try ShellMetamorphicTests.seeds(harness)
         var findings = MetamorphicFindings()
-        var random = FuzzRandom(seed: 0x5EED_0A01)
+        var random = SplitMix64(seed: 0x5EED_0A01)
         for seed in seeds {
             let candidates = seed.candidates()
             var kinds: [String] = []
@@ -135,7 +136,7 @@ struct ShellParseShadowTests {
                 findings.check(seed, [step], harness: harness)
             }
         }
-        random = FuzzRandom(seed: 0x5EED_0A02)
+        random = SplitMix64(seed: 0x5EED_0A02)
         for _ in 0..<2_000 {
             let seed = seeds.randomElement(using: &random)!
             findings.check(seed, RewriteSeed.randomChain(from: seed.candidates(), using: &random), harness: harness)
@@ -173,7 +174,7 @@ struct ShellParseShadowTests {
                 seeds.append(RewriteSeed(id: "\(file)#\(row.id)", command: command))
             }
         }
-        var random = FuzzRandom(seed: 0x5EED_0A03)
+        var random = SplitMix64(seed: 0x5EED_0A03)
         var checked = 0
         var table: [String: Int] = [:]
         var denied: [String] = []
@@ -308,7 +309,7 @@ struct ShellParseFuzzTests {
     func mutatedCommandsParseTotallyAndRenderToAFixedPoint() throws {
         let seeds = try NormalizeFuzzTests.seeds()
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EED_0C01, defaultIterations: 20_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var problems: [String] = []
         for _ in 0..<budget.iterations {
             let bytes = FuzzMutator.mutate(

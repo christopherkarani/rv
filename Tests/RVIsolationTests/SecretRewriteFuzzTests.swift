@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 @testable import RVIsolation
 
@@ -45,34 +46,6 @@ struct SecretRewriteFuzzTests {
 
         var bytes: [UInt8] {
             [mode, UInt8(secret.count)] + secret + [UInt8(pre.count)] + pre + post
-        }
-    }
-
-    /// SplitMix64 seeded by FNV-1a of the input, so every choice a case
-    /// makes beyond its fields is a function of its bytes. Identical in the
-    /// libFuzzer harness.
-    struct Mix {
-        var state: UInt64
-
-        init(_ bytes: [UInt8]) {
-            var hash: UInt64 = 0xCBF2_9CE4_8422_2325
-            for byte in bytes {
-                hash ^= UInt64(byte)
-                hash &*= 0x0000_0100_0000_01B3
-            }
-            state = hash
-        }
-
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-
-        mutating func below(_ bound: Int) -> Int {
-            bound <= 1 ? 0 : Int(next() % UInt64(bound))
         }
     }
 
@@ -231,7 +204,7 @@ struct SecretRewriteFuzzTests {
     }
 
     /// A JSON `\uXXXX` escape of one UTF-16 unit, hex digits in random case.
-    static func jsonUnit(_ unit: UInt16, mix: inout Mix) -> [UInt8] {
+    static func jsonUnit(_ unit: UInt16, mix: inout SplitMix64) -> [UInt8] {
         let high = hex(UInt8(unit >> 8), upper: mix.below(2) == 0)
         let low = hex(UInt8(unit & 0xFF), upper: mix.below(2) == 0)
         return [92, 117] + high + low
@@ -242,7 +215,7 @@ struct SecretRewriteFuzzTests {
     /// (any mix of raw and `%XX`, `+` for space), JSON-escaped, base64,
     /// base64url, unpadded base64 (each inside a larger blob at a random
     /// alignment), contiguous hex, space-separated hex.
-    static func encode(_ secret: [UInt8], kind: Int, mix: inout Mix) -> (bytes: [UInt8], covered: [UInt8]?) {
+    static func encode(_ secret: [UInt8], kind: Int, mix: inout SplitMix64) -> (bytes: [UInt8], covered: [UInt8]?) {
         switch kind {
         case 1:
             var out: [UInt8] = []
@@ -329,7 +302,7 @@ struct SecretRewriteFuzzTests {
     static func violations(scrubbing input: Case, bytes: [UInt8]) -> [String] {
         guard SecretValue(input.secret) != nil else { return [] }
         let secret = input.secret
-        var mix = Mix(bytes)
+        var mix = SplitMix64(fnv1aOf: bytes)
         var body = input.pre
         var needles: [(kind: Int, bytes: [UInt8])] = [(0, secret)]
         for index in 0..<(1 + mix.below(3)) {
@@ -363,11 +336,11 @@ struct SecretRewriteFuzzTests {
     static let secretAlphabet: [[UInt8]] = (Array("abcXYZ0129-._~".utf8) + Array("./\\%:?#&=+ \r\n\t\"".utf8)).map { [$0] }
         + [Array("é".utf8), Array("😀".utf8), [0x80], [0xFF], [0xC3], [0x01], [0x7F]]
 
-    static func randomBytes(_ count: Int, using random: inout FuzzRandom) -> [UInt8] {
+    static func randomBytes(_ count: Int, using random: inout SplitMix64) -> [UInt8] {
         (0..<count).flatMap { _ in secretAlphabet.randomElement(using: &random)! }
     }
 
-    static func randomCase(using random: inout FuzzRandom) -> Case {
+    static func randomCase(using random: inout SplitMix64) -> Case {
         let length = [1, 2, 3, Int.random(in: 4...12, using: &random), Int.random(in: 13...60, using: &random)]
             .randomElement(using: &random)!
         let secret = Array(randomBytes(length, using: &random).prefix(255))
@@ -405,7 +378,7 @@ struct SecretRewriteFuzzTests {
     @Test(.timeLimit(.minutes(2)))
     func generatedCasesKeepRewriteInvariants() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EC0_0001, defaultIterations: 6_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
             let bytes = Self.randomCase(using: &random).bytes
@@ -418,7 +391,7 @@ struct SecretRewriteFuzzTests {
     @Test(.timeLimit(.minutes(2)))
     func mutatedInputsKeepRewriteInvariants() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x5EC0_0002, defaultIterations: 6_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
             let bytes = FuzzMutator.mutate(
@@ -435,7 +408,7 @@ struct SecretRewriteFuzzTests {
         let secret = Array("tok_9f8e7d6c5b4a".utf8)
         for kind in 0..<8 {
             for lead in 0..<3 {
-                var mix = Mix([UInt8(kind), UInt8(lead)])
+                var mix = SplitMix64(fnv1aOf: [UInt8(kind), UInt8(lead)])
                 let form = Self.encode(secret, kind: kind, mix: &mix)
                 let covered = try #require(form.covered, "kind \(kind)")
                 let body = Array("x".utf8) + [UInt8](repeating: 65, count: lead) + form.bytes + Array("y".utf8)

@@ -1,4 +1,5 @@
 import Foundation
+import RVTestLaws
 import Testing
 @testable import RVIsolation
 
@@ -104,7 +105,7 @@ struct GatewayRequestFuzzTests {
         return broken
     }
 
-    static func corpus(using random: inout FuzzRandom) -> [UInt8] {
+    static func corpus(using random: inout SplitMix64) -> [UInt8] {
         let head = seeds.randomElement(using: &random)!
         return head + [13, 10, 13, 10] + bodies.randomElement(using: &random)!
     }
@@ -112,7 +113,7 @@ struct GatewayRequestFuzzTests {
     @Test(.timeLimit(.minutes(2)))
     func mutatedHeadsKeepParserInvariants() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x6A7E_0001, defaultIterations: 20_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         var failures: [String] = []
         for _ in 0..<budget.iterations {
             let bytes = FuzzMutator.mutate(
@@ -127,7 +128,7 @@ struct GatewayRequestFuzzTests {
     @Test(.timeLimit(.minutes(2)))
     func mutatedWireRequestsKeepReaderInvariants() {
         let budget = FuzzBudget.resolve(defaultSeed: 0x6A7E_0002, defaultIterations: 2_000)
-        var random = FuzzRandom(seed: budget.seed)
+        var random = SplitMix64(seed: budget.seed)
         let wires = (0..<16).map { _ in Self.corpus(using: &random) }
         var failures: [String] = []
         for _ in 0..<budget.iterations {
