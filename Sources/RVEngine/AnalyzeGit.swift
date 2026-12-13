@@ -5,10 +5,10 @@ public func analyzeGit(
     _ command: ExecutingCommand,
     context: GitAnalysisContext = .empty
 ) -> SemanticAnalysis {
-    let view = Normalize.matchingView(of: command.rawValue).rawValue
+    let view = ShellPipeline.analysisView(of: command.rawValue)
     if view.isEmpty { return .unknown }
     guard let single = singleEffectiveSegment(view) else { return .unknown }
-    let tokens = tokenizeCommand(single).map(\.decoded)
+    let tokens = ShellPipeline.tokenize(single).map(\.lexeme)
     guard let parsed = parseGitInvocation(tokens, context: context) else {
         return .unknown
     }
@@ -34,7 +34,7 @@ func parseGitSegments(
     splitSegments(view).flatMap { splitSegments(ShellPipeline.stripLeadingAssignmentPrefixes($0)) }
         .flatMap(peeledSegments)
         .compactMap { segment in
-            parseGitInvocation(tokenizeCommand(segment).map(\.decoded), context: context)
+            parseGitInvocation(ShellPipeline.tokenize(segment).map(\.lexeme), context: context)
         }
 }
 

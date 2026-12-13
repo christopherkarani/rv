@@ -232,7 +232,7 @@ enum SecretPathGuard {
         // C1: lex via the shared pipeline, then route on the head word. The
         // args array is built manually (not via Argv(tokens:)) so newline
         // lexemes survive: they are load-bearing operands below, exactly as
-        // when the legacy tokenizeCommand stream carried them. A leading "\n"
+        // when the old `tokenizeCommand` stream carried them. A leading "\n"
         // routes to `.other` (basename can never equal a head name), and
         // interior "\n" words count as grep positionals and find path operands.
         // Routing happens first so `.nonPath` and metadata-excluded inputs

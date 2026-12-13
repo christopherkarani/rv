@@ -33,27 +33,6 @@ public enum Normalize {
     }
 }
 
-struct CommandToken {
-    var decoded: String
-    var wasQuoted: Bool
-    var wasAnsiC: Bool = false
-}
-
-/// Legacy tokenizer shape kept for `DocumentationQuery` and `Analyze*`.
-/// The byte loop lives in `ShellPipeline.tokenize`; this maps its output
-/// 1:1. Assignment prefixes are handled as text, not here: stream-leading
-/// prefixes in `classifyStage` (pre-masking, where quoting boundaries
-/// survive) and per-segment prefixes in `singleEffectiveSegment` and the
-/// `parse*Segments` loops (with a resplit). A token-level strip cannot
-/// distinguish `NAME="v"` (assignment) from `"N=v"` (command name) — the
-/// lexeme lost the quote positions — and keeping substitution-carrying
-/// prefixes hid the tail (`X=$(:) git push` concealed a push).
-func tokenizeCommand(_ text: String) -> [CommandToken] {
-    ShellPipeline.tokenize(text).map {
-        CommandToken(decoded: $0.lexeme, wasQuoted: $0.wasQuoted, wasAnsiC: $0.wasAnsiC)
-    }
-}
-
 /// True when `word` contains an executing substitution.
 func carriesSubstitution(_ word: String) -> Bool {
     word.contains("$(") || word.contains("`")

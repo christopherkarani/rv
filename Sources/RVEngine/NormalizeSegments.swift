@@ -139,7 +139,7 @@ func splitSegments(_ text: String) -> [String] {
 /// attached redirect in git position already fails closed via
 /// `.pushUnparsed` / unknown subcommands.
 func tokenizeFilesystemWords(_ text: String) -> [String] {
-    splitMidWordRedirects(tokenizeCommand(text)).map(\.decoded)
+    splitMidWordRedirects(ShellPipeline.tokenize(text)).map(\.lexeme)
 }
 
 /// Splits unquoted tokens at redirect-operator boundaries into alternating
@@ -147,16 +147,16 @@ func tokenizeFilesystemWords(_ text: String) -> [String] {
 /// `["a", "2>>", "b"]`. Operator pieces carry their fd digits so they read
 /// exactly like the separate form; dup/close targets stay glued to their
 /// operator (`2>&1` never splits, so the `1` cannot pollute operands).
-func splitMidWordRedirects(_ tokens: [CommandToken]) -> [CommandToken] {
-    tokens.flatMap { token -> [CommandToken] in
+func splitMidWordRedirects(_ tokens: [ShellPipeline.Token]) -> [ShellPipeline.Token] {
+    tokens.flatMap { token -> [ShellPipeline.Token] in
         guard token.wasQuoted == false, token.wasAnsiC == false,
-            carriesSubstitution(token.decoded) == false,
-            token.decoded.contains("${") == false
+            carriesSubstitution(token.lexeme) == false,
+            token.lexeme.contains("${") == false
         else {
             return [token]
         }
-        return RedirectOperatorLexer.splitPieces(token.decoded).map {
-            CommandToken(decoded: $0, wasQuoted: false)
+        return RedirectOperatorLexer.splitPieces(token.lexeme).map {
+            ShellPipeline.Token(lexeme: $0, wasQuoted: false)
         }
     }
 }

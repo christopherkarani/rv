@@ -64,13 +64,21 @@ public func evaluateWithSemantics<E: PatternEngine>(
     }
     // An alias body is judged by the same door: `git -c alias.p=push p`
     // is a remote push only the semantic stage can see.
-    return gateAliases(
-        judge(request), command: request.command, packs: packs, enabledPacks: request.enabledPacks,
-        expand: { memo.aliasExpansion($0) }
-    ) { expansion in
+    func door(_ request: EvaluationRequest) -> EvaluationResult {
+        gateAliases(
+            judge(request), command: request.command, packs: packs, enabledPacks: request.enabledPacks,
+            expand: { memo.aliasExpansion($0) }
+        ) { expansion in
+            var inner = request
+            inner.command = expansion
+            return judge(inner)
+        }
+    }
+    // `pu\sh` is judged as `push` too; only a deny of that reading counts.
+    return resolvingSpellings(door(request), command: request.command) { resolved in
         var inner = request
-        inner.command = expansion
-        return judge(inner)
+        inner.command = resolved
+        return door(inner)
     }
 }
 
