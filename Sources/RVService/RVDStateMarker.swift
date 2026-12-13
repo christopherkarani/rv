@@ -98,8 +98,8 @@ public enum RVDStateMarker {
     }
 
     public static func read(path: String, now: Int64) -> State {
-        // unsafe: thin read(2) wrapper; callers pass a buffer of at least `count` bytes that lives for the
-        // call.
+        // unsafe: `path` passes as a C string that lives for the call; `&info` points at a local; reads go
+        // into the buffer's base address with at most the room left in it (`room <= buffer.count`).
         let fd = unsafe open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else { return errno == ENOENT ? .absent : .invalid }
         defer { close(fd) }
@@ -162,8 +162,8 @@ public enum RVDStateMarker {
     /// through it). Creates `~/.config/rv` (0700) if needed.
     private static func write(_ text: String, to path: String) -> Bool {
         let directory = (path as NSString).deletingLastPathComponent
-        // unsafe: thin write(2) wrapper; callers pass a buffer of at least `count` bytes that lives for the
-        // call.
+        // unsafe: paths pass as C strings that live for the call; mkstemp edits `template`, a mutable
+        // NUL-terminated array ending in XXXXXX, in place inside its closure; write uses the bytes' own count.
         if unsafe mkdir(directory, 0o700) != 0, errno != EEXIST {
             guard (try? FileManager.default.createDirectory(
                 atPath: directory, withIntermediateDirectories: true,

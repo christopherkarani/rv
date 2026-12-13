@@ -275,7 +275,10 @@ enum HookProofProcess {
     private static let spawnLock = NSLock()
 
     private static func closeOnExecPipe(_ fds: inout [Int32]) -> Bool {
-        // unsafe: `&` passes pointers to locals (`fds`) that outlive the call.
+        // pipe(2) writes two descriptors; a shorter array would overflow.
+        guard fds.count == 2 else { return false }
+        // unsafe: `&fds` hands pipe(2) the array's storage for the call; the guard above makes it hold the two
+        // Int32s pipe writes.
         guard unsafe pipe(&fds) == 0 else { return false }
         _ = fcntl(fds[0], F_SETFD, FD_CLOEXEC)
         _ = fcntl(fds[1], F_SETFD, FD_CLOEXEC)

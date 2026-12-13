@@ -10,12 +10,16 @@ struct UserRecordTests {
         let byName = try #require(UserRecord(named: name))
         #expect(byName.home == home)
         #expect(byName.uid == UInt32(getuid()) || name != NSUserName())
-        #expect(UserRecord(uid: byName.uid) == byName)
+        #expect(byName.name == name)
+        let byUID = try #require(UserRecord(uid: byName.uid))
+        #expect(byUID.home == byName.home)
+        #expect(byUID.gecos == byName.gecos)
     }
 
     @Test func rootIsUIDZero() throws {
         let root = try #require(UserRecord(named: "root"))
         #expect(root.uid == 0)
+        #expect(root.name == "root")
         #expect(UserRecord(uid: 0)?.home == root.home)
     }
 

@@ -49,7 +49,7 @@ public struct UnixConnectionLimits: Sendable, Equatable {
         var receive = timeval(tv_sec: receiveTimeoutSeconds, tv_usec: 0)
         var send = timeval(tv_sec: sendTimeoutSeconds, tv_usec: 0)
         let size = socklen_t(MemoryLayout<timeval>.size)
-        // unsafe: `&` passes pointers to locals (`receive`) that outlive the call.
+        // unsafe: `&` passes pointers to locals (`receive`, `send`) that outlive the call.
         return unsafe setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &receive, size) == 0
             && setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send, size) == 0
     }

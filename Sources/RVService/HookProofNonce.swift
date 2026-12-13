@@ -97,7 +97,7 @@ public struct HookProofNonce: Equatable, Sendable {
               info.st_size > 0, info.st_size <= maxFileBytes
         else { return nil }
         var buffer = [UInt8](repeating: 0, count: maxFileBytes)
-        let count = buffer.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress, maxFileBytes) }
+        let count = buffer.withUnsafeMutableBytes { unsafe read(fd, $0.baseAddress, $0.count) }
         guard count > 0, let text = String(bytes: buffer[0..<count], encoding: .utf8) else { return nil }
         let parts = text.trimmingCharacters(in: .newlines).split(separator: " ", omittingEmptySubsequences: false)
         guard parts.count == 2, HookProof.isNonceShaped(String(parts[0])),

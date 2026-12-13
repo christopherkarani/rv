@@ -41,7 +41,7 @@ public struct WiredAgentsRecord: Equatable, Sendable {
               info.st_size > 0, info.st_size <= Self.maxFileBytes
         else { return [] }
         var buffer = [UInt8](repeating: 0, count: Self.maxFileBytes)
-        let count = buffer.withUnsafeMutableBytes { unsafe posixRead(fd, $0.baseAddress, Self.maxFileBytes) }
+        let count = buffer.withUnsafeMutableBytes { unsafe posixRead(fd, $0.baseAddress, $0.count) }
         guard count > 0,
               let names = try? JSONDecoder().decode([String].self, from: Data(buffer[0..<count]))
         else { return [] }

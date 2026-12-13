@@ -172,8 +172,8 @@ public final class UnixServiceConnection: Sendable {
 
     private static func readFrame(_ fd: Int32) throws -> Data {
         let header = try readExact(fd, 4)
-        // unsafe: buffer pointers are used only inside their closure, with the buffer's own count.
-        let length = unsafe header.withUnsafeBytes { unsafe UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self)) }
+        // Big-endian length prefix; readExact returned exactly 4 bytes.
+        let length = header.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         guard length > 0, Int(length) <= maxFrameBytes else { throw TransportFailure.frameTooLarge }
         return try readExact(fd, Int(length))
     }

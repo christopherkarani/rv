@@ -155,12 +155,14 @@ public struct StartupBackoffStore: Sendable {
         var template = Array((path + ".XXXXXX.tmp").utf8CString)
         let fd = template.withUnsafeMutableBufferPointer { buffer -> Int32 in
             guard let base = buffer.baseAddress else { return -1 }
-            // unsafe: rename, unlink get String arguments as C strings that live for the call; buffer
-            // pointers are used only inside their closure, with the buffer's own count.
+            // unsafe: mkstemps edits `template` in place inside its closure: a mutable NUL-terminated array
+            // whose last 4 bytes before the NUL are the ".tmp" suffix, preceded by XXXXXX.
             return unsafe mkstemps(base, 4)
         }
         guard fd >= 0 else { return }
         let temp = String(cString: template)
+        // unsafe: write uses the bytes' own count inside their closure; rename/unlink get paths as C strings
+        // that live for the call.
         let written = unsafe data.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
         close(fd)
         guard written == data.count, unsafe rename(temp, path) == 0 else {
