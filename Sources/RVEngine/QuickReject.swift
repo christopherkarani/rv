@@ -86,7 +86,7 @@ private func asciiEqualsCaseInsensitive(
 
 /// The text's UTF-8 bytes as a span. macOS 26 and Linux view the string's own
 /// storage. Older macOS (the package floor is 15, where `String.UTF8View.span`
-/// is unavailable) scans a copy; same bytes, same answer.
+/// is unavailable) goes through `utf8SpanBeforeMacOS26`.
 private func withUTF8Span<Result>(
     _ text: String,
     _ body: (Swift.Span<UInt8>) -> Result
@@ -94,9 +94,22 @@ private func withUTF8Span<Result>(
     if #available(macOS 26, *) {
         return body(text.utf8.span)
     }
-    let copy = ContiguousArray(text.utf8)
-    return body(copy.span)
+    return utf8SpanBeforeMacOS26(text, body)
 }
+
+/// The macOS 15 path: a span over `withUTF8`'s buffer, so the keyword loop
+/// does not copy the text per keyword. Internal so the equivalence tests can
+/// run it on every platform.
+func utf8SpanBeforeMacOS26<Result>(
+    _ text: String,
+    _ body: (Swift.Span<UInt8>) -> Result
+) -> Result {
+    var copy = text
+    // unsafe: the span is built from `withUTF8`'s buffer and used only inside
+    // that closure, while the buffer is valid. Nothing escapes it.
+    return copy.withUTF8 { buffer in unsafe body(Swift.Span(_unsafeElements: buffer)) }
+}
+
 private func isASCIIWordByte(_ byte: UInt8?) -> Bool {
     guard let byte else { return false }
     return (48...57).contains(byte)

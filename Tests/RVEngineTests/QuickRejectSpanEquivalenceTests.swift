@@ -1,9 +1,10 @@
+import Foundation
 import Testing
 @testable import RVEngine
 
 // QuickReject's byte scans moved from `UnsafeBufferPointer` to `Swift.Span`.
-// These pin the move: the reference below is the pre-Span algorithm, kept
-// verbatim over `[UInt8]`, and every input must get the same answer from both.
+// These pin the move: the reference below restates the pre-Span algorithm
+// over `[UInt8]`, and every input must get the same answer from both.
 
 private func referenceEmptyParenPair(_ text: String) -> Bool {
     let bytes = Array(text.utf8)
@@ -112,4 +113,24 @@ private func randomText(_ rng: inout SplitMix) -> String {
     // Canonically equal, different bytes: `==` says equal, sameBytes must not.
     #expect("\u{00E9}" == "e\u{0301}")
     #expect(sameBytes("\u{00E9}", "e\u{0301}") == false)
+}
+
+/// The macOS 15 path never runs on Linux or macOS 26 through QuickReject
+/// (`#available` picks the storage view), so check its bytes directly.
+@Test func quickRejectSpan_beforeMacOS26PathSeesTheSameBytes() {
+    var rng = SplitMix(state: 0x15)
+    for text in ["", "a", "日本🙂"] + (0..<500).map({ _ in randomText(&rng) }) {
+        let seen = utf8SpanBeforeMacOS26(text) { span in (0..<span.count).map { span[$0] } }
+        #expect(seen == Array(text.utf8), "fallback bytes diverged on \(text.debugDescription)")
+    }
+}
+
+/// A long non-ASCII NSString bridges lazily on Darwin, so `utf8.span` has to
+/// transcode; the answers must still match the reference.
+@Test func quickRejectSpan_bridgedNonASCIIString() {
+    let source = String(repeating: "é日本 ", count: 40) + "( ) git status"
+    let bridged = NSString(string: source) as String
+    #expect(QuickReject.containsEmptyParenPair(bridged) == referenceEmptyParenPair(source))
+    #expect(QuickReject.keywordHits("git", in: bridged) == referenceKeywordHits("git", in: source))
+    #expect(QuickReject.keywordHits("git", in: bridged))
 }
