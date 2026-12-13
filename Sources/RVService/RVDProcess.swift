@@ -7,7 +7,6 @@ import RVIPC
 import RVJudgePool
 import RVLaya
 import RVPolicy
-import Synchronization
 
 public enum RVDProcess {
     public static func run(configuration: RVDConfiguration) throws {
@@ -42,9 +41,9 @@ public enum RVDProcess {
         // worker abort or hang costs one prediction, not the daemon.
         // Unreachable pool = review (docs/architecture/judge-pool.md).
         JudgeRuntime.bindClient(XPCJudgeClient())
-        let slot = ListenerSlot()
+        let slot = Locked<ListenerPair?>(nil)
         let shutdown: @Sendable () -> Void = {
-            slot.listeners?.stop()
+            slot.value?.stop()
             RVDLifecycle.persistAnalytics(analytics)
             Darwin.exit(0)
         }
@@ -55,7 +54,7 @@ public enum RVDProcess {
                 runtime: runtime, watchdog: watchdog, hostRegistry: hosts, uiSessions: uiSessions),
             unix: UnixSocketListener(runtime: runtime, watchdog: watchdog, socketURL: socketURL)
         )
-        slot.listeners = listeners
+        slot.set(listeners)
         // XPC is the macOS production transport; the Unix socket is
         // secondary. A socket that cannot start (e.g. a refused
         // `~/.config`) is reported and skipped, never a launch failure that
@@ -99,14 +98,6 @@ private struct ListenerPair: Sendable {
     }
 }
 
-private final class ListenerSlot: Sendable {
-    private let box = Mutex<ListenerPair?>(nil)
-
-    var listeners: ListenerPair? {
-        get { box.withLock { $0 } }
-        set { box.withLock { $0 = newValue } }
-    }
-}
 #else
 import Foundation
 import RVAnalytics
@@ -114,7 +105,6 @@ import RVDomain
 import RVIPC
 import RVLaya
 import RVPolicy
-import Synchronization
 
 public enum RVDProcess {
     public static func run(configuration: RVDConfiguration) throws {
@@ -142,9 +132,9 @@ public enum RVDProcess {
         )
         runtime.startHookLocalSpoolTimer()
         JudgeRuntime.bindLoadWait(JudgeRuntime.daemonLoadWait)
-        let slot = ListenerSlot()
+        let slot = Locked<UnixEvaluateListener?>(nil)
         let shutdown: @Sendable () -> Void = {
-            slot.listener?.stop()
+            slot.value?.stop()
             RVDLifecycle.persistAnalytics(analytics)
             Foundation.exit(0)
         }
@@ -155,7 +145,7 @@ public enum RVDProcess {
             watchdog: watchdog,
             socketURL: socketURL
         )
-        slot.listener = listener
+        slot.set(listener)
         // The socket is Linux's only transport: a start failure is fatal.
         // Bound before the backoff wait, accepting after it, so hooks see a
         // slow rvd meanwhile, never a missing socket.
@@ -168,15 +158,6 @@ public enum RVDProcess {
         RVDLifecycle.serving(backoff)
         RVDLifecycle.startHealth(health, runtime: runtime, watchdog: watchdog, exit: shutdown)
         RunLoop.main.run()
-    }
-}
-
-private final class ListenerSlot: Sendable {
-    private let box = Mutex<UnixEvaluateListener?>(nil)
-
-    var listener: UnixEvaluateListener? {
-        get { box.withLock { $0 } }
-        set { box.withLock { $0 = newValue } }
     }
 }
 #endif
@@ -193,9 +174,10 @@ enum RVDLifecycle {
         exit: @escaping @Sendable () -> Void
     ) -> IdleWatchdog {
         let executable = ExecutableChangeProbe.running()
-        let announced = OnceFlag()
+        // Filled once, by the first executable-change probe that sees an upgrade.
+        let announced = OneShot<Void>()
         let orderlyExit: @Sendable () -> Void = {
-            let reason: RVDStopReason = announced.isClaimed ? .replaced : .idle
+            let reason: RVDStopReason = announced.value != nil ? .replaced : .idle
             health?.log.append(RVDHealthEvent(event: .stop, version: ProductVersion.semver, reason: reason.rawValue))
             markOrderlyExit()
             exit()
@@ -208,7 +190,7 @@ enum RVDLifecycle {
                 // An upgrade replaced rvd: it drains and exits, and the
                 // supervisor starts the new binary. Announce that restart
                 // once, so observe-mode hooks do not fail closed meanwhile.
-                if announced.claim(), let marker = stateMarkerPath() {
+                if announced.fill(()), let marker = stateMarkerPath() {
                     RVDStateMarker.writeRestarting(path: marker)
                 }
                 return true
@@ -351,14 +333,4 @@ enum RVDLifecycle {
     }
 }
 
-/// True for the first `claim()` only.
-final class OnceFlag: Sendable {
-    private let flag = Atomic<Bool>(false)
-
-    func claim() -> Bool {
-        flag.exchange(true, ordering: .relaxed) == false
-    }
-
-    var isClaimed: Bool { flag.load(ordering: .relaxed) }
-}
 

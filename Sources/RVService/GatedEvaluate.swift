@@ -93,7 +93,7 @@ public struct GatedEvaluate: Sendable {
         case prepared(EvaluateSession)
         case deferred(
             build: @Sendable () -> EvaluateSession,
-            slot: UnfairLock<EvaluateSession?>
+            slot: Locked<EvaluateSession?>
         )
     }
 
@@ -128,7 +128,7 @@ public struct GatedEvaluate: Sendable {
     package init(lazySession: @escaping @Sendable () -> EvaluateSession) {
         self.source = .deferred(
             build: lazySession,
-            slot: UnfairLock(nil)
+            slot: Locked(nil)
         )
         self.judge = LiveJudgePort()
     }

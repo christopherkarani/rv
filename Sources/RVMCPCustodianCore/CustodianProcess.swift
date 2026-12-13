@@ -1,9 +1,9 @@
 #if canImport(XPC)
 import Darwin
 import Foundation
+import RVDomain
 import RVPolicy
 import RVMCP
-import Synchronization
 
 public enum CustodianProcessError: Error, Sendable, Equatable {
     /// HOME is unset, so the custodian cannot resolve the config
@@ -22,25 +22,16 @@ public enum CustodianProcess {
         let handler = CustodianRequestHandler(
             service: MCPCustodianKeyService(
                 signing: .custodianKeychain(configDirectory: configDirectory)))
-        let slot = ListenerSlot()
+        let slot = Locked<CustodianXPCListener?>(nil)
         let watchdog = CustodianIdleWatchdog(seconds: configuration.idleExitSeconds) {
-            slot.listener?.stop()
+            slot.value?.stop()
             Darwin.exit(0)
         }
         let listener = CustodianXPCListener(handler: handler, watchdog: watchdog)
-        slot.listener = listener
+        slot.set(listener)
         listener.start()
         Task { await watchdog.ping() }
         RunLoop.main.run()
-    }
-}
-
-private final class ListenerSlot: Sendable {
-    private let box = Mutex<CustodianXPCListener?>(nil)
-
-    var listener: CustodianXPCListener? {
-        get { box.withLock { $0 } }
-        set { box.withLock { $0 = newValue } }
     }
 }
 #endif

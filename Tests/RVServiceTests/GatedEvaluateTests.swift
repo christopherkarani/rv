@@ -123,7 +123,7 @@ struct GatedEvaluateTests {
     @Test func allowPathDoesNotInvokeAllowlistLoader() async throws {
         let grants = EphemeralAllowOnceTable()
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let calls = UnfairLock(0)
+        let calls = Locked(0)
         let gated = GatedEvaluate()
         let applied = await gated.apply(
             stashDropRequest(),
