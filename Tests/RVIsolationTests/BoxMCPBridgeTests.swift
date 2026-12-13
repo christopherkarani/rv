@@ -76,7 +76,7 @@ struct BoxMCPBridgeTests {
     @Test("the guest client is valid Python")
     func clientScriptCompiles() throws {
         let python = ["/usr/bin/python3", "/usr/local/bin/python3"].first { FileManager.default.isExecutableFile(atPath: $0) }
-        guard let python else { return }
+        guard let python else { try Test.cancel("no python3 here") }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         process.arguments = ["-c", "import ast, sys; ast.parse(sys.argv[1])", BoxMCPBridge.clientScript]

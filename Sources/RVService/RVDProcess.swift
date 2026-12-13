@@ -313,13 +313,14 @@ enum RVDLifecycle {
             repeating: RVDStateMarker.rearmInterval,
             leeway: .seconds(1)
         )
-        timer.setEventHandler { _ = RVDStateMarker.rearm(path: marker) }
+        // The handler holds the timer, so the timer lives for the whole
+        // process: a dispatch source nobody references is released and
+        // stops firing. It is never cancelled.
+        timer.setEventHandler { [timer] in
+            withExtendedLifetime(timer) { _ = RVDStateMarker.rearm(path: marker) }
+        }
         timer.resume()
-        stateMarkerTimer.keep(timer)
     }
-
-    /// Keeps the re-arm timer alive for the process lifetime.
-    private static let stateMarkerTimer = TimerSlot()
 
     /// Before an orderly exit (idle, or the binary replaced on disk): write
     /// the decision counts still waiting for the coordinator's deferred
@@ -361,13 +362,3 @@ final class OnceFlag: Sendable {
     var isClaimed: Bool { flag.load(ordering: .relaxed) }
 }
 
-private final class TimerSlot: @unchecked Sendable {
-    private let lock = NSLock()
-    private var timer: DispatchSourceTimer?
-
-    func keep(_ timer: DispatchSourceTimer) {
-        lock.lock()
-        self.timer = timer
-        lock.unlock()
-    }
-}

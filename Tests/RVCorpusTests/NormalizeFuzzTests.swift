@@ -70,7 +70,7 @@ struct NormalizeFuzzTests {
                 slow.append("\(elapsed) \(FuzzMutator.describe(bytes))")
             }
         }
-        #expect(slow.isEmpty, "seed \(budget.seed): slow inputs \(slow.prefix(5))")
+        budget.expectNone(slow, "slow inputs", shown: 5)
     }
 
     /// Fail closed: a denied command on line one runs before bash ever
@@ -97,7 +97,7 @@ struct NormalizeFuzzTests {
             guard harness.door(command).decision == .allow else { continue }
             allowed.append(FuzzMutator.describe(Array(command.utf8)))
         }
-        #expect(allowed.isEmpty, "seed \(budget.seed): \(allowed.count) allows, first \(allowed.prefix(5))")
+        budget.expectNone(allowed, "allows", shown: 5)
     }
 
     /// Fuzz finding (fixed in #543): heredoc masking used to blank the first

@@ -148,8 +148,8 @@ import Testing
     #expect(FileManager.default.fileExists(atPath: manifest.privateHome) == false)
 }
 
-@Test func failedPrivateHomeCleanupIsReportedNotSilent() throws {
-    guard getuid() != 0 else { return }
+@Test(.enabled(if: getuid() != 0, "root removes through a read-only parent"))
+func failedPrivateHomeCleanupIsReportedNotSilent() throws {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-resource-cleanup-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: root) }
