@@ -184,7 +184,7 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVHistory", dependencies: ["RVDomain", "RVFileStore"]),
     // rv term's pure core: views, navigation and the tally of audit events.
     // No terminal I/O here; the full-screen view sits on top of it.
-    .target(name: "RVTerm", dependencies: ["RVHistory"], swiftSettings: memorySafe),
+    .target(name: "RVTerm", dependencies: ["RVDomain", "RVHistory"], swiftSettings: memorySafe),
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"]),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
