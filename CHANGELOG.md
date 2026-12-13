@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- rv reads command words with the shell's own quote rules, so spellings that hid a stopped command no longer get past it: a backslash or a backslash-newline inside a word (`r\m -rf ~`, `rm -r\
+ f ~`), brace forms (`{rm,-rf,~}`), ANSI-C quotes (`$'\x72m' -rf ~`) and `eval` of a plain quoted string are checked as the command they spell. The spelled-out form can only add a stop, never lift one. Words are also unquoted the way bash does it, so an escaped `c\d /tmp` is followed like `cd /tmp`. `rv unlock` and always-allow keys are unchanged, so existing grants keep working.
 - Far fewer false stops in guard. On a replay of 1,179 real agent commands, stops fell from 172 to 87:
   - rv reads the command as the shell does. A separator glued to a word (`cd x;grep "a|b"`) starts a new command, and regex text, `--jq` filters and test filters inside quotes are data, not commands or secret paths. `2>&1`, `2>/dev/null` and `| tail` around a git command are no longer git words, so `git branch -d x 2>&1` and `git push -u origin x 2>&1 | tail -3` read as what they are.
   - A variable assigned a plain value earlier in the same command is read as that value (`OUT=/tmp/run && swift test > $OUT/t.log`, `W=/opt/tool; $W --help`). Values from a substitution, a loop or anything ambiguous are read as before.
