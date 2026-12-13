@@ -89,6 +89,8 @@ public struct DoctorGlanceRenderer: Sendable {
         let failing = findings.filter(\.fail)
         let needs = findings.count == 1 ? "1 thing needs" : "\(findings.count) things need"
         if failing.isEmpty == false, failing.allSatisfy(\.boxHelper) {
+            // An old helper holds only its own folder: say which, not every box.
+            if let held = Self.heldBoxes(model) { return "\(ink.stopped) \(held) can't open · \(needs) you" }
             return "\(ink.stopped) Boxes can't open on \(machine) · \(needs) you"
         }
         if failing.isEmpty == false {
@@ -150,13 +152,15 @@ public struct DoctorGlanceRenderer: Sendable {
         lines.append(row("Rules", Self.noted(rules, model.checks, .rules)))
         var boxes: [String] = model.checks.filter { $0.row == .boxes }.compactMap(\.rowNote)
         if case .summary(let summary) = model.leftovers, summary.sessions > 0 {
-            boxes.append(summary.sessions == 1 ? "1 run never came home" : "\(summary.sessions) runs never came home")
+            boxes.append(summary.sessions == 1 ? "1 box run never finished" : "\(summary.sessions) box runs never finished")
         }
-        let stale = model.boxHelpers?.stale.count ?? 0
-        if stale > 0 {
-            let from = stale == 1 ? "1 helper from an older rv" : "\(stale) helpers from an older rv"
+        let stale = model.boxHelpers?.stale ?? []
+        if stale.isEmpty == false {
+            let from = stale.count == 1 ? "1 helper from an older rv" : "\(stale.count) helpers from an older rv"
             let rest = ([from] + boxes).joined(separator: " · ")
-            lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open") + ink.detail(" · " + rest))
+            let places = Self.heldPlaces(model).map { " in " + BoxHelperWords.list($0) } ?? ""
+            lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open")
+                + ink.detail(places + " · " + rest))
         } else if case .unknown = model.boxHelpers {
             lines.append(row("Boxes", (["couldn't check running helpers"] + boxes).joined(separator: " · ")))
         } else if model.checks.contains(where: { $0.row == .boxes && $0.severity == .fail }) {
@@ -250,8 +254,43 @@ public struct DoctorGlanceRenderer: Sendable {
             for folder in summary.hiddenFolders {
                 out.append(Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers"))
             }
+            out += unfinishedFindings(summary.unfinished)
         }
         return out
+    }
+
+    /// Each box run that never finished, by its folder, with what to do.
+    static func unfinishedFindings(_ runs: [DoctorUnfinishedRun]) -> [Finding] {
+        let program = CommandVocabulary.program
+        return runs.map { run in
+            let body = run.blocked
+                ? "Its changes were never kept or dropped, and rv can't tell which box they belong to, so it left them alone. See what rv knows:"
+                : "Its changes were never kept or dropped. See them, then keep or drop:"
+            return Finding(
+                fail: false, what: "A box run in \(run.place) never finished",
+                detail: run.since.map { "from \($0)" },
+                fix: run.blocked ? "\(program) workspace leftovers" : "\(program) box done \(run.path)",
+                body: BoxHelperWords.wrap(body, width: bodyWidth))
+        }
+    }
+
+    /// Every stale helper's folder, when doctor knows them all and no other
+    /// box check fails: an old helper holds only its own folder.
+    static func heldPlaces(_ model: DoctorViewModel) -> [String]? {
+        let stale = model.boxHelpers?.stale ?? []
+        let places = stale.compactMap(\.place)
+        guard stale.isEmpty == false, places.count == stale.count,
+              model.checks.contains(where: { $0.row == .boxes && $0.severity == .fail }) == false
+        else { return nil }
+        var seen: [String] = []
+        for place in places where seen.contains(place) == false { seen.append(place) }
+        return seen
+    }
+
+    /// `rv_test's box`, `The boxes in rv_test and site`, for the verdict.
+    static func heldBoxes(_ model: DoctorViewModel) -> String? {
+        guard let places = heldPlaces(model) else { return nil }
+        return places.count == 1 ? "\(places[0])'s box" : "The boxes in \(BoxHelperWords.list(places))"
     }
 
     /// rvd's speed: two rvds or a stale socket, slow now, and the hook
@@ -289,15 +328,19 @@ public struct DoctorGlanceRenderer: Sendable {
                 fail: true, what: BoxHelperWords.stillRunning(stoppable.count), detail: nil, fix: nil,
                 body: BoxHelperWords.wrap(BoxHelperWords.why(stoppable), width: bodyWidth), boxHelper: true))
         }
+        // The approved mockup: say which box it holds; the question that
+        // follows at a terminal closes it, files kept. No raw pid to kill.
         for helper in view.needPerson {
-            let what = helper.facts.attached == true
-                ? "A box helper from an older rv still has an agent in it"
-                : "A box helper from an older rv may still have an agent in it"
+            let box = helper.place ?? "a box"
+            let known = helper.facts.attached == true
+            let what = "A box helper from an older rv \(known ? "still has" : "may still have") \(box) open"
+            let since = helper.since.map { ", from \($0)" } ?? ""
+            let agent = known ? "with an agent running in it" : "and an agent may be running in it"
+            let blocked = helper.place.map { "Until it stops, \($0)'s box can't open." } ?? "Until it stops, that box can't open."
             out.append(Finding(
-                fail: true, what: what, detail: nil, fix: "kill \(helper.pid)",
-                body: BoxHelperWords.wrap(
-                    "\(helper.label). Quit the agent in it first; files are kept.", width: bodyWidth),
-                boxHelper: true, fixIsCommand: true))
+                fail: true, what: what, detail: nil, fix: nil,
+                body: BoxHelperWords.wrap("pid \(helper.pid)\(since), \(agent). \(blocked)", width: bodyWidth),
+                boxHelper: true))
         }
         return out
     }

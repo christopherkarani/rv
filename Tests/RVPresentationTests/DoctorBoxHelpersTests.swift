@@ -50,8 +50,14 @@ struct DoctorBoxHelpersTests {
     @Test func aHelperWithAnAgentOrAnUnknownAttachmentIsNeverInTheBatch() {
         let view = DoctorBoxHelpersView.checked(
             [Self.helper(1, attached: true), Self.helper(2, attached: nil), Self.helper(3, stale: false)], unreadable: 0)
-        #expect(DoctorRepairPlan.plan(Self.model(view)) == nil)
+        let plan = DoctorRepairPlan.plan(Self.model(view))
+        #expect(plan?.stopHelpers.isEmpty == true)
+        #expect(plan?.count == 0)
+        // Their own question, never the one yes.
+        #expect(plan?.closeHelpers.map(\.pid) == [1, 2])
         #expect(view.needPerson.map(\.pid) == [1, 2])
+        #expect(BoxHelperWords.closeQuestion([Self.helper(1)])
+            == "Close rv_test's box (its files are kept) and stop the old helper?")
         #expect(DoctorRepairPlan.plan(Self.model(.unknown("no list"))) == nil)
     }
 

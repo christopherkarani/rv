@@ -59,14 +59,18 @@ enum BoxHelperFix {
 
     /// `9 Dec` when the helper started on another day than `now`.
     static func since(_ facts: BoxHelperFacts, now: Date, calendar: Calendar) -> String? {
-        let started = Date(timeIntervalSince1970: TimeInterval(facts.startSeconds))
-        guard calendar.isDate(started, inSameDayAs: now) == false else { return nil }
+        day(Date(timeIntervalSince1970: TimeInterval(facts.startSeconds)), now: now, calendar: calendar)
+    }
+
+    /// `9 Dec` when `date` is on another day than `now`.
+    static func day(_ date: Date, now: Date, calendar: Calendar) -> String? {
+        guard calendar.isDate(date, inSameDayAs: now) == false else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = calendar
         formatter.timeZone = calendar.timeZone
         formatter.dateFormat = "d MMM"
-        return formatter.string(from: started)
+        return formatter.string(from: date)
     }
 
     /// The lines after a stop: `✓ Stopped 2 old box helpers · rv_test's
@@ -118,14 +122,16 @@ enum BoxHelperFix {
     /// Stops `helpers` (SIGTERM, then SIGKILL if one lingers) under a
     /// spinner and prints the result. True when every one is gone. Never
     /// deletes a file. Only after the person's yes, at a terminal.
-    static func stop(_ helpers: [DoctorBoxHelper], palette: Palette) -> Bool {
+    /// `closing`: that yes was to closing their boxes, agents and all
+    /// (`BoxHelperStopper.mayStop`).
+    static func stop(_ helpers: [DoctorBoxHelper], palette: Palette, closing: Bool = false) -> Bool {
         #if os(macOS)
         let clock = ContinuousClock()
         let started = clock.now
         let spinner = InkSpinner.start(
             "Stopping \(helpers.count == 1 ? "1 old box helper" : "\(helpers.count) old box helpers")…",
             palette: palette)
-        let report = BoxHelperProbe.stopper().stop(helpers.map(\.facts))
+        let report = BoxHelperProbe.stopper().stop(helpers.map(\.facts), closing: closing)
         spinner.stop()
         let elapsed = started.duration(to: clock.now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18

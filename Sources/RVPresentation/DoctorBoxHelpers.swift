@@ -85,6 +85,24 @@ public enum BoxHelperWords {
         return "\(list(helpers.map(\.label))). \(cause) No password needed."
     }
 
+    /// `rv_test's box`, `the boxes in rv_test and site`, `2 boxes`.
+    public static func boxes(_ helpers: [DoctorBoxHelper]) -> String {
+        let places = helpers.compactMap(\.place)
+        guard places.count == helpers.count, places.isEmpty == false else {
+            return helpers.count == 1 ? "the box" : "\(helpers.count) boxes"
+        }
+        return places.count == 1 ? "\(places[0])'s box" : "the boxes in \(list(places))"
+    }
+
+    /// The question for helpers with an agent in them (the approved doctor
+    /// mockup): `Close rv_test's box (its files are kept) and stop the old
+    /// helper?`.
+    public static func closeQuestion(_ helpers: [DoctorBoxHelper]) -> String {
+        let one = helpers.count == 1
+        return "Close \(boxes(helpers)) (\(one ? "its" : "their") files are kept) and stop the old "
+            + (one ? "helper?" : "helpers?")
+    }
+
     /// `Stop 2 old box helpers`.
     public static func stopAction(_ count: Int) -> String {
         count == 1 ? "Stop 1 old box helper" : "Stop \(count) old box helpers"

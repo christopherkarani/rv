@@ -126,9 +126,36 @@ struct DoctorGlanceBoxHelperTests {
     @Test func aHelperWithAnAgentInItNeedsThePerson() {
         let model = Self.model(.checked([Self.helper(30590, place: "rv_test", attached: true)], unreadable: 0))
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
-        #expect(lines.contains("  ✕ A box helper from an older rv still has an agent in it"))
-        #expect(lines.contains("    pid 30590 (rv_test). Quit the agent in it first; files are kept."))
-        #expect(lines.contains("    kill 30590"))
+        #expect(lines.contains("  ✕ A box helper from an older rv still has rv_test open"))
+        #expect(lines.contains("    pid 30590, with an agent running in it. Until it stops, rv_test's box"))
+        // rv offers to close it after the report; never a raw pid to kill.
+        #expect(lines.contains { $0.contains("kill") } == false)
+    }
+
+    /// 13 Dec, Chris's Mac: one old helper holds only rv_test, so the
+    /// verdict names rv_test, not every box on the Mac.
+    @Test func aHelperHoldsOnlyItsOwnFolder() {
+        let model = Self.model(.checked([Self.helper(33257, place: "rv_test", since: "11 Dec", attached: true)], unreadable: 0))
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.3.2").render(model, palette: colorOffPalette)
+        #expect(lines[1] == "✕ rv_test's box can't open · 1 thing needs you")
+        #expect(lines.contains("  Boxes     can't open in rv_test · 1 helper from an older rv"))
+        #expect(lines.contains("    pid 33257, from 11 Dec, with an agent running in it. Until it stops,"))
+    }
+
+    @Test func anUnfinishedRunIsNamedWithWhatToDo() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 2, strandedImages: 0, unattachedImageFiles: 0,
+            unfinished: [
+                DoctorUnfinishedRun(place: "ncba_demo", path: "~/ncba_demo", since: "19 Nov", blocked: true),
+                DoctorUnfinishedRun(place: "site", path: "~/site"),
+            ]))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  Boxes     2 box runs never finished"))
+        #expect(lines.contains("  ◐ A box run in ncba_demo never finished  from 19 Nov"))
+        #expect(lines.contains("    rv workspace leftovers"))
+        #expect(lines.contains("  ◐ A box run in site never finished"))
+        #expect(lines.contains("    rv box done ~/site"))
     }
 
     @Test func anUnknownScanIsShownNotHidden() {

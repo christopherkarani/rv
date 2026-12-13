@@ -114,7 +114,10 @@ struct DoctorEnvironment {
     #if os(macOS)
     /// The same read-only scans as `rv workspace leftovers`.
     struct LeftoversProbe {
-        var sessions: () -> Int = { WorkspaceHosts.leftovers().count }
+        var sessions: () -> [DoctorUnfinishedRun] = {
+            unfinished(
+                WorkspaceHosts.leftovers(), home: CLIProcess.environment()["HOME"], now: Date())
+        }
         /// Stranded images (nil when unknown), unattached image files, and
         /// the folders stranded images with no session record hide.
         var disk: () -> (Int?, Int, [String]) = {
@@ -128,14 +131,32 @@ struct DoctorEnvironment {
 
     static func liveLeftovers(probe: LeftoversProbe = LeftoversProbe()) -> DoctorLeftoversView {
         let (stranded, unattached, hidden) = probe.disk()
+        let runs = probe.sessions()
         return .summary(
             DoctorLeftoversSummary(
-                sessions: probe.sessions(),
+                sessions: runs.count,
                 strandedImages: stranded,
                 unattachedImageFiles: unattached,
-                hiddenFolders: hidden
+                hiddenFolders: hidden,
+                unfinished: runs
             )
         )
+    }
+
+    /// Each run the lifecycle log never closed, by its folder: `ncba_demo`,
+    /// `~/ncba_demo`, the day it last moved, and whether recovery is blocked.
+    static func unfinished(
+        _ leftovers: [WorkspaceLeftover], home: String?, now: Date, calendar: Calendar = .current
+    ) -> [DoctorUnfinishedRun] {
+        leftovers.map { leftover in
+            let place = BoxHelperFix.place(leftover.project, home: home)
+            let inHome = place != DisplayedText.field(leftover.project) && place != "~"
+            var blocked = false
+            if case .blocked = leftover.attachment { blocked = true }
+            return DoctorUnfinishedRun(
+                place: place, path: inHome ? "~/" + place : DisplayedText.field(leftover.project),
+                since: BoxHelperFix.day(leftover.recordedAt, now: now, calendar: calendar), blocked: blocked)
+        }
     }
     #else
     static func liveLeftovers() -> DoctorLeftoversView {

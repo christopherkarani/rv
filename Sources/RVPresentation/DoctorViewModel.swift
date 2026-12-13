@@ -188,18 +188,43 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
     /// Folders a stranded rv image is mounted over with no session record:
     /// their own files are hidden until it is detached.
     public var hiddenFolders: [String]
+    /// The runs behind `sessions`, each by its folder, when doctor read them.
+    public var unfinished: [DoctorUnfinishedRun]
 
     /// Creates leftover counts.
-    public init(sessions: Int, strandedImages: Int?, unattachedImageFiles: Int, hiddenFolders: [String] = []) {
+    public init(
+        sessions: Int, strandedImages: Int?, unattachedImageFiles: Int, hiddenFolders: [String] = [],
+        unfinished: [DoctorUnfinishedRun] = []
+    ) {
         self.sessions = sessions
         self.strandedImages = strandedImages
         self.unattachedImageFiles = unattachedImageFiles
         self.hiddenFolders = hiddenFolders
+        self.unfinished = unfinished
     }
 
     /// Whether every count is known to be zero.
     public var isEmpty: Bool {
         sessions == 0 && strandedImages == 0 && unattachedImageFiles == 0
+    }
+}
+
+/// A box run whose changes were never kept or dropped.
+public struct DoctorUnfinishedRun: Equatable, Sendable {
+    /// Its folder, home-relative (`ncba_demo`).
+    public var place: String
+    /// The folder as a command takes it (`~/ncba_demo`).
+    public var path: String
+    /// The day it last moved (`19 Nov`), only when that is not today.
+    public var since: String?
+    /// rv can't tell which box owns it, so it won't recover it on its own.
+    public var blocked: Bool
+
+    public init(place: String, path: String, since: String? = nil, blocked: Bool = false) {
+        self.place = place
+        self.path = path
+        self.since = since
+        self.blocked = blocked
     }
 }
 

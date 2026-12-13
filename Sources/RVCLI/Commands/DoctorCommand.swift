@@ -50,8 +50,24 @@ struct Doctor: AsyncParsableCommand {
                 details: details
             )
         }
+        // The approved doctor mockup: a spinner while the checks run.
+        var motion: DoctorMotion?
+        if case .pretty(let palette) = ctx.appearance {
+            motion = DoctorMotion.start(
+                palette: palette,
+                version: details ? nil : "\(CommandVocabulary.program) \(ProductVersion.semver)")
+        }
         guard let outcome = await collect() else {
+            motion?.abandon()
             try ctx.failHomeMissing()
+        }
+        /// The report: played line by line under motion, else at once.
+        func show(_ shown: DoctorOutcome) {
+            if motion != nil {
+                motion?.reveal(shown.stdout, healthy: shown.exitCode == 0)
+            } else {
+                CommandContext.writeStdout(shown.stdout)
+            }
         }
         // The person looked: bare `rv` won't repeat what doctor's week line said.
         if case .pretty = ctx.appearance, let home = ctx.home {
@@ -64,14 +80,23 @@ struct Doctor: AsyncParsableCommand {
         // stopping box helpers from an older rv), then doctor checks again.
         if let plan = outcome.repair, Self.mayAsk(environment: CLIProcess.environment()) {
             let palette = ctx.appearance.palette
-            CommandContext.writeStdout(outcome.stdout)
+            show(outcome)
             var ran = false
+            // A helper with an agent in it: its own question, first.
+            // Stopping it closes that box; its files are kept.
+            if plan.closeHelpers.isEmpty == false {
+                CommandContext.writeStderr(Self.closeQuestion(plan.closeHelpers, palette: palette))
+                if DoctorRepair.accepts(readLine()) {
+                    _ = BoxHelperFix.stop(plan.closeHelpers, palette: palette, closing: true)
+                    ran = true
+                }
+            }
             if plan.count > 0 {
                 CommandContext.writeStderr(Self.question(plan, palette: palette))
                 if DoctorRepair.accepts(readLine()) {
                     await Self.perform(plan, palette: palette, home: ctx.home)
                     ran = true
-                } else if plan.admin.isEmpty {
+                } else if plan.admin.isEmpty, ran == false {
                     throw ExitCode(outcome.exitCode)
                 }
             }
@@ -86,21 +111,27 @@ struct Doctor: AsyncParsableCommand {
                 }
             }
             guard ran else { throw ExitCode(outcome.exitCode) }
-            let spinner = InkSpinner.start("Checking again…", palette: palette)
+            CommandContext.writeStdout("\n")
+            let spinner = motion == nil ? InkSpinner.start("\(DoctorMotion.provingAgain)…", palette: palette) : nil
+            motion?.again()
             let again = await collect()
-            spinner.stop()
+            spinner?.stop()
+            motion?.settle()
             guard let again else { try ctx.failHomeMissing() }
             if let home = ctx.home { Self.recordFixes(before: outcome, after: again, home: home) }
-            if plan.stopHelpers.isEmpty == false, again.boxHelpersClean {
-                CommandContext.writeStderr(Ink(palette).doneLine("Boxes open again") + "\n")
+            if plan.stopHelpers.isEmpty == false || plan.closeHelpers.isEmpty == false, again.boxHelpersClean {
+                CommandContext.writeStderr(Ink(palette).doneLine("Boxes open again") + "\n\n")
             }
-            try ctx.emit(stdout: again.stdout, stderr: again.stderr, exitCode: again.exitCode)
+            show(again)
+            try ctx.emit(stdout: "", stderr: again.stderr, exitCode: again.exitCode)
         }
-        try ctx.emit(
-            stdout: outcome.stdout,
-            stderr: outcome.stderr,
-            exitCode: outcome.exitCode
-        )
+        show(outcome)
+        try ctx.emit(stdout: "", stderr: outcome.stderr, exitCode: outcome.exitCode)
+    }
+
+    /// `  Close rv_test's box (its files are kept) and stop the old helper? [Y/n] `.
+    static func closeQuestion(_ helpers: [DoctorBoxHelper], palette: Palette) -> String {
+        "\n  \(BoxHelperWords.closeQuestion(helpers)) \(Ink(palette).detail("[Y/n]")) "
     }
 
     /// `  Fix it? rv runs rv service restart [Y/n] `, the command blue;

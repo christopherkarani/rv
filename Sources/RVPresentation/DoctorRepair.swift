@@ -54,6 +54,9 @@ public enum DoctorRepair: String, Equatable, Sendable {
 public struct DoctorRepairPlan: Equatable, Sendable {
     public var service: DoctorRepair?
     public var stopHelpers: [DoctorBoxHelper]
+    /// Stale helpers with an agent in them, or maybe one: stopping one
+    /// closes its box, so they get their own question, never the one yes.
+    public var closeHelpers: [DoctorBoxHelper] = []
     /// A slow rvd, or two rvds / a stale socket: restart it, timed again.
     public var speed: DoctorSpeedRepair? = nil
     /// The checks' own fixes (`DoctorMoreCheck.action`): the one-yes ones run
@@ -84,10 +87,11 @@ public struct DoctorRepairPlan: Equatable, Sendable {
         // and a cleanup ends in a restart of its own.
         if service != nil, speed == .restart { speed = nil }
         if service == .restart, case .cleanup = speed { service = nil }
-        let plan = DoctorRepairPlan(
+        var plan = DoctorRepairPlan(
             service: service, stopHelpers: model.boxHelpers?.stoppable ?? [], speed: speed,
             actions: model.checks.compactMap(\.action))
-        return plan.count == 0 && plan.admin.isEmpty ? nil : plan
+        plan.closeHelpers = model.boxHelpers?.needPerson ?? []
+        return plan.count == 0 && plan.admin.isEmpty && plan.closeHelpers.isEmpty ? nil : plan
     }
 
     /// How many fixes the one yes runs (the password fixes ask on their own).
