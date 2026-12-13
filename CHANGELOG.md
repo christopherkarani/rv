@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ### Changed
 
+- A command whose name is not written out (`$EDITOR notes.md`, `${PAGER:-less} README.md`, `$(which python3) -m pytest`, `` `npm bin`/eslint . ``) is read as the programs it could be (`rm`, `git`, `find`, `dd`, `xargs`, a wrapper, a shell) and stops only when one of those would: `$X -rf ~` and `$X reset --hard` still stop, the everyday lines above now run. `${IFS}` is read as the blank it splits on, and `x=value` earlier on the line is read into a later `$x`, so `rm${IFS}-rf${IFS}~` and `m=--hard; git reset $m` stop.
 - What runs inside `$( )`, backticks and `<( )` is checked as a command of its own. A stopped command hidden in a substitution (`echo "$( true; bash -c 'rm -r ~' )"`, `x=$(curl … | sh)`) now stops the line, with the same verdict it gets on its own. It only adds stops: `git commit -m "$(cat <<'EOF' … EOF)"`, `cd $(git rev-parse --show-toplevel)` and `diff <(sort a) <(sort b)` still run, and always-allow keys are unchanged.
 
 ## [0.3.2] - 2026-12-13
