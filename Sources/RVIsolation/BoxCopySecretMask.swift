@@ -89,7 +89,10 @@ enum BoxCopySecretMask {
 
     /// Why a box copy could not be masked. The workspace does not open:
     /// a box copy that may hold a real key is never handed to a runtime.
-    enum Refusal: Error, Equatable, Sendable {
+    enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `message`, never the case name.
+        var description: String { message }
+
         /// A folder under the copy could not be listed.
         case unlistable(String)
         /// More names than the review reads, or folders nested too deep.

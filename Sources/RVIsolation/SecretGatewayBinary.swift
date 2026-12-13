@@ -18,7 +18,10 @@ struct GatewayBinaryPin: Sendable, Equatable {
     var changedNanoseconds: Int64
 
     /// Why a configured path cannot be pinned. Each reason names what to list instead.
-    enum Unpinnable: Error, Equatable, Sendable {
+    enum Unpinnable: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `reason`, never the case name.
+        var description: String { reason }
+
         case notAFile
         /// The file starts with `#!`: the kernel reports its interpreter as
         /// the running binary, so no process ever runs as this path.

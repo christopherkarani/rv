@@ -28,7 +28,10 @@ struct SecretLease: Sendable {
     static let empty = SecretLease(placeholders: [], environment: [])
 }
 
-enum SecretLeaseError: Error, Sendable, Equatable {
+enum SecretLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    var description: String { message }
+
     case configuration(SecretsConfigurationError)
     case unknownSecret(String)
     case resolution(secret: String, SecretResolutionError)

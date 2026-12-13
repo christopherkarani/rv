@@ -30,8 +30,15 @@ import Testing
     #expect(RunCommandParseError.unsupportedShellSyntax("|").message.contains("|"))
     #expect(RunCommandParseError.unsupportedShellSyntax("|").message.contains("not supported"))
     #expect(RunCommandParseError.executableUnavailable.message.contains("not found"))
-    for error: RunCommandParseError in [.empty, .trailingEscape, .unterminatedQuote, .unsupportedShellSyntax("|"), .executableUnavailable] {
-        #expect(error.message.contains(String(describing: error)) == false)
+    // The case name never reaches the screen. Spelled out: `"\(error)"` is
+    // `message` now (CustomStringConvertible), so it can't name the case.
+    let caseNames: [(RunCommandParseError, String)] = [
+        (.empty, "empty"), (.trailingEscape, "trailingEscape"), (.unterminatedQuote, "unterminatedQuote"),
+        (.unsupportedShellSyntax("|"), "unsupportedShellSyntax"), (.executableUnavailable, "executableUnavailable"),
+    ]
+    for (error, caseName) in caseNames {
+        #expect(error.message.contains(caseName) == false)
+        #expect("\(error)" == error.message)
     }
 }
 

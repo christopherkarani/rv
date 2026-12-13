@@ -104,7 +104,10 @@ package final class SecretPlaceholderBroker: Sendable {
     }
 }
 
-package enum SecretPlaceholderLeaseError: Error, Sendable, Equatable {
+package enum SecretPlaceholderLeaseError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    package var description: String { message }
+
     case noSecretsListed
     case gatewayUnavailable
     /// The broker refused; its reason never quotes a value.
@@ -129,7 +132,10 @@ package enum SecretPlaceholderLeaseError: Error, Sendable, Equatable {
     }
 }
 
-package enum SecretPlaceholderLaunchError: Error, Sendable, Equatable {
+package enum SecretPlaceholderLaunchError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    package var description: String { message }
+
     case unsupported
     case spawnFailed(String)
     case groupUnreadable

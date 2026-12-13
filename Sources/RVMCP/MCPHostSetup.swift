@@ -410,7 +410,10 @@ public struct MCPSetupResult: Sendable, Equatable {
     public var backups: [String] = []
 }
 
-public indirect enum MCPSetupError: Error, Sendable, Equatable {
+public indirect enum MCPSetupError: Error, Sendable, Equatable, CustomStringConvertible {
+    /// `"\(error)"` prints `message`, never the case name.
+    public var description: String { message }
+
     case unreadable(String)
     case hasComments(String)
     case writeFailed(String)

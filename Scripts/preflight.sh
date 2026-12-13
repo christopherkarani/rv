@@ -84,6 +84,7 @@ Available checks:
   one-json-type         JSON value enums live in RVDomain only (ratchet)
   comparable-law        Every hand-written < has a strictTotalOrderViolations test
   no-rank-int           Verdict/mode order is one Comparable, not Int rank tables
+  error-description     An Error with a computed message/reason/text property is CustomStringConvertible
 EOF
 }
 
@@ -710,6 +711,7 @@ ALL_CHECKS=(
   one-json-type
   comparable-law
   no-rank-int
+  error-description
 )
 
 run_check() {
@@ -754,6 +756,7 @@ run_check() {
     one-json-type) check_agent_rule one-json-type ;;
     comparable-law) check_agent_rule comparable-law ;;
     no-rank-int) check_agent_rule no-rank-int ;;
+    error-description) check_agent_rule error-description ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

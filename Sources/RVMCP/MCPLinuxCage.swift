@@ -131,7 +131,10 @@ public enum MCPLinuxCageSupport: Equatable, Sendable {
 
 public enum MCPLinuxCage {
     /// Why a server does not start in a cage.
-    public enum Refusal: Error, Equatable, Sendable {
+    public enum Refusal: Error, Equatable, Sendable, CustomStringConvertible {
+        /// `"\(error)"` prints `reason`, never the case name.
+        public var description: String { reason }
+
         /// A variable the dynamic loader acts on, set for the server: it
         /// would take effect in rv's helper, before the cage.
         case loaderVariable(String)
