@@ -6,7 +6,7 @@ import RVTheme
 /// Bare `rv mcp` on a terminal: one line per MCP server with a health dot
 /// and the fix on the row (v2 Reimagined scene 09, the W3 `mcp` frame).
 /// A pure fold over what rv already has: the host entries `rv mcp list`
-/// judges (`MCPRun.Row`, built from `MCPInventoryRow`, so a command is
+/// judges (`MCPInventoryReport.Row`, built from `MCPInventoryRow`, so a command is
 /// only ever its masked `display`), mcp.json's servers, why serve would
 /// refuse each one, the tool pins the owner trusted, and the calls waiting
 /// for an approval. Nothing here starts a server or asks one for its tools,
@@ -54,7 +54,7 @@ enum MCPGlance {
 
     struct Input: Sendable {
         /// Every host entry, as `rv mcp list` judged it.
-        var rows: [MCPRun.Row]
+        var rows: [MCPInventoryReport.Row]
         /// mcp.json's servers.
         var servers: [Server]
         /// Why `rv mcp serve` would start nothing, per routed server.
@@ -64,7 +64,7 @@ enum MCPGlance {
         /// Tool calls waiting for the owner, per server.
         var waiting: [String: Int] = [:]
         /// Host config files rv could not read.
-        var problems: [MCPRun.Problem] = []
+        var problems: [MCPInventoryReport.Problem] = []
         /// `Keychain`, or the Linux keyring's name.
         var keyStore: String
     }
@@ -92,7 +92,7 @@ enum MCPGlance {
 
     static func glance(_ input: Input, home: URL) -> Glance {
         var names: [String] = []
-        var entries: [String: [MCPRun.Row]] = [:]
+        var entries: [String: [MCPInventoryReport.Row]] = [:]
         // rv's one entry for an app serves every server: it counts as that
         // app's row under each of them, not as a server called "rv".
         let everyServer = input.rows.filter(\.servesAll)
@@ -124,20 +124,20 @@ enum MCPGlance {
             }.map(\.element),
             routed: routed,
             unreadable: input.problems.map { problem in
-                MCPDisplayedText.field(MCPRun.abbreviate(problem.path, home: home))
+                MCPDisplayedText.field(MCPReview.abbreviate(problem.path, home: home))
                     + " (" + MCPDisplayedText.field(problem.message) + ")"
             })
     }
 
     /// The entry points a host at rv's gateway.
-    static func isRouted(_ row: MCPRun.Row) -> Bool {
+    static func isRouted(_ row: MCPInventoryReport.Row) -> Bool {
         switch MCPEntryStatus(rawValue: row.status) {
         case .governed, .off, .dangling: true
         default: false
         }
     }
 
-    static func row(_ name: String, entries: [MCPRun.Row], server: Server?, input: Input) -> Row {
+    static func row(_ name: String, entries: [MCPInventoryReport.Row], server: Server?, input: Input) -> Row {
         let shown = MCPDisplayedText.field(name)
         let statuses = entries.map { MCPEntryStatus(rawValue: $0.status) }
         let routed = entries.filter(isRouted)
@@ -149,7 +149,7 @@ enum MCPGlance {
                 return Row(
                     health: .needsYou, name: shown, state: "missing", detail: "not in mcp.json",
                     next: "rv mcp setup --host \(MCPDisplayedText.field(dangling.host)) --server "
-                        + MCPRun.shellQuotedReviewFields([name]) + " --undo")
+                        + MCPReview.shellQuotedReviewFields([name]) + " --undo")
             }
             if outside.isEmpty == false {
                 let hosts = hostNames(outside)
@@ -215,13 +215,13 @@ enum MCPGlance {
     }
 
     /// `Cursor`, `Claude Code`, once each, in rv's host order.
-    static func hostNames(_ rows: [MCPRun.Row]) -> [String] {
+    static func hostNames(_ rows: [MCPInventoryReport.Row]) -> [String] {
         let hosts = Set(rows.compactMap { MCPHost(rawValue: $0.host) })
         return MCPHost.allCases.filter(hosts.contains).map(\.displayName)
     }
 
     /// `rv mcp add cursor` for one host, `rv mcp add` for several.
-    static func addCommand(_ rows: [MCPRun.Row]) -> String {
+    static func addCommand(_ rows: [MCPInventoryReport.Row]) -> String {
         let hosts = Set(rows.compactMap { MCPHost(rawValue: $0.host) })
         let word: String? = hosts.count == 1 ? hosts.first.map { $0 == .claudeCode ? "claude" : $0.rawValue } : nil
         return MCPAdoptText.command("add", typed: word)
@@ -318,7 +318,7 @@ enum MCPGlance {
     }
 }
 
-extension MCPRun.Row {
+extension MCPInventoryReport.Row {
     /// rv's one entry for an app (`rv mcp serve`, no server named): the
     /// only governed entry that names no server.
     var servesAll: Bool { status == MCPEntryStatus.governed.rawValue && governedServer == nil }

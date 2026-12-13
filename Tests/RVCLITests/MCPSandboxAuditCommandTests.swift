@@ -132,13 +132,13 @@ struct MCPSandboxAuditCommandTests {
         let report = MCPRun.report(
             environment, project: nil, configuration: try MCPRun.configuration(environment).get(), rvExecutable: "")
         #expect(report.sandboxAudit == ["gh"])
-        for text in [MCPRun.listText(report, home: fixture.home), MCPRun.checkText(report, home: fixture.home)] {
+        for text in [MCPReview.listText(report, home: fixture.home), MCPReview.checkText(report, home: fixture.home)] {
             #expect(text.contains("warning: gh sandbox.hosts is in audit mode"))
             #expect(text.contains("rv audit tail --kind egress.observed"))
         }
         let enforced = MCPRun.report(environment, project: nil, configuration: Self.auditing(.enforce), rvExecutable: "")
         #expect(enforced.sandboxAudit.isEmpty)
-        #expect(MCPRun.listText(enforced, home: fixture.home).contains("audit mode") == false)
+        #expect(MCPReview.listText(enforced, home: fixture.home).contains("audit mode") == false)
     }
 
     @Test func organizationPolicyKeepsAuditOffAndSaysSo() throws {
@@ -148,7 +148,7 @@ struct MCPSandboxAuditCommandTests {
         let report = MCPRun.report(fixture.environment(), project: nil, configuration: configuration, rvExecutable: "")
         #expect(report.sandboxAudit.isEmpty)
         #expect(report.sandboxAuditIgnored == ["gh"])
-        #expect(MCPRun.listText(report, home: fixture.home).contains("sandbox.hosts is enforced"))
+        #expect(MCPReview.listText(report, home: fixture.home).contains("sandbox.hosts is enforced"))
     }
 
     @Test func trustingAuditModeRecordsALoosening() async throws {
@@ -193,10 +193,10 @@ struct MCPSandboxAuditCommandTests {
 
     @Test func trustReviewShowsAuditMode() {
         let configuration = Self.auditing(.audit)
-        let review = MCPRun.trustReview(configuration)
+        let review = MCPReview.trustReview(configuration)
         #expect(review.contains("    sandbox enforcement audit"))
-        #expect(MCPRun.trustReviewShowsEveryLiteral(configuration, review))
+        #expect(MCPReview.trustReviewShowsEveryLiteral(configuration, review))
         let without = review.replacingOccurrences(of: "    sandbox enforcement audit", with: "")
-        #expect(MCPRun.trustReviewShowsEveryLiteral(configuration, without) == false)
+        #expect(MCPReview.trustReviewShowsEveryLiteral(configuration, without) == false)
     }
 }
