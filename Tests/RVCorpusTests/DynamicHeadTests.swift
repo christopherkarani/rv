@@ -65,6 +65,10 @@ struct DynamicHeadTests {
         "$SHELL -c 'rm -rf ~'",
         "${PAGER:-rm} -rf ~",
         "$(which git) pf",
+        "$EDITOR git pf",
+        "$(command -v nosuchprog) cp a /etc/x",
+        "$(which nosuchprog) cp a /etc/x",
+        "$SHELL -c 'echo \"$(cp a /etc/x)\"'",
         "$(which node) -e \"require('fs').rmSync('/Users/me/x')\"",
     ]
 
@@ -85,6 +89,11 @@ struct DynamicHeadTests {
         "source ./env.sh; $EDITOR eraseDisk APFS X disk2",
         "cd sub && $EDITOR notes.md",
         "${EDITOR:=rm} notes.md",
+        "$(which ls >/dev/null) cp a /etc/x",
+        "which() { echo cp; }; $(which ls) a /etc/x",
+        "f() { $EDITOR eraseDisk APFS X disk2; }; export ED\\ITOR=diskutil; f",
+        "for i in 1 2; do $EDITOR eraseDisk APFS X disk2; export ED\\ITOR=diskutil; done",
+        "$EDITOR eraseDisk APFS X disk2; export E''DITOR=diskutil",
     ]
 
     @Test(arguments: unnamed)

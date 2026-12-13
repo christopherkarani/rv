@@ -142,11 +142,13 @@ public func judgingHiddenCommands(
     func full(_ request: EvaluationRequest) -> EvaluationResult {
         judgingHiddenCommands(
             door(request), command: request.command,
+            // A reading's own bodies and spellings are judged too
+            // (`$SHELL -c 'echo "$(cp a /etc/x)"'` read as bash).
             door: { reading in
                 guard hidden.spend() else { return HiddenCommandBudget.spent(reading) }
                 var next = request
                 next.command = reading
-                return door(next)
+                return full(next)
             },
             judge: { inner in
                 guard hidden.spend() else { return HiddenCommandBudget.spent(inner) }

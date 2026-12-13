@@ -11,24 +11,34 @@ import RVDomain
 /// quoted path ending in a name) is read as that name; one the person's
 /// own environment names (`$EDITOR`, `${PAGER:-less}`, `$SHELL`) is read
 /// once with a neutral name, once as its default, and once as each
-/// program whose rules reach most stops (`rm`, `git`, `find`, `dd`, a
-/// wrapper that runs the rest, `xargs`, a shell, `eval`, `cd`). The line
-/// stops when any reading stops, so `$EDITOR -rf ~` (read as `rm -rf ~`)
-/// still stops. A head nothing names (`$X`, `$(echo eval)`, an unquoted
-/// `$D/eslint`, which may split into another command) keeps the stop.
+/// program whose rules reach most stops (`rm`, `git`, `find`, `dd`,
+/// `xargs`, a shell, `eval`, `cd`). Every dynamic head is also read as
+/// empty, as bash runs it when the variable is unset or the lookup prints
+/// nothing: the rest of the line is then the command. The line stops when
+/// any reading stops, so `$EDITOR -rf ~` (read as `rm -rf ~`) and
+/// `$(which nosuch) cp a /etc/x` still stop. A head nothing names (`$X`,
+/// `$(echo eval)`, an unquoted `$D/eslint`, which may split into another
+/// command) keeps the stop, and so does any head on a line that defines a
+/// function, which may stand in for `which` or the program.
 ///
 /// On a line that already allows, every reading only tightens: any head
 /// is read as each program, with `${IFS}` as the blank it splits on, and
 /// with each `$name` a plain assignment earlier on the line set read as
 /// its value, so `$X -rf .` and `mt0=rm; $mt0 -rf ~` stop.
 extension ShellPipeline {
-    /// The programs a dynamic head is read as. `rm --` deletes every
-    /// operand, flags and all (`$X -s 0 /etc/passwd`); the empty name drops
-    /// the head, so the rest runs as the command, as under `sudo`, `env` or
-    /// `nohup`; `eval` runs a quoted operand as a script; `cd` moves the
+    /// The programs a dynamic head is read as when the line may not fit
+    /// them (`git notes.md`): only their rules count. `rm --` deletes every
+    /// operand, flags and all (`$X -s 0 /etc/passwd`); `cd` moves the
     /// commands after it. rv itself is not here: its own guards already
     /// read any dynamic head as rv.
-    static let dynamicHeadReadings = ["rm", "rm --", "git", "find", "dd", "", "xargs", "bash", "eval", "cd"]
+    static let dynamicHeadReadings = ["rm", "rm --", "git", "find", "dd", "xargs", "bash", "cd"]
+
+    /// The programs a dynamic head is read as and judged in full: the
+    /// empty name drops the head, so the rest runs as the command (as bash
+    /// does for an unset variable, and as under `sudo`, `env` or `nohup`),
+    /// an unknown git alias included; `eval` runs a quoted operand as a
+    /// script.
+    static let exactHeadReadings = ["", "eval"]
 
     /// A name no rule or reader knows: the line with its heads named but
     /// nothing about them.
@@ -58,6 +68,9 @@ extension ShellPipeline {
         /// The line once for each of `dynamicHeadReadings`, named heads
         /// kept as their names.
         var programs: [String]
+        /// The line with every dynamic head dropped, and with each head
+        /// the line does not name read as `eval` (`exactHeadReadings`).
+        var emptied: [String]
         /// The line with each personal head's default in its place.
         var defaults: String?
         /// The line with each unquoted `${IFS}` / `$IFS` read as a blank.
@@ -73,7 +86,7 @@ extension ShellPipeline {
         /// Readings judged in full: what bash runs given a name the line
         /// or the person chose, the default IFS and the line's own
         /// assignments.
-        var exact: [String] { [defaults, splitOnIFS, assigned].compactMap { $0 } }
+        var exact: [String] { emptied + [defaults, splitOnIFS, assigned].compactMap { $0 } }
     }
 
     /// Nil when nothing in `command` names its program dynamically and no
@@ -86,9 +99,12 @@ extension ShellPipeline {
         let utf8 = Array(command.utf8)
         let sites = parse.unresolved.filter { $0.site == .dynamicHead }.map(\.span.utf8)
         let simples = parse.script.simpleCommands
-        let first = simples.map(\.span.utf8.lowerBound).min()
+        // Only the first command at the top of the line runs before
+        // anything else on it: not one in a function or loop body.
+        var first: Range<Int>?
+        if case .simple(let simple)? = parse.script.topLevelCommands.first { first = simple.head?.span.utf8 }
         var named: [(Range<Int>, String)] = []
-        var liftable = true
+        var liftable = definesFunction(utf8) == false
         var splits = false
         for simple in simples {
             if let head = simple.head, sites.contains(head.span.utf8) == false,
@@ -103,7 +119,7 @@ extension ShellPipeline {
         var dynamic: [(span: Range<Int>, kind: HeadKind)] = []
         for site in sites {
             let simple = simples.first { $0.head?.span.utf8 == site }
-            let kind = simple.map { headKind($0, firstOnLine: $0.span.utf8.lowerBound == first, in: utf8) } ?? .unknown
+            let kind = simple.map { headKind($0, firstOnLine: site == first, in: utf8) } ?? .unknown
             liftable = liftable && kind != .unknown
             dynamic.append((site, kind))
         }
@@ -120,13 +136,18 @@ extension ShellPipeline {
         let neutral = dynamic.isEmpty && named.isEmpty ? command : spliced { _ in neutralHead }
         let unnamed = dynamic.contains { if case .named = $0.kind { false } else { true } }
         let programs = unnamed ? dynamicHeadReadings.map { program in spliced { _ in program } } : []
+        var emptied: [String] = []
+        if dynamic.isEmpty == false {
+            emptied.append(splicing(utf8, named + dynamic.map { ($0.span, "") }))
+            if unnamed { emptied.append(spliced { _ in "eval" }) }
+        }
         let hasDefault = dynamic.contains { if case .personal(let value?) = $0.kind { value.isEmpty == false } else { false } }
         let defaults = hasDefault ? spliced { kind in
             if case .personal(let value?) = kind { return ShellSyntax.quoted(value) }
             return neutralHead
         } : nil
         return HeadReadings(
-            neutral: neutral, programs: programs, defaults: defaults, splitOnIFS: ifs,
+            neutral: neutral, programs: programs, emptied: emptied, defaults: defaults, splitOnIFS: ifs,
             assigned: assigned, liftable: liftable && (dynamic.isEmpty == false || named.isEmpty == false))
     }
 
@@ -148,6 +169,8 @@ extension ShellPipeline {
             }
             var rest = utf8
             rest.replaceSubrange(head.span.utf8, with: [])
+            // As bash reads it once quotes are removed: `ED\ITOR=…`.
+            rest.removeAll { $0 == UInt8(ascii: "\\") || $0 == UInt8(ascii: "\"") || $0 == UInt8(ascii: "'") }
             guard mentions(parameter.name, in: rest) == false else { return .unknown }
             switch parameter.op {
             case nil:
@@ -164,10 +187,12 @@ extension ShellPipeline {
         }
     }
 
-    /// `which NAME` or `command -v NAME` alone: the program is NAME.
+    /// `which NAME` or `command -v NAME` alone, its output not redirected:
+    /// the program is NAME (or nothing, read as `exactHeadReadings`' empty
+    /// name).
     private static func lookedUpProgram(_ script: ShellSyntax.Script) -> String? {
         let simples = script.simpleCommands
-        guard simples.count == 1, simples[0].assignments.isEmpty else { return nil }
+        guard simples.count == 1, simples[0].assignments.isEmpty, simples[0].redirects.isEmpty else { return nil }
         let words = simples[0].words.map(\.staticText)
         switch words.count {
         case 2 where words[0] == "which":
@@ -196,6 +221,18 @@ extension ShellPipeline {
             let before = start == 0 ? nil : utf8[start - 1]
             let after = start + needle.count < utf8.count ? utf8[start + needle.count] : nil
             if before.map(isIdentifier) != true && after.map(isIdentifier) != true { return true }
+        }
+        return false
+    }
+
+    /// Whether the line may define a function (`f() {`, `f ( )`,
+    /// `function f`), read on the raw text so quoting cannot hide one.
+    private static func definesFunction(_ utf8: [UInt8]) -> Bool {
+        if mentions("function", in: utf8) { return true }
+        for (index, byte) in utf8.enumerated() where byte == UInt8(ascii: "(") {
+            var next = index + 1
+            while next < utf8.count, utf8[next] == UInt8(ascii: " ") || utf8[next] == UInt8(ascii: "\t") { next += 1 }
+            if next < utf8.count, utf8[next] == UInt8(ascii: ")") { return true }
         }
         return false
     }
