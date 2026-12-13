@@ -111,8 +111,18 @@ let testOwnerPresence: [SwiftSetting] = Context.environment["RV_TEST_OWNER_PRESE
 // modules reach zero warnings on both platforms.
 let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 
+// Strict memory safety (SE-0458): every use of an unsafe API is marked
+// `unsafe` under an `// unsafe:` comment saying why it holds, and an unmarked
+// one fails the build. Modules join this list as they reach zero unmarked
+// sites; the agent-rules `memory-safety` check keeps the list from shrinking
+// and caps unsafe-API use in modules not on it yet.
+let memorySafe: [SwiftSetting] = [
+    .strictMemorySafety(),
+    .treatWarning("StrictMemorySafety", as: .error),
+]
+
 let coreLibraryTargets: [Target] = [
-    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree),
+    .target(name: "RVDomain", resources: [.embedInCode("Resources/pi")], swiftSettings: warningFree + memorySafe),
     .target(name: "RVFileStore"),
     // `rv undo`'s copies (workstream H3): the plan from an analysis, the
     // owner-only store, the bounded copier and the hardened git runner.
@@ -134,12 +144,12 @@ let coreLibraryTargets: [Target] = [
         resources: [.embedInCode("Resources/providers")]
     ),
     .target(name: "RVTheme"),
-    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: warningFree),
+    .target(name: "RVEngine", dependencies: ["RVDomain"], swiftSettings: warningFree + memorySafe),
     .target(
         name: "RVPacks",
         dependencies: ["RVDomain"],
         resources: [.copy("Resources/packs")],
-        swiftSettings: warningFree
+        swiftSettings: warningFree + memorySafe
     ),
     .target(
         name: "RVScan",
@@ -170,19 +180,19 @@ let coreLibraryTargets: [Target] = [
     .target(name: "RVXPC", dependencies: ["RVDomain", "RVIPC", "RVIsolation"]),
     // The menu bar's read-only core (K1): glyph state, Glance popover model,
     // the events long poll. No SwiftUI, so it builds and tests on Linux.
-    .target(name: "RVGlance", dependencies: ["RVDomain", "RVIPC"]),
+    .target(name: "RVGlance", dependencies: ["RVDomain", "RVIPC"], swiftSettings: memorySafe),
     .target(name: "RVHistory", dependencies: ["RVDomain", "RVFileStore"]),
     // rv term's pure core: views, navigation and the tally of audit events.
     // No terminal I/O here; the full-screen view sits on top of it.
-    .target(name: "RVTerm", dependencies: ["RVHistory"]),
+    .target(name: "RVTerm", dependencies: ["RVHistory"], swiftSettings: memorySafe),
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
     .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"]),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.
     .target(name: "RVJudgePool", dependencies: ["RVIPC", "RVIsolation"]),
-    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: warningFree),
-    .target(name: "RVTUI", dependencies: ["RVDomain", "RVTheme", "RVPresentation"]),
+    .target(name: "RVPresentation", dependencies: ["RVDomain", "RVTheme"], swiftSettings: warningFree + memorySafe),
+    .target(name: "RVTUI", dependencies: ["RVDomain", "RVTheme", "RVPresentation"], swiftSettings: memorySafe),
     .target(
         name: "RVWorkspaceTUI",
         dependencies: [
@@ -191,7 +201,8 @@ let coreLibraryTargets: [Target] = [
             "RVTheme",
             .product(name: "SwiftTUICLI", package: "swift-tui"),
             .product(name: "SwiftTerm", package: "SwiftTerm"),
-        ]
+        ],
+        swiftSettings: memorySafe
     ),
 ]
 

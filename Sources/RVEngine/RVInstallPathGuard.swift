@@ -507,7 +507,8 @@ private let jobSamples = [
 ]
 
 private func globMatches(_ pattern: String, _ name: String) -> Bool {
-    fnmatch(pattern, name, 0) == 0
+    // unsafe: the Strings pass to fnmatch as C strings that live for the call.
+    unsafe fnmatch(pattern, name, 0) == 0
 }
 
 private func foldedComponents(_ path: String) -> [String] {

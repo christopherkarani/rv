@@ -1,0 +1,10 @@
+# Modules built with strict memory safety (Package.swift `memorySafe`).
+# A module joins when it reaches zero unmarked unsafe sites; none ever leaves.
+RVDomain
+RVEngine
+RVGlance
+RVPacks
+RVPresentation
+RVTUI
+RVTerm
+RVWorkspaceTUI

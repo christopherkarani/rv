@@ -43,8 +43,11 @@ public func expandTildeUser(_ path: String) -> TildeUserExpansion {
     let body = path.dropFirst()
     let name = String(body.prefix { $0 != "/" })
     let rest = body.dropFirst(name.count)
-    guard let entry = getpwnam(name), let dir = entry.pointee.pw_dir else { return .unknownUser }
-    let home = String(cString: dir)
+    // unsafe: getpwnam returns a pointer into libc's static passwd record; the
+    // home dir is copied into a String at once. That record is shared by every
+    // caller in the process, so this is not safe to call concurrently.
+    guard let entry = unsafe getpwnam(name), let dir = unsafe entry.pointee.pw_dir else { return .unknownUser }
+    let home = unsafe String(cString: dir)
     if rest.isEmpty || rest == "/" { return .expanded(home) }
     return .expanded((home.hasSuffix("/") ? String(home.dropLast()) : home) + rest)
 }

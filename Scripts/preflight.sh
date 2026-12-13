@@ -82,6 +82,7 @@ Available checks:
   unsafe-kept           Every kept concurrency hatch in unsafe-kept.txt still exists, with a reason
   untyped-json          [String: Any] / JSONSerialization per file only go down (ratchet)
   one-json-type         JSON value enums live in RVDomain only (ratchet)
+  memory-safety         Strict-memory-safety modules stay strict, unsafe has a reason, unsafe-API caps only go down
 EOF
 }
 
@@ -705,6 +706,7 @@ ALL_CHECKS=(
   unsafe-kept
   untyped-json
   one-json-type
+  memory-safety
 )
 
 run_check() {
@@ -747,6 +749,7 @@ run_check() {
     unsafe-kept) check_agent_rule unsafe-kept ;;
     untyped-json) check_agent_rule untyped-json ;;
     one-json-type) check_agent_rule one-json-type ;;
+    memory-safety) check_agent_rule memory-safety ;;
     *) echo "Unknown check: $1"; return 1 ;;
   esac
 }

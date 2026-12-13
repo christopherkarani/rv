@@ -584,6 +584,90 @@ def check_one_json_type(rebaseline: bool) -> list[str]:
     return []
 
 
+# ─── memory-safety: strict memory safety only spreads (SE-0458) ──────────────
+#
+# Modules built with `memorySafe` in Package.swift (strictMemorySafety, its
+# warnings as errors) are listed in memory-safe-modules.txt and must stay so.
+# In them every `unsafe` expression and `@safe` attribute sits under an
+# `// unsafe:` comment that says why it holds. Modules not converted yet get a
+# per-module cap on unsafe-API spellings, which only goes down.
+
+MEMORY_SAFE_LIST = BASELINES / "memory-safe-modules.txt"
+UNSAFE_API = re.compile(
+    r"\b(?:Unsafe\w*Pointer|withUnsafe\w*|unsafeBitCast|unsafeDowncast|OpaquePointer|Unmanaged"
+    r"|withMemoryRebound|assumingMemoryBound|bindMemory|unsafeAddress)\b|\.pointee\b"
+)
+UNSAFE_MARK = re.compile(r"(?<![(@\w])unsafe\s+(?=[\w$&(\[.!])|@safe\b")
+UNSAFE_REASON = re.compile(r"//.*\bunsafe:")
+UNSAFE_REASON_REACH = 30
+
+
+def _target_blocks() -> dict[str, str]:
+    """Each target's declaration in Package.swift, from `.target(` to its closing paren."""
+    text = (ROOT / "Package.swift").read_text(encoding="utf-8")
+    blocks = {}
+    for m in re.finditer(r"\.(?:target|executableTarget|testTarget)\(\s*name:\s*\"([^\"]+)\"", text):
+        depth, i = 0, text.index("(", m.start())
+        while i < len(text):
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        blocks[m.group(1)] = text[m.start():i + 1]
+    return blocks
+
+
+def _strip_strings(line: str) -> str:
+    return re.sub(r'"(?:[^"\\]|\\.)*"', '""', line)
+
+
+def check_memory_safety(rebaseline: bool) -> list[str]:
+    listed = [l.strip() for l in MEMORY_SAFE_LIST.read_text().splitlines()
+              if l.strip() and not l.startswith("#")] if MEMORY_SAFE_LIST.exists() else []
+    blocks = _target_blocks()
+    strict = {name for name, block in blocks.items() if "memorySafe" in block}
+    errors = [f"{m}: listed in Scripts/agent-rules/memory-safe-modules.txt but its target in Package.swift "
+              f"lacks `memorySafe` — strict memory safety never comes off a module" for m in listed if m not in strict]
+    errors += [f"{m}: builds with `memorySafe` but is not in Scripts/agent-rules/memory-safe-modules.txt — add it"
+               for m in sorted(strict - set(listed))]
+    counts: dict[str, int] = {}
+    for module_dir in sorted(p for p in SOURCES.iterdir() if p.is_dir()):
+        module = module_dir.name
+        for p in swift_files(module_dir):
+            lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+            if module in strict:
+                last_reason = -UNSAFE_REASON_REACH - 1
+                for i, line in enumerate(lines):
+                    if UNSAFE_REASON.search(line):
+                        last_reason = i
+                    code = _strip_strings(line.split("//", 1)[0])
+                    if UNSAFE_MARK.search(code) and i - last_reason > UNSAFE_REASON_REACH:
+                        errors.append(f"{rel(p)}:{i + 1}: `unsafe` without an `// unsafe:` reason in the "
+                                      f"{UNSAFE_REASON_REACH} lines above — say why it holds")
+            else:
+                for line in lines:
+                    counts[module] = counts.get(module, 0) + len(UNSAFE_API.findall(line.split("//", 1)[0]))
+    counts = {k: v for k, v in counts.items() if v > 0}
+    base = read_baseline("memory-safety")
+    if rebaseline:
+        write_baseline("memory-safety", "unsafe-API spellings per module not yet strict (only goes down)",
+                       {k: min(v, base.get(k, v)) for k, v in counts.items()})
+        return errors
+    for module, n in sorted(counts.items()):
+        cap = base.get(module, 0)
+        if n > cap:
+            errors.append(f"{module}: {n} unsafe-API uses, cap {cap} — use Span/RawSpan or a safe API, or mark the "
+                          f"module strict")
+        elif n < cap:
+            errors.append(f"{module}: {n} unsafe-API uses, cap {cap} — lower the cap: "
+                          f"python3 Scripts/agent-rules.py memory-safety --rebaseline")
+    for module, cap in sorted(base.items()):
+        if module not in counts and cap > 0:
+            errors.append(f"{module}: 0 unsafe-API uses, cap {cap} — lower the cap: "
+                          f"python3 Scripts/agent-rules.py memory-safety --rebaseline")
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -600,6 +684,7 @@ CHECKS = {
     "unsafe-kept": check_unsafe_kept,
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
+    "memory-safety": check_memory_safety,
 }
 
 
