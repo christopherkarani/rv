@@ -121,7 +121,7 @@ struct ClientHelloFuzzTests {
                 failures.append("checkSNI admitted the second entry for \(host)")
             }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     @Test(.timeLimit(.minutes(2)))
@@ -137,7 +137,7 @@ struct ClientHelloFuzzTests {
             let broken = Self.violations(parsing: bytes)
             if broken.isEmpty == false { failures.append("\(broken) \(FuzzMutator.describe(bytes))") }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     /// The record reader as `tunnel` drives it: some bytes arrived with the
@@ -168,7 +168,7 @@ struct ClientHelloFuzzTests {
                 failures.append("record reader returned \(record.count) bytes \(FuzzMutator.describe(bytes))")
             }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     @Test(.timeLimit(.minutes(2)))
@@ -197,6 +197,6 @@ struct ClientHelloFuzzTests {
                 }
             }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 }

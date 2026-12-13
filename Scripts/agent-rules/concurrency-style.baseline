@@ -1,5 +1,5 @@
 # Foundation locks, queue-as-lock and @unchecked Box classes in Sources (only goes down)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
-box-class 4
+box-class 0
 dispatch-sync 17
-nslock 39
+nslock 29

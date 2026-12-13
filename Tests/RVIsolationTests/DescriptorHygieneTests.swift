@@ -22,7 +22,7 @@ struct DescriptorHygieneTests {
         let outside = tree.siblingURL.appendingPathComponent("ambient-file")
         var held = try OwnedDescriptors.file(outside, bytes: Array("PARENT".utf8))
         defer { held.release() }
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let report = try await runProbe(
             tree,
             io: .discard,
@@ -39,7 +39,7 @@ struct DescriptorHygieneTests {
         var held = try OwnedDescriptors.makeSocketPair()
         defer { held.release() }
         try held.proveParentCanTransfer("Z")
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let report = try await runProbe(tree, io: .discard, checks: held.checks(label: "socket"))
         report.expectClosed("socket")
         #expect(held.peerReceived("C") == false)
@@ -51,7 +51,7 @@ struct DescriptorHygieneTests {
         var held = try OwnedDescriptors.makePipe()
         defer { held.release() }
         try held.proveParentCanTransfer("Z")
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let report = try await runProbe(tree, io: .discard, checks: held.checks(label: "pipe"))
         report.expectClosed("pipe")
         #expect(held.peerReceived("C") == false)
@@ -69,7 +69,7 @@ struct DescriptorHygieneTests {
             socket.release()
             pipe.release()
         }
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let checks = file.checks(label: "file") + socket.checks(label: "socket")
             + pipe.checks(label: "pipe") + ["handshake:3"]
         let report = try await runProbe(tree, io: .discard, checks: checks)
@@ -86,7 +86,7 @@ struct DescriptorHygieneTests {
     @Test func inheritedStandardIOMatchesParent() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let parent = try stdioIdentities()
         let report = try await runProbe(tree, io: .inherit, checks: ["handshake:3"])
         #expect(report.stdio[0] == parent[0])
@@ -101,7 +101,7 @@ struct DescriptorHygieneTests {
     @Test func discardedStandardIOIsNullDevice() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let nullFD = open("/dev/null", O_RDWR | O_CLOEXEC)
         try #require(nullFD >= 0)
         defer { close(nullFD) }
@@ -124,7 +124,7 @@ struct DescriptorHygieneTests {
     @Test func pseudoTerminalStandardIOIsTheSlaveAndDoesNotLeakParentDescriptors() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let outside = tree.siblingURL.appendingPathComponent("pty-ambient")
         var held = try OwnedDescriptors.file(outside, bytes: Array("PARENT".utf8))
         var fillers: [Int32] = []
@@ -161,7 +161,7 @@ struct DescriptorHygieneTests {
     @Test func innerExecutableDoesNotKeepHandshakeDescriptor() async throws {
         let tree = try ContainmentTree()
         defer { tree.tearDown() }
-        guard try await macOSContainedLaunch(tree) else { return }
+        try await requireMacOSContainedLaunch(tree)
         let report = try await runProbe(tree, io: .discard, checks: ["handshake:3"])
         report.expectClosed("handshake", errno: EBADF)
         #expect(report.openFDs.contains(3) == false)
@@ -475,22 +475,22 @@ private struct OwnedDescriptors {
     }
 }
 
-private func macOSContainedLaunch(_ tree: ContainmentTree) async throws -> Bool {
+/// Returns on macOS. Elsewhere it checks that the contained launch is
+/// refused, then cancels the test: the probe itself needs the macOS cage.
+private func requireMacOSContainedLaunch(_ tree: ContainmentTree) async throws {
     #if os(macOS)
     _ = tree
-    return true
     #else
     let command = try #require(IsolatedCommand(executable: "/bin/true"))
     switch await IsolationBackends.applyOffPool(tree.contained, command: command) {
     case .failure(.containedGuaranteesUnsupported):
-        return false
+        break
     case .failure(let error):
         Issue.record("Linux contained launch must be refused, got \(error)")
-        return false
     case .success(let run):
         Issue.record("Linux contained launch must be refused, got exit \(run.exitStatus)")
-        return false
     }
+    try Test.cancel("the descriptor probe needs the macOS cage; this host refused the contained launch")
     #endif
 }
 
