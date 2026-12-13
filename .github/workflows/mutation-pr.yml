@@ -25,10 +25,13 @@ concurrency:
 
 env:
   OPERATORS: deny-to-allow,indeterminate-to-allow,drop-early-return,negate-guard
-  # Mutants per shard that fit the cap: ~13 min warm build and baseline,
-  # then ~2.5 min each.
+  # Mutants per shard that fit the cap: 10-20 min warm build and baseline
+  # (runner load), then ~2.5 min each. One shard per module: every extra
+  # shard takes a hosted-runner slot that other PRs' blocking jobs queue
+  # behind (measured on #788: the trial's own `swift test` queued while its
+  # shards ran). Nightly judges what the cap leaves.
   PER_SHARD: "3"
-  MAX_SHARDS: "4"
+  MAX_SHARDS: "1"
 
 jobs:
   plan:

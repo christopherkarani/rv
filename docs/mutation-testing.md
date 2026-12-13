@@ -13,8 +13,8 @@ It runs nightly in `.github/workflows/mutation.yml` and on demand
 
 A pull request that changes RVEngine or RVPacks Swift runs
 `.github/workflows/mutation-pr.yml`: the four fail-closed operators on the
-lines it changed (`--changed-since HEAD^1` on the merge commit), split into
-at most four shards of about three mutants each. A **new survivor** fails
+lines it changed (`--changed-since HEAD^1` on the merge commit), in one job
+per module (more shards would take runner slots other PRs queue for). A **new survivor** fails
 the check with an `::error` annotation at its line; a survivor the latest
 nightly report already lists (same file, operator and text, any line) is
 known and does not.
