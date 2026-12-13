@@ -174,7 +174,7 @@ enum HookProofProcess {
         unsafe posix_spawn_file_actions_adddup2(&actions, errors[1], 2)
         unsafe posix_spawnattr_setpgroup(&attributes, 0)
         #if canImport(Darwin)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
         #else
         unsafe posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP))
         #endif

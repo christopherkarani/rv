@@ -40,7 +40,7 @@ public struct HookProofNonce: Equatable, Sendable {
     /// they are logged like any other call (never hidden by mistake).
     public static func issue(configDirectory: URL, now: Date = Date()) throws -> HookProofNonce {
         var generator = SystemRandomNumberGenerator()
-        let value = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255, using: &generator)) }.joined()
+        let value = (0..<32).map { _ in UInt8.random(in: 0...255, using: &generator).paddedDigits(width: 2, radix: 16) }.joined()
         let expires = now.addingTimeInterval(lifetime)
         let nonce = HookProofNonce(value: value, expires: expires, file: file(in: configDirectory))
         try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)

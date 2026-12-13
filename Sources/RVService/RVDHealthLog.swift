@@ -114,7 +114,8 @@ public struct RVDHealthLog: Sendable {
 
     private static func systemOpen(_ path: String, _ flags: Int32, _ mode: mode_t) -> Int32 {
         #if canImport(Darwin)
-        Darwin.open(path, flags, mode)
+        // unsafe: open get String arguments as C strings that live for the call.
+        unsafe Darwin.open(path, flags, mode)
         #else
         // unsafe: open gets String arguments as C strings that live for the call.
         unsafe Glibc.open(path, flags, mode)

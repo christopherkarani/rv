@@ -5,7 +5,9 @@ import RVIPC
 import RVIsolation
 import Synchronization
 import RVXPC
-@preconcurrency import XPC
+// unsafe: libxpc predates Sendable annotations; xpc objects are reference-counted and safe to
+// use from any thread, which is all the preconcurrency import assumes.
+@unsafe @preconcurrency import XPC
 
 /// rvd side of the action-approval host RPCs (create / status / consume /
 /// cancel). Mirrors `XPCWorkspaceHostBridge`: every authority-bearing
@@ -18,7 +20,10 @@ enum XPCActionApprovalBridge {
     /// including malformed or unauthorized messages (which must not fall
     /// through to generic IPC dispatch).
     static func handles(_ message: xpc_object_t) -> Bool {
-        xpc_dictionary_get_value(message, HostActionApprovalWire.createKey) != nil
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        unsafe xpc_dictionary_get_value(message, HostActionApprovalWire.createKey) != nil
             || xpc_dictionary_get_value(message, HostActionApprovalWire.statusKey) != nil
             || xpc_dictionary_get_value(message, HostActionApprovalWire.consumeKey) != nil
             || xpc_dictionary_get_value(message, HostActionApprovalWire.cancelKey) != nil
@@ -80,9 +85,11 @@ enum XPCActionApprovalBridge {
 
     private static func body(_ message: xpc_object_t, key: String) -> Data? {
         var size = 0
-        guard let pointer = xpc_dictionary_get_data(message, key, &size),
+        // unsafe: `&size` points at a local; xpc_dictionary_get_data's pointer stays valid while the message
+        // lives and is copied into Data at once, with the size xpc reported.
+        guard let pointer = unsafe xpc_dictionary_get_data(message, key, &size),
               size <= HostActionApprovalWire.maxBodyBytes else { return nil }
-        return Data(bytes: pointer, count: size)
+        return unsafe Data(bytes: pointer, count: size)
     }
 }
 #endif

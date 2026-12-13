@@ -192,7 +192,9 @@ public enum RVDStateMarker {
     private enum Glue {
         static func read(_ fd: Int32, _ buffer: UnsafeMutableRawPointer?, _ count: Int) -> Int {
             #if canImport(Darwin)
-            Darwin.read(fd, buffer, count)
+            // unsafe: thin read(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
+            // the call.
+            unsafe Darwin.read(fd, buffer, count)
             #else
             // unsafe: thin read(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
             // the call.
@@ -202,7 +204,9 @@ public enum RVDStateMarker {
 
         static func write(_ fd: Int32, _ buffer: UnsafeRawPointer?, _ count: Int) -> Int {
             #if canImport(Darwin)
-            Darwin.write(fd, buffer, count)
+            // unsafe: thin write(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
+            // the call.
+            unsafe Darwin.write(fd, buffer, count)
             #else
             // unsafe: thin write(2) wrapper; callers pass a buffer of at least `count` bytes that lives for
             // the call.

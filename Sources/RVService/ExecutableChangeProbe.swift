@@ -78,10 +78,11 @@ final class ExecutableChangeProbe: Sendable {
     #if canImport(Darwin)
     private static func rawExecutablePath() -> String? {
         var size: UInt32 = 0
-        _ = _NSGetExecutablePath(nil, &size)
+        // unsafe: `&` passes pointers to locals (`buffer`, `size`) that outlive the call.
+        _ = unsafe _NSGetExecutablePath(nil, &size)
         guard size > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: Int(size) + 1)
-        guard _NSGetExecutablePath(&buffer, &size) == 0 else { return nil }
+        guard unsafe _NSGetExecutablePath(&buffer, &size) == 0 else { return nil }
         let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return String(decoding: bytes, as: UTF8.self)
     }
