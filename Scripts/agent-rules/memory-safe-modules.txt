@@ -6,5 +6,6 @@ RVGlance
 RVMCP
 RVPacks
 RVPresentation
+RVService
 RVTUI
 RVTerm

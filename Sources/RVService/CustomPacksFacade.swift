@@ -86,13 +86,15 @@ public enum CustomPacksFacade {
         } catch {
             throw NewPackError.unwritable(path: folder.path)
         }
-        let fd = open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        // unsafe: open gets String arguments as C strings that live for the call; buffer pointers are used
+        // only inside their closure, with the buffer's own count.
+        let fd = unsafe open(file.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else {
             throw errno == EEXIST ? NewPackError.exists(path: file.path) : NewPackError.unwritable(path: file.path)
         }
         defer { close(fd) }
         let bytes = Array(starter(stem: name, id: id).utf8)
-        let written = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        let written = bytes.withUnsafeBytes { unsafe write(fd, $0.baseAddress, $0.count) }
         guard written == bytes.count else { throw NewPackError.unwritable(path: file.path) }
         return (id, file.path)
     }

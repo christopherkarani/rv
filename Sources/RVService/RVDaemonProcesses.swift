@@ -18,11 +18,13 @@ package func runningRVDaemonPIDs() -> Set<Int32>? {
     guard estimate > 0 else { return nil }
     let stride = MemoryLayout<pid_t>.stride
     var all = [pid_t](repeating: 0, count: Int(estimate) / stride + 64)
-    let bytes = all.withUnsafeMutableBytes { proc_listpids(UInt32(PROC_UID_ONLY), uid, $0.baseAddress, Int32($0.count)) }
+    // unsafe: `&` passes pointers to locals (`name`) that outlive the call; buffer pointers are used only
+    // inside their closure, with the buffer's own count.
+    let bytes = all.withUnsafeMutableBytes { unsafe proc_listpids(UInt32(PROC_UID_ONLY), uid, $0.baseAddress, Int32($0.count)) }
     guard bytes > 0 else { return nil }
     for pid in all.prefix(min(Int(bytes) / stride, all.count)) where pid > 0 {
         var name = [CChar](repeating: 0, count: 64)
-        guard proc_name(pid, &name, UInt32(name.count)) > 0 else { continue }
+        guard unsafe proc_name(pid, &name, UInt32(name.count)) > 0 else { continue }
         if String(cString: name) == "rvd" { pids.insert(pid) }
     }
     #else

@@ -117,9 +117,10 @@ package struct UnixChkpwdChecker: OwnerPasswordChecking {
         #endif
         Thread.detachNewThread {
             var blocked = sigset_t()
-            sigemptyset(&blocked)
-            sigaddset(&blocked, SIGPIPE)
-            pthread_sigmask(SIG_BLOCK, &blocked, nil)
+            // unsafe: `&` passes pointers to locals (`blocked`) that outlive the call.
+            unsafe sigemptyset(&blocked)
+            unsafe sigaddset(&blocked, SIGPIPE)
+            unsafe pthread_sigmask(SIG_BLOCK, &blocked, nil)
             try? writer.write(contentsOf: payload)
             try? writer.close()
         }
@@ -156,8 +157,7 @@ package struct UnixChkpwdChecker: OwnerPasswordChecking {
     }
 
     static func userName() -> String? {
-        guard let entry = getpwuid(getuid()), let name = entry.pointee.pw_name else { return nil }
-        let user = String(cString: name)
+        guard let user = UserRecord(uid: getuid())?.name else { return nil }
         return user.isEmpty ? nil : user
     }
 }

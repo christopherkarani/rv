@@ -40,9 +40,11 @@ enum UnixFrameIO {
         var data = Data(count: count)
         var offset = 0
         while offset < count {
-            let n = data.withUnsafeMutableBytes { buf -> Int in
+            // unsafe: `base + offset` stays inside the buffer because the loop runs only while offset <
+            // count, and the closure's buffer outlives the syscall.
+            let n = unsafe data.withUnsafeMutableBytes { buf -> Int in
                 guard let base = buf.baseAddress else { return -1 }
-                return Glibc.recv(fd, base + offset, count - offset, 0)
+                return unsafe Glibc.recv(fd, base + offset, count - offset, 0)
             }
             if n < 0 {
                 if errno == EINTR { continue }
@@ -56,10 +58,12 @@ enum UnixFrameIO {
 
     static func sendAll(fd: Int32, data: Data) throws {
         var offset = 0
-        try data.withUnsafeBytes { buf in
+        // unsafe: `base + offset` stays inside the buffer because the loop runs only while offset < count,
+        // and the closure's buffer outlives the syscall.
+        unsafe try data.withUnsafeBytes { buf in
             guard let base = buf.baseAddress else { throw UnixFrameError.eof }
             while offset < data.count {
-                let n = Glibc.send(fd, base + offset, data.count - offset, Int32(MSG_NOSIGNAL))
+                let n = unsafe Glibc.send(fd, base + offset, data.count - offset, Int32(MSG_NOSIGNAL))
                 if n < 0 {
                     if errno == EINTR { continue }
                     throw UnixFrameError.eof
@@ -79,8 +83,10 @@ enum UnixFrameIO {
         }
         path.withCString { cString in
             withUnsafeMutablePointer(to: &addr.sun_path) { sunPath in
-                let dest = UnsafeMutableRawPointer(sunPath).assumingMemoryBound(to: CChar.self)
-                _ = Glibc.strncpy(dest, cString, maxPath - 1)
+                // unsafe: the guard above ensures path bytes + NUL fit in sun_path, and strncpy copies at
+                // most maxPath - 1 bytes into the zeroed sun_path, so it stays in bounds and NUL-terminated.
+                let dest = unsafe UnsafeMutableRawPointer(sunPath).assumingMemoryBound(to: CChar.self)
+                _ = unsafe Glibc.strncpy(dest, cString, maxPath - 1)
             }
         }
         return addr
@@ -143,8 +149,10 @@ public final class UnixEvaluateListener: Sendable {
         let fd = try UnixFrameIO.openStream()
         var addr = try UnixFrameIO.sockaddr(path: socketURL.path)
         let bindOK = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Glibc.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            // unsafe: sockaddr_un is layout-compatible with sockaddr for bind(2); the rebound pointer is used
+            // only inside the closure with the true struct size.
+            unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                unsafe Glibc.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard bindOK == 0 else {
@@ -315,8 +323,10 @@ final class UnixEvaluateClient {
         let sock = try UnixFrameIO.openStream()
         var addr = try UnixFrameIO.sockaddr(path: path)
         let ok = withUnsafePointer(to: &addr) { ptr in
-            ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Glibc.connect(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            // unsafe: sockaddr_un is layout-compatible with sockaddr for connect(2); the rebound pointer is
+            // used only inside the closure with the true struct size.
+            unsafe ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                unsafe Glibc.connect(sock, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard ok == 0 else {

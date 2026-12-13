@@ -76,13 +76,15 @@ public final class UnixServiceConnection: Sendable {
             throw TransportFailure.noSocketPath
         }
         withUnsafeMutableBytes(of: &address.sun_path) { raw in
-            raw.copyBytes(from: path.utf8)
-            raw[path.utf8.count] = 0
+            // unsafe: the guard above ensures path.utf8.count < sun_path capacity, so the copy and the NUL at
+            // index count stay in bounds; sockaddr_un is layout-compatible with sockaddr for connect(2).
+            unsafe raw.copyBytes(from: path.utf8)
+            unsafe raw[path.utf8.count] = 0
         }
         setTimeouts(fd, milliseconds: connectTimeoutMs)
         let connected = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                unsafe Glibc.connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
         guard connected == 0 else {
@@ -102,7 +104,8 @@ public final class UnixServiceConnection: Sendable {
     public static func isSiblingDaemon(_ fd: Int32) -> Bool {
         var credentials = PeerCredentials()
         var length = socklen_t(MemoryLayout<PeerCredentials>.size)
-        guard getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0,
+        // unsafe: `&` passes pointers to locals (`credentials`, `length`) that outlive the call.
+        guard unsafe getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0,
               length == socklen_t(MemoryLayout<PeerCredentials>.size),
               credentials.pid > 0, credentials.uid == geteuid()
         else { return false }
@@ -124,34 +127,42 @@ public final class UnixServiceConnection: Sendable {
 
     private static func resolvedLink(_ path: String) -> String? {
         var buffer = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-        let count = readlink(path, &buffer, Int(PATH_MAX))
+        // unsafe: readlink gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`buffer`) that outlive the call.
+        let count = unsafe readlink(path, &buffer, Int(PATH_MAX))
         guard count > 0, count < Int(PATH_MAX) else { return nil }
         buffer[count] = 0
         return String(cString: buffer)
     }
 
     private static func realPath(_ path: String) -> String? {
-        guard let resolved = realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        // unsafe: realpath gets String arguments as C strings that live for the call; C strings are copied
+        // into a String at once; memory the C call malloc'd is freed once, after the copy.
+        guard let resolved = unsafe realpath(path, nil) else { return nil }
+        defer { unsafe free(resolved) }
+        return unsafe String(cString: resolved)
     }
 
     private static func setTimeouts(_ fd: Int32, milliseconds: Int) {
         var value = timeval(tv_sec: milliseconds / 1000, tv_usec: Int((milliseconds % 1000) * 1000))
-        _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
-        _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
+        // unsafe: `&` passes pointers to locals (`value`) that outlive the call.
+        _ = unsafe setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
+        _ = unsafe setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &value, socklen_t(MemoryLayout<timeval>.size))
     }
 
     private static func writeFrame(_ fd: Int32, _ body: Data) throws {
         guard body.count <= maxFrameBytes else { throw TransportFailure.frameTooLarge }
         let length = UInt32(body.count).bigEndian
-        var frame = Data(withUnsafeBytes(of: length) { Data($0) })
+        // unsafe: `base + offset` stays inside the buffer because the loop runs only while offset < count,
+        // and the closure's buffer outlives the syscall; the length prefix is copied out of a local before
+        // the closure returns.
+        var frame = Data(withUnsafeBytes(of: length) { unsafe Data($0) })
         frame.append(body)
-        try frame.withUnsafeBytes { raw in
+        unsafe try frame.withUnsafeBytes { raw in
             var offset = 0
             while offset < raw.count {
                 guard let base = raw.baseAddress else { throw TransportFailure.io(EINVAL) }
-                let written = Glibc.send(fd, base + offset, raw.count - offset, Int32(MSG_NOSIGNAL))
+                let written = unsafe Glibc.send(fd, base + offset, raw.count - offset, Int32(MSG_NOSIGNAL))
                 if written < 0, errno == EINTR { continue }
                 guard written > 0 else { throw TransportFailure.io(written < 0 ? errno : ECONNRESET) }
                 offset += written
@@ -161,7 +172,8 @@ public final class UnixServiceConnection: Sendable {
 
     private static func readFrame(_ fd: Int32) throws -> Data {
         let header = try readExact(fd, 4)
-        let length = header.withUnsafeBytes { UInt32(bigEndian: $0.loadUnaligned(as: UInt32.self)) }
+        // Big-endian length prefix; readExact returned exactly 4 bytes.
+        let length = header.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         guard length > 0, Int(length) <= maxFrameBytes else { throw TransportFailure.frameTooLarge }
         return try readExact(fd, Int(length))
     }
@@ -169,10 +181,12 @@ public final class UnixServiceConnection: Sendable {
     private static func readExact(_ fd: Int32, _ count: Int) throws -> Data {
         var data = Data(count: count)
         var offset = 0
-        try data.withUnsafeMutableBytes { raw in
+        // unsafe: `base + offset` stays inside the buffer because the loop runs only while offset < count,
+        // and the closure's buffer outlives the syscall.
+        unsafe try data.withUnsafeMutableBytes { raw in
             while offset < count {
                 guard let base = raw.baseAddress else { throw TransportFailure.io(EINVAL) }
-                let got = recv(fd, base + offset, count - offset, 0)
+                let got = unsafe recv(fd, base + offset, count - offset, 0)
                 if got < 0, errno == EINTR { continue }
                 // EOF leaves errno untouched: report it as a reset, never a stale value.
                 guard got > 0 else { throw TransportFailure.io(got < 0 ? errno : ECONNRESET) }

@@ -772,14 +772,18 @@ enum PackageScriptGate {
         let lexical = URL(fileURLWithPath: cwd, isDirectory: true).standardized.path
         guard let physical = realPath(cwd), realPath(lexical) == physical else { return nil }
         var info = stat()
-        guard stat(physical, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
+        // unsafe: stat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        guard unsafe stat(physical, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return nil }
         return physical
     }
 
     private static func realPath(_ path: String) -> String? {
-        guard let resolved = realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        // unsafe: realpath gets String arguments as C strings that live for the call; C strings are copied
+        // into a String at once; memory the C call malloc'd is freed once, after the copy.
+        guard let resolved = unsafe realpath(path, nil) else { return nil }
+        defer { unsafe free(resolved) }
+        return unsafe String(cString: resolved)
     }
 
     private enum Entry { case present, absent, unknown }
@@ -788,7 +792,9 @@ enum PackageScriptGate {
     /// path component that is not a directory, any other error).
     private static func entry(_ path: String) -> Entry {
         var info = stat()
-        if stat(path, &info) == 0 { return .present }
+        // unsafe: stat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`info`) that outlive the call.
+        if unsafe stat(path, &info) == 0 { return .present }
         return errno == ENOENT ? .absent : .unknown
     }
 

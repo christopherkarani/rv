@@ -16,7 +16,9 @@ struct FileIdentity: Sendable, Equatable {
 
     static func read(path: String) -> FileIdentity? {
         var status = stat()
-        guard stat(path, &status) == 0 else { return nil }
+        // unsafe: stat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`status`) that outlive the call.
+        guard unsafe stat(path, &status) == 0 else { return nil }
         #if canImport(Darwin)
         let modified = status.st_mtimespec
         #else
@@ -66,18 +68,21 @@ final class ExecutableChangeProbe: Sendable {
 
     private static func resolvedExecutablePath() -> String? {
         guard let raw = rawExecutablePath() else { return nil }
-        guard let resolved = realpath(raw, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        // unsafe: realpath gets String arguments as C strings that live for the call; C strings are copied
+        // into a String at once; memory the C call malloc'd is freed once, after the copy.
+        guard let resolved = unsafe realpath(raw, nil) else { return nil }
+        defer { unsafe free(resolved) }
+        return unsafe String(cString: resolved)
     }
 
     #if canImport(Darwin)
     private static func rawExecutablePath() -> String? {
         var size: UInt32 = 0
-        _ = _NSGetExecutablePath(nil, &size)
+        // unsafe: `&` passes pointers to locals (`buffer`, `size`) that outlive the call.
+        _ = unsafe _NSGetExecutablePath(nil, &size)
         guard size > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: Int(size) + 1)
-        guard _NSGetExecutablePath(&buffer, &size) == 0 else { return nil }
+        guard unsafe _NSGetExecutablePath(&buffer, &size) == 0 else { return nil }
         let bytes = buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
         return String(decoding: bytes, as: UTF8.self)
     }

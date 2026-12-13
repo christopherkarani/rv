@@ -121,14 +121,18 @@ public enum UnixSocketPath {
 
     /// `getenv`, not `ProcessInfo.environment` (Darwin caches the snapshot).
     private static func liveXDGRuntimeDir() -> String? {
-        guard let pointer = getenv("XDG_RUNTIME_DIR") else { return nil }
-        return String(cString: pointer)
+        // unsafe: getenv gets String arguments as C strings that live for the call; C strings are copied into
+        // a String at once.
+        guard let pointer = unsafe getenv("XDG_RUNTIME_DIR") else { return nil }
+        return unsafe String(cString: pointer)
     }
 
     /// `getenv`, not `ProcessInfo.environment` (Darwin caches the snapshot).
     private static func liveHomeDirectory() -> String? {
-        guard let pointer = getenv("HOME") else { return nil }
-        return String(cString: pointer)
+        // unsafe: getenv gets String arguments as C strings that live for the call; C strings are copied into
+        // a String at once.
+        guard let pointer = unsafe getenv("HOME") else { return nil }
+        return unsafe String(cString: pointer)
     }
 
     /// Prepares the socket's parents, then unlinks a stale socket.
@@ -181,7 +185,8 @@ public enum UnixSocketPath {
         guard xdgRuntimeDir == nil, uid != 0 else { return nil }
         let directory = "\(userRuntimeRoot)/\(uid)"
         guard lstatKind(directory) == nil else { return nil }
-        if lstatKind(userRuntimeRoot) != nil, access(userRuntimeRoot, W_OK | X_OK) == 0 { return nil }
+        // unsafe: access gets String arguments as C strings that live for the call.
+        if lstatKind(userRuntimeRoot) != nil, unsafe access(userRuntimeRoot, W_OK | X_OK) == 0 { return nil }
         return directory
     }
 
@@ -202,16 +207,17 @@ public enum UnixSocketPath {
     private static func prepareUserRuntimeDirectory(_ url: URL, root: String, uid: UInt32) throws {
         if lstatKind(url.path) == nil {
             if lstatKind(root) == nil, uid == 0 {
-                if mkdir(root, 0o755) == 0 {
+                // unsafe: chmod, mkdir get String arguments as C strings that live for the call.
+                if unsafe mkdir(root, 0o755) == 0 {
                     // mkdir's mode passes through the umask: root's 077
                     // would leave /run/user 0700, which no other account
                     // could search for its own directory.
-                    guard chmod(root, 0o755) == 0 else { throw UnixSocketPathError.permission }
+                    guard unsafe chmod(root, 0o755) == 0 else { throw UnixSocketPathError.permission }
                 } else {
                     guard errno == EEXIST else { throw UnixSocketPathError.permission }
                 }
             }
-            guard mkdir(url.path, 0o700) == 0 || errno == EEXIST else { throw UnixSocketPathError.permission }
+            guard unsafe mkdir(url.path, 0o700) == 0 || errno == EEXIST else { throw UnixSocketPathError.permission }
         }
         guard lstatKind(url.path) == UInt32(S_IFDIR) else { throw UnixSocketPathError.permission }
         try prepareBaseDirectory(url)
@@ -231,7 +237,9 @@ public enum UnixSocketPath {
     ) -> UserRuntimeDirectoryProblem {
         let make = "install -d -m 0700 -o \(uid) \(directory)"
         var status = stat()
-        guard lstat(directory, &status) == 0 else {
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`status`) that outlive the call.
+        guard unsafe lstat(directory, &status) == 0 else {
             return unexaminableUserRuntimeDirectoryProblem(directory, userRuntimeRoot: root, uid: uid, error: errno)
         }
         let kind = UInt32(status.st_mode) & UInt32(S_IFMT)
@@ -282,7 +290,8 @@ public enum UnixSocketPath {
                 fix: "as root, chmod go+x \(blocked), then, if \(directory) does not exist, \(make)")
         default:
             return UserRuntimeDirectoryProblem(
-                reason: "\(directory) cannot be examined (\(String(cString: strerror(error))))",
+                // unsafe: C strings are copied into a String at once; strerror's text is copied at once.
+                reason: unsafe "\(directory) cannot be examined (\(String(cString: strerror(error))))",
                 fix: "as root, \(make)")
         }
     }
@@ -293,14 +302,17 @@ public enum UnixSocketPath {
         var prefix = ""
         for component in path.split(separator: "/").dropLast() {
             prefix += "/\(component)"
-            if access(prefix, X_OK) != 0 { return prefix }
+            // unsafe: access gets String arguments as C strings that live for the call.
+            if unsafe access(prefix, X_OK) != 0 { return prefix }
         }
         return nil
     }
 
     private static func lstatKind(_ path: String) -> UInt32? {
         var status = stat()
-        guard lstat(path, &status) == 0 else { return nil }
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`status`) that outlive the call.
+        guard unsafe lstat(path, &status) == 0 else { return nil }
         return UInt32(status.st_mode) & UInt32(S_IFMT)
     }
 
@@ -320,7 +332,9 @@ public enum UnixSocketPath {
 
     private static func fileType(at url: URL) -> FileKind {
         var status = stat()
-        guard lstat(url.path, &status) == 0 else { return .absent }
+        // unsafe: lstat gets String arguments as C strings that live for the call; `&` passes pointers to
+        // locals (`status`) that outlive the call.
+        guard unsafe lstat(url.path, &status) == 0 else { return .absent }
         let mode = UInt32(status.st_mode)
         if mode & UInt32(S_IFMT) == UInt32(S_IFSOCK) { return .socket }
         if mode & UInt32(S_IFMT) == UInt32(S_IFLNK) { return .symlink }
@@ -366,7 +380,8 @@ public enum UnixSocketPath {
     /// Any other pre-existing base is tightened to 0700, same as one we create.
     private static func prepareBaseDirectory(_ url: URL) throws {
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+        // unsafe: `&` passes pointers to locals (`isDirectory`) that outlive the call.
+        guard unsafe FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             try createOwnerOnlyDirectory(url)
             return
         }
