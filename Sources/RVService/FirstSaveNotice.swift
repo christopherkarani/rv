@@ -50,9 +50,8 @@ package enum FirstSaveNotice {
     /// Starts `process` without waiting, holding it until it exits so
     /// nothing is torn down while it runs.
     package static func run(_ process: Process) {
-        let held = Held(process)
         let key = ObjectIdentifier(process)
-        running.withLock { $0[key] = held }
+        running.withLock { $0[key] = process }
         process.terminationHandler = { finished in
             _ = running.withLock { $0.removeValue(forKey: ObjectIdentifier(finished)) }
         }
@@ -72,11 +71,6 @@ package enum FirstSaveNotice {
     static let postsSystemNotifications = false
     #endif
 
-    /// A started process, held from its start to its exit.
-    private final class Held: @unchecked Sendable {
-        let process: Process
-        init(_ process: Process) { self.process = process }
-    }
-
-    private static let running = Mutex<[ObjectIdentifier: Held]>([:])
+    /// Started processes, each held from its start to its exit.
+    private static let running = Mutex<[ObjectIdentifier: Process]>([:])
 }

@@ -154,6 +154,11 @@ check_value_types() {
   #            an AnyObject protocol, as SecretPlaceholderGroup is.
   #   rv-mcp-probe GatewaySink — the secrets gateway's `SecretResponseSink`
   #            is an `AnyObject` protocol, so the probe's sink is a class.
+  #   RVDomain/SharedState.swift Locked and OneShot — the two shared-state
+  #            primitives (a Mutex, and a Mutex plus a semaphore) that
+  #            escaping callbacks and worker threads share by reference;
+  #            a copy would be a second lock guarding nothing. Every other
+  #            RVDomain type stays a value.
   #   RVJudgePool — the judge pool's process edge (supervisor queue and
   #            timer, worker processes and their pipes, the libxpc listener
   #            and client), mirroring RVService. Its routing logic, PoolCore,
@@ -181,7 +186,7 @@ check_value_types() {
     | grep -v 'Sources/RVMCP/MCPLaunchEnd.swift:[0-9]*:final class MCPLaunchEnd: Sendable' \
     | grep -v 'Sources/RVMCP/MCPApprovals.swift:[0-9]*:public final class MCPShownCodes: Sendable' \
     | grep -v 'Sources/RVIPC/LiveEventFeed.swift:[0-9]*:private final class LiveFeedOnce: Sendable' \
-    | grep -v 'Sources/RVCLI/Keep/KeepClipboardMac.swift:[0-9]*:private final class PasteboardStamp: @unchecked Sendable' \
+    | grep -vE 'Sources/RVDomain/SharedState.swift:[0-9]+:public final class (Locked|OneShot)<Value: Sendable>: Sendable \{' \
     | grep -v 'Sources/rv-mcp-signal-probe/main.swift:.*final class Count' \
     | grep -v 'Sources/rv-mcp-probe/main.swift:.*final class GatewaySink: SecretResponseSink' \
     | grep -v 'Sources/RVMCP/CustodianSocketClient.swift:' \

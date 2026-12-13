@@ -6,15 +6,6 @@ import Glibc
 import Foundation
 import Synchronization
 
-/// Retains `object` until every call wedged at retain time has
-/// returned. Used when a clock stop returns while a worker may still be
-/// inside a call that uses `object`: releasing a directory enumerator
-/// while `nextObject` is inside `getattrlistbulk` would free it under
-/// the call.
-func diskImageRetainAcrossPark(_ object: AnyObject) {
-    DiskImageSyscallPool.shared.retainAcrossWedged(object)
-}
-
 /// How quickly a stop that arms during a call (the shared cancel clock
 /// has no wake-up of its own) is noticed. Completion wakes the waiter at
 /// once; this only bounds the wait for a stop that arrives mid-call.
