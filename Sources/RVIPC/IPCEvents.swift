@@ -190,7 +190,8 @@ public enum LiveTool: String, Sendable, Equatable, Codable {
     case write = "Write"
 }
 
-/// One hook decision. Redacted the way rvd's local records are: no
+/// One hook decision as the live feed shows it: the verdict (`LiveVerdict`)
+/// plus redacted context. Redacted the way rvd's local records are: no
 /// credential-shaped tokens, `$HOME` shown as `~`, control characters
 /// flattened, text capped (`maxTextBytes`). Shell decisions carry
 /// `command`; file decisions carry `path`.

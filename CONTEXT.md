@@ -2,6 +2,20 @@
 
 Terms the code and reviews use with one meaning. Add a term when a module is named after it.
 
+## Verdicts
+
+**Decision** — the evaluate door's verdict: allow, deny (with a rule id and reason) or indeterminate (with a reason). Never ask. An unknown command that scanned clean is allow; a scan that could not finish is indeterminate. Every other type below feeds a `Decision`, answers a person's question, or records one. `Decision`.
+
+**Hard policy decision** — the action door's deterministic verdict before any review: hard allow, hard deny, mandatory human, or review-eligible with a fallback deny. Its ask zones are why it is not a `Decision`; projecting it onto one turns an ask into a deny. `HardPolicyDecision`, `BoundReview`.
+
+**Human answer** — a person's answer to one waiting request: allow once, or deny. The agent door and the IPC `pendingResolve` method take the same two answers. `AgentHumanDecision` (`PendingResolveDecision` on the wire).
+
+**Approval decision** — a person's answer as the pending-approval ledger records it: a human answer, or create a rule. The agent door refuses create-rule. `ApprovalDecision`.
+
+**Review advice** — what an action reviewer suggests: allow, deny or abstain, with a confidence. Advice, not a verdict; it counts only in the review-eligible zone. `ReviewDecision`.
+
+**Audit decision** — what an audit record says happened: allowed, denied, pending, failed or info. Every event kind carries one, including events that are not verdicts. `AuditDecision`.
+
 ## Secrets
 
 **Secret definition** — one entry in `secrets.json` (or imported from a Varlock schema): a name, a **source** (where the value is read), a **delivery** (how it reaches a runtime), and optional expiry, refresh and binaries. `SecretDefinition`.

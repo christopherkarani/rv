@@ -97,6 +97,8 @@ extension AuditEventKind: CaseIterable {
     ]
 }
 
+/// What an audit record says happened. Not `Decision`: every event kind
+/// has one, including events that are not verdicts (`info`, `failed`).
 public enum AuditDecision: String, Sendable, Hashable, Codable {
     case allowed
     case denied
