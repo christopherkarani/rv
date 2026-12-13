@@ -39,7 +39,7 @@ struct ResolvedSpellingDoorTests {
         ("echo a{~,b}", "echo 'a~' ab"),
     ])
     func resolvedSpellingIsTheCodeBashRuns(command: String, resolved: String) {
-        #expect(ShellPipeline.resolvedSpelling(of: command) == resolved)
+        #expect(ShellPipeline.spellingResolution(of: command) == .text(resolved))
     }
 
     /// An indeterminate from the spelled-out form stands: self-protection
@@ -54,7 +54,7 @@ struct ResolvedSpellingDoorTests {
     @Test func unresolvableSpellingIsIndeterminate() throws {
         let harness = try StressHarness.dayOne()
         let command = "echo {a,b,c,d}{a,b,c,d}{a,b,c,d}{a,b,c,d}{a,b,c,d}"
-        #expect(ShellPipeline.resolvedSpelling(of: command) == nil)
+        #expect(ShellPipeline.spellingResolution(of: command) == .unreadable)
         let result = resolvedDoor(harness, command)
         guard case .indeterminate = result.decision else {
             Issue.record("must be indeterminate, got \(describeDecision(result))")
@@ -65,7 +65,7 @@ struct ResolvedSpellingDoorTests {
     /// Plain spellings resolve to nothing and cost no second scan.
     @Test func plainCommandsHaveNoResolvedSpelling() {
         for command in ["git push origin main", "ls -la", "echo \"$HOME\"", "eval \"$(ssh-agent -s)\""] {
-            #expect(ShellPipeline.resolvedSpelling(of: command) == nil, "\(command)")
+            #expect(ShellPipeline.spellingResolution(of: command) == .none, "\(command)")
         }
     }
 }

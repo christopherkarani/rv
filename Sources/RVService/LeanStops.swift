@@ -257,7 +257,8 @@ enum LeanStops {
     /// git would accept for one), and no config that rewrites the push
     /// (`git -c remote.origin.push=+…`, `--config-env`, `GIT_CONFIG_*`).
     static func isPlainPush(_ command: String) -> Bool {
-        let words = ShellPipeline.tokenize(command).map(\.lexeme)
+        let tokens = ShellPipeline.tokenize(command)
+        let words = tokens.map(\.lexeme)
         guard let push = words.firstIndex(of: "push") else { return false }
         let before = words[..<push]
         if before.contains(where: { $0.hasPrefix("-c") || $0.hasPrefix("--config-env") || $0.contains("GIT_CONFIG") }) {
@@ -265,14 +266,18 @@ enum LeanStops {
         }
         var expectsValue = false
         var redirectTarget = false
-        for word in words[words.index(after: push)...] {
+        for index in tokens.indices where index > push {
+            let token = tokens[index]
+            let word = words[index]
             if expectsValue { expectsValue = false; continue }
             if redirectTarget { redirectTarget = false; continue }
             if word == "--" { break }
             // Output plumbing (`2>&1`, `| tail -3`): the pipe's reader is a
             // command of its own, read as its own segment.
-            if ["|", "||", "&&", ";", "&", "|&", "\n"].contains(word) { break }
-            if word.contains(">") || word.contains("<") {
+            if token.wasQuoted == false, ["|", "||", "&&", ";", "&", "|&", "\n"].contains(word) { break }
+            // A quoted `"x>"` is git's word, not the shell's redirect: it
+            // must not hide the flag after it (`git push origin "x>" --mirror`).
+            if token.wasQuoted == false || token.isRedirectStructural, word.contains(">") || word.contains("<") {
                 redirectTarget = word.last == ">" || word.last == "<"
                 continue
             }

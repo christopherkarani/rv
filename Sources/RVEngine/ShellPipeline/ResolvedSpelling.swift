@@ -7,7 +7,7 @@ import RVDomain
 /// The matching view is the grant key and must keep its exact bytes, so a
 /// word spelled indirectly (`pu\sh`, `pus\` newline `h`, `$'\x70ush'`,
 /// `{push,}`) is matched there as written and misses the rule its plain
-/// spelling hits. `resolvedSpelling(of:)` gives the same command with each
+/// spelling hits. `spellingResolution(of:)` gives the same command with each
 /// such static word replaced by its bash reading, re-quoted as the writer
 /// quoted it, each `\` + newline between words replaced by a space, and
 /// each plain `eval` replaced by the code it runs (`{ payload` newline `}`).
@@ -16,7 +16,7 @@ import RVDomain
 /// verdict other than allow replaces the written allow (`resolvingSpellings`).
 extension ShellPipeline {
     /// What the resolution found.
-    enum SpellingResolution: Equatable {
+    public enum SpellingResolution: Equatable, Sendable {
         /// Nothing is spelled indirectly: no second view, no second scan.
         case none
         /// The command with its indirect spellings resolved.
@@ -32,14 +32,14 @@ extension ShellPipeline {
     /// Eval payloads resolved inside eval payloads.
     static let maxEvalDepth = 4
 
-    /// The command with its indirectly spelled static words resolved, or
-    /// nil when there is nothing to resolve (the common case: no second
-    /// view, no second scan) or a word can't be resolved.
-    public static func resolvedSpelling(of command: String) -> String? {
-        if case .text(let text) = spellingResolution(of: command) { text } else { nil }
+    /// The command with its indirectly spelled static words resolved:
+    /// `.none` when there is nothing to resolve (the common case: no second
+    /// view, no second scan), `.unreadable` when a word can't be resolved.
+    public static func spellingResolution(of command: String) -> SpellingResolution {
+        spellingResolution(of: command, depth: 0)
     }
 
-    static func spellingResolution(of command: String, depth: Int = 0) -> SpellingResolution {
+    static func spellingResolution(of command: String, depth: Int) -> SpellingResolution {
         let utf8 = Array(command.utf8)
         // Cheap gate: every indirect spelling needs one of these bytes, and
         // an eval needs its name.

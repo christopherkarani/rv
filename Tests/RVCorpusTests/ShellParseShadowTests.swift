@@ -234,7 +234,7 @@ struct ShellParseShadow {
         let base = metamorphicDoor(harness, command).decision
         if case .deny = base { return Verdict(base: base, decision: base, why: "door denies") }
         let result = ShellSyntax.parse(command)
-        if let resolved = ShellPipeline.resolvedSpelling(of: command) {
+        if case .text(let resolved) = ShellPipeline.spellingResolution(of: command) {
             let decision = metamorphicDoor(harness, resolved).decision
             if case .deny(let deny) = decision {
                 return Verdict(base: base, decision: decision, why: "resolved \(resolved.debugDescription) denies \(deny.ruleID.rawValue)")
