@@ -65,7 +65,7 @@ public struct OperatorReviewView: View {
     private var noticeBinding: Binding<Bool> {
         Binding(
             get: { model.notice != nil },
-            set: { if !$0 { Task { await model.dismissNotice() } } })
+            set: { if !$0 { Task { model.dismissNotice() } } })
     }
 
     private var connectionHint: String {
