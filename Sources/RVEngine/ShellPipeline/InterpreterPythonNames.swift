@@ -48,10 +48,11 @@ private func pythonLiteralBinding(_ name: String, in code: String) -> String? {
     let upper = masked.utf16.distance(from: masked.startIndex, to: span.upperBound)
     let units = Array(code.utf16)
     guard units.count == masked.utf16.count, upper <= units.count,
-        let slice = String(utf16CodeUnits: Array(units[lower..<upper]), count: upper - lower) as String?
+        let slice = String(decoding: units[lower..<upper], as: UTF16.self) as String?
     else { return nil }
     let original = slice.trimmingCharacters(in: .whitespaces)
     let literal = #"^"# + word + #"\s*=\s*(?:'([^'"\\\n]*)'|"([^'"\\\n]*)")$"#
+    // swallow: no regex means no literal value is proven, so the name stays unknown
     guard let regex = try? NSRegularExpression(pattern: literal),
         let match = regex.firstMatch(in: original, range: NSRange(original.startIndex..., in: original))
     else { return nil }

@@ -3,6 +3,7 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// The observe would-be verdict is the enforce peek verdict.
 ///

@@ -11,6 +11,7 @@ import RVPolicy
 import RVTheme
 import Synchronization
 @testable import RVCLI
+import ArgumentParser
 
 private func repoRoot() -> URL {
     URL(fileURLWithPath: #filePath)

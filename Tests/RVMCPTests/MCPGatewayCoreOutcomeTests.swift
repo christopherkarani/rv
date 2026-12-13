@@ -1,6 +1,8 @@
 import Foundation
 import Testing
 @testable import RVMCP
+import RVHistory
+import Synchronization
 
 /// What each `.ask` audit site records. `pending` means an approval is awaited
 /// right now; a refusal before any grant is `denied`; a granted call is

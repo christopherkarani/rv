@@ -2,6 +2,7 @@ import Foundation
 import RVIsolation
 import Testing
 @testable import RVCLI
+import Synchronization
 
 @Suite("SecretsRefreshRule")
 struct SecretsRefreshRuleTests {

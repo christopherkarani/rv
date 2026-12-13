@@ -5,6 +5,8 @@ import RVHooks
 import RVPacks
 import RVPolicy
 @testable import RVService
+import RVHistory
+import RVIPC
 
 /// B1: a stop's `safer` line is a command rv allows in the mode that
 /// stopped the original. The hook door vets the pack's `safer_command`

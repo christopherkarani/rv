@@ -4,6 +4,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 @testable import RVCLI
+import ArgumentParser
 
 private struct ObserveAuthRefused: Error {}
 

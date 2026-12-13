@@ -4,6 +4,8 @@ import Synchronization
 import Testing
 import RVGlance
 @testable import RVGlanceUI
+import RVDomain
+import RVIPC
 
 /// The model works out the last stop's line once and keeps it for display.
 @MainActor

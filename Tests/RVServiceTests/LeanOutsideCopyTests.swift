@@ -4,6 +4,7 @@ import RVPolicy
 import RVUndo
 import Testing
 @testable import RVService
+import RVHistory
 
 /// Under the lean stop list a shell write outside the project runs; when
 /// it replaces a file there, rv keeps the old one first (`rv undo`).

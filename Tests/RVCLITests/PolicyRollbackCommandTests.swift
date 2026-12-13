@@ -6,6 +6,7 @@ import RVHistory
 import RVPolicy
 import RVTheme
 @testable import RVCLI
+import RVIPC
 
 /// `rv policy rollback`: preview by default, `--save` behind the same owner
 /// check as `rv policy apply --save`, then the store's gated rollback.

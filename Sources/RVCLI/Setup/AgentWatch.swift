@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVPresentation
 
 /// New agents get guarded on their own (install mockup, choice 5): a
 /// LaunchAgent (`dev.rv.agent-watch`, macOS) or a systemd user path unit
