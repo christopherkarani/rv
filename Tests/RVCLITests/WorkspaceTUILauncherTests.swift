@@ -7,7 +7,7 @@ import Testing
 @Test func workspaceShellLauncherDisablesZshPromptSp() {
     let choices = WorkspaceTUICommand.launcherChoices()
     let shell = choices.first { $0.id == "shell" }
-    let entry = try? #require(shell)
+    let entry: RuntimeLaunchChoice? = try? #require(shell)
     #expect(entry?.hook == nil)
     if entry?.executable == "/bin/zsh" {
         #expect(entry?.arguments == ["-o", "NO_PROMPT_SP"])
@@ -80,15 +80,15 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile()], project: "/proj"
     )
-    let muse = try? #require(enriched.first { $0.id == "muse" })
+    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
     #expect(muse?.executable == "/real/muse-bin")
     #expect(muse?.resourceProfileID == "agents")
     #expect(muse?.title == "muse · agents")
-    let codex = try? #require(enriched.first { $0.id == "codex" })
+    let codex: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "codex" })
     #expect(codex?.executable == "/real/codex")
     #expect(codex?.resourceProfileID == "agents")
     #expect(enriched.first { $0.id == "claude" } == nil)
-    let run = try? #require(enriched.first { $0.id == "run" })
+    let run: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "run" })
     #expect(run?.resourceProfileID == nil)
 }
 
@@ -102,7 +102,7 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile(), other], project: "/proj"
     )
-    let muse = try? #require(enriched.first { $0.id == "muse" })
+    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
     #expect(muse?.executable == "/test/bin/muse")
     #expect(muse?.resourceProfileID == nil)
     #expect(muse?.title == "muse")
@@ -117,9 +117,9 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile()], project: "/proj"
     )
-    let shell = try? #require(enriched.first { $0.id == "shell" })
+    let shell: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "shell" })
     #expect(shell?.resourceProfileID == nil)
-    let variant = try? #require(enriched.first { $0.id == "shell:agents" })
+    let variant: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "shell:agents" })
     #expect(variant?.title == "shell · agents")
     #expect(variant?.executable == shell?.executable)
     #expect(variant?.arguments == shell?.arguments)
@@ -142,7 +142,7 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [profile], project: "/proj"
     )
-    let grok = try? #require(enriched.first { $0.id == "grok" })
+    let grok: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "grok" })
     #expect(grok?.title == "grok · agents")
     #expect(grok?.executable == "/real/grok")
     #expect(grok?.arguments == [])
@@ -243,7 +243,7 @@ private func agentProfile(
     let enriched = WorkspaceTUICommand.applyingResourceProfiles(
         base, profiles: [agentProfile(agents: ["muse"], links: [])], project: "/proj"
     )
-    let muse = try? #require(enriched.first { $0.id == "muse" })
+    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
     #expect(muse?.executable == "/test/bin/muse")
     #expect(muse?.resourceProfileID == "agents")
     #expect(muse?.title == "muse · agents")
@@ -262,7 +262,7 @@ private func agentProfile(
         project: "/proj"
     )
     #expect(enriched.first { $0.id == "muse" } == nil)
-    let codex = try? #require(enriched.first { $0.id == "codex" })
+    let codex: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "codex" })
     #expect(codex?.executable == "/test/bin/codex")
     #expect(codex?.resourceProfileID == "agents")
     #expect(codex?.title == "codex · agents")
@@ -282,7 +282,7 @@ private func agentProfile(
         ],
         project: "/proj"
     )
-    let muse = try? #require(enriched.first { $0.id == "muse" })
+    let muse: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "muse" })
     #expect(muse?.executable == "/test/bin/muse")
     #expect(muse?.resourceProfileID == nil)
     #expect(muse?.title == "muse")
@@ -308,10 +308,10 @@ private func agentProfile(
     #expect(variants.map(\.id) == ["shell:zeta", "shell:alpha"])
     #expect(variants.first?.title == "shell · zeta (default)")
     #expect(variants.last?.title == "shell · alpha")
-    let shell = try? #require(enriched.first { $0.id == "shell" })
+    let shell: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "shell" })
     #expect(shell?.title == "shell")
     #expect(shell?.resourceProfileID == nil)
-    let run = try? #require(enriched.first { $0.id == "run" })
+    let run: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "run" })
     #expect(run?.resourceProfileID == nil)
 }
 
@@ -410,7 +410,7 @@ private func agentProfile(
     )
     // A static per-entry hook survives the profile rewrite: hook and profile
     // travel the launch path together, neither derived from the other.
-    let opencode = try? #require(enriched.first { $0.id == "opencode" })
+    let opencode: RuntimeLaunchChoice? = try? #require(enriched.first { $0.id == "opencode" })
     #expect(opencode?.hook == "opencode")
     #expect(opencode?.resourceProfileID == "agents")
     #expect(opencode?.title == "opencode · agents")
