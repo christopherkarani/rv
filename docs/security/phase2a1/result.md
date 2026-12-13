@@ -2,7 +2,7 @@
 
 ## Baseline
 
-Starting branch: `phase-2Identity`. HEAD: `2df5484972fa2ad1afe9394941e023e7ad01bef0`. No reset, commit, branch replacement or Phase 2B work. Existing Phase 2A candidate and unrelated untracked `Vendor/` preserved. Exact starting porcelain and prior focused bridge results are in [baseline.json](baseline.json). Prior focused baseline: 22 passing tests (14 service, 5 host, 3 domain).
+Starting branch: `phase-2Identity`. HEAD: `2df5484972fa2ad1afe9394941e023e7ad01bef0`. No reset, commit, branch replacement or Phase 2B work. Existing Phase 2A candidate and unrelated untracked `Vendor/` preserved. Exact starting porcelain and prior focused bridge results are in [baseline.json](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/phase2a1/baseline.json). Prior focused baseline: 22 passing tests (14 service, 5 host, 3 domain).
 
 Recoverable pre-edit snapshot: `/private/tmp/rv-phase2a-before-launch-20260930T193132Z.tar.gz`. Previous committed draft recovery bundle: `/private/tmp/rv-phase2-draft-2df54849.bundle`. Snapshot excludes unrelated Vendor and includes dirty candidate. Uncommitted starting files are enumerated verbatim in baseline.json.
 
@@ -65,7 +65,7 @@ Incremental source/test changes relative to the preserved Phase 2A starting cand
 - `Tests/RVIsolationTests/ProductionIdentityLaunchTests.swift`
 - `Tests/RVPolicyTests/AgentLaunchSelectionTests.swift`
 
-[incremental-files.json](incremental-files.json) records before/after SHA-256. The separate original Phase 2A bridge files remain dirty and preserved; baseline.json distinguishes them. Added documentation is contained in docs/security/phase2a1; verification logs are retained there. No Vendor edits.
+[incremental-files.json](https://github.com/christopherkarani/rv/blob/0599698916e20f1d1ea1000552c05453e78206ab/docs/security/phase2a1/incremental-files.json) records before/after SHA-256. The separate original Phase 2A bridge files remain dirty and preserved; baseline.json distinguishes them. Added documentation is contained in docs/security/phase2a1; verification logs are retained there. No Vendor edits.
 
 ## Tests
 
