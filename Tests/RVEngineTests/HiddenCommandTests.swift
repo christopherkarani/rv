@@ -15,7 +15,7 @@ struct HiddenCommandTests {
     static func judged(_ command: String, _ verdicts: [String: EvaluationResult]) -> EvaluationResult {
         var written = allow
         written.matchingView = MatchingView(command)
-        return judgingHiddenCommands(written, command: ShellCommand(rawValue: command)) { inner in
+        return judgingHiddenCommands(written, command: ShellCommand(rawValue: command), door: { _ in allow }) { inner in
             verdicts[inner.rawValue] ?? allow
         }
     }
@@ -54,7 +54,8 @@ struct HiddenCommandTests {
     @Test func aWrittenStopStands() {
         var written = Self.unsure
         written.matchingView = MatchingView("echo $(c)")
-        let result = judgingHiddenCommands(written, command: ShellCommand(rawValue: "echo $(c)")) { _ in Self.pinned }
+        let result = judgingHiddenCommands(
+            written, command: ShellCommand(rawValue: "echo $(c)"), door: { _ in Self.pinned }) { _ in Self.pinned }
         #expect(result.decision == Self.unsure.decision)
     }
 }

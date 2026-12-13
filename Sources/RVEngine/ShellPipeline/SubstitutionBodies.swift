@@ -81,8 +81,9 @@ extension ShellPipeline {
 }
 
 /// The most hidden commands one evaluation judges, resolved spellings and
-/// substitution bodies together, nested ones included. Past it the
-/// evaluation is indeterminate (`budgetExhausted`), never allow.
+/// substitution bodies and dynamic-head readings together, nested ones
+/// included. Past it the evaluation is indeterminate (`budgetExhausted`),
+/// never allow.
 public struct HiddenCommandBudget: Sendable {
     public static let judgements = 64
     private var remaining = HiddenCommandBudget.judgements
@@ -114,6 +115,7 @@ public struct HiddenCommandBudget: Sendable {
 public func judgingHiddenCommands(
     _ written: EvaluationResult,
     command: ShellCommand,
+    door: (ShellCommand) -> EvaluationResult,
     judge: (ShellCommand) -> EvaluationResult
 ) -> EvaluationResult {
     func judged(_ hidden: ShellCommand) -> EvaluationResult {
@@ -121,27 +123,39 @@ public func judgingHiddenCommands(
         result.judgedText = result.judgedText ?? hidden
         return result
     }
-    let spelled = resolvingSpellings(written, command: command) { resolved in
+    let headed = judgingDynamicHeads(written, command: command, door: door)
+    let spelled = resolvingSpellings(headed, command: command) { resolved in
         // A reading that spells the written text again is that text.
-        resolved == command ? written : judged(resolved)
+        resolved == command ? headed : judged(resolved)
     }
     return judgingSubstitutions(spelled, command: command, judge: judged)
 }
 
 /// `door`'s verdict on `request` with every command it hides judged by
-/// `door` too, recursively, within one `HiddenCommandBudget`.
+/// `door` too, recursively, within one `HiddenCommandBudget` that each
+/// dynamic-head reading spends from as well.
 public func judgingHiddenCommands(
     _ request: EvaluationRequest,
     door: (EvaluationRequest) -> EvaluationResult
 ) -> EvaluationResult {
     var hidden = HiddenCommandBudget()
     func full(_ request: EvaluationRequest) -> EvaluationResult {
-        judgingHiddenCommands(door(request), command: request.command) { inner in
-            guard hidden.spend() else { return HiddenCommandBudget.spent(inner) }
-            var next = request
-            next.command = inner
-            return full(next)
-        }
+        judgingHiddenCommands(
+            door(request), command: request.command,
+            // A reading's own bodies and spellings are judged too
+            // (`$SHELL -c 'echo "$(cp a /etc/x)"'` read as bash).
+            door: { reading in
+                guard hidden.spend() else { return HiddenCommandBudget.spent(reading) }
+                var next = request
+                next.command = reading
+                return full(next)
+            },
+            judge: { inner in
+                guard hidden.spend() else { return HiddenCommandBudget.spent(inner) }
+                var next = request
+                next.command = inner
+                return full(next)
+            })
     }
     return full(request)
 }
@@ -153,7 +167,7 @@ public func judgingHiddenCommands(
 /// that is a deny the bodies that stop are judged once more as one
 /// script, one per line: a later reader that may let one deny through
 /// (the lean cut rules read `judgedText`) then sees every body that
-/// stops, not only the first.
+/// stops, not only the first (`strongestStop`).
 func judgingSubstitutions(
     _ written: EvaluationResult,
     command: ShellCommand,
@@ -163,19 +177,28 @@ func judgingSubstitutions(
     guard let bodies = ShellPipeline.substitutionBodies(of: command.rawValue) else {
         return EvaluationResult(outcome: .indeterminate(.unresolvedInvocation), matchingView: written.matchingView)
     }
-    var stops: [(body: String, result: EvaluationResult)] = []
-    for body in bodies {
-        let inner = judge(ShellCommand(rawValue: body))
-        if inner.decision != .allow { stops.append((body, inner)) }
-    }
-    guard var strongest = stops.map(\.result).max(by: { stopStrength($0) < stopStrength($1) }) else {
-        return written
-    }
+    let stops = bodies.map { ($0, judge(ShellCommand(rawValue: $0))) }
+    guard var strongest = strongestStop(of: stops, judge: judge) else { return written }
+    strongest.matchingView = written.matchingView
+    return strongest
+}
+
+/// The strongest of the verdicts that stop (`stopStrength`), or nil when
+/// all allow. When it is a deny and more than one stops, the texts that
+/// stop are judged once more as one script, one per line: a later reader
+/// that may let one deny through (the lean cut rules read `judgedText`)
+/// then sees every one, not only the first. A weaker joint verdict never
+/// replaces the strongest.
+func strongestStop(
+    of verdicts: [(text: String, result: EvaluationResult)],
+    judge: (ShellCommand) -> EvaluationResult
+) -> EvaluationResult? {
+    let stops = verdicts.filter { $0.result.decision != .allow }
+    guard var strongest = stops.map(\.result).max(by: { stopStrength($0) < stopStrength($1) }) else { return nil }
     if stops.count > 1, case .deny = strongest.decision {
-        let together = judge(ShellCommand(rawValue: stops.map(\.body).joined(separator: "\n")))
+        let together = judge(ShellCommand(rawValue: stops.map(\.text).joined(separator: "\n")))
         if stopStrength(together) >= stopStrength(strongest) { strongest = together }
     }
-    strongest.matchingView = written.matchingView
     return strongest
 }
 
