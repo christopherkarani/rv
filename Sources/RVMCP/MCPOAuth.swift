@@ -583,14 +583,16 @@ struct MCPLoopbackRedirect: ~Copyable {
         #endif
         address.sin_family = sa_family_t(AF_INET)
         address.sin_port = 0
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        // unsafe: inet_addr reads a literal C string; the local sockaddr_in is rebound to sockaddr only for
+        // bind/getsockname, with its own size in `length`.
+        address.sin_addr.s_addr = unsafe inet_addr("127.0.0.1")
         let bound = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+            unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         var actual = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
         let named = withUnsafeMutablePointer(to: &actual) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+            unsafe $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { unsafe getsockname(fd, $0, &length) }
         }
         guard bound == 0, listen(fd, 8) == 0, named == 0 else {
             close(fd)
@@ -609,7 +611,8 @@ struct MCPLoopbackRedirect: ~Copyable {
         while Date() < deadline, attempts < 32 {
             var poller = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let remaining = Int32(max(1, min(1000, deadline.timeIntervalSinceNow * 1000)))
-            guard poll(&poller, 1, remaining) > 0 else { continue }
+            // unsafe: poll reads and writes the local `poller`.
+            guard unsafe poll(&poller, 1, remaining) > 0 else { continue }
             let connection = accept(fd, nil, nil)
             guard connection >= 0 else { continue }
             attempts += 1
@@ -653,9 +656,11 @@ struct MCPLoopbackRedirect: ~Copyable {
         let deadline = Date().addingTimeInterval(5)
         while bytes.count < 8192, bytes.firstIndex(of: 0x0A) == nil, Date() < deadline {
             var poller = pollfd(fd: connection, events: Int16(POLLIN), revents: 0)
-            guard poll(&poller, 1, 200) > 0 else { continue }
+            // unsafe: poll uses the local `poller`; read fills at most chunk.count bytes of the local
+            // `chunk`.
+            guard unsafe poll(&poller, 1, 200) > 0 else { continue }
             var chunk = [UInt8](repeating: 0, count: 2048)
-            let n = read(connection, &chunk, chunk.count)
+            let n = unsafe read(connection, &chunk, chunk.count)
             guard n > 0 else { break }
             bytes += chunk[0..<n]
         }
@@ -671,7 +676,8 @@ struct MCPLoopbackRedirect: ~Copyable {
         let bytes = Array(head.utf8) + body
         // send with MSG_NOSIGNAL: any local process can reach this port and
         // reset before its answer, which a plain write turns into SIGPIPE.
-        _ = bytes.withUnsafeBytes { send(connection, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL)) }
+        // unsafe: send is given `bytes`' own pointer and count, inside its closure.
+        _ = bytes.withUnsafeBytes { unsafe send(connection, $0.baseAddress, $0.count, Int32(MSG_NOSIGNAL)) }
     }
 }
 
@@ -710,7 +716,8 @@ public struct MCPOAuthTokenStore: Sendable {
             let directory = configDirectory.appendingPathComponent(directoryName, isDirectory: true)
             try? FileManager.default.createDirectory(
                 at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let fd = open(directory.appendingPathComponent(".\(server).lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            // unsafe: open/unlink get paths as C strings that live for the call.
+            let fd = unsafe open(directory.appendingPathComponent(".\(server).lock").path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0o600)
             guard fd >= 0 else { return false }
             defer { close(fd) }
             for attempt in 0..<400 {
@@ -757,7 +764,8 @@ public struct MCPOAuthTokenStore: Sendable {
                     at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 return OwnerOnlyFile.write(tokens.encoded(), to: url(server))
             },
-            remove: { server in unlink(url(server).path) == 0 || errno == ENOENT },
+            // unsafe: unlink gets the path as a C string that lives for the call.
+            remove: { server in unsafe unlink(url(server).path) == 0 || errno == ENOENT },
             withExclusiveLock: interprocessLock(configDirectory: configDirectory))
     }
 }

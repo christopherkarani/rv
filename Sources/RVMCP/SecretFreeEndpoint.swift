@@ -84,13 +84,15 @@ public enum SecretFreeEndpoint {
         let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
         if bare == "localhost" { return true }
         var v4 = in_addr()
-        if inet_pton(AF_INET, bare, &v4) == 1 {
+        // unsafe: inet_pton/inet_ntop get `bare` as a C string and pointers to the local address and `text`
+        // buffer, with text.count as its size.
+        if unsafe inet_pton(AF_INET, bare, &v4) == 1 {
             return (UInt32(bigEndian: v4.s_addr) >> 24) == 127
         }
         var v6 = in6_addr()
-        if inet_pton(AF_INET6, bare, &v6) == 1 {
+        if unsafe inet_pton(AF_INET6, bare, &v6) == 1 {
             var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-            guard inet_ntop(AF_INET6, &v6, &text, socklen_t(text.count)) != nil else { return false }
+            guard unsafe inet_ntop(AF_INET6, &v6, &text, socklen_t(text.count)) != nil else { return false }
             let canonical = String(cString: text)
             if canonical == "::1" { return true }
             if canonical.hasPrefix("::ffff:127.") { return true }
@@ -111,7 +113,9 @@ public enum SecretFreeEndpoint {
         if bare.contains("%"), bare.contains(":") { return true }
         if bare.contains(":"), bare.allSatisfy({ $0.isHexDigit || $0 == ":" || $0 == "." || $0 == "%" }) {
             var v6 = in6_addr()
-            return inet_pton(AF_INET6, bare, &v6) != 1
+            // unsafe: inet_pton/inet_ntop get `bare` as a C string and pointers to the local address and
+            // `text` buffer, with text.count as its size.
+            return unsafe inet_pton(AF_INET6, bare, &v6) != 1
         }
         // Any 0x-prefixed label (`0x7f.1`, `0x7f000001`) is an inet_aton
         // spelling of an address, never a DNS name worth accepting.
@@ -123,9 +127,11 @@ public enum SecretFreeEndpoint {
         let digitsAndDots = bare.isEmpty == false && bare.allSatisfy { $0.isNumber || $0 == "." }
         if digitsAndDots {
             var v4 = in_addr()
-            guard inet_pton(AF_INET, bare, &v4) == 1 else { return true }
+            // unsafe: inet_pton/inet_ntop get `bare` as a C string and pointers to the local address and
+            // `text` buffer, with text.count as its size.
+            guard unsafe inet_pton(AF_INET, bare, &v4) == 1 else { return true }
             var text = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
-            guard inet_ntop(AF_INET, &v4, &text, socklen_t(text.count)) != nil else { return true }
+            guard unsafe inet_ntop(AF_INET, &v4, &text, socklen_t(text.count)) != nil else { return true }
             return String(cString: text) != bare
         }
         if bare.hasPrefix("0x") && bare.dropFirst(2).allSatisfy({ $0.isHexDigit }) && bare.count > 2 { return true }

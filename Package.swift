@@ -116,6 +116,12 @@ let warningFree: [SwiftSetting] = [.treatAllWarnings(as: .error)]
 // one fails the build. Modules join this list as they reach zero unmarked
 // sites; the agent-rules `memory-safety` check keeps the list from shrinking
 // and caps unsafe-API use in modules not on it yet.
+// TEMPORARY (removed before merge): RVMCP's Darwin-only files report
+// strict-memory-safety findings as warnings, so one macOS CI run lists all.
+let memorySafeDarwinDiscovery: [SwiftSetting] = [
+    .strictMemorySafety(),
+    .treatWarning("StrictMemorySafety", as: .error, .when(platforms: [.linux])),
+]
 let memorySafe: [SwiftSetting] = [
     .strictMemorySafety(),
     .treatWarning("StrictMemorySafety", as: .error),
@@ -186,7 +192,7 @@ let coreLibraryTargets: [Target] = [
     // No terminal I/O here; the full-screen view sits on top of it.
     .target(name: "RVTerm", dependencies: ["RVDomain", "RVHistory"], swiftSettings: memorySafe),
     .target(name: "RVAnalytics", dependencies: ["RVDomain"]),
-    .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"]),
+    .target(name: "RVMCP", dependencies: ["RVDomain", "RVFileStore", "RVHistory", "RVIsolation", "RVPolicy"], swiftSettings: memorySafeDarwinDiscovery),
     // The Laya judge worker pool (docs/architecture/judge-pool.md): wire,
     // supervisor state machine, worker spawner, XPC listener and client.
     // Model-agnostic: it must never depend on RVLaya / Core ML.

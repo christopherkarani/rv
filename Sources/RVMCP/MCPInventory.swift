@@ -133,9 +133,10 @@ enum MCPFileIdentity {
     }
 
     static func realPath(_ path: String) -> String? {
-        guard let resolved = realpath(path, nil) else { return nil }
-        defer { free(resolved) }
-        return String(cString: resolved)
+        // unsafe: realpath mallocs its result; it is copied into a String and freed in the defer.
+        guard let resolved = unsafe realpath(path, nil) else { return nil }
+        defer { unsafe free(resolved) }
+        return unsafe String(cString: resolved)
     }
 }
 
@@ -290,14 +291,16 @@ public struct MCPInventory: Sendable, Equatable {
     /// `.unreadable`.
     public static func readFile(_ url: URL) -> HostFile {
         var info = stat()
-        if stat(url.path, &info) != 0 {
+        // unsafe: stat/open get the path as a C string and the local `info`. `base + count` stays inside
+        // `bytes` (loop runs while count < bytes.count) and read gets only what is left.
+        if unsafe stat(url.path, &info) != 0 {
             return errno == ENOENT ? .missing : .unreadable(readFailure(errno))
         }
         guard info.st_mode & S_IFMT == S_IFREG else { return .unreadable("not a regular file") }
         guard info.st_size >= 0, info.st_size <= Int64(maximumFileBytes) else {
             return .unreadable("larger than \(maximumFileBytes) bytes")
         }
-        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
+        let fd = unsafe open(url.path, O_RDONLY | O_CLOEXEC)
         guard fd >= 0 else { return .unreadable(readFailure(errno)) }
         defer { close(fd) }
         var bytes = [UInt8](repeating: 0, count: Int(info.st_size))
@@ -305,7 +308,7 @@ public struct MCPInventory: Sendable, Equatable {
         while count < bytes.count {
             let n = bytes.withUnsafeMutableBytes { raw -> Int in
                 guard let base = raw.baseAddress else { return -1 }
-                return read(fd, base + count, raw.count - count)
+                return unsafe read(fd, base + count, raw.count - count)
             }
             if n < 0, errno == EINTR { continue }
             guard n > 0 else { break }

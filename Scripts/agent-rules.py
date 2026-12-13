@@ -636,8 +636,9 @@ UNSAFE_API = re.compile(
 )
 # The `unsafe` effect marker anywhere in an expression, and `@safe`, which
 # vouches for a whole declaration. Not `@unsafe`, `nonisolated(unsafe)`
-# (removed before matching) or identifiers such as `unsafeFlags`.
-UNSAFE_MARK = re.compile(r"(?<![\w@.$])unsafe\b|@safe\b")
+# (removed before matching), identifiers such as `unsafeFlags`, or a
+# `case unsafe` that ends its line.
+UNSAFE_MARK = re.compile(r"(?<![\w@.$])unsafe(?=\s+[\w$&(\[!\"\\#.{])|@safe\b")
 NONISOLATED_UNSAFE = re.compile(r"nonisolated\s*\(\s*unsafe\s*\)")
 # A `//` comment (not a `///` doc comment) that starts with `unsafe:` and says something.
 UNSAFE_REASON = re.compile(r"(?<!/)//(?!/)\s*unsafe:\s*\S")
