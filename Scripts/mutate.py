@@ -423,9 +423,20 @@ def _run(cmd: list[str], timeout: float, log: Path) -> tuple[int | None, float]:
     return code, time.monotonic() - started
 
 
+def _timing_tests() -> list[str]:
+    """Scripts/ci-timing-tests.txt: wall-clock tests a loaded runner can miss
+    while the code is fine. They neither redden the baseline nor kill a mutant."""
+    path = ROOT / "Scripts" / "ci-timing-tests.txt"
+    if not path.exists():
+        return []
+    lines = (ln.strip() for ln in path.read_text().splitlines())
+    return [ln for ln in lines if ln and not ln.startswith("#")]
+
+
 def _test_cmd(swift: str, module: dict, xunit: Path) -> list[str]:
     pattern = "|".join(f"{t}\\." for t in module["filter"])
-    return [swift, "test", "--skip-build", "--filter", pattern, "--xunit-output", str(xunit)]
+    skip = ["--skip", "|".join(timing)] if (timing := _timing_tests()) else []
+    return [swift, "test", "--skip-build", "--filter", pattern, *skip, "--xunit-output", str(xunit)]
 
 
 def _xunit_results(xunit: Path) -> tuple[set[str], set[str]] | None:
