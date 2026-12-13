@@ -35,6 +35,7 @@ them and its failure message links to the section. Judgment left over:
   behind `if #available(macOS 27, *)` in code that ships on macOS.
 - Do not enable default `MainActor` isolation or nonsending-by-default:
   rvd moves work off actors on purpose.
-- A test that cannot run here calls `try Test.cancel(...)`, never `return`.
+- A test that cannot run here uses `.enabled(if:)` or `try Test.cancel(...)`,
+  never a bare `return`.
 
 Vocabulary: `CONTEXT.md` (one meaning per term).

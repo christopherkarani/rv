@@ -180,7 +180,9 @@ All tests are Swift Testing (`no-xctest`).
 
 - `let x = try #require(optional)` instead of `x!` (checked inside an
   expectation: `test-force-unwrap`).
-- A test that cannot run here calls `try Test.cancel("needs a Mac")`
+- A test that cannot run here says so. When the condition is known before
+  the test starts, use a trait: `@Test(.enabled(if: isMac, "needs a Mac"))`.
+  When it is found mid-test, call `try Test.cancel("needs a Mac")`
   (ST-0016, 6.3). A bare `return` reports a pass that proved nothing
   (VERIFY.md: a skip is a failure).
 - Attach the evidence a failure needs: `Attachment.record(transcript,
