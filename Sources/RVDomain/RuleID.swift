@@ -28,3 +28,16 @@ public struct RuleID: Hashable, Sendable, Equatable {
         pattern = String(parts[1])
     }
 }
+
+/// `pack:pattern`, the same text as `rawValue`. Diagnostic text for logs and
+/// test failures; text a person reads still goes through RVPresentation.
+/// Not `LosslessStringConvertible`: `init(pack:pattern:)` accepts an empty
+/// pattern, which has no text form. For ids with a valid pack and a nonempty
+/// pattern, `RuleID(rawValue: id.rawValue) == id` (`RuleIDDiagnosticsTests`).
+extension RuleID: CustomStringConvertible, CustomReflectable {
+    public var description: String { rawValue }
+
+    /// A leaf in test output: the id reads as `core.git:reset-hard`, not as
+    /// three nested lines of `PackID(rawValue:)`.
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+}
