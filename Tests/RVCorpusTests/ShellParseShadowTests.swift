@@ -321,4 +321,17 @@ struct ShellParseFuzzTests {
         }
         #expect(problems.isEmpty, "seed \(budget.seed): \(problems.count) problems, first \(problems.prefix(5))")
     }
+
+    /// Inputs libFuzzer found (`Fuzz/ShellParse/seeds`), kept as plain
+    /// regressions so the suite replays them on every run.
+    @Test(arguments: [
+        // CI run 49048995649: `${` + backtick read as a nameless parameter
+        // rendered as `${$( … )`, which reads back as `${$` (the PID).
+        "ZgVuZCB+ICAgKyAt7XIme30gKy3tciB7fSAAcnZncml2JHtgaX1gPmYt7XIme30gPj5m",
+    ])
+    func fuzzerFindingsKeepTheProperties(base64: String) throws {
+        let bytes = try #require(Data(base64Encoded: base64))
+        let command = String(decoding: bytes, as: UTF8.self)
+        #expect(ShellParseProperties.violations(command, ShellSyntax.parse(command)).isEmpty)
+    }
 }

@@ -444,7 +444,7 @@ let fuzzTargets: [Target] = Context.environment["RV_FUZZ"] == "1" ? [
         exclude: ["shell.dict"], swiftSettings: fuzzHarness),
     .executableTarget(
         name: "rv-fuzz-shell-parse", dependencies: ["RVDomain"], path: "Fuzz/ShellParse",
-        swiftSettings: fuzzHarness),
+        exclude: ["seeds"], swiftSettings: fuzzHarness),
     .executableTarget(
         name: "rv-fuzz-mcp-json", dependencies: ["RVMCP"], path: "Fuzz/MCPJSON",
         exclude: ["json.dict", "seeds"], swiftSettings: fuzzHarness),

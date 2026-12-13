@@ -354,6 +354,11 @@ extension ShellSyntax.Parser {
             subscriptExpansions = expansions(from: open + 1, to: max(open + 1, index - 1))
         }
         let name = text(nameStart, index)
+        // `${}`, `${:-x}`, `${`…`}`: bash rejects a braced parameter with no
+        // name ("bad substitution"). Reading on keeps the scan total, but the
+        // text is not one bash runs, and a render of it would not read back
+        // the same (`${` + `$(` is `${$`).
+        if name.isEmpty { recordSyntax(at: open) }
         var op: String?
         var operand: [ShellSyntax.WordPart] = []
         if index < end, bytes[index] != Self.closeBrace {

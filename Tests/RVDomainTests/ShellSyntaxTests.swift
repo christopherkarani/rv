@@ -267,6 +267,11 @@ struct ShellSyntaxReadingTests {
         ("function $'a b' { :; }", [.syntax]),
         ("ls )", [.syntax]),
         ("cSe((1))", [.syntax]),
+        // A braced parameter needs a name: bash says "bad substitution".
+        ("echo ${}", [.syntax]),
+        ("echo ${:-x}", [.syntax]),
+        ("echo ${`i`}", [.syntax]),
+        ("echo ${#} ${!} ${@} ${10}", []),
         // Option layouts that still end in a dynamic `-c` payload.
         ("bash -eo pipefail -c \"$X\"", [.dynamicShellPayload]),
         ("bash -c -- \"$X\"", [.dynamicShellPayload]),
