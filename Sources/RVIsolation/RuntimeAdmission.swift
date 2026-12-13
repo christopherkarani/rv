@@ -399,7 +399,7 @@ private struct ParkedCompletion: Sendable {
 /// exact there; a take-miss (only under concurrent same-ID misuse) fails
 /// closed to legacy pending, and a fingerprint cross-check in the wrapper
 /// refuses to park a capture that does not belong to its decision.
-private final class PendingCaptureBox: @unchecked Sendable {
+private final class PendingCaptureBox: Sendable {
     private let box = Mutex<[RuntimeActionRequestID: PendingAuthorization]>([:])
 
     func capture(_ id: RuntimeActionRequestID, _ pending: PendingAuthorization) {

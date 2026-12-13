@@ -412,7 +412,7 @@ struct SecretRewriteFuzzTests {
             let broken = Self.violations(bytes)
             if broken.isEmpty == false { failures.append("\(broken) \(FuzzMutator.describe(bytes))") }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     @Test(.timeLimit(.minutes(2)))
@@ -427,7 +427,7 @@ struct SecretRewriteFuzzTests {
             let broken = Self.violations(bytes)
             if broken.isEmpty == false { failures.append("\(broken) \(FuzzMutator.describe(bytes))") }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     /// Every covered encoding, at every base64 alignment, byte-at-a-time.

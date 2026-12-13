@@ -30,7 +30,8 @@ ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Swift Testing console lines (see Scripts/require-tests-ran.sh for the shapes).
 RUN_SUMMARY = re.compile(r"Test run with (\d+) tests? in (\d+) suites? (passed|failed) after ([0-9.]+) seconds(?: with (\d+) issues?)?")
 TEST_FAILED = re.compile(r"^\S*\s*Test (?!run with )(.+?) failed after [0-9.]+ seconds")
-TEST_SKIPPED = re.compile(r"^\S*\s*(?:Test|Suite) (.+?) skipped")
+# A trait skip and a Test.cancel both mean the test did not run what it names.
+TEST_SKIPPED = re.compile(r"^\S*\s*(?:Test|Suite) (.+?) (?:skipped|was cancelled)")
 ISSUE = re.compile(r"^\S*\s*Test (.+?) recorded an issue at ([^:\s]+\.swift):(\d+):(\d+): (.*)$")
 COMPILE_ERROR = re.compile(r"^(\S+\.swift):(\d+):(\d+): error: (.*)$")
 CRASH = re.compile(r"Fatal error|unexpected signal|ci-watchdog|error: Exited with unexpected signal")
@@ -181,6 +182,9 @@ def self_test() -> int:
     expect("compile error", (r["status"], r["why"], r["compile_errors"][0]["line"]), ("FAIL", "build failed", 3))
     skipped = "➜ Test a() skipped.\n✔ Test run with 1 test in 1 suite passed after 0.1 seconds.\n"
     expect("all skipped", swift_test_record(skipped, 0, "X")["why"], "every test was skipped")
+    cancelled = ('➜ Test a() was cancelled after 0.1 seconds: "needs root"\n'
+                 "✔ Test run with 1 test in 1 suite passed after 0.1 seconds.\n")
+    expect("cancelled is skipped", swift_test_record(cancelled, 0, "X")["skipped"], ["a()"])
     expect("crash", swift_test_record(ok + "Fatal error: boom\n", 0, "X")["status"], "FAIL")
     expect("warn", check_record("c", "PASS", "  \x1b[0;33m⚠ x\x1b[0m\n")["status"], "WARN")
     expect("check fail detail", check_record("c", "FAIL", "  ✗ bad (1 match)\n    a.swift:1: x\n")["detail"],

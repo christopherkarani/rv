@@ -186,7 +186,7 @@ import RVPresentation
             "python3", pathEntries: [], search: search, identify: { _ in writableStdlib }) == nil,
             "a user-writable standard library is rejected")
 
-        guard getuid() != 0 else { return }
+        if getuid() == 0 { try Test.cancel("the root-owned half: as root every file is root-owned") }
         let real = "/usr/bin/true" // root-owned, exits 0 for the hook flags
         let commandLineTools = InterpreterIdentity(executable: real, prefix: "/usr", stdlib: "/bin/sh")
         #expect(AdapterRuntime.chooseRunnable(
@@ -251,7 +251,7 @@ import RVPresentation
         #else
         let python = "/usr/bin/python3"
         #endif
-        guard FileManager.default.isExecutableFile(atPath: python) else { return }
+        guard FileManager.default.isExecutableFile(atPath: python) else { try Test.cancel("no \(python) here") }
         let identity = try #require(AdapterRuntime.identify(python), "\(python) did not say what it runs")
         #expect(identity.executable.hasPrefix("/"))
         #expect(AdapterRuntime.realPath(identity.executable) == identity.executable)
@@ -528,7 +528,7 @@ import RVPresentation
         #expect(AdapterRuntime.isReplaceableInterpreter("/bin/sh", identify: { _ in nil }), "silent: replaceable")
         let xcode = InterpreterIdentity(executable: mine.path, prefix: dir.path, stdlib: dir.path + "/os.py")
         #expect(AdapterRuntime.isReplaceableInterpreter("/bin/sh", identify: { _ in xcode }))
-        guard getuid() != 0 else { return }
+        if getuid() == 0 { try Test.cancel("the root-owned half: as root every file is root-owned") }
         let system = InterpreterIdentity(executable: "/bin/sh", prefix: "/usr", stdlib: "/bin/sh")
         #expect(AdapterRuntime.isReplaceableInterpreter("/bin/sh", identify: { _ in system }) == false)
     }

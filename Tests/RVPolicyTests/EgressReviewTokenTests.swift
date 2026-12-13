@@ -172,8 +172,8 @@ struct EgressReviewTokenTests {
     }
 
     /// An unreadable ledger is a store failure, never an empty ledger.
-    @Test func boundResolveOfAnUnreadableStoreFailsClosed() async throws {
-        guard geteuid() != 0 else { return }  // root reads through 0o000
+    @Test(.enabled(if: geteuid() != 0, "root reads through mode 000"))
+    func boundResolveOfAnUnreadableStoreFailsClosed() async throws {
         let config = try reviewTokenConfig()
         let store = PendingApprovalStore(baseDirectory: config)
         let proposal = try await propose(store, host: "api.example.com", workspace: WorkspaceSessionID())
