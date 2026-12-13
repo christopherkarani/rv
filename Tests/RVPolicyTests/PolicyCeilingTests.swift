@@ -484,8 +484,8 @@ struct PolicyCeilingTests {
         }
     }
 
-    @Test func load_unreadableFile_isInvalidNotAbsent() throws {
-        guard getuid() != 0 else { return }
+    @Test(.enabled(if: getuid() != 0, "root reads through mode 000"))
+    func load_unreadableFile_isInvalidNotAbsent() throws {
         try withPolicyDirs { workspace in
             let store = PolicyCeilingStore(configDirectory: workspace.config)
             try forcePushCeiling.write(to: store.fileURL, atomically: true, encoding: .utf8)

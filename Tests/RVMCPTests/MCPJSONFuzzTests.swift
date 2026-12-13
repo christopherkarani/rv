@@ -120,7 +120,7 @@ struct MCPJSONFuzzTests {
             let broken = Self.violations(parsing: bytes)
             if broken.isEmpty == false { failures.append("\(broken) \(FuzzMutator.describe(bytes))") }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     @Test(.timeLimit(.minutes(2)))
@@ -136,7 +136,7 @@ struct MCPJSONFuzzTests {
             let broken = Self.violations(reading: bytes)
             if broken.isEmpty == false { failures.append("\(broken) \(FuzzMutator.describe(bytes))") }
         }
-        #expect(failures.isEmpty, "seed \(budget.seed): \(failures.count) failures, first \(failures.prefix(3))")
+        budget.expectNone(failures, "failures")
     }
 
     /// `readLines` reads 64 KiB at a time: a line, or a CRLF, that straddles
