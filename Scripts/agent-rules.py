@@ -672,6 +672,47 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+# ─── no-rank-int: verdict and mode order lives in one Comparable ─────────────
+#
+# allow < ask < deny was once written as five Int rank tables. A new table can
+# drift from the others. Compare `TypedRuleVerdict` / `HostMode` values (or map
+# to them) and take `max()` for a tighten-only merge.
+
+RANK_INT_HEAD = re.compile(r"(?:func\s+(\w+)\s*\([^)]*\)\s*->\s*Int|var\s+(\w+)\s*:\s*Int)\s*\{")
+RANK_INT_KEEP = {("Sources/RVDomain/TypedRule.swift", "strictness"), ("Sources/RVDomain/GuardConfig.swift", "oversight")}
+VERDICT_WORDS = (("allow", "deny"), ("off", "block"))
+NO_RANK_INT_HELP = """
+  verdict and mode order lives in one Comparable:
+    bad:  static func rank(_ v: TypedRuleVerdict) -> Int {
+              switch v { case .allow: 0; case .ask: 1; case .deny: 2 }
+          }
+          matched.max { rank($0) < rank($1) }
+    good: rule.verdict > current.verdict      // TypedRuleVerdict: Comparable
+          matched.max()                       // tighten-only merge
+  A type with the same words maps to TypedRuleVerdict (see
+  ManagedPolicy.Decision.verdict) instead of carrying its own table."""
+
+
+def check_no_rank_int(_: bool) -> list[str]:
+    errors = []
+    for p in swift_files(SOURCES):
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        for n, line in enumerate(lines):
+            m = RANK_INT_HEAD.search(line.split("//", 1)[0])
+            if not m:
+                continue
+            name = m.group(1) or m.group(2)
+            if (rel(p), name) in RANK_INT_KEEP:
+                continue
+            body = "\n".join(lines[n:n + 12])
+            if any(re.search(rf"case \.{lo}\b", body) and re.search(rf"case \.{hi}\b", body)
+                   for lo, hi in VERDICT_WORDS):
+                errors.append(f"{rel(p)}:{n + 1}: {name} ranks verdicts or modes as Int")
+    if errors:
+        errors.append(NO_RANK_INT_HELP)
+    return errors
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -689,6 +730,7 @@ CHECKS = {
     "untyped-json": check_untyped_json,
     "one-json-type": check_one_json_type,
     "comparable-law": check_comparable_law,
+    "no-rank-int": check_no_rank_int,
 }
 
 
