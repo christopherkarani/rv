@@ -25,7 +25,7 @@ public enum QuickReject {
     }
 
     public static func containsEmptyParenPair(_ text: String) -> Bool {
-        withUTF8Buffer(text) { bytes in
+        withUTF8Span(text) { bytes in
             var index = 0
             while index < bytes.count {
                 if bytes[index] == UInt8(ascii: "(") {
@@ -47,8 +47,8 @@ public enum QuickReject {
 /// Word characters are ASCII alnum / `_` / `-`, matching the pack delimiter `[^[:alnum:]_-]`.
 /// That keeps `.gitignore` and `digit` from lighting `git`, while `$(git reset --hard)` still hits.
 private func asciiWordHit(_ keyword: String, in text: String) -> Bool {
-    withUTF8Buffer(text) { haystack in
-        withUTF8Buffer(keyword) { needle in
+    withUTF8Span(text) { haystack in
+        withUTF8Span(keyword) { needle in
             let needleCount = needle.count
             guard needleCount > 0, haystack.count >= needleCount else { return false }
 
@@ -68,10 +68,13 @@ private func asciiWordHit(_ keyword: String, in text: String) -> Bool {
     }
 }
 
+// `Swift.Span` spelled in full: RVDomain's `ShellSyntax.Span` is a source
+// range, not a view of bytes. Span indexing is bounds-checked, so a scan
+// bug traps instead of reading past the text.
 private func asciiEqualsCaseInsensitive(
-    _ haystack: UnsafeBufferPointer<UInt8>,
+    _ haystack: Swift.Span<UInt8>,
     start: Int,
-    needle: UnsafeBufferPointer<UInt8>
+    needle: Swift.Span<UInt8>
 ) -> Bool {
     for offset in 0..<needle.count {
         if haystack[start + offset].lowercasedASCII != needle[offset].lowercasedASCII {
@@ -81,14 +84,19 @@ private func asciiEqualsCaseInsensitive(
     return true
 }
 
-private func withUTF8Buffer<Result>(
+/// The text's UTF-8 bytes as a span. macOS 26 and Linux view the string's own
+/// storage. Older macOS (the package floor is 15, where `String.UTF8View.span`
+/// is unavailable) scans a copy; same bytes, same answer.
+private func withUTF8Span<Result>(
     _ text: String,
-    _ body: (UnsafeBufferPointer<UInt8>) -> Result
+    _ body: (Swift.Span<UInt8>) -> Result
 ) -> Result {
-    var copy = text
-    return copy.withUTF8(body)
+    if #available(macOS 26, *) {
+        return body(text.utf8.span)
+    }
+    let copy = ContiguousArray(text.utf8)
+    return body(copy.span)
 }
-
 private func isASCIIWordByte(_ byte: UInt8?) -> Bool {
     guard let byte else { return false }
     return (48...57).contains(byte)
