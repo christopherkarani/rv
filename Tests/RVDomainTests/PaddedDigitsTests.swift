@@ -28,4 +28,12 @@ struct PaddedDigitsTests {
             #expect(unit.paddedDigits(width: 4, radix: 16) == String(format: "%04x", unit))
         }
     }
+
+    @Test func cFormattedDoubleMatchesStringFormat() {
+        for value in [0.0, 0.004, 0.125, 1.5, 12.345, 99.99, 1234.5678, -2.25] {
+            #expect(value.formatted(c: "%.1f") == String(format: "%.1f", value))
+            #expect(value.formatted(c: "%.2f") == String(format: "%.2f", value))
+            #expect(value.formatted(c: "%.3g") == String(format: "%.3g", value))
+        }
+    }
 }

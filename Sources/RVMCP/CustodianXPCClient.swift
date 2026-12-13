@@ -3,7 +3,9 @@ import Darwin
 import Foundation
 import Synchronization
 import RVIsolation
-@preconcurrency import XPC
+// unsafe: libxpc predates Sendable annotations; xpc objects are reference-counted and safe to
+// use from any thread, which is all the preconcurrency import assumes.
+@unsafe @preconcurrency import XPC
 
 /// Synchronous XPC client for the approvals custodian, mirroring
 /// `XPCEvaluateClient`'s two-hop shape: hello on the Mach-service
@@ -72,10 +74,13 @@ public final class MCPCustodianXPCClient: Sendable {
             let body = try? JSONEncoder().encode(request)
         else { return nil }
 
-        let discovery = xpc_connection_create_mach_service(serviceName, nil, 0)
+        // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns an
+        // opaque type tag only compared for identity; xpc objects are retained by Swift for as long as they
+        // are used.
+        let discovery = unsafe xpc_connection_create_mach_service(serviceName, nil, 0)
         let heldDiscovery = CustodianXPCHeld(discovery)
         xpc_connection_set_event_handler(discovery) { event in
-            if xpc_get_type(event) == XPC_TYPE_ERROR {
+            if unsafe xpc_get_type(event) == XPC_TYPE_ERROR {
                 xpc_connection_cancel(heldDiscovery.object)
             }
         }
@@ -88,14 +93,14 @@ public final class MCPCustodianXPCClient: Sendable {
             let ackData = CustodianXPCWire.body(from: discoveryReply.object),
             let ack = try? JSONDecoder().decode(MCPCustodianHelloAck.self, from: ackData),
             ack.ok, ack.protocolVersion == MCPCustodianWire.protocolVersion,
-            let endpoint = xpc_dictionary_get_value(discoveryReply.object, MCPCustodianWire.xpcEndpointKey),
-            xpc_get_type(endpoint) == XPC_TYPE_ENDPOINT
+            let endpoint = unsafe xpc_dictionary_get_value(discoveryReply.object, MCPCustodianWire.xpcEndpointKey),
+            unsafe xpc_get_type(endpoint) == XPC_TYPE_ENDPOINT
         else { return nil }
 
         let actions = xpc_connection_create_from_endpoint(endpoint)
         let heldActions = CustodianXPCHeld(actions)
         xpc_connection_set_event_handler(actions) { event in
-            if xpc_get_type(event) == XPC_TYPE_ERROR {
+            if unsafe xpc_get_type(event) == XPC_TYPE_ERROR {
                 xpc_connection_cancel(heldActions.object)
             }
         }
@@ -157,7 +162,10 @@ public final class MCPCustodianXPCClient: Sendable {
         let message = xpc_dictionary_create_empty()
         CustodianXPCWire.set(body, on: message)
         xpc_connection_send_message_with_reply(connection, message, nil) { reply in
-            if xpc_get_type(reply) != XPC_TYPE_ERROR {
+            // unsafe: xpc_* calls get String keys as C strings that live for the call; xpc_get_type returns
+            // an opaque type tag only compared for identity; xpc objects are retained by Swift for as long as
+            // they are used.
+            if unsafe xpc_get_type(reply) != XPC_TYPE_ERROR {
                 slot.withLock { $0 = CustodianXPCHeld(reply) }
             }
             semaphore.signal()
@@ -175,18 +183,21 @@ public final class MCPCustodianXPCClient: Sendable {
 public enum CustodianXPCWire {
     public static func body(from message: xpc_object_t) -> Data? {
         var length = 0
-        guard let bytes = xpc_dictionary_get_data(message, MCPCustodianWire.xpcDataKey, &length) else {
+        // unsafe: `&length` points at a local; xpc_dictionary_get_data's pointer stays valid while the message
+        // lives and is copied into Data at once, with the size xpc reported.
+        guard let bytes = unsafe xpc_dictionary_get_data(message, MCPCustodianWire.xpcDataKey, &length) else {
             return nil
         }
-        return Data(bytes: bytes, count: length)
+        return unsafe Data(bytes: bytes, count: length)
     }
 
     public static func set(_ data: Data, on message: xpc_object_t) {
-        data.withUnsafeBytes { buffer in
+        // unsafe: the bytes are used only inside their closure, with their own count; xpc copies them.
+        unsafe data.withUnsafeBytes { buffer in
             if let base = buffer.baseAddress {
-                xpc_dictionary_set_data(message, MCPCustodianWire.xpcDataKey, base, buffer.count)
+                unsafe xpc_dictionary_set_data(message, MCPCustodianWire.xpcDataKey, base, buffer.count)
             } else {
-                xpc_dictionary_set_data(message, MCPCustodianWire.xpcDataKey, "", 0)
+                unsafe xpc_dictionary_set_data(message, MCPCustodianWire.xpcDataKey, "", 0)
             }
         }
     }

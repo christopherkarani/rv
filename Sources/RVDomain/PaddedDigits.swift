@@ -12,3 +12,18 @@ extension BinaryInteger {
         return sign + String(repeating: "0", count: zeros) + digits
     }
 }
+
+extension Double {
+    /// `String(format:)` for one Double, such as `"%.2f"`; the format must
+    /// name exactly one Double conversion. `String(format:)` is `@unsafe` in
+    /// Darwin Foundation (C varargs) and plain in swift-corelibs-foundation,
+    /// so only Darwin marks it.
+    public func formatted(c format: StaticString) -> String {
+        #if canImport(Darwin)
+        // unsafe: the format is a literal that names exactly one Double, and one Double is passed.
+        return unsafe String(format: "\(format)", self)
+        #else
+        return String(format: "\(format)", self)
+        #endif
+    }
+}

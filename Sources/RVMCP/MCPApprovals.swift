@@ -383,7 +383,7 @@ public struct MCPApprovalStore: Sendable {
     }
 
     static func newID() -> String {
-        (0..<4).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        (0..<4).map { _ in UInt8.random(in: 0...255).paddedDigits(width: 2, radix: 16) }.joined()
     }
 
     /// Requests still inside their lifetime. `requestedAt` is not MAC'd, so

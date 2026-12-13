@@ -273,7 +273,7 @@ public enum MCPConfirmationCode {
 /// holder of key bytes) encodes exactly what the file adapter does.
 public enum MCPHex {
     public static func encode(_ bytes: [UInt8]) -> String {
-        bytes.map { String(format: "%02x", $0) }.joined()
+        bytes.map { $0.paddedDigits(width: 2, radix: 16) }.joined()
     }
 
     public static func decode(_ text: [UInt8]) -> [UInt8]? {
