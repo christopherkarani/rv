@@ -225,9 +225,28 @@ check_no_force_unwrap() {
 
 check_diagnose_reason() {
   # Every target treats warnings as errors (Package.swift). An exception is
-  # a @diagnose attribute on one declaration, and it must say why.
+  # a @diagnose attribute on one declaration, and it must say why: a
+  # non-empty reason: "..." inside the attribute, which may span lines.
   local matches count
-  matches=$(grep -rn --include='*.swift' -- '@diagnose(' "$SOURCES" "$TESTS" "$ROOT/Fuzz" 2>/dev/null | grep -v 'reason: "' || true)
+  matches=$(python3 -I - "$SOURCES" "$TESTS" "$ROOT/Fuzz" <<'PY'
+import os, re, sys
+attr = re.compile(r'@diagnose\s*\(((?:[^()"]|"(?:[^"\\]|\\.)*")*)\)')
+reason = re.compile(r'\breason\s*:\s*"(?:[^"\\]|\\.)+"')
+for root in sys.argv[1:]:
+    for folder, _, names in os.walk(root):
+        for name in names:
+            if not name.endswith(".swift"):
+                continue
+            path = os.path.join(folder, name)
+            text = open(path, encoding="utf-8", errors="replace").read()
+            # Blank out // comments, keeping offsets for line numbers.
+            code = re.sub(r'//[^\n]*', lambda m: " " * len(m.group(0)), text)
+            for match in attr.finditer(code):
+                if not reason.search(match.group(1)):
+                    line = code.count("\n", 0, match.start()) + 1
+                    print(f"{path}:{line}: {' '.join(match.group(0).split())}")
+PY
+)
   count=$(echo "$matches" | grep -c . || true)
   if [ "$count" -eq 0 ]; then
     if [ "$QUIET" -eq 0 ]; then printf "  %b✓%b %s\n" "$GREEN" "$NC" "@diagnose names a reason"; fi

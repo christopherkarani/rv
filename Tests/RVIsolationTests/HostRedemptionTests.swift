@@ -960,7 +960,7 @@ struct HostRedemptionTests {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         let length = proc_pidpath(instance.groupLeader.pid, &buffer, UInt32(buffer.count))
         #expect(length > 0)
-        #expect(String(cString: buffer) == "/bin/sleep")
+        #expect(String(nulTerminated: buffer) == "/bin/sleep")
         try supervisor.cancel(runtime).get()
     }
 
