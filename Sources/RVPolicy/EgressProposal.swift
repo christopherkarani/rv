@@ -126,6 +126,7 @@ public struct EgressLoadedSnapshot: Sendable, Equatable, Codable {
     /// that no longer canonicalize all read as unknown; invalid rules
     /// drop individually so one bad row cannot hide the rest.
     public static func parse(_ data: Data) -> EgressLoadedSnapshot? {
+        // swallow: display only (`rv egress`): unknown never reads as allowed or denied
         guard let decoded = try? JSONDecoder().decode(Self.self, from: data),
             decoded.schemaVersion == currentSchemaVersion
         else { return nil }

@@ -208,10 +208,17 @@ private func positionalShellScriptReachesRV(_ argv: [String], depth: Int) -> Boo
           argv[2].contains(xargsStdinWord) == false,
           argv[3...].contains(where: { $0.contains(xargsStdinWord) })
     else { return nil }
-    let script = argv[2].replacingOccurrences(
-        of: #"\$(?:[0-9@*]|\{[0-9@*]+\})"#, with: xargsStdinWord, options: .regularExpression)
-    // Anything else naming parameters (`$#`, `${@:1}`, `shift`) is not modelled.
-    if script.contains("${") || script.range(of: #"\bshift\b"#, options: .regularExpression) != nil { return true }
+    // A pattern that does not compile leaves the script unmodelled: it reaches rv.
+    let script: String
+    do {
+        script = try EngineRegex.positionalParameter.replacing(
+            in: argv[2], with: NSRegularExpression.escapedTemplate(for: xargsStdinWord))
+        // Anything else naming parameters (`$#`, `${@:1}`, `shift`) is not modelled.
+        let shifts = try EngineRegex.shiftWord.firstMatch(in: script) != nil
+        if script.contains("${") || shifts { return true }
+    } catch {
+        return true
+    }
     return scriptTakesStdin([script]) || splitStringTakesStdin([script])
         || launchedCommandHeads(script).contains { fed in
             fed.truncated || fed.head.contains(xargsStdinWord) || launchWeakens(fed, xargsDepth: depth + 1)
@@ -748,4 +755,10 @@ extension SelfProtectionGuard {
         let line = text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? ""
         return line.count > 48 ? String(line.prefix(47)) + "…" : line
     }
+}
+
+extension EngineRegex {
+    /// `$1`, `$@`, `${10}`: a positional parameter.
+    static let positionalParameter = EngineRegex(#"\$(?:[0-9@*]|\{[0-9@*]+\})"#)
+    static let shiftWord = EngineRegex(#"\bshift\b"#)
 }

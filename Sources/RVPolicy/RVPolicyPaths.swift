@@ -162,6 +162,7 @@ public enum RVPolicyPaths: Sendable {
     /// Best-effort: names are dynamic per workspace.
     public static func repoRevisionLogs(inConfigDir configDir: URL) -> [URL] {
         let names =
+            // swallow: uninstall cleanup, best effort by design
             (try? FileManager.default.contentsOfDirectory(atPath: configDir.path)) ?? []
         return names
             .filter { $0.hasPrefix("repo-revisions-") && $0.hasSuffix(".jsonl") }

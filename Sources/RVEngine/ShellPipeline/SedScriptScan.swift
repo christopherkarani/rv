@@ -22,8 +22,8 @@ func sedScriptEffects(_ script: String) -> SedScriptEffects {
     // in it is read as arithmetic again (`L='a[$(cmd)]'` runs `cmd`): the
     // script stays unparseable (the command sets it to a number first:
     // `resolvingArithmeticLiterals`).
-    let numbered = script.replacingOccurrences(
-        of: #"\$\(\([0-9+\-*/% ]*\)\)"#, with: "1", options: .regularExpression)
+    // A kept `$((…))` makes the script unparseable (`$` address, then `(`).
+    let numbered = EngineRegex.numberArithmetic.replacingOrKeeping(in: script, with: "1")
     var scanner = SedScanner(chars: Array(numbered))
     scanner.run()
     return scanner.effects
@@ -344,4 +344,9 @@ private struct SedScanner {
         }
         return false
     }
+}
+
+extension EngineRegex {
+    /// `$((5+1))`: arithmetic of plain numbers.
+    static let numberArithmetic = EngineRegex(#"\$\(\([0-9+\-*/% ]*\)\)"#)
 }

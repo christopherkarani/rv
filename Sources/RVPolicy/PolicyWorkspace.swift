@@ -211,9 +211,12 @@ public struct PolicyWorkspace: Sendable {
     }
 
     /// Machine + repo **document** fields only. Does not read `config.json`.
+    /// A layer that does not load adds no level: the overlay degrades
+    /// (`OptionalOverlayDegradeTests`), and the same invalid file already
+    /// fails evaluation closed (`GatedEvaluateTypedRuleLoadTests`).
     public func documentSafetyLevel() -> SafetyLevel? {
-        let machine = (try? loadMachineDocument())?.safetyLevel
-        let repo = (try? loadRepoDocument())?.safetyLevel
+        let machine = (try? loadMachineDocument())?.safetyLevel // swallow: see above
+        let repo = (try? loadRepoDocument())?.safetyLevel // swallow: see above
         if machine == .strict || repo == .strict {
             return .strict
         }
@@ -225,7 +228,9 @@ public struct PolicyWorkspace: Sendable {
 
     /// Machine + repo **document** `secret.allow_paths` only. Does not read `config.json`.
     public func documentAllowPaths() -> SecretAllowPathSet {
+        // swallow: a layer that does not load adds no allow paths, so fewer secrets are allowed
         let machine = (try? loadMachineDocument())?.allowPaths ?? []
+        // swallow: as above
         let repo = (try? loadRepoDocument())?.allowPaths ?? []
         return SecretAllowPaths.merge(machine: machine, repo: repo)
     }
@@ -458,10 +463,19 @@ public struct PolicyWorkspace: Sendable {
     ) throws -> RuleSaveResult {
         var planned: RuleSavePlan = .alreadyOn
         // The other layer, for the cooldown only: an agent's rule that
-        // ended there counts as well. Missing or unreadable reads as empty.
-        let elsewhere = confirmed
-            ? []
-            : (try? loadWritableDocument(layer == .machine ? .repo : .machine).rules) ?? []
+        // ended there counts as well. A missing layer reads as empty; one
+        // that does not load throws, so an agent's save never skips a
+        // cooldown rv cannot see.
+        let elsewhere: [PolicyDocumentRule]
+        if confirmed {
+            elsewhere = []
+        } else {
+            do {
+                elsewhere = try loadWritableDocument(layer == .machine ? .repo : .machine).rules
+            } catch PolicyWorkspaceError.missingLayer {
+                elsewhere = []
+            }
+        }
         let saved: PolicyDocument
         do {
             saved = try updateDocument(layer: layer) { existing in
@@ -482,6 +496,7 @@ public struct PolicyWorkspace: Sendable {
         }
         guard case .save(_, let savedRule, let displaced) = planned else { return .alreadyOn }
         let hash = PolicyRevisionIdentity.hash(saved)
+        // swallow: the revision number is display only; nil prints none
         let head = try? revisions(layer).last
         let revision = head.flatMap { $0.hash == hash ? $0.revision : nil }
         return .saved(RuleSaveResult.Saved(

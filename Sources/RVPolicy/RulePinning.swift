@@ -71,10 +71,12 @@ public enum RulePinning: Sendable {
         encoder.outputFormatting = [.sortedKeys]
         let data: Data?
         if let predicate = gitPushPredicate(from: record.action) {
+            // swallow: an unencodable draft falls back to the v1 draft, which pins this one record
             data = try? encoder.encode(
                 TypedPinDraft(polarity: polarity.rawValue, predicate: predicate, v: 2)
             )
         } else {
+            // swallow: as above
             data = try? encoder.encode(
                 DraftBody(
                     fingerprint: record.fingerprint.rawValue,

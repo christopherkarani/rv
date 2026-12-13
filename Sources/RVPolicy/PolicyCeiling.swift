@@ -175,7 +175,10 @@ public enum PolicyCeilingTOML {
                 schemaVersion = PolicyCeiling.currentSchemaVersion
             case "egress.hosts":
                 guard egressHosts == nil else { throw PolicyCeilingError.invalidFile }
-                guard let values = try? PolicyDocumentTOML.parseTOMLStringArray(raw) else {
+                let values: [String]
+                do {
+                    values = try PolicyDocumentTOML.parseTOMLStringArray(raw)
+                } catch {
                     throw PolicyCeilingError.invalidFile
                 }
                 egressHosts = try values.map(canonicalHostPattern)
@@ -338,8 +341,11 @@ public struct PolicyCeilingStore: Sendable {
             return (.invalid, "unreadable")
         }
         guard let text else { return (.missing, ConfigChangeAudit.unset) }
-        guard let ceiling = try? PolicyCeilingTOML.parse(text) else { return (.invalid, Self.sha256(text)) }
-        return (.ceiling(ceiling), Self.sha256(text))
+        do {
+            return (.ceiling(try PolicyCeilingTOML.parse(text)), Self.sha256(text))
+        } catch {
+            return (.invalid, Self.sha256(text))
+        }
     }
 
     /// Records `config.changed` (`policy.ceiling`: prior and new content
