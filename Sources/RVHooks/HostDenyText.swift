@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 // MARK: - One shape for every stop (North Star B1)
 //
@@ -102,7 +103,11 @@ public struct StopVoice: Sendable {
             var voice = self
             voice.offersSelfProtectionHelp = await allowed(ShellCommand(rawValue: help), cwd)
             return voice
-        default:
+        case .allow,
+             .indeterminate(.budgetExhausted), .indeterminate(.commandTooLarge),
+             .indeterminate(.corePacksUnavailable), .indeterminate(.inlineProgramNeedsJudge),
+             .indeterminate(.packageScriptUnresolved), .indeterminate(.unresolvedInvocation),
+             .indeterminate(.observeUnanalyzable):
             return self
         }
     }

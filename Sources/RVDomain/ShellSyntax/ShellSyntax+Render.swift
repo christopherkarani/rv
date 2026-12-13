@@ -1,3 +1,4 @@
+import Foundation
 /// Renders a parsed script back to shell text. The rendering is canonical
 /// (one spacing, `$(…)` for backticks, `${x}` for every parameter, compound
 /// commands on one line, comments dropped) and reads back to the same

@@ -1,5 +1,6 @@
 import Testing
 @testable import RVPresentation
+import RVDomain
 
 @Test func setupSlotClause_skippedAndWired_produceNoOccupiedClause() {
     #expect(setupSlotClause(host: .pi, kind: .skipped) == nil)

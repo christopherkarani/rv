@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// Pure filesystem classifier. Unknown or unsupported syntax is `.unknown`.
 /// Moving, deleting or chmod-ing a directory that holds rv's wiring

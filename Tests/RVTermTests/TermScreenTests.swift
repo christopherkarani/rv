@@ -2,6 +2,7 @@ import Foundation
 import RVHistory
 import Testing
 @testable import RVTerm
+import RVDomain
 
 @Suite("rv term screen")
 struct TermScreenTests {

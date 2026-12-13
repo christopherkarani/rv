@@ -3,6 +3,7 @@ import Foundation
 import RVIsolation
 import Testing
 @testable import RVCLI
+import Synchronization
 
 @Suite("SecretsProviders")
 struct SecretsProvidersCommandTests {

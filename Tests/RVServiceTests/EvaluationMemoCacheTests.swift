@@ -5,6 +5,7 @@ import RVEngine
 import RVPacks
 import RVPolicy
 @testable import RVService
+import Synchronization
 
 /// The service's cache of recent calls' derivations: kept per (command, cwd,
 /// enabled packs) for the packs it came from, bounded and short-lived, and

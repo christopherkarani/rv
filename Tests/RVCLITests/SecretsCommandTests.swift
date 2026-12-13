@@ -11,6 +11,8 @@ import RVTheme
 import Synchronization
 import Testing
 @testable import RVCLI
+import ArgumentParser
+import RVDomain
 
 final class FakeKeychain: Sendable {
     let items = Mutex<[String: Data]>([:])
