@@ -159,56 +159,36 @@ private func scanPacks<E: PatternEngine>(
         return .quickRejected(matchingView)
     }
 
-    var attempts = 0
-    let budget = request.budget?.maxPatternAttempts
     // A search the time budget cut short never decides alone: every other
     // rule still runs, any deny wins, and only an otherwise-allow verdict
     // becomes indeterminate.
-    var exhausted = false
+    var state = PackScanState(attemptCap: request.budget?.maxPatternAttempts, timeBudget: timeBudget)
+    defer { timeBudget = state.timeBudget }
 
     let segments = memo.segments(of: matchingView.rawValue)
     var judged: [JudgedSegment] = []
     if segments.count > 1 {
         for segment in segments {
-            var ranPacks = Set<PackID>()
-            let result = evaluateSingle(
-                segment,
-                compiled: compiled,
-                enabledIDs: request.enabledPacks,
-                engine: engine,
-                attempts: &attempts,
-                budget: budget,
-                timeBudget: &timeBudget,
-                exhausted: &exhausted,
-                ranPacks: &ranPacks
-            )
-            if let result, isTerminal(result.outcome) {
-                return .terminal(withMatchingView(result, matchingView), singleSegment: false, exhausted: exhausted)
+            let scan = evaluateSingle(
+                segment, compiled: compiled, enabledIDs: request.enabledPacks, engine: engine, state: &state)
+            if let result = scan.result, isTerminal(result.outcome) {
+                return .terminal(withMatchingView(result, matchingView), singleSegment: false, exhausted: state.exhausted)
             }
-            judged.append(JudgedSegment(text: segment, ranPacks: ranPacks))
+            judged.append(JudgedSegment(text: segment, ranPacks: scan.ranPacks))
         }
     }
 
-    var fullViewRanPacks = Set<PackID>()
-    if let result = evaluateSingle(
-        matchingView.rawValue,
-        compiled: compiled,
-        enabledIDs: request.enabledPacks,
-        engine: engine,
-        attempts: &attempts,
-        budget: budget,
-        timeBudget: &timeBudget,
-        exhausted: &exhausted,
-        ranPacks: &fullViewRanPacks,
-        segments: judged
-    ) {
-        let viewed = withMatchingView(result, matchingView)
-        if isTerminal(result.outcome) {
-            return .terminal(viewed, singleSegment: segments.count <= 1, exhausted: exhausted)
-        }
-        return .open(viewed, exhausted: exhausted)
+    let whole = evaluateSingle(
+        matchingView.rawValue, compiled: compiled, enabledIDs: request.enabledPacks, engine: engine,
+        state: &state, segments: judged)
+    guard let result = whole.result else {
+        return .open(EvaluationResult(outcome: .plain, matchingView: matchingView), exhausted: state.exhausted)
     }
-    return .open(EvaluationResult(outcome: .plain, matchingView: matchingView), exhausted: exhausted)
+    let viewed = withMatchingView(result, matchingView)
+    if isTerminal(result.outcome) {
+        return .terminal(viewed, singleSegment: segments.count <= 1, exhausted: state.exhausted)
+    }
+    return .open(viewed, exhausted: state.exhausted)
 }
 
 /// A pack deny ends the scan, but the same command may also read a secret
@@ -609,21 +589,55 @@ private struct JudgedSegment {
     var ranPacks: Set<PackID>
 }
 
+/// What one pack scan carries from view to view: attempts against the
+/// optional attempt cap, the CPU/wall budget, and whether any search ran
+/// out of it. One value instead of four `inout` counters, so the segment
+/// pass and the full-view pass visibly share the same spend.
+private struct PackScanState {
+    let attemptCap: Int?
+    var timeBudget: PatternBudget
+    var attempts = 0
+    var exhausted = false
+
+    init(attemptCap: Int?, timeBudget: PatternBudget) {
+        self.attemptCap = attemptCap
+        self.timeBudget = timeBudget
+    }
+
+    /// Spends one pattern attempt; false once the cap is passed.
+    mutating func spendAttempt() -> Bool {
+        attempts += 1
+        guard let attemptCap else { return true }
+        return attempts <= attemptCap
+    }
+
+    mutating func search<E: PatternEngine>(_ engine: E, _ compiled: E.Compiled, in view: String) -> PatternSearch {
+        let found = engine.search(compiled, in: view, budget: &timeBudget)
+        if case .exhausted = found { exhausted = true }
+        return found
+    }
+}
+
+/// One view's verdict (nil: nothing matched) and the packs whose
+/// destructive rules ran on it (keyword hit, not skipped by a safe match).
+private struct SingleScan {
+    var result: EvaluationResult?
+    var ranPacks: Set<PackID> = []
+}
+
 private func evaluateSingle<E: PatternEngine>(
     _ view: String,
     compiled: CompiledPacks<E.Compiled>,
     enabledIDs: [PackID],
     engine: E,
-    attempts: inout Int,
-    budget: Int?,
-    timeBudget: inout PatternBudget,
-    exhausted: inout Bool,
-    ranPacks: inout Set<PackID>,
+    state: inout PackScanState,
     segments: [JudgedSegment] = []
-) -> EvaluationResult? {
+) -> SingleScan {
     if isDocumentationQuery(view) {
-        return nil
+        return SingleScan(result: nil)
     }
+    var ranPacks = Set<PackID>()
+    func ended(_ result: EvaluationResult?) -> SingleScan { SingleScan(result: result, ranPacks: ranPacks) }
 
     var remembered: RuleMatch?
     var lastSafe: SafeMatch?
@@ -640,14 +654,12 @@ private func evaluateSingle<E: PatternEngine>(
 
         var skippedBySafe = false
         for named in pack.safe {
-            attempts += 1
-            if let budget, attempts > budget {
-                return EvaluationResult(outcome: .indeterminate(.budgetExhausted))
+            guard state.spendAttempt() else {
+                return ended(EvaluationResult(outcome: .indeterminate(.budgetExhausted)))
             }
-            switch engine.search(named.compiled, in: view, budget: &timeBudget) {
+            switch state.search(engine, named.compiled, in: view) {
             case .exhausted:
                 // Never vouches: the pack's destructive rules still run.
-                exhausted = true
                 continue
             case .noMatch:
                 continue
@@ -674,15 +686,13 @@ private func evaluateSingle<E: PatternEngine>(
             if spanningOnly && !rule.spansSegments {
                 continue
             }
-            attempts += 1
-            if let budget, attempts > budget {
-                return EvaluationResult(outcome: .indeterminate(.budgetExhausted))
+            guard state.spendAttempt() else {
+                return ended(EvaluationResult(outcome: .indeterminate(.budgetExhausted)))
             }
             // firstMatch is the sole destructive hit test so span/matchedText cannot disagree with the hit.
             let range: Range<String.Index>
-            switch engine.search(rule.compiled, in: view, budget: &timeBudget) {
+            switch state.search(engine, rule.compiled, in: view) {
             case .exhausted:
-                exhausted = true
                 continue
             case .noMatch:
                 continue
@@ -712,12 +722,12 @@ private func evaluateSingle<E: PatternEngine>(
                 searchText: view
             )
             if rule.rule.severity.blocksByDefault {
-                return EvaluationResult(
+                return ended(EvaluationResult(
                     outcome: .deny(
                         Deny(ruleID: match.ruleID, reason: match.reason),
                         matched: match
                     )
-                )
+                ))
             }
             if remembered == nil {
                 remembered = match
@@ -726,10 +736,10 @@ private func evaluateSingle<E: PatternEngine>(
     }
 
     if let remembered {
-        return EvaluationResult(outcome: .hit(remembered, safe: lastSafe))
+        return ended(EvaluationResult(outcome: .hit(remembered, safe: lastSafe)))
     }
     if let lastSafe {
-        return EvaluationResult(outcome: .safeOnly(lastSafe))
+        return ended(EvaluationResult(outcome: .safeOnly(lastSafe)))
     }
-    return nil
+    return ended(nil)
 }
