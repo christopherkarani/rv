@@ -1,5 +1,6 @@
 import Foundation
 import RVIPC
+import RVIsolation
 
 /// `events` dispatch: the long poll and what each caller may see. Kept out
 /// of `ServiceRuntime.swift`; the runtime only owns the bus.

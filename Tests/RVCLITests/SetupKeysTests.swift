@@ -5,6 +5,9 @@ import RVPolicy
 import RVTheme
 import Testing
 @testable import RVCLI
+import RVDomain
+import RVIPC
+import Synchronization
 
 /// `rv setup keys` and the keys step after `rv setup`, end to end on a temp
 /// HOME with a fake keychain. Every value is fake, and every test checks

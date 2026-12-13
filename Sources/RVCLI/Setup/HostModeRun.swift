@@ -8,6 +8,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 import RVService
+import RVPresentation
 
 /// `rv host list` / `rv host mode`: per-host guard posture plus the one
 /// host's wiring. Wiring reuses setup's per-host attach and uninstall's

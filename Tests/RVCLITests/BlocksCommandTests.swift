@@ -5,6 +5,7 @@ import RVHistory
 import RVPolicy
 import RVTheme
 @testable import RVCLI
+import ArgumentParser
 
 struct BlocksCommandTests {
     @Test func registeredAndEmptyIsQuiet() throws {

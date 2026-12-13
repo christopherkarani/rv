@@ -6,6 +6,7 @@ import RVPolicy
 import RVPresentation
 import RVService
 import RVTUI
+import RVTheme
 #if os(macOS) || os(Linux)
 import RVIsolation
 #endif

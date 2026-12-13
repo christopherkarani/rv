@@ -1,6 +1,7 @@
 import Dispatch
 import Foundation
 import RVDomain
+import RVIPC
 
 /// How long a request an `approve` rule matches is held open for a human.
 /// Agents' HTTP clients time out in well under the 15 minutes an approval

@@ -1,3 +1,4 @@
+import Foundation
 /// Literal file or directory exemptions for non-host-auth catalog hits.
 ///
 /// Host-auth rows (`SecretPathCategory.host`) are never exempted.

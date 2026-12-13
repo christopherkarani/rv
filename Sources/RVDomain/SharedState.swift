@@ -23,9 +23,9 @@ public final class Locked<Value: Sendable>: Sendable {
 
     /// Runs `body` with the lock held. `body` must not take another lock
     /// that some other path takes while holding this one.
-    public func withLock<Result>(
-        _ body: (inout sending Value) throws -> sending Result
-    ) rethrows -> sending Result {
+    public func withLock<Result, Failure: Error>(
+        _ body: (inout sending Value) throws(Failure) -> sending Result
+    ) throws(Failure) -> sending Result {
         try storage.withLock(body)
     }
 

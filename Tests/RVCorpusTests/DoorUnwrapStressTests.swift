@@ -1,6 +1,7 @@
 import Testing
 import RVDomain
 import RVEngine
+import Foundation
 
 /// Door / unwrap / peel stress. Pin `evaluate` is the scoreboard; the product
 /// door is `evaluateWithSemantics`. Wrapper depth, option soup, unquoted `-c`,
