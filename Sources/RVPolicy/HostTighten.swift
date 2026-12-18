@@ -111,28 +111,44 @@ public enum AgentHostMarkers {
 
     private enum Marker {
         case exact(String)
+        /// Any name with this start, except a setting a person exports in
+        /// their own shell (`settingEndings`: an API key, a model, a path).
         case prefix(String)
 
         func matches(_ key: String) -> Bool {
             switch self {
             case .exact(let name): key == name
-            case .prefix(let start): key.hasPrefix(start)
+            case .prefix(let start):
+                key.hasPrefix(start) && AgentHostMarkers.settingEndings.contains { key.hasSuffix($0) } == false
             }
         }
     }
 
-    // CODEX_HOME is a user setting a person may export in any shell, so it
-    // is not a marker; every other CODEX_ variable is.
+    /// Endings of variables people set for an agent in their own shell
+    /// (`GROK_API_KEY`, `HERMES_MODEL`, `MUSE_HOME`). Such a name is not a
+    /// sign an agent is running: with it counted, a person's own terminal
+    /// read as an agent's and `rv observe on` / `rv pause` never asked for
+    /// Touch ID (18 Dec 2026).
+    static let settingEndings = [
+        "_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_URL", "_HOST", "_MODEL", "_PROVIDER",
+        "_DIR", "_HOME", "_PATH", "_CONFIG", "_PROFILE", "_REGION", "_DEBUG", "_LOG_LEVEL",
+    ]
+
+    // Only what an agent sets for the commands it runs. Settings a person
+    // exports in their own shell are not markers: CODEX_HOME,
+    // CLAUDE_CODE_USE_BEDROCK and the other CLAUDE_CODE_ settings,
+    // OPENCODE_API_KEY / OPENCODE_CONFIG, PI_CODING_AGENT_DIR, and
+    // CURSOR_TRACE_ID (Cursor sets it in its terminal for people too).
     private static let table: [(HookHost, [Marker])] = [
-        (.claude, [.exact("CLAUDECODE"), .prefix("CLAUDE_CODE_")]),
+        (.claude, [.exact("CLAUDECODE"), .exact("CLAUDE_CODE_ENTRYPOINT")]),
         (.codex, [
             .exact("CODEX_SANDBOX"), .exact("CODEX_SANDBOX_NETWORK_DISABLED"), .exact("CODEX_THREAD_ID"), .exact("CODEX_CI"),
             .exact("CODEX_CLI"),
         ]),
-        (.cursor, [.exact("CURSOR_AGENT"), .exact("CURSOR_TRACE_ID")]),
-        (.opencode, [.exact("OPENCODE"), .prefix("OPENCODE_")]),
+        (.cursor, [.exact("CURSOR_AGENT")]),
+        (.opencode, [.exact("OPENCODE")]),
         (.grok, [.prefix("GROK_")]),
-        (.pi, [.prefix("PI_CODING_AGENT")]),
+        (.pi, [.exact("PI_CODING_AGENT")]),
         (.openclaw, [.prefix("OPENCLAW_")]),
         (.hermes, [.prefix("HERMES_")]),
         (.antigravity, [.prefix("ANTIGRAVITY_")]),

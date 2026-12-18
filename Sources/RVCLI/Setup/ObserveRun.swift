@@ -7,6 +7,7 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVPresentation
 
 /// `rv observe on|off` (18 Dec 2026, for working on rv itself): rv decides
 /// every hook call as it would guarding, lets it run, and logs a
@@ -225,10 +226,10 @@ enum ObserveRun {
         }
     }
 
-    /// Why rv won't ask for Touch ID here, and what the owner types
-    /// instead. Agents set these variables, but a person's shell can too
-    /// (a `CLAUDE_CODE_` setting, an API key, Cursor's own terminal), so
-    /// the refusal names them and gives the clean-environment command.
+    /// Why rv won't ask for Touch ID here, and what the owner does
+    /// instead. Only a variable an agent sets for its own commands counts
+    /// (`AgentHostMarkers`), so this names it: a person sees which agent
+    /// started the shell they typed in.
     static func notAtTerminal(_ requester: HostModeRequester) -> String {
         guard requester.hasTerminal else {
             return "rv observe on needs a terminal to ask for Touch ID or your password, and this has none.\n"
@@ -236,11 +237,11 @@ enum ObserveRun {
                 + "\(next) \(onCommand)\n"
         }
         let names = requester.markerNames.map { DisplayedText.field($0) }
-        let shown = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
-        let set = names.count == 1 ? "is set; agents set it" : "are set; agents set them"
-        return "rv observe on won't ask for Touch ID here: \(shown.isEmpty ? "an agent variable" : shown) \(set).\n"
-            + "  An agent can't turn observing on. If this is your own shell, run it without them:\n"
-            + "\(next) env -i HOME=\"$HOME\" PATH=\"$PATH\" TERM=\"$TERM\" USER=\"$USER\" \(onCommand)\n"
+        let shown = names.isEmpty ? "an agent's variable" : names.joined(separator: ", ")
+        let hosts = requester.callingHosts.map(\.agentName).sorted().joined(separator: ", ")
+        return "rv observe on won't ask for Touch ID here: \(shown) shows this shell was started by \(hosts.isEmpty ? "an agent" : hosts).\n"
+            + "  An agent can't turn observing on. Open a new Terminal window yourself and run:\n"
+            + "\(next) \(onCommand)\n"
     }
 
     private static func document(_ status: StatusDocument) -> SetupOutcome {

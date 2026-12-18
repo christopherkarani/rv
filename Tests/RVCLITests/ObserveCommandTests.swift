@@ -52,22 +52,62 @@ struct ObserveCommandTests {
         }
     }
 
-    /// The refusal says which it was and what the owner types instead;
+    /// The refusal says which it was and what the owner does instead;
     /// values are never shown, only names.
     @Test func refusalNamesTheCause() {
-        let shell = HostModeRequester(
-            atTerminal: false, callingHosts: [.claude, .grok], hasTerminal: true,
-            markerNames: ["CLAUDE_CODE_USE_BEDROCK", "GROK_API_KEY"])
-        #expect(ObserveRun.notAtTerminal(shell) == """
-            rv observe on won't ask for Touch ID here: CLAUDE_CODE_USE_BEDROCK, GROK_API_KEY are set; agents set them.
-              An agent can't turn observing on. If this is your own shell, run it without them:
-            → env -i HOME="$HOME" PATH="$PATH" TERM="$TERM" USER="$USER" rv observe on
+        let claude = HostModeRequester(
+            atTerminal: false, callingHosts: [.claude], hasTerminal: true, markerNames: ["CLAUDECODE"])
+        #expect(ObserveRun.notAtTerminal(claude) == """
+            rv observe on won't ask for Touch ID here: CLAUDECODE shows this shell was started by Claude Code.
+              An agent can't turn observing on. Open a new Terminal window yourself and run:
+            → rv observe on
 
             """)
         let piped = HostModeRequester(atTerminal: false, callingHosts: [], hasTerminal: false)
         #expect(ObserveRun.notAtTerminal(piped).hasPrefix("rv observe on needs a terminal"))
-        #expect(AgentHostMarkers.markerNames(in: ["GROK_API_KEY": "secret", "HOME": "/h", "CURSOR_TRACE_ID": "x"])
-            == ["CURSOR_TRACE_ID", "GROK_API_KEY"])
+    }
+
+    /// A person's own shell settings never read as an agent (18 Dec 2026:
+    /// Chris's own Terminal was refused), so a plain `rv observe on` asks
+    /// for Touch ID there.
+    @Test func ownShellSettings_areNotAgents_andTheOwnerIsAsked() async throws {
+        let settings = [
+            "CLAUDE_CODE_USE_BEDROCK": "1", "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "8000", "GROK_API_KEY": "k",
+            "OPENCODE_API_KEY": "k", "OPENCODE_CONFIG": "/c", "CURSOR_TRACE_ID": "t", "PI_CODING_AGENT_DIR": "/p",
+            "HERMES_MODEL": "m", "MUSE_HOME": "/m", "CODEX_HOME": "/x", "ANTIGRAVITY_API_KEY": "k",
+        ]
+        #expect(AgentHostMarkers.callingHosts(in: settings).isEmpty)
+        #expect(AgentHostMarkers.markerNames(in: settings).isEmpty)
+        try await withHome { home, environment in
+            let probe = OwnerProbe(allow: true)
+            let context = CLIProcess.Context(environment: settings, stdinIsTTY: true, stdoutIsTTY: true)
+            let outcome = await CLIProcess.$context.withValue(context) {
+                await ObserveRun.on(
+                    env: environment, requester: .live(), now: { Self.t0 }, timeZone: Self.utc,
+                    authenticate: probe.check)
+            }
+            #expect(outcome.exitCode == 0)
+            #expect(probe.summaries == ["let every command run while rv observes"])
+            #expect(store(home).readGuardConfig()?.observesAll == true)
+        }
+    }
+
+    /// What agents set for their commands still keeps the prompt away.
+    @Test(arguments: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_SANDBOX", "CURSOR_AGENT", "OPENCODE", "PI_CODING_AGENT", "GROK_SESSION"])
+    func agentRuntimeMarkers_stillRefuse(_ marker: String) async throws {
+        try await withHome { home, environment in
+            let probe = OwnerProbe(allow: true)
+            let context = CLIProcess.Context(environment: [marker: "1"], stdinIsTTY: true, stdoutIsTTY: true)
+            let outcome = await CLIProcess.$context.withValue(context) {
+                await ObserveRun.on(
+                    env: environment, requester: .live(), now: { Self.t0 }, timeZone: Self.utc,
+                    authenticate: probe.check)
+            }
+            #expect(outcome.exitCode == 77)
+            #expect(outcome.stderr.contains(marker))
+            #expect(probe.summaries.isEmpty)
+            #expect(store(home).readGuardConfig()?.observesAll != true)
+        }
     }
 
     @Test func ownerRefused_nothingWritten() async throws {
