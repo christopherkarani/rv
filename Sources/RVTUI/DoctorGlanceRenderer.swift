@@ -33,6 +33,14 @@ public struct DoctorGlanceRenderer: Sendable {
         var boxHelper = false
         /// `fix` is a command to copy, even when it isn't an rv command.
         var fixIsCommand = false
+        /// More commands after `fix`, one a line, each with a grey note.
+        var commands: [FixLine] = []
+    }
+
+    /// `open ~/.rv-saved-2E52…  from 14 Jul`: a command, then a grey note.
+    struct FixLine: Equatable {
+        var command: String
+        var note: String?
     }
 
     /// Text width of a finding's grey body lines.
@@ -60,6 +68,9 @@ public struct DoctorGlanceRenderer: Sendable {
                 lines.append(finding.fixIsCommand || fix.hasPrefix("\(CommandVocabulary.program) ")
                     ? "    " + ink.command(fix)
                     : "    " + ink.detail(fix))
+            }
+            for line in finding.commands {
+                lines.append("    " + ink.command(line.command) + (line.note.map { "  " + ink.detail($0) } ?? ""))
             }
         }
         lines.append("")
@@ -153,6 +164,9 @@ public struct DoctorGlanceRenderer: Sendable {
         var boxes: [String] = model.checks.filter { $0.row == .boxes }.compactMap(\.rowNote)
         if case .summary(let summary) = model.leftovers, summary.sessions > 0 {
             boxes.append(summary.sessions == 1 ? "1 box run never finished" : "\(summary.sessions) box runs never finished")
+        }
+        if case .summary(let summary) = model.leftovers, summary.parked.isEmpty == false {
+            boxes.append(summary.parked.count == 1 ? "1 folder set aside" : "\(summary.parked.count) folders set aside")
         }
         let stale = model.boxHelpers?.stale ?? []
         if stale.isEmpty == false {
@@ -255,6 +269,7 @@ public struct DoctorGlanceRenderer: Sendable {
                 out.append(Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers"))
             }
             out += unfinishedFindings(summary.unfinished)
+            out += parkedFindings(summary.parked)
         }
         return out
     }
@@ -272,6 +287,20 @@ public struct DoctorGlanceRenderer: Sendable {
                 fix: run.blocked ? "\(program) workspace leftovers" : "\(program) box done \(run.path)",
                 body: BoxHelperWords.wrap(body, width: bodyWidth))
         }
+    }
+
+    /// Folders rv set aside for a box that is gone (N20): said once, each
+    /// with the command that opens it. rv never moves or deletes them.
+    static func parkedFindings(_ folders: [DoctorParkedFolder]) -> [Finding] {
+        guard folders.isEmpty == false else { return [] }
+        let one = folders.count == 1
+        let what = one ? "A folder rv set aside was never put back" : "\(folders.count) folders rv set aside were never put back"
+        let body = "rv hides a project folder while its box is open. "
+            + (one ? "That box is gone, so the files are still here under a hidden name. Look inside, then move it back where it belongs:"
+                : "Those boxes are gone, so the files are still here under hidden names. Look inside, then move each back where it belongs:")
+        return [Finding(
+            fail: false, what: what, detail: nil, fix: nil, body: BoxHelperWords.wrap(body, width: bodyWidth),
+            commands: folders.map { FixLine(command: "open \($0.path)", note: $0.since.map { "from \($0)" }) })]
     }
 
     /// Every stale helper's folder, when doctor knows them all and no other
@@ -335,11 +364,11 @@ public struct DoctorGlanceRenderer: Sendable {
             let known = helper.facts.attached == true
             let what = "A box helper from an older rv \(known ? "still has" : "may still have") \(box) open"
             let since = helper.since.map { ", from \($0)" } ?? ""
-            let agent = known ? "with an agent running in it" : "and an agent may be running in it"
-            let blocked = helper.place.map { "Until it stops, \($0)'s box can't open." } ?? "Until it stops, that box can't open."
+            let agent = known ? "with an agent still in it" : "maybe with an agent in it"
+            let held = helper.place.map { "Only \($0)'s box is held up." } ?? "Only that box is held up."
             out.append(Finding(
                 fail: true, what: what, detail: nil, fix: nil,
-                body: BoxHelperWords.wrap("pid \(helper.pid)\(since), \(agent). \(blocked)", width: bodyWidth),
+                body: BoxHelperWords.wrap("pid \(helper.pid)\(since), \(agent). \(held)", width: bodyWidth),
                 boxHelper: true))
         }
         return out

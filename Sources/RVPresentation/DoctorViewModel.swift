@@ -190,22 +190,39 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
     public var hiddenFolders: [String]
     /// The runs behind `sessions`, each by its folder, when doctor read them.
     public var unfinished: [DoctorUnfinishedRun]
+    /// Project folders rv set aside for a box that is gone (`.rv-saved-*`).
+    public var parked: [DoctorParkedFolder]
 
     /// Creates leftover counts.
     public init(
         sessions: Int, strandedImages: Int?, unattachedImageFiles: Int, hiddenFolders: [String] = [],
-        unfinished: [DoctorUnfinishedRun] = []
+        unfinished: [DoctorUnfinishedRun] = [], parked: [DoctorParkedFolder] = []
     ) {
         self.sessions = sessions
         self.strandedImages = strandedImages
         self.unattachedImageFiles = unattachedImageFiles
         self.hiddenFolders = hiddenFolders
         self.unfinished = unfinished
+        self.parked = parked
     }
 
     /// Whether every count is known to be zero.
     public var isEmpty: Bool {
-        sessions == 0 && strandedImages == 0 && unattachedImageFiles == 0
+        sessions == 0 && strandedImages == 0 && unattachedImageFiles == 0 && parked.isEmpty
+    }
+}
+
+/// A project folder rv renamed aside while a box was open, whose box is
+/// gone: the files are there, hidden by the dot in the name.
+public struct DoctorParkedFolder: Equatable, Sendable {
+    /// As a command takes it: `~/.rv-saved-2E521242F740`.
+    public var path: String
+    /// When it last changed (`14 Jul`), only when that is not today.
+    public var since: String?
+
+    public init(path: String, since: String? = nil) {
+        self.path = path
+        self.since = since
     }
 }
 

@@ -127,7 +127,7 @@ struct DoctorGlanceBoxHelperTests {
         let model = Self.model(.checked([Self.helper(30590, place: "rv_test", attached: true)], unreadable: 0))
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
         #expect(lines.contains("  ✕ A box helper from an older rv still has rv_test open"))
-        #expect(lines.contains("    pid 30590, with an agent running in it. Until it stops, rv_test's box"))
+        #expect(lines.contains("    pid 30590, with an agent still in it. Only rv_test's box is held up."))
         // rv offers to close it after the report; never a raw pid to kill.
         #expect(lines.contains { $0.contains("kill") } == false)
     }
@@ -139,7 +139,8 @@ struct DoctorGlanceBoxHelperTests {
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.3.2").render(model, palette: colorOffPalette)
         #expect(lines[1] == "✕ rv_test's box can't open · 1 thing needs you")
         #expect(lines.contains("  Boxes     can't open in rv_test · 1 helper from an older rv"))
-        #expect(lines.contains("    pid 33257, from 11 Dec, with an agent running in it. Until it stops,"))
+        #expect(lines.contains("    pid 33257, from 11 Dec, with an agent still in it. Only rv_test's"))
+        #expect(lines.contains("    box is held up."))
     }
 
     @Test func anUnfinishedRunIsNamedWithWhatToDo() {
@@ -156,6 +157,35 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("    rv workspace leftovers"))
         #expect(lines.contains("  ◐ A box run in site never finished"))
         #expect(lines.contains("    rv box done ~/site"))
+    }
+
+    /// N20, 14 Dec: folders rv set aside for a box that is gone are shown,
+    /// each with the command that opens it; never moved or deleted.
+    @Test func foldersSetAsideAreShownWithHowToOpenThem() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
+            parked: [
+                DoctorParkedFolder(path: "~/.rv-saved-2E521242F740", since: "14 Jul"),
+                DoctorParkedFolder(path: "~/.rv-saved-9014AEF55102"),
+            ]))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains { $0.hasPrefix("  Boxes     ") && $0.hasSuffix("2 folders set aside") })
+        #expect(lines.contains("  ◐ 2 folders rv set aside were never put back"))
+        #expect(lines.contains("    open ~/.rv-saved-2E521242F740  from 14 Jul"))
+        #expect(lines.contains("    open ~/.rv-saved-9014AEF55102"))
+        #expect(lines.contains { $0.contains("rm ") } == false)
+        #expect(lines[0] == "◐ rv is guarding this Mac · 1 thing needs you")
+    }
+
+    @Test func oneFolderSetAsideReadsAsOne() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
+            parked: [DoctorParkedFolder(path: "/Volumes/work/.rv-saved-ABC")]))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ◐ A folder rv set aside was never put back"))
+        #expect(lines.contains("    open /Volumes/work/.rv-saved-ABC"))
     }
 
     @Test func anUnknownScanIsShownNotHidden() {

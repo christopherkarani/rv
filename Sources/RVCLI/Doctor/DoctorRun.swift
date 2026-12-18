@@ -127,6 +127,12 @@ struct DoctorEnvironment {
                 disk.strandedMounts.compactMap(\.mountPoint).map(DisplayedText.field)
             )
         }
+        /// Project folders set aside for a box that is gone.
+        var parked: () -> [DoctorParkedFolder] = {
+            let home = CLIProcess.environment()["HOME"]
+            guard let home else { return [] }
+            return DoctorEnvironment.parked(WorkspaceHosts.parkedSavedFolders(home: home), home: home, now: Date())
+        }
     }
 
     static func liveLeftovers(probe: LeftoversProbe = LeftoversProbe()) -> DoctorLeftoversView {
@@ -138,7 +144,8 @@ struct DoctorEnvironment {
                 strandedImages: stranded,
                 unattachedImageFiles: unattached,
                 hiddenFolders: hidden,
-                unfinished: runs
+                unfinished: runs,
+                parked: probe.parked()
             )
         )
     }
@@ -163,6 +170,20 @@ struct DoctorEnvironment {
         .notApplicable
     }
     #endif
+
+    /// Each parked folder as a command takes it (`~/.rv-saved-2E52…`),
+    /// with the day it last changed when that is not today.
+    static func parked(
+        _ folders: [ParkedSavedFolder], home: String?, now: Date, calendar: Calendar = .current
+    ) -> [DoctorParkedFolder] {
+        folders.map { folder in
+            let place = BoxHelperFix.place(folder.path, home: home)
+            let inHome = place != DisplayedText.field(folder.path) && place != "~"
+            return DoctorParkedFolder(
+                path: inHome ? "~/" + place : DisplayedText.field(folder.path),
+                since: folder.modified.flatMap { BoxHelperFix.day($0, now: now, calendar: calendar) })
+        }
+    }
 }
 
 struct DoctorOutcome: Equatable, Sendable {

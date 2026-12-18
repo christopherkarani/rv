@@ -77,13 +77,14 @@ enum BoxHelperFix {
     /// files kept [0.6s]`, and one line for each helper that is still
     /// running or was left alone.
     static func resultLines(
-        _ report: BoxHelperStopReport, helpers: [DoctorBoxHelper], seconds: Double, ink: Ink
+        _ report: BoxHelperStopReport, helpers: [DoctorBoxHelper], seconds: Double, ink: Ink, closing: Bool = false
     ) -> [String] {
         let gone = Set(report.stopped + report.alreadyGone)
         let ended = helpers.filter { gone.contains($0.pid) }
         var lines: [String] = []
         if ended.isEmpty == false {
-            let text = BoxHelperWords.stopped(ended.count, places: ended.compactMap(\.place))
+            let text = closing
+                ? BoxHelperWords.closed(ended) : BoxHelperWords.stopped(ended.count, places: ended.compactMap(\.place))
             lines.append(ink.doneLine(text, seconds: seconds))
         }
         for helper in helpers where report.failed.contains(helper.pid) {
@@ -128,14 +129,15 @@ enum BoxHelperFix {
         #if os(macOS)
         let clock = ContinuousClock()
         let started = clock.now
-        let spinner = InkSpinner.start(
-            "Stopping \(helpers.count == 1 ? "1 old box helper" : "\(helpers.count) old box helpers")…",
-            palette: palette)
+        let words = closing
+            ? BoxHelperWords.closing(helpers)
+            : "Stopping \(helpers.count == 1 ? "1 old box helper" : "\(helpers.count) old box helpers")"
+        let spinner = InkSpinner.start(words + "…", palette: palette)
         let report = BoxHelperProbe.stopper().stop(helpers.map(\.facts), closing: closing)
         spinner.stop()
         let elapsed = started.duration(to: clock.now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-        let lines = resultLines(report, helpers: helpers, seconds: seconds, ink: Ink(palette))
+        let lines = resultLines(report, helpers: helpers, seconds: seconds, ink: Ink(palette), closing: closing)
         CommandContext.writeStderr(lines.map { $0 + "\n" }.joined())
         return report.allGone
         #else

@@ -120,6 +120,16 @@ public enum BoxHelperWords {
         return "Stopped \(count == 1 ? "1 old box helper" : "\(count) old box helpers") · \(kept)"
     }
 
+    /// The spinner while a yes to closing runs: `Closing rv_test's box`.
+    public static func closing(_ helpers: [DoctorBoxHelper]) -> String {
+        "Closing \(boxes(helpers))"
+    }
+
+    /// After it: `Closed rv_test's box · its changes are kept for review`.
+    public static func closed(_ helpers: [DoctorBoxHelper]) -> String {
+        "Closed \(boxes(helpers)) · \(helpers.count == 1 ? "its" : "their") changes are kept for review"
+    }
+
     /// Text wrapped to `width` columns on spaces.
     public static func wrap(_ text: String, width: Int) -> [String] {
         var lines: [String] = []

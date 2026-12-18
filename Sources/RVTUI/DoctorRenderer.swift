@@ -251,17 +251,22 @@ public struct DoctorRenderer: FrameRenderer {
             body = paint("no leftovers", slot: palette.fact, reset: palette.reset)
         case .summary(let summary):
             let stranded = summary.strandedImages.map { counted($0, "stranded image") } ?? "stranded images unknown"
-            let text = [
+            let parts = [
                 counted(summary.sessions, "unfinished session"),
                 stranded,
                 counted(summary.unattachedImageFiles, "unattached image file"),
-            ].joined(separator: " · ")
+            ] + (summary.parked.isEmpty ? [] : ["\(summary.parked.count) \(summary.parked.count == 1 ? "folder" : "folders") set aside"])
+            let text = parts.joined(separator: " · ")
             body = paint(text, slot: palette.mark, reset: palette.reset)
         }
         var lines = [heading("Workspaces", palette: palette), "  \(body)"]
         if case .summary(let summary) = leftovers {
             lines += summary.hiddenFolders.map { folder in
                 "  " + paint("✕ \(folder) is hidden under a stranded rv image", slot: palette.deny, reset: palette.reset)
+            }
+            lines += summary.parked.map { folder in
+                "  " + paint("◐ \(folder.path) was set aside for a box that is gone", slot: palette.mark, reset: palette.reset)
+                    + (folder.since.map { "  " + paint("from \($0)", slot: palette.silver, reset: palette.reset) } ?? "")
             }
         }
         return lines

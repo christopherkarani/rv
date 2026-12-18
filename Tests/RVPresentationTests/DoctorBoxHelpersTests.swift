@@ -59,6 +59,11 @@ struct DoctorBoxHelpersTests {
         #expect(BoxHelperWords.closeQuestion([Self.helper(1)])
             == "Close rv_test's box (its files are kept) and stop the old helper?")
         #expect(DoctorRepairPlan.plan(Self.model(.unknown("no list"))) == nil)
+        // The mockup's words while the yes runs and after it.
+        #expect(BoxHelperWords.closing([Self.helper(1)]) == "Closing rv_test's box")
+        #expect(BoxHelperWords.closed([Self.helper(1)]) == "Closed rv_test's box · its changes are kept for review")
+        #expect(BoxHelperWords.closed([Self.helper(1), Self.helper(2, place: "site")])
+            == "Closed the boxes in rv_test and site · their changes are kept for review")
     }
 
     @Test func theServiceRepairAndTheStopShareOneYes() throws {

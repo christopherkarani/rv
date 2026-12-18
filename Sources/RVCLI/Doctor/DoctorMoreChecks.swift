@@ -108,6 +108,7 @@ enum DoctorMoreChecks {
             facts.approvals.flatMap(approvals),
             facts.microVM.flatMap { microVMHost($0, minimumMacOS: minimumMacOS) },
             facts.microVM.flatMap(microVMDisk),
+            facts.microVM.flatMap(imageFiles),
             facts.agentImage.flatMap(agentImage),
         ].compactMap { $0 } + facts.logins.map(login)
     }
@@ -288,6 +289,20 @@ enum DoctorMoreChecks {
             check.fix = "free some disk space"
         }
         return check
+    }
+
+    /// Box image files nothing has attached, shown even with disk to
+    /// spare (N20, 14 Dec: doctor hid 28 of them). One yes moves them to
+    /// rv's trash; a low-disk check already offers the same and wins.
+    static func imageFiles(_ facts: DoctorMoreFacts.MicroVM) -> DoctorMoreCheck? {
+        let count = facts.unattachedImageFiles
+        guard count > 0, microVMDisk(facts) == nil else { return nil }
+        let files = count == 1 ? "1 old box disk image" : "\(count) old box disk images"
+        return DoctorMoreCheck(
+            id: "box-image-files", row: .boxes, severity: .warn, what: "\(files) that nothing uses",
+            body: ["Each is left from a box that closed. Clearing keeps them in rv's trash for \(BoxTidyDays.days) days first."],
+            detail: "unattached box image files: \(count)", rowNote: files, tier: .oneYes,
+            action: .tidyImageFiles(count: count))
     }
 
     static func agentImage(_ facts: DoctorMoreFacts.AgentImage) -> DoctorMoreCheck? {
