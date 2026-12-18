@@ -310,8 +310,17 @@ struct StopFacts: Sendable, Equatable {
         let outside = target.hasPrefix("/") || target.hasPrefix("~") || target.hasPrefix("$HOME")
             || target.hasPrefix("${HOME}") || target.hasPrefix("..")
         guard target.count <= 80, target.contains("[redacted]") == false else { return nil }
-        return StopFacts(harm: outside ? "deletes a folder outside this project" : nil)
+        // The pack's safer command is `ls -la PATH`; name the real folder
+        // when it is plain enough to paste as it is.
+        let plain = target.unicodeScalars.allSatisfy { safeOperand.contains($0) }
+        return StopFacts(
+            harm: outside ? "deletes a folder outside this project" : nil,
+            saferCommand: plain && target.hasPrefix("-") == false ? "ls -la " + target : nil,
+            saferNote: plain ? "shows what is in it first" : nil)
     }
+
+    /// Letters a target may hold to be pasted into `ls -la` unquoted.
+    private static let safeOperand = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._/~-+@"))
 
     private static let wholeHomeTargets: Set<String> = [
         "~", "~/", "~/*", "$HOME", "$HOME/", "$HOME/*", "${HOME}", "${HOME}/", "${HOME}/*",

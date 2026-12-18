@@ -143,11 +143,14 @@ struct StopCardTests {
             ✕ Stopped · deletes a folder outside this project
               rm -rf ~/.cache/pnpm
 
+              Safer  ls -la ~/.cache/pnpm
+                     shows what is in it first
               You    meant it? run it yourself, in your terminal, for your own files; an admin for system files
             """)
         #expect(texts.agent == """
             ✕ Stopped · deletes a folder outside this project
               rm -rf ~/.cache/pnpm
+              Safer  ls -la ~/.cache/pnpm  (shows what is in it first)
             Don't retry it or reword it. Only Chris can run it, in their own terminal, for their own files; \
             an admin for system files.
             """)

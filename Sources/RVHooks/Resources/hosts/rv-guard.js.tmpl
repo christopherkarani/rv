@@ -166,8 +166,8 @@ async function gateCommand(ctx, input, output, command, tool) {
         : undefined;
   const cwd = pickCwd(hostCwd);
   const mapped = await consultRv(command, cwd, tool);
-  // Step 8B: host dialogs never authorize. Approval happens in
-  // RVOperatorUI (or `rv unlock`); the agent retries afterwards.
+  // Step 8B: host dialogs never authorize. rv has no approvals:
+  // the person runs a stopped command in their own terminal.
   // A legacy `ask` decision blocks like a deny.
   if (mapped.action === "ask" || mapped.action === "block") {
     await failClosed(ctx, mapped, command);

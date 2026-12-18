@@ -36,7 +36,7 @@ extension HelpCatalog {
             HelpSection(
                 heading: "Every day",
                 rows: [
-                    HelpRow(name: "rv", description: "what's running, and anything waiting on you"),
+                    HelpRow(name: "rv", description: "what's running, and what rv stopped today"),
                     HelpRow(name: "undo", description: "take back the last turn; not pushes, API calls or uploads"),
                     HelpRow(name: "keys", description: "keys your agents use but never see"),
                 ]
