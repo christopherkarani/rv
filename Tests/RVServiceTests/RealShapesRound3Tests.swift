@@ -33,6 +33,7 @@ struct RealShapesRound3Tests {
             "S=$(mktemp -d); swift build > $S/build5.log 2>&1; tail -5 $S/build5.log",
             "T=$(mktemp); git log --oneline > $T && wc -l $T",
             "node --input-type=module -e 'import {z} from \"zod\"; console.log(z)'",
+            "git commit -q -m \"wip  Co-Authored-By: A B <a@example.com>\"; git checkout --detach 0123abc 2>&1 | tail -1",
         ]
     )
     func readersRun(command: String) async throws {
@@ -154,6 +155,9 @@ struct RealShapesRound3Tests {
             "rm -rf ~/Library/Application\\ Support/*",
             // Global installs of a local folder.
             "npm install -g ./evil",
+            // A quoted `<b>` one segment back leaves later redirects the shell's.
+            "git commit -m \"a <b>\"; git checkout -- . 2>&1 | tail -1",
+            "git commit -m \"a <b>\"; git checkout '<b>' -- . 2>&1",
         ]
     )
     func stillStops(command: String) async throws {

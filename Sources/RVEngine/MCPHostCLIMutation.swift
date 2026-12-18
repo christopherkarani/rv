@@ -301,7 +301,8 @@ func isNonExecutor(_ command: LaunchedCommand) -> Bool {
 }
 
 /// A command run by its plain name that never runs an operand as a program
-/// or command line: `ls`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `cat`, and `git
+/// or command line: `ls`, `cp`, `mv`, `rm`, `mkdir`, `touch`, `cat`, image
+/// tools given plain file words (`magick`, `sips`, ...), and `git
 /// add|status|diff|rm` with the subcommand first. None has an option that
 /// runs a program it is given. Unlike `isNonExecutor`, its operands are
 /// still read as written (`ls 'chronic mcp install x'`, `ls mcp install`);
@@ -316,6 +317,12 @@ func leavesOperandsAlone(_ command: LaunchedCommand) -> Bool {
     switch head {
     case "ls", "cp", "mv", "rm", "mkdir", "touch", "cat":
         return true
+    case "magick", "convert", "montage", "identify", "sips", "pngquant", "optipng", "cwebp":
+        // ImageMagick runs a file name that starts with `|` and reads
+        // coders (`msl:`, `ephemeral:`, `@list`): only plain file words.
+        return command.guardArgv.dropFirst().allSatisfy { word in
+            word.contains("|") == false && word.contains(":") == false && word.hasPrefix("@") == false
+        }
     case "git":
         return command.guardArgv.dropFirst().first.map { ["add", "status", "diff", "rm"].contains(foldedWord($0)) }
             == true
@@ -372,6 +379,9 @@ private func hostCLIs(_ word: String) -> [String] {
     let name = commandName(word)
     if hostGroups[name] != nil || editorHosts.contains(name) || pythonInstallers.contains(name) { hosts.append(name) }
     if name == "claude-code" || ("/" + word).contains("/claude/versions/") { hosts.append("claude") }
+    // A picture, text or data file in a folder named for a host
+    // (`codex/000.5s.png`) names that folder, not a build of the host.
+    if isDataFilePath(word) { return hosts }
     for (package, host) in hostPackages where word.contains(package) { hosts.append(host) }
     for package in packageNames(word).sorted() {
         if let host = hostPackageNames[package] { hosts.append(host) }
@@ -380,6 +390,21 @@ private func hostCLIs(_ word: String) -> [String] {
     var seen: Set<String> = []
     return hosts.filter { seen.insert($0).inserted }
 }
+
+/// A file whose last name ends in an image, text, log or data extension
+/// (`shots/codex/final.png`, `claude.png`): no package ships a host CLI under such a
+/// name. Script and archive extensions (`.js`, `.py`, `.tgz`) never count.
+func isDataFilePath(_ word: String) -> Bool {
+    guard let last = word.split(separator: "/").last, let dot = last.lastIndex(of: ".") else {
+        return false
+    }
+    return dataFileExtensions.contains(last[last.index(after: dot)...].lowercased())
+}
+
+private let dataFileExtensions: Set<String> = [
+    "png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "tiff", "heic", "ico", "pdf",
+    "mp4", "mov", "webm", "mp3", "wav", "txt", "md", "log", "csv", "tsv", "jsonl",
+]
 
 /// A word holding a whole command line that runs a host MCP CLI (`'claude
 /// mcp add x'` given to a runner, echoed into a shell, or a here-string).
