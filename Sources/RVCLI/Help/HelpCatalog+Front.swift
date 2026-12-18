@@ -77,7 +77,7 @@ extension HelpCatalog {
                 HelpRow(name: "why, test, check, try", description: "Why; the verdict; a whole plan; the demo"),
             ]),
             HelpSection(heading: "Answer or loosen", rows: [
-                HelpRow(name: "undo, unlock, wait, pause", description: "Put back; run once; wait for it; an hour off"),
+                HelpRow(name: "undo, pause", description: "Put back; an hour off"),
                 HelpRow(name: "proposals, egress", description: "Agents' asks and network asks (bare rv lists both)"),
             ]),
             HelpSection(heading: "Set the rules", rows: [

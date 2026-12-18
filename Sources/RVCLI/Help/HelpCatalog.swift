@@ -212,26 +212,8 @@ enum HelpCatalog {
         ]
     )
 
-    static let wait = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv wait <code>"),
-                HelpRow(name: "rv wait <code> --timeout <seconds>"),
-            ]),
-            HelpSection(heading: "Notes", rows: [
-                HelpRow(name: "who decides", description: "Only the person, with rv unlock in a terminal or the review window. rv wait reads the answer; it can never give one"),
-                HelpRow(name: "the code", description: "The six characters in rv's stop message (a7c835 or a7c-835)"),
-                HelpRow(name: "--timeout", description: "Seconds to wait, 1 to 3600 (default 100, under an agent's 2 minute shell limit)"),
-            ]),
-            HelpSection(heading: "Exit codes", rows: [
-                HelpRow(name: "0", description: "Unlocked: retry the exact command"),
-                HelpRow(name: "1", description: "Still waiting, expired, already used, or rv restarted"),
-                HelpRow(name: "2", description: "No stop has this code"),
-            ]),
-        ]
-    )
+    /// Retired with the plain stop (18 Dec); hidden from help.
+    static let wait = retiredCodes(usage: "rv wait <code>")
 
     static let tryDemo = HelpViewModel(
         title: "",
@@ -1124,50 +1106,22 @@ enum HelpCatalog {
         ]
     )
 
-    static let allowOnce = HelpViewModel(
-        title: "",
-        blurb: "",
-        sections: [
-            HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv unlock <code>"),
-                HelpRow(name: "rv unlock <code> --always"),
-                HelpRow(name: "rv unlock mint -- <command>"),
-                HelpRow(name: "rv unlock list"),
-                HelpRow(name: "rv unlock clear"),
-            ]),
-            HelpSection(heading: "Notes", rows: [
-                HelpRow(
-                    name: "code",
-                    description: "The six-character code in the agent's stop message (\"rv unlock a1b2c3\")"
-                ),
-                HelpRow(
-                    name: "redeem",
-                    description: "Lets exactly that command run once; the agent then retries it"
-                ),
-                HelpRow(
-                    name: "--always",
-                    description: "Also always allows exactly that command (same words, paths and flags) in the repo the stop came from, after Touch ID or your password. Never for a stop that loses work or rewrites a shared branch"
-                ),
-                HelpRow(
-                    name: "expiry",
-                    description: "A code works once and expires; rv unlock list shows what is still open"
-                ),
-                HelpRow(
-                    name: "terminal",
-                    description: "Type it in your own Terminal: rv refuses it from an agent or a script"
-                ),
-                HelpRow(
-                    name: "mint",
-                    description: "Optional pre-arm; daily unlock is the code already on the deny"
-                ),
-            ]),
-        ],
-        examples: [
-            "rv unlock a1b2c3",
-            "rv unlock a1b2c3 --always",
-            "rv unlock mint -- git reset --hard",
-        ]
-    )
+    /// Retired with the plain stop (18 Dec); hidden from help.
+    static let allowOnce = retiredCodes(usage: "rv unlock <code>")
+
+    /// `rv unlock` and `rv wait`: rv stops print no codes.
+    private static func retiredCodes(usage: String) -> HelpViewModel {
+        HelpViewModel(
+            title: "",
+            blurb: "",
+            sections: [
+                HelpSection(heading: "Usage", rows: [HelpRow(name: usage)]),
+                HelpSection(heading: "Notes", rows: [
+                    HelpRow(name: "retired", description: NoCodes.line),
+                ]),
+            ]
+        )
+    }
 
     static let packs = HelpViewModel(
         title: "",

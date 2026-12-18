@@ -1,7 +1,7 @@
 # unsafe-API spellings per module not yet strict (only goes down)
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 RVAnalytics 1
-RVCLI 28
+RVCLI 27
 RVFileStore 18
 RVHistory 13
 RVHooks 5

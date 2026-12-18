@@ -55,6 +55,9 @@ EvaluationResult.pendingAction  # UNWIRED: dead since the plain stop (18 Dec): h
 HookAuthorization.shouldRecordPending  # UNWIRED: dead since the plain stop (18 Dec): hooks file no pending asks; delete with the ask store
 TestRenderer.init  # UNWIRED: dead since rv test prints the stop card (18 Dec); only RVTUITests snapshots render it; delete with them
 TestViewModel.testViewModel  # UNWIRED: dead since rv test prints the stop card (18 Dec); feeds only TestRenderer's tests
+AllowOnceCLI.mintedMessage  # UNWIRED: dead since rv unlock mint prints NoCodes.line (18 Dec); delete with the code store
+LiveWaitEvents.init  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
+WaitScreen.startLine  # UNWIRED: dead since rv wait prints NoCodes.line (18 Dec); WaitRun stays for later Teams approvals
 # ── Intentional: test seams and observers (counters, waits, injected faults) ─
 
 PreparedLaunchStore.resultCount  # test observer: "For tests and debugging"
