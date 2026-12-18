@@ -20,12 +20,13 @@ struct BoxDefaultTests {
             try await BoxDefaultFlow.run(.show, supportsBoxes: true)
         }
         #expect(capture.stdout == """
-            ◆ rv · boxed by default is off · rv opencode keeps its own workspace without a review, and other agents start in a box only with rv box
+            ◆ rv · boxed by default is off · boxed agents leave their changes in the box until rv box done
               → turn it on: rv box default on
 
             """)
         #expect(BoxDefaultSetting.isOn(home: home) == false)
-        #expect(OpenCodeRun.startsBoxed(executable: nil, workspace: nil, home: home) == false)
+        // `rv opencode` is a front door like `rv claude`: boxed either way.
+        #expect(OpenCodeRun.startsBoxed(executable: nil, workspace: nil, home: home))
     }
 
     @Test(arguments: [true, false])
@@ -111,7 +112,7 @@ struct BoxDefaultTests {
             try await BoxDefaultFlow.run(.turn(on: false), supportsBoxes: true)
         }
         #expect(capture.stdout == """
-              ✓ Boxed by default is off. rv opencode keeps its own workspace without a review, and other agents start in a box only with rv box.
+              ✓ Boxed by default is off. Boxed agents leave their changes in the box until rv box done.
               → Turn it back on: rv box default on
 
             """)

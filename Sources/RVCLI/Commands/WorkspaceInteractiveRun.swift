@@ -50,13 +50,20 @@ extension WorkspaceCommandRun {
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
         resumeHint: inout ClaudeResumeHint?,
+        agentGetsInterrupts: Bool = false,
+        interrupted: () -> Bool = { false },
+        closesOnInterrupt: Bool = false,
+        onFirstOutput: () -> Void = {},
+        onStartNote: ((String) -> Void)? = nil,
         onLaunched: () -> Void = {}
     ) throws {
         try runInteractiveSelection(
             project: project,
             selection: .legacy(executable: executable, hook: hook),
             arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
-            microVM: microVM, timeoutSeconds: timeoutSeconds, resumeHint: &resumeHint, onLaunched: onLaunched
+            microVM: microVM, timeoutSeconds: timeoutSeconds, resumeHint: &resumeHint,
+            agentGetsInterrupts: agentGetsInterrupts, interrupted: interrupted, closesOnInterrupt: closesOnInterrupt,
+            onFirstOutput: onFirstOutput, onStartNote: onStartNote, onLaunched: onLaunched
         )
     }
 
@@ -70,6 +77,11 @@ extension WorkspaceCommandRun {
         microVM: MicroVMLaunchOptions? = nil,
         timeoutSeconds: UInt64? = nil,
         resumeHint: inout ClaudeResumeHint?,
+        agentGetsInterrupts: Bool = false,
+        interrupted: () -> Bool = { false },
+        closesOnInterrupt: Bool = false,
+        onFirstOutput: () -> Void = {},
+        onStartNote: ((String) -> Void)? = nil,
         onLaunched: () -> Void = {}
     ) throws {
         // Identity launch requires a scoped operator permit, which the
@@ -131,7 +143,17 @@ extension WorkspaceCommandRun {
                 rows: rows,
                 columns: columns,
                 abandonOnInputEnd: isatty(STDIN_FILENO) == 1,
-                resumeHint: &resumeHint
+                // An agent's own Ctrl-C (Claude, Pi and Codex use it) goes
+                // to the agent. Raising SIGINT here instead killed rv and
+                // left the box running with nobody attached.
+                rawMode: agentGetsInterrupts
+                    ? { LocalTerminalRestorer.engage($0, signals: false) }
+                    : { LocalTerminalRestorer.engage($0) },
+                resumeHint: &resumeHint,
+                interrupted: interrupted,
+                closesOnInterrupt: closesOnInterrupt,
+                onFirstOutput: onFirstOutput,
+                onStartNote: onStartNote
             )
         } catch {
             throw ValidationError(text(error, resourceProfileID: resourceProfileID))

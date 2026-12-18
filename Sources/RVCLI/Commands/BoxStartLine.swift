@@ -78,12 +78,14 @@ enum BoxStartLine {
     /// keys staged.
     static func text(
         _ summary: BoxStartSummary, wall: BoxWall, keys: Int, seconds elapsed: Double, firstStart: Bool,
-        next: String?, palette: Palette
+        next: String?, palette: Palette, headerShown: Bool = false
     ) -> String {
         let ink = Ink(palette)
         var text: String
-        if showsSteps(firstStart: firstStart, seconds: elapsed) {
-            text = steps(summary, wall: wall, keys: keys, seconds: elapsed, firstStart: firstStart, ink: ink)
+        if showsSteps(firstStart: firstStart, seconds: elapsed) || headerShown {
+            text = steps(
+                summary, wall: wall, keys: keys, seconds: elapsed, firstStart: firstStart, ink: ink,
+                headerShown: headerShown)
         } else {
             let servers = wall == .linux ? summary.servers : []
             let place = summary.place.map { DisplayedText.field($0) + " · " } ?? ""
@@ -99,10 +101,10 @@ enum BoxStartLine {
     /// MCP servers the box got, each only when it got some, then how to
     /// step away and, on a first start, what rv undo can't take back.
     static func steps(
-        _ summary: BoxStartSummary, wall: BoxWall, keys: Int, seconds elapsed: Double, firstStart: Bool, ink: Ink
+        _ summary: BoxStartSummary, wall: BoxWall, keys: Int, seconds elapsed: Double, firstStart: Bool, ink: Ink,
+        headerShown: Bool = false
     ) -> String {
-        let folder = summary.folder.map { " " + ink.detail(DisplayedText.field($0)) } ?? ""
-        var lines = [ink.rv(summary.agent) + folder]
+        var lines = headerShown ? [] : [header(summary, ink: ink)]
         lines.append(ink.doneLine(label("Box") + ink.detail(wallWord(wall)), seconds: elapsed))
         let names = summary.loginNames.map { DisplayedText.field($0) }
         let masked = max(0, keys - names.count)
@@ -119,6 +121,13 @@ enum BoxStartLine {
         // Said once, on the first start: what rv undo can't take back.
         if firstStart { lines.append("  " + ink.detail(HelpCatalog.undoLimit)) }
         return lines.joined(separator: "\n") + "\n"
+    }
+
+    /// `◆ rv claude ~/code/app`: the steps' header. Said before the image
+    /// download's ✓ when there is one, so the steps stay under it.
+    static func header(_ summary: BoxStartSummary, ink: Ink) -> String {
+        let folder = summary.folder.map { " " + ink.detail(DisplayedText.field($0)) } ?? ""
+        return ink.rv(summary.agent) + folder
     }
 
     /// `Box       `: a step's name, padded so the details line up.

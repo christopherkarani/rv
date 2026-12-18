@@ -160,31 +160,41 @@ struct BoxListCommand: ParsableCommand {
 enum BoxRun {
     static func run(
         linux: Bool, mac: Bool, profile: String?, captured: [String], verbose: Bool = false,
-        presentation: BoxPresentation = .asked, offerSignIn: Bool = true
+        presentation: BoxPresentation = .asked, offerSignIn: Bool = true, line: InkLiveLine? = nil
     ) async throws {
         #if !os(macOS)
         try refuse(BoxPlan.linuxHostRefusal)
         #else
         let clock = ContinuousClock()
         let started = clock.now
-        guard let surroundings = live() else { try refuse(BoxPlan.missingFolder) }
+        // The front door's spinner steps aside before any refusal here.
+        guard let surroundings = live() else { line?.stop(); try refuse(BoxPlan.missingFolder) }
         let start: BoxStart
         switch BoxPlan.start(
             linux: linux, mac: mac, profile: profile, captured: captured, surroundings: surroundings)
         {
-        case .failure(let refusal): try refuse(refusal)
+        case .failure(let refusal): line?.stop(); try refuse(refusal)
         case .success(let value): start = value
         }
         switch start {
         case .shell(let project):
+            line?.stop()
             guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
                 try refuse(BoxPlan.shellNeedsTerminal)
             }
             try await WorkspaceTUICommand.run(project)
         case .launch(let launch):
+            // The spinner runs from here until the agent draws (`rv claude`
+            // started it earlier), so no wait is ever silent.
+            let line = line ?? InkLiveLine.start(
+                BoxFrontDoorLines.startingText, palette: stderrPalette, isTerminal: isatty(STDERR_FILENO) == 1)
+            defer { line.stop() }
+            // A box whose volume went with a logout is sorted out before any
+            // download, never after it.
+            try await BoxRecoveryOffer.settle(project: launch.project, line: line)
             try runLaunch(
                 launch, surroundings: surroundings, verbose: verbose, presentation: presentation,
-                offerSignIn: offerSignIn
+                offerSignIn: offerSignIn, line: line
             ) {
                 let elapsed = started.duration(to: clock.now).components
                 return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
@@ -219,20 +229,56 @@ enum BoxRun {
     #if os(macOS)
     private static func runLaunch(
         _ launch: BoxLaunch, surroundings: BoxSurroundings, verbose: Bool, presentation: BoxPresentation,
-        offerSignIn: Bool = true, mayRetry: Bool = true, elapsed: () -> Double
+        offerSignIn: Bool = true, mayRetry: Bool = true, line: InkLiveLine, elapsed: () -> Double
     ) throws {
         let vm = BoxAgentFrontDoor.vmLaunch(
             wall: launch.wall, executable: launch.executable, arguments: launch.arguments)
         let microVM = vm.options
+        // Ctrl-C while the box starts stops the start cleanly: a download
+        // keeps what arrived, a box this start opened is closed again.
+        let interrupt = BoxStartInterrupt.begin()
+        defer { interrupt.end() }
+        let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
+        let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
+        var headerShown = false
         if let microVM {
+            let began = ContinuousClock.now
+            let tracked = Locked(BoxImageProgress())
             do throws(WorkspaceMicroVM.Unready) {
-                try WorkspaceMicroVM.ensureReady(microVM, project: launch.project)
+                try WorkspaceMicroVM.ensureReady(microVM, project: launch.project) { event in
+                    let text = tracked.withLock { progress -> String in
+                        progress.take(event, at: seconds(since: began))
+                        return progress.spinnerText
+                    }
+                    line.set(text)
+                }
             } catch {
+                line.stop()
+                if interrupt.happened { try refuse(BoxImageAgain.interrupted(tracked.value, again: again)) }
+                if case .downloadStopped(_, let why, let detail) = error {
+                    try refuse(tracked.value.refusal(why, again: again), detail: verbose ? BoxStartFailure.detail(detail) : nil)
+                }
                 try refuse(BoxPlan.refusal(error))
             }
+            let ink = Ink(stderrPalette)
+            if let done = tracked.value.doneLine(seconds: seconds(since: began), ink: ink) {
+                var text = ""
+                if case .frontDoor(_, let summary?) = presentation, verbose == false {
+                    text += BoxStartLine.header(summary, ink: ink) + "\n"
+                    headerShown = true
+                }
+                line.say(text + done + "\n")
+            }
+            line.resume(BoxFrontDoorLines.startingText)
+        }
+        if interrupt.happened {
+            line.stop()
+            try refuse(BoxImageAgain.interrupted(nil, again: again))
         }
         let home = surroundings.home
         let workingDirectory = surroundings.workingDirectory
+        // These may ask: the spinner steps aside until the launch.
+        line.pause()
         // A shared box: a second agent without git is asked first.
         let seatHome = launch.wall == .linux ? passwdHome() : nil
         let seatConfig = seatHome.map { RVPolicyPaths.configDirectory(home: $0) }
@@ -251,7 +297,7 @@ enum BoxRun {
                 agentName: launch.agentName, executable: launch.executable, profileID: launch.profile?.id,
                 home: rvHome, say: writeStderr)
         }
-        if presentation == .asked { writeStderr(BoxPlan.headerLine(launch, home: home)) }
+        if presentation == .asked { line.say(BoxInk.paint(BoxPlan.headerLine(launch, home: home), palette: stderrPalette)) }
         // Claude's own resume lines would start it unboxed on the Mac: they
         // stay off the terminal, and rv's line names their session, boxed.
         var resumeHint: ClaudeResumeHint? =
@@ -262,6 +308,11 @@ enum BoxRun {
         // terminal. Anywhere else the exit line says how to ask for it.
         let launchedAt = Date()
         let comeHome = { (resumeHint: ClaudeResumeHint?) in
+            // The agent can leave the cursor mid-line; rv's lines start at
+            // the left edge, on a line of their own (B26).
+            if isatty(STDERR_FILENO) == 1, let window = LocalTerminalWindow.current(fd: STDERR_FILENO) {
+                FileHandle.standardError.write(Data(BoxFreshLine.text(columns: window.columns).utf8))
+            }
             // Joining agents' work: their branches, into your repository.
             if let seatHome, let seatConfig {
                 for line in BoxSeatFlow.afterRun(project: launch.project, home: seatHome, configDirectory: seatConfig) {
@@ -292,13 +343,36 @@ enum BoxRun {
             }
             try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
         }
-        let spinner: BoxSpinner? = if case .frontDoor = presentation {
-            BoxSpinner.start(
-                BoxFrontDoorLines.startingText, palette: stderrPalette, isTerminal: isatty(STDERR_FILENO) == 1)
-        } else {
-            nil
+        line.resume(BoxFrontDoorLines.startingText)
+        defer { line.stop() }
+        // Said once the agent draws its first output, so Ready never shows
+        // while the box is still booting or copying the project in.
+        var launchedSeconds: Double?
+        // The front door's ✓ steps wait for the agent's first output, so
+        // Ready never shows while the box still boots or copies the
+        // project in; the spinner keeps going until then.
+        func frontDoorReady() {
+            guard case .frontDoor(let firstStart, let summary) = presentation else { return }
+            var next: String?
+            if case .none(let command) = launch.keys { next = command }
+            next = next ?? CLIProcess.home().flatMap { rvHome in
+                BoxClaudeLoginHost.hint(
+                    agent: launch.agentName.flatMap(BoxAgentLogin.init(agentName:))
+                        ?? BoxAgentLaunchStaging.agent(executable: launch.executable, arguments: launch.arguments),
+                    wall: launch.wall, configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
+            }
+            if let summary, verbose == false {
+                writeTerminal(BoxStartLine.text(
+                    summary, wall: launch.wall,
+                    keys: summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0),
+                    seconds: Self.seconds(since: summary.started), firstStart: firstStart, next: next,
+                    palette: stderrPalette, headerShown: headerShown), painted: true)
+            } else {
+                writeTerminal(BoxFrontDoorLines.readyLines(
+                    wall: launch.wall, seconds: launchedSeconds ?? elapsed(), firstStart: firstStart, next: next,
+                    palette: stderrPalette), painted: true)
+            }
         }
-        defer { spinner?.stop() }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
             // never shows them above its ✕.
@@ -312,47 +386,57 @@ enum BoxRun {
                 resourceProfileID: launch.profile?.id,
                 microVM: microVM,
                 resumeHint: &resumeHint,
+                agentGetsInterrupts: true,
+                interrupted: { interrupt.happened },
+                closesOnInterrupt: opensNewBox,
+                onFirstOutput: {
+                    line.stop()
+                    // The agent has the terminal (raw mode keeps Ctrl-C for
+                    // it); Ctrl-C is rv's own again.
+                    interrupt.end()
+                    frontDoorReady()
+                },
+                // The helper's own lines before the agent draws: the copy
+                // in on a first start turns the spinner's words, anything
+                // else is one ◐ line above it (raw mode: "\r\n").
+                onStartNote: { note in
+                    switch BoxStartNoteWords.said(DisplayedText.field(note)) {
+                    case .spinner(let text):
+                        line.set(text)
+                    case .line(let text):
+                        line.say(BoxInk.paint(
+                            "  \(CommandVocabulary.Glyph.watched.rawValue) \(text)\r\n", palette: stderrPalette))
+                        line.resume()
+                    }
+                },
                 onLaunched: {
+                    launchedSeconds = elapsed()
                     switch presentation {
                     case .asked:
-                        writeStderr(BoxPlan.launchedLines(
+                        line.say(BoxInk.paint(BoxPlan.launchedLines(
                             launch, seconds: elapsed(), home: home, workingDirectory: workingDirectory,
-                            wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []))
+                            wallLines: launch.wall == .cage ? BoxPlan.cageLines(ports: cagePorts) : []),
+                            palette: stderrPalette))
                     case .byDefault:
-                        writeStderr(BoxPlan.boxedLine(launch, home: home))
-                    case .frontDoor(let firstStart, let summary):
-                        spinner?.stop()
-                        var next: String?
-                        if case .none(let command) = launch.keys { next = command }
-                        next = next ?? CLIProcess.home().flatMap { rvHome in
-                            BoxClaudeLoginHost.hint(
-                                agent: launch.agentName.flatMap(BoxAgentLogin.init(agentName:))
-                                    ?? BoxAgentLaunchStaging.agent(executable: launch.executable, arguments: launch.arguments),
-                                wall: launch.wall, configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
-                        }
-                        if let summary, verbose == false {
-                            FileHandle.standardError.write(Data(BoxStartLine.text(
-                                summary, wall: launch.wall,
-                                keys: summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0),
-                                seconds: Self.seconds(since: summary.started), firstStart: firstStart, next: next,
-                                palette: stderrPalette).utf8))
-                        } else {
-                            FileHandle.standardError.write(Data(BoxFrontDoorLines.readyLines(
-                                wall: launch.wall, seconds: elapsed(), firstStart: firstStart, next: next,
-                                palette: stderrPalette).utf8))
-                        }
+                        line.say(BoxInk.paint(BoxPlan.boxedLine(launch, home: home), palette: stderrPalette))
+                    case .frontDoor:
+                        break
                     }
                 }
             )
         } catch let exit as ExitCode {
-            spinner?.stop()
+            line.stop()
+            if interrupt.happened {
+                writeStderr(BoxImageAgain.stoppedText(project: launch.project, home: home, closed: opensNewBox))
+                throw exit
+            }
             // The runtime ran and exited; its writes are still in the box.
             // The review says why when it can't run; the runtime's own
             // exit status is what this command exits with.
             do { try comeHome(resumeHint) } catch {}
             throw exit
         } catch let error as ValidationError {
-            spinner?.stop()
+            line.stop()
             // A refused trust pin can look like an unreachable host: ask
             // the installed helper's peer-trust check only then. A helper
             // from an older rv still running reads the same way; look for
@@ -364,7 +448,7 @@ enum BoxRun {
                try BoxHelperFix.offerStop(stale, agent: launch.hook?.displayName, palette: stderrPalette) {
                 try runLaunch(
                     launch, surroundings: surroundings, verbose: verbose, presentation: presentation,
-                    offerSignIn: false, mayRetry: false, elapsed: elapsed)
+                    offerSignIn: false, mayRetry: false, line: line, elapsed: elapsed)
                 return
             }
             let trust = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.currentHostTrustReason() : nil
@@ -376,7 +460,7 @@ enum BoxRun {
                 : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
-            spinner?.stop()
+            line.stop()
             // Anything else the start throws is still one line and one fix.
             try refuse(BoxStartFailure.fallback,
                        detail: verbose ? BoxStartFailure.detail(String(describing: error)) : nil)
@@ -520,9 +604,13 @@ enum BoxRun {
     }
 
     static func refuse(_ refusal: BoxRefusal, detail: String? = nil) throws -> Never {
-        writeStderr(refusal.text)
+        writeRefusal(refusal)
         if let detail { writeStderr(detail) }
         throw ExitCode(refusal.exitCode)
+    }
+
+    static func writeRefusal(_ refusal: BoxRefusal) {
+        writeStderr(refusal.text)
     }
 
     /// Glyphs are coloured only when stderr is a terminal (`BoxInk`).
@@ -531,6 +619,22 @@ enum BoxRun {
 
     private static func writeStderr(_ text: String) {
         FileHandle.standardError.write(Data(BoxInk.paint(text, palette: stderrPalette).utf8))
+    }
+
+    /// Lines written while the agent's terminal is in raw mode, where a
+    /// bare newline does not return to the first column.
+    /// Raw mode is on once the agent has the terminal: lines end "\r\n".
+    /// At a terminal the ✓ steps land one after another, a frame apart,
+    /// as the mockup's do, never as one block.
+    private static func writeTerminal(_ text: String, painted: Bool = false) {
+        let shown = painted ? text : BoxInk.paint(text, palette: stderrPalette)
+        let lines = shown.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        let staggered = isatty(STDERR_FILENO) == 1 && lines.count > 2
+        for (index, line) in lines.enumerated() where index < lines.count - 1 || line.isEmpty == false {
+            if staggered, index > 0 { usleep(useconds_t(InkMotion.frameNs / 1_000)) }
+            let end = index < lines.count - 1 ? "\r\n" : ""
+            FileHandle.standardError.write(Data((line + end).utf8))
+        }
     }
 }
 

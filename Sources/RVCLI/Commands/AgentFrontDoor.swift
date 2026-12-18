@@ -162,7 +162,21 @@ enum BoxAgentFrontDoor {
         try BoxRun.refuse(BoxPlan.linuxHostRefusal)
         #else
         let started = ContinuousClock.now
+        // `rv claude --linux` (and --mac, --verbose, --profile) are rv's own
+        // words, never the agent's: rv's own lines have named them.
+        var arguments = arguments
         var linux = linux
+        var mac = mac
+        var verbose = verbose
+        var profile = profile
+        let own = BoxAgentFlags.take(arguments)
+        arguments = own.rest
+        linux = linux || own.linux
+        mac = mac || own.mac
+        verbose = verbose || own.verbose
+        profile = profile ?? own.profile
+        var line: InkLiveLine?
+        defer { line?.stop() }
         var signedIn = false
         var firstStart = false
         var summary: BoxStartSummary?
@@ -187,6 +201,11 @@ enum BoxAgentFrontDoor {
                 FileHandle.standardError.write(Data(BoxFrontDoorLines.header(
                     agent: word, project: project, home: BoxRun.canonical(home.rawValue), palette: palette).utf8))
             }
+            // From here until the agent draws, one spinner is always on
+            // screen; anything said or asked steps it aside first.
+            let live = InkLiveLine.start(
+                BoxFrontDoorLines.startingText, palette: palette, isTerminal: isatty(STDERR_FILENO) == 1)
+            line = live
             // Counted while the rest starts; the line takes it when ready.
             let keys = BoxKeyCount.start(project: project)
             let requested: BoxWall? = linux ? .linux : nil
@@ -198,24 +217,33 @@ enum BoxAgentFrontDoor {
             let choice = wall(
                 requested: requested, preflight: preflight,
                 macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
-            for line in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
-                FileHandle.standardError.write(Data(line.utf8))
+            for text in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
+                live.say(text)
             }
             linux = choice.wall == .linux
-            try confirmLargeCopy(project: project, agent: word, home: home)
+            // These can ask a question (a large copy, a first sign-in, an
+            // MCP confirmation): the spinner steps aside while they run.
+            live.pause()
+            do {
+                try confirmLargeCopy(project: project, agent: word, home: home)
+            } catch {
+                live.stop()
+                throw error
+            }
             let wired = wireLogins(
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             firstStart = wired.signedIn
             signedIn = true
             let agent = BoxAgentLogin(agentName: word)
-            if agent == .opencode, let line = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
-                FileHandle.standardError.write(Data(line.utf8))
+            if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
+                FileHandle.standardError.write(Data(text.utf8))
             }
             if choice.wall == .linux, let agent {
                 await BoxMCPPickup.run(
                     environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
                     say: { FileHandle.standardError.write(Data($0.utf8)) })
             }
+            live.resume()
             summary = startSummary(
                 agent: word, wall: choice.wall, held: wired.held,
                 servers: choice.wall == .linux ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : [],
@@ -225,7 +253,7 @@ enum BoxAgentFrontDoor {
         try await BoxRun.run(
             linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),
             verbose: verbose, presentation: signedIn ? .frontDoor(firstStart: firstStart, summary: summary) : .asked,
-            offerSignIn: signedIn == false)
+            offerSignIn: signedIn == false, line: line)
         #endif
     }
 }
@@ -308,6 +336,49 @@ extension BoxAgentFrontDoor {
 }
 #endif
 
+/// rv's own flags at the front of `rv claude …`: `--linux`, `--mac`,
+/// `--verbose` and `--profile <id>` are taken by rv (in any order, before
+/// the agent's own words); everything from the first other word, or after
+/// `--`, goes to the agent unchanged. `rv claude -- --linux` hands the agent
+/// a literal `--linux`.
+enum BoxAgentFlags {
+    struct Taken: Equatable {
+        var linux = false
+        var mac = false
+        var verbose = false
+        var profile: String?
+        var rest: [String] = []
+    }
+
+    static func take(_ words: [String]) -> Taken {
+        var taken = Taken()
+        var index = 0
+        while index < words.count {
+            let word = words[index]
+            switch word {
+            case "--linux": taken.linux = true
+            case "--mac": taken.mac = true
+            case "--verbose": taken.verbose = true
+            case "--profile" where index + 1 < words.count:
+                taken.profile = words[index + 1]
+                index += 1
+            case "--":
+                taken.rest = Array(words[(index + 1)...])
+                return taken
+            default:
+                if word.hasPrefix("--profile="), word.count > "--profile=".count {
+                    taken.profile = String(word.dropFirst("--profile=".count))
+                } else {
+                    taken.rest = Array(words[index...])
+                    return taken
+                }
+            }
+            index += 1
+        }
+        return taken
+    }
+}
+
 /// One agent's front door command. They differ only in their name.
 protocol BoxAgentCommand: AsyncParsableCommand {
     static var agent: String { get }
@@ -317,8 +388,17 @@ protocol BoxAgentCommand: AsyncParsableCommand {
 extension BoxAgentCommand {
     func run() async throws {
         guard Task.isCancelled == false else { throw ExitCode(130) }
-        let arguments = agentArguments.first == "--" ? Array(agentArguments.dropFirst()) : agentArguments
-        try await BoxAgentFrontDoor.run(agent: Self.agent, arguments: arguments)
+        // `--` stays: `BoxAgentFlags` reads it as "the rest is the agent's".
+        do {
+            try await BoxAgentFrontDoor.run(agent: Self.agent, arguments: agentArguments)
+        } catch let error as ValidationError {
+            // A refusal from below says its words in rv ink; the parser's
+            // usage block ("Usage: rv <subcommand>") never follows it.
+            guard error.message.isEmpty == false else { throw ExitCode.failure }
+            let refusal = BoxStartFailure.refusal(error.message)
+            BoxRun.writeRefusal(refusal)
+            throw ExitCode(refusal.exitCode)
+        }
     }
 }
 

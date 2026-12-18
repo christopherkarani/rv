@@ -75,7 +75,11 @@ public enum WorkspaceTerminalSession {
         input: Int32 = STDIN_FILENO,
         output: Int32 = STDOUT_FILENO,
         rawMode: (Int32) -> LocalTerminalRestorer? = { LocalTerminalRestorer.engage($0) },
-        resumeHint: inout ClaudeResumeHint?
+        resumeHint: inout ClaudeResumeHint?,
+        interrupted: () -> Bool = { false },
+        closesOnInterrupt: Bool = false,
+        onFirstOutput: () -> Void = {},
+        onStartNote: ((String) -> Void)? = nil
     ) throws(WorkspaceTerminalSessionFailure) -> WorkspaceTerminalOutcome {
         var restorer: LocalTerminalRestorer?
         var bridge: TerminalStdinBridge?
@@ -97,6 +101,17 @@ public enum WorkspaceTerminalSession {
             guard report.terminal else { throw .noTerminal }
             runtime = report.runtime
         }
+        // Ctrl-C while the launch ran: the agent never gets the terminal.
+        // It is stopped, and a box this start opened is closed again, so
+        // no folder stays mounted with nobody at it. 130 is Ctrl-C's status.
+        if interrupted() {
+            _ = client.cancelRuntime(runtime)
+            if closesOnInterrupt { _ = client.closeWorkspace() }
+            return .exited(130, timedOutAfter: nil)
+        }
+        var firstOutput = true
+        // The box helper's lines before the agent draws go to `onStartNote`.
+        var notes = BoxStartNotes()
         if case .failure(let error) = client.subscribeTerminal(runtime) {
             throw .client(error)
         }
@@ -136,10 +151,21 @@ public enum WorkspaceTerminalSession {
             switch step(client.nextTerminalEvent(timeout: 0.2), runtime: runtime) {
             case .idle:
                 guard drainHint() else { throw .outputClosed }
-            case .write(let bytes):
+            case .write(var bytes):
+                if let onStartNote, notes.passing == false {
+                    let taken = notes.take(bytes)
+                    taken.notes.forEach(onStartNote)
+                    bytes = taken.output
+                }
                 let shown = resumeHint?.pass(bytes) ?? bytes
+                if firstOutput, shown.isEmpty == false {
+                    firstOutput = false
+                    onFirstOutput()
+                }
                 guard shown.isEmpty || writeOutput(shown, to: output) == .written else { throw .outputClosed }
             case .exited(let status, let timedOutAfter):
+                let held = notes.flush()
+                if held.isEmpty == false { _ = writeOutput(held, to: output) }
                 _ = drainHint()
                 return .exited(status, timedOutAfter: timedOutAfter)
             case .failed(let failure):

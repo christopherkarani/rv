@@ -640,6 +640,8 @@ enum BoxPlan {
             BoxRefusal(
                 why: "The Linux image \(DisplayedText.field(options.image)) could not be fetched (rv-microvm exit \(status)).",
                 fix: "rv doctor")
+        case .downloadStopped(_, let why, _):
+            BoxImageProgress().refusal(why, again: "rv box")
         case .helperUnstartable(let path, let detail):
             BoxRefusal(
                 why: "rv can't start \(DisplayedText.field(path)): \(DisplayedText.field(detail)).",
