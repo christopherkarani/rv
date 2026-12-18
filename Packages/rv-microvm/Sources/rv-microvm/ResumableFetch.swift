@@ -1,4 +1,5 @@
 import ContainerizationError
+import ContainerizationExtras
 import ContainerizationOCI
 import CryptoKit
 import Darwin
