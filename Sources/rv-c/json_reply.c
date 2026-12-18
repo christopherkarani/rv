@@ -740,3 +740,79 @@ int rv_guard_config_observes(const char *json, size_t n, const char *host) {
     }
     return flat == RV_GUARD_OBSERVE;
 }
+
+/* guard.observe inside the guard object: exactly the string "all" sets
+ * *all. A repeated key or a non-ASCII string is an error. */
+static int read_guard_observe(struct Cur *c, int depth, int *all) {
+    int first = 1;
+    int seen = 0;
+    for (;;) {
+        char *key = NULL;
+        size_t key_len = 0;
+        int r = next_object_key(c, &first, &key, &key_len);
+        int bad = 0;
+        if (r != 0) {
+            return r < 0 ? -1 : 0;
+        }
+        if (key_eq(key, key_len, "observe")) {
+            char *v = NULL;
+            size_t n = 0;
+            bad = seen || string_or_skip(c, depth + 1, &v, &n) != 0;
+            seen = 1;
+            if (!bad) {
+                *all = v != NULL && n == 3 && memcmp(v, "all", 3) == 0;
+                free(v);
+            }
+        } else {
+            bad = skip_value(c, depth + 1) != 0;
+        }
+        free(key);
+        if (bad) {
+            return -1;
+        }
+    }
+}
+
+int rv_guard_config_observes_all(const char *json, size_t n) {
+    struct Cur c;
+    int first = 1;
+    int seen_guard = 0;
+    int all = 0;
+    if (json == NULL) {
+        return 0;
+    }
+    c.p = json;
+    c.end = json + n;
+    c.err = 0;
+    for (;;) {
+        char *key = NULL;
+        size_t key_len = 0;
+        int r = next_object_key(&c, &first, &key, &key_len);
+        int bad = 0;
+        if (r < 0) {
+            return 0;
+        }
+        if (r == 1) {
+            break;
+        }
+        if (key_eq(key, key_len, "guard")) {
+            bad = seen_guard;
+            seen_guard = 1;
+            if (!bad) {
+                bad = peek(&c) == '{' ? read_guard_observe(&c, 1, &all) != 0
+                                      : skip_value(&c, 1) != 0;
+            }
+        } else {
+            bad = skip_value(&c, 1) != 0;
+        }
+        free(key);
+        if (bad) {
+            return 0;
+        }
+    }
+    skip_ws(&c);
+    if (c.p != c.end || c.err) {
+        return 0;
+    }
+    return all;
+}

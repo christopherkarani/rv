@@ -71,6 +71,12 @@ enum HelpShort {
                 ("Pause for ten minutes", "rv pause 10m"),
                 ("End the pause", "rv pause --end"),
             ])
+        case .observe:
+            Spec(word: "observe", blurb: "Let everything run, and log what rv would stop", jobs: [
+                ("Start observing", "rv observe on"),
+                ("See the would-stops", "rv observe"),
+                ("Guard again", "rv observe off"),
+            ])
         case .try:
             Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])
         // uninstall keeps its full page: no pasteable teardown.

@@ -1,0 +1,171 @@
+import ArgumentParser
+import Foundation
+import Testing
+import RVDomain
+import RVHistory
+import RVHooks
+import RVPolicy
+@testable import RVCLI
+
+/// `rv observe on|off` (18 Dec 2026): nothing stops, would-stops are
+/// logged. On takes the owner check at a terminal; agents can't.
+struct ObserveCommandTests {
+    static let utc = TimeZone(identifier: "UTC")!
+    /// 18:40 UTC, 18 Dec 2026.
+    static let t0 = Date(timeIntervalSince1970: 1_797_619_200)
+    static let owner = HostModeRequester(atTerminal: true, callingHosts: [])
+
+    private final class OwnerProbe: @unchecked Sendable {
+        private(set) var summaries: [String] = []
+        let allow: Bool
+        init(allow: Bool) { self.allow = allow }
+        func check(_ summary: String) async throws -> String {
+            summaries.append(summary)
+            guard allow else { throw AllowOnceAuthError.required }
+            return OwnerConfirmation.testAuthorization
+        }
+    }
+
+    @Test func registeredWithHelpTopic() {
+        let names = RV.configuration.subcommands.map { $0.configuration.commandName }
+        #expect(names.contains("observe"))
+        #expect(HelpDispatch.topic(arguments: ["observe", "--help"]) == .observe)
+    }
+
+    @Test(arguments: ["maybe", "ON", "all", "1"])
+    func onlyOnOrOff(_ word: String) {
+        #expect(throws: (any Error).self) { _ = try ObserveCommand.parse([word]) }
+    }
+
+    @Test func agentCannotTurnItOn_andIsNeverAsked() async throws {
+        try await withHome { home, environment in
+            let probe = OwnerProbe(allow: true)
+            for requester in [HostModeRequester.unattended, HostModeRequester(atTerminal: false, callingHosts: [.claude])] {
+                let outcome = await ObserveRun.on(
+                    env: environment, requester: requester, now: { Self.t0 }, timeZone: Self.utc,
+                    authenticate: probe.check)
+                #expect(outcome.exitCode == 77)
+                #expect(outcome.stderr.contains("an agent can't turn it on"))
+            }
+            #expect(probe.summaries.isEmpty)
+            #expect(store(home).readGuardConfig()?.observesAll != true)
+        }
+    }
+
+    @Test func ownerRefused_nothingWritten() async throws {
+        try await withHome { home, environment in
+            let outcome = await ObserveRun.on(
+                env: environment, requester: Self.owner, now: { Self.t0 }, timeZone: Self.utc,
+                authenticate: OwnerProbe(allow: false).check)
+            #expect(outcome.exitCode == 77)
+            #expect(store(home).readGuardConfig()?.observesAll == false)
+        }
+    }
+
+    @Test func onStatusOff_roundTrip() async throws {
+        try await withHome { home, environment in
+            let probe = OwnerProbe(allow: true)
+            let on = await ObserveRun.on(
+                env: environment, requester: Self.owner, now: { Self.t0 }, timeZone: Self.utc,
+                authenticate: probe.check)
+            #expect(on.exitCode == 0)
+            #expect(on.stdout == """
+                ◐ Observing. rv stops nothing until you turn it off.
+                  every command   checked as usual, then run
+                  would-stops     rv log, with the rule and why
+                  rvd down        commands run unchecked, noted in rv doctor
+                → rv observe off
+
+                """)
+            #expect(probe.summaries == ["let every command run while rv observes"])
+            let config = try #require(store(home).readGuardConfig())
+            #expect(config.observesAll)
+            #expect(config.observeSince == Self.t0)
+            // The hook's reading of the same file.
+            let bytes = try Data(contentsOf: store(home).configFile)
+            #expect(GuardConfig(jsonData: bytes).observesAll)
+
+            let status = ObserveRun.status(environment, json: false, now: Self.t0.addingTimeInterval(60), timeZone: Self.utc)
+            #expect(status.stdout.hasPrefix("◐ Observing since 18:40 · 0 would-stops. rv stops nothing.\n"))
+            #expect(status.stdout.hasSuffix("→ rv observe off\n"))
+
+            // A second on changes nothing and asks nobody.
+            _ = await ObserveRun.on(
+                env: environment, requester: Self.owner, now: { Self.t0 }, timeZone: Self.utc,
+                authenticate: probe.check)
+            #expect(probe.summaries.count == 1)
+
+            let off = ObserveRun.off(environment, now: Self.t0.addingTimeInterval(120))
+            #expect(off.exitCode == 0)
+            #expect(off.stdout == "✓ ◆ rv is guarding again.\n  While observing: 0 would-stops\n")
+            let after = try #require(store(home).readGuardConfig())
+            #expect(after.observesAll == false)
+            #expect(after.observeSince == nil)
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv is guarding."))
+        }
+    }
+
+    @Test func statusJSON() async throws {
+        try await withHome { _, environment in
+            let off = ObserveRun.status(environment, json: true)
+            #expect(off.stdout.contains(#""observing":false"#))
+            #expect(off.stdout.contains(#""schema":"rv.observe.v1""#))
+        }
+    }
+
+    @Test func ownFilesAreNamed() {
+        #expect(ObserveRun.touchesRV("rv.indeterminate:selfProtection"))
+        #expect(ObserveRun.touchesRV(RVWiringPaths.ruleID.rawValue))
+        #expect(ObserveRun.touchesRV("core.secrets:home-rv-config"))
+        #expect(ObserveRun.touchesRV("core.git:reset-hard") == false)
+    }
+
+    // MARK: The hook's twin of rv.c
+
+    @Test(arguments: [
+        ("", Int32(0), false),
+        (#"{"permission":"allow"}"#, 0, false),
+        (#"{"hookSpecificOutput":{"permissionDecision":"deny"}}"#, 0, true),
+        (#"{"hookSpecificOutput":{"permissionDecision":"ask"}}"#, 0, true),
+        (#"{"decision":"block","reason":"x"}"#, 2, true),
+        ("", 1, true),
+    ])
+    func hookStops(stdout: String, exitCode: Int32, stops: Bool) {
+        #expect(HookObserveAll.stops(HookWire(stdout: stdout, exitCode: exitCode)) == stops)
+    }
+
+    @Test func hookAllowIsTheHostsAllow() {
+        let cursor = HookObserveAll.allow(host: .cursor, rvdAnswered: true)
+        #expect(cursor.stdout.contains(#""permission":"allow""#))
+        #expect(cursor.exitCode == 0)
+        #expect(cursor.stderr == HookObserveAll.ranMessage + "\n")
+        let claude = HookObserveAll.allow(host: .claude, rvdAnswered: false)
+        #expect(claude.stdout.isEmpty)
+        #expect(claude.stderr == HookObserveAll.uncheckedMessage + "\n")
+    }
+
+    @Test func noDaemon_runsUnderObserveAll_andStopsWithout() async {
+        let client = ServiceClient(transport: nil)
+        let observing = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .stop, observesAll: true)
+        #expect(observing.exitCode == 0)
+        #expect(observing.stdout.isEmpty)
+        let guarding = await client.hookEvaluate(host: .claude, stdin: "{}", whenDown: .stop)
+        #expect(guarding.stdout.contains(#""permissionDecision":"deny""#))
+    }
+
+    private func store(_ home: URL) -> HostModeStore {
+        HostModeStore(configDirectory: home.appendingPathComponent(".config/rv", isDirectory: true))
+    }
+
+    private func withHome(_ body: (URL, SetupEnvironment) async throws -> Void) async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-observe-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bin = root.appendingPathComponent("bin", isDirectory: true)
+        try makeExecutable(bin.appendingPathComponent("rv"))
+        var environment = env(home: root, launchctl: RecordingLaunchctl(), rvPath: bin.appendingPathComponent("rv").path)
+        environment.managedEnforce = { _ in false }
+        try await body(root, environment)
+    }
+}

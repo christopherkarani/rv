@@ -41,9 +41,15 @@ public struct HookMissNote: Codable, Equatable, Sendable {
         case untrusted
     }
 
+    /// The C hook's and `HookObserveAll`'s note for a call rvd stopped
+    /// that `rv observe on` let run.
+    public static let observeRan = "rv.observe/ran"
+
     public var kind: Kind {
         switch reason {
-        case "rv.hook/timeout": .slow
+        // `rv observe on` let a stop rvd still sent run (`rv.c`): an rvd
+        // past its own deadline or queue, or one older than the switch.
+        case "rv.hook/timeout", HookMissNote.observeRan: .slow
         case "rv.hook/untrusted", "rv.hook/protocol": .untrusted
         default: .down
         }

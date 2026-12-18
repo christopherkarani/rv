@@ -1,0 +1,149 @@
+import Foundation
+import RVDomain
+import RVPolicy
+import Testing
+@testable import RVService
+import RVHistory
+
+/// `rv observe on` (`guard.observe` = `all`, Chris 18 Dec 2026): every hook
+/// call runs, rv's own files, secret files and commands rv cannot read
+/// included, and each stop guarding would make is logged as an observed
+/// would-stop under its own rule. A peek (`rv test`, `rv why`) still shows
+/// the stop; without the key nothing changes.
+@Suite("Observe all: nothing stops, every stop is logged", .timeLimit(.minutes(4)))
+struct ObserveAllTests {
+    static let now = Date(timeIntervalSince1970: 1_700_000_000)
+    static let observeAll = #"{"guard":{"observe":"all"}}"#
+
+    /// Stops guarding makes, across the classes the observe floor keeps
+    /// stopped: a pack stop, a catastrophe, rv's own config, a secret
+    /// file, rv's admin command and a program rv cannot read.
+    static let stops = [
+        "git reset --hard",
+        "rm -rf ~",
+        "cat ~/.config/rv/config.json",
+        "cat ~/.ssh/id_rsa",
+        "rv host mode claude off",
+        #"eval "$(echo bGF1bmNoY3RsIGJvb3RvdXQ= | base64 -d)""#,
+    ]
+
+    @Test("every stop guarding makes runs, with an observed row under its rule", arguments: stops)
+    func stopRuns(command: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let guarding = await place.apply(command, config: "{}")
+        #expect(guarding.decision != .allow, "\(command): guarding must stop it")
+        let observing = await place.apply(command, config: Self.observeAll)
+        #expect(observing.decision == .allow, "\(command): \(observing.decision)")
+        let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home))
+            .records(asOf: Self.now)
+        if case .deny(let deny, _) = guarding.outcome {
+            #expect(rows.contains { $0.observed && $0.ruleID == deny.ruleID }, "\(command): \(rows)")
+        }
+    }
+
+    @Test("a peek still shows the stop", arguments: stops)
+    func peekShowsStop(command: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        place.write(config: Self.observeAll)
+        let peeked = await GatedEvaluate().peek(
+            command: ShellCommand(rawValue: command), cwd: place.cwd, home: place.home,
+            grants: EphemeralAllowOnceTable(), now: Self.now, allowlist: { .empty })
+        #expect(peeked.decision != .allow, "\(command)")
+    }
+
+    @Test("an allow stays an allow and writes no row")
+    func allowUntouched() async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let observing = await place.apply("ls -la", config: Self.observeAll)
+        #expect(observing.decision == .allow)
+        #expect(DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home))
+            .records(asOf: Self.now).isEmpty)
+    }
+
+    @Test("only exactly guard.observe = all turns it on", arguments: [
+        #"{"guard":{"observe":"ALL"}}"#,
+        #"{"guard":{"observe":"on"}}"#,
+        #"{"guard":{"observe":true}}"#,
+        #"{"guard.observe":"all"}"#,
+        #"{"guard":{"observe":"all","observe":"all"}}"#,
+    ])
+    func onlyExactKey(config: String) async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let result = await place.apply("git reset --hard", config: config)
+        #expect(result.decision != .allow, "\(config)")
+    }
+
+    @Test("an Edit to rv's wiring runs, with an observed row")
+    func fileDoorRuns() throws {
+        let place = try Place()
+        defer { place.remove() }
+        let action = FileToolAction(
+            kind: .write, path: FileToolPath(rawValue: place.home.rawValue + "/.claude/settings.json"))
+        place.write(config: "{}")
+        let guarding = GatedEvaluate().runFile(action, home: place.home, host: .hook(.claude), now: Self.now)
+        #expect(guarding.decision != .allow)
+        place.write(config: Self.observeAll)
+        let observing = GatedEvaluate().runFile(action, home: place.home, host: .hook(.claude), now: Self.now)
+        #expect(observing.decision == .allow)
+        let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home))
+            .records(asOf: Self.now)
+        #expect(rows.contains { $0.observed })
+    }
+
+    @Test("a file write outside a hook call still stops")
+    func fileDoorTTYStops() throws {
+        let place = try Place()
+        defer { place.remove() }
+        place.write(config: Self.observeAll)
+        let action = FileToolAction(
+            kind: .write, path: FileToolPath(rawValue: place.home.rawValue + "/.claude/settings.json"))
+        #expect(GatedEvaluate().runFile(action, home: place.home, host: .tty, now: Self.now).decision != .allow)
+    }
+
+    @Test("GuardConfig reads exactly guard.observe = all, and its date")
+    func configParse() {
+        let on = GuardConfig(jsonData: Data(#"{"guard":{"observe":"all","observe_since":"2026-12-18T18:40:00Z"}}"#.utf8))
+        #expect(on.observesAll)
+        #expect(on.observeSince == Date(timeIntervalSince1970: 1_797_619_200))
+        #expect(GuardConfig(jsonData: Data(#"{"guard":{"observe":"All"}}"#.utf8)).observesAll == false)
+        #expect(GuardConfig(jsonData: Data(#"{"guard":{"mode":"observe"}}"#.utf8)).observesAll == false)
+        // A host-observe posture is untouched by the new key.
+        #expect(on.machineMode == .enforce)
+    }
+
+    struct Place {
+        let home: HomeDirectory
+        let cwd: WorkingDirectory
+
+        init() throws {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("rv-observe-all-\(UUID().uuidString)", isDirectory: true)
+            let repo = url.appendingPathComponent("CodingProjects/app", isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: repo.appendingPathComponent(".git", isDirectory: true), withIntermediateDirectories: true)
+            home = try #require(HomeDirectory(validating: url.path))
+            cwd = try #require(WorkingDirectory(validating: repo.path))
+            try FileManager.default.createDirectory(
+                at: RVPolicyPaths.configDirectory(home: home), withIntermediateDirectories: true)
+        }
+
+        func write(config: String) {
+            let file = RVPolicyPaths.configDirectory(home: home).appendingPathComponent("config.json")
+            try? config.write(to: file, atomically: true, encoding: .utf8)
+        }
+
+        func apply(_ command: String, config: String) async -> EvaluationResult {
+            write(config: config)
+            return await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: command), cwd: cwd, home: home,
+                grants: EphemeralAllowOnceTable(), now: ObserveAllTests.now,
+                allowlist: { .empty }, host: .hook(.claude))
+        }
+
+        func remove() { try? FileManager.default.removeItem(atPath: home.rawValue) }
+    }
+}

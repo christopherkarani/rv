@@ -138,4 +138,14 @@ int rv_hook_fallback_render_for(
     struct RvHookFallback *out
 );
 
+/* `rv observe on`: the host's allow wire (exit 0) with a one-line stderr
+ * notice: rvd answered with a stop the hook let run (`rvd_answered` 1), or
+ * gave no verdict at all (0). 0 on success, -1 on a NULL argument. */
+int rv_hook_observe_all_render(const char *host, int rvd_answered, struct RvHookFallback *out);
+
+/* 1 when rvd's reply stops the call or asks about it: a non-zero exit, or
+ * a "deny", "ask" or "block" decision value (or "continue":false) in
+ * stdout. Pure. */
+int rv_hook_reply_stops(const char *stdout_bytes, size_t len, int exit_code);
+
 #endif

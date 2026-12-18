@@ -74,8 +74,15 @@ extern char **environ;
 #define RV_STDIN_XPC_MAX 1048576
 /* Hello covers launchd (re)starting rvd; hookEvaluate covers a
  * cold judge load (the daemon enforces its own shorter deadline). */
+/* Set once, before rvd is asked, when the owner turned on `rv observe on`
+ * (observe_gate.h): no call is ever stopped, so rvd gets short budgets and
+ * a call it cannot answer in time runs unchecked, with a miss note. */
+static int rv_observe_all = 0;
 #define RV_HELLO_TIMEOUT_MS 3000
 #define RV_EVALUATE_TIMEOUT_MS 8000
+#define RV_OBSERVE_ALL_HELLO_TIMEOUT_MS 1000
+#define RV_OBSERVE_ALL_EVALUATE_TIMEOUT_MS 2500
+#define RV_OBSERVE_ALL_SEND_CUTOFF_MS 1500
 #define RV_HOOK_RETRY_DELAY_MS 200
 /* The evaluate request is never sent later than this after the process
  * started. rvd's own budget (HookDeadline, 7 s) runs from when the request
@@ -85,6 +92,10 @@ extern char **environ;
  * allow-once grant after the host had already given up. Past the cutoff the
  * hook fails closed without sending anything. */
 #define RV_EVALUATE_SEND_CUTOFF_MS 5000
+/* The budgets in force: shorter while observing every call. */
+#define HELLO_MS (rv_observe_all ? RV_OBSERVE_ALL_HELLO_TIMEOUT_MS : RV_HELLO_TIMEOUT_MS)
+#define EVALUATE_MS (rv_observe_all ? RV_OBSERVE_ALL_EVALUATE_TIMEOUT_MS : RV_EVALUATE_TIMEOUT_MS)
+#define SEND_CUTOFF_MS (rv_observe_all ? RV_OBSERVE_ALL_SEND_CUTOFF_MS : RV_EVALUATE_SEND_CUTOFF_MS)
 /* The hook-local door runs only after rvd failed to answer, and only when
  * its whole RV_LOCAL_DEADLINE_MS still ends this long after the process
  * started: inside the 15 s host shim with a margin for the reply. A door
@@ -346,6 +357,26 @@ static int owner_chose_observe(const char *host) {
 #endif
 }
 
+/* The owner's `rv observe on` (observe_gate.h), read from config.json
+ * under the passwd home, never the environment. */
+static int owner_observes_all(void) {
+#ifdef RV_HOOK_OBSERVE_CONFIG_PATH
+    return rv_observe_all_gate_applies(RV_HOOK_OBSERVE_CONFIG_PATH, RV_HOOK_MANAGED_POLICY_DIR);
+#else
+    char path[PATH_MAX];
+    struct passwd *pw = getpwuid(getuid());
+    int n;
+    if (pw == NULL || pw->pw_dir == NULL || pw->pw_dir[0] != '/') {
+        return 0;
+    }
+    n = snprintf(path, sizeof path, "%s/.config/rv/config.json", pw->pw_dir);
+    if (n <= 0 || (size_t)n >= sizeof path) {
+        return 0;
+    }
+    return rv_observe_all_gate_applies(path, RV_HOOK_MANAGED_POLICY_DIR);
+#endif
+}
+
 /* Whether the rvd state marker (rvd_state.h) lets observe mode step aside:
  * rvd never ran here, or a restart was announced and is still due. Same
  * passwd-home derivation as owner_chose_observe. */
@@ -389,11 +420,11 @@ static long long monotonic_ms(void);
  * rule id only, never the request. Best effort and bounded; the stop is
  * rendered the same whether or not the note lands. A test build that pins
  * the rvd state marker writes notes only to its own pinned path. */
-static void note_hook_miss(const char *host, enum RvHookFailure failure) {
+static void note_hook_miss_rule(const char *host, const char *rule) {
     char line[RV_HOOK_MISS_LINE_MAX];
     long long now = (long long)time(NULL);
     long long waited = rv_started_ms < 0 ? -1 : monotonic_ms() - rv_started_ms;
-    if (rv_hook_miss_line(now, host, rv_hook_failure_rule(failure), waited, line, sizeof line) != 0) {
+    if (rv_hook_miss_line(now, host, rule, waited, line, sizeof line) != 0) {
         return;
     }
 #if defined(RV_HOOK_MISS_PATH)
@@ -417,6 +448,23 @@ static void note_hook_miss(const char *host, enum RvHookFailure failure) {
 #endif
 }
 
+static void note_hook_miss(const char *host, enum RvHookFailure failure) {
+    note_hook_miss_rule(host, rv_hook_failure_rule(failure));
+}
+
+/* `rv observe on`: the call runs. The host's allow wire is written first,
+ * then the miss note (`rule`: why it ran without rvd's allow). Exits 0. */
+static void observe_all_run(const char *host, int rvd_answered, const char *rule) {
+    struct RvHookFallback fallback;
+    if (rv_hook_observe_all_render(host, rvd_answered, &fallback) != 0) {
+        _exit(0);
+    }
+    (void)write_all(STDOUT_FILENO, fallback.out, strlen(fallback.out));
+    (void)write_all(STDERR_FILENO, fallback.err, strlen(fallback.err));
+    note_hook_miss_rule(host, rule);
+    _exit(0);
+}
+
 /* No CLI replay: neither a transport failure nor malformed input grants
  * authority. Renders the classified fallback (hook_fallback.h): input
  * failures always deny; daemon-unavailable classes follow
@@ -426,7 +474,12 @@ static void note_hook_miss(const char *host, enum RvHookFailure failure) {
 static void fail_hook(const char *host, enum RvHookFailure failure) {
     struct RvHookFallback fallback;
     char owner[RV_OWNER_NAME_MAX + 1];
-    enum RvWhenDown mode = rv_when_down_parse(getenv(RV_HOOK_WHEN_DOWN_ENV));
+    enum RvWhenDown mode;
+    /* The owner chose that nothing stops: every class runs, noted. */
+    if (rv_observe_all) {
+        observe_all_run(host, 0, rv_hook_failure_rule(failure));
+    }
+    mode = rv_when_down_parse(getenv(RV_HOOK_WHEN_DOWN_ENV));
     /* Only an absent daemon (a slow one would still enforce rv's
      * self-protection); an explicit RV_HOOK_WHEN_DOWN=deny is stricter and wins. */
     if (mode != RV_WHEN_DOWN_DENY && failure == RV_HOOK_FAIL_UNREACHABLE
@@ -470,7 +523,7 @@ static int past_evaluate_send_cutoff(void) {
     if (rv_started_ms < 0) {
         return 0;
     }
-    return monotonic_ms() - rv_started_ms > RV_EVALUATE_SEND_CUTOFF_MS;
+    return monotonic_ms() - rv_started_ms > SEND_CUTOFF_MS;
 }
 
 static void sleep_ms(long ms) {
@@ -821,7 +874,7 @@ static int xpc_hook_evaluate(
 
     reply = xpc_exchange(
         discovery, kHelloJson, sizeof kHelloJson - 1, NULL, 0,
-        RV_HELLO_TIMEOUT_MS, 1, &failure, retryable);
+        HELLO_MS, 1, &failure, retryable);
     if (reply == NULL) {
         goto out;
     }
@@ -856,7 +909,7 @@ static int xpc_hook_evaluate(
 
     reply = xpc_exchange(
         actions, kHelloJson, sizeof kHelloJson - 1, NULL, 0,
-        RV_HELLO_TIMEOUT_MS, 0, &failure, retryable);
+        HELLO_MS, 0, &failure, retryable);
     if (reply == NULL) {
         goto out;
     }
@@ -881,7 +934,7 @@ static int xpc_hook_evaluate(
     }
     /* Point of no return: from here on nothing is retried. */
     reply = xpc_exchange(actions, json, json_len, stdin_bytes, stdin_len,
-                         RV_EVALUATE_TIMEOUT_MS, 0, &failure, retryable);
+                         EVALUATE_MS, 0, &failure, retryable);
     *retryable = 0;
     if (reply == NULL) {
         goto out;
@@ -926,13 +979,13 @@ out:
 static long remaining_send_ms(void) {
     long long left;
     if (rv_started_ms < 0) {
-        return RV_EVALUATE_TIMEOUT_MS;
+        return EVALUATE_MS;
     }
-    left = RV_EVALUATE_SEND_CUTOFF_MS - (monotonic_ms() - rv_started_ms);
+    left = SEND_CUTOFF_MS - (monotonic_ms() - rv_started_ms);
     if (left < 1) {
         return 1;
     }
-    return left > RV_EVALUATE_TIMEOUT_MS ? RV_EVALUATE_TIMEOUT_MS : (long)left;
+    return left > EVALUATE_MS ? EVALUATE_MS : (long)left;
 }
 
 /* Sends all of `p`, or fails with EAGAIN once the send cutoff passes: the
@@ -1082,7 +1135,7 @@ static int unix_hook_evaluate(
     if (fd < 0) {
         return RV_HOOK_FAIL_CONNECTION;
     }
-    set_socket_timeouts(fd, RV_HELLO_TIMEOUT_MS);
+    set_socket_timeouts(fd, HELLO_MS);
 
     memset(&addr, 0, sizeof addr);
     addr.sun_family = AF_UNIX;
@@ -1125,7 +1178,7 @@ static int unix_hook_evaluate(
         close(fd);
         return failure;
     }
-    set_socket_timeouts(fd, RV_EVALUATE_TIMEOUT_MS);
+    set_socket_timeouts(fd, EVALUATE_MS);
     if (recv_exact(fd, header, 4) != 0) {
         failure = io_failure();
         close(fd);
@@ -1223,6 +1276,14 @@ static int accept_reply(
 /* Writes an accepted reply's host wire and exits with its code. */
 static void deliver_reply(const char *host, struct RvHookReply *reply, struct ByteBuf *stdin_buf) {
     int32_t code;
+    /* `rv observe on`: rvd decides as it would guarding and lets a stop
+     * run itself; an rvd that still stops (an older build, its own
+     * deadline, a full queue) is overruled here, with a note. */
+    if (rv_observe_all && rv_hook_reply_stops(reply->stdout_bytes, reply->stdout_len, reply->exit_code)) {
+        rv_hook_reply_free(reply);
+        buf_free(stdin_buf);
+        observe_all_run(host, 1, "rv.observe/ran");
+    }
     if (write_all(STDOUT_FILENO, reply->stdout_bytes, reply->stdout_len) != 0) {
         rv_hook_reply_free(reply);
         buf_free(stdin_buf);
@@ -1310,6 +1371,7 @@ int main(int argc, char **argv) {
     if (parse_hook_argv(argc, argv, &host) != 0) {
         exec_same_argv(argv);
     }
+    rv_observe_all = owner_observes_all();
 
     /* Action bytes go only to a verified daemon: Darwin verifies every
      * reply's sender in xpc_exchange, Linux verifies the connected peer
@@ -1347,7 +1409,7 @@ int main(int argc, char **argv) {
         /* rvd did not answer. The hook-local door decides with rvd's own
          * code when it can (it exits with that verdict); what it cannot
          * decide still takes rvd's fallback below. */
-        if (local_door_covers(failure)) {
+        if (local_door_covers(failure) && !rv_observe_all) {
             try_local_door(host, request_id, &stdin_buf);
         }
         fail_hook(host, (enum RvHookFailure)failure);

@@ -203,7 +203,32 @@ static void test_gate_io(void) {
     rmdir(g_dir);
 }
 
+static void expect_all(const char *name, const char *json, int want) {
+    if (rv_guard_config_observes_all(json, strlen(json)) != want) {
+        fprintf(stderr, "  json: %s want %d\n", json, want);
+        fail(name, "observe-all mismatch");
+    }
+}
+
+/* `rv observe on`: exactly guard.observe = "all", as GuardConfig reads it. */
+static void test_observe_all(void) {
+    expect_all("all", "{\"guard\":{\"observe\":\"all\"}}", 1);
+    expect_all("all_with_others", "{\"x\":[1,{\"y\":2}],\"guard\":{\"mode\":\"enforce\",\"observe\":\"all\",\"observe_since\":\"2026-12-18T18:40:00Z\"}}", 1);
+    expect_all("upper", "{\"guard\":{\"observe\":\"ALL\"}}", 0);
+    expect_all("other_value", "{\"guard\":{\"observe\":\"on\"}}", 0);
+    expect_all("bool", "{\"guard\":{\"observe\":true}}", 0);
+    expect_all("flat", "{\"guard.observe\":\"all\"}", 0);
+    expect_all("dup_observe", "{\"guard\":{\"observe\":\"all\",\"observe\":\"all\"}}", 0);
+    expect_all("dup_guard", "{\"guard\":{\"observe\":\"all\"},\"guard\":{}}", 0);
+    expect_all("trailing", "{\"guard\":{\"observe\":\"all\"}} x", 0);
+    expect_all("truncated", "{\"guard\":{\"observe\":\"all\"", 0);
+    expect_all("non_ascii", "{\"guard\":{\"observe\":\"\xc3\xa0ll\"}}", 0);
+    expect_all("empty", "{}", 0);
+    if (rv_guard_config_observes_all(NULL, 0) != 0) fail("null", "observe-all");
+}
+
 int main(void) {
+    test_observe_all();
     test_resolution();
     test_fail_closed();
     test_gate_io();
