@@ -156,6 +156,14 @@ extension WorkspaceCommandRun {
                 onStartNote: onStartNote
             )
         } catch {
+            // A launch the person stopped, or one the host never answered,
+            // must not start later with nobody at it (the host can be held
+            // up by a Keychain window): a box this start opened is closed
+            // again, over a fresh connection.
+            if case .launch(let failure)? = (error as Any) as? WorkspaceTerminalSessionFailure, closesOnInterrupt, interrupted() || failure == .timedOut {
+                _ = connected(endpoint)?.closeWorkspace()
+            }
+            if interrupted() { throw ExitCode(130) }
             throw ValidationError(text(error, resourceProfileID: resourceProfileID))
         }
         if case .exited(let status, let timedOutAfter) = outcome {

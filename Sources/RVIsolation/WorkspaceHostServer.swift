@@ -124,6 +124,7 @@ final class WorkspaceHostServer: Sendable {
     private let credential: WorkspaceOwnerCredential
     private let sessionStore: RuntimeSessionStore
     private let resourcePolicy: RuntimeResourcePolicy
+    private let reloadResourcePolicy: (@Sendable () -> RuntimeResourcePolicy?)?
     private let agentDefinitions: AgentDefinitionSet
     private let advertisedFeatures: [String]
     private let admission: RuntimeAdmissionConfiguration
@@ -153,6 +154,7 @@ final class WorkspaceHostServer: Sendable {
         endpoint: WorkspaceEndpoint,
         sessionStore: RuntimeSessionStore,
         resourcePolicy: RuntimeResourcePolicy,
+        reloadResourcePolicy: (@Sendable () -> RuntimeResourcePolicy?)? = nil,
         agentDefinitions: AgentDefinitionSet,
         advertisedFeatures: [String],
         admission: RuntimeAdmissionConfiguration,
@@ -172,6 +174,7 @@ final class WorkspaceHostServer: Sendable {
         self.endpoint = endpoint
         self.sessionStore = sessionStore
         self.resourcePolicy = resourcePolicy
+        self.reloadResourcePolicy = reloadResourcePolicy
         self.agentDefinitions = agentDefinitions
         self.advertisedFeatures = advertisedFeatures
         self.admission = admission
@@ -181,11 +184,15 @@ final class WorkspaceHostServer: Sendable {
         self.removeSocketDirectory = removeSocketDirectory
     }
 
+    private func parseLaunch(_ fields: WorkspaceControlRequestPayload.Launch) -> Result<LaunchRuntimePayload, WorkspaceControlCode> {
+        LaunchRuntimePayload.parse(fields, resourcePolicy: resourcePolicy, reloading: reloadResourcePolicy, project: supervisor.snapshot.originalPath.rawValue)
+    }
     static func start(
         supervisor: WorkspaceSessionSupervisor,
         configurationDirectory: URL,
         sessionStore: RuntimeSessionStore,
         resourcePolicy: RuntimeResourcePolicy = .empty,
+        reloadResourcePolicy: (@Sendable () -> RuntimeResourcePolicy?)? = nil,
         agentDefinitions: AgentDefinitionSet = .empty,
         advertisedFeatures: [String]? = nil,
         admission: RuntimeAdmissionConfiguration
@@ -255,6 +262,7 @@ final class WorkspaceHostServer: Sendable {
             endpoint: record.endpoint(),
             sessionStore: sessionStore,
             resourcePolicy: resourcePolicy,
+            reloadResourcePolicy: reloadResourcePolicy,
             agentDefinitions: agentDefinitions,
             advertisedFeatures: advertisedFeatures ?? [
                 WorkspaceControlFeature.identityAgentLaunchV1,
@@ -623,11 +631,7 @@ final class WorkspaceHostServer: Sendable {
         }
         switch message.payload {
         case .launchRuntime(let fields):
-            switch LaunchRuntimePayload.parse(
-                fields,
-                resourcePolicy: resourcePolicy,
-                project: supervisor.snapshot.originalPath.rawValue
-            ) {
+            switch parseLaunch(fields) {
             case .failure(let code):
                 return Reply(message: failure(message, code))
             case .success(let payload):
@@ -761,11 +765,7 @@ final class WorkspaceHostServer: Sendable {
         default:
             return failure(message, .invalidRequest)
         }
-        switch LaunchRuntimePayload.parse(
-            fields,
-            resourcePolicy: resourcePolicy,
-            project: supervisor.snapshot.originalPath.rawValue
-        ) {
+        switch parseLaunch(fields) {
         case .failure(let code):
             return failure(message, code)
         case .success(let payload):

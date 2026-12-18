@@ -18,10 +18,18 @@ struct BoxStartInterrupt {
     private let seen: Locked<Bool>
     private let source: any DispatchSourceSignal
 
-    static func begin() -> BoxStartInterrupt {
+    /// `onInterrupt` runs once, on the first Ctrl-C, so the screen can say
+    /// the start is stopping while the step in hand finishes.
+    static func begin(onInterrupt: @escaping @Sendable () -> Void = {}) -> BoxStartInterrupt {
         let seen = Locked(false)
         let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global(qos: .userInitiated))
-        source.setEventHandler { seen.set(true) }
+        source.setEventHandler {
+            let first = seen.withLock { seen -> Bool in
+                defer { seen = true }
+                return seen == false
+            }
+            if first { onInterrupt() }
+        }
         source.resume()
         // A handler that does nothing, not SIG_IGN: an ignored signal stays
         // ignored in every child, and the download helper must still stop
@@ -42,6 +50,14 @@ struct BoxStartInterrupt {
 
 /// The words for a start that stopped before the agent ran.
 enum BoxImageAgain {
+    /// The spinner's words once Ctrl-C was pressed.
+    static let stopping = "Stopping the box start"
+
+    /// The spinner's words when the box's start takes long: the usual
+    /// cause is a macOS window (Keychain, password) nobody has seen.
+    static let slowLaunch = "Still starting the box · if a Mac window asks for your password or Keychain, answer it"
+    static let slowLaunchAfter = 8.0
+
     /// The command that starts this box again: `rv claude`, or `rv box`.
     static func command(agent: String?, presentation: BoxPresentation) -> String {
         if case .frontDoor = presentation, let agent { return "rv \(agent)" }

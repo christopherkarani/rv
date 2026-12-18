@@ -118,7 +118,7 @@ enum BoxMCPPickup {
             return
         case .offer(let names):
             guard environment.hasTerminal() else { return }
-            say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once\n")
+            say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")
             switch await importUserServers(names, source: source, base: base, environment: environment, say: say) {
             case .success:
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
@@ -143,7 +143,7 @@ enum BoxMCPPickup {
         let names = BoxMCPToolTrust.pending(listed: listed, configuration: current.configuration, declined: declined)
         guard names.isEmpty == false else { return }
         let shown = names.joined(separator: ", ")
-        say("  → \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once\n")
+        say("  → \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once in the window that opens\n")
         switch await BoxMCPToolTrust.commit(names, base: current, environment: environment) {
         case .success:
             say("  ✓ \(shown) tools ready for boxes\n")
@@ -173,7 +173,9 @@ enum BoxMCPPickup {
         }
         return await MCPRun.commitImport(
             plan, base: base, secrets: secrets, environment: environment, toolModeForFreshConfig: nil,
-            show: { say($0.hasSuffix("\n") ? $0 : $0 + "\n") })
+            // The import's own plan (commands, env names, tool lists) is
+            // `rv mcp import`'s screen; here the one line above says it.
+            show: { _ in })
     }
 
     private static func dim(_ palette: Palette, _ text: String) -> String {

@@ -236,11 +236,17 @@ enum BoxRun {
         let microVM = vm.options
         // Ctrl-C while the box starts stops the start cleanly: a download
         // keeps what arrived, a box this start opened is closed again.
-        let interrupt = BoxStartInterrupt.begin()
+        let stopping = Locked(false)
+        let interrupt = BoxStartInterrupt.begin {
+            stopping.set(true)
+            line.set(BoxImageAgain.stopping)
+        }
         defer { interrupt.end() }
         let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
         var headerShown = false
+        // The ✓ Image line has its own time; the Box line's starts after it.
+        var downloadSeconds = 0.0
         if let microVM {
             let began = ContinuousClock.now
             let tracked = Locked(BoxImageProgress())
@@ -262,6 +268,7 @@ enum BoxRun {
             }
             let ink = Ink(stderrPalette)
             if let done = tracked.value.doneLine(seconds: seconds(since: began), ink: ink) {
+                downloadSeconds = seconds(since: began)
                 var text = ""
                 if case .frontDoor(_, let summary?) = presentation, verbose == false {
                     text += BoxStartLine.header(summary, ink: ink) + "\n"
@@ -365,7 +372,7 @@ enum BoxRun {
                 writeTerminal(BoxStartLine.text(
                     summary, wall: launch.wall,
                     keys: summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0),
-                    seconds: Self.seconds(since: summary.started), firstStart: firstStart, next: next,
+                    seconds: max(0, Self.seconds(since: summary.started) - downloadSeconds), firstStart: firstStart, next: next,
                     palette: stderrPalette, headerShown: headerShown), painted: true)
             } else {
                 writeTerminal(BoxFrontDoorLines.readyLines(
@@ -373,6 +380,13 @@ enum BoxRun {
                     palette: stderrPalette), painted: true)
             }
         }
+        // A launch still going after a few seconds is usually waiting on a
+        // macOS window: the spinner says so.
+        let launchDone = Locked(false)
+        DispatchQueue.global().asyncAfter(deadline: .now() + BoxImageAgain.slowLaunchAfter) {
+            if launchDone.value == false, stopping.value == false { line.set(BoxImageAgain.slowLaunch) }
+        }
+        defer { launchDone.set(true) }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
             // never shows them above its ✕.
@@ -410,6 +424,7 @@ enum BoxRun {
                     }
                 },
                 onLaunched: {
+                    launchDone.set(true)
                     launchedSeconds = elapsed()
                     switch presentation {
                     case .asked:
