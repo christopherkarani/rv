@@ -178,6 +178,25 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines[0] == "◐ rv is guarding this Mac · 1 thing needs you")
     }
 
+    /// 18 Dec, Chris's Mac right after `rv uninstall`: one "isn't set up"
+    /// finding, not ten "lost rv's hook" ones and a missing rvd, each
+    /// fixed by the same rv setup. Box leftovers still show.
+    @Test func notSetUpIsOneFindingPlusLeftovers() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.service.state = .notInstalled
+        model.hosts = model.hosts.map { DoctorHostView(host: $0.host, state: .absentFile) }
+        model.problems = [DoctorProblem(id: "rvd-missing", severity: .fail, summary: "rvd not found", fix: "reinstall rv")]
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
+            parked: [DoctorParkedFolder(path: "~/.rv-saved-2E521242F740", since: "14 Jul")]))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "◐ rv isn't set up on this Mac yet")
+        #expect(lines.contains("  ◐ rv isn't set up"))
+        #expect(lines.contains { $0.contains("lost rv's hook") || $0.contains("rvd not found") } == false)
+        #expect(lines.filter { $0 == "    rv setup" }.count == 1)
+        #expect(lines.contains("    open ~/.rv-saved-2E521242F740  from 14 Jul"))
+    }
+
     @Test func oneFolderSetAsideReadsAsOne() {
         var model = DoctorGlanceRendererTests.healthy
         model.leftovers = .summary(DoctorLeftoversSummary(

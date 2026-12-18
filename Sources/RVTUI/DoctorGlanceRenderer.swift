@@ -228,6 +228,10 @@ public struct DoctorGlanceRenderer: Sendable {
             out.append(Finding(fail: false, what: "rv isn't set up", detail: nil, fix: "\(program) setup"))
         case .running: break
         }
+        // Not set up (or just uninstalled): one finding says it. Every
+        // agent's missing hook and the missing rvd are that same fact, and
+        // `rv setup` fixes all of them (18 Dec: 11 more lines said so).
+        if model.service.state == .notInstalled { return out + leftoverFindings(model) }
         for host in model.hosts {
             switch host.state {
             case .absentFile, .broken:
@@ -264,14 +268,7 @@ public struct DoctorGlanceRenderer: Sendable {
         out += boxHelperFindings(model.boxHelpers)
         out += speedFindings(model.speed)
         out += checkFindings(model.checks)
-        if case .summary(let summary) = model.leftovers {
-            for folder in summary.hiddenFolders {
-                out.append(Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers"))
-            }
-            out += unfinishedFindings(summary.unfinished)
-            out += parkedFindings(summary.parked)
-        }
-        return out
+        return out + leftoverFindings(model)
     }
 
     /// Each box run that never finished, by its folder, with what to do.
@@ -287,6 +284,17 @@ public struct DoctorGlanceRenderer: Sendable {
                 fix: run.blocked ? "\(program) workspace leftovers" : "\(program) box done \(run.path)",
                 body: BoxHelperWords.wrap(body, width: bodyWidth))
         }
+    }
+
+    /// Box leftovers: said even when rv isn't set up, which rv setup
+    /// doesn't touch.
+    static func leftoverFindings(_ model: DoctorViewModel) -> [Finding] {
+        guard case .summary(let summary) = model.leftovers else { return [] }
+        let program = CommandVocabulary.program
+        let hidden = summary.hiddenFolders.map { folder in
+            Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers")
+        }
+        return hidden + unfinishedFindings(summary.unfinished) + parkedFindings(summary.parked)
     }
 
     /// Folders rv set aside for a box that is gone (N20): said once, each
