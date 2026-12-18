@@ -47,6 +47,8 @@ struct DoctorEnvironment {
     var rvdHealth: String? = nil
     /// rvd's answer rate over the last week in one line (`RVDUptime`).
     var rvdUptime: String? = nil
+    /// The week in `rvdUptime` was perfect (or had no calls).
+    var rvdUptimePerfect: Bool = false
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -64,6 +66,7 @@ struct DoctorEnvironment {
         let missNotes = HookMissNotes.read(
             url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: paths.configDirectory)),
             now: Int64(Date().timeIntervalSince1970))
+        let uptime = RVDUptime.make(events: health, misses: missNotes, now: Date())
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
@@ -89,7 +92,9 @@ struct DoctorEnvironment {
             },
             week: DoctorHistoryRun.week(home: home, now: Int64(Date().timeIntervalSince1970)),
             rvdHealth: rvdHealthLine(health, now: Date()),
-            rvdUptime: RVDUptime.make(events: health, misses: missNotes, now: Date()).line
+            rvdUptime: uptime.line,
+            rvdUptimePerfect: uptime.missed == 0 && uptime.stalls == 0 && uptime.selfRestarts == 0
+                && uptime.unexpectedExits == 0
         )
     }
 
@@ -398,6 +403,7 @@ enum DoctorRun {
         model.week = environment.week
         model.rvdHealth = environment.rvdHealth
         model.rvdUptime = environment.rvdUptime
+        model.rvdUptimePerfect = environment.rvdUptimePerfect
         let config = GuardConfig.read(home: environment.home)
         model.modeWord = modeWord(
             GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),

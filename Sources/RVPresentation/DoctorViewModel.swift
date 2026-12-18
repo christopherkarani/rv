@@ -352,6 +352,10 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// rvd's answer rate over the last week (`rvd, last 7 days: 99.94% ·
     /// 2 stalls`, or `... no calls yet`); nil when doctor did not read it.
     public var rvdUptime: String? = nil
+    /// Every call answered and no stall, restart or exit all week. The
+    /// glance then leaves the uptime line out, as the doctor mockup does
+    /// (`--details` still shows it).
+    public var rvdUptimePerfect: Bool = false
 
     /// Creates a complete doctor health model.
     public init(

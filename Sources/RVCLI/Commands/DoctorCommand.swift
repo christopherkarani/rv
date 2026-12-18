@@ -121,7 +121,10 @@ struct Doctor: AsyncParsableCommand {
             let again = await collect()
             spinner?.stop()
             motion?.settle()
-            guard let again else { try ctx.failHomeMissing() }
+            guard let again else {
+                motion?.showCursor()
+                try ctx.failHomeMissing()
+            }
             let took = began.duration(to: clock.now).components
             let seconds = Double(took.seconds) + Double(took.attoseconds) / 1e18
             if let home = ctx.home { Self.recordFixes(before: outcome, after: again, home: home) }
@@ -148,6 +151,7 @@ struct Doctor: AsyncParsableCommand {
             } else {
                 show(again)
             }
+            motion?.showCursor()
             try ctx.emit(stdout: "", stderr: again.stderr, exitCode: again.exitCode)
         }
         show(outcome)

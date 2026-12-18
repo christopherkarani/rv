@@ -55,6 +55,14 @@ struct DoctorGlanceRendererTests {
         #expect(row.map { lines[$0 + 2] } == "            last day: 2 stalls (longest 4.0 s)")
     }
 
+    @Test func aPerfectWeekOfUptimeStaysOutOfTheGlance() {
+        var model = Self.healthy
+        model.rvdUptime = "rvd, last 7 days: 100%"
+        model.rvdUptimePerfect = true
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(model, palette: colorOffPalette)
+        #expect(lines.contains { $0.contains("last 7 days") } == false)
+    }
+
     @Test func aDownServiceLeadsWithItsFix() {
         let model = Self.model(service: .down, hosts: [
             DoctorHostView(host: .claude, state: .wired), DoctorHostView(host: .cursor, state: .absentFile),
