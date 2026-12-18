@@ -785,6 +785,19 @@ if [[ "$down_ready" -eq 1 ]]; then
     start_fake deny "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/all-deny.record"
     expect_observe_all rvd-deny claude '' "$NOTICE_RAN"
     wait "$fake_pid" || true
+    # rv doctor's proof call (top-level rv_proof) is checked as guarding:
+    # the stop rvd sends comes back as a stop, so doctor still proves hooks.
+    start_fake deny "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/all-proof.record"
+    set +e
+    printf '{"rv_proof":"%064d","tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' 0 \
+      | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} "$PROBE/rv" hook --host claude >"$OUT/all-proof.json" 2>/dev/null
+    set -e
+    wait "$fake_pid" || true
+    if ! grep -q 'RVD-DENY-MARKER' "$OUT/all-proof.json"; then
+      printf 'rv-c tests: observe-all must leave a doctor proof stop as a stop\n' >&2
+      cat "$OUT/all-proof.json" >&2
+      exit 1
+    fi
     start_fake answer "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/all-answer.record"
     set +e
     printf '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \

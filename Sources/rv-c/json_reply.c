@@ -741,6 +741,41 @@ int rv_guard_config_observes(const char *json, size_t n, const char *host) {
     return flat == RV_GUARD_OBSERVE;
 }
 
+/* Whether `json` is an object with a top-level `key` whose value is a
+ * string (any occurrence). Unreadable input is 0. */
+int rv_json_has_top_level_string(const char *json, size_t n, const char *key) {
+    struct Cur c;
+    int first = 1;
+    int found = 0;
+    if (json == NULL || key == NULL) {
+        return 0;
+    }
+    c.p = json;
+    c.end = json + n;
+    c.err = 0;
+    for (;;) {
+        char *name = NULL;
+        size_t name_len = 0;
+        int r = next_object_key(&c, &first, &name, &name_len);
+        int bad;
+        if (r < 0) {
+            return 0;
+        }
+        if (r == 1) {
+            return found;
+        }
+        skip_ws(&c);
+        if (key_eq(name, name_len, key) && peek(&c) == '"') {
+            found = 1;
+        }
+        bad = skip_value(&c, 1) != 0;
+        free(name);
+        if (bad) {
+            return 0;
+        }
+    }
+}
+
 /* guard.observe inside the guard object: exactly the string "all" sets
  * *all. A repeated key or a non-ASCII string is an error. */
 static int read_guard_observe(struct Cur *c, int depth, int *all) {

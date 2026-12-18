@@ -245,7 +245,28 @@ static void test_observe_all(void) {
     if (rv_guard_config_observes_all(NULL, 0) != 0) fail("null", "observe-all");
 }
 
+static void expect_key(const char *name, const char *json, int want) {
+    if (rv_json_has_top_level_string(json, strlen(json), "rv_proof") != want) {
+        fprintf(stderr, "  json: %s want %d\n", json, want);
+        fail(name, "top-level key mismatch");
+    }
+}
+
+/* rv doctor's proof marker: only a top-level string counts. */
+static void test_proof_key(void) {
+    expect_key("top", "{\"rv_proof\":\"ab\",\"tool_input\":{}}", 1);
+    expect_key("later", "{\"a\":[1,{\"b\":2}],\"rv_proof\":\"ab\"}", 1);
+    expect_key("nested", "{\"tool_input\":{\"rv_proof\":\"ab\"}}", 0);
+    expect_key("in_string", "{\"x\":\"\\\"rv_proof\\\":\\\"ab\\\"\"}", 0);
+    expect_key("number", "{\"rv_proof\":1}", 0);
+    expect_key("absent", "{\"tool_name\":\"Bash\"}", 0);
+    expect_key("garbled", "{\"rv_proof\":\"ab\"", 0);
+    expect_key("not_object", "[\"rv_proof\"]", 0);
+    if (rv_json_has_top_level_string(NULL, 0, "rv_proof") != 0) fail("null", "top-level key");
+}
+
 int main(void) {
+    test_proof_key();
     test_observe_all();
     test_resolution();
     test_fail_closed();

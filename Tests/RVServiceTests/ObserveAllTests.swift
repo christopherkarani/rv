@@ -53,6 +53,18 @@ struct ObserveAllTests {
         #expect(peeked.decision != .allow, "\(command)")
     }
 
+    @Test("rv doctor's proof call still stops while observing")
+    func proofCallStops() async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let proof = await HookProofGate.$quiet.withValue(true) {
+            await place.apply(HookProof.command, config: Self.observeAll)
+        }
+        #expect(proof.decision != .allow, "\(proof.decision)")
+        let plain = await place.apply(HookProof.command, config: Self.observeAll)
+        #expect(plain.decision == .allow)
+    }
+
     @Test("an allow stays an allow and writes no row")
     func allowUntouched() async throws {
         let place = try Place()

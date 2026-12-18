@@ -1398,6 +1398,13 @@ int main(int argc, char **argv) {
         fail_hook(host, RV_HOOK_FAIL_INPUT);
     }
 
+    /* rv doctor's proof call (HookProof.markerKey at the top level, which
+     * only rv writes) is checked as guarding: it proves the hook would
+     * stop, and a stop is never the unsafe direction. */
+    if (rv_observe_all && rv_json_has_top_level_string((const char *)stdin_buf.p, stdin_buf.len, "rv_proof")) {
+        rv_observe_all = 0;
+    }
+
     request = build_request(host, stdin_buf.p, stdin_buf.len, &request_len, request_id);
     if (request == NULL) {
         fail_hook(host, RV_HOOK_FAIL_INPUT);

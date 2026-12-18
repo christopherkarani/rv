@@ -417,7 +417,7 @@ public struct ServiceClient: Sendable {
             whenDown: HookWhenDown(environmentValue: CLIProcess.environment()[HookWhenDown.environmentKey]),
             ownerObserves: HookObserveFallback.live,
             rvdStateAllowsObserve: HookObserveFallback.rvdStateAllowsObserve,
-            observesAll: HookObserveAll.live()
+            observesAll: HookObserveAll.live() && HookProofWire.marker(in: stdin) == nil
         )
     }
 

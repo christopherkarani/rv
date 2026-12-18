@@ -47,4 +47,9 @@ int rv_guard_config_observes(const char *json, size_t n, const char *host);
 int rv_json_strict_object(const char *json, size_t n);
 int rv_guard_config_observes_all(const char *json, size_t n);
 
+/* Whether `json` is an object with a top-level `key` whose value is a
+ * string. rv's doctor proof call carries `rv_proof` there (HookProof
+ * .markerKey); hosts build that level themselves, agents never do. */
+int rv_json_has_top_level_string(const char *json, size_t n, const char *key);
+
 #endif

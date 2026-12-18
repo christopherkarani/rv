@@ -328,9 +328,11 @@ func pointingOwnerConfig(_ source: String, at ownerConfig: URL) throws -> String
 }
 
 private func renderedAdapter(
-    host: HookHost, rvPath: String, timeoutSeconds: String?, ownerConfig: URL, lookup: OwnerConfigLookup
+    host: HookHost, rvPath: String, timeoutSeconds: String?, ownerConfig: URL, observeConfig: URL,
+    lookup: OwnerConfigLookup
 ) throws -> String {
     var source = try HostAdapterResources.load(for: host).rendered(rvPath: rvPath)
+        .pointingObserveConfig(at: observeConfig.path)
     switch (host, lookup) {
     case (.claude, .seam):
         source = try pointingOwnerConfig(source, at: ownerConfig)
@@ -358,7 +360,8 @@ func runPythonAdapter(
     environment extra: [String: String] = [:],
     stdoutUnwritable: Bool = false,
     ownerConfig prepareOwnerConfig: ((URL) throws -> URL)? = nil,
-    ownerConfigLookup lookup: OwnerConfigLookup = .seam
+    ownerConfigLookup lookup: OwnerConfigLookup = .seam,
+    observeConfig: String? = nil
 ) async throws -> PythonAdapterRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-failmsg-\(UUID().uuidString)", isDirectory: true)
@@ -376,9 +379,19 @@ func runPythonAdapter(
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path)
         }
     }
+    // `rv observe on` lives in its own file here (absent: guarding), so
+    // the owner-config tests above keep their file to themselves.
+    let observeFile = root.appendingPathComponent("observe-switch.json")
+    if let observeConfig {
+        try Data(observeConfig.utf8).write(to: observeFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: observeFile.path)
+    }
     let adapter = root.appendingPathComponent("rv-guard.py")
-    try renderedAdapter(host: host, rvPath: rvPath, timeoutSeconds: timeoutSeconds, ownerConfig: ownerConfig, lookup: lookup)
-        .write(to: adapter, atomically: true, encoding: .utf8)
+    try renderedAdapter(
+        host: host, rvPath: rvPath, timeoutSeconds: timeoutSeconds, ownerConfig: ownerConfig,
+        observeConfig: observeFile, lookup: lookup
+    )
+    .write(to: adapter, atomically: true, encoding: .utf8)
 
     let eventText: String
     if let rawEvent {
@@ -428,23 +441,30 @@ func runPythonAdapter(
     )
 }
 
-private struct HermesRun {
+struct HermesRun {
     var action: String?
     var message: String?
     var rvPath: String
 }
 
-private func runHermesAdapter(stub: AdapterStub, timeoutSeconds: String? = nil) async throws -> HermesRun {
+func runHermesAdapter(
+    stub: AdapterStub, timeoutSeconds: String? = nil, observeConfig: String? = nil
+) async throws -> HermesRun {
     let root = FileManager.default.temporaryDirectory
         .appendingPathComponent("rv-failmsg-hermes-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
 
     let rvPath = try writeStub(stub, in: root)
+    let observeFile = root.appendingPathComponent("observe-switch.json")
+    if let observeConfig {
+        try Data(observeConfig.utf8).write(to: observeFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: observeFile.path)
+    }
     let adapter = root.appendingPathComponent("rv_guard_hermes.py")
     try renderedAdapter(
         host: .hermes, rvPath: rvPath, timeoutSeconds: timeoutSeconds,
-        ownerConfig: root.appendingPathComponent("owner-config.json"), lookup: .seam)
+        ownerConfig: root.appendingPathComponent("owner-config.json"), observeConfig: observeFile, lookup: .seam)
         .write(to: adapter, atomically: true, encoding: .utf8)
     let harness = root.appendingPathComponent("harness.py")
     try """

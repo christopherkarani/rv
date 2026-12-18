@@ -607,6 +607,8 @@ public struct GatedEvaluate: Sendable {
         guard HookDeadline.permitsSideEffects() else {
             return Decided(result: HookCutoff.result, effects: [], disposition: .enforced)
         }
+        // Doctor's proof call stays guarding under `rv observe on` (bound here).
+        let proofCall = HookProofGate.quiet
         let (screened, safety, guardMode, offloaded, observesAll) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var effects: [GatedEffect] = []
@@ -738,7 +740,8 @@ public struct GatedEvaluate: Sendable {
         return Self.lettingRun(Decided(
             result: finished, effects: effects,
             disposition: .enforceBranch(configured: guardMode, floor: floor, finished: finished)),
-            observesAll: observesAll && verb == .apply, request: request, cwd: cwd, host: host, tool: tool, now: now)
+            observesAll: observesAll && verb == .apply && proofCall == false,
+            request: request, cwd: cwd, host: host, tool: tool, now: now)
     }
 
     /// The run of an ask-tier stop (`AskTier.ask`) on an agent with no
