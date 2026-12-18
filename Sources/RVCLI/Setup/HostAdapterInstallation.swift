@@ -387,6 +387,10 @@ extension HostAdapterInstallation {
         }
     }
 
+    /// Hosts whose adapter is a program rv writes whole (never a config
+    /// another tool also edits, like Grok's hooks JSON).
+    private static let wholeProgramHosts: Set<HookHost> = [.pi, .opencode, .openclaw, .hermes, .codex, .cursor]
+
     private static func inspectExclusive(
         path: OwnedHostAdapterPath,
         pathEntries: [String],
@@ -409,6 +413,12 @@ extension HostAdapterInstallation {
 
         let adapter = try HostAdapterResources.load(for: path.host)
         guard let bakedRvPath = adapter.bakedRvPath(in: text) else {
+            // An earlier rv's adapter (its template has changed since) is
+            // rv's own: repair it. Only a file without rv's line is
+            // another tool's.
+            if wholeProgramHosts.contains(path.host), adapter.earlierRvPath(in: text) != nil {
+                return .broken(path: path, existingData: data)
+            }
             return .occupied(path)
         }
         if isWiredMissPath(bakedRvPath: bakedRvPath, fileManager: fileManager) {

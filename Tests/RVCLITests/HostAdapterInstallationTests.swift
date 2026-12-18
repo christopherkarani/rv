@@ -955,3 +955,42 @@ private func grokBodyWithMatcher(rvPath: String, matcher: String) throws -> Stri
     try #require(replaced != rendered)
     return replaced
 }
+
+/// 18 Dec on Chris's Mac: after an upgrade changed the Pi and OpenCode
+/// templates, setup called rv's own older files "another tool's hook" and
+/// left both agents unguarded. An earlier rv's adapter is rv's to repair.
+@Test(arguments: [HookHost.pi, .opencode])
+func hostInstallation_anEarlierRvsAdapterIsRepairedNotOccupied(_ host: HookHost) throws {
+    try withInstallationHome { _, paths in
+        let owned = paths.hostAdapter(for: host)
+        try FileManager.default.createDirectory(atPath: owned.detectionDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            atPath: (owned.destination as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let earlier = try host.adapterResource().rendered(rvPath: "/Users/someone/.local/bin/rv")
+            + "\n// a line an older rv had and this one doesn't\n"
+        try earlier.write(toFile: owned.destination, atomically: true, encoding: .utf8)
+
+        let snapshot = try HostAdapterInstallation.inspect(paths: paths, pathEntries: [], fileManager: .default)
+
+        #expect(snapshot.state(for: host) == .broken)
+        #expect(try String(contentsOfFile: owned.destination, encoding: .utf8) == earlier)
+    }
+}
+
+/// A file at rv's adapter path without rv's own rv-binary line is still
+/// another tool's: setup leaves it unless told `--force`.
+@Test(arguments: [HookHost.pi, .opencode])
+func hostInstallation_aFileWithoutRvsLineStaysOccupied(_ host: HookHost) throws {
+    try withInstallationHome { _, paths in
+        let owned = paths.hostAdapter(for: host)
+        try FileManager.default.createDirectory(atPath: owned.detectionDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            atPath: (owned.destination as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+        let foreign = "export const Other = async () => ({});\nconst RV_BINARY = process.env.RV;\n"
+        try foreign.write(toFile: owned.destination, atomically: true, encoding: .utf8)
+
+        let snapshot = try HostAdapterInstallation.inspect(paths: paths, pathEntries: [], fileManager: .default)
+
+        #expect(snapshot.state(for: host) == .occupied)
+    }
+}

@@ -274,7 +274,7 @@ public struct DoctorGlanceRenderer: Sendable {
             case .absentFile, .broken:
                 out.append(Finding(fail: true, what: "\(host.host.displayName) lost rv's hook", detail: nil, fix: "\(program) setup"))
             case .occupied:
-                out.append(Finding(fail: false, what: "\(host.host.displayName)'s hook slot holds another tool's hook",
+                out.append(Finding(fail: true, what: "\(host.host.displayName)'s hook slot holds another tool's hook",
                                    detail: "replace theirs, backed up first", fix: "\(program) setup --force"))
             case .wired, .missing: break
             }
