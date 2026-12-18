@@ -45,11 +45,29 @@ struct ObserveCommandTests {
                     env: environment, requester: requester, now: { Self.t0 }, timeZone: Self.utc,
                     authenticate: probe.check)
                 #expect(outcome.exitCode == 77)
-                #expect(outcome.stderr.contains("an agent can't turn it on"))
+                #expect(outcome.stderr.hasPrefix("rv observe on "))
             }
             #expect(probe.summaries.isEmpty)
             #expect(store(home).readGuardConfig()?.observesAll != true)
         }
+    }
+
+    /// The refusal says which it was and what the owner types instead;
+    /// values are never shown, only names.
+    @Test func refusalNamesTheCause() {
+        let shell = HostModeRequester(
+            atTerminal: false, callingHosts: [.claude, .grok], hasTerminal: true,
+            markerNames: ["CLAUDE_CODE_USE_BEDROCK", "GROK_API_KEY"])
+        #expect(ObserveRun.notAtTerminal(shell) == """
+            rv observe on won't ask for Touch ID here: CLAUDE_CODE_USE_BEDROCK, GROK_API_KEY are set; agents set them.
+              An agent can't turn observing on. If this is your own shell, run it without them:
+            → env -i HOME="$HOME" PATH="$PATH" TERM="$TERM" USER="$USER" rv observe on
+
+            """)
+        let piped = HostModeRequester(atTerminal: false, callingHosts: [], hasTerminal: false)
+        #expect(ObserveRun.notAtTerminal(piped).hasPrefix("rv observe on needs a terminal"))
+        #expect(AgentHostMarkers.markerNames(in: ["GROK_API_KEY": "secret", "HOME": "/h", "CURSOR_TRACE_ID": "x"])
+            == ["CURSOR_TRACE_ID", "GROK_API_KEY"])
     }
 
     @Test func ownerRefused_nothingWritten() async throws {

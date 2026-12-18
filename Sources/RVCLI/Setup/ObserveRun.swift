@@ -55,9 +55,7 @@ enum ObserveRun {
             return failure("rv observe failed: organization policy keeps rv guarding this Mac\n", exitCode: EX_NOPERM)
         }
         guard requester.atTerminal else {
-            return failure(
-                "rv observe on needs you at your terminal with Touch ID or your password; an agent can't turn it on\n",
-                exitCode: EX_NOPERM)
+            return failure(notAtTerminal(requester), exitCode: EX_NOPERM)
         }
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         guard let config = store.readGuardConfig() else {
@@ -225,6 +223,24 @@ enum ObserveRun {
             guard let wouldBe = record.wouldBe, wouldBe.isLeanCut == false else { return false }
             return since.map { record.time >= $0 } ?? true
         }
+    }
+
+    /// Why rv won't ask for Touch ID here, and what the owner types
+    /// instead. Agents set these variables, but a person's shell can too
+    /// (a `CLAUDE_CODE_` setting, an API key, Cursor's own terminal), so
+    /// the refusal names them and gives the clean-environment command.
+    static func notAtTerminal(_ requester: HostModeRequester) -> String {
+        guard requester.hasTerminal else {
+            return "rv observe on needs a terminal to ask for Touch ID or your password, and this has none.\n"
+                + "  Run it yourself in a Terminal window:\n"
+                + "\(next) \(onCommand)\n"
+        }
+        let names = requester.markerNames.map { DisplayedText.field($0) }
+        let shown = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
+        let set = names.count == 1 ? "is set; agents set it" : "are set; agents set them"
+        return "rv observe on won't ask for Touch ID here: \(shown.isEmpty ? "an agent variable" : shown) \(set).\n"
+            + "  An agent can't turn observing on. If this is your own shell, run it without them:\n"
+            + "\(next) env -i HOME=\"$HOME\" PATH=\"$PATH\" TERM=\"$TERM\" USER=\"$USER\" \(onCommand)\n"
     }
 
     private static func document(_ status: StatusDocument) -> SetupOutcome {

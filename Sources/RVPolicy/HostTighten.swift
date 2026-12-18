@@ -91,7 +91,15 @@ public enum AgentHostMarkers {
             || environment.keys.contains { key in otherAgents.contains { $0.matches(key) } }
     }
 
-        public static func callingHosts(in environment: [String: String]) -> Set<HookHost> {
+    /// The variable names that made `callingHosts` non-empty, sorted.
+    /// Names only: a value can be a key or token and is never shown.
+    public static func markerNames(in environment: [String: String]) -> [String] {
+        environment.keys.filter { key in
+            table.contains { _, markers in markers.contains { $0.matches(key) } }
+        }.sorted()
+    }
+
+    public static func callingHosts(in environment: [String: String]) -> Set<HookHost> {
         var hosts: Set<HookHost> = []
         for key in environment.keys {
             for (host, markers) in table where markers.contains(where: { $0.matches(key) }) {
