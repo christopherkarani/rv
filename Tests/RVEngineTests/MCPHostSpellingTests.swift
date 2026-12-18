@@ -745,7 +745,9 @@ struct MCPHostSpellingTests {
         ("mkdir -p {a..h}/{1..9}", false), ("ls ~/Library/Application\\ Support/*", true),
         ("find . -name '*.swift' -exec wc -l {} +", false), ("git commit -m \"fix config $IFS handling\"", false),
         ("claude -p \"explain f() { ... }\"", false), ("for f in *; do echo $f; done", false),
-        ("grep -rn \"\\\"version\\\"\" * | head", true), ("cd \"$DIR\" && npm test", false),
+        // Rechecked against the deny rows: `\"` inside double quotes is
+        // followable now, and `grep`'s glob operands stay words.
+        ("grep -rn \"\\\"version\\\"\" * | head", false), ("cd \"$DIR\" && npm test", false),
         ("npx $PKG --version", false), ("rm -rf \"$TMP\"", false), ("cp -r \"$SRC\" mcp", false),
         // A dynamic word after a program that may run it, with a group word
         // later: it may be a host CLI (`$VAR` is now read as dynamic).

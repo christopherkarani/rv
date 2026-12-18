@@ -430,13 +430,57 @@ enum ObserveFloor {
             // A delete, move or mode change of a directory above a wiring
             // file (`rm -rf ~/.claude`) unhooks rv for that host as surely
             // as editing the file inside (`RVWiringPaths.matchesAncestor`).
-            let namesWiringFile = words.contains(where: { namesWiring($0) })
+            // rv's own program run by its path (`~/.local/bin/rv log > /tmp/x`)
+            // is `rv` run by name: what it does is `weakensPolicy`'s to read.
+            // Only a word that names the file anywhere else counts.
+            let ranOnly = Self.wordsOnlyRun(views)
+            let namesWiringFile = words.contains(where: { namesWiring($0) && ranOnly.contains($0) == false })
             let unhooksAncestor = namesWiringFile == false
                 && words.contains(where: { Self.unhookingVerbs.contains($0) })
                 && words.contains(where: { namesWiringAncestor($0) })
             guard namesWiringFile || unhooksAncestor else { return false }
             return provesCommandOnlyReads() == false
         }
+
+        /// Words that, in every view, only ever stand where a command is run
+        /// (at the start, or after `;`, `&`, `|`, `(`, a newline or a
+        /// backquote, past `NAME=value` words), name one of rv's own
+        /// programs (`rv`, `rvd`, `rv-*`) and are given a verb that only
+        /// reports (`readingVerbs`: `rv log`, `rv-microvm status`; never
+        /// `setup`, `host`, `doctor` or `observe`). A quoted, escaped or
+        /// launcher-run head is not read as one, so it still counts as named.
+        static func wordsOnlyRun(_ views: [String]) -> Set<String> {
+            guard let commandHead else { return [] }
+            var heads: [String: Int] = [:]
+            var all: [String: Int] = [:]
+            for view in views {
+                for word in view.split(whereSeparator: { wordBreaks.contains($0) }) {
+                    all[String(word), default: 0] += 1
+                }
+                let range = NSRange(view.startIndex..., in: view)
+                for match in commandHead.matches(in: view, range: range) {
+                    guard let found = Range(match.range(at: 1), in: view),
+                          let verb = Range(match.range(at: 2), in: view),
+                          readingVerbs.contains(String(view[verb]))
+                    else { continue }
+                    heads[String(view[found]), default: 0] += 1
+                }
+            }
+            return Set(heads.compactMap { word, count in
+                let name = word.split(separator: "/").last.map(String.init) ?? word
+                let isRV = name == "rv" || name == "rvd" || name.hasPrefix("rv-")
+                return isRV && word.contains("/") && all[word] == count ? word : nil
+            })
+        }
+
+        private static let readingVerbs: Set<String> = [
+            "log", "status", "why", "test", "explain", "help", "--help", "-h", "--version", "version",
+        ]
+
+        // swallow: a constant pattern; when it does not compile, every word counts as named.
+        private static let commandHead: NSRegularExpression? = (try? NSRegularExpression(
+            pattern: #"(?:^|[;&|(\n`])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()<>'"`]*[ \t]+)*([^\s;&|()<>'"`=\\$]+)[ \t]+([A-Za-z-]+)(?=[\s;&|)<>]|$)"#,
+            options: [.anchorsMatchLines]))
 
         /// Verbs that delete, move or re-mode what they name.
         private static let unhookingVerbs: Set<String> = [

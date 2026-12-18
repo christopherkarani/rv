@@ -209,7 +209,9 @@ struct MCPHostCLITextTests {
         #expect(judge(command, &reads))
         #expect(reads.unfollowable)
         #expect(hasUnfollowableShellText("watch 'a '\\''b'\\'''"))
-        #expect(hasUnfollowableShellText("echo \"a \\\"b\\\"\""))
+        // `\"` inside double quotes is a plain `"` to the shell and to the
+        // tokenizer alike (`ShellPipeline.decode`): followable.
+        #expect(hasUnfollowableShellText("echo \"a \\\"b\\\"\"") == false)
         #expect(hasUnfollowableShellText("a\\ b"))
         #expect(hasUnfollowableShellText("echo $'a \\'b'"))
         #expect(hasUnfollowableShellText("cat =(true)"))

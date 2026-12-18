@@ -34,6 +34,12 @@ struct RealShapesRound3Tests {
             "T=$(mktemp); git log --oneline > $T && wc -l $T",
             "node --input-type=module -e 'import {z} from \"zod\"; console.log(z)'",
             "git commit -q -m \"wip  Co-Authored-By: A B <a@example.com>\"; git checkout --detach 0123abc 2>&1 | tail -1",
+            "~/.local/bin/rv log --all --json 2>/dev/null > /tmp/rv-r3-log.json; wc -c /tmp/rv-r3-log.json",
+            "B=~/.local/bin; $B/rv log --all --json 2>/dev/null > /tmp/rv-r3-log.json",
+            "~/.local/bin/rv-microvm status > /tmp/rv-r3-vm.txt 2>&1",
+            "du -sh HOME/.config/rv/microvm/* 2>/dev/null | head; du -sh HOME/.config/rv/microvm",
+            "pgrep -lf 'rvd|rv-desktop' | cut -c1-120; ls HOME/.config/rv 2>&1 | head -0; rv status 2>&1 | head -8",
+            "grep -n \"RVCLI\\\"\\|name: \\\"RVCLI\\\"\" -A6 Package.swift | head -20; grep -rn symlink Scripts/agent-rules/* | head",
         ]
     )
     func readersRun(command: String) async throws {
@@ -158,6 +164,16 @@ struct RealShapesRound3Tests {
             // A quoted `<b>` one segment back leaves later redirects the shell's.
             "git commit -m \"a <b>\"; git checkout -- . 2>&1 | tail -1",
             "git commit -m \"a <b>\"; git checkout '<b>' -- . 2>&1",
+            // rv run by its path still guards its own files.
+            "~/.local/bin/rv log > ~/.local/bin/rv",
+            "~/.local/bin/rv log > /tmp/x; cp /tmp/x ~/.local/bin/rv",
+            "echo x > ~/.local/bin/rv-microvm",
+            "~/.local/bin/rv uninstall > /tmp/rv-r3-u.txt",
+            // A listing never hides a read of rv's config or a secret.
+            "pgrep x; ls HOME/.config/rv/* | xargs cat",
+            "pgrep x; ls HOME/.config/rv/x | head -1 | xargs cat",
+            "ls HOME/.config/rv; cat HOME/.config/rv/config.json",
+            "du HOME/.ssh; cat HOME/.ssh/id_rsa",
         ]
     )
     func stillStops(command: String) async throws {
