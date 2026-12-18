@@ -24,6 +24,14 @@ public struct StatusEvent: Equatable, Sendable {
     }
 }
 
+/// `rv auto` as bare `rv` shows it: the on-device judge's switch.
+public enum StatusAuto: Equatable, Sendable {
+    case on(stoppedToday: Int)
+    /// `judge.mode` shadow: it scores and logs, stops nothing.
+    case watching
+    case off
+}
+
 /// What bare `rv` knows about rvd.
 public enum StatusService: Equatable, Sendable {
     /// rvd answered and hooks can use it.
@@ -53,11 +61,13 @@ public struct StatusInputs: Equatable, Sendable {
     /// The owner opted into the Monday nudge (`week.recap`): on a Monday
     /// the next command is `rv week`.
     public var weekRecap: Bool
+    /// `rv auto`; nil where the judge cannot run (Linux), so no row.
+    public var auto: StatusAuto?
 
     public init(
         version: String, service: StatusService, agents: [HookHost: GuardMode],
         commandsChecked: Int? = nil, events: [StatusEvent], eventsRecorded: Bool = true,
-        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false
+        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false, auto: StatusAuto? = nil
     ) {
         self.version = version
         self.service = service
@@ -68,6 +78,7 @@ public struct StatusInputs: Equatable, Sendable {
         self.secrets = secrets
         self.consoleConnected = consoleConnected
         self.weekRecap = weekRecap
+        self.auto = auto
     }
 }
 
@@ -134,6 +145,7 @@ public struct StatusViewModel: Equatable, Sendable {
     public var last: Last?
     public var secrets: Int
     public var consoleConnected: Bool
+    public var auto: StatusAuto?
     public var next: Next
 
     public init(_ inputs: StatusInputs, now: Date, calendar: Calendar) {
@@ -155,6 +167,7 @@ public struct StatusViewModel: Equatable, Sendable {
         }
         self.secrets = inputs.secrets
         self.consoleConnected = inputs.consoleConnected
+        self.auto = inputs.auto
         let recapDay = inputs.weekRecap && calendar.component(.weekday, from: now) == Self.recapWeekday
         self.next = Self.next(coverage: coverage, today: today.count, recapDay: recapDay)
     }

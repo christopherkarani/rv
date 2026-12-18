@@ -79,6 +79,12 @@ enum HelpShort {
                 ("See the would-stops", "rv observe"),
                 ("Guard again", "rv observe off"),
             ])
+        case .auto:
+            Spec(word: "auto", blurb: "Let rv's on-device model also stop risky commands", jobs: [
+                ("Turn it on", "rv auto on"),
+                ("See what it stopped", "rv auto"),
+                ("Turn it off", "rv auto off"),
+            ])
         case .try:
             Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])
         // uninstall keeps its full page: no pasteable teardown.

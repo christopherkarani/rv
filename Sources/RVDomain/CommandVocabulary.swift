@@ -66,6 +66,8 @@ public enum CommandVocabulary {
         case pause
         /// `rv observe on|off`: every command runs; would-stops are logged.
         case observe
+        /// `rv auto on|off`: the on-device judge (Laya) also stops risky commands.
+        case auto
         case audit
         /// `rv connect`: link this machine to an rv Console with a code (N1).
         case connect

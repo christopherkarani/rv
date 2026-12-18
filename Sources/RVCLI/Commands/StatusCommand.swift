@@ -76,8 +76,25 @@ enum StatusRun {
             eventsRecorded: recorded,
             secrets: secrets,
             consoleConnected: console,
-            weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory)
+            weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory),
+            auto: auto(home: home, paths: paths, fileManager: fileManager, now: now)
         )
+    }
+
+    /// The `auto` row: nil where the judge cannot run (no `rv-judge`, Linux).
+    static func auto(home: HomeDirectory, paths: OwnedPaths, fileManager: FileManager, now: Date) -> StatusAuto? {
+        #if os(macOS)
+        guard fileManager.isExecutableFile(atPath: SetupRun.judgeExecutable(rvdPath: paths.localRvd)) else { return nil }
+        switch AutoRun.state(GuardConfig.read(home: home)) {
+        case .on:
+            let stops = AutoRun.activity(home: home, since: nil, now: now, timeZone: .current).stops.count
+            return .on(stoppedToday: stops)
+        case .watching: return .watching
+        case .off: return .off
+        }
+        #else
+        return nil
+        #endif
     }
 
     static func service(_ health: ServiceHealth) -> StatusService {
