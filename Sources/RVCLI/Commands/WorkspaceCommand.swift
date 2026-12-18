@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPresentation
+import RVTheme
 #if os(macOS)
 import Darwin
 #endif
@@ -558,14 +559,22 @@ enum WorkspaceCommandRun {
             )
             throw ValidationError(closeUnreachableText(stop))
         }
+        let began = ContinuousClock.now
         switch client.closeWorkspace() {
-        case .success(let description):
-            emit("closed")
-            emit(lines(description))
+        case .success:
+            let palette = BoxInk.palette(isTerminal: isatty(STDOUT_FILENO) == 1, environment: CLIProcess.environment())
+            emit(closedLine(
+                project: project, home: BoxRun.passwdHome().flatMap { BoxRun.canonical($0.rawValue) },
+                seconds: BoxRun.seconds(since: began), ink: Ink(palette)))
         case .failure(let error):
             throw ValidationError(text(error))
         }
         #endif
+    }
+
+    /// `✓ Closed ~/app's box [0.3s]`: one line, never the host's ids.
+    static func closedLine(project: String, home: String?, seconds: Double, ink: Ink) -> String {
+        ink.doneLine("Closed \(DisplayedText.field(BoxPlan.displayPath(project, home: home)))'s box", seconds: seconds)
     }
 
     #if os(macOS)

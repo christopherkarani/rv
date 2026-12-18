@@ -72,3 +72,12 @@ struct InkLiveRowTests {
         #expect(InkLiveScene(footer: "x").frame(tick: 0, columns: 80, ink: Self.ink).lines == 0)
     }
 }
+
+@Suite("rv workspace close says one line")
+struct WorkspaceCloseLineTests {
+    @Test func closingABoxIsOneDoneLineNeverTheHostsIds() {
+        let line = WorkspaceCommandRun.closedLine(
+            project: "/Users/me/qa-v2-new", home: "/Users/me", seconds: 0.31, ink: Ink(colorOffPalette))
+        #expect(line == "✓ Closed ~/qa-v2-new's box [0.3s]")
+    }
+}
