@@ -61,13 +61,16 @@ enum LoginFirstRun {
         }
         if agent == .codex {
             // Codex signs in with ChatGPT; an API key stays one command away.
-            switch LoginCodexChatGPT.connect(environment: environment, deviceCode: false, atTerminal: true, say: say) {
+            // rv ink: a spinner while the browser sign-in waits, then one ✓.
+            switch LoginCodexChatGPT.connect(
+                environment: environment, deviceCode: false, atTerminal: true, intro: false, say: say)
+            {
             case .failure(let failure):
                 say(BoxFrontDoorLines.notSignedInLines(
                     "Codex", why: failure.message, later: "rv auth login codex (or --api-key)", palette: palette))
                 return false
-            case .success(let text):
-                say(text)
+            case .success:
+                say(BoxFrontDoorLines.signedInLine("ChatGPT", seconds: seconds(), palette: palette))
                 if let profileID, case .failure(let failure) = InitRun.attachSecret(
                     CodexChatGPTLogin.secretName, profileID: profileID, configDirectory: environment.configDirectory)
                 {
