@@ -78,6 +78,7 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "Answer or loosen", rows: [
                 HelpRow(name: "undo, unlock, wait, pause", description: "Put back; run once; wait for it; an hour off"),
+                HelpRow(name: "observe", description: "Stop nothing for a while; log what rv would stop"),
                 HelpRow(name: "proposals, egress", description: "Agents' asks and network asks (bare rv lists both)"),
             ]),
             HelpSection(heading: "Set the rules", rows: [
