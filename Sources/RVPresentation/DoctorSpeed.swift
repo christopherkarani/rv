@@ -62,6 +62,9 @@ public struct DoctorSpeedTiming: Equatable, Sendable {
 /// Which way rvd failed a hook, as the hook miss notes say.
 public enum DoctorMissKind: String, Equatable, Sendable {
     case slow, down, untrusted
+    /// `rv observe on` let a stop rvd still sent run: rvd ran out of time
+    /// or could not read the call, so it never finished checking it.
+    case unchecked
 }
 
 /// One hook stop rvd caused, as doctor shows it.
@@ -71,11 +74,14 @@ public struct DoctorMiss: Equatable, Sendable {
     public var kind: DoctorMissKind
     /// How long the hook waited before it stopped the command.
     public var waitedMs: Int?
+    /// True when `rv observe on` let the command run instead of stopping it.
+    public var ran: Bool
 
-    public init(time: String, kind: DoctorMissKind, waitedMs: Int? = nil) {
+    public init(time: String, kind: DoctorMissKind, waitedMs: Int? = nil, ran: Bool = false) {
         self.time = time
         self.kind = kind
         self.waitedMs = waitedMs
+        self.ran = ran
     }
 }
 
@@ -173,8 +179,10 @@ public struct DoctorSpeedView: Equatable, Sendable {
     public var rowDetail: String? {
         guard let timing else { return nil }
         if timing.isSlow {
-            let stopped = missesToday.count
+            let stopped = missesToday.filter { $0.ran == false }.count
             if stopped > 0 { return "\(DoctorSpeedWords.commands(stopped)) stopped today" }
+            let ran = missesToday.count
+            if ran > 0 { return "\(DoctorSpeedWords.commands(ran)) ran unchecked today" }
             if let median = timing.medianMs, let slowest = timing.slowestMs {
                 return "answers in \(DoctorSpeedWords.duration(ms: median)), slowest \(DoctorSpeedWords.duration(ms: slowest))"
             }
@@ -224,16 +232,18 @@ public struct DoctorSpeedView: Equatable, Sendable {
             }
             out.append(Finding(id: "rvd-slow", fail: true, what: "rvd is slow", body: body))
         }
-        for kind in [DoctorMissKind.slow, .down, .untrusted] {
-            let misses = missesToday.filter { $0.kind == kind }
-            guard misses.isEmpty == false else { continue }
-            var body = ["at " + DoctorSpeedWords.times(misses.map(\.time))]
-            if let slowest = misses.compactMap(\.waitedMs).max(), kind == .slow {
-                body[0] += " · the slowest waited \(DoctorSpeedWords.duration(ms: slowest))"
+        for ran in [false, true] {
+            for kind in [DoctorMissKind.slow, .down, .untrusted, .unchecked] {
+                let misses = missesToday.filter { $0.kind == kind && $0.ran == ran }
+                guard misses.isEmpty == false else { continue }
+                var body = ["at " + DoctorSpeedWords.times(misses.map(\.time))]
+                if let slowest = misses.compactMap(\.waitedMs).max(), kind == .slow {
+                    body[0] += " · the slowest waited \(DoctorSpeedWords.duration(ms: slowest))"
+                }
+                out.append(Finding(
+                    id: "rvd-misses-\(kind.rawValue)" + (ran ? "-ran" : ""), fail: recentMiss || isSlow,
+                    what: DoctorSpeedWords.missLine(kind, count: misses.count, ran: ran), body: body))
             }
-            out.append(Finding(
-                id: "rvd-misses-\(kind.rawValue)", fail: recentMiss || isSlow,
-                what: DoctorSpeedWords.missLine(kind, count: misses.count), body: body))
         }
         return out
     }
@@ -256,14 +266,21 @@ public enum DoctorSpeedWords {
         count == 1 ? "1 agent command" : "\(count) agent commands"
     }
 
-    /// `rvd was too slow 3 times today, so 3 agent commands were stopped`.
-    public static func missLine(_ kind: DoctorMissKind, count: Int) -> String {
+    /// `rvd was too slow 3 times today, so 3 agent commands were stopped`;
+    /// while rv observes (`ran`), `... so 3 agent commands ran unchecked`.
+    public static func missLine(_ kind: DoctorMissKind, count: Int, ran: Bool = false) -> String {
         let times = count == 1 ? "once" : "\(count) times"
-        let stopped = count == 1 ? "1 agent command was stopped" : "\(count) agent commands were stopped"
+        let verb = ran ? "ran unchecked" : "stopped"
+        let what = count == 1 ? "1 agent command" : "\(count) agent commands"
+        let stopped = ran ? "\(what) \(verb)" : (count == 1 ? "\(what) was stopped" : "\(what) were stopped")
         switch kind {
         case .slow: return "rvd was too slow \(times) today, so \(stopped)"
         case .down: return "rvd wasn't running \(times) today, so \(stopped)"
         case .untrusted: return "Hooks couldn't trust rvd \(times) today, so \(stopped)"
+        case .unchecked:
+            return ran
+                ? "rvd couldn't finish checking \(what) today; rv is observing, so \(count == 1 ? "it" : "they") ran"
+                : "rvd couldn't finish checking \(what) today, so \(count == 1 ? "it was" : "they were") stopped"
         }
     }
 

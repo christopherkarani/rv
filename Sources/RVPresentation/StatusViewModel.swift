@@ -53,12 +53,15 @@ public struct StatusInputs: Equatable, Sendable {
     /// The owner opted into the Monday nudge (`week.recap`): on a Monday
     /// the next command is `rv week`.
     public var weekRecap: Bool
+    /// `rv observe on`: nothing stops; every agent is observed.
+    public var observingAll: Bool
 
     public init(
         version: String, service: StatusService, agents: [HookHost: GuardMode],
         commandsChecked: Int? = nil, events: [StatusEvent], eventsRecorded: Bool = true,
-        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false
+        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false, observingAll: Bool = false
     ) {
+        self.observingAll = observingAll
         self.version = version
         self.service = service
         self.agents = agents
@@ -86,6 +89,9 @@ public struct StatusViewModel: Equatable, Sendable {
     public enum Coverage: Equatable, Sendable {
         /// Agents rvd covers, by mode.
         case agents(guarding: Int, watching: Int)
+        /// `rv observe on`: every wired agent's commands run and rv logs
+        /// what it would stop.
+        case observing(agents: Int)
         /// rvd runs but no agent is wired to it.
         case noAgents
         /// rvd is installed and not answering: rv checks nothing.
@@ -135,8 +141,11 @@ public struct StatusViewModel: Equatable, Sendable {
     public var secrets: Int
     public var consoleConnected: Bool
     public var next: Next
+    /// `rv observe on`, whatever rvd's state.
+    public var observingAll: Bool
 
     public init(_ inputs: StatusInputs, now: Date, calendar: Calendar) {
+        self.observingAll = inputs.observingAll
         let events = inputs.events.filter { $0.isJudgeNote == false }
         let today = events.filter { calendar.isDate($0.time, inSameDayAs: now) }
         self.version = inputs.version
@@ -167,6 +176,7 @@ public struct StatusViewModel: Equatable, Sendable {
             return .serviceDown
         case .running:
             guard inputs.agents.isEmpty == false else { return .noAgents }
+            if inputs.observingAll { return .observing(agents: inputs.agents.count) }
             let guarding = inputs.agents.values.filter { $0 == .enforce }.count
             return .agents(guarding: guarding, watching: inputs.agents.count - guarding)
         }
@@ -185,6 +195,10 @@ public struct StatusViewModel: Equatable, Sendable {
                  hint: "rv can't check commands until it runs")
         case .noAgents:
             Next(command: CommandVocabulary.Command.setup.invocation, hint: "connect your agents")
+        case .observing:
+            today > 0
+                ? Next(command: logCommand, hint: "see what rv would have stopped")
+                : Next(command: "rv observe off", hint: "stop when you're done observing")
         case .agents where recapDay:
             Next(command: CommandVocabulary.Alias.logWeek.invocation, hint: "your week with rv")
         case .agents:

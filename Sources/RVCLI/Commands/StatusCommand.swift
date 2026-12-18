@@ -76,7 +76,8 @@ enum StatusRun {
             eventsRecorded: recorded,
             secrets: secrets,
             consoleConnected: console,
-            weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory)
+            weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory),
+            observingAll: ManagedGate.pinsEnforce(home: home) == false && ObserveAllSwitch.isOn(home: home)
         )
     }
 

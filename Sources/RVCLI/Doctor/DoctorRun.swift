@@ -344,7 +344,7 @@ enum DoctorRun {
         if let notes = environment.missNotes {
             model.speed = DoctorSpeedCheck.view(
                 timing: environment.speedTiming, notes: notes, instances: environment.rvdInstances,
-                now: environment.now)
+                now: environment.now, observingSince: observingSince(home: environment.home))
         }
         if let more = environment.more {
             model.checks = DoctorMoreChecks.checks(
@@ -356,10 +356,27 @@ enum DoctorRun {
         model.rvdHealth = environment.rvdHealth
         model.rvdUptime = environment.rvdUptime
         let config = GuardConfig.read(home: environment.home)
-        model.modeWord = modeWord(
-            GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
-            paused: config.activePause(at: Date()) != nil)
+        model.modeWord = observingSince(home: environment.home) != nil
+            ? observingWord
+            : modeWord(
+                GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
+                paused: config.activePause(at: Date()) != nil)
         return model
+    }
+
+    /// `rv observe on`, read the way rvd and the hooks read it.
+    static let observingWord = "observing (rv observe off stops it)"
+
+    /// When `rv observe on` started (distant past when the switch has no
+    /// start time), or nil when rv is not observing.
+    static func observingSince(home: HomeDirectory) -> Date? {
+        guard ManagedGate.pinsEnforce(home: home) == false,
+              let config = ObserveAllSwitch.config(
+                  configFile: ObserveAllSwitch.configFile(home: home),
+                  managedDirectory: ManagedPolicyLocation.installedDirectory),
+              config.observesAll
+        else { return nil }
+        return config.observeSince ?? .distantPast
     }
 
     /// rv's one posture, `guarding`. Watch mode is gone (0.4.0): the owner's

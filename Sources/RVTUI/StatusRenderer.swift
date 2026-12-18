@@ -31,7 +31,12 @@ public struct StatusRenderer: FrameRenderer {
     /// right after the state (rv ink, 2026-12-11).
     private func header(_ model: StatusViewModel, palette: Palette) -> String {
         let rv = CommandVocabulary.Glyph.rv
-        let lead = [("\(rv.rawValue) \(rv.word)", palette.fact), ("  ", "")] + coverage(model.coverage, palette: palette)
+        var state = coverage(model.coverage, palette: palette)
+        if model.observingAll, model.coverage == .serviceDown {
+            state += [("  ·  ", palette.silver), (CommandVocabulary.Glyph.watched.rawValue, palette.mark),
+                      (" observing, so commands run unchecked", "")]
+        }
+        let lead = [("\(rv.rawValue) \(rv.word)", palette.fact), ("  ", "")] + state
         return painted(lead, palette: palette) + paint(" · \(model.version)", slot: palette.silver, reset: palette.reset)
     }
 
@@ -48,6 +53,9 @@ public struct StatusRenderer: FrameRenderer {
                 ("●", palette.allow), (" \(guarding) \(agents(g))", ""), ("  ·  ", palette.silver),
                 (CommandVocabulary.Glyph.watched.rawValue, palette.mark), (" \(watching) \(w)", ""),
             ]
+        case .observing(let count):
+            return [(CommandVocabulary.Glyph.watched.rawValue, palette.mark),
+                    (" observing \(agents(count)) · stop with rv observe off", "")]
         case .noAgents:
             return [("●", palette.allow), (" running, no agents connected", "")]
         case .serviceDown:
