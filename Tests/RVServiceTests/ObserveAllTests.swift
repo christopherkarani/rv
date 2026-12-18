@@ -157,11 +157,22 @@ struct ObserveAllTests {
             return
         }
         #expect(deny.ruleID.pack == .coreJudge)
+        let judgeLog = RVPolicyPaths.configDirectory(home: place.home).appendingPathComponent("judge-log.jsonl")
+        func logLines() -> [String] {
+            ((try? String(contentsOf: judgeLog, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        }
+        let before = logLines().count
         let observing = await place.apply(
             command, config: #"{"judge":{"mode":"live","engine":"ft"},"guard":{"observe":"all"}}"#, judge: judge)
         #expect(observing.decision == .allow)
         let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home)).records(asOf: Self.now)
         #expect(rows.contains { $0.observed && $0.ruleID == deny.ruleID })
+        // The judge log says what happened: it ran, the judge's stop a would-be.
+        #expect(logLines().count > before, "the judge logs the observed call")
+        for line in logLines().dropFirst(before) {
+            #expect(line.contains(#""live":"allow""#), "\(line)")
+            #expect(line.contains(#""guard":"observe""#), "\(line)")
+        }
     }
 
     /// rvd reads the switch the way the hook does: a file others could

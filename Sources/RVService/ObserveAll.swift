@@ -61,9 +61,12 @@ extension GatedEvaluate {
     ) -> Decided {
         guard observesAll, case .hook = host, decided.result.decision != .allow else { return decided }
         let stop = decided.result
-        var effects = decided.effects.filter { effect in
-            if case .denialRow = effect { return false }
-            return true
+        var effects: [GatedEffect] = decided.effects.compactMap { effect in
+            switch effect {
+            case .denialRow: nil
+            case .judgeLog(let row): .judgeLog(observedJudgeRow(row))
+            default: effect
+            }
         }
         if let keep = UndoHookPoint.request(
             for: stop, command: request.command, cwd: cwd, host: host, reason: .watched, outside: true) {
@@ -78,6 +81,18 @@ extension GatedEvaluate {
         return Decided(
             result: stop.observedAllow, effects: effects,
             disposition: .observed(wouldBe: GatedVerdict.WouldBe(result: stop, authorization: authorization)))
+    }
+
+    /// The judge-log row of a call `rv observe on` let run: a judge stop
+    /// is logged as a would-be under observe (live allow), as it ran.
+    static func observedJudgeRow(_ row: GatedEffect.JudgeLogRow) -> GatedEffect.JudgeLogRow {
+        guard case .live(let verdict) = row.subject, verdict != .allow else { return row }
+        var observed = GatedEffect.JudgeLogRow(
+            at: row.at, guardMode: .observe, engine: row.engine, hash: row.hash,
+            subject: .wouldBe(verdict, rule: nil), note: row.note, isPeek: row.isPeek, score: row.score)
+        observed.isLateResult = row.isLateResult
+        observed.call = row.call
+        return observed
     }
 
     /// The file door under `rv observe on`: an Edit or Write guarding
