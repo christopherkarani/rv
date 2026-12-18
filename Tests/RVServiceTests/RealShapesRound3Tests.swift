@@ -30,6 +30,8 @@ struct RealShapesRound3Tests {
             "rv test 'npm test'",
             "rv doctor 2>&1 | python3 -I -c \"import json,sys; d=json.load(sys.stdin); print([p['id'] for p in d['problems']])\"",
             "cat notes.txt | python3 -c 'import sys; print(len(sys.stdin.read()))'",
+            "S=$(mktemp -d); swift build > $S/build5.log 2>&1; tail -5 $S/build5.log",
+            "T=$(mktemp); git log --oneline > $T && wc -l $T",
             "node --input-type=module -e 'import {z} from \"zod\"; console.log(z)'",
         ]
     )
@@ -136,6 +138,11 @@ struct RealShapesRound3Tests {
             "/tmp/rv test 'rm -rf ~'",
             "PATH=/tmp/rv-r3 rv test 'rm -rf ~'",
             "rv() { sh -c \"$2\"; }; rv test 'rm -rf ~'",
+            // A mktemp name is a temporary folder only as mktemp makes it.
+            "S=$(mktemp -d ~/.zshrc.XXXX); echo x > $S",
+            "TMPDIR=HOME/.local/bin; S=$(mktemp); echo x > $S",
+            "S=$(mktemp -d); S=HOME; rm -rf $S",
+            "S=$(mktemp -d); rm -rf $S/../../..$HOME",
             // Loops: every pass is read.
             "for d in / x; do rm -rf $d; done",
             "for x in uninstall; do rv $x; done",

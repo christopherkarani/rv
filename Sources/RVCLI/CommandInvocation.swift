@@ -8,7 +8,7 @@ enum CommandInvocation {
         let raw = commandParts.joined(separator: " ")
         guard !raw.isEmpty else {
             let program = CommandVocabulary.program
-            let verb = kind.isExplain ? "why" : "test"
+            let verb = kind.exitsZeroOnDeny ? "why" : "test"
             throw CLIUsageError(
                 "\(program) \(verb) needs the command to judge, in quotes",
                 examples: ["\(program) \(verb) 'git reset --hard'"])

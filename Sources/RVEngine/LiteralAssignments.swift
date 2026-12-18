@@ -35,7 +35,9 @@ public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) 
         let outside = depth == 0
         depth = max(0, depth + compoundDepthChange(pieces[index]))
         guard outside, startsCompound(pieces[index]) == false else { continue }
-        for (name, value) in literalAssignments(pieces[index], home: home, homeReassigned: raw.contains("HOME=")) {
+        for (name, value) in literalAssignments(
+            pieces[index], home: home, homeReassigned: raw.contains("HOME="), tmpdirSet: raw.contains("TMPDIR")
+        ) {
             guard nameAppearsOnlyAsUses(name, in: raw, assignments: 1) else { continue }
             for use in usesReached(from: index, operators: operators, pieces: pieces) {
                 let resolved = substitute(name, with: value, in: pieces[use])
@@ -105,7 +107,9 @@ private func compoundDepthChange(_ piece: String) -> Int {
 
 /// `NAME=value` words (after an optional `export`) making up the whole
 /// piece, each with its literal value. `~` and `~/...` take `home`.
-private func literalAssignments(_ piece: String, home: String?, homeReassigned: Bool) -> [(String, String)] {
+private func literalAssignments(
+    _ piece: String, home: String?, homeReassigned: Bool, tmpdirSet: Bool
+) -> [(String, String)] {
     var words = ShellPipeline.tokenize(piece)
     if words.first?.lexeme == "export", words.first?.wasQuoted == false { words.removeFirst() }
     guard words.isEmpty == false else { return [] }
@@ -115,6 +119,10 @@ private func literalAssignments(_ piece: String, home: String?, homeReassigned: 
         let name = String(word.lexeme[..<equals])
         guard isShellName(name) else { return [] }
         var value = String(word.lexeme[word.lexeme.index(after: equals)...])
+        if let temporary = freshTemporaryFolder(value, name: name, tmpdirSet: tmpdirSet) {
+            found.append((name, temporary))
+            continue
+        }
         if value.hasPrefix("~") {
             guard word.wasQuoted == false, homeReassigned == false, value == "~" || value.hasPrefix("~/"),
                   let home, home.hasPrefix("/"), home.allSatisfy(isLiteralValueCharacter)
@@ -127,6 +135,18 @@ private func literalAssignments(_ piece: String, home: String?, homeReassigned: 
         found.append((name, value))
     }
     return found
+}
+
+/// `S=$(mktemp -d)` (or `$(mktemp)`): a name for a fresh file or folder
+/// mktemp made in the temporary folder, spelled as a path there of its own
+/// (`/tmp/rv.mktemp.S`), so `> $S/build.log` reads as the temporary write it
+/// is. Nil for any other value, a template or `-p` folder (`mktemp -d
+/// ~/x.XXXX`), or a command that names `TMPDIR` (it moves the folder).
+private func freshTemporaryFolder(_ value: String, name: String, tmpdirSet: Bool) -> String? {
+    guard tmpdirSet == false else { return nil }
+    let forms: Set<String> = ["$(mktemp)", "$(mktemp -d)", "`mktemp`", "`mktemp -d`"]
+    guard forms.contains(value) else { return nil }
+    return "/tmp/rv.mktemp." + name
 }
 
 /// Characters a value may hold to mean the same text quoted or not: no

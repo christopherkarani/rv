@@ -96,4 +96,21 @@ struct Round3ReadingTests {
         #expect(reads(["rv", "test", "rm -rf ~"], in: "alias rv=sh; rv test 'rm -rf ~'") == false)
         #expect(reads(["rv", "test", "rm -rf ~"], in: ". ./env.sh && rv test 'rm -rf ~'") == false)
     }
+
+    @Test("a mktemp name reads as a fresh temporary path, and only as mktemp makes it")
+    func mktempNames() {
+        func resolved(_ raw: String) -> String {
+            resolvingLiteralAssignments(ShellCommand(rawValue: raw), home: "/Users/x").rawValue
+        }
+        #expect(resolved("S=$(mktemp -d); make > $S/b.log") == "S=$(mktemp -d); make > /tmp/rv.mktemp.S/b.log")
+        #expect(resolved("T=`mktemp`; ls > $T") == "T=`mktemp`; ls > /tmp/rv.mktemp.T")
+        for raw in [
+            "S=$(mktemp -d ~/x.XXXX); echo x > $S",
+            "S=$(mktemp -p ~); echo x > $S",
+            "TMPDIR=~/.local/bin; S=$(mktemp); echo x > $S",
+            "S=$(mktemp -d); S=~; rm -rf $S",
+        ] {
+            #expect(resolved(raw).contains("rv.mktemp") == false, Comment(rawValue: raw))
+        }
+    }
 }
