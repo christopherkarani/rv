@@ -211,6 +211,14 @@ struct ObserveCommandTests {
         }
     }
 
+    /// `rv` / `rv status` say watching, not guarding, while observing all.
+    @Test func statusHeaderWatchesEveryAgent() {
+        let config = GuardConfig(jsonData: Data(#"{"guard":{"observe":"all","hosts":{"claude":"block"}}}"#.utf8))
+        #expect(StatusRun.mode(config, host: .claude, pinnedByOrganization: false, observingAll: true) == .observe)
+        #expect(StatusRun.mode(config, host: .claude, pinnedByOrganization: true, observingAll: true) == .enforce)
+        #expect(StatusRun.mode(config, host: .codex, pinnedByOrganization: false) == .enforce)
+    }
+
     @Test func statusJSON() async throws {
         try await withHome { _, environment in
             let off = ObserveRun.status(environment, json: true)
