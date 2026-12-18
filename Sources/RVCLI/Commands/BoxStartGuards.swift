@@ -55,7 +55,13 @@ enum BoxImageAgain {
 
     /// The spinner's words when the box's start takes long: the usual
     /// cause is a macOS window (Keychain, password) nobody has seen.
-    static let slowLaunch = "Still starting the box · if a Mac window asks for your password or Keychain, answer it"
+    /// The Box row once a start waits past `slowLaunchAfter`: most often a
+    /// macOS window (Keychain, a password) wants an answer.
+    static func slowLaunchRow(_ boxWord: String) -> InkLiveRow {
+        InkLiveRow(
+            "starting the \(boxWord)", right: "waiting on a Mac window?", rightWarns: true,
+            under: "If a Mac window asks to use rv's keys, choose Always Allow.", underWarns: true)
+    }
     static let slowLaunchAfter = 8.0
 
     /// The command that starts this box again: `rv claude`, or `rv box`.
@@ -110,6 +116,8 @@ enum BoxRecoveryOffer {
                 why: "\(shown) is waiting on a box that lost its disk.",
                 fix: "put the folder back and keep the old changes in a disk image: rv workspace abandon"))
         }
+        // A question and its typed answer: the steps above can't fold now.
+        line.pause()
         FileHandle.standardError.write(Data("  Put \(shown) back and start a fresh box? [Y/n] ".utf8))
         let answer = (readLine() ?? "n").trimmingCharacters(in: .whitespaces).lowercased()
         guard answer.isEmpty || answer == "y" || answer == "yes" else {

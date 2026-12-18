@@ -27,6 +27,8 @@ struct BoxImageProgress: Equatable, Sendable {
     private(set) var waitingForOther = false
     private(set) var retry: (attempt: Int, limit: Int)? = nil
     private(set) var unpacking = false
+    private(set) var layersDone = 0
+    private(set) var layers = 0
     private var samples: [Sample] = []
 
     static func == (lhs: BoxImageProgress, rhs: BoxImageProgress) -> Bool {
@@ -34,6 +36,7 @@ struct BoxImageProgress: Equatable, Sendable {
             && lhs.downloaded == rhs.downloaded && lhs.waitingForOther == rhs.waitingForOther
             && lhs.retry?.attempt == rhs.retry?.attempt && lhs.retry?.limit == rhs.retry?.limit
             && lhs.unpacking == rhs.unpacking && lhs.samples == rhs.samples
+            && lhs.layersDone == rhs.layersDone && lhs.layers == rhs.layers
     }
 
     /// Takes one event seen `seconds` after the download began.
@@ -57,6 +60,9 @@ struct BoxImageProgress: Equatable, Sendable {
             self.total = total
             retry = (attempt, limit)
             samples = []
+        case .layers(let done, let total):
+            layersDone = done
+            layers = total
         case .unpacking(let asset):
             self.asset = asset
             unpacking = true
@@ -80,34 +86,47 @@ struct BoxImageProgress: Equatable, Sendable {
         return bytes / (last.seconds - first.seconds)
     }
 
-    /// The spinner's words.
-    var spinnerText: String {
+    /// The Image step's live row, as the v2 mockup draws it:
+    ///
+    ///     ⠹ Image     ━━━━━━━━━━━━──────────── 628 of 1,013 MB      1.2 MB/s
+    ///                 layer 10 of 15 · about 5 min left
+    var row: InkLiveRow {
         guard let asset else {
-            return waitingForOther ? "Another rv is getting the agent image · waiting for it" : BoxImageWords.checking
+            return InkLiveRow(waitingForOther ? "waiting for another rv to get it" : BoxImageWords.checking)
         }
-        if unpacking { return "Unpacking \(BoxImageWords.name(asset))" }
-        var parts = ["Getting \(BoxImageWords.name(asset))"]
-        var facts: [String] = []
-        if done > 0 || total > 0 { facts.append(BoxImageWords.amount(done: done, total: total)) }
+        if unpacking {
+            return InkLiveRow(
+                "unpacking", bar: InkLiveRow.Bar(done: 1, total: 1, shimmers: false),
+                right: layers > 0 ? "\(layers) layers" : "")
+        }
+        var right = ""
+        var warns = false
         if let retry {
-            facts.append("the connection dropped, trying again (\(retry.attempt) of \(retry.limit))")
+            right = "reconnecting · \(retry.attempt) of \(retry.limit)"
+            warns = true
         } else if let rate {
-            facts.append(BoxImageWords.speed(rate))
-            if total > done, let left = BoxImageWords.timeLeft(Double(total - done) / rate) { facts.append(left) }
-        } else if waitingForOther {
-            facts.append("another rv is downloading it")
+            right = BoxImageWords.speed(rate)
         }
-        if facts.isEmpty == false { parts.append(facts.joined(separator: " · ")) }
-        return parts.joined(separator: "  ")
+        var under: [String] = []
+        if asset == .image, layers > 0 { under.append("layer \(min(layers, layersDone + 1)) of \(layers)") }
+        if asset != .image { under.append(BoxImageWords.name(asset)) }
+        if retry == nil, let rate, total > done, let left = BoxImageWords.timeLeft(Double(total - done) / rate) {
+            under.append(left)
+        }
+        if waitingForOther { under.append("one download for both") }
+        return InkLiveRow(
+            BoxImageWords.amount(done: done, total: total),
+            bar: total > 0 ? InkLiveRow.Bar(done: done, total: total) : nil,
+            right: right, rightWarns: warns, under: under.isEmpty ? nil : under.joined(separator: " · "))
     }
 
-    /// `✓ Image     agent image 1.0 GB, downloaded once [5m 41s]`, only
-    /// when this launch (or one it waited for) downloaded something.
-    func doneLine(seconds: Double, ink: Ink) -> String? {
-        guard downloaded || waitingForOther else { return nil }
+    /// The ✓ Image line's words, `agent image 1.0 GB · downloaded once,
+    /// unpacked`; nil when nothing was downloaded, waited for or unpacked.
+    var doneDetail: String? {
         let size = imageBytes > 0 ? " " + BoxImageWords.size(imageBytes) : ""
-        let how = waitingForOther && downloaded == false ? "ready" : "downloaded once"
-        return ink.doneLine("Image     " + ink.detail("agent image\(size), \(how)"), seconds: seconds)
+        if waitingForOther && downloaded == false { return "agent image\(size) · another rv got it" }
+        if downloaded { return "agent image\(size) · downloaded once" + (unpacking ? ", unpacked" : "") }
+        return unpacking ? "agent image · unpacked" : nil
     }
 
     /// The ✕ for a stopped download: what happened, what is kept, and the
@@ -137,7 +156,23 @@ struct BoxImageProgress: Equatable, Sendable {
 
 /// The words, numbers and units of `BoxImageProgress`.
 enum BoxImageWords {
-    static let checking = "Checking the box's files"
+    static let checking = "checking the agent image"
+
+    /// One true thing about the box, said under a long download (after
+    /// ``factsAfter`` seconds), a new one every ``factSeconds``.
+    static func fact(agent: String, seconds: Double) -> String? {
+        guard seconds >= factsAfter else { return nil }
+        let facts = [
+            "Your real keys stay on this Mac; \(BoxStartSteps.agentLabel(agent)) gets stand-ins.",
+            "rv undo rewinds any turn, even one that deleted files.",
+            "Ctrl-C keeps what arrived; the next start picks it up.",
+            "This happens once. Later starts take about a second.",
+        ]
+        return "while you wait · " + facts[Int((seconds - factsAfter) / factSeconds) % facts.count]
+    }
+
+    static let factsAfter = 20.0
+    static let factSeconds = 6.0
 
     static func name(_ asset: MicroVMPrepareAsset) -> String {
         switch asset {

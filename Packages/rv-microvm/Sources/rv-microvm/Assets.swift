@@ -209,15 +209,19 @@ struct AssetPreparer {
         let blobs = try await layerDescriptors(root: root, name: name, client: client, matcher: matcher)
         var total: Int64 = 0
         var have: Int64 = 0
-        for blob in blobs {
+        var layersHere = 0
+        for (index, blob) in blobs.enumerated() {
             total += blob.size
             if try await contentStore.get(digest: blob.digest) != nil {
                 have += blob.size
+                if index > 0 { layersHere += 1 }
             } else if let hex = MicroVMDigest.hex(blob.digest) {
                 have += min(blob.size, fileSize(downloads.appendingPathComponent("\(hex).partial")))
             }
         }
         reporter.begin(.image, done: have, total: total)
+        // `blobs` is the config, then the layers.
+        reporter.layers(done: layersHere, total: blobs.count - 1)
         let (id, ingest) = try await contentStore.newIngestSession()
         let operation = ImageStore.ImportOperation(
             name: name, contentStore: contentStore, client: client, ingestDir: ingest, progress: nil)

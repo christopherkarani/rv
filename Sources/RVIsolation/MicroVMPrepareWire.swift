@@ -36,6 +36,8 @@ package enum MicroVMPrepareEvent: Equatable, Sendable {
     /// The connection dropped; trying again (`attempt` of `limit`), from
     /// `done` bytes, not from the start.
     case retrying(MicroVMPrepareAsset, attempt: Int, limit: Int, done: Int64, total: Int64)
+    /// `done` of the image's `total` layers are here.
+    case layers(done: Int, total: Int)
     /// Everything is downloaded; the image is being unpacked into a disk.
     case unpacking(MicroVMPrepareAsset)
     /// Another rv is getting the same files; this one waits for it. The
@@ -57,6 +59,8 @@ package enum MicroVMPrepareEvent: Equatable, Sendable {
             return Self.prefix + "downloading \(asset.rawValue) \(done) \(total)"
         case .retrying(let asset, let attempt, let limit, let done, let total):
             return Self.prefix + "retrying \(asset.rawValue) \(attempt) \(limit) \(done) \(total)"
+        case .layers(let done, let total):
+            return Self.prefix + "layers \(done) \(total)"
         case .unpacking(let asset):
             return Self.prefix + "unpacking \(asset.rawValue)"
         case .waiting:
@@ -97,6 +101,9 @@ package enum MicroVMPrepareEvent: Equatable, Sendable {
                 let done = bytes(rest[3]), let total = bytes(rest[4])
             else { return nil }
             self = .retrying(asset, attempt: attempt, limit: limit, done: done, total: total)
+        case "layers":
+            guard rest.count == 2, let done = count(rest[0]), let total = count(rest[1]), done <= total else { return nil }
+            self = .layers(done: done, total: total)
         case "unpacking":
             guard rest.count == 1, let asset = MicroVMPrepareAsset(rawValue: rest[0]) else { return nil }
             self = .unpacking(asset)

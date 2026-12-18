@@ -14,6 +14,8 @@ final class PrepareReporter: Sendable {
         var done: Int64 = 0
         var total: Int64 = 0
         var lastLine: UInt64 = 0
+        var layersDone = 0
+        var layers = 0
     }
 
     private let state = Mutex(State())
@@ -45,6 +47,25 @@ final class PrepareReporter: Sendable {
             guard now - state.lastLine >= 200_000_000 else { return nil }
             state.lastLine = now
             return .downloading(state.asset, done: state.done, total: state.total)
+        }
+        if let event { send(event) }
+    }
+
+    /// The image has `total` layers, `done` of them already here.
+    func layers(done: Int, total: Int) {
+        state.withLock { state in
+            state.layersDone = done
+            state.layers = total
+        }
+        send(.layers(done: done, total: total))
+    }
+
+    /// One more layer arrived whole.
+    func layerDone() {
+        let event: MicroVMPrepareEvent? = state.withLock { state in
+            guard state.layers > 0 else { return nil }
+            state.layersDone = min(state.layers, state.layersDone + 1)
+            return .layers(done: state.layersDone, total: state.layers)
         }
         if let event { send(event) }
     }
@@ -84,7 +105,7 @@ final class PrepareReporter: Sendable {
             let event = MicroVMPrepareEvent(line: text)
         else { return }
         switch event {
-        case .downloading, .retrying, .unpacking: emit(event.line)
+        case .downloading, .retrying, .unpacking, .layers: emit(event.line)
         case .waiting, .failed, .ready: break
         }
     }

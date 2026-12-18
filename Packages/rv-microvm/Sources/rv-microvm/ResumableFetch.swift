@@ -269,6 +269,7 @@ struct ResumingRegistryClient: ContentClient {
         }
         try? FileManager.default.removeItem(at: file)
         try FileManager.default.moveItem(at: partial, to: file)
+        if mediaType.contains("layer") { reporter.layerDone() }
         return (size, digest)
     }
 

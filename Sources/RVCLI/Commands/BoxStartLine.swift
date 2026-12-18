@@ -134,4 +134,59 @@ enum BoxStartLine {
     private static func label(_ name: String) -> String {
         name.count < 10 ? name + String(repeating: " ", count: 10 - name.count) : name + " "
     }
+
+    // MARK: v2 (mockup 2mRemSYPnLNsKg8ezDsR95)
+
+    /// The keys the box got as stand-ins: `OPENAI_API_KEY as a stand-in ·
+    /// the real one stays here`, or `none needed`.
+    static func keysDetail(_ summary: BoxStartSummary, keys: Int) -> String {
+        let names = summary.loginNames.map { DisplayedText.field($0) }
+        let masked = max(0, keys - names.count)
+        let parts = names + (masked > 0 ? [masked == 1 ? "1 project key" : "\(masked) project keys"] : [])
+        guard parts.isEmpty == false else { return "none needed" }
+        let one = parts.count == 1 && masked <= 1
+        return parts.joined(separator: ", ")
+            + (one ? " as a stand-in · the real one stays here" : " as stand-ins · the real ones stay here")
+    }
+
+    /// `wax, gh · through rv`; nil when the box reaches no servers.
+    static func serversDetail(_ summary: BoxStartSummary, wall: BoxWall) -> String? {
+        let servers = (wall == .linux ? summary.servers : []).map { DisplayedText.field($0) } + (summary.github ? ["gh"] : [])
+        return servers.isEmpty ? nil : servers.joined(separator: ", ") + " · through rv"
+    }
+
+    /// `micro-VM · 2 CPUs · 2 GB`. The box helper's own defaults stand in
+    /// when the launch names none.
+    static func boxDetail(wall: BoxWall, cpus: Int?, memoryMiB: Int?) -> String {
+        guard wall == .linux else { return wallWord(wall) }
+        let cpus = cpus ?? 2
+        let gigabytes = Double(memoryMiB ?? 2048) / 1024
+        let memory = gigabytes.rounded() == gigabytes ? "\(Int(gigabytes)) GB" : String(format: "%.1f GB", gigabytes)
+        return "micro-VM · \(cpus) CPU\(cpus == 1 ? "" : "s") · \(memory)"
+    }
+
+    /// What every start ends with (`\r\n` between lines, raw mode may be on):
+    ///
+    ///     ✓ Ready     micro-VM · rv-qa-box · 1 key · wax, gh          14m 31s
+    ///       Ctrl-] d steps away · rv undo rewinds a turn
+    ///
+    /// `folder` names the boxed folder (a start that showed its steps);
+    /// `next` is one more step when the box still needs one.
+    static func ready(
+        _ summary: BoxStartSummary, wall: BoxWall, keys: Int, seconds: Double, folder: Bool, next: String?,
+        columns: Int, ink: Ink
+    ) -> String {
+        var parts = [wallWord(wall)]
+        if folder, let shown = summary.folder ?? summary.place {
+            parts.append(DisplayedText.field((shown as NSString).lastPathComponent))
+        }
+        if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }
+        let servers = (wall == .linux ? summary.servers : []).map { DisplayedText.field($0) } + (summary.github ? ["gh"] : [])
+        if servers.isEmpty == false { parts.append(servers.joined(separator: ", ")) }
+        var lines = [InkLanded("Ready", parts.joined(separator: " · "), seconds: seconds).text(columns: columns, ink: ink)]
+        let away = wall == .linux ? "Ctrl-] d steps away · " : ""
+        lines.append("  " + ink.detail(away + "rv undo rewinds a turn"))
+        if let next { lines.append("  \(ink.hintMark) \(next)") }
+        return lines.joined(separator: "\r\n") + "\r\n"
+    }
 }

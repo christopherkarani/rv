@@ -176,6 +176,7 @@ enum BoxAgentFrontDoor {
         verbose = verbose || own.verbose
         profile = profile ?? own.profile
         var line: InkLiveLine?
+        var steps: BoxStartSteps?
         defer { line?.stop() }
         var signedIn = false
         var firstStart = false
@@ -195,17 +196,18 @@ enum BoxAgentFrontDoor {
                 isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment())
             // Never set up on this machine: setup runs itself first.
             await AgentFirstSetup.runIfNeeded(home: home, palette: palette)
-            // One line once the box is up (`BoxStartLine`); `--verbose`
-            // keeps the header and every step.
-            if verbose {
-                FileHandle.standardError.write(Data(BoxFrontDoorLines.header(
-                    agent: word, project: project, home: BoxRun.canonical(home.rawValue), palette: palette).utf8))
-            }
-            // From here until the agent draws, one spinner is always on
+            // From here until the agent draws, the live region is always on
             // screen; anything said or asked steps it aside first.
             let live = InkLiveLine.start(
-                BoxFrontDoorLines.startingText, palette: palette, isTerminal: isatty(STDERR_FILENO) == 1)
+                BoxStartSteps.checkingMac, palette: palette, isTerminal: isatty(STDERR_FILENO) == 1)
             line = live
+            let ink = Ink(palette)
+            let shownProject = DisplayedText.field(BoxPlan.displayPath(project, home: BoxRun.canonical(home.rawValue)))
+            let stepLines = BoxStartSteps(
+                line: live, ink: ink, header: BoxStartSteps.header(agent: word, shownPath: shownProject, ink: ink))
+            steps = stepLines
+            stepLines.begin("Mac", InkLiveRow(BoxStartSteps.checkingMac))
+            let macBegan = ContinuousClock.now
             // Counted while the rest starts; the line takes it when ready.
             let keys = BoxKeyCount.start(project: project)
             let requested: BoxWall? = linux ? .linux : nil
@@ -217,6 +219,7 @@ enum BoxAgentFrontDoor {
             let choice = wall(
                 requested: requested, preflight: preflight,
                 macOnly: MacOnlyProject.scan(project: URL(fileURLWithPath: project, isDirectory: true)))
+            let macSeconds = BoxRun.seconds(since: macBegan)
             for text in frontDoorLines(choice: choice, preflight: preflight, verbose: verbose, palette: palette) {
                 live.say(text)
             }
@@ -230,6 +233,7 @@ enum BoxAgentFrontDoor {
                 live.stop()
                 throw error
             }
+            let wiringBegan = ContinuousClock.now
             let wired = wireLogins(
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             firstStart = wired.signedIn
@@ -238,22 +242,38 @@ enum BoxAgentFrontDoor {
             if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
                 FileHandle.standardError.write(Data(text.utf8))
             }
+            let keysSeconds = BoxRun.seconds(since: wiringBegan)
+            let mcpBegan = ContinuousClock.now
             if choice.wall == .linux, let agent {
                 await BoxMCPPickup.run(
                     environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
                     say: { FileHandle.standardError.write(Data($0.utf8)) })
             }
+            let mcpSeconds = BoxRun.seconds(since: mcpBegan)
             live.resume()
-            summary = startSummary(
+            let facts = startSummary(
                 agent: word, wall: choice.wall, held: wired.held,
                 servers: choice.wall == .linux ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : [],
                 keys: keys, started: started, project: project, directory: directory,
                 home: BoxRun.canonical(home.rawValue))
+            summary = facts
+            // Any question has been asked: the header, then what is done.
+            stepLines.showHeader()
+            if choice.wall == .linux {
+                stepLines.done("Mac", BoxStartSteps.macDetail, seconds: macSeconds)
+            } else {
+                stepLines.drop("Mac")
+            }
+            let keyCount = facts.logins + (facts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            stepLines.done("Keys", BoxStartLine.keysDetail(facts, keys: keyCount), seconds: keysSeconds)
+            if let servers = BoxStartLine.serversDetail(facts, wall: choice.wall) {
+                stepLines.done("MCP", servers, seconds: mcpSeconds)
+            }
         }
         try await BoxRun.run(
             linux: linux, mac: mac, profile: profile, captured: boxWords(agent: word, arguments: arguments),
             verbose: verbose, presentation: signedIn ? .frontDoor(firstStart: firstStart, summary: summary) : .asked,
-            offerSignIn: signedIn == false, line: line)
+            offerSignIn: signedIn == false, line: line, steps: steps)
         #endif
     }
 }

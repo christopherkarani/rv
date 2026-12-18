@@ -10,38 +10,52 @@ import Testing
 struct BoxImageLineTests {
     static let ink = Ink(colorOffPalette)
 
-    @Test func theSpinnerSaysHowFarHowFastAndHowLong() {
+    @Test func theImageRowSaysHowFarHowFastAndHowLong() {
         var progress = BoxImageProgress()
-        #expect(progress.spinnerText == "Checking the box's files")
+        #expect(progress.row == InkLiveRow("checking the agent image"))
+        progress.take(.layers(done: 9, total: 15), at: 0)
         progress.take(.downloading(.image, done: 300_000_000, total: 1_010_000_000), at: 0)
-        #expect(progress.spinnerText == "Getting the agent image  300 of 1,010 MB")
+        #expect(progress.row == InkLiveRow(
+            "300 of 1,010 MB", bar: .init(done: 300_000_000, total: 1_010_000_000), under: "layer 10 of 15"))
         progress.take(.downloading(.image, done: 312_000_000, total: 1_010_000_000), at: 4)
-        #expect(progress.spinnerText == "Getting the agent image  312 of 1,010 MB · 3.0 MB/s · about 4 min left")
+        #expect(progress.row.right == "3.0 MB/s")
+        #expect(progress.row.under == "layer 10 of 15 · about 4 min left")
+        progress.take(.layers(done: 10, total: 15), at: 5)
+        #expect(progress.row.under?.hasPrefix("layer 11 of 15") == true)
     }
 
-    @Test func aDroppedConnectionSaysItIsTryingAgain() {
+    @Test func aDroppedConnectionSaysItIsReconnecting() {
         var progress = BoxImageProgress()
         progress.take(.downloading(.image, done: 600_000_000, total: 1_010_000_000), at: 0)
         progress.take(.retrying(.image, attempt: 2, limit: 8, done: 656_000_000, total: 1_010_000_000), at: 3)
-        #expect(progress.spinnerText
-            == "Getting the agent image  656 of 1,010 MB · the connection dropped, trying again (2 of 8)")
+        #expect(progress.row.right == "reconnecting · 2 of 8")
+        #expect(progress.row.rightWarns)
+        progress.take(.layers(done: 15, total: 15), at: 299)
         progress.take(.unpacking(.image), at: 300)
-        #expect(progress.spinnerText == "Unpacking the agent image")
+        #expect(progress.row == InkLiveRow("unpacking", bar: .init(done: 1, total: 1, shimmers: false), right: "15 layers"))
+        #expect(progress.doneDetail == "agent image 1.0 GB · downloaded once, unpacked")
     }
 
     @Test func asecondLaunchWaitsForTheFirstsDownload() {
         var progress = BoxImageProgress()
         progress.take(.waiting, at: 0)
-        #expect(progress.spinnerText == "Another rv is getting the agent image · waiting for it")
-        #expect(progress.doneLine(seconds: 1, ink: Self.ink) == "✓ Image     agent image, ready [1.0s]")
+        #expect(progress.row == InkLiveRow("waiting for another rv to get it"))
+        #expect(progress.doneDetail == "agent image · another rv got it")
     }
 
     @Test func theDoneLineOnlyFollowsADownload() {
         var progress = BoxImageProgress()
-        #expect(progress.doneLine(seconds: 0.2, ink: Self.ink) == nil)
+        #expect(progress.doneDetail == nil)
         progress.take(.downloading(.image, done: 1_010_000_000, total: 1_010_000_000), at: 0)
-        let line = progress.doneLine(seconds: 341, ink: Self.ink)
-        #expect(line?.hasPrefix("✓ Image     agent image 1.0 GB, downloaded once [") == true)
+        #expect(progress.doneDetail == "agent image 1.0 GB · downloaded once")
+    }
+
+    @Test func aLongDownloadSaysOneTrueThingAtATime() {
+        #expect(BoxImageWords.fact(agent: "claude", seconds: 5) == nil)
+        #expect(BoxImageWords.fact(agent: "claude", seconds: 20)
+            == "while you wait · Your real keys stay on this Mac; Claude gets stand-ins.")
+        #expect(BoxImageWords.fact(agent: "claude", seconds: 27)?.contains("rv undo") == true)
+        #expect(BoxImageWords.fact(agent: "claude", seconds: 20 + 6 * 4) == BoxImageWords.fact(agent: "claude", seconds: 20))
     }
 
     @Test func aStoppedDownloadSaysWhatIsKeptAndHowToGoOn() {

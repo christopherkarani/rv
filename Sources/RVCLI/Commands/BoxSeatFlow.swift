@@ -49,10 +49,13 @@ enum BoxSeatFlow {
     /// Before a VM launch: when agents already run in this project's box
     /// and the project has no `.git`, asks the owner; no answer, or no, is
     /// a refusal (fail closed).
-    static func beforeLaunch(project: String, hasGit: Bool, configDirectory: URL) throws {
+    static func beforeLaunch(
+        project: String, hasGit: Bool, configDirectory: URL, beforeAsking: () -> Void = {}
+    ) throws {
         guard !hasGit, let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: project),
             !roster.seats.isEmpty
         else { return }
+        beforeAsking()
         guard isatty(STDIN_FILENO) == 1, isatty(STDERR_FILENO) == 1 else { throw BoxSeatText.sharedTreeRefusal }
         FileHandle.standardError.write(Data(BoxSeatText.sharedTreeQuestion(running: roster.seats.count).utf8))
         guard BoxSeatText.isYes(readLine()) else { throw BoxSeatText.sharedTreeRefusal }

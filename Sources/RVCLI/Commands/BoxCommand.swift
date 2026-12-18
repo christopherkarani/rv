@@ -160,7 +160,8 @@ struct BoxListCommand: ParsableCommand {
 enum BoxRun {
     static func run(
         linux: Bool, mac: Bool, profile: String?, captured: [String], verbose: Bool = false,
-        presentation: BoxPresentation = .asked, offerSignIn: Bool = true, line: InkLiveLine? = nil
+        presentation: BoxPresentation = .asked, offerSignIn: Bool = true, line: InkLiveLine? = nil,
+        steps: BoxStartSteps? = nil
     ) async throws {
         #if !os(macOS)
         try refuse(BoxPlan.linuxHostRefusal)
@@ -187,14 +188,18 @@ enum BoxRun {
             // The spinner runs from here until the agent draws (`rv claude`
             // started it earlier), so no wait is ever silent.
             let line = line ?? InkLiveLine.start(
-                BoxFrontDoorLines.startingText, palette: stderrPalette, isTerminal: isatty(STDERR_FILENO) == 1)
+                BoxStartSteps.startingBox, palette: stderrPalette, isTerminal: isatty(STDERR_FILENO) == 1)
             defer { line.stop() }
             // A box whose volume went with a logout is sorted out before any
             // download, never after it.
             try await BoxRecoveryOffer.settle(project: launch.project, line: line)
+            let ink = Ink(stderrPalette)
+            let shown = DisplayedText.field(BoxPlan.displayPath(launch.project, home: surroundings.home))
+            let steps = steps ?? BoxStartSteps(
+                line: line, ink: ink, header: BoxStartSteps.header(agent: launch.agentName ?? "box", shownPath: shown, ink: ink))
             try runLaunch(
                 launch, surroundings: surroundings, verbose: verbose, presentation: presentation,
-                offerSignIn: offerSignIn, line: line
+                offerSignIn: offerSignIn, line: line, steps: steps
             ) {
                 let elapsed = started.duration(to: clock.now).components
                 return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
@@ -229,7 +234,8 @@ enum BoxRun {
     #if os(macOS)
     private static func runLaunch(
         _ launch: BoxLaunch, surroundings: BoxSurroundings, verbose: Bool, presentation: BoxPresentation,
-        offerSignIn: Bool = true, mayRetry: Bool = true, line: InkLiveLine, elapsed: () -> Double
+        offerSignIn: Bool = true, mayRetry: Bool = true, line: InkLiveLine, steps: BoxStartSteps,
+        elapsed: () -> Double
     ) throws {
         let vm = BoxAgentFrontDoor.vmLaunch(
             wall: launch.wall, executable: launch.executable, arguments: launch.arguments)
@@ -244,21 +250,31 @@ enum BoxRun {
         defer { interrupt.end() }
         let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
-        var headerShown = false
-        // The ✓ Image line has its own time; the Box line's starts after it.
-        var downloadSeconds = 0.0
+        if case .frontDoor = presentation { steps.showHeader() }
         if let microVM {
             let began = ContinuousClock.now
+            // A quick check stays off screen; one that takes a moment says so.
+            let checking = Locked(true)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
+                checking.withLock { if $0 { steps.update("Image", InkLiveRow(BoxImageWords.checking)) } }
+            }
             let tracked = Locked(BoxImageProgress())
             do throws(WorkspaceMicroVM.Unready) {
                 try WorkspaceMicroVM.ensureReady(microVM, project: launch.project) { event in
-                    let text = tracked.withLock { progress -> String in
-                        progress.take(event, at: seconds(since: began))
-                        return progress.spinnerText
+                    if case .ready = event { return }
+                    let now = seconds(since: began)
+                    let progress = tracked.withLock { progress in
+                        progress.take(event, at: now)
+                        return progress
                     }
-                    line.set(text)
+                    steps.showHeader()
+                    // Anything to download or unpack makes this a slow start.
+                    steps.expand()
+                    steps.update("Image", progress.row)
+                    steps.footer(progress.unpacking ? nil : BoxImageWords.fact(agent: launch.agentName ?? "box", seconds: now))
                 }
             } catch {
+                checking.set(false)
                 line.stop()
                 if interrupt.happened { try refuse(BoxImageAgain.interrupted(tracked.value, again: again)) }
                 if case .downloadStopped(_, let why, let detail) = error {
@@ -266,17 +282,13 @@ enum BoxRun {
                 }
                 try refuse(BoxPlan.refusal(error))
             }
-            let ink = Ink(stderrPalette)
-            if let done = tracked.value.doneLine(seconds: seconds(since: began), ink: ink) {
-                downloadSeconds = seconds(since: began)
-                var text = ""
-                if case .frontDoor(_, let summary?) = presentation, verbose == false {
-                    text += BoxStartLine.header(summary, ink: ink) + "\n"
-                    headerShown = true
-                }
-                line.say(text + done + "\n")
+            checking.set(false)
+            steps.footer(nil)
+            if let detail = tracked.value.doneDetail {
+                steps.done("Image", detail, seconds: seconds(since: began))
+            } else {
+                steps.drop("Image")
             }
-            line.resume(BoxFrontDoorLines.startingText)
         }
         if interrupt.happened {
             line.stop()
@@ -284,8 +296,6 @@ enum BoxRun {
         }
         let home = surroundings.home
         let workingDirectory = surroundings.workingDirectory
-        // These may ask: the spinner steps aside until the launch.
-        line.pause()
         // A shared box: a second agent without git is asked first.
         let seatHome = launch.wall == .linux ? passwdHome() : nil
         let seatConfig = seatHome.map { RVPolicyPaths.configDirectory(home: $0) }
@@ -293,13 +303,14 @@ enum BoxRun {
             do {
                 try BoxSeatFlow.beforeLaunch(
                     project: launch.project, hasGit: surroundings.hasGitEntry(launch.project),
-                    configDirectory: seatConfig)
+                    configDirectory: seatConfig, beforeAsking: line.pause)
             } catch let refusal as BoxRefusal {
                 try refuse(refusal)
             }
         }
         // `rv claude` offered it already, before wiring the profile.
         if offerSignIn, let rvHome = CLIProcess.home() {
+            line.pause()
             LoginFirstRun.run(
                 agentName: launch.agentName, executable: launch.executable, profileID: launch.profile?.id,
                 home: rvHome, say: writeStderr)
@@ -350,14 +361,19 @@ enum BoxRun {
             }
             try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
         }
-        line.resume(BoxFrontDoorLines.startingText)
+        let boxBegan = ContinuousClock.now
+        let boxWord = BoxStartLine.wallWord(launch.wall)
+        steps.begin("Box", InkLiveRow("starting the \(boxWord)"))
+        line.resume()
         defer { line.stop() }
         // Said once the agent draws its first output, so Ready never shows
         // while the box is still booting or copying the project in.
         var launchedSeconds: Double?
-        // The front door's ✓ steps wait for the agent's first output, so
-        // Ready never shows while the box still boots or copies the
-        // project in; the spinner keeps going until then.
+        let copyBegan = Locked<ContinuousClock.Instant?>(nil)
+        // Once the agent draws, the start is over: no late step lands.
+        let finished = Locked(false)
+        // The front door's steps fold into one Ready line at the agent's
+        // first output, before its first byte reaches the screen.
         func frontDoorReady() {
             guard case .frontDoor(let firstStart, let summary) = presentation else { return }
             var next: String?
@@ -368,23 +384,34 @@ enum BoxRun {
                         ?? BoxAgentLaunchStaging.agent(executable: launch.executable, arguments: launch.arguments),
                     wall: launch.wall, configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
             }
-            if let summary, verbose == false {
-                writeTerminal(BoxStartLine.text(
-                    summary, wall: launch.wall,
-                    keys: summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0),
-                    seconds: max(0, Self.seconds(since: summary.started) - downloadSeconds), firstStart: firstStart, next: next,
-                    palette: stderrPalette, headerShown: headerShown), painted: true)
-            } else {
+            guard let summary, verbose == false else {
+                line.stop()
                 writeTerminal(BoxFrontDoorLines.readyLines(
                     wall: launch.wall, seconds: launchedSeconds ?? elapsed(), firstStart: firstStart, next: next,
                     palette: stderrPalette), painted: true)
+                return
             }
+            if let began = copyBegan.value {
+                steps.done("Folder", DisplayedText.field((launch.project as NSString).lastPathComponent),
+                           seconds: Self.seconds(since: began))
+            }
+            steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: microVM?.memoryMiB),
+                       seconds: Self.seconds(since: boxBegan))
+            let keys = summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            steps.fold(BoxStartLine.ready(
+                summary, wall: launch.wall, keys: keys, seconds: Self.seconds(since: summary.started),
+                folder: steps.isExpanded, next: next, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette)))
         }
-        // A launch still going after a few seconds is usually waiting on a
-        // macOS window: the spinner says so.
+        // A start still going after two seconds shows its steps; after a
+        // few more it is usually waiting on a macOS window: the Box row
+        // says so.
         let launchDone = Locked(false)
+        DispatchQueue.global().asyncAfter(deadline: .now() + BoxStartLine.slowStart) {
+            if finished.value == false, stopping.value == false { steps.expand() }
+        }
         DispatchQueue.global().asyncAfter(deadline: .now() + BoxImageAgain.slowLaunchAfter) {
-            if launchDone.value == false, stopping.value == false { line.set(BoxImageAgain.slowLaunch) }
+            guard launchDone.value == false, stopping.value == false, finished.value == false else { return }
+            steps.update("Box", BoxImageAgain.slowLaunchRow(boxWord))
         }
         defer { launchDone.set(true) }
         do {
@@ -404,19 +431,23 @@ enum BoxRun {
                 interrupted: { interrupt.happened },
                 closesOnInterrupt: opensNewBox,
                 onFirstOutput: {
+                    finished.set(true)
+                    if case .frontDoor = presentation { frontDoorReady() }
                     line.stop()
                     // The agent has the terminal (raw mode keeps Ctrl-C for
                     // it); Ctrl-C is rv's own again.
                     interrupt.end()
-                    frontDoorReady()
                 },
                 // The helper's own lines before the agent draws: the copy
-                // in on a first start turns the spinner's words, anything
-                // else is one ◐ line above it (raw mode: "\r\n").
+                // in on a first start is its own step beside the Box row,
+                // anything else is one ◐ line above them (raw mode: "\r\n").
                 onStartNote: { note in
                     switch BoxStartNoteWords.said(DisplayedText.field(note)) {
-                    case .spinner(let text):
-                        line.set(text)
+                    case .spinner:
+                        steps.expand()
+                        copyBegan.set(ContinuousClock.now)
+                        let name = DisplayedText.field((launch.project as NSString).lastPathComponent)
+                        steps.begin("Folder", InkLiveRow("copying \(name) into its box", right: "only the first time"))
                     case .line(let text):
                         line.say(BoxInk.paint(
                             "  \(CommandVocabulary.Glyph.watched.rawValue) \(text)\r\n", palette: stderrPalette))
@@ -463,7 +494,7 @@ enum BoxRun {
                try BoxHelperFix.offerStop(stale, agent: launch.hook?.displayName, palette: stderrPalette) {
                 try runLaunch(
                     launch, surroundings: surroundings, verbose: verbose, presentation: presentation,
-                    offerSignIn: false, mayRetry: false, line: line, elapsed: elapsed)
+                    offerSignIn: false, mayRetry: false, line: line, steps: steps, elapsed: elapsed)
                 return
             }
             let trust = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.currentHostTrustReason() : nil
