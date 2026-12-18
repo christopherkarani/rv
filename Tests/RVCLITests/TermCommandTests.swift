@@ -72,7 +72,7 @@ struct TermCommandTests {
         sources.refresh(&state, now: now)
         let lines = Self.text(TermScreen.render(state, width: 100, height: 24))
         print(lines.joined(separator: "\n"))
-        #expect(lines.contains { $0.contains("◐  claude   rm -rf build") })
+        #expect(lines.contains { $0.contains("claude") && $0.contains("◐  rm -rf build") && $0.hasSuffix("· way back kept") })
         #expect(state.rows.first { $0.text == "rm -rf build" }?.rule == "core.filesystem:rm-rf")
         #expect(lines.contains { $0.contains("✕") && $0.contains("git reset --hard") })
         #expect(lines.filter { $0.contains("git reset --hard") }.count == 1)

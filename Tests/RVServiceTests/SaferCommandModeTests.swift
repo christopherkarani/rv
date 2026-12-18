@@ -144,7 +144,7 @@ struct SaferCommandModeTests {
         let reset = try await stop("git reset --hard")
         #expect(reset.contains("\"ruleId\":\"core.git:reset-hard\""), "\(reset)")
         #expect(reset.contains("\\n  Safer  git stash\\n"), "\(reset)")
-        #expect(reset.contains("Do now:  git stash  ("), "\(reset)")
+        #expect(reset.contains("Do now:") == false, "\(reset)")
     }
 
     @Test func liveVoiceReadsTheBundledAdvice() throws {

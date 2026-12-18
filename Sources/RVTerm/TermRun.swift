@@ -175,8 +175,6 @@ public enum TermRunStatus: Equatable, Sendable {
     case working
     /// The agent waits for your next prompt in its window.
     case idle
-    /// rv is asking you something for this run.
-    case needsYou
     /// The agent runs, and rv cannot tell whether it works or waits.
     case running
     case finished
@@ -185,7 +183,6 @@ public enum TermRunStatus: Equatable, Sendable {
         switch self {
         case .working: "Working"
         case .idle: "Idle"
-        case .needsYou: "Needs you"
         case .running: "Running"
         case .finished: "Finished"
         }
@@ -197,13 +194,10 @@ public struct TermRun: Equatable, Sendable {
     public var facts: TermRunFacts
     /// Oldest first.
     public var lines: [TermWallLine]
-    /// Asks waiting for this run.
-    public var asks: [TermAsk]
 
-    public init(facts: TermRunFacts, lines: [TermWallLine] = [], asks: [TermAsk] = []) {
+    public init(facts: TermRunFacts, lines: [TermWallLine] = []) {
         self.facts = facts
         self.lines = lines
-        self.asks = asks
     }
 
     public var id: String { facts.id }
@@ -211,7 +205,6 @@ public struct TermRun: Equatable, Sendable {
 
     public var status: TermRunStatus {
         if facts.ended != nil { return .finished }
-        if !asks.isEmpty { return .needsYou }
         switch facts.current?.state {
         case .busy: return quietTooLong ? .idle : .working
         case .idle: return .idle

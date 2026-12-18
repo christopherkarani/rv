@@ -22,7 +22,7 @@ public enum TermRunScreen {
     /// `inline` puts each turn's stops under it (no wall beside the steps).
     static func stepLines(_ run: TermRun, state: TermState, width: Int, inline: Bool = true) -> [[TermSpan]] {
         var out: [[TermSpan]] = []
-        let filter = state.wouldStopsOnly
+        let filter = state.stopsOnly
         let earlier = run.earlierTurns
         if let first = earlier.first, let last = earlier.last {
             let files = earlier.reduce(0) { $0 + $1.files }
@@ -65,12 +65,6 @@ public enum TermRunScreen {
                 TermSpan("turn \((run.facts.turns.last?.number ?? 0) + 1)", .fg), TermSpan("  " + words, .mute),
             ], right: [TermSpan(duration(state.now.timeIntervalSince(since)), .mute)], width: width))
             for line in current where inline { out.append(wallLine(line, state: state, width: width)) }
-            for ask in run.asks.prefix(2) {
-                out.append([TermSpan("  ⏺ ", .agent, bold: true), TermSpan(TermScreen.clock(ask.since, calendar: state.calendar, seconds: true), .mute),
-                            TermSpan("  " + TermScreen.fit(ask.summary, width - 24), .fg)])
-                out.append([TermSpan("        "), TermSpan("a", .soft, bold: true), TermSpan(" allow  ", .mute),
-                            TermSpan("d", .soft, bold: true), TermSpan(" deny", .mute)])
-            }
         } else {
             // A finished run keeps what was stopped after its last turn.
             for line in current where inline && line.verdict != .ran { out.append(wallLine(line, state: state, width: width)) }
@@ -131,10 +125,8 @@ public enum TermRunScreen {
                                     TermSpan(" no", .mute)]
             canvas.segs(1, row, line, limit: canvas.width - 2)
             return
-        } else if !run.asks.isEmpty {
-            keys = [("a", "allow"), ("d", "deny"), ("esc", "back")]
         } else if run.isRunning {
-            keys = [("c", "changes"), ("u", "undo turn"), ("U", "rewind"), ("f", state.wouldStopsOnly ? "everything" : "stops only"),
+            keys = [("c", "changes"), ("u", "undo turn"), ("U", "rewind"), ("f", state.stopsOnly ? "everything" : "stops only"),
                     ("esc", "back")]
         } else {
             keys = [("e", "reopen"), ("h", "bring home"), ("esc", "back")]

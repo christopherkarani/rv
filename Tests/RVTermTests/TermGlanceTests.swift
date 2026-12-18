@@ -9,7 +9,7 @@ struct TermGlanceTests {
     static let calendar = TermRunTests.calendar
     static let older = "0A3C9000-0000-4000-8000-000000000003"
 
-    /// The live run, plus an older run of the same folder that never came home.
+    /// The live run, plus an older run of the same folder that never finished.
     static func withStranded() -> TermState {
         var state = TermRunTests.busyRun()
         state.absorb(audit: [TermRunTests.started(-7_200, runtime: older, workspace: "BBBB0000-0000-4000-8000-000000000004"),
@@ -18,7 +18,7 @@ struct TermGlanceTests {
                                                 workspace: "CCCC0000-0000-4000-8000-000000000006",
                                                 detail: ["backend": "microvm", "host": "claude"])],
                      now: now, calendar: calendar)
-        // Its box stopped answering: it never came home.
+        // Its box stopped answering: it never finished.
         state.runLedger.setTurns(runtime: "0B3C9000-0000-4000-8000-000000000005", turns: nil, current: nil, reachable: false)
         return state
     }
@@ -35,8 +35,8 @@ struct TermGlanceTests {
         #expect(lines.allSatisfy { $0.count <= 132 })
         #expect(lines.contains { $0.hasPrefix("   Live") && $0.contains("│ run cc8a1  claude · ~/code/app · micro-VM") })
         #expect(lines.contains { $0.contains("› ⠋ claude  ~/code/app") && $0.contains("12m 04s │") })
-        #expect(lines.contains { $0.contains("Never came home  1") })
-        #expect(lines.contains { $0.contains("○ 0b3c9  claude  ~/code/site") })
+        #expect(lines.contains { $0.contains("Never finished  1") })
+        #expect(lines.contains { $0.contains("○ claude  ~/code/site") })
         #expect(lines.contains { $0.contains("│ ▾ ⠋ turn 4  working · 4 files so far") })
         #expect(lines.contains { $0.contains("│   07:58:00  gh    GET /repos/a/b/pulls/731") })
         #expect(lines.contains { $0.contains("│ Home      rv box done  when it finishes") })
@@ -46,7 +46,7 @@ struct TermGlanceTests {
         var state = Self.withStranded()
         _ = state.press(.down, width: 132)
         let lines = TermRunTests.text(state, width: 132, height: 30)
-        #expect(lines.contains { $0.contains("│ run 0b3c9  claude · ~/code/site · never came home") && $0.hasSuffix("h bring home") })
+        #expect(lines.contains { $0.contains("│ run 0b3c9  claude · ~/code/site · never finished") && $0.hasSuffix("h bring home") })
         #expect(lines.contains { $0.contains("│ Home      cd ~/code/site && rv box done") })
         #expect(lines[29].contains("h bring home"))
         // Off the owner's terminal, h shows the command to type.
@@ -71,7 +71,7 @@ struct TermGlanceTests {
     @Test func narrowGlanceFoldsOldRunsToOneLine() {
         let lines = TermRunTests.text(Self.withStranded())
         #expect(lines.allSatisfy { $0.count <= 80 })
-        #expect(lines.contains { $0.contains("Never came home 1  0b3c9 1h ago") && $0.hasSuffix("h bring home") })
+        #expect(lines.contains { $0.contains("Never finished 1  ~/code/site 1h ago") && $0.hasSuffix("h bring home") })
         #expect(lines.filter { $0.contains("╭") }.count == 1)
     }
 
@@ -147,12 +147,12 @@ struct TermCloseTests {
         state.press(.close, width: 132)
         #expect(state.closedRuns.isEmpty)
         #expect(state.message?.text.contains("still running") == true)
-        // The run that never came home asks first.
+        // The run that never finished asks first.
         state.press(.down, width: 132)
         #expect(state.glanceRuns[state.glanceRunIndex].id == "0b3c9")
         state.press(.close, width: 132)
         #expect(state.confirmingClose == "0b3c9")
-        #expect(TermRunTests.text(state, width: 132, height: 30)[29].contains("Close 0b3c9?"))
+        #expect(TermRunTests.text(state, width: 132, height: 30)[29].contains("Close the box run in ~/code/site?"))
         state.press(.navigation(.escape), width: 132)
         #expect(state.closedRuns.isEmpty)
         state.press(.close, width: 132)

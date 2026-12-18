@@ -1,7 +1,7 @@
 import Foundation
 
 /// Glance, as agreed in "rv term Glance, redesigned": one sentence, the
-/// live run in the only box on screen, runs that never came home folded
+/// live run in the only box on screen, box runs that never finished folded
 /// under one grey heading (`h` brings one home), earlier runs as rows,
 /// and at the bottom a two-row chart and the last stop. At
 /// `splitWidth` columns or more the selected run's wall streams on the
@@ -11,7 +11,7 @@ enum TermGlance {
     static let splitWidth = 110
     /// The list's width when split.
     static let listWidth = 58
-    /// Runs that never came home, listed at most.
+    /// Box runs that never finished, listed at most.
     static let strandedShown = 5
 
     static func draw(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int) {
@@ -23,11 +23,6 @@ enum TermGlance {
         canvas.segs(3, y + 1, sentence.sub, limit: width - 6)
         y += 3
         let groups = state.glanceGroups
-        if let ask = state.waiting.first, !groups.live.contains(where: { !$0.asks.isEmpty }) {
-            TermScreen.needCard(&canvas, x: 3, y: y, width: min(74, width - 6), ask: ask, total: state.waiting.count,
-                                now: state.now)
-            y += 7
-        }
         let footerRows = TermActivity.height + 1
         let listBottom = bottom - footerRows
         // No runs: the headline and the pulse say it all.
@@ -63,7 +58,7 @@ enum TermGlance {
             index = 0
         }
         if !groups.stranded.isEmpty, y + 1 < bottom {
-            canvas.segs(3, y, [TermSpan("Never came home", .mute), TermSpan("  \(groups.strandedTotal)", .mute)])
+            canvas.segs(3, y, [TermSpan("Never finished", .mute), TermSpan("  \(groups.strandedTotal)", .mute)])
             y += 1
             for run in groups.stranded { row(pastRow(run, state: state, width: listWidth - 6)) }
             y += 1
@@ -81,7 +76,7 @@ enum TermGlance {
         var lines: [[TermSpan]] = [TermRunScreen.aligned(
             [TermSpan("run \(run.id)", .fg, bold: true),
              TermSpan("  \(run.facts.agent) · \(TermRunScreen.home(run.facts.project)) · "
-                 + (run.facts.stranded ? "never came home" : run.facts.wall), .mute)],
+                 + (run.facts.stranded ? "never finished" : run.facts.wall), .mute)],
             right: run.isRunning ? [TermSpan("⏎", .soft, bold: true), TermSpan(" open", .ghost)]
                 : [TermSpan("h", .soft, bold: true), TermSpan(" bring home", .ghost)],
             width: paneWidth), []]
@@ -141,11 +136,13 @@ enum TermGlance {
             y += 6
         }
         if !groups.stranded.isEmpty, y < bottom {
-            let ids = groups.stranded.prefix(3).map { "\($0.id) \(TermScreen.ago($0.facts.started, state.now))" }
+            let places = groups.stranded.prefix(3).map {
+                "\(TermRunScreen.home($0.facts.project)) \(TermScreen.ago($0.facts.started, state.now))"
+            }
             let selected = groups.stranded.indices.contains(state.glanceRunIndex - groups.live.count)
             canvas.segs(3, y, TermRunScreen.aligned(
                 [TermSpan(selected ? "› " : "", .fg, bold: true),
-                 TermSpan("Never came home \(groups.strandedTotal)  ", .mute), TermSpan(ids.joined(separator: " · "), .mute)],
+                 TermSpan("Never finished \(groups.strandedTotal)  ", .mute), TermSpan(places.joined(separator: " · "), .mute)],
                 right: [TermSpan("h", .soft, bold: true), TermSpan(" bring home", .ghost)], width: width - 6), limit: width - 6)
             y += 1
         }
@@ -196,12 +193,10 @@ enum TermGlance {
     static func liveRow(_ run: TermRun, state: TermState, width: Int?) -> [TermSpan] {
         let mark: TermSpan = switch run.status {
         case .idle: TermSpan("○ ", .mute)
-        case .needsYou: TermSpan("⏺ ", .agent, bold: true)
         default: TermSpan(TermRunScreen.spin(state.now) + " ", .watch)
         }
         let doing = switch run.status {
         case .idle: "waiting for you"
-        case .needsYou: "needs you"
         case .working: "working"
         default: "running"
         }
@@ -213,11 +208,11 @@ enum TermGlance {
                                      width: width)
     }
 
-    /// `○ 0a3c9  claude  ~/rv_test   4 files · 1 key   2h`, all grey but a stop.
+    /// `○ claude  ~/rv_test      4 files · 1 key   2h`, all grey but a stop.
     static func pastRow(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
-        let left = [TermSpan(run.facts.stranded ? "○ " : "● ", .mute), TermSpan(run.id + "  ", .mute),
+        let left = [TermSpan(run.facts.stranded ? "○ " : "● ", .mute),
                     TermSpan(TermScreen.pad(run.facts.agent, 7) + " ", .mute),
-                    TermSpan(TermScreen.pad(TermScreen.fit(TermRunScreen.home(run.facts.project), 12), 12) + "  ", .mute)]
+                    TermSpan(TermScreen.pad(TermScreen.fit(TermRunScreen.home(run.facts.project), 18), 18) + "  ", .mute)]
         let what: [TermSpan] = run.stops > 0
             ? [TermSpan("\(run.stops) stopped", .stop)]
             : [TermSpan(run.totals.isEmpty ? "\(run.facts.turns.count) turns" : run.totals, .mute)]
@@ -229,7 +224,7 @@ enum TermGlance {
 /// Glance's runs, in the order ↑↓ moves through them.
 public struct TermGlanceGroups: Equatable, Sendable {
     public var live: [TermRun]
-    /// Runs that never came home, newest first, at most
+    /// Box runs that never finished, newest first, at most
     /// `TermGlance.strandedShown`.
     public var stranded: [TermRun]
     public var strandedTotal: Int
