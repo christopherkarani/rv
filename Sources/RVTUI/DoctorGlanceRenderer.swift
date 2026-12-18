@@ -126,6 +126,9 @@ public struct DoctorGlanceRenderer: Sendable {
         }
         let lost = model.hosts.filter { Self.lostHook($0.state) }.count
             + model.lostHooks.count + model.unprovedHosts.count
+        if lost > 0, model.observingAll {
+            return "\(ink.stopped) rv is observing \(machine), but can't see \(lost == 1 ? "1 agent" : "\(lost) agents")"
+        }
         if lost > 0 { return "\(ink.stopped) rv isn't guarding \(lost == 1 ? "1 agent" : "\(lost) agents")" }
         let failing = findings.filter(\.fail)
         let needs = findings.count == 1 ? "1 thing needs" : "\(findings.count) things need"

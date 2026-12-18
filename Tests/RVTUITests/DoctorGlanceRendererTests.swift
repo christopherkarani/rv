@@ -344,7 +344,7 @@ struct DoctorGlanceProofTests {
         var model = Self.model(proofs: proofs)
         model.observingAll = true
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
-        #expect(lines[0] == "✕ rv isn't guarding 1 agent")
+        #expect(lines[0] == "✕ rv is observing this Mac, but can't see 1 agent")
         #expect(lines.contains("  ✕ Codex's hook didn't stop rm -rf ~  it couldn't run"))
     }
 
