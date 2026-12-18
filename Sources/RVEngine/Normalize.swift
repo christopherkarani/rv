@@ -64,8 +64,11 @@ func applyRoleAwareQuotes(tokens: [ShellPipeline.Token]) -> String {
 /// commands (`grep "x" ".env"`, `jq . .env`) visible. Only the secret-path
 /// guard reads that view: masking hides pattern text from the packs, but a
 /// masked file operand is a secret read the guard would never see.
+///
+/// `wholeCommand` is the text before any `NAME=value` prefix was cut:
+/// what `rvHeadIsTrusted` reads to decide a bare `rv` is rv.
 func applyRoleAwareQuotesDetailed(
-    tokens: [ShellPipeline.Token], revealSearchOperands: Bool = false
+    tokens: [ShellPipeline.Token], revealSearchOperands: Bool = false, wholeCommand: String? = nil
 ) -> (view: String, masked: [String]) {
     var tokens = tokens
     guard !tokens.isEmpty else { return ("", []) }
@@ -88,6 +91,8 @@ func applyRoleAwareQuotesDetailed(
     var rvSubcommandPending = false
     var rvReadsCommand = false
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
+    let rvHeadsTrusted = rvHeadIsTrusted(wholeCommand ?? "")
+        && rvHeadIsTrusted(tokens.map(\.lexeme).joined(separator: " "))
 
     // The tokenizer splits on blanks only, so a separator glued to a word
     // (`cd /x; grep 'a|b' f`, `ls|grep 'p'`) never reaches the separator
@@ -118,7 +123,7 @@ func applyRoleAwareQuotesDetailed(
             case nil: commandBase = basename(head)
             }
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = isLiteralRVHead(head)
+            rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(head)
             continue
         }
         if tokens[index].wasAnsiC,
@@ -179,13 +184,13 @@ func applyRoleAwareQuotesDetailed(
                 if let command = next {
                     commandBase = command
                     sedScriptPending = (command == "sed")
-                    rvSubcommandPending = isLiteralRVHead(decoded)
+                    rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(decoded)
                 }
                 continue
             }
             commandBase = basename(decoded)
             sedScriptPending = (commandBase == "sed")
-            rvSubcommandPending = isLiteralRVHead(decoded)
+            rvSubcommandPending = rvHeadsTrusted && isLiteralRVHead(decoded)
             continue
         }
 

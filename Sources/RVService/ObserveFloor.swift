@@ -227,7 +227,9 @@ enum ObserveFloor {
         let blanked = observeTexts(ShellCommand(rawValue: blankingInterpreterHeredocProgram(command.rawValue)))
         var texts = blanked.texts
         var opaque = blanked.opaque
-        var exhausted = blanked.exhausted
+        // A program too long to read as written still fails closed: the
+        // reading cap is on the command, not on what is left once blanked.
+        var exhausted = blanked.exhausted || observeTexts(command).exhausted
         if case .complete(let unwrapped) = unwrapCommand(command), unwrapped.layers.isEmpty == false {
             let peeled = observeTexts(unwrapped.command)
             texts += peeled.texts

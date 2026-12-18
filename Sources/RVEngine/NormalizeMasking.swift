@@ -193,7 +193,18 @@ func maskGitConfigAssignment(_ decoded: String) -> String? {
 /// `.build/debug/rv`). A dynamic head (`$B/rv`) may expand to any program,
 /// so it never counts.
 func isLiteralRVHead(_ head: String) -> Bool {
-    basename(head) == "rv" && head.contains(where: { "$`\\\"'*?[{".contains($0) }) == false
+    if head == "rv" || rvInstallHeads.contains(head) { return true }
+    return matches(head, pattern: #"^/(Users|home)/[A-Za-z0-9._-]+/\.local/bin/rv$"#)
+}
+
+/// Where rv's installer puts the binary. Any other path named rv
+/// (`./rv`, `/tmp/rv`) may be any program.
+private let rvInstallHeads: Set<String> = ["~/.local/bin/rv", "/usr/local/bin/rv", "/opt/homebrew/bin/rv"]
+
+/// False when the command can make a bare `rv` mean another program: a
+/// PATH change, an alias, a function, `hash -p`, or a sourced file.
+func rvHeadIsTrusted(_ text: String) -> Bool {
+    matches(text, pattern: #"PATH\s*\+?=|\b(alias|function|enable|source)\b|\bhash\s+-|(^|[\s;&|(])rv\s*\(|(^|[\s;&|(])\.\s"#) == false
 }
 
 /// rv subcommands whose operands are a command rv only reads and judges,
@@ -203,10 +214,11 @@ func isRVCommandReadingSubcommand(_ word: String) -> Bool {
 }
 
 public enum RVSelfInvocation {
-    /// True when `argv` is `rv test|why|explain …` with a literal rv head:
+    /// True when `argv` is `rv test|why|explain …` with rv's own head:
     /// the rest is a command rv judges as text and never runs.
-    public static func onlyReadsCommand(_ argv: [String]) -> Bool {
-        guard argv.count >= 2, let head = argv.first, isLiteralRVHead(head) else { return false }
+    /// `text` is the whole command `argv` came from (see `rvHeadIsTrusted`).
+    public static func onlyReadsCommand(_ argv: [String], in text: String) -> Bool {
+        guard argv.count >= 2, let head = argv.first, isLiteralRVHead(head), rvHeadIsTrusted(text) else { return false }
         return isRVCommandReadingSubcommand(argv[1])
     }
 }

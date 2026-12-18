@@ -76,12 +76,24 @@ struct Round3ReadingTests {
         #expect(resolvingLiteralForLoops(ShellCommand(rawValue: command)).rawValue == command)
     }
 
-    @Test("rv judging words: only test, why and explain, by a literal name")
+    @Test("rv judging words: only test, why and explain, by rv's own name")
     func rvSelfInvocation() {
-        #expect(RVSelfInvocation.onlyReadsCommand(["rv", "test", "npm test"]))
-        #expect(RVSelfInvocation.onlyReadsCommand(["/Users/x/.local/bin/rv", "why", "rm -rf ~"]))
-        #expect(RVSelfInvocation.onlyReadsCommand(["rv", "pause"]) == false)
-        #expect(RVSelfInvocation.onlyReadsCommand(["$RV", "test", "x"]) == false)
-        #expect(RVSelfInvocation.onlyReadsCommand(["rvx", "test", "x"]) == false)
+        func reads(_ argv: [String], in text: String? = nil) -> Bool {
+            RVSelfInvocation.onlyReadsCommand(argv, in: text ?? argv.joined(separator: " "))
+        }
+        #expect(reads(["rv", "test", "npm test"]))
+        #expect(reads(["/Users/x/.local/bin/rv", "why", "rm -rf ~"]))
+        #expect(reads(["~/.local/bin/rv", "why", "rm -rf ~"]))
+        #expect(reads(["rv", "pause"]) == false)
+        #expect(reads(["$RV", "test", "x"]) == false)
+        #expect(reads(["rvx", "test", "x"]) == false)
+        // Any other program named rv may run its words.
+        #expect(reads(["./rv", "test", "rm -rf ~"]) == false)
+        #expect(reads(["/tmp/rv", "test", "rm -rf ~"]) == false)
+        #expect(reads(["rv", "test", "rm -rf ~"], in: "PATH=/tmp rv test 'rm -rf ~'") == false)
+        #expect(reads(["rv", "test", "rm -rf ~"], in: "export PATH=/tmp:$PATH; rv test 'rm -rf ~'") == false)
+        #expect(reads(["rv", "test", "rm -rf ~"], in: "rv() { sh -c \"$2\"; }; rv test 'rm -rf ~'") == false)
+        #expect(reads(["rv", "test", "rm -rf ~"], in: "alias rv=sh; rv test 'rm -rf ~'") == false)
+        #expect(reads(["rv", "test", "rm -rf ~"], in: ". ./env.sh && rv test 'rm -rf ~'") == false)
     }
 }

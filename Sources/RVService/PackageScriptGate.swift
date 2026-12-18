@@ -338,7 +338,7 @@ enum PackageScriptGate {
             guard let head = argv.first.map(basename)?.lowercased(),
                   scriptInvocation(in: argv) == nil, !textOnlyHeads.contains(head),
                   // `rv test 'npm test'` judges the words, never runs them.
-                  RVSelfInvocation.onlyReadsCommand(argv) == false
+                  RVSelfInvocation.onlyReadsCommand(argv, in: unitText) == false
             else { continue }
             let words = argv.dropFirst().flatMap { tokens(in: $0) }.map { basename($0).lowercased() }
             for (index, word) in words.enumerated() where index + 1 < words.count {

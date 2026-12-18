@@ -556,7 +556,7 @@ extension ShellPipeline {
         }
         let (maskedView, quoteMasked) = applyRoleAwareQuotesDetailed(
             tokens: grantKeyTokens(stripped, keepingQuotedOperators: keepingQuotedOperators),
-            revealSearchOperands: revealSearchOperands)
+            revealSearchOperands: revealSearchOperands, wholeCommand: peeled)
         var current = maskedView
         var iteration = 0
         while iteration < Normalize.maxWrapperIterations {

@@ -27,8 +27,7 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     }
     // A script the command writes and then runs (`cat > x.sh <<EOF … EOF
     // bash x.sh`) is commands: its body stays visible.
-    if runsWrittenFile(header: heredoc.header, after: String(text[range.upperBound...]),
-                       body: String(text[range]), delimiterQuoted: heredoc.delimiterQuoted) {
+    if runsWrittenFile(header: heredoc.header, after: String(text[range.upperBound...])) {
         return (text, [])
     }
     let body = String(text[range])

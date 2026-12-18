@@ -1,5 +1,4 @@
 import Foundation
-import RVDomain
 
 /// Whether text after a heredoc runs a file the heredoc's header line
 /// writes (`cat > ~/x/run.sh <<'EOF'` … `bash ~/x/run.sh`, `chmod +x
@@ -8,12 +7,7 @@ import RVDomain
 /// erring wide only reads a body as commands. It runs when it heads a
 /// command (after any launcher such as `nohup`, `env`, `sudo`) or is an
 /// operand of a shell or interpreter.
-///
-/// A file only `python3`, `node` or `ruby` runs is that language, not
-/// shell: with `body` given and a quoted delimiter, it reads as commands
-/// only when the unwrap cannot judge it as that interpreter's program,
-/// or judges that it writes or runs anything (`interpreterProgramIsInert`).
-func runsWrittenFile(header: String, after: String, body: String? = nil, delimiterQuoted: Bool = false) -> Bool {
+func runsWrittenFile(header: String, after: String) -> Bool {
     let written = headerWriteTargets(header)
     guard written.isEmpty == false else { return false }
     func same(_ word: String) -> Bool {
@@ -37,38 +31,10 @@ func runsWrittenFile(header: String, after: String, body: String? = nil, delimit
         let head = basename(words[index])
         if same(words[index]) { return true }
         if runnerWords.contains(head) || head.hasPrefix("python") {
-            guard words[(index + 1)...].contains(where: same) else { continue }
-            guard let kind = inertProgramKind(head), let body, delimiterQuoted,
-                  interpreterProgramIsInert(body, kind: kind)
-            else { return true }
+            if words[(index + 1)...].contains(where: same) { return true }
         }
     }
     return false
-}
-
-/// The interpreter a plain runner word names, when rv can judge a program
-/// of it (`python3`, `python3.12`, `node`, `ruby`).
-private func inertProgramKind(_ head: String) -> WrapperKind? {
-    if head == "node" { return .node }
-    if head == "ruby" { return .ruby }
-    if head.hasPrefix("python"), head.dropFirst("python".count).allSatisfy({ $0.isNumber || $0 == "." }) {
-        return .python
-    }
-    return nil
-}
-
-/// Whether `program`, fed to that interpreter, only reads and prints:
-/// the unwrap judges it as such (`.notWrapper`), writing no file and
-/// running nothing.
-func interpreterProgramIsInert(_ program: String, kind: WrapperKind) -> Bool {
-    let head = switch kind {
-    case .node: "node -"
-    case .ruby: "ruby -"
-    default: "python3 -"
-    }
-    let delimiter = "RV_INERT_PROGRAM_END"
-    guard program.contains(delimiter) == false else { return false }
-    return peelExecutingSink("\(head) <<'\(delimiter)'\n\(program)\n\(delimiter)", workingDirectory: nil) == .notWrapper
 }
 
 private let launcherWords: Set<String> = [

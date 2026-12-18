@@ -126,49 +126,70 @@ private func peelShellDashC(
 /// `producer | python3 -c 'PROG'` (or `node -e`, `ruby -e`): stdin is
 /// PROG's data, not its program. PROG is judged like a captured payload,
 /// and only when it cannot run what it reads (`exec(sys.stdin.read())`,
-/// `pickle.load`, `eval`). A script operand before the flag, an attached
-/// or expanding payload, or an unknown option stays `.limited`.
+/// `pickle.load`, `eval`). Only options known to leave stdin as data may
+/// come before the flag. `-i`, a preload (`node -r x`), a script operand or
+/// any other option leaves the line to the stdin reading, which treats an
+/// option it does not know as unmodeled; an attached or expanding payload
+/// stays `.limited`.
 private func peelInterpreterProgramFlag(
     _ tokens: [ShellPipeline.Token], kind: WrapperKind, cwd: WorkingDirectory?
 ) -> Peel? {
-    let flags: Set<String>
-    switch kind {
-    case .python:
-        flags = ["-c"]
-    case .node:
-        flags = ["-e", "--eval", "-p", "--print"]
-    case .ruby:
-        flags = ["-e"]
-    default:
-        return nil
-    }
     var index = 1
-    var operandSeen = false
     while index < tokens.count {
         let token = tokens[index].lexeme
-        if flags.contains(token) {
-            guard operandSeen == false, index + 1 < tokens.count else { return .limited(kind) }
+        switch programFlagStep(token, next: tokens.dropFirst(index + 1).first?.lexeme, kind: kind) {
+        case .program:
+            guard index + 1 < tokens.count else { return .limited(kind) }
             return peelStdinFedProgram(tokens[index + 1], kind: kind, cwd: cwd)
+        case .skip(let count):
+            index += count
+        case .unknown:
+            // Not an inline program this walk vouches for (`python3 -m
+            // json.tool`, `python3 -i -c …`): the stdin reading decides.
+            return nil
         }
-        if kind == .ruby, token.hasPrefix("-e"), token.hasPrefix("--") == false, token.count > 2 {
-            return .limited(kind)
-        }
-        if kind == .node, token.hasPrefix("--eval=") || token.hasPrefix("--print=") {
-            return .limited(kind)
-        }
-        if operandSeen == false, isSinkArgFlag(token, kind: kind) {
-            index += 2
-            continue
-        }
-        if token.hasPrefix("-") == false || token == "-" { operandSeen = true }
-        index += 1
     }
     return nil
+}
+
+private enum ProgramFlagStep {
+    case program
+    case skip(Int)
+    case unknown
+}
+
+/// One option before an interpreter's inline program flag.
+private func programFlagStep(_ token: String, next: String?, kind: WrapperKind) -> ProgramFlagStep {
+    switch kind {
+    case .python:
+        if token == "-c" || matches(token, pattern: #"^-[IEsSuBOqbR]+c$"#) { return .program }
+        if matches(token, pattern: #"^-[IEsSuBOqbR]+$"#) { return .skip(1) }
+        if token == "-W" || token == "-X", next != nil { return .skip(2) }
+        if matches(token, pattern: #"^-[WX]\w[\w=:.,-]*$"#) { return .skip(1) }
+    case .node:
+        if ["-e", "--eval", "-p", "--print"].contains(token) { return .program }
+        let plain: Set<String> = [
+            "--no-warnings", "--no-deprecation", "--trace-warnings", "--enable-source-maps",
+            "--experimental-strip-types", "--no-experimental-strip-types",
+        ]
+        if plain.contains(token) { return .skip(1) }
+        if matches(token, pattern: #"^--(input-type=(module|commonjs)|max-old-space-size=\d+|stack-size=\d+)$"#) {
+            return .skip(1)
+        }
+        if token == "--input-type", next == "module" || next == "commonjs" { return .skip(2) }
+    case .ruby:
+        if token == "-e" { return .program }
+        if matches(token, pattern: #"^-(w|W[012]?|v)$"#) { return .skip(1) }
+    default:
+        break
+    }
+    return .unknown
 }
 
 private func peelStdinFedProgram(_ payload: ShellPipeline.Token, kind: WrapperKind, cwd: WorkingDirectory?) -> Peel {
     guard payload.wasQuoted, payload.lexeme.contains("$") == false, payload.lexeme.contains("`") == false,
           programRunsItsInput(payload.lexeme, kind: kind) == false,
+          interpreterImportsAreModelled(payload.lexeme, kind: kind),
           let extract = interpreterExtractor(kind)
     else { return .limited(kind) }
     return interpreterPeel(extract(payload.lexeme), kind: kind, cwd: cwd)
@@ -183,7 +204,7 @@ func programRunsItsInput(_ program: String, kind: WrapperKind) -> Bool {
         words = ["exec", "eval", "compile", "pickle", "cPickle", "_pickle", "read_pickle", "allow_pickle",
                  "marshal", "shelve", "dill", "cloudpickle", "jsonpickle", "joblib", "torch", "yaml", "codeop",
                  "pdb", "runpy", "importlib", "__import__", "getattr", "setattr", "globals", "locals",
-                 "breakpoint", "ctypes"]
+                 "breakpoint", "ctypes", "interact", "InteractiveConsole", "InteractiveInterpreter"]
         if matches(program, pattern: #"\bimport\s+code\b|\bfrom\s+code\s+import\b"#) { return true }
     case .node:
         words = ["eval", "Function", "vm", "import", "require", "setTimeout", "setInterval", "setImmediate",
@@ -192,7 +213,7 @@ func programRunsItsInput(_ program: String, kind: WrapperKind) -> Bool {
     case .ruby:
         words = ["eval", "instance_eval", "class_eval", "module_eval", "binding", "send", "public_send",
                  "Marshal", "YAML", "Psych", "load", "require", "system", "exec", "spawn", "syscall", "IO", "open",
-                 "Kernel", "ObjectSpace"]
+                 "Kernel", "ObjectSpace", "method", "__send__", "const_get", "instance_exec", "define_method"]
         if program.contains("`") || program.contains("%x") { return true }
     default:
         return true
@@ -283,6 +304,9 @@ private func peelStdinExecuting(
             // Unplaced (a second heredoc on the line, an odd delimiter): bash
             // may feed another body than this one.
             guard bodyIsPlaced else { return .limited(kind) }
+            // A module the writer scan does not model (`urllib`, `zipfile`)
+            // can write where the scan cannot see.
+            guard interpreterImportsAreModelled(heredocBody, kind: kind) else { return .limited(kind) }
             // The body is the interpreter's own program, read by the same
             // extractor as a quoted `-c`/`-e` payload; it is not shell text.
             return interpreterPeel(extract(heredocBody), kind: kind, cwd: cwd)

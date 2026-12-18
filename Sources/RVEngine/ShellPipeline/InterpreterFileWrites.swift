@@ -378,12 +378,13 @@ private func nodeFsUseIsUnmodeled(_ code: String) -> Bool {
 private let nodeUnmodeledModules =
     #"(?:node:)?(?:fs|fs/promises|child_process|vm|module|worker_threads|inspector|cluster|repl|v8|wasi|process)"#
 
-/// `code` with each static ES import of a literal module the scan treats
-/// like a literal `require` (`import {z} from "zod"`, `import "./x.js"`)
-/// removed. An import of `fs`, `child_process` and the like stays, so it
-/// still reads as unmodeled.
+/// `code` with each static ES import of a bare package name removed
+/// (`import {z} from "zod"`, `import "node:path"`). An import of `fs`,
+/// `child_process` and the like stays, and so does any specifier that names
+/// code by place or carries it inline (`./x.mjs`, `/tmp/x.mjs`, `file:`,
+/// `data:`, `http:`), so those still read as unmodeled.
 private func withoutPlainImports(_ code: String) -> String {
-    let specifier = #"(['"])(?!"# + nodeUnmodeledModules + #"\1)[^'"\\\n]+\1"#
+    let specifier = #"(['"])(?!"# + nodeUnmodeledModules + #"\1)(?![^'"\n]*\.\.)(?:node:)?[@A-Za-z][\w@./-]*\1"#
     let clause = #"(?:[\w$]+\s*,?\s*)?(?:\{[^{}]*\}|\*\s*as\s+[\w$]+)?"#
     let pattern = #"(?<![\w$.])import\s*"# + clause + #"\s*(?:from\s*)?"# + specifier + #"\s*;?"#
     return code.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
