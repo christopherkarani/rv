@@ -11,6 +11,7 @@ struct MicroVMPrepareWireTests {
         .downloading(.kernel, done: 0, total: 0),
         .retrying(.image, attempt: 2, limit: 8, done: 5, total: 9),
         .unpacking(.initfs),
+        .layers(done: 9, total: 15),
         .waiting,
         .failed(.network, done: 656_000_000, total: 1_010_000_000),
         .failed(.disk, done: 0, total: 0),
@@ -29,6 +30,7 @@ struct MicroVMPrepareWireTests {
         #expect(MicroVMPrepareEvent(line: "rv-prepare 1 downloading image twelve 3") == nil)
         #expect(MicroVMPrepareEvent(line: "rv-prepare 1 downloading floppy 1 2") == nil)
         #expect(MicroVMPrepareEvent(line: "rv-prepare 2 ready") == nil)
+        #expect(MicroVMPrepareEvent(line: "rv-prepare 1 layers 16 15") == nil)
         #expect(MicroVMPrepareEvent(line: "") == nil)
     }
 
