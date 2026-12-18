@@ -191,7 +191,7 @@ message rv can show.
 
 ```text
 agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ your policy ──▶ runs / stopped
-                   local     96 packs,      allowlist,
+                   local     89 packs,      allowlist,
                    daemon    safe first     unlock codes
 ```
 
@@ -219,7 +219,7 @@ and [`docs/architecture`](docs/architecture).
 | --- | :-: | :-: | :-: |
 | Stops `git reset --hard` before it runs | ✅ | if you read every prompt | ❌ the damage happens inside |
 | One policy for 10 agents | ✅ | ❌ set up per agent | — |
-| Reads what a command does, not its prefix | ✅ 96 packs | ❌ prefix rules | — |
+| Reads what a command does, not its prefix | ✅ 89 packs | ❌ prefix rules | — |
 | Agent never holds your real API keys | ✅ | ❌ | only if you don't mount them |
 | Per-tool rules for MCP servers | ✅ | partly | ❌ |
 | Agent can't approve its own override | ✅ Touch ID / password | ❌ in auto-approve modes | — |
