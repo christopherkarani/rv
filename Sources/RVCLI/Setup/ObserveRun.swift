@@ -63,7 +63,7 @@ enum ObserveRun {
         guard let config = store.readGuardConfig() else {
             return failure(ConfigUnreadableRefusal.message(prefix: "rv observe failed"), exitCode: ConfigUnreadableRefusal.exitCode)
         }
-        if config.observesAll {
+        if config.observesAll, observing(env) {
             return status(env, json: json, now: now(), timeZone: timeZone)
         }
         let authorization: String
@@ -98,8 +98,10 @@ enum ObserveRun {
 
     /// Bare `rv observe`: a question, not a change.
     static func status(_ env: SetupEnvironment, json: Bool, now: Date = Date(), timeZone: TimeZone = .current) -> SetupOutcome {
-        let config = GuardConfig.read(home: env.home)
-        guard config.observesAll else {
+        guard observing(env), let config = ObserveAllSwitch.config(
+            configFile: ObserveAllSwitch.configFile(home: env.home),
+            managedDirectory: ManagedPolicyLocation.installedDirectory)
+        else {
             if json { return document(StatusDocument(observing: false)) }
             return SetupOutcome(
                 stdout: "\(rvGlyph) rv is guarding.\n"
@@ -147,7 +149,7 @@ enum ObserveRun {
         }
         if json { return document(StatusDocument(observing: false, wouldStops: stops.count)) }
         var lines = ["\(CommandVocabulary.Glyph.done.rawValue) \(rvGlyph) rv is guarding again."]
-        let touched = stops.filter { touchesRV($0.rule ?? "") }.count
+        let touched = stops.filter { touchesRV($0.wouldBe?.rule ?? $0.rule ?? "") }.count
         lines.append("  While observing: \(count(stops.count))" + (touched > 0 ? " · \(touched) touched rv itself" : ""))
         if touched > 0 {
             lines.append("  Check rv is whole:")
@@ -158,10 +160,30 @@ enum ObserveRun {
         return SetupOutcome(stdout: lines.joined(separator: "\n") + "\n", exitCode: 0)
     }
 
-    /// `◐ Observing since 21:40 · 12 would-stops`.
+    /// Whether the hook and rvd observe right now: the switch as they read
+    /// it (`ObserveAllSwitch`), and no organization policy keeping rv
+    /// guarding. Status never says observing when they guard, or the
+    /// other way round.
+    static func observing(_ env: SetupEnvironment) -> Bool {
+        ObserveAllSwitch.isOn(home: env.home) && env.managedEnforce(env.home) == false
+    }
+
+    /// `◐ Observing since 21:40 · 12 would-stops`; a start before today
+    /// gives its day too (`since 17 Dec 21:40`).
     static func headline(since: Date?, count stops: Int, now: Date, timeZone: TimeZone) -> String {
-        let when = since.map { " since \(ClockText.hourMinute($0, timeZone: timeZone))" } ?? ""
+        let when = since.map { " since \(day($0, now: now, timeZone: timeZone))\(ClockText.hourMinute($0, timeZone: timeZone))" } ?? ""
         return "\(watched) Observing\(when) · \(count(stops)). rv stops nothing."
+    }
+
+    /// `17 Dec ` for a date before `now`'s day, else nothing.
+    static func day(_ date: Date, now: Date, timeZone: TimeZone) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        guard calendar.isDate(date, inSameDayAs: now) == false else { return "" }
+        let parts = calendar.dateComponents([.day, .month], from: date)
+        let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        let month = months[min(max((parts.month ?? 1) - 1, 0), 11)]
+        return "\(parts.day ?? 1) \(month) "
     }
 
     static func count(_ stops: Int) -> String {
@@ -178,15 +200,18 @@ enum ObserveRun {
             case .hook(let hook): hook.rawValue
             }
         }()
-        return "\(ClockText.hourMinute(record.time, timeZone: timeZone))  \(host)  \(shown)   \(record.wouldBe?.rule ?? record.rule ?? "")"
+        let rule = DisplayedText.field(record.wouldBe?.rule ?? record.rule ?? "")
+        return "\(ClockText.hourMinute(record.time, timeZone: timeZone))  \(host)  \(shown)   \(rule)"
     }
 
-    /// rv's own protection: self-protection, rv's wiring files, rv's config dir.
+    /// rv's own protection: self-protection, rv's wiring files, rv's
+    /// config dir, the agents' MCP configs rv keeps.
     static func touchesRV(_ rule: String) -> Bool {
         let own = [
             "rv.indeterminate:\(IndeterminateReason.selfProtection.rawValue)",
             RVWiringPaths.ruleID.rawValue,
             "core.secrets:home-rv-config",
+            MCPHostConfigPaths.ruleID.rawValue,
         ]
         return own.contains(rule)
     }

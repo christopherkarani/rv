@@ -42,6 +42,9 @@ int rv_guard_config_observes(const char *json, size_t n, const char *host);
  * guard.observe of exactly "all" (GuardConfig.observesAll). The hook then
  * never stops a call. Malformed JSON, a repeated guard or observe key, a
  * non-ASCII value or NULL is 0. */
+/* 1 only for a JSON object that rv's strictest Swift reader also accepts:
+ * RFC 8259 grammar, valid UTF-8, no repeated key in any object. */
+int rv_json_strict_object(const char *json, size_t n);
 int rv_guard_config_observes_all(const char *json, size_t n);
 
 #endif

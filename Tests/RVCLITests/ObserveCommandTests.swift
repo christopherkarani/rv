@@ -105,6 +105,54 @@ struct ObserveCommandTests {
         }
     }
 
+    /// The observed rows rvd writes are allowed, with the stop's rule in
+    /// `wouldBe`: `off` reads it there and points at `rv doctor`.
+    @Test func off_afterAStopOnRvItself_pointsAtDoctor() async throws {
+        try await withHome { home, environment in
+            _ = await ObserveRun.on(
+                env: environment, requester: Self.owner, now: { Self.t0 }, timeZone: Self.utc,
+                authenticate: OwnerProbe(allow: true).check)
+            let log = DecisionLog(configDirectory: home.appendingPathComponent(".config/rv", isDirectory: true))
+            let later = Self.t0.addingTimeInterval(60)
+            for (command, rule) in [
+                ("sed -i s/a/b/ ~/.config/rv/config.json", "rv.indeterminate:selfProtection"),
+                ("git reset --hard", "core.git:reset-hard"),
+            ] {
+                #expect(log.append(DecisionRecord(
+                    time: later, verdict: .allowed, host: .hook(.claude), tool: .bash, command: command,
+                    wouldBe: DecisionWouldBe(verdict: .denied, rule: rule)), now: later))
+            }
+            let status = ObserveRun.status(environment, json: false, now: later, timeZone: Self.utc)
+            #expect(status.stdout.contains("18:41  claude  git reset --hard   core.git:reset-hard"))
+            let off = ObserveRun.off(environment, now: later)
+            #expect(off.stdout == """
+                ✓ ◆ rv is guarding again.
+                  While observing: 2 would-stops · 1 touched rv itself
+                  Check rv is whole:
+                → rv doctor
+
+                """)
+        }
+    }
+
+    @Test func headline_namesTheDayForAnOlderStart() {
+        let headline = ObserveRun.headline(
+            since: Self.t0, count: 1, now: Self.t0.addingTimeInterval(2 * 86_400), timeZone: Self.utc)
+        #expect(headline == "◐ Observing since 18 Dec 18:40 · 1 would-stop. rv stops nothing.")
+    }
+
+    /// Status agrees with the hook: a config others can write is not on.
+    @Test func groupWritableConfig_isGuarding() async throws {
+        try await withHome { home, environment in
+            _ = await ObserveRun.on(
+                env: environment, requester: Self.owner, now: { Self.t0 }, timeZone: Self.utc,
+                authenticate: OwnerProbe(allow: true).check)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o664], ofItemAtPath: store(home).configFile.path)
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv is guarding."))
+        }
+    }
+
     @Test func statusJSON() async throws {
         try await withHome { _, environment in
             let off = ObserveRun.status(environment, json: true)
@@ -117,6 +165,7 @@ struct ObserveCommandTests {
         #expect(ObserveRun.touchesRV("rv.indeterminate:selfProtection"))
         #expect(ObserveRun.touchesRV(RVWiringPaths.ruleID.rawValue))
         #expect(ObserveRun.touchesRV("core.secrets:home-rv-config"))
+        #expect(ObserveRun.touchesRV(MCPHostConfigPaths.ruleID.rawValue))
         #expect(ObserveRun.touchesRV("core.git:reset-hard") == false)
     }
 

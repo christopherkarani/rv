@@ -24,10 +24,28 @@ import RVUndo
 /// peek still show the stop guarding would make. An organization policy
 /// directory, valid or not, turns it off, as it does in the hook.
 enum ObserveAll {
+    /// True when `config` (already read) turns it on and the file passes
+    /// the same checks the hook makes (`ObserveAllSwitch`): owned by this
+    /// user, not a symlink, not writable by others, strict JSON, and no
+    /// organization policy directory, signed or not.
     static func applies(_ config: GuardConfig, home: HomeDirectory?) -> Bool {
-        guard config.observesAll else { return false }
+        guard config.observesAll, let home, ObserveAllSwitch.isOn(home: home) else { return false }
         if case .none = ManagedGate.state(home: home) { return true }
         return false
+    }
+
+    /// rvd's budget for one hook call while observing all. The hook stops
+    /// waiting `RV_OBSERVE_ALL_EVALUATE_TIMEOUT_MS` (2.5 s) after it sends
+    /// and lets the command run, so an undo copy must be done before that:
+    /// a copy still being made while the command runs could keep the
+    /// state after it. Copies end `UndoHookPoint.replyMargin` before the
+    /// deadline, so this budget ends every copy 2 s after rvd received the
+    /// call. Rows rvd writes after that still name what ran.
+    static let observingHookBudget: Duration = .milliseconds(2_000) + UndoHookPoint.replyMargin
+
+    static func hookBudget(_ budget: Duration, home: HomeDirectory?) -> Duration {
+        guard let home, ObserveAllSwitch.isOn(home: home) else { return budget }
+        return min(budget, observingHookBudget)
     }
 }
 

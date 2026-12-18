@@ -104,6 +104,42 @@ struct ObserveAllTests {
         #expect(GatedEvaluate().runFile(action, home: place.home, host: .tty, now: Self.now).decision != .allow)
     }
 
+    /// rvd reads the switch the way the hook does: a file others could
+    /// have written, or one Swift's strict reader refuses, is not on.
+    @Test("rvd ignores a config others can write, a symlink, or loose JSON")
+    func rvdUsesTheHooksChecks() async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let file = RVPolicyPaths.configDirectory(home: place.home).appendingPathComponent("config.json")
+        place.write(config: Self.observeAll)
+        #expect(ObserveAllSwitch.isOn(home: place.home))
+        try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: file.path)
+        #expect(await place.run("git reset --hard").decision != .allow)
+        try FileManager.default.removeItem(at: file)
+        let elsewhere = file.deletingLastPathComponent().appendingPathComponent("real.json")
+        try Self.observeAll.write(to: elsewhere, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: file, withDestinationURL: elsewhere)
+        #expect(ObserveAllSwitch.isOn(home: place.home) == false)
+        #expect(await place.run("git reset --hard").decision != .allow)
+        try FileManager.default.removeItem(at: file)
+        #expect(await place.apply("git reset --hard", config: #"{"a":1,"a":1,"guard":{"observe":"all"}}"#)
+            .decision != .allow)
+    }
+
+    @Test("observing, rvd's hook budget ends every copy before the hook stops waiting")
+    func hookBudgetShortensOnlyWhileObserving() throws {
+        let place = try Place()
+        defer { place.remove() }
+        place.write(config: "{}")
+        #expect(ObserveAll.hookBudget(HookDeadline.budget, home: place.home) == HookDeadline.budget)
+        place.write(config: Self.observeAll)
+        let budget = ObserveAll.hookBudget(HookDeadline.budget, home: place.home)
+        #expect(budget == .milliseconds(4_500))
+        // UndoHookPoint gives a copy the budget less its reply margin.
+        #expect(budget - UndoHookPoint.replyMargin <= .milliseconds(2_000))
+        #expect(ObserveAll.hookBudget(HookDeadline.budget, home: nil) == HookDeadline.budget)
+    }
+
     @Test("GuardConfig reads exactly guard.observe = all, and its date")
     func configParse() {
         let on = GuardConfig(jsonData: Data(#"{"guard":{"observe":"all","observe_since":"2026-12-18T18:40:00Z"}}"#.utf8))
@@ -139,6 +175,14 @@ struct ObserveAllTests {
         func apply(_ command: String, config: String) async -> EvaluationResult {
             write(config: config)
             return await GatedEvaluate().apply(
+                command: ShellCommand(rawValue: command), cwd: cwd, home: home,
+                grants: EphemeralAllowOnceTable(), now: ObserveAllTests.now,
+                allowlist: { .empty }, host: .hook(.claude))
+        }
+
+        /// `apply` with the config file left as it is.
+        func run(_ command: String) async -> EvaluationResult {
+            await GatedEvaluate().apply(
                 command: ShellCommand(rawValue: command), cwd: cwd, home: home,
                 grants: EphemeralAllowOnceTable(), now: ObserveAllTests.now,
                 allowlist: { .empty }, host: .hook(.claude))

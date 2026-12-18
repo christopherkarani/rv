@@ -228,7 +228,7 @@ enum HookDaemonFallback {
 /// symlink) owned by this uid, not group- or world-writable, at most
 /// `configMaxBytes`, and selects observe for `host`.
 enum HookObserveFallback {
-    static let configMaxBytes = 1024 * 1024
+    static let configMaxBytes = ObserveAllSwitch.configMaxBytes
 
     /// Same sentence as the C constant (pinned by HookDaemonFallbackTests).
     static let message =
@@ -250,19 +250,7 @@ enum HookObserveFallback {
     }
 
     static func ownerConfig(configFile: String, managedDirectory: String) -> Data? {
-        var info = stat()
-        guard lstat(managedDirectory, &info) != 0, errno == ENOENT else { return nil }
-        let fd = open(configFile, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return nil }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard fstat(fd, &info) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              info.st_uid == getuid(),
-              (info.st_mode & mode_t(S_IWGRP | S_IWOTH)) == 0,
-              info.st_size >= 0, info.st_size <= configMaxBytes,
-              let data = try? handle.readToEnd(), data.count == Int(info.st_size)
-        else { return nil }
-        return data
+        ObserveAllSwitch.ownerConfig(configFile: configFile, managedDirectory: managedDirectory)
     }
 
     static func applies(configFile: String, managedDirectory: String, host: HookHost) -> Bool {
