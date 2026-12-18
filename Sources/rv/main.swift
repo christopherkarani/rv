@@ -32,6 +32,14 @@ enum RVEntry {
                 environment: ProcessInfo.processInfo.environment)
             return
         }
+        // `rv help nosuch` names no page: say so, as `rv nosuch` does,
+        // instead of showing the home page and exiting 0.
+        if let unknown = HelpDispatch.unknownTopic(
+            arguments: args, environment: ProcessInfo.processInfo.environment, stderrIsTTY: isatty(STDERR_FILENO) == 1)
+        {
+            FileHandle.standardError.write(Data(unknown.utf8))
+            exit(ExitStatus.usage.rawValue)
+        }
         if HelpDispatch.tryEmit(arguments: args) {
             return
         }
@@ -52,6 +60,8 @@ enum RVEntry {
             if refusal.text.isEmpty == false { handle.write(Data((refusal.text + "\n").utf8)) }
             exit(refusal.code)
         }
-        await RV.main(args)
+        let code = await CLIErrorRender.main(
+            args, environment: ProcessInfo.processInfo.environment, stderrIsTTY: isatty(STDERR_FILENO) == 1)
+        exit(code)
     }
 }

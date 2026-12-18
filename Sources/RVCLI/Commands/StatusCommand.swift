@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVHistory
+import RVHooks
 import RVIsolation
 import RVPolicy
 import RVPresentation
@@ -119,7 +120,8 @@ enum StatusRun {
         let what: String
         switch record.tool {
         case .bash:
-            what = DisplayedText.field(record.ruleID.rawValue)
+            // The harm the stop card leads with, not the rule id (N15).
+            what = DisplayedText.field(statusHarm(record.ruleID) ?? record.ruleID.rawValue)
         case .file:
             what = record.tool.rawValue + " " + DisplayedText.field(record.path)
         }
@@ -130,6 +132,17 @@ enum StatusRun {
             isJudgeNote: record.observed && record.category == .pack(.coreJudge),
             what: what
         )
+    }
+
+    /// What a stop of `rule` would have done, in the stop card's words:
+    /// the pack or rv's own harm, or rv's reason for a command it could
+    /// not judge. Nil for a rule that names no harm (its id is shown).
+    static func statusHarm(_ rule: RuleID) -> String? {
+        if let harm = StopVoice.live.advice(rule)?.harm { return harm }
+        let id = rule.rawValue
+        if id.hasSuffix("selfProtection") || id.hasSuffix(":home-rv-config") { return "touches rv's own files" }
+        if id.hasPrefix("rv.indeterminate") { return "runs something rv can't read" }
+        return nil
     }
 
     /// The console counts as connected once audit forwarding is installed

@@ -1,12 +1,17 @@
 import ArgumentParser
 import Foundation
+import RVDomain
 import RVPolicy
 
 enum CommandInvocation {
     static func emit(kind: CLIKind, commandParts: [String], format: FormatFlags) async throws {
         let raw = commandParts.joined(separator: " ")
         guard !raw.isEmpty else {
-            throw ValidationError("missing command")
+            let program = CommandVocabulary.program
+            let verb = kind.isExplain ? "why" : "test"
+            throw CLIUsageError(
+                "\(program) \(verb) needs the command to judge, in quotes",
+                examples: ["\(program) \(verb) 'git reset --hard'"])
         }
         let ctx = CommandContext.current(
             command: kind == .explain ? "explain" : "test",

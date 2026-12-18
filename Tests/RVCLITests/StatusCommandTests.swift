@@ -238,7 +238,9 @@ struct StatusCommandTests {
             timestamp: Self.now, host: .hook(.codex), tool: .bash, ruleID: RuleID(rawValue: "core.git:reset-hard")!,
             category: .pack(.coreGit), path: ""
         ))
-        #expect(bash == StatusEvent(time: Self.now, agent: "codex", stopped: true, what: "core.git:reset-hard"))
+        // The stop card's harm, not the rule id (N15); still never argv.
+        #expect(bash == StatusEvent(
+            time: Self.now, agent: "codex", stopped: true, what: "throws away changes you haven't committed"))
         let judge = StatusRun.event(DenialLedgerRecord(
             timestamp: Self.now, host: .hook(.claude), tool: .bash, ruleID: RuleID(rawValue: "core.judge:laya-block")!,
             category: .pack(.coreJudge), path: "", observed: true
