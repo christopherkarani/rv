@@ -112,8 +112,13 @@ public struct DoctorGlanceRenderer: Sendable {
     }
 
     /// `  This week 3 things broke, rv fixed all 3 itself`, the count grey.
+    /// The verdict already counts what needs the person now, so the week
+    /// line leaves out its "wait on you" (18 Dec: "2 things need you" over
+    /// "11 wait on you", counting problems that had gone away).
     static func weekLine(_ week: DoctorWeekSummary, ink: Ink) -> String {
-        "  This week " + ink.detail(week.line)
+        var past = week
+        past.waiting = 0
+        return "  This week " + ink.detail(past.line)
     }
 
     // MARK: - The verdict
