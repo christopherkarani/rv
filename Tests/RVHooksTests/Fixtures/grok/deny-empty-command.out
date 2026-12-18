@@ -1,1 +1,1 @@
-{"decision":"deny","reason":"✕ Stopped   (rv.hook/no-command)\nwhy     the shell hook carried no command\nwho     ask your user to run  rv doctor","next":"ask your user to run  rv doctor"}
+{"decision":"deny","reason":"✕ Stopped · the request carried no command, so nothing ran\nDon't retry it yet. Ask your user to run  rv doctor.","next":"rv doctor  finds and fixes it"}

@@ -7,12 +7,18 @@ import RVTheme
 import RVTUI
 
 public enum CLIKind: Equatable, Sendable {
+    /// `rv test`: the card.
     case test
+    /// `rv test --explain`: the full frame.
     case testExplain
+    /// `rv why`: the card.
     case explain
+    /// `rv why … --all`: the full frame.
+    case explainAll
 
-    var exitsZeroOnDeny: Bool { self == .explain }
-    var usesExplainFrame: Bool { self != .test }
+    var exitsZeroOnDeny: Bool { self == .explain || self == .explainAll }
+    var usesExplainFrame: Bool { self == .testExplain || self == .explainAll }
+    var isExplain: Bool { self == .explain || self == .explainAll }
 }
 
 public struct CLIResult: Equatable, Sendable {
@@ -119,14 +125,17 @@ public enum CommandRun {
         now: Date = Date(),
         home: HomeDirectory? = HomeDirectory.process()
     ) async throws -> CLIResult {
+        let started = ContinuousClock.now
         let verdict = await LiveEvaluateWorld(home: home, store: store, clock: { now }).peekVerdict(
             command: ShellCommand(rawValue: raw),
             cwd: cwd
         )
-        let alsoMatches = kind == .explain
+        let took = started.duration(to: .now)
+        let elapsed = Double(took.components.seconds) + Double(took.components.attoseconds) / 1e18
+        let alsoMatches = kind.isExplain
             ? ExplainTypedRules.matches(result: verdict.shown, command: ShellCommand(rawValue: raw), cwd: cwd, home: home)
             : []
-        let offPacks = kind == .explain
+        let offPacks = kind.isExplain
             ? ExplainOffPacks.hits(result: verdict.shown, command: ShellCommand(rawValue: raw), home: home)
             : []
         return try render(
@@ -136,7 +145,9 @@ public enum CommandRun {
             probe: probe,
             requested: requested,
             alsoMatches: alsoMatches,
-            offPacks: offPacks
+            offPacks: offPacks,
+            cwd: cwd,
+            elapsed: elapsed
         )
     }
 
@@ -210,7 +221,9 @@ public enum CommandRun {
         probe: ThemeProbe,
         requested: RequestedMode,
         alsoMatches: [ExplainAlsoMatch] = [],
-        offPacks: [ExplainOffPack] = []
+        offPacks: [ExplainOffPack] = [],
+        cwd: WorkingDirectory? = nil,
+        elapsed: Double? = nil
     ) throws -> CLIResult {
         let result = verdict.shown
         // Watched: enforce's authorization of the would-be verdict, as the
@@ -238,6 +251,12 @@ public enum CommandRun {
             )
         }
 
+        guard kind.usesExplainFrame else {
+            let lines = WhyCard.render(
+                result: result, observed: authorization, command: command, cwd: cwd, elapsed: elapsed,
+                palette: palette)
+            return CLIResult(stdout: PrettyWriter.join(lines), exitCode: exitCode)
+        }
         var explain = explainViewModel(
             from: result,
             command: command,
@@ -247,12 +266,7 @@ public enum CommandRun {
         // The person's own rules that also match, which a pack deny hides.
         explain.alsoMatches = alsoMatches
         explain.offPacks = offPacks
-        let lines = kind.usesExplainFrame
-            ? ExplainRenderer().render(explain, palette: palette)
-            : TestRenderer().render(
-                testViewModel(from: result, command: command, columns: probe.columns, observed: authorization),
-                palette: palette
-            )
+        let lines = ExplainRenderer().render(explain, palette: palette)
         return CLIResult(stdout: PrettyWriter.join(lines), exitCode: exitCode)
     }
 
@@ -269,7 +283,7 @@ public enum CommandRun {
         // emits `rv.explain.v1`. `rv test` / `rv test --explain` keep `rv.test.v1`.
         let text: String
         switch kind {
-        case .explain:
+        case .explain, .explainAll:
             var model = explainViewModel(
                 from: result,
                 command: command,

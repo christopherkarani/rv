@@ -6,13 +6,12 @@
 
 /* One shape for every stop (North Star B1), as the Swift hook prints it:
  *
- *     ✕ Stopped   (rv.hook/unreachable)
- *     why     rv's daemon was down, so this command was stopped.
- *     again   rv is restarting itself. Run the same command again in about 5 seconds.
- *     who     ask Chris to run  rv doctor
+ *     ✕ Stopped · rv wasn't running, so nothing ran
+ *     rv is restarting itself. Run the same command again in about 5 seconds. If it stops again, ask Chris to run  rv doctor.
  *
- * Only a down or slow rvd gets the `again` line: it is still a stop (fail
- * closed), but the agent learns the stop is temporary and retries, while
+ * The rule id is never printed (it rides in the host JSON's `rule` field
+ * only). Only a down or slow rvd gets the retry sentence: it is still a
+ * stop (fail closed), but the agent learns the stop is temporary and retries, while
  * rvd's supervisor (launchd KeepAlive, systemd Restart=) brings it back.
  * The rule, why and fix constants hold no quote, backslash or control byte
  * (pinned by hook_fallback_test); the composed text is JSON-escaped before
@@ -31,19 +30,19 @@ static const char kRetryAgain[] =
     "rv is restarting itself. Run the same command again in about 5 seconds.";
 
 static const struct RvFailureText kInputText = {
-    "rv.hook/input", "rv could not read this hook request", kDoctor};
+    "rv.hook/input", "rv couldn't read this request, so nothing ran", kDoctor};
 static const struct RvFailureText kUnreachableText = {
-    "rv.hook/unreachable", "rv's daemon was down, so this command was stopped.", kDoctor};
+    "rv.hook/unreachable", "rv wasn't running, so nothing ran", kDoctor};
 static const struct RvFailureText kTimeoutText = {
-    "rv.hook/timeout", "rv's daemon was slow, so this command was stopped.", kDoctor};
+    "rv.hook/timeout", "rv was too slow to answer, so nothing ran", kDoctor};
 static const struct RvFailureText kConnectionText = {
-    "rv.hook/connection", "rv lost its daemon before a verdict", kDoctor};
+    "rv.hook/connection", "rv lost its connection before it answered", kDoctor};
 static const struct RvFailureText kUntrustedText = {
-    "rv.hook/untrusted", "rv's daemon failed its identity check", kRestart};
+    "rv.hook/untrusted", "rv's background service failed its identity check", kRestart};
 static const struct RvFailureText kProtocolText = {
-    "rv.hook/protocol", "rv's daemon sent a reply rv cannot read", kRestart};
+    "rv.hook/protocol", "rv's background service sent a reply rv can't read", kRestart};
 static const struct RvFailureText kStoppedText = {
-    "rv.hook/stopped", "rvd stopped or crashed after it last ran", kRestart};
+    "rv.hook/stopped", "rv's background service stopped or crashed", kRestart};
 
 /* `OwnerName.fallback` in RVDomain. */
 static const char kOwnerFallback[] = "your user";
@@ -194,11 +193,11 @@ int rv_hook_stop_text(enum RvHookFailure failure, const char *owner, char *out, 
         snprintf(name, sizeof name, "%s", kOwnerFallback);
     }
     if (rv_hook_failure_again(failure) != NULL) {
-        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nagain   %s\nwho     ask %s to run  %s",
-                     text->rule, text->why, rv_hook_failure_again(failure), name, text->fix);
+        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.",
+                     text->why, rv_hook_failure_again(failure), name, text->fix);
     } else {
-        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nwho     ask %s to run  %s",
-                     text->rule, text->why, name, text->fix);
+        n = snprintf(out, cap, "\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.",
+                     text->why, name, text->fix);
     }
     return n >= 0 && (size_t)n < cap ? 0 : -1;
 }
