@@ -188,3 +188,25 @@ func maskGitConfigAssignment(_ decoded: String) -> String? {
     let valueCount = decoded.distance(from: decoded.index(after: equals), to: decoded.endIndex)
     return prefix + String(repeating: " ", count: max(valueCount, 1))
 }
+
+/// A head that names rv itself in plain text (`rv`, `~/.local/bin/rv`,
+/// `.build/debug/rv`). A dynamic head (`$B/rv`) may expand to any program,
+/// so it never counts.
+func isLiteralRVHead(_ head: String) -> Bool {
+    basename(head) == "rv" && head.contains(where: { "$`\\\"'*?[{".contains($0) }) == false
+}
+
+/// rv subcommands whose operands are a command rv only reads and judges,
+/// never runs: `rv test`, `rv why`, `rv explain`.
+func isRVCommandReadingSubcommand(_ word: String) -> Bool {
+    word == "test" || word == "why" || word == "explain"
+}
+
+public enum RVSelfInvocation {
+    /// True when `argv` is `rv test|why|explain …` with a literal rv head:
+    /// the rest is a command rv judges as text and never runs.
+    public static func onlyReadsCommand(_ argv: [String]) -> Bool {
+        guard argv.count >= 2, let head = argv.first, isLiteralRVHead(head) else { return false }
+        return isRVCommandReadingSubcommand(argv[1])
+    }
+}

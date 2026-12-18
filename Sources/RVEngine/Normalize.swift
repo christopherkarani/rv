@@ -82,6 +82,11 @@ func applyRoleAwareQuotesDetailed(
     // P10e9: sed's positional script (first operand unless `-e`/`-f` gave it)
     // masks like a grep pattern; file operands stay visible for the parser.
     var sedScriptPending = false
+    // `rv test|why|explain CMD`: rv only reads CMD, so its words are data
+    // like echo's (`rvReadsCommand`). Only a literal head counts: a dynamic
+    // one (`$B/rv`) may be any program.
+    var rvSubcommandPending = false
+    var rvReadsCommand = false
     let unquotedDataMaskSafe = tokens.contains { tokenHasShellMeta($0.lexeme) } == false
 
     // The tokenizer splits on blanks only, so a separator glued to a word
@@ -98,6 +103,8 @@ func applyRoleAwareQuotesDetailed(
         pendingGitConfigArg = false
         wrapperSeek = .none
         sedScriptPending = false
+        rvSubcommandPending = false
+        rvReadsCommand = false
     }
 
     for index in tokens.indices {
@@ -111,6 +118,7 @@ func applyRoleAwareQuotesDetailed(
             case nil: commandBase = basename(head)
             }
             sedScriptPending = (commandBase == "sed")
+            rvSubcommandPending = isLiteralRVHead(head)
             continue
         }
         if tokens[index].wasAnsiC,
@@ -161,6 +169,8 @@ func applyRoleAwareQuotesDetailed(
             pendingGitConfigArg = false
             wrapperSeek = .none
             sedScriptPending = false
+            rvSubcommandPending = false
+            rvReadsCommand = false
             continue
         }
 
@@ -169,12 +179,26 @@ func applyRoleAwareQuotesDetailed(
                 if let command = next {
                     commandBase = command
                     sedScriptPending = (command == "sed")
+                    rvSubcommandPending = isLiteralRVHead(decoded)
                 }
                 continue
             }
             commandBase = basename(decoded)
             sedScriptPending = (commandBase == "sed")
+            rvSubcommandPending = isLiteralRVHead(decoded)
             continue
+        }
+
+        if rvSubcommandPending {
+            // rv's first word picks the subcommand; a flag before it, or a
+            // quoted or substituted word, ends the seek with nothing masked.
+            rvSubcommandPending = false
+            if tokens[index].wasQuoted == false, tokens[index].containsInlineCode == false,
+               decoded.hasPrefix("-") == false
+            {
+                rvReadsCommand = isRVCommandReadingSubcommand(decoded)
+                continue
+            }
         }
 
         if commandBase == "git", gitSubcommand == nil {
@@ -301,7 +325,7 @@ func applyRoleAwareQuotesDetailed(
 
         if unquotedDataMaskSafe,
            revealed == false,
-           isAllArgsData(commandBase),
+           isAllArgsData(commandBase) || rvReadsCommand,
            token.containsInlineCode == false,
            token.isRedirectStructural == false
         {
@@ -318,7 +342,7 @@ func applyRoleAwareQuotesDetailed(
            shouldMaskQuotedData(
                command: commandBase,
                gitSubcommand: gitSubcommand,
-               pendingDataFlag: pendingDataFlag,
+               pendingDataFlag: pendingDataFlag || rvReadsCommand,
                gitGrepPatternPending: gitGrepPatternPending,
                sedScriptPending: sedScriptPending
            )

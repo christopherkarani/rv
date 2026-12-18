@@ -166,7 +166,7 @@ enum ObserveFloor {
         _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context
     ) -> Ruling {
         let budget = checkBudget(context)
-        let set = observeTexts(command)
+        let set = programTexts(command)
         guard set.exhausted == false else { return .enforce(unanalyzable(result, .tooLong)) }
         // The process table is read at most once per command, however many
         // texts hold a literal-pid `kill`.
@@ -212,6 +212,31 @@ enum ObserveFloor {
         return .observed
     }
 
+    /// The texts the floor reads in `command`. An interpreter's heredoc
+    /// program the unwrap judged whole (`interpreterHeredocProgram`) is
+    /// read as the commands its effects peel to, not as shell: its string
+    /// literals (`s.replace("a()", "b({ x: 1 })")`) are no commands, and
+    /// any way it has to run one peels to that command or leaves the
+    /// program unjudged. The command as written is still what rv's own
+    /// protection reads.
+    static func programTexts(_ command: ShellCommand) -> (texts: [ObserveTexts.Text], opaque: Bool, exhausted: Bool) {
+        guard interpreterHeredocProgram(command.rawValue) != nil else {
+            let set = observeTexts(command)
+            return (set.texts, set.opaque, set.exhausted)
+        }
+        let blanked = observeTexts(ShellCommand(rawValue: blankingInterpreterHeredocProgram(command.rawValue)))
+        var texts = blanked.texts
+        var opaque = blanked.opaque
+        var exhausted = blanked.exhausted
+        if case .complete(let unwrapped) = unwrapCommand(command), unwrapped.layers.isEmpty == false {
+            let peeled = observeTexts(unwrapped.command)
+            texts += peeled.texts
+            opaque = opaque || peeled.opaque
+            exhausted = exhausted || peeled.exhausted
+        }
+        return (texts, opaque, exhausted)
+    }
+
     /// The commands read on their own for a catastrophe, once each and
     /// never the whole command again: for the command and for each shell
     /// or `eval` payload in it (`ObserveShellPayloads`, which reads the
@@ -221,6 +246,25 @@ enum ObserveFloor {
     /// outer segments as written. nil: the budget ran out while reading.
     static func catastropheSegments(_ command: ShellCommand, inTime: () -> Bool) -> [String]? {
         func nonEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        // An interpreter's heredoc program (`cd x && python3 - <<'EOF' …
+        // EOF`) is one segment with its body, plus every command its
+        // effects peel to: its lines are no shell commands, and the
+        // header cut from its body reads as a program rv cannot see.
+        if let program = interpreterHeredocProgram(command.rawValue) {
+            var segments: [String] = []
+            if program.head.isEmpty == false {
+                guard let before = catastropheSegments(ShellCommand(rawValue: program.head), inTime: inTime)
+                else { return nil }
+                segments = [program.head] + before
+            }
+            if program.program != command.rawValue { segments.append(program.program) }
+            if case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: program.program)),
+               unwrapped.layers.isEmpty == false {
+                segments += shellChainSegments(unwrapped.command.rawValue, keepingGroups: true).filter(nonEmpty)
+            }
+            var seen: Set<String> = [command.rawValue]
+            return segments.filter { seen.insert($0).inserted }
+        }
         var seen: Set<String> = [command.rawValue]
         var segments: [String] = []
         for text in [command.rawValue] + ObserveShellPayloads.payloads(command.rawValue) {

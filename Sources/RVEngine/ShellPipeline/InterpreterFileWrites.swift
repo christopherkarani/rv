@@ -363,7 +363,7 @@ private func nodeFsUseIsUnmodeled(_ code: String) -> Bool {
     let residue = nodeFsResidue(code)
     return matches(residue, pattern: #"(?<![\w$])(?:fs|promises)(?![\w$])"#)
         || matches(residue, pattern: nodeFsModule)
-        || matches(residue, pattern: #"\bimport\b"#)
+        || matches(withoutPlainImports(residue), pattern: #"\bimport\b"#)
         // A writer name used as a value (`const w = writeFileSync`). It only
         // matters once the fs module is in play: `{open: true}` is data.
         || (matches(code, pattern: nodeFsModule + #"|(?<![\w$])(?:fs|promises)(?![\w$])"#)
@@ -371,6 +371,22 @@ private func nodeFsUseIsUnmodeled(_ code: String) -> Bool {
                 maskingLiteralsAndComments(residue, language: .node),
                 pattern: #"(?<![\w$])(?:\#(nodeWriterNames))(?![\w$])(?!\s*\()"#
             ))
+}
+
+/// Node modules whose import hands a program file, process or code
+/// powers the writer scan does not model.
+private let nodeUnmodeledModules =
+    #"(?:node:)?(?:fs|fs/promises|child_process|vm|module|worker_threads|inspector|cluster|repl|v8|wasi|process)"#
+
+/// `code` with each static ES import of a literal module the scan treats
+/// like a literal `require` (`import {z} from "zod"`, `import "./x.js"`)
+/// removed. An import of `fs`, `child_process` and the like stays, so it
+/// still reads as unmodeled.
+private func withoutPlainImports(_ code: String) -> String {
+    let specifier = #"(['"])(?!"# + nodeUnmodeledModules + #"\1)[^'"\\\n]+\1"#
+    let clause = #"(?:[\w$]+\s*,?\s*)?(?:\{[^{}]*\}|\*\s*as\s+[\w$]+)?"#
+    let pattern = #"(?<![\w$.])import\s*"# + clause + #"\s*(?:from\s*)?"# + specifier + #"\s*;?"#
+    return code.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
 }
 
 func nodeFileWrites(_ code: String) -> InterpreterWrites {

@@ -175,8 +175,13 @@ enum LeanStops {
         // A chain whose first command a plain launcher runs (`nohup a > log
         // 2>&1 & b`) reads as that launcher around the compound: its
         // segments decide, as for any compound.
+        // So does a chain with an interpreter program the unwrap read
+        // through (`cd x && python3 - <<'EOF' … EOF`, `cd x; perl -pi -e
+        // 's/a/b/' f`): each segment is read on its own, and so is each
+        // command the program peels to.
         let compound = result.analysis.innermost == .unknown
-            && result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout].contains($0) }
+            && (result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout].contains($0) }
+                || result.analysis.wrappers.allSatisfy { [.python, .node, .ruby, .perl].contains($0) })
         if compound == false, wholeCut == false { return nil }
         guard let segmentVerdict else { return nil }
         // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
@@ -200,7 +205,7 @@ enum LeanStops {
             guard let tracked = trackedWritesOnly(
                 command, cwd: cwd, home: home, cleanedTemporary: temporary.flatMap(\.targets))
             else { return nil }
-            cutSegment = cutSegment || (tracked && result.analysis == .unknown && isWriteRule(deny.ruleID))
+            cutSegment = cutSegment || (tracked && (result.analysis == .unknown || compound) && isWriteRule(deny.ruleID))
         }
         for segment in segments {
             if temporary.contains(where: { $0.segment == segment }) {

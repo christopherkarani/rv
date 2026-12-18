@@ -73,7 +73,7 @@ private func peelPayloadWrapper(_ consumer: String, cwd: WorkingDirectory?) -> P
     case .bash, .sh, .zsh:
         return peelShellDashC(tokens, kind: kind, cwd: cwd)
     case .python, .node, .ruby:
-        return peelInterpreterProgramFlag(tokens, kind: kind)
+        return peelInterpreterProgramFlag(tokens, kind: kind, cwd: cwd)
     default:
         return nil
     }
@@ -123,7 +123,14 @@ private func peelShellDashC(
     return nil
 }
 
-private func peelInterpreterProgramFlag(_ tokens: [ShellPipeline.Token], kind: WrapperKind) -> Peel? {
+/// `producer | python3 -c 'PROG'` (or `node -e`, `ruby -e`): stdin is
+/// PROG's data, not its program. PROG is judged like a captured payload,
+/// and only when it cannot run what it reads (`exec(sys.stdin.read())`,
+/// `pickle.load`, `eval`). A script operand before the flag, an attached
+/// or expanding payload, or an unknown option stays `.limited`.
+private func peelInterpreterProgramFlag(
+    _ tokens: [ShellPipeline.Token], kind: WrapperKind, cwd: WorkingDirectory?
+) -> Peel? {
     let flags: Set<String>
     switch kind {
     case .python:
@@ -136,10 +143,12 @@ private func peelInterpreterProgramFlag(_ tokens: [ShellPipeline.Token], kind: W
         return nil
     }
     var index = 1
+    var operandSeen = false
     while index < tokens.count {
         let token = tokens[index].lexeme
         if flags.contains(token) {
-            return .limited(kind)
+            guard operandSeen == false, index + 1 < tokens.count else { return .limited(kind) }
+            return peelStdinFedProgram(tokens[index + 1], kind: kind, cwd: cwd)
         }
         if kind == .ruby, token.hasPrefix("-e"), token.hasPrefix("--") == false, token.count > 2 {
             return .limited(kind)
@@ -147,9 +156,48 @@ private func peelInterpreterProgramFlag(_ tokens: [ShellPipeline.Token], kind: W
         if kind == .node, token.hasPrefix("--eval=") || token.hasPrefix("--print=") {
             return .limited(kind)
         }
+        if operandSeen == false, isSinkArgFlag(token, kind: kind) {
+            index += 2
+            continue
+        }
+        if token.hasPrefix("-") == false || token == "-" { operandSeen = true }
         index += 1
     }
     return nil
+}
+
+private func peelStdinFedProgram(_ payload: ShellPipeline.Token, kind: WrapperKind, cwd: WorkingDirectory?) -> Peel {
+    guard payload.wasQuoted, payload.lexeme.contains("$") == false, payload.lexeme.contains("`") == false,
+          programRunsItsInput(payload.lexeme, kind: kind) == false,
+          let extract = interpreterExtractor(kind)
+    else { return .limited(kind) }
+    return interpreterPeel(extract(payload.lexeme), kind: kind, cwd: cwd)
+}
+
+/// Program text that can turn data it reads into code. Over-broad on
+/// purpose: a word in a string literal counts too.
+func programRunsItsInput(_ program: String, kind: WrapperKind) -> Bool {
+    let words: [String]
+    switch kind {
+    case .python:
+        words = ["exec", "eval", "compile", "pickle", "cPickle", "_pickle", "read_pickle", "allow_pickle",
+                 "marshal", "shelve", "dill", "cloudpickle", "jsonpickle", "joblib", "torch", "yaml", "codeop",
+                 "pdb", "runpy", "importlib", "__import__", "getattr", "setattr", "globals", "locals",
+                 "breakpoint", "ctypes"]
+        if matches(program, pattern: #"\bimport\s+code\b|\bfrom\s+code\s+import\b"#) { return true }
+    case .node:
+        words = ["eval", "Function", "vm", "import", "require", "setTimeout", "setInterval", "setImmediate",
+                 "execScript", "WebAssembly", "Worker", "child_process", "dlopen", "binding", "Module",
+                 "_load", "constructor", "inspector"]
+    case .ruby:
+        words = ["eval", "instance_eval", "class_eval", "module_eval", "binding", "send", "public_send",
+                 "Marshal", "YAML", "Psych", "load", "require", "system", "exec", "spawn", "syscall", "IO", "open",
+                 "Kernel", "ObjectSpace"]
+        if program.contains("`") || program.contains("%x") { return true }
+    default:
+        return true
+    }
+    return containsAnyWord(program, words)
 }
 
 private func peelStdinExecuting(

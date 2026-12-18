@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// File-write / print heredocs are data. Executing sinks keep the body so
 /// `cat <<EOF | bash` stays a pin true-positive.
@@ -17,12 +18,17 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     if peelExecutingSink(text, workingDirectory: nil) != nil {
         return (text, [])
     }
+    // The same program at the end of a chain runs its body too.
+    if let split = chainHeredocTail(text), peelExecutingSink(split.tail, workingDirectory: nil) != nil {
+        return (text, [])
+    }
     guard let range = heredoc.bodyRange else {
         return (text, [])
     }
     // A script the command writes and then runs (`cat > x.sh <<EOF … EOF
     // bash x.sh`) is commands: its body stays visible.
-    if runsWrittenFile(header: heredoc.header, after: String(text[range.upperBound...])) {
+    if runsWrittenFile(header: heredoc.header, after: String(text[range.upperBound...]),
+                       body: String(text[range]), delimiterQuoted: heredoc.delimiterQuoted) {
         return (text, [])
     }
     let body = String(text[range])
@@ -32,6 +38,16 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     // substitution while the body's data never sits in command position.
     let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
     return (text.replacingCharacters(in: range, with: blanked), [body])
+}
+
+/// `text` with a quoted heredoc body blanked when an interpreter reads it
+/// as its own program (`python3 - <<'EOF'`) and the unwrap judged that
+/// program (data only, or the files it writes). Its lines are Python, not
+/// shell: `print(d[0])` is no command, and must not read as a glob head.
+package func blankingInterpreterHeredocProgram(_ text: String) -> String {
+    guard interpreterHeredocProgram(text) != nil, let range = locateHeredoc(text)?.bodyRange
+    else { return text }
+    return text.replacingCharacters(in: range, with: String(repeating: " ", count: text[range].count))
 }
 
 /// Most substitutions read out of one heredoc body; past it the body is

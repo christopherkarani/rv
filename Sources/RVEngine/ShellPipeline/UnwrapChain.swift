@@ -14,7 +14,16 @@ extension ShellPipeline {
         depth: Int,
         layers: [WrapperKind]
     ) -> UnwrapOutcome? {
-        let segments = splitSegments(maskNonExecutingHeredocBodies(text))
+        // A chain that ends in a heredoc-fed program (`cd dir; python3 -
+        // <<'EOF' … EOF`): that last segment keeps its body, so the
+        // program is judged as it would be alone instead of losing its
+        // body to the split.
+        let segments: [String]
+        if let split = chainHeredocTail(text) {
+            segments = splitSegments(maskNonExecutingHeredocBodies(split.head)) + [split.tail]
+        } else {
+            segments = splitSegments(maskNonExecutingHeredocBodies(text))
+        }
         // A single segment still differs from the text when a head was
         // stripped (`time sudo rm -r ~`), so its wrappers peel too.
         guard segments.count > 1 || segments.first != text else { return nil }
@@ -94,4 +103,69 @@ func peeledSegments(_ segment: String) -> [String] {
         return [segment]
     }
     return splitSegments(unwrapped.command.rawValue)
+}
+
+/// `text` cut before its last chain segment when that segment feeds a
+/// quoted heredoc and nothing follows the terminator line (`cd dir;
+/// python3 - <<'EOF' … EOF`): the head, and the segment with its body,
+/// both verbatim. Nil when the body cannot be placed, the delimiter is
+/// unquoted (the shell expands the body), the segment the split yields
+/// is not the header's literal tail, an earlier segment holds a heredoc
+/// too, or the segment is a pipe's right side.
+func chainHeredocTail(_ text: String) -> (head: String, tail: String)? {
+    guard let heredoc = locateHeredoc(text), heredoc.delimiterQuoted,
+          let range = heredoc.bodyRange
+    else { return nil }
+    let after = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+    guard after.isEmpty == false, after.contains(where: \.isWhitespace) == false else { return nil }
+    let header = String(heredoc.header.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
+    let segments = splitSegments(header)
+    guard segments.count > 1,
+          let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+          last.contains("<<"), header.hasSuffix(last),
+          segments.dropLast().allSatisfy({ $0.contains("<<") == false })
+    else { return nil }
+    let cut = header.count - last.count
+    let head = String(text.prefix(cut))
+    let headEnd = head.reversed().drop(while: { $0 == " " || $0 == "\t" })
+    guard let separator = headEnd.first, separator == ";" || separator == "\n"
+            || (separator == "&" && headEnd.dropFirst().first == "&")
+            || (separator == "|" && headEnd.dropFirst().first == "|")
+    else { return nil }
+    return (head, String(text.dropFirst(cut)))
+}
+
+/// An interpreter fed its program by a quoted heredoc, alone or as the
+/// last segment of a chain (`cd dir && python3 - <<'EOF' … EOF`), that
+/// the unwrap judges whole: it reads only (`.notWrapper`) or its effects
+/// peel to shell (`tee -- file`). `head` is the chain before it without
+/// its trailing separator (empty when alone); `program` is the segment
+/// with its body, verbatim. Its body lines are the interpreter's, not
+/// commands of their own. Nil for a shell fed a heredoc (its lines are
+/// commands), a program rv cannot judge, or text after the terminator.
+public func interpreterHeredocProgram(_ text: String) -> (head: String, program: String)? {
+    let split: (head: String, tail: String)
+    if let chained = chainHeredocTail(text) {
+        split = chained
+    } else if let heredoc = locateHeredoc(text), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
+              splitSegments(heredoc.header).count == 1 {
+        let after = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        guard after.isEmpty == false, after.contains(where: \.isWhitespace) == false else { return nil }
+        split = ("", text)
+    } else {
+        return nil
+    }
+    switch peelExecutingSink(split.tail, workingDirectory: nil) {
+    case .notWrapper?:
+        break
+    case .next(_, let kind, _)? where kind == .python || kind == .node || kind == .ruby:
+        break
+    default:
+        return nil
+    }
+    var head = Substring(split.head)
+    while let last = head.last, last == " " || last == "\t" || last == "\n" || last == ";" || last == "&" || last == "|" {
+        head.removeLast()
+    }
+    return (String(head), split.tail)
 }
