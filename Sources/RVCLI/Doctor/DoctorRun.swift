@@ -389,8 +389,9 @@ enum DoctorRun {
                 now: environment.now)
         }
         if let more = environment.more {
-            model.checks = DoctorMoreChecks.checks(
-                more(diagnostics, model.judgeEnabled), paths: paths, minimumMacOS: minimumMacOS)
+            let facts = more(diagnostics, model.judgeEnabled)
+            model.checks = DoctorMoreChecks.checks(facts, paths: paths, minimumMacOS: minimumMacOS)
+            if let image = facts.agentImage, image.ready == true { model.agentImageReady = "agent image \(image.version)" }
             let superseded = model.checks.reduce(into: Set<String>()) { $0.formUnion($1.supersedes) }
             model.problems.removeAll { superseded.contains($0.id) }
         }

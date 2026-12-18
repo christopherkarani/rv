@@ -341,6 +341,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var lostHooks: [HookHost] = []
     /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.
     public var checks: [DoctorMoreCheck] = []
+    /// `agent image 2026.12.1` when this rv's agent image is prepared:
+    /// the Boxes row then reads `ready · agent image …` (doctor mockup).
+    public var agentImageReady: String? = nil
     /// The last 7 days of doctor history in one line; nil when nothing broke.
     public var week: DoctorWeekSummary? = nil
     /// rvd's own health log over the last day in one line (`1 hang

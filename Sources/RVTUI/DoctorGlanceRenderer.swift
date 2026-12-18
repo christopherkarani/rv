@@ -59,6 +59,18 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append("")
             lines.append(Self.weekLine(week, ink: ink))
         }
+        lines += Self.findingLines(findings, ink: ink)
+        lines.append("")
+        if model.week != nil {
+            lines.append(ink.hint("What happened:", command: "\(CommandVocabulary.program) doctor history"))
+        }
+        lines.append(ink.hint("Everything:", command: "\(CommandVocabulary.program) doctor --details"))
+        return lines
+    }
+
+    /// Each finding after a blank line: glyph and what, grey body, fixes.
+    static func findingLines(_ findings: [Finding], ink: Ink) -> [String] {
+        var lines: [String] = []
         for finding in findings {
             lines.append("")
             let glyph = finding.fail ? ink.stopped : ink.watched
@@ -73,11 +85,26 @@ public struct DoctorGlanceRenderer: Sendable {
                 lines.append("    " + ink.command(line.command) + (line.note.map { "  " + ink.detail($0) } ?? ""))
             }
         }
-        lines.append("")
-        if model.week != nil {
-            lines.append(ink.hint("What happened:", command: "\(CommandVocabulary.program) doctor history"))
+        return lines
+    }
+
+    /// After a yes and the second pass (the doctor mockup's "Problems
+    /// doctor finds"): not the whole report again. The verdict, unless
+    /// `verdictShown` (`✓ Boxes open again` already said it), then only
+    /// what is left: `One is yours:` and each finding.
+    public func afterFix(_ model: DoctorViewModel, palette: Palette, verdictShown: Bool) -> [String] {
+        let ink = Ink(palette)
+        let findings = Self.findings(model)
+        var lines: [String] = []
+        if verdictShown == false {
+            let time = seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+            lines.append(verdict(model, findings: findings, ink: ink) + time)
         }
-        lines.append(ink.hint("Everything:", command: "\(CommandVocabulary.program) doctor --details"))
+        guard findings.isEmpty == false else { return lines }
+        if lines.isEmpty == false { lines.append("") }
+        lines.append(findings.count == 1 ? "One is yours:" : "\(findings.count) are yours:")
+        // The heading stands in for the first blank line.
+        lines += Self.findingLines(findings, ink: ink).dropFirst()
         return lines
     }
 
@@ -168,6 +195,12 @@ public struct DoctorGlanceRenderer: Sendable {
         if case .summary(let summary) = model.leftovers, summary.parked.isEmpty == false {
             boxes.append(summary.parked.count == 1 ? "1 folder set aside" : "\(summary.parked.count) folders set aside")
         }
+        // Old disk images aren't a problem (the Vercel mockup's seams), so
+        // they are a grey count, never amber; low disk offers to clear them.
+        if case .summary(let summary) = model.leftovers, summary.unattachedImageFiles > 0 {
+            let count = summary.unattachedImageFiles
+            boxes.append(count == 1 ? "1 old disk image" : "\(count) old disk images")
+        }
         let stale = model.boxHelpers?.stale ?? []
         if stale.isEmpty == false {
             let from = stale.count == 1 ? "1 helper from an older rv" : "\(stale.count) helpers from an older rv"
@@ -180,8 +213,11 @@ public struct DoctorGlanceRenderer: Sendable {
         } else if model.checks.contains(where: { $0.row == .boxes && $0.severity == .fail }) {
             let rest = boxes.isEmpty ? "" : " · " + boxes.joined(separator: " · ")
             lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open") + ink.detail(rest))
-        } else if boxes.isEmpty == false {
-            lines.append(row("Boxes", boxes.joined(separator: " · ")))
+        } else if boxes.isEmpty == false || model.agentImageReady != nil {
+            // `ready` only when no Boxes check has something to say.
+            let quiet = model.checks.contains { $0.row == .boxes } == false
+            let ready = model.agentImageReady.flatMap { quiet ? ["ready", $0] : nil } ?? []
+            lines.append(row("Boxes", (ready + boxes).joined(separator: " · ")))
         }
         return lines
     }

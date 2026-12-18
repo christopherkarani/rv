@@ -138,7 +138,9 @@ enum BoxHelperFix {
         let elapsed = started.duration(to: clock.now).components
         let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         let lines = resultLines(report, helpers: helpers, seconds: seconds, ink: Ink(palette), closing: closing)
-        CommandContext.writeStderr(lines.map { $0 + "\n" }.joined())
+        // The mockup indents the lines a yes to closing produced.
+        let indent = closing ? "  " : ""
+        CommandContext.writeStderr(lines.map { indent + $0 + "\n" }.joined())
         return report.allGone
         #else
         return false

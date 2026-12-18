@@ -197,6 +197,37 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("    open ~/.rv-saved-2E521242F740  from 14 Jul"))
     }
 
+    /// The doctor mockup's all-good Boxes row; old disk images are a grey
+    /// count, never a finding.
+    @Test func boxesReadyRowAndOldImagesStayGrey() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.agentImageReady = "agent image 2026.12.1"
+        var lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  Boxes     ready · agent image 2026.12.1"))
+        model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 28))
+        lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  Boxes     ready · agent image 2026.12.1 · 28 old disk images"))
+        #expect(lines[0].hasPrefix("✓ rv is guarding this Mac"))
+    }
+
+    /// After a yes: not the report again, only what is left (the doctor
+    /// mockup's "One is yours:").
+    @Test func afterAFixOnlyWhatIsLeftShows() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
+            unfinished: [DoctorUnfinishedRun(place: "rv_test", path: "~/rv_test")]))
+        let renderer = DoctorGlanceRenderer(machine: "this Mac")
+        let rest = renderer.afterFix(model, palette: colorOffPalette, verdictShown: true)
+        #expect(rest.first == "One is yours:")
+        #expect(rest.contains("  ◐ A box run in rv_test never finished"))
+        #expect(rest.contains("    rv box done ~/rv_test"))
+        #expect(rest.contains { $0.hasPrefix("  rvd") || $0.hasPrefix("  Agents") } == false)
+        let clean = renderer.afterFix(DoctorGlanceRendererTests.healthy, palette: colorOffPalette, verdictShown: false)
+        #expect(clean == ["✓ rv is guarding this Mac"])
+        #expect(renderer.afterFix(DoctorGlanceRendererTests.healthy, palette: colorOffPalette, verdictShown: true).isEmpty)
+    }
+
     @Test func oneFolderSetAsideReadsAsOne() {
         var model = DoctorGlanceRendererTests.healthy
         model.leftovers = .summary(DoctorLeftoversSummary(

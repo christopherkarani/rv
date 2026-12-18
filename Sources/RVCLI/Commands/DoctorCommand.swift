@@ -4,6 +4,7 @@ import RVDomain
 import RVPolicy
 import RVPresentation
 import RVService
+import RVTUI
 import RVTheme
 #if canImport(Darwin)
 import Darwin
@@ -87,6 +88,7 @@ struct Doctor: AsyncParsableCommand {
             if plan.closeHelpers.isEmpty == false {
                 CommandContext.writeStderr(Self.closeQuestion(plan.closeHelpers, palette: palette))
                 if DoctorRepair.accepts(readLine()) {
+                    CommandContext.writeStderr("\n")
                     _ = BoxHelperFix.stop(plan.closeHelpers, palette: palette, closing: true)
                     ran = true
                 }
@@ -114,24 +116,48 @@ struct Doctor: AsyncParsableCommand {
             CommandContext.writeStdout("\n")
             let spinner = motion == nil ? InkSpinner.start("\(DoctorMotion.provingAgain)…", palette: palette) : nil
             motion?.again()
+            let clock = ContinuousClock()
+            let began = clock.now
             let again = await collect()
             spinner?.stop()
             motion?.settle()
             guard let again else { try ctx.failHomeMissing() }
+            let took = began.duration(to: clock.now).components
+            let seconds = Double(took.seconds) + Double(took.attoseconds) / 1e18
             if let home = ctx.home { Self.recordFixes(before: outcome, after: again, home: home) }
+            var opened = false
             if plan.stopHelpers.isEmpty == false || plan.closeHelpers.isEmpty == false, again.boxHelpersClean {
-                CommandContext.writeStderr(Ink(palette).doneLine("Boxes open again") + "\n\n")
+                // The mockup's `✓ Boxes open again [2.6s]`. Its "proved" is
+                // left out: the second pass sees the helpers gone, it
+                // doesn't open a box.
+                CommandContext.writeStderr(Ink(palette).doneLine("Boxes open again", seconds: seconds) + "\n")
+                opened = true
             }
-            show(again)
+            // Only what is left, not the whole report again.
+            if let model = again.model {
+                let rest = DoctorGlanceRenderer(machine: DoctorRun.machine, seconds: seconds)
+                    .afterFix(model, palette: palette, verdictShown: opened)
+                if rest.isEmpty == false {
+                    let text = (opened ? "\n" : "") + PrettyWriter.join(rest)
+                    if motion != nil {
+                        motion?.reveal(text, healthy: false)
+                    } else {
+                        CommandContext.writeStdout(text)
+                    }
+                }
+            } else {
+                show(again)
+            }
             try ctx.emit(stdout: "", stderr: again.stderr, exitCode: again.exitCode)
         }
         show(outcome)
         try ctx.emit(stdout: "", stderr: outcome.stderr, exitCode: outcome.exitCode)
     }
 
-    /// `  Close rv_test's box (its files are kept) and stop the old helper? [Y/n] `.
+    /// `Close rv_test's box (its files are kept) and stop the old helper? [Y/n] `,
+    /// flush left as in the doctor mockup.
     static func closeQuestion(_ helpers: [DoctorBoxHelper], palette: Palette) -> String {
-        "\n  \(BoxHelperWords.closeQuestion(helpers)) \(Ink(palette).detail("[Y/n]")) "
+        "\n\(BoxHelperWords.closeQuestion(helpers)) \(Ink(palette).detail("[Y/n]")) "
     }
 
     /// `  Fix it? rv runs rv service restart [Y/n] `, the command blue;

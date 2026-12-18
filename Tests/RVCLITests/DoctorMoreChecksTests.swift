@@ -335,21 +335,6 @@ import RVIsolation
         #expect(some.tier == .oneYes)
     }
 
-    /// N20, 14 Dec: 28 unattached image files never reached the glance
-    /// because only a low-disk Mac mentioned them.
-    @Test func unusedImageFilesShowWithDiskToSpare() throws {
-        #expect(DoctorMoreChecks.imageFiles(Self.vm()) == nil)
-        let some = try #require(DoctorMoreChecks.imageFiles(Self.vm(files: 28)))
-        #expect(some.what == "28 old box disk images that nothing uses")
-        #expect(some.rowNote == "28 old box disk images")
-        #expect(some.action == .tidyImageFiles(count: 28))
-        #expect(some.tier == .oneYes && some.severity == .warn)
-        let one = try #require(DoctorMoreChecks.imageFiles(Self.vm(files: 1)))
-        #expect(one.what == "1 old box disk image that nothing uses")
-        // Low disk already offers the same tidy: said once.
-        #expect(DoctorMoreChecks.imageFiles(Self.vm(free: 6_200_000_000, files: 3)) == nil)
-    }
-
     @Test func onlyUnattachedImageFilesAreTidied() {
         let plan = BoxTidyPlan(
             kept: [], moves: [.imageFile(path: "/a"), .attachedImage(path: "/b", device: "/dev/disk9")],
