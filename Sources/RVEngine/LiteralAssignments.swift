@@ -19,13 +19,26 @@ import RVDomain
 /// name rv cannot see (`eval`, `source`, `declare`, `printf -v`, a heredoc,
 /// `IFS`). Anything else is left exactly as written. Uses before the
 /// assignment and in single quotes stay as written.
+///
+/// One heredoc with a quoted delimiter (`python3 - <<'EOF'`, `cat > f
+/// <<'E'`) is data the shell never expands: its body is set aside while the
+/// rest resolves, and put back unchanged (`HeredocAside`).
 public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) -> ShellCommand {
     let raw = command.rawValue
     // bash and zsh read a lone `\r` as an ordinary character, never as a
     // separator: `HOME=/tmp/x\r rm -rf $HOME` is a prefix assignment.
-    guard raw.contains("$"), raw.contains("="), raw.unicodeScalars.contains("\r") == false,
-          assignsOnlyVisibly(raw)
-    else { return command }
+    guard raw.contains("$"), raw.contains("="), raw.unicodeScalars.contains("\r") == false else { return command }
+    if containsUnquoted(raw, ["<<"]), let aside = HeredocAside(raw) {
+        let resolved = resolvingVisibleAssignments(aside.masked, home: home)
+        return resolved.flatMap(aside.restoring).map { ShellCommand(rawValue: $0) } ?? command
+    }
+    return resolvingVisibleAssignments(raw, home: home).map { ShellCommand(rawValue: $0) } ?? command
+}
+
+/// `raw` with its literal assignments resolved, or nil when nothing
+/// resolves (see `resolvingLiteralAssignments`).
+private func resolvingVisibleAssignments(_ raw: String, home: String?) -> String? {
+    guard raw.contains("$"), raw.contains("="), assignsOnlyVisibly(raw) else { return nil }
     let (prefix, parts) = splitTopLevelWithGaps(raw)
     var pieces = parts.map(\.piece)
     let operators = parts.map { separatorOperator($0.gap) }
@@ -48,12 +61,12 @@ public func resolvingLiteralAssignments(_ command: ShellCommand, home: String?) 
             }
         }
     }
-    guard changed else { return command }
+    guard changed else { return nil }
     var out = prefix
     for (index, part) in parts.enumerated() {
         out += pieces[index] + part.gap
     }
-    return ShellCommand(rawValue: out)
+    return out
 }
 
 /// The operator a top-level gap holds: `;` (also a newline), `&&`, `||`,
@@ -304,7 +317,7 @@ private func substitute(_ name: String, with value: String, in text: String) -> 
 }
 
 /// Whether any of `needles` starts outside single and double quotes.
-private func containsUnquoted(_ raw: String, _ needles: [String]) -> Bool {
+func containsUnquoted(_ raw: String, _ needles: [String]) -> Bool {
     let chars = Array(raw)
     var quote: Character?
     var index = 0

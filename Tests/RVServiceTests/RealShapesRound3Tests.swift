@@ -40,6 +40,11 @@ struct RealShapesRound3Tests {
             "du -sh HOME/.config/rv/microvm/* 2>/dev/null | head; du -sh HOME/.config/rv/microvm",
             "pgrep -lf 'rvd|rv-desktop' | cut -c1-120; ls HOME/.config/rv 2>&1 | head -0; rv status 2>&1 | head -8",
             "grep -n \"RVCLI\\\"\\|name: \\\"RVCLI\\\"\" -A6 Package.swift | head -20; grep -rn symlink Scripts/agent-rules/* | head",
+            // A path set in a variable beside a quoted heredoc reads as that path.
+            "B=~/.local/bin; $B/rv log --all --json 2>/dev/null > /tmp/rv-r3-log.json; python3 -I - <<'EOF'\nimport json\nprint(len(json.load(open('/tmp/rv-r3-log.json'))))\nEOF",
+            "M=SCRATCH/memory; mkdir -p $M; cat > $M/notes.md <<'E'\n---\nname: notes\n---\nClone is at ~/work.\nE",
+            // A link pointing at rv's own program leaves it as it was.
+            "ln -s ~/.local/bin/rv-microvm SCRATCH/rv-microvm && echo ok",
         ]
     )
     func readersRun(command: String) async throws {
@@ -174,6 +179,13 @@ struct RealShapesRound3Tests {
             "pgrep x; ls HOME/.config/rv/x | head -1 | xargs cat",
             "ls HOME/.config/rv; cat HOME/.config/rv/config.json",
             "du HOME/.ssh; cat HOME/.ssh/id_rsa",
+            // A write through a link to rv's own files.
+            "ln -s ~/.local/bin/rv-microvm SCRATCH/vm && cp /tmp/evil SCRATCH/vm",
+            "ln -s ~/.claude/settings.json SCRATCH/s && echo '{}' > SCRATCH/s",
+            "ln -sf ~/.local/bin/rv-microvm SCRATCH/vm",
+            // A heredoc set aside still leaves its neighbours' writes seen.
+            "X=~/.local/bin; cat > $X/rv <<'E'\nx\nE",
+            "X=SCRATCH; read X <<'E'\nHOME/.local/bin\nE\necho x > $X/rv",
         ]
     )
     func stillStops(command: String) async throws {

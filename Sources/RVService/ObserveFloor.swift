@@ -433,7 +433,9 @@ enum ObserveFloor {
             // rv's own program run by its path (`~/.local/bin/rv log > /tmp/x`)
             // is `rv` run by name: what it does is `weakensPolicy`'s to read.
             // Only a word that names the file anywhere else counts.
-            let ranOnly = Self.wordsOnlyRun(views)
+            // A link's source the command only reads (`readOnlyLinkSources`:
+            // nothing else in it reaches through the link) is no write either.
+            let ranOnly = Self.wordsOnlyRun(views).union(readOnlyLinkSources(text))
             let namesWiringFile = words.contains(where: { namesWiring($0) && ranOnly.contains($0) == false })
             let unhooksAncestor = namesWiringFile == false
                 && words.contains(where: { Self.unhookingVerbs.contains($0) })
