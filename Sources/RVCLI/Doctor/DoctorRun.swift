@@ -428,6 +428,7 @@ enum DoctorRun {
         model.modeWord = modeWord(
             GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
             paused: config.activePause(at: Date()) != nil)
+        if environment.observingAll { model.modeWord = "observing (rv observe off guards again)" }
         return model
     }
 

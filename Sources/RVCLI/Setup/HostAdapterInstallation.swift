@@ -414,10 +414,14 @@ extension HostAdapterInstallation {
         let adapter = try HostAdapterResources.load(for: path.host)
         guard let bakedRvPath = adapter.bakedRvPath(in: text) else {
             // An earlier rv's adapter (its template has changed since) is
-            // rv's own: repair it. Only a file without rv's line is
-            // another tool's.
-            if wholeProgramHosts.contains(path.host), adapter.earlierRvPath(in: text) != nil {
-                return .broken(path: path, existingData: data)
+            // rv's own. It still guards while its rv runs, so it reads as
+            // wired (doctor's proof calls test it for real) and setup
+            // refreshes it to this rv's template; with its rv gone it needs
+            // repair. Only a file without rv's line is another tool's.
+            if wholeProgramHosts.contains(path.host), let earlier = adapter.earlierRvPath(in: text) {
+                return isWiredMissPath(bakedRvPath: earlier, fileManager: fileManager)
+                    ? .wired(path: path, existingData: data)
+                    : .broken(path: path, existingData: data)
             }
             return .occupied(path)
         }
