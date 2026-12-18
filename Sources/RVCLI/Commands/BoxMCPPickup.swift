@@ -94,12 +94,14 @@ enum BoxMCPPickup {
     }
 
     /// Runs the pickup at a terminal. Lines go to `say`; never fails the
-    /// launch: a server not picked up stays out of the box.
+    /// launch: a server not picked up stays out of the box. Returns the
+    /// servers that are off in boxes this time, so nothing names them as in.
+    @discardableResult
     static func run(
         environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
         say: @escaping @Sendable (String) -> Void
-    ) async {
-        guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return }
+    ) async -> [String] {
+        guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return [] }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let inventory = MCPInventory.discover(home: environment.home, project: nil, environment: environment.processEnvironment)
@@ -111,13 +113,13 @@ enum BoxMCPPickup {
         switch step(candidates: names, bridged: listed, integrity: integrity) {
         case .nothing:
             await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
-            return
+            return []
         case .untrusted:
             let shown = (listed + names).joined(separator: ", ")
             say("  ◐ \(shown) off in boxes: mcp.json was changed outside rv · run rv mcp trust once\n")
-            return
+            return listed + names
         case .offer(let names):
-            guard environment.hasTerminal() else { return }
+            guard environment.hasTerminal() else { return names }
             say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")
             switch await importUserServers(names, source: source, base: base, environment: environment, say: say) {
             case .success:
@@ -126,8 +128,10 @@ enum BoxMCPPickup {
             case .failure(let failure):
                 writeDeclined(declined.union(names), to: declinedURL)
                 say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · rv mcp import --host \(source.host.rawValue) adds it later") + "\n")
+                return names
             }
         }
+        return []
     }
 
     /// Servers mcp.json already listed whose tools still ask get allowed,

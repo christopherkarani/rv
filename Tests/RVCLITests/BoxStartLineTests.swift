@@ -145,6 +145,7 @@ struct BoxStartLineTests {
         #expect(BoxStartLine.keysDetail(one, keys: 3)
             == "OPENAI_API_KEY, 2 project keys as stand-ins · the real ones stay here")
         #expect(BoxStartLine.keysDetail(BoxStartSummary(agent: "claude"), keys: 0) == "none needed")
+        #expect(BoxStartLine.keysDetail(one, keys: 3, short: true) == "3 keys as stand-ins")
     }
 
     @Test func theMCPStepNamesWhatTheBoxReachesThroughRv() {

@@ -139,9 +139,13 @@ enum BoxStartLine {
 
     /// The keys the box got as stand-ins: `OPENAI_API_KEY as a stand-in ·
     /// the real one stays here`, or `none needed`.
-    static func keysDetail(_ summary: BoxStartSummary, keys: Int) -> String {
+    static func keysDetail(_ summary: BoxStartSummary, keys: Int, short: Bool = false) -> String {
         let names = summary.loginNames.map { DisplayedText.field($0) }
         let masked = max(0, keys - names.count)
+        if short {
+            let count = max(keys, names.count)
+            return count == 0 ? "none needed" : count == 1 ? "1 key as a stand-in" : "\(count) keys as stand-ins"
+        }
         let parts = names + (masked > 0 ? [masked == 1 ? "1 project key" : "\(masked) project keys"] : [])
         guard parts.isEmpty == false else { return "none needed" }
         let one = parts.count == 1 && masked <= 1

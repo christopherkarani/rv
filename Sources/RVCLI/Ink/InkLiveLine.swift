@@ -18,6 +18,9 @@ struct InkLiveLine: Sendable {
         var scene = InkLiveScene()
         /// When each `scene.landing` line landed (uptime ns).
         var landedAt: [UInt64] = []
+        /// How many of them a frame has drawn grey: a ✓ joins the lines
+        /// above only after it was seen grey (the pop).
+        var landingSeen = 0
         var paused = false
         /// Terminal lines the last frame took; 0 when nothing is drawn.
         var drawn = 0
@@ -53,6 +56,7 @@ struct InkLiveLine: Sendable {
                 state.drawn = 0
                 out += Self.commit(&state, now: now, columns: columns, ink: ink, all: false)
                 let frame = state.scene.frame(tick: tick, columns: columns, ink: ink)
+                state.landingSeen = state.scene.landing.count
                 out += frame.text
                 state.drawn = frame.text.isEmpty ? 0 : frame.lines
                 FileHandle.standardError.write(Data(out.utf8))
@@ -76,12 +80,13 @@ struct InkLiveLine: Sendable {
     private static func commit(_ state: inout State, now: UInt64, columns: Int, ink: Ink, all: Bool) -> String {
         var out = ""
         while let first = state.scene.landing.first, let at = state.landedAt.first,
-            all || now - at >= InkMotion.popNs
+            all || (state.landingSeen > 0 && now - at >= InkMotion.popNs)
         {
             out += first.text(columns: columns, ink: ink) + "\r\n"
             state.written += 1
             state.scene.landing.removeFirst()
             state.landedAt.removeFirst()
+            state.landingSeen = max(0, state.landingSeen - 1)
         }
         return out
     }

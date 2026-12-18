@@ -73,9 +73,9 @@ struct InkLiveRow: Equatable, Sendable {
             if columns >= Self.wideColumns, words.count + 2 + right.count <= wordsRoom {
                 gap = wordsRoom - words.count - right.count
             } else {
-                // Inline: the words first, the right column cut to what's left.
-                let left = wordsRoom - words.count - 3
-                right = left > 1 ? Self.cut(right, to: left) : ""
+                // Inline: the words first, then the right column only when it
+                // fits whole (`only t…` says nothing).
+                right = wordsRoom - words.count - 3 >= right.count ? right : ""
                 gap = -1
             }
         }
@@ -122,11 +122,20 @@ struct InkLanded: Equatable, Sendable {
     var label: String
     var detail: String
     var seconds: Double?
+    /// The words for a narrow window, when the full ones would be cut.
+    var short: String?
 
-    init(_ label: String, _ detail: String, seconds: Double?) {
+    init(_ label: String, _ detail: String, seconds: Double?, short: String? = nil) {
         self.label = label
         self.detail = detail
         self.seconds = seconds
+        self.short = short
+    }
+
+    /// `0.3s`, `14m 06s`; a step under a tenth of a second reads `0.1s`
+    /// (the steps' own precision), never `4ms`.
+    static func time(_ seconds: Double) -> String {
+        String(Ink.timing(max(0.1, seconds)).dropFirst().dropLast())
     }
 
     /// The line for `columns`: the time in the right column, or `[0.3s]`
@@ -134,10 +143,10 @@ struct InkLanded: Equatable, Sendable {
     func text(columns: Int, ink: Ink, popped: Bool = true) -> String {
         let room = max(8, columns - 1)
         let mark = popped ? ink.done : ink.detail("✓")
-        let time = seconds.map { String(Ink.timing($0).dropFirst().dropLast()) }
+        let time = seconds.map(Self.time)
         let lead = 2 + 10
         let wide = columns >= InkLiveRow.wideColumns
-        var detail = self.detail
+        var detail = wide ? self.detail : short ?? self.detail
         guard let time else {
             return "\(mark) " + InkLiveRow.padded(label) + ink.detail(InkLiveRow.cut(detail, to: room - lead))
         }

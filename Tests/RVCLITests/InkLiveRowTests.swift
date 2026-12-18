@@ -22,7 +22,7 @@ struct InkLiveRowTests {
         let row = InkLiveRow(
             "packing rv-qa-box for its box", label: "Folder", right: "278 of 412 files", under: "a line under it")
         let frame = row.frame(spinner: "⠹", columns: 50, ink: Self.ink)
-        #expect(frame.text.hasPrefix("⠹ Folder    packing rv-qa-box for its box · 278 …\r\n"))
+        #expect(frame.text.hasPrefix("⠹ Folder    packing rv-qa-box for its box\r\n"))
         #expect(frame.text.split(separator: "\r\n").allSatisfy { $0.count <= 49 })
         #expect(frame.text.hasSuffix("\r\n            a line under it"))
         #expect(InkLiveRow("starting the box").frame(spinner: "⠋", columns: 10, ink: Self.ink).text == "⠋ starti…")
@@ -48,6 +48,10 @@ struct InkLiveRowTests {
         #expect(landed.text(columns: 56, ink: Self.ink) == "✓ Keys      OPENAI_API_KEY as a stand-in [0.1s]")
         #expect(InkLanded("Image", "agent image 1.0 GB · downloaded once", seconds: 846).text(columns: 56, ink: Self.ink)
             == "✓ Image     agent image 1.0 GB · downloaded … [14m 06s]")
+        #expect(InkLanded("Image", "agent image 1.0 GB · downloaded once", seconds: 846, short: "1.0 GB · downloaded once")
+            .text(columns: 56, ink: Self.ink) == "✓ Image     1.0 GB · downloaded once [14m 06s]")
+        // A step under a tenth of a second reads 0.1s, never 4ms.
+        #expect(InkLanded("Mac", "ready", seconds: 0.004).text(columns: 56, ink: Self.ink) == "✓ Mac       ready [0.1s]")
     }
 
     @Test func theSceneDrawsLandingRowsAndTheFactUnderThem() {

@@ -129,6 +129,14 @@ struct BoxImageProgress: Equatable, Sendable {
         return unpacking ? "agent image · unpacked" : nil
     }
 
+    /// `doneDetail` for a narrow window: `1.0 GB · downloaded once`.
+    var doneShort: String? {
+        let size = imageBytes > 0 ? BoxImageWords.size(imageBytes) + " · " : ""
+        if waitingForOther && downloaded == false { return size + "another rv got it" }
+        if downloaded { return size + "downloaded once" }
+        return unpacking ? "unpacked" : nil
+    }
+
     /// The ✕ for a stopped download: what happened, what is kept, and the
     /// command that picks it up. `again` is the command the person typed.
     func refusal(_ why: MicroVMPrepareFailure, again: String) -> BoxRefusal {

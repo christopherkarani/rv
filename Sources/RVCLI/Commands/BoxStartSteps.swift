@@ -106,8 +106,8 @@ struct BoxStartSteps: Sendable {
     /// The step is done: `✓ Label     detail      time`, after its spinner
     /// had its minimum time. A step that never spun lands at once; before
     /// the start turns out slow it is held.
-    func done(_ label: String, _ detail: String, seconds: Double?) {
-        let landed = InkLanded(label, detail, seconds: seconds)
+    func done(_ label: String, _ detail: String, seconds: Double?, short: String? = nil) {
+        let landed = InkLanded(label, detail, seconds: seconds, short: short)
         let (shown, expanded): (UInt64?, Bool) = state.withLock { state in
             (state.running[label].map { DispatchTime.now().uptimeNanoseconds - $0.began }, state.expanded)
         }
@@ -163,12 +163,23 @@ struct BoxStartSteps: Sendable {
         }
         push()
         line.footer(nil)
-        if isExpanded, line.isLive { usleep(useconds_t(Self.holdNs / 1_000)) }
-        return line.fold(text)
+        let expanded = isExpanded
+        if expanded, line.isLive { usleep(useconds_t(Self.listHoldNs / 1_000)) }
+        let folded = line.fold(text)
+        // The agent's screen comes next and may take the whole window:
+        // Ready stays long enough to be read first.
+        if line.isLive { usleep(useconds_t((expanded ? Self.readyHoldNs : Self.quickReadyHoldNs) / 1_000)) }
+        return folded
     }
 
     /// How long a finished list of steps stays before it folds.
-    static let holdNs: UInt64 = 600_000_000
+    static let listHoldNs: UInt64 = 350_000_000
+    /// How long Ready stays before the agent draws: after a slow start,
+    /// and after a quick one.
+    static let readyHoldNs: UInt64 = 700_000_000
+    static let quickReadyHoldNs: UInt64 = 300_000_000
+    /// A launch still going after this long shows its steps.
+    static let expandAfter = 3.0
 
     private func push() {
         let rows = state.withLock { state in state.order.compactMap { state.running[$0]?.row } }

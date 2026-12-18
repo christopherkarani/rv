@@ -251,13 +251,13 @@ enum BoxRun {
         let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
         if case .frontDoor = presentation { steps.showHeader() }
+        let boxWord = BoxStartLine.wallWord(launch.wall)
+        // The Box row spins from here: a quick image check is part of the
+        // start; a download or unpack gets its own row first.
+        var boxBegan = ContinuousClock.now
+        steps.begin("Box", InkLiveRow("starting the \(boxWord)"))
         if let microVM {
             let began = ContinuousClock.now
-            // A quick check stays off screen; one that takes a moment says so.
-            let checking = Locked(true)
-            DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) {
-                checking.withLock { if $0 { steps.update("Image", InkLiveRow(BoxImageWords.checking)) } }
-            }
             let tracked = Locked(BoxImageProgress())
             do throws(WorkspaceMicroVM.Unready) {
                 try WorkspaceMicroVM.ensureReady(microVM, project: launch.project) { event in
@@ -270,11 +270,11 @@ enum BoxRun {
                     steps.showHeader()
                     // Anything to download or unpack makes this a slow start.
                     steps.expand()
+                    steps.drop("Box")
                     steps.update("Image", progress.row)
                     steps.footer(progress.unpacking ? nil : BoxImageWords.fact(agent: launch.agentName ?? "box", seconds: now))
                 }
             } catch {
-                checking.set(false)
                 line.stop()
                 if interrupt.happened { try refuse(BoxImageAgain.interrupted(tracked.value, again: again)) }
                 if case .downloadStopped(_, let why, let detail) = error {
@@ -282,12 +282,14 @@ enum BoxRun {
                 }
                 try refuse(BoxPlan.refusal(error))
             }
-            checking.set(false)
             steps.footer(nil)
             if let detail = tracked.value.doneDetail {
-                steps.done("Image", detail, seconds: seconds(since: began))
+                steps.done("Image", detail, seconds: seconds(since: began), short: tracked.value.doneShort)
+                boxBegan = ContinuousClock.now
+                steps.begin("Box", InkLiveRow("starting the \(boxWord)"))
             } else {
                 steps.drop("Image")
+                if steps.isRunning("Box") == false { steps.begin("Box", InkLiveRow("starting the \(boxWord)")) }
             }
         }
         if interrupt.happened {
@@ -361,9 +363,7 @@ enum BoxRun {
             }
             try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
         }
-        let boxBegan = ContinuousClock.now
-        let boxWord = BoxStartLine.wallWord(launch.wall)
-        steps.begin("Box", InkLiveRow("starting the \(boxWord)"))
+        let boxStarted = boxBegan
         line.resume()
         defer { line.stop() }
         // Said once the agent draws its first output, so Ready never shows
@@ -378,35 +378,38 @@ enum BoxRun {
             guard case .frontDoor(let firstStart, let summary) = presentation else { return }
             var next: String?
             if case .none(let command) = launch.keys { next = command }
-            next = next ?? CLIProcess.home().flatMap { rvHome in
-                BoxClaudeLoginHost.hint(
-                    agent: launch.agentName.flatMap(BoxAgentLogin.init(agentName:))
-                        ?? BoxAgentLaunchStaging.agent(executable: launch.executable, arguments: launch.arguments),
-                    wall: launch.wall, configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
-            }
             guard let summary, verbose == false else {
+                next = next ?? CLIProcess.home().flatMap { rvHome in
+                    BoxClaudeLoginHost.hint(
+                        agent: launch.agentName.flatMap(BoxAgentLogin.init(agentName:))
+                            ?? BoxAgentLaunchStaging.agent(executable: launch.executable, arguments: launch.arguments),
+                        wall: launch.wall, configDirectory: RVPolicyPaths.configDirectory(home: rvHome))
+                }
                 line.stop()
                 writeTerminal(BoxFrontDoorLines.readyLines(
                     wall: launch.wall, seconds: launchedSeconds ?? elapsed(), firstStart: firstStart, next: next,
                     palette: stderrPalette), painted: true)
                 return
             }
+            // Ready comes from the agent's first output; the holds that
+            // let it be read are not part of the start's time.
+            let total = Self.seconds(since: summary.started)
+            steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: microVM?.memoryMiB),
+                       seconds: Self.seconds(since: boxStarted), short: boxWord)
             if let began = copyBegan.value {
                 steps.done("Folder", DisplayedText.field((launch.project as NSString).lastPathComponent),
                            seconds: Self.seconds(since: began))
             }
-            steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: microVM?.memoryMiB),
-                       seconds: Self.seconds(since: boxBegan))
             let keys = summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
             steps.fold(BoxStartLine.ready(
-                summary, wall: launch.wall, keys: keys, seconds: Self.seconds(since: summary.started),
+                summary, wall: launch.wall, keys: keys, seconds: total,
                 folder: steps.isExpanded, next: next, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette)))
         }
         // A start still going after two seconds shows its steps; after a
         // few more it is usually waiting on a macOS window: the Box row
         // says so.
         let launchDone = Locked(false)
-        DispatchQueue.global().asyncAfter(deadline: .now() + BoxStartLine.slowStart) {
+        DispatchQueue.global().asyncAfter(deadline: .now() + BoxStartSteps.expandAfter) {
             if finished.value == false, stopping.value == false { steps.expand() }
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + BoxImageAgain.slowLaunchAfter) {

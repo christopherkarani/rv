@@ -243,31 +243,46 @@ enum BoxAgentFrontDoor {
                 FileHandle.standardError.write(Data(text.utf8))
             }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
-            let mcpBegan = ContinuousClock.now
-            if choice.wall == .linux, let agent {
-                await BoxMCPPickup.run(
-                    environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
-                    say: { FileHandle.standardError.write(Data($0.utf8)) })
+            func facts(servers: [String]) -> BoxStartSummary {
+                startSummary(
+                    agent: word, wall: choice.wall, held: wired.held, servers: servers, keys: keys,
+                    started: started, project: project, directory: directory, home: BoxRun.canonical(home.rawValue))
             }
-            let mcpSeconds = BoxRun.seconds(since: mcpBegan)
-            live.resume()
-            let facts = startSummary(
-                agent: word, wall: choice.wall, held: wired.held,
-                servers: choice.wall == .linux ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : [],
-                keys: keys, started: started, project: project, directory: directory,
-                home: BoxRun.canonical(home.rawValue))
-            summary = facts
             // Any question has been asked: the header, then what is done.
+            live.resume()
             stepLines.showHeader()
             if choice.wall == .linux {
-                stepLines.done("Mac", BoxStartSteps.macDetail, seconds: macSeconds)
+                stepLines.done("Mac", BoxStartSteps.macDetail, seconds: macSeconds, short: "ready for boxes")
             } else {
                 stepLines.drop("Mac")
             }
-            let keyCount = facts.logins + (facts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
-            stepLines.done("Keys", BoxStartLine.keysDetail(facts, keys: keyCount), seconds: keysSeconds)
-            if let servers = BoxStartLine.serversDetail(facts, wall: choice.wall) {
+            let keyFacts = facts(servers: [])
+            let keyCount = keyFacts.logins + (keyFacts.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
+            stepLines.done(
+                "Keys", BoxStartLine.keysDetail(keyFacts, keys: keyCount), seconds: keysSeconds,
+                short: BoxStartLine.keysDetail(keyFacts, keys: keyCount, short: true))
+            // The pickup only asks in a window of its own: its spinner stays,
+            // and a line it says lands above the rows.
+            let mcpBegan = ContinuousClock.now
+            var off: [String] = []
+            if choice.wall == .linux, let agent {
+                stepLines.begin("MCP", InkLiveRow("picking up your MCP servers"))
+                off = await BoxMCPPickup.run(
+                    environment: MCPEnvironment.live(home: home), agent: agent, palette: palette,
+                    say: { text in
+                        live.say(text.replacingOccurrences(of: "\n", with: "\r\n"))
+                        live.resume()
+                    })
+            }
+            let mcpSeconds = BoxRun.seconds(since: mcpBegan)
+            let bridged = choice.wall == .linux
+                ? agent.map { BoxMCPBridge.bridgeable(hostHome: home.rawValue, agent: $0) } ?? [] : []
+            let final = facts(servers: bridged.filter { off.contains($0) == false })
+            summary = final
+            if let servers = BoxStartLine.serversDetail(final, wall: choice.wall) {
                 stepLines.done("MCP", servers, seconds: mcpSeconds)
+            } else {
+                stepLines.drop("MCP")
             }
         }
         try await BoxRun.run(
