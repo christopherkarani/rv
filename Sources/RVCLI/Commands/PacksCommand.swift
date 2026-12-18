@@ -51,6 +51,13 @@ struct Packs: AsyncParsableCommand {
         func run() async throws {
             let ctx = CommandContext.current(command: "packs", format: format)
             let home = try ctx.requireHome()
+            // Bare `rv packs` is `rv protect`'s view (choice 10 of the
+            // approved protect mockup); flags keep the catalog tree.
+            if ctx.explicitRobot == false, all == false, verbose == false, enabledOnly == false,
+               category == nil, search == nil {
+                try await ProtectScreen(ctx: CommandContext.current(command: "protect", format: format)).overview(home: home)
+                return
+            }
             // Always load the full snapshot; filtering is local so JSON and pretty share the same view.
             let full = try PacksFacade.list(home: home, enabledOnly: false)
             if (try? PacksConfigStore.load(home: home)) == nil {

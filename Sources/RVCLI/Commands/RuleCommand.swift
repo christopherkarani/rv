@@ -156,7 +156,7 @@ struct RuleKeep: AsyncParsableCommand {
         let kept: PolicyDocumentRule?
         do {
             kept = try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try session.keepRule(ruleID, layer: repo ? .repo : .machine)
+                try session.changeLiveRule(.keep(ruleID), layer: repo ? .repo : .machine)
             }
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)

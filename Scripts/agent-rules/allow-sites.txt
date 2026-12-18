@@ -22,6 +22,7 @@ Sources/RVMCP/MCPRemoteUpstream.swift 2 | URLSession response disposition; not a
 Sources/RVPacks/PackJSON.swift 1 | coding key for a pack's allow examples; not a verdict
 Sources/RVPolicy/ManagedPolicy.swift 3 | managed MCP default with no rule (unknown is allow), owner allow globs (strictest wins), and an enumeration
 Sources/RVPolicy/PlainEnglishRuleCompiler.swift 2 | compiles the owner's own allow rule; the second checks a model's verdict against allow cue words
+Sources/RVPolicy/PolicyWorkspace.swift 1 | changeLiveRule refuses to remove an owner allow rule (returns nil, writes nothing); matches a verdict, never produces one
 Sources/RVPolicy/RulePinStore.swift 1 | the polarity of a rule the owner pinned
 Sources/RVPolicy/ShadowReviewRunner.swift 1 | hardAllow stays allow live; shadow review output cannot change it
 Sources/RVService/JudgePoolPort.swift 1 | enumeration of judge actions; not a verdict
