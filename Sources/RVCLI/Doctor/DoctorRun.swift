@@ -49,6 +49,8 @@ struct DoctorEnvironment {
     var rvdUptime: String? = nil
     /// The week in `rvdUptime` was perfect (or had no calls).
     var rvdUptimePerfect: Bool = false
+    /// `rv observe on` is in force (`observingAll(home:)`).
+    var observingAll: Bool = false
 
     static func live(
         environment: [String: String] = CLIProcess.environment()
@@ -94,8 +96,25 @@ struct DoctorEnvironment {
             rvdHealth: rvdHealthLine(health, now: Date()),
             rvdUptime: uptime.line,
             rvdUptimePerfect: uptime.missed == 0 && uptime.stalls == 0 && uptime.selfRestarts == 0
-                && uptime.unexpectedExits == 0
+                && uptime.unexpectedExits == 0,
+            observingAll: observingAll(home: home)
         )
+    }
+
+    /// Whether `rv observe on` is in force: config.json holds
+    /// `guard.observe = "all"` and no organization policy directory turns
+    /// it off. Doctor only uses this to read a proof that answered allow
+    /// as an agent being watched; it never decides anything. The hook and
+    /// rvd make the stricter owner and file checks; when those refuse the
+    /// key, hooks stop and the proofs pass, so this reads nothing wrong.
+    static func observingAll(home: HomeDirectory) -> Bool {
+        guard FileManager.default.fileExists(atPath: ManagedPolicyLocation.installedDirectory) == false else { return false }
+        let file = RVPolicyPaths.configDirectory(home: home).appendingPathComponent("config.json")
+        guard let data = FileManager.default.contents(atPath: file.path), data.count <= 1024 * 1024,
+              // swallow: unreadable JSON reads as not observing (doctor's words only)
+              let root = try? JSONDecoder().decode(JSONValue.self, from: data)
+        else { return false }
+        return root["guard"]?["observe"]?.string == "all"
     }
 
     /// The last day of rvd's own health log in one line; nil when nothing
@@ -404,6 +423,7 @@ enum DoctorRun {
         model.rvdHealth = environment.rvdHealth
         model.rvdUptime = environment.rvdUptime
         model.rvdUptimePerfect = environment.rvdUptimePerfect
+        model.observingAll = environment.observingAll
         let config = GuardConfig.read(home: environment.home)
         model.modeWord = modeWord(
             GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),

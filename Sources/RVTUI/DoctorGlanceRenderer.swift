@@ -64,6 +64,9 @@ public struct DoctorGlanceRenderer: Sendable {
         if model.week != nil {
             lines.append(ink.hint("What happened:", command: "\(CommandVocabulary.program) doctor history"))
         }
+        if model.observingAll {
+            lines.append(ink.hint("Guard again:", command: "\(CommandVocabulary.program) observe off"))
+        }
         lines.append(ink.hint("Everything:", command: "\(CommandVocabulary.program) doctor --details"))
         return lines
     }
@@ -126,6 +129,13 @@ public struct DoctorGlanceRenderer: Sendable {
         if lost > 0 { return "\(ink.stopped) rv isn't guarding \(lost == 1 ? "1 agent" : "\(lost) agents")" }
         let failing = findings.filter(\.fail)
         let needs = findings.count == 1 ? "1 thing needs" : "\(findings.count) things need"
+        if model.observingAll {
+            // `rv observe on`: the owner chose that nothing stops. The
+            // mark still shows the worst finding.
+            let mark = failing.isEmpty ? ink.watched : ink.stopped
+            return "\(mark) rv is observing \(machine) · nothing stops"
+                + (findings.isEmpty ? "" : " · \(needs) you")
+        }
         if failing.isEmpty == false, failing.allSatisfy(\.boxHelper) {
             // An old helper holds only its own folder: say which, not every box.
             if let held = Self.heldBoxes(model) { return "\(ink.stopped) \(held) can't open · \(needs) you" }
@@ -172,7 +182,9 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append(String(repeating: " ", count: 12) + ink.detail("last day: " + health))
         }
         let wired = Self.ordered(model.hosts.filter { $0.state == .wired }.map(\.host))
-        if let proofs = model.proofs, proofs.isEmpty == false {
+        if let proofs = model.proofs, proofs.isEmpty == false, model.watchedHosts.isEmpty == false {
+            lines.append(row("Agents", Self.watchingRow(proofs, watched: model.watchedHosts)))
+        } else if let proofs = model.proofs, proofs.isEmpty == false {
             lines.append(row("Agents", Self.provedRow(proofs)))
         } else if wired.isEmpty == false {
             let names = wired.prefix(3).map(\.displayName) + (wired.count > 3 ? ["+\(wired.count - 3)"] : [])
@@ -225,6 +237,16 @@ public struct DoctorGlanceRenderer: Sendable {
 
     /// `10 proved · Claude, Codex, Cursor +7`; `9 of 10 proved · …` when
     /// one didn't stop; the names are the proved agents.
+    /// Under `rv observe on`: `10 watching · Claude, Codex, Cursor +7`.
+    /// An agent whose proof still stopped counts too: rv sees it.
+    static func watchingRow(_ proofs: [HookProofResult], watched: [HookProofResult]) -> String {
+        let seen = ordered(proofs.filter { $0.isProved || watched.contains($0) }.map(\.host))
+        let count = seen.count == proofs.count ? "\(seen.count) watching" : "\(seen.count) of \(proofs.count) watching"
+        guard seen.isEmpty == false else { return count }
+        let names = seen.prefix(3).map(\.displayName).joined(separator: ", ")
+        return count + " · " + names + (seen.count > 3 ? " +\(seen.count - 3)" : "")
+    }
+
     static func provedRow(_ proofs: [HookProofResult]) -> String {
         let proved = ordered(proofs.filter(\.isProved).map(\.host))
         let count = proved.count == proofs.count ? "\(proved.count) proved" : "\(proved.count) of \(proofs.count) proved"
@@ -269,9 +291,15 @@ public struct DoctorGlanceRenderer: Sendable {
         // agent's missing hook and the missing rvd are that same fact, and
         // `rv setup` fixes all of them (18 Dec: 11 more lines said so).
         if model.service.state == .notInstalled { return out + leftoverFindings(model) }
+        let unhooked = model.hosts.filter { $0.state == .absentFile || $0.state == .broken }.map(\.host)
+        if unhooked.count > 1 {
+            out.append(Finding(fail: true, what: DoctorProofWords.lost(count: unhooked.count), detail: nil,
+                               fix: "\(program) setup", body: Self.agentList(unhooked, lead: nil)))
+        }
         for host in model.hosts {
             switch host.state {
             case .absentFile, .broken:
+                guard unhooked.count == 1 else { break }
                 out.append(Finding(fail: true, what: "\(host.host.displayName) lost rv's hook", detail: nil, fix: "\(program) setup"))
             case .occupied:
                 out.append(Finding(fail: true, what: "\(host.host.displayName)'s hook slot holds another tool's hook",
@@ -279,13 +307,28 @@ public struct DoctorGlanceRenderer: Sendable {
             case .wired, .missing: break
             }
         }
-        for host in model.lostHooks {
+        // The same problem in many agents is one finding with one fix
+        // (18 Dec: ten identical findings were hard to read).
+        if model.lostHooks.count == 1, let host = model.lostHooks.first {
             out.append(Finding(fail: true, what: DoctorProofWords.lost(host), detail: DoctorProofWords.lostDetail,
                                fix: "\(program) setup"))
+        } else if model.lostHooks.isEmpty == false {
+            out.append(Finding(fail: true, what: DoctorProofWords.lost(count: model.lostHooks.count),
+                               detail: nil, fix: "\(program) setup",
+                               body: Self.agentList(model.lostHooks, lead: DoctorProofWords.lostDetail)))
         }
-        for proof in model.unprovedHosts {
-            out.append(Finding(fail: true, what: DoctorProofWords.didntStop(proof.host),
-                               detail: DoctorProofWords.detail(proof.outcome), fix: "\(program) setup"))
+        var outcomes: [HookProofOutcome] = []
+        for proof in model.unprovedHosts where outcomes.contains(proof.outcome) == false { outcomes.append(proof.outcome) }
+        for outcome in outcomes {
+            let hosts = model.unprovedHosts.filter { $0.outcome == outcome }.map(\.host)
+            if hosts.count == 1, let host = hosts.first {
+                out.append(Finding(fail: true, what: DoctorProofWords.didntStop(host),
+                                   detail: DoctorProofWords.detail(outcome), fix: "\(program) setup"))
+            } else {
+                out.append(Finding(fail: true, what: DoctorProofWords.didntStop(count: hosts.count),
+                                   detail: DoctorProofWords.detail(outcome), fix: "\(program) setup",
+                                   body: Self.agentList(hosts, lead: nil)))
+            }
         }
         switch model.packs.registry {
         case .broken:
@@ -383,6 +426,13 @@ public struct DoctorGlanceRenderer: Sendable {
 
     /// The rest of doctor's checks, each with its fix. A failing Boxes
     /// check reads like a stale helper: alone, it is the verdict.
+    /// `Grok, Pi, OpenCode, Claude Code, …` under a grouped finding,
+    /// wrapped to the body width, after an optional lead sentence.
+    static func agentList(_ hosts: [HookHost], lead: String?) -> [String] {
+        let names = hosts.map(\.agentName).joined(separator: ", ") + "."
+        return BoxHelperWords.wrap((lead.map { $0 + ": " } ?? "") + names, width: bodyWidth)
+    }
+
     static func checkFindings(_ checks: [DoctorMoreCheck]) -> [Finding] {
         checks.map { check in
             Finding(

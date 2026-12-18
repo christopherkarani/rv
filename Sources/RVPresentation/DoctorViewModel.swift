@@ -356,6 +356,10 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// glance then leaves the uptime line out, as the doctor mockup does
     /// (`--details` still shows it).
     public var rvdUptimePerfect: Bool = false
+    /// `rv observe on` is in force (`guard.observe = "all"`): nothing
+    /// stops, so a proof that answered allow is an agent being watched,
+    /// not a broken hook.
+    public var observingAll: Bool = false
 
     /// Creates a complete doctor health model.
     public init(

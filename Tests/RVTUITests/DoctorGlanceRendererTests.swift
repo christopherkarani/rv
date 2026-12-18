@@ -324,6 +324,40 @@ struct DoctorGlanceProofTests {
         #expect(lines.contains("  Agents    0 of 1 proved"))
     }
 
+    /// 18 Dec on Chris's Mac: with `rv observe on`, every proof answered
+    /// allow and doctor said ten hooks were broken. Observe lets them run.
+    @Test func observeOnReadsAsWatchingNotAsBrokenHooks() {
+        var model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .answeredAllow, milliseconds: 30) })
+        model.observingAll = true
+        let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.1").render(model, palette: colorOffPalette)
+        #expect(lines[1] == "◐ rv is observing this Mac · nothing stops")
+        #expect(lines.contains("  Agents    10 watching · Claude, Codex, Cursor +7"))
+        #expect(lines.contains { $0.contains("didn't stop") } == false)
+        #expect(lines.contains("> Guard again: rv observe off"))
+        #expect(DoctorRepair.plan(model) == nil)
+    }
+
+    /// Observe on doesn't hide a hook that couldn't run.
+    @Test func observeOnStillShowsAHookThatCouldntRun() {
+        var proofs = Self.ten.map { HookProofResult(host: $0, outcome: .answeredAllow, milliseconds: 30) }
+        proofs[1].outcome = .couldNotRun
+        var model = Self.model(proofs: proofs)
+        model.observingAll = true
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv isn't guarding 1 agent")
+        #expect(lines.contains("  ✕ Codex's hook didn't stop rm -rf ~  it couldn't run"))
+    }
+
+    /// The same failure in many agents is one finding with one fix.
+    @Test func manyHooksThatDidntStopAreOneFinding() {
+        let model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .answeredAllow, milliseconds: 30) })
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines[0] == "✕ rv isn't guarding 10 agents")
+        #expect(lines.contains("  ✕ 10 agents' hooks didn't stop rm -rf ~  it answered allow"))
+        #expect(lines.filter { $0 == "    rv setup" }.count == 1)
+        #expect(lines.contains { $0.contains("Claude Code, Codex, Cursor") })
+    }
+
     @Test func aLostHookIsAFailFindingWithSetup() {
         var model = DoctorGlanceRendererTests.model(hosts: [
             DoctorHostView(host: .claude, state: .missing), DoctorHostView(host: .codex, state: .wired),

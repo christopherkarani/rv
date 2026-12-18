@@ -65,7 +65,15 @@ public struct DoctorRenderer: FrameRenderer {
         let names = proofs.map(\.host) + model.lostHooks
         let nameWidth = names.map(\.displayName.count).max() ?? 0
         var lines = [heading("Proofs  \(HookProof.command) through each agent's hook", palette: palette)]
+        let watched = model.watchedHosts
         for proof in proofs {
+            if watched.contains(proof) {
+                // `rv observe on`: rvd let it run, as observe does.
+                lines.append("\(paint("•", slot: palette.allow, reset: palette.reset))  "
+                    + "\(padRight(proof.host.displayName, to: nameWidth))  "
+                    + paint("watching · observe is on · \(proof.milliseconds) ms", slot: palette.fact, reset: palette.reset))
+                continue
+            }
             let ink = proof.isProved ? palette.allow : palette.deny
             let text = proof.isProved ? "stopped · \(proof.milliseconds) ms" : DoctorProofWords.detail(proof.outcome)
             lines.append("\(paint(proof.isProved ? "•" : "◦", slot: ink, reset: palette.reset))  "
