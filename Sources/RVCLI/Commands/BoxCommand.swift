@@ -405,7 +405,7 @@ enum BoxRun {
                 summary, wall: launch.wall, keys: keys, seconds: total,
                 folder: steps.isExpanded, next: next, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette)))
         }
-        // A start still going after two seconds shows its steps; after a
+        // A start still going after three seconds shows its steps; after a
         // few more it is usually waiting on a macOS window: the Box row
         // says so.
         let launchDone = Locked(false)
