@@ -104,6 +104,54 @@ struct ObserveAllTests {
         #expect(GatedEvaluate().runFile(action, home: place.home, host: .tty, now: Self.now).decision != .allow)
     }
 
+    /// The owner's own rules (`rv rules`, typed rules) stop nothing while
+    /// observing either: they are logged under their rule.
+    @Test("a stop from the owner's own policy runs, with an observed row")
+    func ownPolicyRuns() async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let ruleID = RuleID(pack: .coreGit, pattern: "observe-own-policy")
+        try TypedRuleStore(baseDirectory: RVPolicyPaths.configDirectory(home: place.home)).saveMachine([
+            TypedRule(
+                id: ruleID, predicate: .gitPush(force: .exactly(.forceWithLease), branch: "feature"),
+                verdict: .deny, origin: .machine),
+        ])
+        let command = "git push --force-with-lease origin feature"
+        guard case .deny(let deny) = await place.apply(command, config: "{}").decision else {
+            Issue.record("guarding: the owner's rule must stop it")
+            return
+        }
+        #expect(deny.ruleID == ruleID)
+        #expect(await place.apply(command, config: Self.observeAll).decision == .allow)
+        let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home)).records(asOf: Self.now)
+        #expect(rows.contains { $0.observed && $0.ruleID == ruleID })
+    }
+
+    /// The judge deciding (`judge.mode = live`) stops nothing while
+    /// observing: its stop (here a judge that cannot answer, which sends
+    /// the call to review) runs and is logged.
+    @Test("a judge stop runs, with an observed row")
+    func judgeStopRuns() async throws {
+        let place = try Place()
+        defer { place.remove() }
+        let bundle = try #require(JudgeRuntime.expectedBundleDir(engine: .ft, home: place.home))
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        let judge = ObserveAllStubJudge()
+        let command = "python3 deploy.py --prod"
+        let live = #"{"judge":{"mode":"live","engine":"ft"}}"#
+        let guarding = await place.apply(command, config: live, judge: judge)
+        guard case .deny(let deny) = guarding.decision else {
+            Issue.record("guarding: a judge that cannot answer must not allow, got \(guarding.decision)")
+            return
+        }
+        #expect(deny.ruleID.pack == .coreJudge)
+        let observing = await place.apply(
+            command, config: #"{"judge":{"mode":"live","engine":"ft"},"guard":{"observe":"all"}}"#, judge: judge)
+        #expect(observing.decision == .allow)
+        let rows = DenialLedger(configDirectory: RVPolicyPaths.configDirectory(home: place.home)).records(asOf: Self.now)
+        #expect(rows.contains { $0.observed && $0.ruleID == deny.ruleID })
+    }
+
     /// rvd reads the switch the way the hook does: a file others could
     /// have written, or one Swift's strict reader refuses, is not on.
     @Test("rvd ignores a config others can write, a symlink, or loose JSON")
@@ -172,9 +220,10 @@ struct ObserveAllTests {
             try? config.write(to: file, atomically: true, encoding: .utf8)
         }
 
-        func apply(_ command: String, config: String) async -> EvaluationResult {
+        func apply(_ command: String, config: String, judge: (any JudgePort)? = nil) async -> EvaluationResult {
             write(config: config)
-            return await GatedEvaluate().apply(
+            let evaluate = judge.map { GatedEvaluate(EvaluateSession(), judge: $0) } ?? GatedEvaluate()
+            return await evaluate.apply(
                 command: ShellCommand(rawValue: command), cwd: cwd, home: home,
                 grants: EphemeralAllowOnceTable(), now: ObserveAllTests.now,
                 allowlist: { .empty }, host: .hook(.claude))
@@ -190,4 +239,9 @@ struct ObserveAllTests {
 
         func remove() { try? FileManager.default.removeItem(atPath: home.rawValue) }
     }
+}
+
+/// A judge that cannot answer (its circuit is open).
+private final class ObserveAllStubJudge: JudgePort, Sendable {
+    func judge(_ call: JudgeCall) -> JudgeRuntime.JudgeRun { .circuitOpen(retryIn: .seconds(30)) }
 }
