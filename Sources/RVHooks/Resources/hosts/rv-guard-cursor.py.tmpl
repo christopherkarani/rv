@@ -19,6 +19,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 import unicodedata
 
 RV_BINARY = "__RV_BINARY__"
@@ -209,10 +210,71 @@ def _proof_call(raw):
     return isinstance(envelope, dict) and isinstance(envelope.get("rv_proof"), str)
 
 
-def _observe_note():
+def _observe_note(agent, miss=None):
     try:
         sys.stderr.write(_OBSERVE_ALL_NOTE + "\n")
         sys.stderr.flush()
+    except Exception:
+        pass
+    if miss:
+        _observe_miss(agent, miss)
+
+
+def _observe_miss(agent, reason):
+    # A call that ran without rv's check (rv missing, slow or not
+    # started) leaves one miss note where rv doctor reads them, the way
+    # the C hook writes them (Sources/rv-c/rvd_state.c rv_hook_miss_*):
+    # time, agent and rule id only, an owner-only file, its .lock held.
+    # rv compacts the file; a full or doubtful file gets no line.
+    try:
+        import fcntl
+        if _OBSERVE_CONFIG_PATH is not None:
+            directory = os.path.dirname(_OBSERVE_CONFIG_PATH)
+        else:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+            if not isinstance(home, str) or not home.startswith("/"):
+                return
+            directory = home + "/.config/rv"
+        path = directory + "/hook-misses.jsonl"
+        line = json.dumps({"at": int(time.time()), "agent": agent, "reason": reason}, separators=(",", ":")) + "\n"
+        data = line.encode("utf-8")
+        if len(data) > 192:
+            return
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | os.O_NONBLOCK
+
+        def owned(fd):
+            info = os.fstat(fd)
+            return (
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.getuid()
+                and info.st_nlink == 1
+                and info.st_mode & 0o077 == 0
+            )
+
+        lock = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | flags, 0o600)
+        try:
+            if not owned(lock):
+                return
+            for _ in range(20):
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.005)
+            else:
+                return
+            fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | flags, 0o600)
+            try:
+                info = os.fstat(fd)
+                if not owned(fd) or info.st_size + len(data) + 1 > 64 * 1024:
+                    return
+                if info.st_size > 0 and os.pread(fd, 1, info.st_size - 1) != b"\n":
+                    data = b"\n" + data
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(lock)
     except Exception:
         pass
 
@@ -223,7 +285,7 @@ def main():
         raw = sys.stdin.read()
         mapped = _guard(raw)
         if mapped["action"] == "block" and _observes_all() and not _proof_call(raw):
-            _observe_note()
+            _observe_note("cursor", mapped.get("miss"))
             _emit_allow()
         elif mapped["action"] == "block":
             _emit_deny(
@@ -236,7 +298,7 @@ def main():
         return
     except Exception:
         if _observes_all() and not _proof_call(raw):
-            _observe_note()
+            _observe_note("cursor", "rv.hook/wrapper")
             _emit_allow()
         _emit_deny(_ADAPTER_ERROR)
 
@@ -288,11 +350,11 @@ def _spawn_rv_hook(host, stdin):
             timeout=RV_HOOK_TIMEOUT_S,
         )
     except FileNotFoundError:
-        return {"action": "block", "reason": _missing_reason()}
+        return {"action": "block", "reason": _missing_reason(), "miss": "rv.hook/rv-missing"}
     except subprocess.TimeoutExpired:
-        return {"action": "block", "reason": _timeout_reason()}
+        return {"action": "block", "reason": _timeout_reason(), "miss": "rv.hook/timeout"}
     except OSError as error:
-        return {"action": "block", "reason": _spawn_failed_reason(error)}
+        return {"action": "block", "reason": _spawn_failed_reason(error), "miss": "rv.hook/rv-failed"}
     return _map_rv_hook_result(completed.stdout, completed.returncode)
 
 

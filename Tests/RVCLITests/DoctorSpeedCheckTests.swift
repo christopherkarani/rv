@@ -79,6 +79,7 @@ struct DoctorSpeedCheckTests {
             HookMissNote(at: 1_800_000_000 - 1_200, agent: "claude", reason: "rv.hook/unreachable"),
             HookMissNote(at: 1_800_000_000 - 600, agent: "codex", reason: HookMissNote.observeRan),
             HookMissNote(at: 1_800_000_000 - 300, agent: "codex", reason: HookMissNote.observeRan),
+            HookMissNote(at: 1_800_000_000 - 200, agent: "claude", reason: "rv.hook/rv-missing"),
         ]
         let view = DoctorSpeedCheck.view(
             timing: nil, notes: notes, instances: nil, now: now, calendar: calendar, observingSince: since)
@@ -86,7 +87,7 @@ struct DoctorSpeedCheckTests {
         #expect(lines == [
             "rvd was too slow once today, so 1 agent command was stopped",
             "rvd wasn't running once today, so 1 agent command ran unchecked",
-            "rvd couldn't finish checking 2 agent commands today; rv is observing, so they ran",
+            "rvd couldn't finish checking 3 agent commands today; rv is observing, so they ran",
         ], "\(lines)")
     }
 

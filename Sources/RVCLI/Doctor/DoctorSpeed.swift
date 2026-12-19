@@ -70,7 +70,7 @@ enum DoctorSpeedCheck {
             let date = Date(timeIntervalSince1970: TimeInterval(note.at))
             if note.at <= nowSeconds + 60, nowSeconds - note.at < 3_600 { recent = true }
             guard calendar.isDate(date, inSameDayAs: now) else { continue }
-            let observedRun = note.reason == HookMissNote.observeRan
+            let observedRun = note.reason == HookMissNote.observeRan || HookMissNote.wrapperRan.contains(note.reason)
             let ran = observedRun || observingSince.map { note.at >= Int64($0.timeIntervalSince1970) } == true
             today.append(DoctorMiss(
                 time: formatter.string(from: date), kind: observedRun ? .unchecked : kind(note.kind),

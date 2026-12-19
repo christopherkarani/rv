@@ -34,6 +34,17 @@ struct AdapterObserveAllTests {
         }
     }
 
+    /// A call that never reached rv leaves a miss note for rv doctor.
+    @Test(arguments: stdinHosts)
+    func observing_rvMissingLeavesAMissNote(_ host: HookHost) async throws {
+        let run = try await runPythonAdapter(host: host, stub: .missing, observeConfig: Self.observing)
+        try expectRuns(host: host, run: run, "\(host)")
+        let notes = try #require(run.missNotes, "\(host): no miss note")
+        #expect(notes.contains("\"agent\":\"\(host.rawValue)\""), "\(notes)")
+        #expect(notes.contains("\"reason\":\"rv.hook/rv-missing\""), "\(notes)")
+        #expect(notes.hasSuffix("}\n"), "\(notes)")
+    }
+
     @Test(arguments: stdinHosts)
     func guarding_sameFailuresStillStop(_ host: HookHost) async throws {
         for (name, stub, timeout, raw) in Self.failures {

@@ -372,6 +372,15 @@ test("observing: missing rv, timeout, garbage, a stop and no command all run (V1
   }
 });
 
+test("observing: a call that never reached rv leaves a miss note", async () => {
+  const { mod, root } = await load({ observe: observing });
+  const { ctx, hooks } = fakeContext();
+  await mod.default.setup(ctx);
+  await hooks.tool["execute.before"](shellCall({ command: "git status" }));
+  const notes = readFileSync(path.join(root, "hook-misses.jsonl"), "utf8");
+  assert.match(notes, /^\{"at":\d+,"agent":"opencode","reason":"rv.hook\/rv-missing"\}\n$/);
+});
+
 test("observing needs a clean owner config: a doubtful one still stops", async () => {
   const doubtful = [
     '{"guard":{"observe":"all"},"guard":{"observe":"all"}}',
