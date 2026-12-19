@@ -45,6 +45,9 @@ struct RealShapesRound3Tests {
             "M=SCRATCH/memory; mkdir -p $M; cat > $M/notes.md <<'E'\n---\nname: notes\n---\nClone is at ~/work.\nE",
             // A link pointing at rv's own program leaves it as it was.
             "ln -s ~/.local/bin/rv-microvm SCRATCH/rv-microvm && echo ok",
+            // A python edit with commands after it, and one that edits two files.
+            "cd SCRATCH && python3 - <<'EOF'\nimport re\ns='const a = 1\\n'\ns=s.replace('a = 1','a = 2')\nopen('shoot.js','w').write(s)\nEOF\ngrep -n 'a = 2' shoot.js; ls *.png 2>/dev/null",
+            "cd SCRATCH && python3 - <<'EOF'\np='a.mjs'\nopen(p,'w').write('x')\np='b.mjs'\nopen(p,'w').write('y')\nEOF\nwc -c a.mjs b.mjs",
         ]
     )
     func readersRun(command: String) async throws {
@@ -186,6 +189,11 @@ struct RealShapesRound3Tests {
             // A heredoc set aside still leaves its neighbours' writes seen.
             "X=~/.local/bin; cat > $X/rv <<'E'\nx\nE",
             "X=SCRATCH; read X <<'E'\nHOME/.local/bin\nE\necho x > $X/rv",
+            // What follows a heredoc program is still read.
+            "cd SCRATCH && python3 - <<'EOF'\nprint(1)\nEOF\nrm -rf ~",
+            "python3 - <<'EOF'\nopen('HOME/.local/bin/rv','w').write('x')\nEOF\necho ok",
+            "cd SCRATCH && python3 - <<'EOF'\np='a.txt'\np='HOME/.zshrc'\nopen(p,'w').write('x')\nEOF\necho ok",
+            "cd SCRATCH && python3 - <<'EOF'\nprint(1)\nEOF\ncat ~/.ssh/id_rsa",
         ]
     )
     func stillStops(command: String) async throws {

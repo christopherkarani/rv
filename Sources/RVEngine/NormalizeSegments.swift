@@ -18,8 +18,8 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     if peelExecutingSink(text, workingDirectory: nil) != nil {
         return (text, [])
     }
-    // The same program at the end of a chain runs its body too.
-    if let split = chainHeredocTail(text), peelExecutingSink(split.tail, workingDirectory: nil) != nil {
+    // The same program in a chain runs its body too.
+    if let split = chainHeredocSplit(text), peelExecutingSink(split.tail, workingDirectory: nil) != nil {
         return (text, [])
     }
     guard let range = heredoc.bodyRange else {
@@ -44,7 +44,7 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
 /// program (data only, or the files it writes). Its lines are Python, not
 /// shell: `print(d[0])` is no command, and must not read as a glob head.
 package func blankingInterpreterHeredocProgram(_ text: String) -> String {
-    guard interpreterHeredocProgram(text) != nil, let range = locateHeredoc(text)?.bodyRange
+    guard interpreterHeredocChain(text) != nil, let range = locateHeredoc(text)?.bodyRange
     else { return text }
     return text.replacingCharacters(in: range, with: String(repeating: " ", count: text[range].count))
 }

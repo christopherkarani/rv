@@ -16,7 +16,7 @@
   <a href="https://github.com/christopherkarani/rv/releases/latest"><img src="https://img.shields.io/github/v/release/christopherkarani/rv?color=0f172a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-0f172a" alt="Apache 2.0"></a>
   <img src="https://img.shields.io/badge/macOS%2015%2B%20%C2%B7%20Linux-111827" alt="macOS 15+ and Linux">
-  <img src="https://img.shields.io/badge/rule%20packs-96-7928ca" alt="96 rule packs">
+  <img src="https://img.shields.io/badge/rule%20packs-89-7928ca" alt="89 rule packs">
   <a href="https://discord.gg/uZn9MDUYKx"><img src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
@@ -104,7 +104,7 @@ covers all of them, and `rv host list` shows each one.
 
 ### Stops the command you'd regret
 
-96 rule packs cover git, the filesystem, disks, cloud CLIs, Kubernetes,
+89 rule packs cover git, the filesystem, disks, cloud CLIs, Kubernetes,
 Terraform, databases, CI, payments and more. Three are on from day one:
 
 | On by default | Stops things like |
@@ -117,7 +117,7 @@ Secret files such as `.env`, SSH keys and cloud credentials are guarded
 too, in shell commands and, for Claude Code, Cursor and Grok, in the
 agent's own file tools.
 
-See what's on with `rv packs` (`rv packs --all` browses all 96) and
+See what's on with `rv packs` (`rv packs --all` browses all 89) and
 protect another tool with `rv protect <tool>`. Packs read what a command *does*, not just its
 first word, so `npm test` can't hide a payload: rv checks the scripts in
 `package.json` that it would actually run.

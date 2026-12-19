@@ -220,7 +220,7 @@ enum ObserveFloor {
     /// program unjudged. The command as written is still what rv's own
     /// protection reads.
     static func programTexts(_ command: ShellCommand) -> (texts: [ObserveTexts.Text], opaque: Bool, exhausted: Bool) {
-        guard interpreterHeredocProgram(command.rawValue) != nil else {
+        guard interpreterHeredocChain(command.rawValue) != nil else {
             let set = observeTexts(command)
             return (set.texts, set.opaque, set.exhausted)
         }
@@ -252,12 +252,18 @@ enum ObserveFloor {
         // EOF`) is one segment with its body, plus every command its
         // effects peel to: its lines are no shell commands, and the
         // header cut from its body reads as a program rv cannot see.
-        if let program = interpreterHeredocProgram(command.rawValue) {
+        // Commands after its terminator line read as a command of their own.
+        if let program = interpreterHeredocChain(command.rawValue) {
             var segments: [String] = []
             if program.head.isEmpty == false {
                 guard let before = catastropheSegments(ShellCommand(rawValue: program.head), inTime: inTime)
                 else { return nil }
                 segments = [program.head] + before
+            }
+            if program.rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                guard let after = catastropheSegments(ShellCommand(rawValue: program.rest), inTime: inTime)
+                else { return nil }
+                segments += [program.rest] + after
             }
             if program.program != command.rawValue { segments.append(program.program) }
             if case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: program.program)),

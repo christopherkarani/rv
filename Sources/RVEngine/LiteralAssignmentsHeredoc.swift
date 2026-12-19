@@ -60,7 +60,7 @@ struct HeredocAside {
 
     /// The last `<<` operator of the header with its delimiter word
     /// (`<<'EOF'`, `<<-"E"`), never a `<<<` here-string.
-    private static func lastOperator(in header: String) -> Range<String.Index>? {
+    static func lastOperator(in header: String) -> Range<String.Index>? {
         let chars = Array(header)
         var found: Range<Int>?
         var index = 0
@@ -87,7 +87,7 @@ struct HeredocAside {
     /// Where the text after the terminator line starts (just past its
     /// newline, or the end): the first line after the trimmed body that
     /// is the delimiter (leading tabs dropped for `<<-`).
-    private static func terminatorEnd(
+    static func terminatorEnd(
         _ raw: String, after bodyEnd: String.Index, operator text: String
     ) -> String.Index? {
         let stripTabs = text.dropFirst(2).first == "-"

@@ -18,9 +18,13 @@ extension ShellPipeline {
         // <<'EOF' … EOF`): that last segment keeps its body, so the
         // program is judged as it would be alone instead of losing its
         // body to the split.
+        // Commands after its terminator line (`… EOF` then `grep -n x f`)
+        // are segments of their own.
         let segments: [String]
-        if let split = chainHeredocTail(text) {
-            segments = splitSegments(maskNonExecutingHeredocBodies(split.head)) + [split.tail]
+        if let split = chainHeredocSplit(text) {
+            segments = (split.head.isEmpty ? [] : splitSegments(maskNonExecutingHeredocBodies(split.head)))
+                + [split.tail]
+                + (split.rest.isEmpty ? [] : splitSegments(maskNonExecutingHeredocBodies(split.rest)))
         } else {
             segments = splitSegments(maskNonExecutingHeredocBodies(text))
         }
@@ -135,6 +139,45 @@ func chainHeredocTail(_ text: String) -> (head: String, tail: String)? {
     return (head, String(text.dropFirst(cut)))
 }
 
+/// `chainHeredocTail`, or a quoted heredoc segment with commands after
+/// its terminator line (`cd dir && python3 - <<'EOF' … EOF` then `grep -n
+/// x f`): the chain before it (empty when it starts the text), the
+/// segment with its body up to its terminator line, and the text after
+/// that line, all verbatim. `rest` is empty only in the
+/// `chainHeredocTail` case. Nil under `chainHeredocTail`'s conditions on
+/// the head, or when the terminator line cannot be found.
+func chainHeredocSplit(_ text: String) -> (head: String, tail: String, rest: String)? {
+    if let split = chainHeredocTail(text) { return (split.head, split.tail, "") }
+    guard let heredoc = locateHeredoc(text), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
+          text.hasPrefix(heredoc.header + "\n"),
+          let operatorRange = HeredocAside.lastOperator(in: heredoc.header),
+          let terminatorEnd = HeredocAside.terminatorEnd(
+              text, after: range.upperBound, operator: String(heredoc.header[operatorRange])),
+          terminatorEnd < text.endIndex
+    else { return nil }
+    let rest = String(text[terminatorEnd...])
+    guard rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return nil }
+    let header = String(heredoc.header.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
+    let segments = splitSegments(header)
+    guard let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+          last.contains("<<"), header.hasSuffix(last),
+          segments.dropLast().allSatisfy({ $0.contains("<<") == false })
+    else { return nil }
+    let cut = header.count - last.count
+    let head = String(text.prefix(cut))
+    if head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+        let headEnd = head.reversed().drop(while: { $0 == " " || $0 == "\t" })
+        guard let separator = headEnd.first, separator == ";" || separator == "\n"
+                || (separator == "&" && headEnd.dropFirst().first == "&")
+                || (separator == "|" && headEnd.dropFirst().first == "|")
+        else { return nil }
+    }
+    let tailEnd = text.index(before: terminatorEnd)
+    let start = text.index(text.startIndex, offsetBy: cut)
+    return (head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : head,
+            String(text[start..<tailEnd]), rest)
+}
+
 /// An interpreter fed its program by a quoted heredoc, alone or as the
 /// last segment of a chain (`cd dir && python3 - <<'EOF' … EOF`), that
 /// the unwrap judges whole: it reads only (`.notWrapper`) or its effects
@@ -142,16 +185,25 @@ func chainHeredocTail(_ text: String) -> (head: String, tail: String)? {
 /// its trailing separator (empty when alone); `program` is the segment
 /// with its body, verbatim. Its body lines are the interpreter's, not
 /// commands of their own. Nil for a shell fed a heredoc (its lines are
-/// commands), a program rv cannot judge, or text after the terminator.
+/// commands), a program rv cannot judge, or text after the terminator
+/// (`interpreterHeredocChain` takes that).
 public func interpreterHeredocProgram(_ text: String) -> (head: String, program: String)? {
-    let split: (head: String, tail: String)
-    if let chained = chainHeredocTail(text) {
+    guard let chain = interpreterHeredocChain(text), chain.rest.isEmpty else { return nil }
+    return (chain.head, chain.program)
+}
+
+/// `interpreterHeredocProgram`, also with commands after the terminator
+/// line (`python3 - <<'EOF' … EOF` then `grep -n x f`): `rest` is that
+/// text, verbatim, read as commands of its own (empty when none).
+public func interpreterHeredocChain(_ text: String) -> (head: String, program: String, rest: String)? {
+    let split: (head: String, tail: String, rest: String)
+    if let chained = chainHeredocSplit(text) {
         split = chained
     } else if let heredoc = locateHeredoc(text), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
               splitSegments(heredoc.header).count == 1 {
         let after = text[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
         guard after.isEmpty == false, after.contains(where: \.isWhitespace) == false else { return nil }
-        split = ("", text)
+        split = ("", text, "")
     } else {
         return nil
     }
@@ -167,5 +219,5 @@ public func interpreterHeredocProgram(_ text: String) -> (head: String, program:
     while let last = head.last, last == " " || last == "\t" || last == "\n" || last == ";" || last == "&" || last == "|" {
         head.removeLast()
     }
-    return (String(head), split.tail)
+    return (String(head), split.tail, split.rest)
 }

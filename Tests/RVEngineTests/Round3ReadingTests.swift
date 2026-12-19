@@ -22,6 +22,29 @@ struct Round3ReadingTests {
         #expect(read.layers == [.python])
     }
 
+    /// Commands after the terminator line are segments of their own: the
+    /// program keeps its body, and `rm -rf ~` after it is still read.
+    @Test("a heredoc program with commands after its terminator keeps its body")
+    func heredocProgramThenCommands() throws {
+        let raw = "cd /tmp/x && python3 - <<'EOF'\nopen('a.txt','w').write('x')\nEOF\ngrep -n x a.txt; rm -rf ~"
+        let chain = try #require(interpreterHeredocChain(raw))
+        #expect(chain.head == "cd /tmp/x")
+        #expect(chain.program == "python3 - <<'EOF'\nopen('a.txt','w').write('x')\nEOF")
+        #expect(chain.rest == "grep -n x a.txt; rm -rf ~")
+        guard case .complete(let read) = unwrapCommand(ShellCommand(rawValue: raw)) else {
+            Issue.record("the program must unwrap with its body")
+            return
+        }
+        #expect(read.command.rawValue == "cd /tmp/x ; tee -- a.txt ; grep -n x a.txt ; rm -rf ~")
+        // Alone at the start of the text, too.
+        let alone = try #require(interpreterHeredocChain("python3 - <<'EOF'\nprint(1)\nEOF\nls"))
+        #expect(alone.head.isEmpty && alone.rest == "ls")
+        // A shell, an unquoted delimiter or an unjudged program is still none.
+        #expect(interpreterHeredocChain("bash <<'EOF'\nrm -rf ~\nEOF\nls") == nil)
+        #expect(interpreterHeredocChain("python3 - <<EOF\nprint(1)\nEOF\nls") == nil)
+        #expect(interpreterHeredocChain("python3 - <<'EOF'\nimport os\nexec(input())\nEOF\nls") == nil)
+    }
+
     @Test("a shell fed a heredoc, an unquoted delimiter or text after the terminator is no program")
     func notInterpreterPrograms() {
         #expect(interpreterHeredocProgram("cd /tmp; bash <<'EOF'\nrm -rf ~\nEOF") == nil)
