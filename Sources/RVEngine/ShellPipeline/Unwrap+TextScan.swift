@@ -138,7 +138,14 @@ func locateHeredoc(_ text: String) -> HeredocMatch? {
                 ambiguousPrefix = true
             }
             // A substitution inside double quotes nests its own quotes,
-            // which this scan would read as closing the outer one.
+            // which this scan would read as closing the outer one. A plain
+            // one is stepped over whole (`plainSubstitutionEnd`).
+            if currentQuote == "\"", character == "$", following == "(",
+               let end = plainSubstitutionEnd(in: text, after: next)
+            {
+                index = end
+                continue
+            }
             if currentQuote == "\"", character == "`" || (character == "$" && following == "(") {
                 ambiguousPrefix = true
             }
@@ -235,6 +242,49 @@ func locateHeredoc(_ text: String) -> HeredocMatch? {
             ambiguousPrefix = true
             index = afterTwo
             continue
+        }
+        index = next
+    }
+    return nil
+}
+
+/// Just past the `)` that closes the `$(` whose `(` is at `open`, when
+/// the text between is plain: one line, its quotes closed, parentheses
+/// balanced, and no backslash, backquote, `#`, `<<`, nested `$(`/`${`/
+/// `$[`/`$'`/`$"` or `case` (whose patterns end in an unmatched `)`).
+/// Nil otherwise, so the caller reads the substitution as ambiguous.
+func plainSubstitutionEnd(in text: String, after open: String.Index) -> String.Index? {
+    var quote: Character?
+    var depth = 0
+    var index = text.index(after: open)
+    while index < text.endIndex {
+        let character = text[index]
+        let next = text.index(after: index)
+        let following = next < text.endIndex ? text[next] : nil
+        if character == "\n" || character == "\r" || character == "\\" || character == "`" { return nil }
+        if character == "<", following == "<" { return nil }
+        if let current = quote {
+            if current == "\"", character == "$", let following, "({['\"".contains(following) { return nil }
+            if character == current { quote = nil }
+            index = next
+            continue
+        }
+        switch character {
+        case "'", "\"":
+            quote = character
+        case "#":
+            return nil
+        case "$":
+            if let following, "({['\"".contains(following) { return nil }
+        case "(":
+            depth += 1
+        case ")":
+            if depth == 0 {
+                return text[open..<index].contains("case") ? nil : next
+            }
+            depth -= 1
+        default:
+            break
         }
         index = next
     }

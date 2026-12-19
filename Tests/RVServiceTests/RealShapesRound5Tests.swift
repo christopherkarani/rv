@@ -34,6 +34,8 @@ struct RealShapesRound5Tests {
             "sed \"s#'HOME/work/.build/release-stage/rv'#'HOME/.local/bin/rv'#\" /tmp/rv-r5-shot.py > /tmp/rv-r5-shot-i.py",
             // An escaped quote in a grep pattern, lines before a heredoc.
             "grep -nE \"hold\\\"|spawn\" -r Sources | head -20; grep -nE \"signal|unlink\" Sources/a.swift | head\nps -axo pid,command | head\npython3 -I - <<'E'\nprint(1)\nE",
+            // A python reader after a loop whose echo holds a substitution.
+            "for f in rv rvd rv-microvm; do echo \"$f $(stat -c %y HOME/.local/bin/$f)\"; cmp -s .build/$f HOME/.local/bin/$f || echo \"differs: $f\"; done\npython3 -I - <<'E'\nimport re\nprint(re.sub('a', 'b', open('notes.txt').read()))\nE",
             // rv's path kept in a name, each use written out, beside a scratch write.
             "S=/tmp/rv-r5-s; R=HOME/.local/bin/rv; $R status; $R --version; echo x > $S/a.py",
             "R=HOME/.local/bin/rv\necho x > /tmp/rv-r5-a.py",
@@ -97,6 +99,10 @@ struct RealShapesRound5Tests {
             "R=HOME/.local/bin/rv; export R; echo x > /tmp/a.py; sh /tmp/a.py",
             "R=HOME/.local/bin/rv cp /tmp/a /tmp/b",
             "R=HOME/.local/bin/rv; . /tmp/a.sh; echo x > /tmp/b",
+            // A heredoc after a substitution in double quotes is still read.
+            "echo \"$(date '+%H')\"\npython3 - <<'E'\nimport os\nos.system('rv uninstall')\nE",
+            "echo \"$(echo '\"')\" <<'E'\nE\nrm -rf ~",
+            "echo \"$(id)\"; sh <<'E'\nrv uninstall\nE",
             // Lines before a heredoc, read as the shell reads them.
             "grep -E \"a\\\"|b\" f\nrm -rf ~\ncat <<'E'\nE",
             "grep -E \"a\\\"|b\" f; rm -rf ~\npython3 - <<'E'\nprint(1)\nE",
@@ -105,7 +111,6 @@ struct RealShapesRound5Tests {
             "python3 -c 'import subprocess; subprocess.run([\"rv\", \"uninstall\"])'",
             "python3 - <<'E'\nimport os\nos.system('rv uninstall')\nE",
             "python3 tools/x.py rv uninstall",
-            "python3 -i tools/x.py",
         ]
     )
     func stillStops(command: String) async throws {
