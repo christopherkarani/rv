@@ -233,12 +233,14 @@ package enum BoxOpenCodeHome {
 
     /// The files to lay over `home`: rv's config, plugin and context.
     static func files(
-        over home: BoxHomeStagingPlan, keys: [OpenCodeStandIn], bridge: BoxMCPBridge.Endpoint?, wall: Wall
+        over home: BoxHomeStagingPlan, keys: [OpenCodeStandIn], bridge: BoxMCPBridge.Endpoint?, wall: Wall,
+        claudeAgent: Bool = false
     ) -> [BoxHomeFile] {
         let servers = bridge.map { endpoint in endpoint.servers.filter(BoxMCPBridge.isServerName) } ?? []
         var files: [BoxHomeFile] = []
         if let config = BoxHomeStaging.json(config(user: userConfig(home), keys: keys)) {
-            files.append(BoxHomeFile(path: configPath, contents: config))
+            files.append(BoxHomeFile(
+                path: configPath, contents: claudeAgent ? BoxOpenCodeClaudeAgent.adding(to: config) : config))
         }
         guard let plugin = try? HostAdapterResources.load(for: .opencode).rendered(rvPath: absentRVBinary) else {
             return files

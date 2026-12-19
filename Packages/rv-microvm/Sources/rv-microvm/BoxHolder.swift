@@ -501,6 +501,10 @@ final class BoxSession: Sendable {
         var backlog = BoxOutputBacklog()
         var process: LinuxProcess?
         var size: (columns: UInt16, rows: UInt16)?
+        /// The agent's terminal modes as its output sets them, and as they
+        /// were when its run stepped away (the run turned them off then).
+        var modes = BoxTerminalModes()
+        var modesAtDetach: BoxTerminalModes?
     }
 
     private let state = Mutex(State())
@@ -519,6 +523,7 @@ final class BoxSession: Sendable {
     /// under the lock, so a reattach's backlog always precedes new output.
     func emit(_ data: Data, stderr: Bool) {
         state.withLock { state in
+            if terminal, stderr == false { state.modes.feed(Array(data)) }
             guard let connection = state.connection else {
                 state.backlog.append(Array(data))
                 return
@@ -532,7 +537,11 @@ final class BoxSession: Sendable {
     func attach(_ connection: BoxConnection) {
         state.withLock { state in
             state.connection = connection
-            let replay = state.backlog.drain()
+            // Coming back: the agent's modes as it left them, before
+            // what it drew meanwhile and its repaint.
+            let restoring = state.modesAtDetach.map(\.restoring) ?? []
+            state.modesAtDetach = nil
+            let replay = restoring + state.backlog.drain()
             for frame in BoxAttachFrame.chunked(replay, BoxAttachFrame.stdout) {
                 guard connection.send(frame) else { break }
             }
@@ -540,7 +549,10 @@ final class BoxSession: Sendable {
     }
 
     func detach() {
-        state.withLock { $0.connection = nil }
+        state.withLock { state in
+            state.connection = nil
+            state.modesAtDetach = state.modes
+        }
     }
 
     /// One line to the attached run, if any.

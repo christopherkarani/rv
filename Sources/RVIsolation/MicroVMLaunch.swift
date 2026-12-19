@@ -363,6 +363,13 @@ func microVMRuntimeEnvironment(
     if let home = hostEnvironment["HOME"], home.hasPrefix("/"), home.contains("\0") == false {
         environment.append("HOME=\(home)")
     }
+    // rv-microvm hands COLORTERM to a terminal run (BoxTerminalEnvironment);
+    // without it the guest agent draws in 256 colours. Only the two
+    // values the guest accepts travel. TERM stays behind on purpose: the
+    // guest may lack the Mac terminal's terminfo, so it keeps its fallback.
+    if let colorTerm = hostEnvironment["COLORTERM"], colorTerm == "truecolor" || colorTerm == "24bit" {
+        environment.append("COLORTERM=\(colorTerm)")
+    }
     environment += guest.map { "\(microVMForwardedPrefix)\($0.0)=\($0.1)" }
     return MicroVMRuntimeEnvironment(environment: environment, forwardedNames: guest.map(\.0))
 }
