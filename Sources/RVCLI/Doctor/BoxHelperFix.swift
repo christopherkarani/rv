@@ -181,6 +181,11 @@ enum BoxHelperFix {
         #endif
     }
 
+    /// A folder path compared by where it really is.
+    static func canonical(_ path: String) -> String {
+        URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
     /// Turns off each box VM after the yes (`BoxHelperProbe.stopHold`);
     /// one ✓ line for those that ended, one ✕ line for the rest.
     static func stopVMs(_ vms: [DoctorVMOn], palette: Palette, indent: String = "", askedPerson: Bool = false) {
@@ -192,9 +197,15 @@ enum BoxHelperFix {
             vms.count == 1 ? "Turning off 1 box VM…" : "Turning off \(vms.count) box VMs…", palette: palette)
         // A yes without a seat list: the box log is read again first, so a
         // run that never finished is never stopped behind the question.
+        // A run there that never finished since the check (a box started
+        // and crashed while the question waited) keeps its VM too.
         let logWhole = askedPerson == false || WorkspaceHosts.lifecycleLogReadable()
+        let runs = askedPerson ? Set(WorkspaceHosts.leftovers().map { canonical($0.project) }) : []
         let stopped = logWhole
-            ? vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace, askedPerson: askedPerson) }
+            ? vms.filter { vm in
+                runs.contains(canonical(vm.workspace)) == false
+                    && BoxHelperProbe.stopHold(pid: vm.pid, workspace: vm.workspace, askedPerson: askedPerson)
+            }
             : []
         spinner.stop()
         let parts = started.duration(to: .now).components
