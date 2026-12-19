@@ -278,6 +278,7 @@ public struct DoctorRenderer: FrameRenderer {
             lines += summary.parked.map { folder in
                 "  " + paint("◐ \(folder.path) was set aside for a box that is gone", slot: palette.mark, reset: palette.reset)
                     + (folder.since.map { "  " + paint("from \($0)", slot: palette.silver, reset: palette.reset) } ?? "")
+                    + (Self.parkedWas(folder).map { " " + paint("· \($0)", slot: palette.silver, reset: palette.reset) } ?? "")
             }
         }
         return lines
@@ -465,5 +466,12 @@ public struct DoctorRenderer: FrameRenderer {
             let head = names.dropLast().joined(separator: ", ")
             return "\(head), and \(names[names.count - 1])"
         }
+    }
+
+    /// `goes back to ~/Hive (named from its contents)`, `~/Clank is taken`.
+    static func parkedWas(_ folder: DoctorParkedFolder) -> String? {
+        guard let was = folder.was else { return nil }
+        let how = folder.guessed ? " (named from its contents)" : ""
+        return folder.putBack != nil ? "goes back to \(was)\(how)" : "\(was)\(how) is taken"
     }
 }
