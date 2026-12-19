@@ -50,6 +50,17 @@ struct MCPHostSedReaderTests {
         #expect(seds.contains { sedOnlyReads($0, line: command) } == false, "\(command)")
     }
 
+    @Test("scripts read as data: single quotes, or double quotes the shell leaves alone")
+    func readOnlyScripts() {
+        #expect(readOnlySedScripts(in: ##"sed "s#'/a/rv'#'/b/rv'#" a.py > b.py"##) == ["s#'/a/rv'#'/b/rv'#"])
+        #expect(readOnlySedScripts(in: "sed -n 's/x/y/p' f; sed -E -e 's/a/b/' g") == ["s/x/y/p", "s/a/b/"])
+        #expect(readOnlySedScripts(in: ##"sed "s#$X#y#" f"##).isEmpty)
+        #expect(readOnlySedScripts(in: ##"sed "s#\x#y#" f"##).isEmpty)
+        #expect(readOnlySedScripts(in: "sed -i 's/x/y/' f").isEmpty)
+        #expect(readOnlySedScripts(in: "sed 's/x/y/w out' f").isEmpty)
+        #expect(readOnlySedScripts(in: "echo s/x/y/; sed 's/x/y/' f").isEmpty)
+    }
+
     @Test func readerPredicateHolds() {
         let command = #"sed -E 's/\(in ([^)]*)\)//' f"#
         #expect(launchedCommandHeads(command).contains { sedOnlyReads($0, line: command) })

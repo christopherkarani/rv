@@ -442,10 +442,18 @@ enum ObserveFloor {
             // A link's source the command only reads (`readOnlyLinkSources`:
             // nothing else in it reaches through the link) is no write either.
             let ranOnly = Self.wordsOnlyRun(views).union(readOnlyLinkSources(text))
-            let namesWiringFile = words.contains(where: { namesWiring($0) && ranOnly.contains($0) == false })
+            // A word only a read-only sed script holds is text it matches
+            // or prints (`sed "s#'…/.local/bin/rv'#'x'#" a.py > b.py`), no
+            // file it writes: those words are read with the scripts taken out.
+            let scripts = readOnlySedScripts(in: text)
+            let wiringViews = Self.withoutScripts(scripts, views: [text, unquoted]) + (matchingView.map { [$0] } ?? [])
+            let wiringWords = scripts.isEmpty ? words : Set(wiringViews.flatMap { view in
+                view.split(whereSeparator: { wordBreaks.contains($0) }).map(String.init)
+            })
+            let namesWiringFile = wiringWords.contains(where: { namesWiring($0) && ranOnly.contains($0) == false })
             let unhooksAncestor = namesWiringFile == false
                 && words.contains(where: { Self.unhookingVerbs.contains($0) })
-                && words.contains(where: { namesWiringAncestor($0) })
+                && wiringWords.contains(where: { namesWiringAncestor($0) })
             guard namesWiringFile || unhooksAncestor else { return false }
             return provesCommandOnlyReads() == false
         }
@@ -479,6 +487,21 @@ enum ObserveFloor {
                 let isRV = name == "rv" || name == "rvd" || name.hasPrefix("rv-")
                 return isRV && word.contains("/") && all[word] == count ? word : nil
             })
+        }
+
+        /// `views` (the text as written, then with its quotes removed) with
+        /// each read-only sed script taken out where it stands quoted, and
+        /// bare in the unquoted view.
+        static func withoutScripts(_ scripts: [String], views: [String]) -> [String] {
+            views.enumerated().map { index, view in
+                scripts.reduce(view) { text, script in
+                    if index == 0 {
+                        return text.replacingOccurrences(of: "'" + script + "'", with: " ")
+                            .replacingOccurrences(of: "\"" + script + "\"", with: " ")
+                    }
+                    return text.replacingOccurrences(of: script, with: " ")
+                }
+            }
         }
 
         private static let readingVerbs: Set<String> = [

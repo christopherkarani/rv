@@ -30,6 +30,8 @@ struct RealShapesRound5Tests {
             "n=$(git show HEAD:README.md | grep -n \"hello \\[\" | head -1 | cut -d: -f1); git show HEAD:README.md | sed -n \"$((n-3)),$((n+14))p\"",
             "H=$(git rev-parse --short=9 HEAD); echo \"(now) $H\"; tail -2 ~/.config/rv/box-landings.jsonl | cut -c1-220",
             "W=$(cat /tmp/rv-r5.win); echo \"window $W (busy)\"; grep '\"agent\":\"pi\"' ~/.config/rv/box-landings.jsonl | tail -3 | cut -c1-260",
+            // A sed script naming rv's install is text it rewrites, not a write there.
+            "sed \"s#'HOME/work/.build/release-stage/rv'#'HOME/.local/bin/rv'#\" /tmp/rv-r5-shot.py > /tmp/rv-r5-shot-i.py",
         ]
     )
     func falseStopsRun(command: String) async throws {
@@ -74,6 +76,12 @@ struct RealShapesRound5Tests {
             "x=$(tail -2 ~/.config/rv/box-landings.jsonl); cat $x; tail -2 ~/.config/rv/box-landings.jsonl",
             "H=$(git rev-parse HEAD); tail -2 ~/.config/rv/seats.json",
             "H=$(git rev-parse HEAD); echo \"(x)\"; tail -2 ~/.config/rv/box-landings.jsonl > ~/.config/rv/config.json",
+            // A sed that writes rv's install, however its script reads.
+            "sed 's/a/b/' /tmp/a > HOME/.local/bin/rv",
+            "sed -i 's#x#HOME/.local/bin/rv#' HOME/.local/bin/rv",
+            "sed 's/x/y/w HOME/.local/bin/rv' /tmp/a",
+            "cp /tmp/a HOME/.local/bin/rv; sed \"s#HOME/.local/bin/rv#x#\" /tmp/a",
+            "sed \"s#$X#HOME/.local/bin/rv#\" /tmp/a > $OUT",
             // Python that may run rv's own off switch.
             "python3 -c 'import subprocess; subprocess.run([\"rv\", \"uninstall\"])'",
             "python3 - <<'E'\nimport os\nos.system('rv uninstall')\nE",
