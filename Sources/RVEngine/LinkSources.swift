@@ -12,7 +12,8 @@ import RVDomain
 /// replaced; two or more operands with no quote, `$`, backquote, glob or
 /// `..`; the destination absolute or under `~/`), no destination is a
 /// source or a folder above one, and the rest of the command has no `$`,
-/// backquote, glob, quote or `cd`, and never names a link's file name or a
+/// backquote, glob, quote, redirect or `cd`, runs only commands that print
+/// or read (`linkReadOnlyHeads`), and never names a link's file name or a
 /// source's. Empty when any of that fails: every source reads as before.
 package func readOnlyLinkSources(_ raw: String) -> Set<String> {
     let segments = splitSegments(raw).map { $0.trimmingCharacters(in: .whitespaces) }
@@ -28,7 +29,14 @@ package func readOnlyLinkSources(_ raw: String) -> Set<String> {
         links.append(link)
     }
     guard links.isEmpty == false,
-          rest.contains(where: { "$`*?[\\'\"".contains($0) }) == false,
+          rest.contains(where: { "$`*?[\\'\"<>".contains($0) }) == false,
+          // Nothing else may write anywhere a link could stand (`cp -R
+          // payload/. .` writes through one it never names): every other
+          // command only prints or reads.
+          splitSegments(rest).allSatisfy({ segment in
+              let head = segment.split(whereSeparator: { $0 == " " || $0 == "\t" || $0 == "\n" }).first.map(String.init)
+              return head.map(linkReadOnlyHeads.contains) ?? true
+          }),
           rest.split(whereSeparator: { $0.isWhitespace || ";&|(){}".contains($0) }).contains("cd") == false
     else { return [] }
     let sources = links.flatMap(\.sources)
@@ -44,6 +52,12 @@ package func readOnlyLinkSources(_ raw: String) -> Set<String> {
     if sourceNames.contains(where: { rest.contains($0) }) { return [] }
     return Set(sources)
 }
+
+/// Commands that only print or read, beside a link: none writes a file.
+private let linkReadOnlyHeads: Set<String> = [
+    "echo", "printf", "ls", "readlink", "file", "stat", "test", "[", "true", "which", "pwd", "wc", "head",
+    "tail", "grep", "cat", "diff", "cmp", "shasum", "md5",
+]
 
 /// `ln [flags] SOURCE… DEST` with only bare `-s -n -v -h -L -P` flags
 /// before two or more plain operands and an absolute destination; nil for

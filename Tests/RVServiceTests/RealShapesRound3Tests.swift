@@ -194,6 +194,7 @@ struct RealShapesRound3Tests {
             "ln -s ~/.local/bin/rv-microvm SCRATCH/vm && cp /tmp/evil SCRATCH/vm",
             "ln -s ~/.claude/settings.json SCRATCH/s && echo '{}' > SCRATCH/s",
             "ln -sf ~/.local/bin/rv-microvm SCRATCH/vm",
+            "ln -s ~/.local/bin/rv HOME/work/zq && cp -R SCRATCH/. HOME/work",
             // A heredoc set aside still leaves its neighbours' writes seen.
             "X=~/.local/bin; cat > $X/rv <<'E'\nx\nE",
             "X=SCRATCH; read X <<'E'\nHOME/.local/bin\nE\necho x > $X/rv",
