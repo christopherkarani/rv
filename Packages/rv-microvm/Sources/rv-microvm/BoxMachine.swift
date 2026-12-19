@@ -562,6 +562,11 @@ final class BoxMachine: Sendable {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         publish.stop()
         ports.stop()
+        // `container.stop()` flushes the disks only as its last step, and
+        // skips that when an earlier step fails: homes came back with
+        // OpenCode's service.json as 64 zero bytes and every disk marked
+        // needs_recovery. The guest writes its page cache out first.
+        await syncGuest()
         try? await container.stop()
         relay.stop()
         lanes.stop()
@@ -569,6 +574,33 @@ final class BoxMachine: Sendable {
         try? FileManager.default.removeItem(atPath: relayDirectory)
         try? FileManager.default.removeItem(at: containerDirectory)
     }
+
+    /// Runs `sync` in the guest, waiting at most `syncTimeout`: a hung
+    /// guest must not hold the stop.
+    private func syncGuest() async {
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = ["/bin/sync"]
+        process.workingDirectory = "/"
+        process.terminal = false
+        let container = container
+        let configured = process
+        let done = Mutex(false)
+        let task = Task {
+            if let sync = try? await container.exec("rv-sync-\(UInt32.random(in: 0...UInt32.max))", configuration: configured) {
+                if (try? await sync.start()) != nil { _ = try? await sync.wait() }
+                try? await sync.delete()
+            }
+            done.withLock { $0 = true }
+        }
+        let deadline = ContinuousClock.now + Self.syncTimeout
+        while done.withLock({ $0 }) == false, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        if done.withLock({ $0 }) == false { task.cancel() }
+    }
+
+    /// How long a stop waits for the guest's `sync`.
+    static let syncTimeout: Duration = .seconds(5)
 
     // MARK: Host files
 
