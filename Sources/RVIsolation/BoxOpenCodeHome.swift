@@ -121,9 +121,11 @@ package enum BoxOpenCodeHome {
     // MARK: Copy filter
 
     /// The user's `opencode.json(c)` as JSON, with credentials left out:
-    /// provider `settings` and `headers` keys that carry a secret (not an
-    /// `{env:...}` reference), the same in MCP `environment` / `headers`,
-    /// and Mac-only local MCP servers. Nil when it does not parse as JSONC.
+    /// provider `settings`, `options` and `headers` keys that carry a secret
+    /// (not an `{env:...}` reference), at any depth (`options.headers`); the
+    /// same in MCP `environment`, `headers` and `oauth`; secrets inside an MCP
+    /// server's arguments (`--api-key X`) and URL (`?token=`); and Mac-only
+    /// local MCP servers. Nil when it does not parse as JSONC.
     static func filtered(_ data: Data) -> (Data, Int)? {
         guard var object = parseObject(data) else { return nil }
         var masked = 0
@@ -148,29 +150,53 @@ package enum BoxOpenCodeHome {
             if isMacOnly(server) { return nil }
             var server = server
             var hidden = 0
-            for field in ["environment", "headers"] { hidden += dropSecrets(&server, field) }
+            for field in ["environment", "headers", "oauth"] { hidden += dropSecrets(&server, field) }
+            // Secrets in values: `--api-key X` in the command, `?token=` in a URL.
+            if let command = server["command"] as? [String], let program = command.first {
+                let (arguments, masked) = BoxHomeSecretMask.arguments(Array(command.dropFirst()))
+                server["command"] = [program] + arguments
+                hidden += masked
+            }
+            if let url = server["url"] as? String {
+                let (masked, count) = BoxHomeSecretMask.url(url)
+                server["url"] = masked
+                hidden += count
+            }
             return (server, hidden)
         }
         return BoxHomeStaging.json(object).map { ($0, masked) }
     }
 
     /// Drops the secret-named keys of `object[field]` whose value is not
-    /// an `{env:NAME}` reference. Returns how many went.
+    /// an `{env:NAME}` reference, at any depth: OpenCode puts a gateway's
+    /// `Authorization` under `options.headers`. Returns how many went.
     private static func dropSecrets(_ object: inout [String: Any], _ field: String) -> Int {
         guard var values = object[field] as? [String: Any] else { return 0 }
         var dropped = 0
-        for key in values.keys where BoxHomeStaging.secretName(key) && isReference(values[key]) == false {
-            values[key] = nil
-            dropped += 1
+        for key in values.keys {
+            if secretName(key), isReference(values[key]) == false {
+                values[key] = nil
+                dropped += 1
+            } else {
+                dropped += dropSecrets(&values, key)
+            }
         }
         object[field] = values
         return dropped
     }
 
+    /// A key that carries a credential: ``BoxHomeStaging/secretName(_:)``,
+    /// or any `auth` name but an author (`Helicone-Auth`, `X-Auth`, `oauth`
+    /// client settings).
+    static func secretName(_ key: String) -> Bool {
+        let upper = key.uppercased()
+        return BoxHomeStaging.secretName(key) || (upper.contains("AUTH") && upper.contains("AUTHOR") == false)
+    }
+
     /// `{env:NAME}`: the box's own environment fills it.
     static func isReference(_ value: Any?) -> Bool {
-        guard let text = value as? String, text.hasPrefix("{env:"), text.hasSuffix("}") else { return false }
-        return text.dropFirst(5).dropLast().allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+        guard let text = value as? String else { return false }
+        return BoxHomeStaging.isOpenCodeReference(text)
     }
 
     /// A local server whose program lives on the Mac.
@@ -182,19 +208,20 @@ package enum BoxOpenCodeHome {
 
     // MARK: MCP servers, either shape
 
-    /// Edits every MCP server of a config: V2 `mcp.servers.<name>` and V1
-    /// `mcp.<name>` (an object with a `type`), the shapes OpenCode 2 reads
-    /// (`packages/core/src/config/normalize.ts`). `edit` returns the
-    /// server to keep and a count, or nil to drop it (counted as one).
+    /// Edits every MCP server of a config: V2 `mcp.servers.<name>` (every
+    /// object there) and V1 `mcp.<name>` (an object with a `type`), the
+    /// shapes OpenCode 2 reads (`packages/core/src/config/normalize.ts`).
+    /// `edit` returns the server to keep and a count, or nil to drop it
+    /// (counted as one).
     @discardableResult
     static func editServers(
         _ object: inout [String: Any], _ edit: (String, [String: Any]) -> ([String: Any], Int)?
     ) -> Int {
         guard var mcp = object["mcp"] as? [String: Any] else { return 0 }
         var count = 0
-        func apply(_ servers: inout [String: Any]) {
+        func apply(_ servers: inout [String: Any], typed: Bool) {
             for (name, raw) in servers {
-                guard let server = raw as? [String: Any], server["type"] is String else { continue }
+                guard let server = raw as? [String: Any], typed == false || server["type"] is String else { continue }
                 if let (kept, hidden) = edit(name, server) {
                     servers[name] = kept
                     count += hidden
@@ -205,11 +232,11 @@ package enum BoxOpenCodeHome {
             }
         }
         if var native = mcp["servers"] as? [String: Any] {
-            apply(&native)
+            apply(&native, typed: false)
             mcp["servers"] = native
         }
         var legacy = mcp.filter { $0.key != "servers" && $0.key != "timeout" }
-        apply(&legacy)
+        apply(&legacy, typed: true)
         for key in mcp.keys where key != "servers" && key != "timeout" { mcp[key] = legacy[key] }
         object["mcp"] = mcp
         return count
@@ -252,12 +279,27 @@ package enum BoxOpenCodeHome {
     }
 
     /// The copied `opencode.json`, with a copied `opencode.jsonc` laid over it
-    /// key by key (both are filtered JSON by now).
+    /// deeply, as OpenCode merges them: a server or provider in one file
+    /// stays when the other has its own (both are filtered JSON by now).
     static func userConfig(_ home: BoxHomeStagingPlan) -> [String: Any] {
-        func object(_ path: String) -> [String: Any] {
-            home.file(path).flatMap { (try? JSONSerialization.jsonObject(with: $0.contents)) as? [String: Any] } ?? [:]
+        func object(_ path: String) -> JSONSpellingValue {
+            home.file(path).flatMap { try? JSONSpellingParser.parse($0.contents, maximumDepth: 64) } ?? .object([])
         }
-        return object(configPath).merging(object(configJSONCPath)) { _, jsonc in jsonc }
+        return foundation(deepMerged(object(configPath), object(configJSONCPath))) as? [String: Any] ?? [:]
+    }
+
+    /// `base` with `top` laid over it: objects merge key by key, any other
+    /// value (arrays too) is `top`'s.
+    static func deepMerged(_ base: JSONSpellingValue, _ top: JSONSpellingValue) -> JSONSpellingValue {
+        guard case .object(var entries) = base, case .object(let over) = top else { return top }
+        for entry in over {
+            if let index = entries.firstIndex(where: { $0.key == entry.key }) {
+                entries[index].value = deepMerged(entries[index].value, entry.value)
+            } else {
+                entries.append(entry)
+            }
+        }
+        return .object(entries)
     }
 
     /// rv's `opencode.json`: `user` with rv's keys winning.

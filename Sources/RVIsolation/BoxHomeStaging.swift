@@ -346,12 +346,21 @@ public enum BoxHomeStaging {
         return dropped
     }
 
-    /// `${VAR}` or `$VAR`: the box's own environment fills it, not a copied value.
+    /// `${VAR}`, `$VAR` or OpenCode's `{env:VAR}`: the box's own environment
+    /// fills it, not a copied value.
     static func isReference(_ value: Any?) -> Bool {
         guard let text = value as? String else { return false }
         return text.hasPrefix("${") && text.hasSuffix("}") || (text.hasPrefix("$") && text.dropFirst().allSatisfy {
             $0.isLetter || $0.isNumber || $0 == "_"
-        })
+        }) || isOpenCodeReference(text)
+    }
+
+    /// OpenCode's `{env:VAR}` substitution. Not `{file:...}`: that copies a
+    /// file's contents, which may be a Mac secret file.
+    static func isOpenCodeReference(_ text: String) -> Bool {
+        guard text.hasPrefix("{env:"), text.hasSuffix("}") else { return false }
+        let name = text.dropFirst(5).dropLast()
+        return name.isEmpty == false && name.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 
     static func json(_ object: [String: Any]) -> Data? {

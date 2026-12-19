@@ -144,6 +144,8 @@ private let dayOneRules: [SecretPathRule] = [
     // The organization's policy signing key (`rv managed keygen`): whoever
     // reads it can sign a policy every rv in the org trusts.
     dayOneRule("org-key-private", .basename("org-key.private"), .credentials),
+    // OpenCode's remote MCP sign-ins (OAuth tokens, client secrets).
+    dayOneRule("host-opencode-mcp-auth", .hostAuth([".local", "share", "opencode", "mcp-auth.json"]), .host),
 ]
 
 // Matching helpers live in SecretPathMatching.swift — single matcher for catalog and policy.

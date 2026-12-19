@@ -94,6 +94,7 @@ struct SecretPathGuardTests {
         .init(command: "dd if=.env of=/tmp/x", ruleID: "core.secrets:env"),
         .init(command: "rg --files ~/.ssh", ruleID: "core.secrets:home-ssh"),
         .init(command: "cat ~/.pi/agent/auth.json", ruleID: "core.secrets:host-pi-auth"),
+        .init(command: "cat ~/.local/share/opencode/mcp-auth.json", ruleID: "core.secrets:host-opencode-mcp-auth"),
         .init(command: "cat .env.local", ruleID: "core.secrets:env-variant"),
         .init(command: "cat ~/.npmrc", ruleID: "core.secrets:npmrc"),
         .init(command: "cat $HOME/.ssh/config", ruleID: "core.secrets:home-ssh"),
