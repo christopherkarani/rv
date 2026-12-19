@@ -25,6 +25,31 @@ struct QuotesForReadersTests {
         #expect(spelled(#"echo "\\" x"#) == #"echo "\\" x"#)
     }
 
+    @Test("lines before a heredoc are respelled; the heredoc and what follows stay as written")
+    func escapedDoubleQuoteBeforeHeredoc() {
+        let body = "python3 -I - <<'E'\nprint(\"a\\\"b\")\nE\ngrep \"x\\\"\" g"
+        #expect(spelled("grep -E \"a\\\"|b\" f\nls\n" + body)
+            == "grep -E \"a\"'\"'\"|b\" f\nls\n" + body)
+    }
+
+    @Test(
+        "the lines before a heredoc stay as written unless they alone can be placed",
+        arguments: [
+            // `<<` on the first line: no whole line comes before it.
+            "grep -E \"a\\\"|b\" f | python3 - <<'E'\nE",
+            // A `#`, a substitution or an open quote in those lines.
+            "grep -E \"a\\\"|b\" f # it's\ncat <<'E'\nE",
+            "x=$(id); grep -E \"a\\\"|b\" f\ncat <<'E'\nE",
+            "grep -E \"a\\\"|b\" f\necho 'open\ncat <<'E'\nE",
+            "echo \"a\\\"\ncat <<'E'\nE\n\"",
+            // No `\"` there to respell.
+            "grep -E \"a|b\" f\ncat <<'E'\nE",
+        ]
+    )
+    func heredocLeftAlone(_ raw: String) {
+        #expect(spelled(raw) == raw)
+    }
+
     @Test(
         "a # that begins no word, or text this scan cannot place, stays as written",
         arguments: [

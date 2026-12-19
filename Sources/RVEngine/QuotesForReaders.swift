@@ -24,18 +24,44 @@ import RVDomain
 /// leaves it when a backslash outside one escapes a line break (`\⏎` joins
 /// lines, so a `#` after it can start a comment the scan does not see) or
 /// a quote. Text with a `#` never reaches the `\"` pass.
+///
+/// One exception for the `\"` pass: the whole lines before the first line
+/// holding `<<` are respelled on their own (`grep -E "a\"|b" f⏎python3 -
+/// <<'E'⏎…`) when they alone meet every rule above and end outside any
+/// quote. The shell starts the next line in that same bare state, so the
+/// lines from the heredoc on are left as written and read as before.
 public func resolvingQuotesForReaders(_ command: ShellCommand) -> ShellCommand {
     let raw = command.rawValue
     let bytes = Array(raw.utf8)
     let hash = UInt8(ascii: "#"), backslash = UInt8(ascii: "\\")
-    guard bytes.contains(hash) || bytes.contains(backslash),
-          ["<<", "$(", "`", "${", "$'", "((", "[["].allSatisfy({ raw.contains($0) == false })
-    else { return command }
+    guard bytes.contains(hash) || bytes.contains(backslash) else { return command }
+    guard unplaceable.allSatisfy({ raw.contains($0) == false }) else {
+        return escapedQuotesBeforeHeredoc(raw).map(ShellCommand.init(rawValue:)) ?? command
+    }
     if bytes.contains(hash) {
         guard let read = commentsQuietened(bytes) else { return command }
         return ShellCommand(rawValue: read + "\n" + raw)
     }
     return escapedQuotesRespelled(bytes).map(ShellCommand.init(rawValue:)) ?? command
+}
+
+/// Spellings that put a `#` or a quote where the byte scan cannot place it.
+private let unplaceable = ["<<", "$(", "`", "${", "$'", "((", "[["]
+
+/// The whole lines before the first line holding `<<`, `\"` respelled,
+/// then the rest as written; nil when those lines hold a `#` or anything
+/// `unplaceable`, have no `\"`, or end inside a quote.
+private func escapedQuotesBeforeHeredoc(_ raw: String) -> String? {
+    let bytes = Array(raw.utf8)
+    let less = UInt8(ascii: "<"), newline = UInt8(ascii: "\n")
+    guard let heredoc = bytes.indices.dropLast().first(where: { bytes[$0] == less && bytes[$0 + 1] == less }),
+          let lineBreak = bytes[..<heredoc].lastIndex(of: newline)
+    else { return nil }
+    let lines = String(decoding: bytes[...lineBreak], as: UTF8.self)
+    guard unplaceable.allSatisfy({ lines.contains($0) == false }),
+          let respelled = escapedQuotesRespelled(Array(lines.utf8))
+    else { return nil }
+    return respelled + String(decoding: bytes[(lineBreak + 1)...], as: UTF8.self)
 }
 
 private enum QuoteState { case bare, single, double }

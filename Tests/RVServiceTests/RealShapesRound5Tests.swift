@@ -32,6 +32,8 @@ struct RealShapesRound5Tests {
             "W=$(cat /tmp/rv-r5.win); echo \"window $W (busy)\"; grep '\"agent\":\"pi\"' ~/.config/rv/box-landings.jsonl | tail -3 | cut -c1-260",
             // A sed script naming rv's install is text it rewrites, not a write there.
             "sed \"s#'HOME/work/.build/release-stage/rv'#'HOME/.local/bin/rv'#\" /tmp/rv-r5-shot.py > /tmp/rv-r5-shot-i.py",
+            // An escaped quote in a grep pattern, lines before a heredoc.
+            "grep -nE \"hold\\\"|spawn\" -r Sources | head -20; grep -nE \"signal|unlink\" Sources/a.swift | head\nps -axo pid,command | head\npython3 -I - <<'E'\nprint(1)\nE",
         ]
     )
     func falseStopsRun(command: String) async throws {
@@ -82,6 +84,10 @@ struct RealShapesRound5Tests {
             "sed 's/x/y/w HOME/.local/bin/rv' /tmp/a",
             "cp /tmp/a HOME/.local/bin/rv; sed \"s#HOME/.local/bin/rv#x#\" /tmp/a",
             "sed \"s#$X#HOME/.local/bin/rv#\" /tmp/a > $OUT",
+            // Lines before a heredoc, read as the shell reads them.
+            "grep -E \"a\\\"|b\" f\nrm -rf ~\ncat <<'E'\nE",
+            "grep -E \"a\\\"|b\" f; rm -rf ~\npython3 - <<'E'\nprint(1)\nE",
+            "grep -E \"a\\\"|b\" f\nrm -rf ~ <<'E'\nE",
             // Python that may run rv's own off switch.
             "python3 -c 'import subprocess; subprocess.run([\"rv\", \"uninstall\"])'",
             "python3 - <<'E'\nimport os\nos.system('rv uninstall')\nE",
