@@ -73,6 +73,35 @@ struct BoxOpenCodeTests {
         #expect(try theme([BoxOpenCodeTheme.legacyStatePath: #"{"theme": "../../x"}"#]) == ["name": "system"])
     }
 
+    /// Build 11: with Chris's `claude-agent/opus` config the box started on
+    /// OpenCode's free model, since Claude Agent shows only once connected.
+    /// With the shared box Claude login, rv's config names it.
+    @Test func claudeAgentIsNamedWhenTheSharedClaudeLoginExists() throws {
+        let user = #"""
+            {"model": "claude-agent/opus", "agent": {"plan": {"model": "claude-agent/claude-fable-5-2[1m]#high"},
+             "explore": {"model": "opencode/free"}}, "providers": {"opencode": {}}}
+            """#
+        func config(claudeAgent: Bool, _ text: String = user) throws -> [String: Any] {
+            var input = BoxAgentLaunchPlanTests.input(.opencode, login: nil, lease: [:])
+            input.claudeAgent = claudeAgent
+            let plan = BoxAgentLaunchPlan.plan(input, source: BoxAgentLaunchPlanTests.source([BoxOpenCodeHome.configPath: text]))
+            let file = try #require(plan.home.file(BoxOpenCodeHome.configPath))
+            return try #require(JSONSerialization.jsonObject(with: file.contents) as? [String: Any])
+        }
+        let on = try config(claudeAgent: true)
+        let providers = try #require(on["providers"] as? [String: Any])
+        #expect(providers["opencode"] != nil)
+        let models = try #require((providers["claude-agent"] as? [String: Any])?["models"] as? [String: Any])
+        #expect(Set(models.keys) == ["haiku", "opus", "sonnet", "claude-fable-5-2[1m]"])
+        #expect(on["model"] as? String == "claude-agent/opus")
+        // No shared login: nothing named, so no model that would only fail.
+        #expect((try config(claudeAgent: false)["providers"] as? [String: Any])?["claude-agent"] == nil)
+        // The user's own entry stays as they wrote it.
+        let own = try config(claudeAgent: true, #"{"providers": {"claude-agent": {"models": {"opus": {"name": "Mine"}}}}}"#)
+        let kept = try #require(((own["providers"] as? [String: Any])?["claude-agent"] as? [String: Any])?["models"] as? [String: Any])
+        #expect(Set(kept.keys) == ["opus"])
+    }
+
     @Test func opencodeIsABoxAgent() throws {
         #expect(BoxAgentLogin(agentName: "opencode") == .opencode)
         #expect(BoxAgentLogin(agentName: "open-code") == .opencode)

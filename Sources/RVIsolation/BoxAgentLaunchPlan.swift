@@ -209,6 +209,9 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         var piStaged: [BoxPiHome.Staged] = []
         /// rv's Pi package source (``BoxPiHome/packageSource()``).
         var piPackage: String?
+        /// OpenCode gets Claude Agent: the Mac's shared box Claude login
+        /// exists (``BoxOpenCodeClaudeAgent``).
+        var claudeAgent = false
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -311,7 +314,8 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         }
         if input.agent == .opencode {
             for file in BoxOpenCodeHome.files(
-                over: home, keys: openCodeKeys, bridge: input.mcpBridge, wall: input.wall == "linux" ? .linux : .cage)
+                over: home, keys: openCodeKeys, bridge: input.mcpBridge, wall: input.wall == "linux" ? .linux : .cage,
+                claudeAgent: input.claudeAgent && input.wall == "linux")
             {
                 home.files.removeAll { $0.path == file.path }
                 home.files.append(file)

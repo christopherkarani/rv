@@ -94,7 +94,9 @@ struct BoxAgentParityTests {
         let plan = BoxAgentLaunchPlan.plan(
             BoxAgentLaunchPlanTests.input(.codex, login: nil, lease: [:]), source: BoxAgentLaunchPlanTests.source([:]))
         let config = String(decoding: try #require(plan.home.file(CodexConfigFile.path)).contents, as: UTF8.self)
-        #expect(config.hasPrefix("check_for_update_on_startup = false\n"))
+        // Top level: before the first table (rv's `notify` line goes first).
+        let topLevel = config.components(separatedBy: "\n").prefix { $0.hasPrefix("[") == false }
+        #expect(topLevel.contains("check_for_update_on_startup = false"))
     }
 
     @Test func agyGetsItsMCPFileWithStandInsAndTheProjectTrusted() throws {

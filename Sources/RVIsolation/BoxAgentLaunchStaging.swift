@@ -94,6 +94,9 @@ public enum BoxAgentLaunchStaging {
             projectPathInBox: projectPathInBox, now: now, githubAPISocket: githubAPISocket)
         input.mcpBridge = mcpBridge
         input.wall = wall
+        if agent == .opencode {
+            input.claudeAgent = BoxOpenCodeClaudeAgent.hasSharedLogin(stateRoot: MicroVMHelper.stateRoot(home: hostHome))
+        }
         if agent == .pi {
             let routes = (try? ProviderCatalog.shipped.get()).map(PiProviders.routes(catalog:)) ?? []
             input.piStaged = BoxPiHome.staged(lease: environment, routes: routes)
