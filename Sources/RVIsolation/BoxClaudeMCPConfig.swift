@@ -10,9 +10,18 @@ import RVDomain
 /// a shared name, go in a staged rv-owned file: on the command line they
 /// were in the Mac's process list, token and all.
 enum BoxClaudeMCPConfig {
-    /// The file in the box home, and where Claude reads it in the guest.
+    /// The file in the box home.
     static let path = ".rv/claude-mcp.json"
-    static var guestPath: String { "\(BoxAgentImage.current.home)/\(path)" }
+
+    /// Where Claude reads it in the guest: in this launch's stage, which
+    /// the VM sees read-only and rv keeps until the run ends. Not the copy
+    /// in the home: an agent that joins a running box gets a home of its
+    /// own (`.rv-seats/<seat>`), which the Mac does not know when it builds
+    /// the command. Nil for a token that is not one.
+    static func guestPath(token: String) -> String? {
+        guard BoxHomeStage.isToken(token) else { return nil }
+        return "\(BoxHomeStage.guestDirectory)/\(token)/\(BoxHomeStage.ownedFolder)/\(path)"
+    }
 
     /// The staged file; always written for Claude, so `--mcp-config` never
     /// names a missing file (an empty server list when there is none).

@@ -74,8 +74,11 @@ struct BoxMCPBridgeTests {
 
     @Test("Claude in the box gets its staged config's path in front of its own words")
     func claudeCommand() throws {
-        let path = BoxClaudeMCPConfig.guestPath
-        #expect(path == "/home/rv/.rv/claude-mcp.json")
+        let token = String(repeating: "c", count: 32)
+        let path = try #require(BoxClaudeMCPConfig.guestPath(token: token))
+        // The launch's own stage, so a joining agent (its own home) finds it too.
+        #expect(path == "/run/rv/home-stage/\(token)/owned/.rv/claude-mcp.json")
+        #expect(BoxClaudeMCPConfig.guestPath(token: "../x") == nil)
         let claude = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["--dangerously-skip-permissions", "fix it"])!
         let bridged = BoxMCPBridge.command(claude, configPath: path)
         #expect(bridged.executable == claude.executable)
@@ -127,8 +130,8 @@ struct BoxMCPBridgeTests {
     }
 
     @Test("other agents, housekeeping words and nothing staged stay unchanged")
-    func unchanged() {
-        let path = BoxClaudeMCPConfig.guestPath
+    func unchanged() throws {
+        let path = try #require(BoxClaudeMCPConfig.guestPath(token: String(repeating: "c", count: 32)))
         let claude = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["--dangerously-skip-permissions"])!
         #expect(BoxMCPBridge.command(claude, configPath: nil) == claude)
         let housekeeping = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["mcp", "list"])!
