@@ -145,7 +145,7 @@ enum BoxCloseRender {
                 + (agent?.seconds.map { " · " + BoxEndRender.duration($0) } ?? "")
         case .idle: return named.map { "\($0) · its window closed" } ?? "nothing running"
         case .unfinished: return "didn't end · work waiting" + (box.holds.isEmpty ? "" : " · VM on")
-        case .vmOnly: return "its VM is still on, nobody in it"
+        case .vmOnly: return "ended · its VM is still on"
         case .starting: return "starting now"
         case .stuck: return "stuck starting"
         case .recovering: return "recovering"

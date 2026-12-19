@@ -282,10 +282,29 @@ actor BoxHolder {
         booting?.cancel()
         if let machine {
             self.machine = nil
-            await machine.stop()
+            await Self.stopWithin(machine, seconds: Self.stopLimit)
         }
         core.lost()
         done.signal(true)
+    }
+
+    /// How long a stop may take before the holder exits anyway: a VM that
+    /// hangs in `container.stop()` (19 Dec: three older holders hung there
+    /// for good after `rv box close`) must not keep its memory forever.
+    /// The holder's exit ends the VM with it; its disks are repaired at
+    /// the next start.
+    static let stopLimit: Duration = .seconds(30)
+
+    static func stopWithin(_ machine: BoxMachine, seconds limit: Duration) async {
+        let finished = Mutex(false)
+        Task {
+            await machine.stop()
+            finished.withLock { $0 = true }
+        }
+        let deadline = ContinuousClock.now + limit
+        while finished.withLock({ $0 }) == false, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     /// A line for every attached session (box ports opened on the Mac).

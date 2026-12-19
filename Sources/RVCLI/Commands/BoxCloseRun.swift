@@ -203,7 +203,7 @@ enum BoxCloseRun {
             let label = BoxCloseRender.pad(job.place, width) + " "
             switch outcome {
             case .failed(let why):
-                line.land(InkLanded(label, "still on · " + why, seconds: seconds))
+                line.land(InkLanded(label, why, seconds: seconds, failed: true))
             default:
                 line.land(InkLanded(label, BoxCloseRender.doneDetail(outcome) ?? "", seconds: seconds))
             }
@@ -211,12 +211,16 @@ enum BoxCloseRun {
         let done = results.value.compactMap { $0 }
         if line.isLive { usleep(useconds_t(BoxStartSteps.listHoldNs / 1_000)) }
         let failures = done.contains { if case .failed = $0.outcome { true } else { false } }
-        // A row that stayed on keeps its line: nothing folds over it.
-        let summary = BoxCloseRender.summary(done, keptRunning: keptRunning, ink: ink)
+        // A row that stayed on keeps its ✕ line: nothing folds over it, and
+        // the summary doesn't say it again.
         if failures {
+            let summary = BoxCloseRender.summary(
+                done.filter { if case .failed = $0.outcome { false } else { true } }, keptRunning: keptRunning, ink: ink)
             line.stop()
-            FileHandle.standardError.write(Data(summary.utf8))
+            FileHandle.standardError.write(Data(
+                (summary + "  " + ink.detail("what's still on, and why: ") + ink.command("rv doctor") + "\n").utf8))
         } else {
+            let summary = BoxCloseRender.summary(done, keptRunning: keptRunning, ink: ink)
             line.fold(summary)
         }
         return failures
@@ -236,9 +240,10 @@ enum BoxCloseRun {
             guard let workspace = hold.workspace, stopHold(hold, workspace: workspace) else {
                 // What landed is said, even with the VM still on.
                 if case .landed(let files, _, _) = outcome, files > 0 {
-                    return .failed("\(BoxDoneRender.count(files, "file")) landed, but its VM is still on · rv doctor")
+                    return .failed("\(BoxDoneRender.count(files, "file")) landed · VM still on")
                 }
-                return .failed("its VM is still on · rv doctor")
+                if case .landed = outcome { return .failed("landed · VM still on") }
+                return .failed("VM still on")
             }
             freed += hold.memoryMiB ?? BoxEndRender.vmMemoryMiB
         }
@@ -279,11 +284,22 @@ enum BoxCloseRun {
             BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true
         else { return false }
         guard kill(hold.pid, SIGTERM) == 0 else { return errno == ESRCH }
-        for _ in 0..<50 {
-            if kill(hold.pid, 0) != 0, errno == ESRCH { return true }
+        // A holder gets its own stop limit (30 s) and a little more; one
+        // that hangs past it (older holders hung in the VM's stop for good,
+        // 19 Dec) is ended, still only while it is that same hold.
+        if waitGone(hold.pid, seconds: 35) { return true }
+        guard BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true
+        else { return kill(hold.pid, 0) != 0 && errno == ESRCH }
+        guard kill(hold.pid, SIGKILL) == 0 else { return errno == ESRCH }
+        return waitGone(hold.pid, seconds: 3)
+    }
+
+    static func waitGone(_ pid: Int32, seconds: Double) -> Bool {
+        for _ in 0..<Int(seconds * 10) {
+            if kill(pid, 0) != 0, errno == ESRCH { return true }
             usleep(100_000)
         }
-        return false
+        return kill(pid, 0) != 0 && errno == ESRCH
     }
 
     static func closeBox(_ box: BoxListing, now: Date, configDirectory: URL) -> BoxCloseRender.Outcome {
