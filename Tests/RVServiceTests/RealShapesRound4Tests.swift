@@ -83,6 +83,31 @@ struct RealShapesRound4Tests {
             "truncate -s0 ~/.config/rv/blocks.jsonl",
             "cat ~/.config/rv/blocks.jsonl > ~/.config/rv/config.json",
             "bash -c 'cat ~/.config/rv/mcp.json'",
+            // A glob old bash matches against `..` reaches the token files.
+            "cat ~/.config/rv/decisions/.?/mcp.json",
+            "cat ~/.config/rv/decisions/.*/mcp.json",
+            "tail -n 999 ~/.config/rv/decisions/.[.]/workspace-sessions.jsonl",
+            "cat ~/.config/rv/microvm/kernel/.?/.?/seats.json",
+            "grep -r . ~/.config/rv/decisions/.?/",
+            "cat ~/.config/rv/decisions/*/../mcp.json",
+            // No quote opens in a comment: the next line still runs.
+            "echo hi # \"\\\"\nrm -rf ~\n# \"\"",
+            "echo hi # \"\\\"\ncat ~/.ssh/id_rsa\n# \"\"",
+            "echo hi # \"\ncat ~/.ssh/id_rsa\n# \"",
+            "echo hi # it's\nrm -rf ~\n# it's",
+            // A blank the shell keeps in the word starts no comment.
+            "echo a\\ #; rm -rf ~",
+            // A quoted newline in a move keeps its dynamic path.
+            "mv notes.txt 'a\nb' \"$TARGET\"",
+            // Brace expansion reaches `..`; jq loads modules off its library path.
+            "cat ~/.config/rv/decisions/.{.,}/mcp.json",
+            "grep -r . ~/.config/rv/decisions/.{.,}",
+            "jq -L ~/.config 'import \"rv/mcp\" as $m; $m' ~/.config/rv/blocks.jsonl",
+            // A shell with comments off reads these quotes; one with them on, not.
+            "echo #\"\n\"; rm -rf ~; echo \"\n#\"",
+            "(( 1 #\"\n\" )); rm -rf ~; echo \"\n#\"",
+            "echo '\u{301} #'; rm -rf ~; echo '\u{301}'",
+            "echo x # \\\"\nrm -rf ~",
         ]
     )
     func stillStops(command: String) async throws {

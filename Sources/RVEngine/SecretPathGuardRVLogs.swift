@@ -38,12 +38,19 @@ extension SecretPathGuard {
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
             guard let head = words.first, head.wasQuoted == false, logReaders.contains(head.lexeme),
-                  segment.contains(where: { "`()<>".contains($0) }) == false,
+                  segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: "")
+                      .contains(where: { "`()<>".contains($0) }) == false,
                   let range = boundedRange(of: segment, in: blanked),
                   standsOutsideSubstitution(blanked[..<range.lowerBound]),
                   pipesOnlyToTextFilter(blanked[range.upperBound...]),
                   writesNoOutput(blanked[range.lowerBound...])
             else { continue }
+            // jq loads modules from its library path (`-L ~/.config`,
+            // `import "rv/mcp" as $m`): any library word keeps the segment.
+            if head.lexeme == "jq", words.contains(where: { word in
+                word.lexeme.hasPrefix("-L") || word.lexeme.hasPrefix("--library-path")
+                    || word.lexeme.contains("import") || word.lexeme.contains("include")
+            }) { continue }
             let named = words.dropFirst().map(\.lexeme).filter { $0.contains(".config/rv") }
             guard named.isEmpty == false, named.allSatisfy(isReadableRVLog) else { continue }
             var inSegment = String(blanked[range])
@@ -59,7 +66,7 @@ extension SecretPathGuard {
     /// Whether `word` names one of rv's readable logs: a home spelling of
     /// rv's config folder (`isRVConfigListing`'s), then a listed file, or a
     /// path inside a listed folder. No `..`, no `$` past the home, no
-    /// backslash, and a glob only inside a listed folder.
+    /// backslash, and a glob only in the last name inside a listed folder.
     static func isReadableRVLog(_ word: String) -> Bool {
         guard word.contains("..") == false, word.contains("\\") == false,
               let range = word.range(of: "/.config/rv/")
@@ -71,12 +78,25 @@ extension SecretPathGuard {
                 && parts[2].isEmpty == false && parts[2].contains(where: { "*?[{$`".contains($0) }) == false)
         guard homeLike else { return false }
         let rest = String(word[range.upperBound...])
-        guard rest.isEmpty == false, rest.contains("$") == false, rest.contains("`") == false,
+        // No brace expansion either: `decisions/.{.,}/mcp.json` is `../mcp.json`.
+        guard rest.isEmpty == false, rest.contains(where: { "$`{},".contains($0) }) == false,
               rest.contains("//") == false
         else { return false }
         if readableLogFiles.contains(rest) { return true }
+        // Past the folder, only the last name may hold a glob, and never one
+        // that can reach a dot name: old bash matches `.?` and `.*` against
+        // `..` (`decisions/.?/mcp.json`).
+        let globs: (Substring) -> Bool = { part in part.contains(where: { "*?[]".contains($0) }) }
         return readableFolders.contains { folder in
-            rest == folder || rest == folder + "/" || rest.hasPrefix(folder + "/")
+            guard rest == folder || rest == folder + "/" || rest.hasPrefix(folder + "/") else { return false }
+            let parts = rest.dropFirst(folder.count).split(separator: "/")
+            for (index, part) in parts.enumerated() {
+                if part == "." { return false }
+                if globs(part), index != parts.count - 1 || part.hasPrefix(".") || part.hasPrefix("[") {
+                    return false
+                }
+            }
+            return true
         }
     }
 }

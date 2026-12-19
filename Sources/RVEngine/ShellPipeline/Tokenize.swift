@@ -106,12 +106,6 @@ public enum ShellPipeline {
                     utf8.formIndex(after: &index)
                     let innerStart = index
                     while index < utf8.endIndex, utf8[index] != byte {
-                        // Inside double quotes a backslash escapes `"`, `\`,
-                        // `$` and a backquote: `grep "a\"b" f` is one word.
-                        if byte == UInt8(ascii: "\""), utf8[index] == UInt8(ascii: "\\"),
-                           utf8.index(after: index) < utf8.endIndex {
-                            utf8.formIndex(after: &index)
-                        }
                         utf8.formIndex(after: &index)
                     }
                     let inner = input[innerStart..<index]

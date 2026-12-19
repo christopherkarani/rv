@@ -372,11 +372,22 @@ enum LeanStops {
         switch action {
         case .delete, .read:
             return false
+        case .move where action.targets.contains(where: movesThroughShellText):
+            // `mv f 'a;b' "$T"`: the pack's `mv-dynamic-path` reads the
+            // view, where a quoted `;`, `|` or line break ends the
+            // command before `$T`. The quote-aware parse still sees it.
+            return false
         case .create, .overwrite, .chmod, .move:
             return action.targets.allSatisfy {
                 $0.protectedMatch == nil && isGitPath($0) == false && namesStartupPlace($0.canonical) == false
             }
         }
+    }
+
+    /// A move operand the shell expands or unescapes (`$T`, `` `x` ``,
+    /// `a\b`): what `mv-dynamic-path` stops when it can see it.
+    private static func movesThroughShellText(_ target: FilesystemTarget) -> Bool {
+        target.apparent.contains(where: { "$`\\".contains($0) })
     }
 
     /// Sources at least two levels below `home`, the destination strictly
