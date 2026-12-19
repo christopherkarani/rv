@@ -193,4 +193,29 @@ struct BoxHomeMacOnlyTests {
         let kept = try #require((try JSONSerialization.jsonObject(with: servers) as? [String: Any])?["mcpServers"] as? [String: Any])
         #expect(Set(kept.keys) == ["web"])
     }
+
+    /// Pi's `wax` at `http://127.0.0.1:3000/mcp` failed in the box with
+    /// "fetch failed": the VM's loopback is not the Mac's.
+    @Test func aServerOnTheMacsLoopbackIsMacOnlyAndARealURLStays() throws {
+        for url in ["http://127.0.0.1:3000/mcp", "http://localhost:8080", "http://[::1]:9/x", "https://127.0.0.2/mcp"] {
+            #expect(MacOnlyCommand.loopbackURL(url), "\(url)")
+        }
+        for url in ["https://mcp.example.com/mcp", "http://10.0.0.5:3000", "file:///tmp/x", "not a url"] {
+            #expect(MacOnlyCommand.loopbackURL(url) == false, "\(url)")
+        }
+        let mcp = """
+            {"mcpServers":{"wax":{"url":"http://127.0.0.1:3000/mcp"},"docs":{"url":"https://mcp.example.com/mcp"}}}
+            """
+        let (servers, removed) = try #require(BoxHomeStaging.apply(.claudeMCP, to: Data(mcp.utf8)))
+        #expect(removed == 1)
+        let kept = try #require((try JSONSerialization.jsonObject(with: servers) as? [String: Any])?["mcpServers"] as? [String: Any])
+        #expect(Set(kept.keys) == ["docs"])
+        let claude = try #require(try JSONSerialization.jsonObject(with: Data(mcp.utf8)) as? [String: Any])
+        #expect(BoxMCPBridge.macOnlyServers(claude: claude) == ["wax"])
+
+        let codex = "[mcp_servers.wax]\nurl = \"http://localhost:3000/mcp\"\n\n[mcp_servers.docs]\nurl = \"https://mcp.example.com\"\n"
+        #expect(CodexMCPTables.macOnly(codex) == ["wax"])
+        #expect(BoxOpenCodeHome.isMacOnly(["type": "remote", "url": "http://127.0.0.1:3000/mcp"]))
+        #expect(BoxOpenCodeHome.isMacOnly(["type": "remote", "url": "https://mcp.example.com"]) == false)
+    }
 }

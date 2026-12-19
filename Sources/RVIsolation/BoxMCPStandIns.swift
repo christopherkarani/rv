@@ -103,7 +103,8 @@ enum CodexMCPTables {
         return (name, tail.isEmpty)
     }
 
-    /// Servers whose `command` runs a program on the Mac (``MacOnlyCommand``).
+    /// Servers whose `command` runs a program on the Mac, or whose `url` is
+    /// the Mac's loopback (``MacOnlyCommand``).
     static func macOnly(_ text: String) -> Set<String> {
         var found = Set<String>()
         var current: (name: String, main: Bool)?
@@ -113,10 +114,11 @@ enum CodexMCPTables {
                 current = server(header: trimmed)
                 continue
             }
-            guard let table = current, table.main, CodexConfigFile.tomlKey(trimmed) == "command",
+            guard let table = current, table.main, let key = CodexConfigFile.tomlKey(trimmed),
+                key == "command" || key == "url",
                 let equals = trimmed.firstIndex(of: "="),
-                let command = unquoted(trimmed[trimmed.index(after: equals)...]),
-                MacOnlyCommand.matches(command)
+                let value = unquoted(trimmed[trimmed.index(after: equals)...]),
+                key == "command" ? MacOnlyCommand.matches(value) : MacOnlyCommand.loopbackURL(value)
             else { continue }
             found.insert(table.name)
         }
