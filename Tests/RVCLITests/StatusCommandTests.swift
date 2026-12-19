@@ -263,6 +263,18 @@ struct StatusCommandTests {
             ruleID: RuleID(rawValue: "core.filesystem:rm-rf-root-home")!, category: .pack(.coreFilesystem),
             path: "", observed: true, id: probeID), now: Self.now)
 
+        // An untagged proof call from before doctor skipped it while observing.
+        let proofTime = Self.now.addingTimeInterval(-0.25)
+        log.append(DecisionRecord(
+            time: proofTime, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "rm -rf ~",
+            session: HookProof.sessionPrefix + "0f3c", id: "ffffffffffff",
+            wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf-root-home")),
+            now: Self.now, prunes: false)
+        ledger.append(DenialLedgerRecord(
+            timestamp: proofTime, host: .hook(.claude), tool: .bash,
+            ruleID: RuleID(rawValue: "core.filesystem:rm-rf-root-home")!, category: .pack(.coreFilesystem),
+            path: "", observed: true, session: HookProof.sessionPrefix + "0f3c", id: "ffffffffffff"), now: Self.now)
+
         let events = StatusRun.todayEvents(
             configDirectory: configDirectory, home: home, now: Self.now, calendar: Self.utc)
         let model = StatusViewModel(StatusInputs(
@@ -271,7 +283,7 @@ struct StatusCommandTests {
         ), now: Self.now, calendar: Self.utc)
         #expect(model.wouldStopToday == 250)
         #expect(model.stoppedToday == 0)
-        #expect(events.contains { $0.time == probeTime } == false)
+        #expect(events.contains { $0.time == probeTime || $0.time == proofTime } == false)
     }
 
     @Test func ledgerRowsBecomeEventsWithoutArgv() {

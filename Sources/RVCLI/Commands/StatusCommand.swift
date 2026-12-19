@@ -126,13 +126,24 @@ enum StatusRun {
             configDirectory: configDirectory, since: calendar.startOfDay(for: now), now: now)
         // A probe row's ledger twin shares its id; drop both, or the
         // ledger would add back what the log left out.
-        let probes = Set(decisions?.records.filter { $0.tag == DecisionRecord.doctorTag }.compactMap(\.id) ?? [])
-        decisions?.records.removeAll { $0.tag == DecisionRecord.doctorTag }
+        let isProbe = { (record: DecisionRecord) in
+            record.tag == DecisionRecord.doctorTag || isProofSession(record.session)
+        }
+        let probes = Set(decisions?.records.filter(isProbe).compactMap(\.id) ?? [])
+        decisions?.records.removeAll(where: isProbe)
         let ledger = DenialLedger(configDirectory: configDirectory).records(asOf: now)
-            .filter { record in record.id.map(probes.contains) != true }
+            .filter { record in record.id.map(probes.contains) != true && isProofSession(record.session) == false }
         let entries = LogSources.entries(
             ledger: ledger, decisions: decisions, home: HomePath(validating: home.rawValue), leanCuts: false)
         return entries.map(event)
+    }
+
+    /// rv's own proof call (`HookProof`): doctor and setup send `rm -rf ~`
+    /// under a `rv-proof-` session. Before doctor skipped the proof while
+    /// observing, each one logged a would-stop; they are rv's, not the
+    /// agent's, so the count leaves them out. Display only: rv log keeps them.
+    static func isProofSession(_ session: String?) -> Bool {
+        session?.hasPrefix(HookProof.sessionPrefix) == true
     }
 
     /// A `rv log` row as bare `rv` reads it.
