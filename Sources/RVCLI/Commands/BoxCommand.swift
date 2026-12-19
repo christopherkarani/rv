@@ -724,10 +724,20 @@ enum BoxRun {
     /// unmounts the volume a shell may still be standing in. `getcwd` then
     /// fails for good in that shell, but its `$PWD` still names the
     /// project, so `rv box done` from the shell that ran `rv claude` works.
+    ///
+    /// A window that was in the project when a box opened follows the real
+    /// folder as rv sets it aside (`.rv-saved-…`); its `$PWD` still names
+    /// the project (Chris's ~/rv_test, 19 Dec), so rv works there instead.
     static func workingDirectory(
         current: String, shellPWD: String?, resolve: (String) -> String?
     ) -> String? {
-        resolve(current) ?? shellPWD.flatMap(resolve)
+        guard let here = resolve(current) else { return shellPWD.flatMap(resolve) }
+        if isSetAside(here), let named = shellPWD.flatMap(resolve), isSetAside(named) == false { return named }
+        return here
+    }
+
+    static func isSetAside(_ path: String) -> Bool {
+        path.split(separator: "/").contains { $0.hasPrefix(".rv-saved-") }
     }
 
     static func canonical(_ path: String) -> String? {
