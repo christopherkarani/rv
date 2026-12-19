@@ -60,6 +60,25 @@ struct StatusCommandTests {
             """)
     }
 
+    @Test func observingAllSaysObservingAndHowToStop() {
+        let text = Self.render(StatusInputs(
+            version: "0.3.0", service: .running, agents: [.claude: .observe, .codex: .observe],
+            events: [Self.watchedPush], secrets: 0, consoleConnected: false, observingAll: true
+        ))
+        #expect(text.contains("◐ observing 2 agents · stop with rv observe off"), "\(text)")
+        #expect(text.contains("watching") == false, "\(text)")
+        #expect(text.contains("rv log"), "\(text)")
+    }
+
+    @Test func observingAllWithRvdDownSaysCommandsRun() {
+        let text = Self.render(StatusInputs(
+            version: "0.3.0", service: .down, agents: [.claude: .observe],
+            events: [], secrets: 0, consoleConnected: false, observingAll: true
+        ))
+        #expect(text.contains("rvd is not running"), "\(text)")
+        #expect(text.contains("observing, so commands run unchecked"), "\(text)")
+    }
+
     @Test func guardingWithAStopToday() {
         let text = Self.render(StatusInputs(
             version: "0.3.0", service: .running, agents: [.claude: .enforce],

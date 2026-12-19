@@ -1,5 +1,7 @@
 import RVDomain
+import RVPolicy
 import RVPresentation
+import RVService
 import Foundation
 
 /// rv help, round two (Chris, 2026-12-11): each front-door word's own page
@@ -71,6 +73,12 @@ enum HelpShort {
                 ("Pause for ten minutes", "rv pause 10m"),
                 ("End the pause", "rv pause --end"),
             ])
+        case .observe:
+            Spec(word: "observe", blurb: "Let everything run, and log what rv would stop", jobs: [
+                ("Start observing", "rv observe on"),
+                ("See the would-stops", "rv observe"),
+                ("Guard again", "rv observe off"),
+            ])
         case .try:
             Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])
         // uninstall keeps its full page: no pasteable teardown.
@@ -113,10 +121,14 @@ enum HelpStandingProbe {
         let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let agents = StatusRun.wiredAgents(
             home: home, paths: OwnedPaths(home: home), pathEntries: pathEntries, fileManager: .default)
-        return standing(agents: agents.count)
+        // `wiredAgents` shows every agent watched while `rv observe on` holds.
+        let observing = agents.isEmpty == false && ManagedGate.pinsEnforce(home: home) == false
+            && ObserveAllSwitch.isOn(home: home)
+        return standing(agents: agents.count, observing: observing)
     }
 
-    static func standing(agents: Int) -> HelpStanding {
-        agents > 0 ? .covered(agents: agents) : .notSetUp(start: "\(CommandVocabulary.program) claude")
+    static func standing(agents: Int, observing: Bool = false) -> HelpStanding {
+        guard agents > 0 else { return .notSetUp(start: "\(CommandVocabulary.program) claude") }
+        return observing ? .observing(agents: agents) : .covered(agents: agents)
     }
 }

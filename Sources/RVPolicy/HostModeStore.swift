@@ -132,6 +132,34 @@ public struct HostModeStore: Sendable {
         try MachineConfigJSON.set(nil, for: setting, in: configFile)
     }
 
+    /// `rv observe on` (`since` set) or `rv observe off` (nil): every hook
+    /// call runs and stops are logged as would-stops
+    /// (`GuardConfig.observesAll`). On is recorded as a loosening, behind
+    /// the CLI's owner check; off tightens and needs no owner.
+    public func setObserveAll(since: Date?) throws(ObserveConfigWriteError) {
+        let writes: [(keyPath: [String], value: JSONValue?, direction: ConfigChangeAudit.Direction)] = since.map {
+            [(Self.observeSinceKeyPath, .string(Self.stamp($0)), .tightening),
+             (Self.observeKeyPath, .string(GuardConfig.observeAllValue), .loosening)]
+        } ?? [(Self.observeKeyPath, nil, .tightening), (Self.observeSinceKeyPath, nil, .tightening)]
+        for write in writes {
+            let direction = write.direction
+            let setting = MachineConfigJSON.Setting(
+                keyPath: write.keyPath, describe: Self.describe, direction: { _, _ in direction })
+            do {
+                try MachineConfigJSON.set(write.value, for: setting, in: configFile)
+            } catch OwnerConfigWriteError.unreadable {
+                throw .unreadable
+            } catch let unrecorded as ConfigChangeUnrecorded {
+                throw .unrecorded(unrecorded)
+            } catch {
+                throw .unwritable
+            }
+        }
+    }
+
+    private static let observeKeyPath = ["guard", "observe"]
+    private static let observeSinceKeyPath = ["guard", GuardConfig.observeSinceKey]
+
     private static func temporaryBlockKeyPath(_ host: HookHost) -> [String] {
         ["guard", "temporary_blocks", host.rawValue]
     }
@@ -195,4 +223,14 @@ public struct HostModeStore: Sendable {
         if mode == .block { return .tightening }
         return HostMode(rawValue: prior)?.isLooser(than: mode) == true ? .tightening : .loosening
     }
+}
+
+/// Why `HostModeStore.setObserveAll` wrote nothing (or not all of it).
+public enum ObserveConfigWriteError: Error, Sendable {
+    /// config.json is one rv will not rewrite (`OwnerConfigWriteError.unreadable`).
+    case unreadable
+    /// The change could not be recorded in the audit chain, so it was not made.
+    case unrecorded(ConfigChangeUnrecorded)
+    /// The file could not be written.
+    case unwritable
 }

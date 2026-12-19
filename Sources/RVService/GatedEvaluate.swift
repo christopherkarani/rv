@@ -240,6 +240,9 @@ public struct GatedEvaluate: Sendable {
             }
             return (observed, effects)
         case .enforced(let enforced, _):
+            if let ran = Self.lettingFileRun(enforced, action: action, home: home, host: host, now: now, effects: effects) {
+                return ran
+            }
             // Checked on every enforced result, exactly as before effects
             // became values: past the deadline the check trips it, so
             // `HookDoor` swaps in the timeout deny even for an allow.
@@ -604,7 +607,9 @@ public struct GatedEvaluate: Sendable {
         guard HookDeadline.permitsSideEffects() else {
             return Decided(result: HookCutoff.result, effects: [], disposition: .enforced)
         }
-        let (screened, safety, guardMode, offloaded) = await JudgeOffload.run { [self] in
+        // Doctor's proof call stays guarding under `rv observe on` (bound here).
+        let proofCall = HookProofGate.quiet
+        let (screened, safety, guardMode, offloaded, observesAll) = await JudgeOffload.run { [self] in
             let gathered = HookTiming.measure(.inputs) { inputs() }
             var effects: [GatedEffect] = []
             let result = HookCutoff.passed ? HookCutoff.result : HookTiming.measure(.policy) {
@@ -623,7 +628,7 @@ public struct GatedEvaluate: Sendable {
                     effects: &effects
                 )
             }
-            return (screened, gathered.store.safety, gathered.guardMode, effects)
+            return (screened, gathered.store.safety, gathered.guardMode, effects, gathered.observesAll)
         }
         var effects = offloaded
         let candidate: EvaluationResult
@@ -732,9 +737,11 @@ public struct GatedEvaluate: Sendable {
                                         withDenial: denialInTime || override == .allowOnce) {
             effects.append(row)
         }
-        return Decided(
+        return Self.lettingRun(Decided(
             result: finished, effects: effects,
-            disposition: .enforceBranch(configured: guardMode, floor: floor, finished: finished))
+            disposition: .enforceBranch(configured: guardMode, floor: floor, finished: finished)),
+            observesAll: observesAll && verb == .apply && proofCall == false,
+            request: request, cwd: cwd, host: host, tool: tool, now: now)
     }
 
     /// The run of an ask-tier stop (`AskTier.ask`) on an agent with no
@@ -1415,7 +1422,7 @@ public struct GatedEvaluate: Sendable {
 
     /// The denial row a final deny or an indeterminate refusal asks for;
     /// nil for an allow.
-    private static func denialRow(
+    static func denialRow(
         for result: EvaluationResult,
         path: String?,
         host: LedgerHost,
@@ -1480,7 +1487,7 @@ public struct GatedEvaluate: Sendable {
     }
 
     /// The ledger's `would_be` for an enforce authorization.
-    private static func ledgerWouldBe(_ authorization: HookAuthorization) -> LedgerWouldBe {
+    static func ledgerWouldBe(_ authorization: HookAuthorization) -> LedgerWouldBe {
         authorization == .ask ? .ask : .deny
     }
 

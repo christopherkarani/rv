@@ -58,5 +58,7 @@ struct HelpShortTests {
     @Test func theTopLineSaysWhereYouStand() {
         #expect(HelpStandingProbe.standing(agents: 3) == .covered(agents: 3))
         #expect(HelpStandingProbe.standing(agents: 0) == .notSetUp(start: "rv claude"))
+        #expect(HelpStandingProbe.standing(agents: 3, observing: true) == .observing(agents: 3))
+        #expect(HelpStandingProbe.standing(agents: 0, observing: true) == .notSetUp(start: "rv claude"))
     }
 }

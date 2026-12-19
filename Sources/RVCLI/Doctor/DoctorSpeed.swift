@@ -53,8 +53,10 @@ enum DoctorSpeedCheck {
 
     /// Today's notes (local calendar) as doctor shows them, and whether one
     /// is from the last hour.
+    /// `observingSince`: when `rv observe on` started; a note from then on
+    /// is a command that ran, not one that stopped.
     static func misses(
-        _ notes: [HookMissNote], now: Date, calendar: Calendar = .current
+        _ notes: [HookMissNote], now: Date, calendar: Calendar = .current, observingSince: Date? = nil
     ) -> (today: [DoctorMiss], recent: Bool) {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -68,7 +70,11 @@ enum DoctorSpeedCheck {
             let date = Date(timeIntervalSince1970: TimeInterval(note.at))
             if note.at <= nowSeconds + 60, nowSeconds - note.at < 3_600 { recent = true }
             guard calendar.isDate(date, inSameDayAs: now) else { continue }
-            today.append(DoctorMiss(time: formatter.string(from: date), kind: kind(note.kind), waitedMs: note.waitedMs.map(Int.init)))
+            let observedRun = note.reason == HookMissNote.observeRan
+            let ran = observedRun || observingSince.map { note.at >= Int64($0.timeIntervalSince1970) } == true
+            today.append(DoctorMiss(
+                time: formatter.string(from: date), kind: observedRun ? .unchecked : kind(note.kind),
+                waitedMs: note.waitedMs.map(Int.init), ran: ran))
         }
         return (today, recent)
     }
@@ -85,9 +91,9 @@ enum DoctorSpeedCheck {
     /// the notes, and the rvd processes.
     static func view(
         timing: DoctorSpeedTiming?, notes: [HookMissNote], instances: DoctorRvdInstances?, now: Date,
-        calendar: Calendar = .current
+        calendar: Calendar = .current, observingSince: Date? = nil
     ) -> DoctorSpeedView {
-        let misses = misses(notes, now: now, calendar: calendar)
+        let misses = misses(notes, now: now, calendar: calendar, observingSince: observingSince)
         return DoctorSpeedView(
             timing: timing, missesToday: misses.today, recentMiss: misses.recent, instances: instances)
     }

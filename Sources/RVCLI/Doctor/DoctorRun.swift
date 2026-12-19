@@ -101,20 +101,11 @@ struct DoctorEnvironment {
         )
     }
 
-    /// Whether `rv observe on` is in force: config.json holds
-    /// `guard.observe = "all"` and no organization policy directory turns
-    /// it off. Doctor only uses this to read a proof that answered allow
-    /// as an agent being watched; it never decides anything. The hook and
-    /// rvd make the stricter owner and file checks; when those refuse the
-    /// key, hooks stop and the proofs pass, so this reads nothing wrong.
+    /// Whether `rv observe on` is in force, read the way rvd and the
+    /// hooks read it (`observingSince`). Doctor uses it to read a proof
+    /// that answered allow as an agent being watched; it decides nothing.
     static func observingAll(home: HomeDirectory) -> Bool {
-        guard FileManager.default.fileExists(atPath: ManagedPolicyLocation.installedDirectory) == false else { return false }
-        let file = RVPolicyPaths.configDirectory(home: home).appendingPathComponent("config.json")
-        guard let data = FileManager.default.contents(atPath: file.path), data.count <= 1024 * 1024,
-              // swallow: unreadable JSON reads as not observing (doctor's words only)
-              let root = try? JSONDecoder().decode(JSONValue.self, from: data)
-        else { return false }
-        return root["guard"]?["observe"]?.string == "all"
+        observingSince(home: home) != nil
     }
 
     /// The last day of rvd's own health log in one line; nil when nothing
@@ -410,7 +401,7 @@ enum DoctorRun {
         if let notes = environment.missNotes {
             model.speed = DoctorSpeedCheck.view(
                 timing: environment.speedTiming, notes: notes, instances: environment.rvdInstances,
-                now: environment.now)
+                now: environment.now, observingSince: observingSince(home: environment.home))
         }
         if let more = environment.more {
             let facts = more(diagnostics, model.judgeEnabled)
@@ -425,11 +416,27 @@ enum DoctorRun {
         model.rvdUptimePerfect = environment.rvdUptimePerfect
         model.observingAll = environment.observingAll
         let config = GuardConfig.read(home: environment.home)
-        model.modeWord = modeWord(
-            GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
-            paused: config.activePause(at: Date()) != nil)
-        if environment.observingAll { model.modeWord = "observing (rv observe off guards again)" }
+        model.modeWord = observingSince(home: environment.home) != nil
+            ? observingWord
+            : modeWord(
+                GuardModeResolution.resolve(config, host: nil, environment: ProcessInfo.processInfo.environment),
+                paused: config.activePause(at: Date()) != nil)
         return model
+    }
+
+    /// `rv observe on`, read the way rvd and the hooks read it.
+    static let observingWord = "observing (rv observe off stops it)"
+
+    /// When `rv observe on` started (distant past when the switch has no
+    /// start time), or nil when rv is not observing.
+    static func observingSince(home: HomeDirectory) -> Date? {
+        guard ManagedGate.pinsEnforce(home: home) == false,
+              let config = ObserveAllSwitch.config(
+                  configFile: ObserveAllSwitch.configFile(home: home),
+                  managedDirectory: ManagedPolicyLocation.installedDirectory),
+              config.observesAll
+        else { return nil }
+        return config.observeSince ?? .distantPast
     }
 
     /// rv's one posture, `guarding`. Watch mode is gone (0.4.0): the owner's

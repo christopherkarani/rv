@@ -149,6 +149,9 @@ public struct HelpRenderer: FrameRenderer {
         case nil: return ""
         case .covered(let agents):
             return ink.detail(" · ") + ink.good("●") + ink.detail(" \(agents == 1 ? "1 agent" : "\(agents) agents") covered")
+        case .observing(let agents):
+            return ink.detail(" · ") + ink.watched + ink.detail(" observing \(agents == 1 ? "1 agent" : "\(agents) agents") ·")
+                + " stop with " + ink.command("\(CommandVocabulary.Command.observe.invocation) off")
         case .notSetUp(let start):
             return ink.detail(" · ") + ink.watched + ink.detail(" not set up ·") + " start here: " + ink.command(start)
         }

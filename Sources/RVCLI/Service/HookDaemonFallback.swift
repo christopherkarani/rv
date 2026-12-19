@@ -228,36 +228,37 @@ enum HookDaemonFallback {
 /// symlink) owned by this uid, not group- or world-writable, at most
 /// `configMaxBytes`, and selects observe for `host`.
 enum HookObserveFallback {
-    static let configMaxBytes = 1024 * 1024
+    static let configMaxBytes = ObserveAllSwitch.configMaxBytes
 
     /// Same sentence as the C constant (pinned by HookDaemonFallbackTests).
     static let message =
         "RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`."
 
     @Sendable static func live(host: HookHost) -> Bool {
-        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return false }
+        guard let data = ownerConfig() else { return false }
+        return applies(data, host: host)
+    }
+
+    /// The owner's config.json bytes under the passwd home, when every
+    /// file check holds; nil otherwise. Shared with `HookObserveAll`.
+    static func ownerConfig() -> Data? {
+        guard let entry = getpwuid(getuid()), let dir = entry.pointee.pw_dir else { return nil }
         let home = String(cString: dir)
-        guard home.hasPrefix("/") else { return false }
-        return applies(
-            configFile: home + "/.config/rv/config.json",
-            managedDirectory: ManagedPolicyLocation.installedDirectory,
-            host: host
-        )
+        guard home.hasPrefix("/") else { return nil }
+        return ownerConfig(
+            configFile: home + "/.config/rv/config.json", managedDirectory: ManagedPolicyLocation.installedDirectory)
+    }
+
+    static func ownerConfig(configFile: String, managedDirectory: String) -> Data? {
+        ObserveAllSwitch.ownerConfig(configFile: configFile, managedDirectory: managedDirectory)
     }
 
     static func applies(configFile: String, managedDirectory: String, host: HookHost) -> Bool {
-        var info = stat()
-        guard lstat(managedDirectory, &info) != 0, errno == ENOENT else { return false }
-        let fd = open(configFile, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return false }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        guard fstat(fd, &info) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              info.st_uid == getuid(),
-              (info.st_mode & mode_t(S_IWGRP | S_IWOTH)) == 0,
-              info.st_size >= 0, info.st_size <= configMaxBytes,
-              let data = try? handle.readToEnd(), data.count == Int(info.st_size)
-        else { return false }
+        guard let data = ownerConfig(configFile: configFile, managedDirectory: managedDirectory) else { return false }
+        return applies(data, host: host)
+    }
+
+    private static func applies(_ data: Data, host: HookHost) -> Bool {
         // A pause never steps the fallback aside: with rvd down there is no
         // ObserveFloor, so an agent could extend the pause or edit rv's
         // config unchecked. Agents' temporary blocks still apply (they only

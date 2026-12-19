@@ -467,7 +467,7 @@ private func claudeDenyJSON(reason: String) -> String {
 }
 
 private func adapterSource(rvPath: String) throws -> String {
-    try HostAdapterResources.load(for: .claude).rendered(rvPath: rvPath)
+    try HostAdapterResources.load(for: .claude).rendered(rvPath: rvPath).guardingTestOwner()
 }
 
 private func claudeAdapterFixture(_ name: String) throws -> String {

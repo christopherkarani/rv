@@ -48,6 +48,13 @@ static const struct RvFailureText kStoppedText = {
 /* `OwnerName.fallback` in RVDomain. */
 static const char kOwnerFallback[] = "your user";
 
+/* rv observe on (observe_gate.h): rvd gave no verdict, or it stopped the
+ * call and the hook let it run. Same sentences as HookObserveAll. */
+static const char kObserveAllUnchecked[] =
+    "rv is observing: rvd did not answer, so this ran unchecked. rv doctor shows why.";
+static const char kObserveAllRan[] =
+    "rv is observing: rv would have stopped this; it ran. rv log shows why.";
+
 static const char kObserveMessage[] =
     "RV observe mode: daemon unavailable, so this call was allowed without being checked or logged. Run `rv doctor`.";
 
@@ -278,7 +285,7 @@ static int render_ask(const char *host, const char *msg, struct RvHookFallback *
 /* The host's own allow wire (HostCodec.encodeAllow): Cursor and
  * Antigravity need explicit allow JSON; every other host allows on empty
  * stdout and exit 0. The notice goes to stderr, never into host JSON. */
-static int render_observe(const char *host, struct RvHookFallback *out) {
+static int render_allow(const char *host, const char *notice, struct RvHookFallback *out) {
     int n;
     const char *allow = "";
     if (strcmp(host, "cursor") == 0) {
@@ -290,8 +297,55 @@ static int render_observe(const char *host, struct RvHookFallback *out) {
     if (!fits(n, sizeof out->out)) {
         return -1;
     }
-    n = snprintf(out->err, sizeof out->err, "%s\n", kObserveMessage);
+    n = snprintf(out->err, sizeof out->err, "%s\n", notice);
     return fits(n, sizeof out->err) ? 0 : -1;
+}
+
+static int render_observe(const char *host, struct RvHookFallback *out) {
+    return render_allow(host, kObserveMessage, out);
+}
+
+int rv_hook_observe_all_render(const char *host, int rvd_answered, struct RvHookFallback *out) {
+    if (host == NULL || out == NULL) {
+        return -1;
+    }
+    out->out[0] = '\0';
+    out->err[0] = '\0';
+    out->exit_code = 0;
+    return render_allow(host, rvd_answered ? kObserveAllRan : kObserveAllUnchecked, out);
+}
+
+/* `needle` (a quoted JSON string value) anywhere in the first `len` bytes. */
+static int has_bytes(const char *hay, size_t len, const char *needle) {
+    size_t m = strlen(needle);
+    size_t i;
+    if (m == 0 || len < m) {
+        return 0;
+    }
+    for (i = 0; i + m <= len; i++) {
+        if (memcmp(hay + i, needle, m) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int rv_hook_reply_stops(const char *stdout_bytes, size_t len, int exit_code) {
+    if (exit_code != 0) {
+        return 1;
+    }
+    if (stdout_bytes == NULL) {
+        return 0;
+    }
+    /* Every host's stop or prompt names its decision as one of these JSON
+     * string values (render_deny, render_ask, the Swift host codecs). Text
+     * inside a JSON string has its quotes escaped, so a reason that says
+     * "deny" never matches. A false match only replaces rvd's reply with
+     * the plain allow, which is what observe-all wants anyway. */
+    return has_bytes(stdout_bytes, len, "\"deny\"")
+        || has_bytes(stdout_bytes, len, "\"ask\"")
+        || has_bytes(stdout_bytes, len, "\"block\"")
+        || has_bytes(stdout_bytes, len, "\"continue\":false");
 }
 
 int rv_hook_fallback_notes_miss(const char *host, enum RvHookFailure failure, enum RvWhenDown mode) {

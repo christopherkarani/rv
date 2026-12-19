@@ -76,7 +76,8 @@ enum StatusRun {
             eventsRecorded: recorded,
             secrets: secrets,
             consoleConnected: console,
-            weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory)
+            weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory),
+            observingAll: ManagedGate.pinsEnforce(home: home) == false && ObserveAllSwitch.isOn(home: home)
         )
     }
 
@@ -99,17 +100,25 @@ enum StatusRun {
         ) else { return [:] }
         let config = GuardConfig.read(home: home)
         let pinned = ManagedGate.pinsEnforce(home: home)
+        // `rv observe on`: every agent is watched, whatever its host mode,
+        // read the way rvd and the hook read it.
+        let observingAll = pinned == false && ObserveAllSwitch.isOn(home: home)
         var agents: [HookHost: GuardMode] = [:]
         for host in HookHost.setupSlotOrder where snapshot.installation(for: host).state == .wired {
-            agents[host] = mode(config, host: host, pinnedByOrganization: pinned)
+            agents[host] = mode(config, host: host, pinnedByOrganization: pinned, observingAll: observingAll)
         }
         return agents
     }
 
     /// The mode rvd applies to `host`: an organization gate pins enforce,
-    /// as `rv host list` shows it; otherwise the config's own mode.
-    static func mode(_ config: GuardConfig, host: HookHost, pinnedByOrganization: Bool) -> GuardMode {
-        pinnedByOrganization ? .enforce : GuardModeResolution.resolve(config, host: host, environment: [:])
+    /// as `rv host list` shows it; `rv observe on` watches every host;
+    /// otherwise the config's own mode.
+    static func mode(
+        _ config: GuardConfig, host: HookHost, pinnedByOrganization: Bool, observingAll: Bool = false
+    ) -> GuardMode {
+        if pinnedByOrganization { return .enforce }
+        if observingAll { return .observe }
+        return GuardModeResolution.resolve(config, host: host, environment: [:])
     }
 
     /// A ledger row as status shows it: the rule, or the tool and its

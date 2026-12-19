@@ -66,6 +66,30 @@ struct DoctorSpeedCheckTests {
         #expect(DoctorSpeedCheck.misses(Array(notes.prefix(2)), now: now, calendar: calendar).recent == false)
     }
 
+    /// `rv observe on`: notes from its start on are commands that ran, and
+    /// an overruled stop (`rv.observe/ran`) is rvd not finishing a check,
+    /// never "too slow" or "stopped".
+    @Test func observingNotesRanUnchecked() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let since = Date(timeIntervalSince1970: 1_800_000_000 - 3_600)
+        let notes = [
+            HookMissNote(at: 1_800_000_000 - 7_200, agent: "claude", reason: "rv.hook/timeout"),
+            HookMissNote(at: 1_800_000_000 - 1_200, agent: "claude", reason: "rv.hook/unreachable"),
+            HookMissNote(at: 1_800_000_000 - 600, agent: "codex", reason: HookMissNote.observeRan),
+            HookMissNote(at: 1_800_000_000 - 300, agent: "codex", reason: HookMissNote.observeRan),
+        ]
+        let view = DoctorSpeedCheck.view(
+            timing: nil, notes: notes, instances: nil, now: now, calendar: calendar, observingSince: since)
+        let lines = view.findings.map(\.what)
+        #expect(lines == [
+            "rvd was too slow once today, so 1 agent command was stopped",
+            "rvd wasn't running once today, so 1 agent command ran unchecked",
+            "rvd couldn't finish checking 2 agent commands today; rv is observing, so they ran",
+        ], "\(lines)")
+    }
+
     // MARK: Two rvds or a stale socket
 
     final class FakeProcesses: Sendable {

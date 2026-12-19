@@ -18,6 +18,7 @@ _rv() {
     'why:Why rv stopped a command, or let it run'
     'undo:Restore what a reset or delete removed'
     'pause:Pause rv for a while (owner only)'
+    'observe:Let everything run, log would-stops (owner only)'
     'explain:Explain a decision'
     'check:Check a plan before an agent runs it'
     'prompt:One glyph for your shell prompt'
