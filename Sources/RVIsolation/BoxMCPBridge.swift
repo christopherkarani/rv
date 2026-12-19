@@ -111,15 +111,14 @@ package enum BoxMCPBridge {
         ["-c", clientScript, String(endpoint.port), endpoint.token, name]
     }
 
-    /// Claude's command with `--mcp-config <json>` in front of its own
-    /// words. The guest home's `.claude.json` is the agent's after its first
-    /// launch (rv only seeds it), so the Mac's servers and the stand-ins
-    /// travel on the command line, fresh every launch (``BoxClaudeMCPConfig``).
-    /// After a leading prompt it goes last. Unchanged for another agent, a
-    /// housekeeping word (`claude mcp list`), or a prompt with `--` after it.
-    package static func command(_ command: IsolatedCommand, bridge: Endpoint?, hostHome: String? = nil) -> IsolatedCommand {
-        guard BoxAgentLaunchStaging.agent(executable: command.executable, arguments: command.arguments) == .claude,
-            let config = BoxClaudeMCPConfig.json(hostHome: hostHome, bridge: bridge)
+    /// Claude's command with `--mcp-config <file>` in front of its own
+    /// words: `configPath` is the staged ``BoxClaudeMCPConfig`` file (nil
+    /// when nothing was staged). After a leading prompt it goes last.
+    /// Unchanged for another agent, a housekeeping word (`claude mcp list`),
+    /// or a prompt with `--` after it.
+    package static func command(_ command: IsolatedCommand, configPath: String?) -> IsolatedCommand {
+        guard let config = configPath,
+            BoxAgentLaunchStaging.agent(executable: command.executable, arguments: command.arguments) == .claude
         else { return command }
         let start = (command.executable as NSString).lastPathComponent == "env" ? 1 : 0
         guard command.arguments.count >= start else { return command }
