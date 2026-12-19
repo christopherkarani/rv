@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVPresentation
 import RVTheme
 #if canImport(Darwin)
 import Darwin
@@ -92,7 +93,8 @@ enum BoxEnd {
                 agent: session.agent, seconds: elapsed,
                 others: others(session.project, client: client, configDirectory: configDirectory, roster: roster),
                 resume: resume, ink: ink))
-        case .busy, .notTheBox where WorkspaceHosts.inspect(project: session.project) == .absent:
+        case .busy where WorkspaceHosts.inspect(project: session.project) == .absent,
+            .notTheBox where WorkspaceHosts.inspect(project: session.project) == .absent:
             write(landedElsewhere(session, configDirectory: configDirectory, resume: resume, ink: ink))
         default:
             if let text = BoxEndRender.failure(outcome, project: session.project) { write(text) }

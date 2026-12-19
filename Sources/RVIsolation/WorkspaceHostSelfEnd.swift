@@ -2,6 +2,7 @@
 import Darwin
 import Foundation
 import RVDomain
+import Synchronization
 
 /// The box ends when its agents do, even with nobody at it (approved 19 Dec
 /// 2026, choice 4). The agent's own `rv` lands the box when the agent exits;
@@ -102,14 +103,21 @@ enum WorkspaceHostSelfEnd {
             case .hangUp(let runtimes):
                 runtimes.forEach(supervisor.hangUp)
             case .land:
-                if land(server, configDirectory: configDirectory, project: project) { return }
-                clock.gaveUp = true
+                switch land(server, configDirectory: configDirectory, project: project) {
+                case .closed: return
+                // Someone came back, or another landing held the lock: watch again.
+                case .again: clock.idleSince = nil
+                case .stuck: clock.gaveUp = true
+                }
             }
         }
     }
 
-    /// Lands and closes; true when the box closed.
-    private static func land(_ server: WorkspaceHostServer, configDirectory: URL, project: String) -> Bool {
+    enum Landed: Equatable { case closed, again, stuck }
+
+    /// Lands and closes. `again`: try once the box is idle again; `stuck`:
+    /// a record tells bare `rv`, and the watch stops.
+    private static func land(_ server: WorkspaceHostServer, configDirectory: URL, project: String) -> Landed {
         let supervisor = server.supervisor
         let log = BoxLandingLog(configDirectory: configDirectory)
         guard let source = BoxHomecomingSource.read(
@@ -117,7 +125,7 @@ enum WorkspaceHostSelfEnd {
             lifecycleLog: WorkspaceHostLocation.lifecycleLog(in: configDirectory))
         else {
             log.append(stuck(project, "rv can't read where the box started"))
-            return false
+            return .stuck
         }
         let machine = BoxLandingMachine(
             source: source, boxRoot: project, trash: BoxTrash(configDirectory: configDirectory), log: log,
@@ -148,10 +156,9 @@ enum WorkspaceHostSelfEnd {
         switch BoxLanding.run(machine) {
         case .landed:
             server.retire(excluding: nil, notify: false)
-            return true
+            return .closed
         case .stillRunning, .busy:
-            // Someone came back: watch again from the start.
-            return false
+            return .again
         case .blocked(let paths):
             log.append(stuck(project, "\(paths.first ?? "a path") changed between a file and a folder"))
         case .replaced(let names):
@@ -169,7 +176,7 @@ enum WorkspaceHostSelfEnd {
         case .closeRefused(let refusal, _):
             log.append(stuck(project, refusal.reason))
         }
-        return false
+        return .stuck
     }
 
     /// A record for bare `rv`: this box is still open and needs you.

@@ -502,7 +502,7 @@ enum BoxRun {
             // The runtime ran and exited; its writes are still in the box.
             // The review says why when it can't run; the runtime's own
             // exit status is what this command exits with.
-            do { try comeHome(resumeHint) } catch {}
+            comeHome(resumeHint)
             throw exit
         } catch let error as ValidationError {
             line.stop()
@@ -537,7 +537,7 @@ enum BoxRun {
                                             agent: launch.agentName.map(BoxStartSteps.agentLabel)),
                        detail: verbose ? BoxStartFailure.detail(String(describing: error)) : nil)
         }
-        try comeHome(resumeHint)
+        comeHome(resumeHint)
     }
 
     /// The machine, as `BoxPlan` reads it; nil when the current folder

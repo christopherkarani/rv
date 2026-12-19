@@ -44,7 +44,7 @@ private final class CloseGate: Sendable {
     }
 }
 
-private final class WorkspaceControlConnection: Sendable {
+final class WorkspaceControlConnection: Sendable {
     let id = UUID()
     let peer: PlatformPeerEvidence
     private let flags: Mutex<ConnectionFlags>
