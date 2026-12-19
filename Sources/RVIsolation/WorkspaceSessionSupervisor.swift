@@ -1949,9 +1949,8 @@ final class WorkspaceSessionSupervisor: Sendable {
             return .failure(.apply(.lifetimeBoundaryFailed))
         }
         child.provenGroup = fact
-        // Before resume: the gateway honors the lease only from this runtime.
-        secretBroker?.bind(lease, processGroup: fact)
-        if let holder = BoxHolderGroup.joined(request) { secretBroker?.bind(lease, boxHolder: holder) }
+        // Before resume: only this runtime (or the box holder it joins) spends the lease.
+        secretBroker?.bind(lease, processGroup: fact, joining: request)
         // `approve` rules ask through this runtime's admission channel.
         if let approver = child.live.admission.secretRequestApprover() {
             secretBroker?.bind(lease, approver: approver)

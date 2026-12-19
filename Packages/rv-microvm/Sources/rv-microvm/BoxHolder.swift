@@ -448,13 +448,16 @@ actor BoxHolder {
     }
 
     /// The last session ended: the VM stops, its guest processes and its
-    /// relays to Mac ports with it, and the holder exits.
+    /// relays to Mac ports with it, and the holder exits. The run that
+    /// started this holder no longer kills it when it ends (rv spares the
+    /// box holder so joined agents keep their VM), so this stop is the one
+    /// that frees the VM: bounded like ``shutdown()``.
     private func stopIdleMachine() async {
         timer?.cancel()
         timer = nil
         if let machine {
             self.machine = nil
-            await machine.stop()
+            await Self.stopWithin(machine, seconds: Self.stopLimit)
         }
         await stopIfUnused()
     }

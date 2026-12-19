@@ -59,6 +59,15 @@ enum BoxHolderGroup {
     }
 }
 
+extension SecretLaunchBroker {
+    /// The runtime's own group, then the holder of the box `request` joins,
+    /// if it is one (``BoxHolderGroup/joined(_:)``).
+    func bind(_ lease: SecretLease, processGroup: ProcessGroupFact, joining request: IsolatedLaunchRequest) {
+        bind(lease, processGroup: processGroup)
+        if let holder = BoxHolderGroup.joined(request) { bind(lease, boxHolder: holder) }
+    }
+}
+
 extension SecretGateway {
     /// From now on a member of `holder`'s group may spend these placeholders
     /// too (``BoxHolderGroup``). Their runtime's own group stays bound.
