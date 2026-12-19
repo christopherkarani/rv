@@ -106,13 +106,14 @@ enum BoxListRender {
         let places = shown.map { DisplayedText.field(BoxPlan.displayPath($0.project, home: home)) }
         let width = min(places.map(\.count).max() ?? 0, 40)
         let working = shown.filter { kind($0, now: now) == .working }.count
-        let vmsLeft = shown.filter { kind($0, now: now) == .vmOnly }.count
-        let unended = shown.filter { kind($0, now: now).didNotEnd }.count - vmsLeft
+        let unended = shown.filter { kind($0, now: now).didNotEnd && kind($0, now: now) != .vmOnly }.count
         let memory = shown.compactMap(memoryMiB).reduce(0, +)
         var head = [shown.isEmpty ? "\(tests) test \(tests == 1 ? "box" : "boxes")" : count(shown.count, "box")]
         if working > 0 { head.append("\(working) running") }
         if unended > 0 { head.append("\(unended) didn't end") }
-        if vmsLeft > 0 { head.append(vmsLeft == 1 ? "1 VM left on" : "\(vmsLeft) VMs left on") }
+        // Every VM still on, whether its box ended or not, is counted here.
+        let vmsOn = shown.filter { memoryMiB($0) != nil && kind($0, now: now) != .working }.count
+        if vmsOn > 0 { head.append(vmsOn == 1 ? "1 VM on" : "\(vmsOn) VMs on") }
         if memory > 0 { head.append(BoxEndRender.memory(memory)) }
         var lines = [ink.name("\(Glyph.rv.rawValue) " + head[0]) + ink.detail(head.dropFirst().map { " · " + $0 }.joined())]
         for (box, place) in zip(shown, places) {

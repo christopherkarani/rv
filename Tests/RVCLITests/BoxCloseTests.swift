@@ -98,7 +98,7 @@ struct BoxCloseTests {
                        lastActive: Self.now.addingTimeInterval(-7_200), holds: [12159], holdMemoryMiB: 2048),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
-            ◆ 2 boxes · 1 didn't end · 1 VM left on · 4.3 GB
+            ◆ 2 boxes · 1 didn't end · 2 VMs on · 4.3 GB
               ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting · VM still on   2.1 GB
               ◐ ~/rv_test   ended · its VM is still on   2.1 GB
 

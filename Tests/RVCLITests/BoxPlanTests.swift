@@ -676,7 +676,7 @@ struct BoxListTests {
                        lastActive: now.addingTimeInterval(-9_000)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc, now: now) == """
-            ◆ 3 boxes · 1 running · 2 didn't end · 4.3 GB
+            ◆ 3 boxes · 1 running · 2 didn't end · 1 VM on · 4.3 GB
                 ~/rv_test   claude · ttys004 · 41 min   2.1 GB
               ◐ ~/qa-pi-4   pi · its window closed · Dec 19   2.1 GB
               ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting
