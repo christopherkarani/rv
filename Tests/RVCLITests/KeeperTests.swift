@@ -99,6 +99,20 @@ struct KeeperPlanTests {
         #expect(KeeperPlan.items(model, remembered: []).isEmpty)
     }
 
+    /// 19 Dec: a box VM an earlier rv left on (no helper) is the keeper's
+    /// to turn off; one beside a live helper is not.
+    @Test func aBoxVMLeftOnIsTurnedOff() {
+        var model = Self.model()
+        model.boxHelpers = .checked([DoctorBoxHelper(facts: Self.helper(5, attached: true).facts, place: "qa-pi-1")], unreadable: 0)
+        model.vmsOn = [
+            DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048, pid: 30892, workspace: "/Users/c/rv-qa-box-pi"),
+            DoctorVMOn(place: "qa-pi-1", path: "~/qa-pi-1", memoryMiB: 2048, pid: 40, workspace: "/Users/c/qa-pi-1"),
+        ]
+        let items = KeeperPlan.items(model, remembered: [])
+        #expect(items.compactMap(\.heal) == [.stopVMs([model.vmsOn[0]])])
+        #expect(KeeperHeal.stopVMs([model.vmsOn[0]]).healedWords == "Turned off 1 box VM · files kept")
+    }
+
     @Test func aVolumeBoxRecoveryRestoresIsLeftToIt() {
         let items = KeeperPlan.items(Self.model(), remembered: [], stranded: [
             KeeperStrandedVolume(device: "/dev/disk9", restoresOnStart: true),

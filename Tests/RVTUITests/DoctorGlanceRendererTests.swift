@@ -173,7 +173,7 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("  ◐ A box run in ncba_demo never finished  from 19 Nov"))
         #expect(lines.contains("    rv workspace leftovers"))
         #expect(lines.contains("  ◐ A box run in site never finished"))
-        #expect(lines.contains("    cd ~/site && rv box done"))
+        #expect(lines.contains("    rv workspace start --workspace ~/site"))
     }
 
     /// N20, 14 Dec: folders rv set aside for a box that is gone are shown,
@@ -238,7 +238,7 @@ struct DoctorGlanceBoxHelperTests {
         let rest = renderer.afterFix(model, palette: colorOffPalette, verdictShown: true)
         #expect(rest.first == "One is yours:")
         #expect(rest.contains("  ◐ A box run in rv_test never finished"))
-        #expect(rest.contains("    cd ~/rv_test && rv box done"))
+        #expect(rest.contains("    rv workspace start --workspace ~/rv_test"))
         #expect(rest.contains { $0.hasPrefix("  rvd") || $0.hasPrefix("  Agents") } == false)
         let clean = renderer.afterFix(DoctorGlanceRendererTests.healthy, palette: colorOffPalette, verdictShown: false)
         #expect(clean == ["✓ rv is guarding this Mac"])
@@ -346,7 +346,7 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("  ◐ 2 box VMs are still on with nobody in them"))
         #expect(lines.contains("      rv-qa-box-pi and rv_test"))
         #expect(lines.contains { $0.contains("up to 4 GB") })
-        #expect(lines.filter { $0 == "    cd ~/rv-qa-box-pi && rv box done" }.count == 1)
+        #expect(lines.filter { $0 == "    rv workspace start --workspace ~/rv-qa-box-pi" }.count == 1)
     }
 
     /// 19 Dec, build 9 on Chris's Mac: closing three boxes reprinted the
@@ -372,7 +372,7 @@ struct DoctorGlanceBoxHelperTests {
             .afterFix(after, before: before, palette: colorOffPalette, verdictShown: true)
         #expect(rest.first == "One is yours:")
         #expect(rest.contains("  ◐ 3 box runs never finished"))
-        #expect(rest.contains("    cd ~/qa-pi-3 && rv box done"))
+        #expect(rest.contains("    rv workspace start --workspace ~/qa-pi-3"))
         #expect(rest.contains { $0.contains("folders rv set aside") } == false)
         #expect(rest.contains { $0.contains("rv-qa-box-pi") } == false)
         #expect(rest.last == "Still open: 2 things from above")

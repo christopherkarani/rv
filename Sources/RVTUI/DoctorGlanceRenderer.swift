@@ -444,7 +444,7 @@ public struct DoctorGlanceRenderer: Sendable {
             // words. Several runs are one finding, one command each.
             out.append(Finding(
                 fail: false, what: "\(open.count) box runs never finished", detail: nil, fix: nil,
-                body: BoxHelperWords.wrap("Their changes were never kept or dropped. See each, then keep or drop:", width: bodyWidth),
+                body: BoxHelperWords.wrap("Their changes were never kept or dropped. Bring each back as it was, then keep or drop:", width: bodyWidth),
                 commands: open.map { FixLine(command: boxDone($0.path), note: $0.since.map { "from \($0)" }) }))
         }
         for run in runs where run.blocked || open.count == 1 {
@@ -454,15 +454,16 @@ public struct DoctorGlanceRenderer: Sendable {
                 fix: run.blocked ? "\(program) workspace leftovers" : boxDone(run.path),
                 body: BoxHelperWords.wrap(run.blocked
                     ? "Its changes were never kept or dropped, and rv can't tell which box they belong to, so it left them alone. See what rv knows:"
-                    : "Its changes were never kept or dropped. See them, then keep or drop:", width: bodyWidth)))
+                    : "Its changes were never kept or dropped. Bring it back as it was, then keep or drop:", width: bodyWidth)))
         }
         return out
     }
 
-    /// `cd ~/rv_test && rv box done`: box done takes no folder, it works on
-    /// the box of the folder it runs in.
+    /// `rv workspace start --workspace ~/rv_test`: a run whose helper is
+    /// gone comes back as it was, then is kept or dropped (rv box done
+    /// needs a live helper; rv box list prints the same command).
     static func boxDone(_ path: String) -> String {
-        "cd \(path) && \(CommandVocabulary.program) box done"
+        "\(CommandVocabulary.program) workspace start --workspace \(path)"
     }
 
     /// Box leftovers: said even when rv isn't set up, which rv setup
