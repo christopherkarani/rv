@@ -16,8 +16,10 @@ import RVTheme
 /// a tool's definition changes.
 enum BoxMCPPickup {
     static let declinedFileName = "box-mcp-declined.json"
-    /// The servers the last "off in boxes" line named, so it shows once.
-    static let untrustedShownFileName = "box-mcp-untrusted-shown.json"
+    /// The servers off in boxes this time: the "off in boxes" line shows
+    /// once per set, and the launch bridges none of them
+    /// (``BoxMCPBridge/offFileName``).
+    static let untrustedShownFileName = BoxMCPBridge.offFileName
 
     /// What the pickup would do, before anything is written.
     enum Step: Equatable {
