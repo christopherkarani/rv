@@ -279,7 +279,10 @@ enum BoxCloseRun {
         case .absent: break
         default: return false
         }
-        guard hold.empty == nil, hold.seatListMissing(workspace: workspace), helperGone,
+        // No seat list now: an older hold that deleted it, or one already
+        // stopping (shutdown removes it first), whose stop may outlast the
+        // 5 s above.
+        guard hold.seatListMissing(workspace: workspace), helperGone,
             // Still that hold, right before the signal (never a reused pid).
             BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true
         else { return false }
@@ -288,7 +291,12 @@ enum BoxCloseRun {
         // that hangs past it (older holders hung in the VM's stop for good,
         // 19 Dec) is ended, still only while it is that same hold.
         if waitGone(hold.pid, seconds: 35) { return true }
-        guard BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true
+        // Right before the kill, all of it again: the same hold, nobody on
+        // its seat list, no helper for the folder (an agent starting now
+        // runs one), no run that never finished.
+        guard BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true,
+            hold.seatListMissing(workspace: workspace), noHelper(),
+            WorkspaceHosts.inspect(project: workspace) == .absent
         else { return kill(hold.pid, 0) != 0 && errno == ESRCH }
         guard kill(hold.pid, SIGKILL) == 0 else { return errno == ESRCH }
         return waitGone(hold.pid, seconds: 3)
