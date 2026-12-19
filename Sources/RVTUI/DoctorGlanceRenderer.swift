@@ -572,7 +572,8 @@ public struct DoctorGlanceRenderer: Sendable {
             let taken = folder.was.map { was in
                 folder.guessed ? "looks like \(String(was.split(separator: "/").last ?? Substring(was))), \(was) is taken" : "\(was) is taken"
             }
-            let notes = [taken, folder.since.map { "from \($0)" }].compactMap { $0 }
+            let unknown = folder.was == nil ? "rv doesn't know its project" : nil
+            let notes = [taken, unknown, folder.since.map { "from \($0)" }].compactMap { $0 }
             return FixLine(command: "open \(folder.path)", note: notes.isEmpty ? nil : notes.joined(separator: " · "))
         }
         return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body, commands: commands)]

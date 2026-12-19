@@ -495,7 +495,7 @@ public struct DoctorRenderer: FrameRenderer {
 
     /// `rv can put it back at ~/Hive (named from its contents)`, `~/Clank is taken`.
     static func parkedWas(_ folder: DoctorParkedFolder) -> String? {
-        guard let was = folder.was else { return nil }
+        guard let was = folder.was else { return "rv doesn't know which project it was" }
         let how = folder.guessed ? " (named from its contents)" : ""
         return folder.putBack != nil ? "rv can put it back at \(was)\(how)" : "\(was)\(how) is taken"
     }

@@ -189,8 +189,8 @@ struct DoctorGlanceBoxHelperTests {
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
         #expect(lines.contains { $0.hasPrefix("  Boxes     ") && $0.hasSuffix("2 folders set aside") })
         #expect(lines.contains("  ◐ 2 folders rv set aside were never put back"))
-        #expect(lines.contains("    open ~/.rv-saved-2E521242F740  from 14 Jul"))
-        #expect(lines.contains("    open ~/.rv-saved-9014AEF55102"))
+        #expect(lines.contains("    open ~/.rv-saved-2E521242F740  rv doesn't know its project · from 14 Jul"))
+        #expect(lines.contains("    open ~/.rv-saved-9014AEF55102  rv doesn't know its project"))
         #expect(lines.contains { $0.contains("rm ") } == false)
         #expect(lines[0] == "◐ rv is guarding this Mac · 1 thing needs you")
     }
@@ -211,7 +211,7 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("  ◐ rv isn't set up"))
         #expect(lines.contains { $0.contains("lost rv's hook") || $0.contains("rvd not found") } == false)
         #expect(lines.filter { $0 == "    rv setup" }.count == 1)
-        #expect(lines.contains("    open ~/.rv-saved-2E521242F740  from 14 Jul"))
+        #expect(lines.contains("    open ~/.rv-saved-2E521242F740  rv doesn't know its project · from 14 Jul"))
     }
 
     /// The doctor mockup's all-good Boxes row; old disk images are a grey
@@ -465,7 +465,8 @@ struct DoctorGlanceBoxHelperTests {
             parked: [DoctorParkedFolder(path: "/Volumes/work/.rv-saved-ABC")]))
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
         #expect(lines.contains("  ◐ A folder rv set aside was never put back"))
-        #expect(lines.contains("    open /Volumes/work/.rv-saved-ABC"))
+        // 19 Dec: B1CC held only marker.txt; say rv doesn't know its project.
+        #expect(lines.contains("    open /Volumes/work/.rv-saved-ABC  rv doesn't know its project"))
     }
 
     @Test func anUnknownScanIsShownNotHidden() {

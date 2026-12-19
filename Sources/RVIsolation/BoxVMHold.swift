@@ -89,6 +89,15 @@ extension BoxHelperProbe {
         }
     }
 
+    /// A run the box log never closed is in `workspace`.
+    static func unfinishedRun(in workspace: String) -> Bool {
+        func canonical(_ path: String) -> String {
+            URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+        }
+        let target = canonical(workspace)
+        return WorkspaceHosts.leftovers().contains { canonical($0.project) == target }
+    }
+
     /// Turns one hold off (doctor's one yes, or the keeper for a hold no
     /// helper and no unfinished run claims): read again first, so only
     /// the same pid, still this user's `rv-microvm hold` for `workspace`,
@@ -108,7 +117,12 @@ extension BoxHelperProbe {
         // Right before the signal: still nobody in it by its own seat list,
         // and no box helper has started for that folder since the check (a
         // new run joins a VM that is already on).
-        guard askedPerson || BoxVMHold.seatsEmpty(root: hold.root, workspace: workspace, pid: pid) == true,
+        // Never a VM whose folder has a run that never finished (its
+        // changes are not kept or dropped yet), and nothing at all when the
+        // box log is damaged: every caller (doctor, keeper, box start).
+        guard WorkspaceHosts.lifecycleLogReadable(),
+              unfinishedRun(in: workspace) == false,
+              askedPerson || BoxVMHold.seatsEmpty(root: hold.root, workspace: workspace, pid: pid) == true,
               case .scanned(let helpers, let unreadable) = scan(), unreadable == 0,
               helpers.allSatisfy({ $0.workspace != nil && $0.workspace != workspace })
         else { return false }
