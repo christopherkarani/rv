@@ -114,10 +114,9 @@ package enum BoxMCPBridge {
     /// Claude's command with `--mcp-config <json>` in front of its own
     /// words. The guest home's `.claude.json` is the agent's after its first
     /// launch (rv only seeds it), so the Mac's servers and the stand-ins
-    /// travel on the command line, fresh every launch (``BoxClaudeMCPConfig``). Unchanged
-    /// for another agent, a housekeeping word (`claude mcp list`), or when
-    /// the next word is not a flag (the option takes several values, so a
-    /// prompt right after it would be read as a config).
+    /// travel on the command line, fresh every launch (``BoxClaudeMCPConfig``).
+    /// After a leading prompt it goes last. Unchanged for another agent, a
+    /// housekeeping word (`claude mcp list`), or a prompt with `--` after it.
     package static func command(_ command: IsolatedCommand, bridge: Endpoint?, hostHome: String? = nil) -> IsolatedCommand {
         guard BoxAgentLaunchStaging.agent(executable: command.executable, arguments: command.arguments) == .claude,
             let config = BoxClaudeMCPConfig.json(hostHome: hostHome, bridge: bridge)
@@ -125,7 +124,15 @@ package enum BoxMCPBridge {
         let start = (command.executable as NSString).lastPathComponent == "env" ? 1 : 0
         guard command.arguments.count >= start else { return command }
         let rest = command.arguments[start...]
-        if let first = rest.first, first.hasPrefix("-") == false { return command }
+        // The option takes several values, so in front of a prompt it would
+        // read the prompt as a config: after the words instead, unless `--`
+        // ends the options.
+        if let first = rest.first, first.hasPrefix("-") == false {
+            guard rest.contains("--") == false, BoxAgentMode.housekeeping(.claude).contains(first) == false
+            else { return command }
+            return IsolatedCommand(executable: command.executable, arguments: command.arguments + ["--mcp-config", config])
+                ?? command
+        }
         let arguments = Array(command.arguments[..<start]) + ["--mcp-config", config] + rest
         return IsolatedCommand(executable: command.executable, arguments: arguments) ?? command
     }

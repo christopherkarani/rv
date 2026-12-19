@@ -99,8 +99,11 @@ struct BoxMCPBridgeTests {
         #expect(BoxMCPBridge.command(claude, bridge: empty) == claude)
         let housekeeping = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["mcp", "list"])!
         #expect(BoxMCPBridge.command(housekeeping, bridge: bridge) == housekeeping)
-        let prompt = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["fix it"])!
-        #expect(BoxMCPBridge.command(prompt, bridge: bridge) == prompt)
+        // A prompt first: the config goes after the words (`rv claude "fix it"`).
+        let prompt = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["fix it", "--model", "opus"])!
+        #expect(Array(BoxMCPBridge.command(prompt, bridge: bridge).arguments.prefix(4)) == ["fix it", "--model", "opus", "--mcp-config"])
+        let ended = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["fix it", "--", "-x"])!
+        #expect(BoxMCPBridge.command(ended, bridge: bridge) == ended)
         let codex = IsolatedCommand(executable: "/usr/local/bin/codex", arguments: ["--yolo"])!
         #expect(BoxMCPBridge.command(codex, bridge: bridge) == codex)
     }
