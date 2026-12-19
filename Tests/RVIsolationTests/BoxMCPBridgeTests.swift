@@ -59,6 +59,38 @@ struct BoxMCPBridgeTests {
         #expect(BoxMCPBridge.command(bare, bridge: bridge).arguments.count == 2)
     }
 
+    /// The box's `.claude.json` is seeded once, so a server Chris adds on
+    /// the Mac later only reaches Claude through the command line.
+    @Test("Claude gets the Mac's servers fresh each launch, filtered like the seed")
+    func claudeGetsTheMacsServersEveryLaunch() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-claude-mcp-\(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        let claudeJSON = #"""
+            {"oauthAccount": {"x": 1}, "mcpServers": {
+              "context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp", "--api-key", "ctx7sk-abc"]},
+              "wax": {"command": "/Users/me/.local/bin/wax-mcp"},
+              "docs": {"type": "http", "url": "https://mcp.example.com/mcp"}
+            }}
+            """#
+        try claudeJSON.write(toFile: "\(home)/.claude.json", atomically: true, encoding: .utf8)
+        let claude = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["--dangerously-skip-permissions"])!
+
+        let alone = BoxMCPBridge.command(claude, bridge: nil, hostHome: home)
+        #expect(alone.arguments.first == "--mcp-config")
+        let config = try #require(JSONSerialization.jsonObject(with: Data(alone.arguments[1].utf8)) as? [String: Any])
+        let servers = try #require(config["mcpServers"] as? [String: Any])
+        #expect(Set(servers.keys) == ["context7", "docs"])
+        #expect(alone.arguments[1].contains("ctx7sk") == false)
+        #expect(alone.arguments[1].contains("oauthAccount") == false)
+
+        let both = BoxMCPBridge.command(claude, bridge: bridge, hostHome: home)
+        let merged = try #require(
+            (JSONSerialization.jsonObject(with: Data(both.arguments[1].utf8)) as? [String: Any])?["mcpServers"] as? [String: Any])
+        #expect(Set(merged.keys) == ["context7", "docs", "wax"])
+        #expect((merged["wax"] as? [String: Any])?["command"] as? String == "python3")
+    }
+
     @Test("other agents, housekeeping words and no bridge stay unchanged")
     func unchanged() {
         let claude = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["--dangerously-skip-permissions"])!
@@ -67,8 +99,11 @@ struct BoxMCPBridgeTests {
         #expect(BoxMCPBridge.command(claude, bridge: empty) == claude)
         let housekeeping = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["mcp", "list"])!
         #expect(BoxMCPBridge.command(housekeeping, bridge: bridge) == housekeeping)
-        let prompt = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["fix it"])!
-        #expect(BoxMCPBridge.command(prompt, bridge: bridge) == prompt)
+        // A prompt first: the config goes after the words (`rv claude "fix it"`).
+        let prompt = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["fix it", "--model", "opus"])!
+        #expect(Array(BoxMCPBridge.command(prompt, bridge: bridge).arguments.prefix(4)) == ["fix it", "--model", "opus", "--mcp-config"])
+        let ended = IsolatedCommand(executable: "/usr/local/bin/claude", arguments: ["fix it", "--", "-x"])!
+        #expect(BoxMCPBridge.command(ended, bridge: bridge) == ended)
         let codex = IsolatedCommand(executable: "/usr/local/bin/codex", arguments: ["--yolo"])!
         #expect(BoxMCPBridge.command(codex, bridge: bridge) == codex)
     }
