@@ -19,7 +19,7 @@ final class BoxLaneRelay: Sendable {
     private let paths: [String]
     private let targets = Mutex<[Slot: Int]>([:])
     private let stopped = Atomic<Bool>(false)
-    private let stop = ListenerStop()
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget()
     private let activity: BoxActivity?
     /// Shut with the boot relays while no session runs in a VM the holder
@@ -94,13 +94,13 @@ final class BoxLaneRelay: Sendable {
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         targets.withLock { $0 = [:] }
-        self.stop.fire()
+        listenerStop.fire()
         paths.forEach { unlink($0) }
     }
 
     private func acceptLoop(listener: Int32, slot: Slot) {
         defer { Darwin.close(listener) }
-        while stopped.load(ordering: .acquiring) == false, stop.waitForConnection(listener) {
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)

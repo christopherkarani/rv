@@ -111,7 +111,7 @@ final class SessionWatchWaiter {
     func wait(upTo limit: Double = SessionWatchWaiter.cap) {
         let bound = max(0, min(limit, Self.cap))
         if queue >= 0 {
-            var events = [kevent](repeating: kevent(), count: 16)
+            var events = Array(repeating: kevent(), count: 16)
             var timeout = timespec(tv_sec: Int(bound), tv_nsec: Int((bound - Double(Int(bound))) * 1e9))
             _ = kevent(queue, nil, 0, &events, Int32(events.count), &timeout)
         } else {

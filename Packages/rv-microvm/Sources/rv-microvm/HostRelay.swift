@@ -10,7 +10,7 @@ final class HostRelay: Sendable {
     private let listeners: [Int32]
     private let paths: [String]
     private let stopped = Atomic<Bool>(false)
-    private let stop = ListenerStop()
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget()
     /// Bytes on these relays count as the box being busy (``BoxActivity``).
     private let activity: BoxActivity?
@@ -51,7 +51,7 @@ final class HostRelay: Sendable {
 
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
-        self.stop.fire()
+        listenerStop.fire()
         paths.forEach { unlink($0) }
     }
 
@@ -60,7 +60,7 @@ final class HostRelay: Sendable {
 
     private func acceptLoop(listener: Int32, port: Int) {
         defer { close(listener) }
-        while stopped.load(ordering: .acquiring) == false, stop.waitForConnection(listener) {
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
@@ -127,7 +127,7 @@ final class GitHubAPIRelay: Sendable {
     private let path: String
     let gatewayPort: Int
     private let stopped = Atomic<Bool>(false)
-    private let stop = ListenerStop()
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget(limit: 32)
     private let open = Atomic<Bool>(true)
 
@@ -153,7 +153,7 @@ final class GitHubAPIRelay: Sendable {
 
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
-        self.stop.fire()
+        listenerStop.fire()
         unlink(path)
     }
 
@@ -161,7 +161,7 @@ final class GitHubAPIRelay: Sendable {
 
     private func acceptLoop() {
         defer { close(listener) }
-        while stopped.load(ordering: .acquiring) == false, stop.waitForConnection(listener) {
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
@@ -240,7 +240,7 @@ enum RelayError: Error, CustomStringConvertible {
 final class PublishRelay: Sendable {
     private let listeners: [Int32]
     private let stopped = Atomic<Bool>(false)
-    private let stop = ListenerStop()
+    private let listenerStop = ListenerStop()
     private let budget = BridgeBudget()
     /// A connection from the Mac wakes a resting box (``BoxActivity``).
     private let activity: BoxActivity?
@@ -276,12 +276,12 @@ final class PublishRelay: Sendable {
 
     func stop() {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
-        self.stop.fire()
+        listenerStop.fire()
     }
 
     private func acceptLoop(listener: Int32, hostSocket: String) {
         defer { close(listener) }
-        while stopped.load(ordering: .acquiring) == false, stop.waitForConnection(listener) {
+        while stopped.load(ordering: .acquiring) == false, listenerStop.waitForConnection(listener) {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
             SocketBridge.suppressSigpipe(client)
