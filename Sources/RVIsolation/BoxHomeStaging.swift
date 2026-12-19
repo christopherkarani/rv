@@ -239,7 +239,7 @@ public enum BoxHomeStaging {
             for (name, raw) in (object["mcpServers"] as? [String: Any]) ?? [:] {
                 guard var server = raw as? [String: Any] else { continue }
                 // A server that runs a program on the Mac would only fail to start.
-                if let command = server["command"] as? String, MacOnlyCommand.matches(command) {
+                if MacOnlyCommand.server(command: server["command"], url: server["url"]) {
                     masked += 1
                     continue
                 }
@@ -494,5 +494,22 @@ package enum MacOnlyCommand {
         if macPaths.contains(where: { text.contains($0) }) || text == "~" { return true }
         let first = text.split(whereSeparator: { $0 == " " || $0 == "\t" }).first.map(String.init) ?? ""
         return macPrograms.contains((first as NSString).lastPathComponent)
+    }
+
+    /// A URL server on the Mac's own loopback (`http://127.0.0.1:3000/mcp`).
+    /// In the box, loopback is the VM's, so the server is out of reach there
+    /// as surely as a Mac program is: rv's bridge stands in for it.
+    package static func loopbackURL(_ text: String) -> Bool {
+        guard let url = URL(string: text.trimmingCharacters(in: .whitespaces)),
+            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = url.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        else { return false }
+        return host == "localhost" || host == "::1" || host.hasPrefix("127.")
+    }
+
+    /// An MCP server entry, by its `command` string or else its `url`, that only the Mac can reach.
+    package static func server(command: Any?, url: Any?) -> Bool {
+        if let command = command as? String { return matches(command) }
+        return (url as? String).map(loopbackURL) ?? false
     }
 }

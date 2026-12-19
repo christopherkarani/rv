@@ -1875,7 +1875,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                     return .failure(.apply(.sessionRecordFailed))
                 }
             }
-            switch recordProcessGroup(child, lease: lease, spawnFault: request.spawnFault) {
+            switch recordProcessGroup(child, lease: lease, request: request) {
             case .failure(let error):
                 retireUnrecorded(child)
                 return .failure(error)
@@ -1938,11 +1938,11 @@ final class WorkspaceSessionSupervisor: Sendable {
     private func recordProcessGroup(
         _ child: WorkspaceChild,
         lease: SecretLease,
-        spawnFault: RuntimeSpawnFault?
+        request: IsolatedLaunchRequest
     ) -> Result<Void, WorkspaceSessionError> {
         // Request-scoped: a global flag here would fail parallel sibling
         // launches that share this process.
-        if spawnFault == .register {
+        if request.spawnFault == .register {
             return .failure(.apply(.lifetimeBoundaryFailed))
         }
         guard let fact = ProcessGroupRecovery.capture(pid: child.live.pid) else {
@@ -1951,6 +1951,7 @@ final class WorkspaceSessionSupervisor: Sendable {
         child.provenGroup = fact
         // Before resume: the gateway honors the lease only from this runtime.
         secretBroker?.bind(lease, processGroup: fact)
+        if let holder = BoxHolderGroup.joined(request) { secretBroker?.bind(lease, boxHolder: holder) }
         // `approve` rules ask through this runtime's admission channel.
         if let approver = child.live.admission.secretRequestApprover() {
             secretBroker?.bind(lease, approver: approver)

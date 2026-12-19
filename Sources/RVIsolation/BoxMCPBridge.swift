@@ -87,8 +87,8 @@ package enum BoxMCPBridge {
 
     static func macOnlyServers(claude: [String: Any]?) -> [String] {
         ((claude?["mcpServers"] as? [String: Any]) ?? [:]).compactMap { name, raw in
-            guard let server = raw as? [String: Any], let command = server["command"] as? String,
-                MacOnlyCommand.matches(command), isServerName(name)
+            guard let server = raw as? [String: Any], isServerName(name),
+                MacOnlyCommand.server(command: server["command"], url: server["url"])
             else { return nil }
             return name
         }
