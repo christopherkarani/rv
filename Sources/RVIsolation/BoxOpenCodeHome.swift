@@ -215,15 +215,18 @@ package enum BoxOpenCodeHome {
         return count
     }
 
-    /// Names of local servers in a config whose program lives on the Mac.
-    static func macOnlyServers(_ object: [String: Any]?) -> [String] {
-        guard var object else { return [] }
-        var found: [String] = []
+    /// Names of every server in a config, and of the local ones whose
+    /// program lives on the Mac.
+    static func servers(_ object: [String: Any]?) -> (all: [String], macOnly: [String]) {
+        guard var object else { return ([], []) }
+        var all: [String] = []
+        var macOnly: [String] = []
         editServers(&object) { name, server in
-            if isMacOnly(server) { found.append(name) }
+            all.append(name)
+            if isMacOnly(server) { macOnly.append(name) }
             return (server, 0)
         }
-        return found.sorted()
+        return (all.sorted(), macOnly.sorted())
     }
 
     // MARK: The box's files

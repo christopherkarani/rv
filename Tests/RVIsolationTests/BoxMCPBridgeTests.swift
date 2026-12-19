@@ -38,6 +38,40 @@ struct BoxMCPBridgeTests {
         #expect(BoxMCPBridge.bridgeable(hostHome: home).isEmpty)
     }
 
+    /// Chris, 19 Dec 2026 ("All of them, desktop too"): a server rv's
+    /// gateway lists reaches every boxed agent, also when it came from
+    /// another app; only one the agent's box runs itself stays its own.
+    @Test("rv's servers from other apps reach every agent's box")
+    func serversFromOtherAppsReachEveryAgent() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-bridge-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        for folder in [".config/rv", ".codex", ".pi/agent", ".config/opencode"] {
+            try FileManager.default.createDirectory(atPath: "\(home)/\(folder)", withIntermediateDirectories: true)
+        }
+        let gateway = #"{"version": 1, "servers": [{"name": "desktop", "command": "/Applications/X.app/mcp"}, {"name": "fetch", "command": "npx"}, {"name": "wax", "command": "/Users/me/.local/bin/wax-mcp"}]}"#
+        try gateway.write(toFile: "\(home)/.config/rv/mcp.json", atomically: true, encoding: .utf8)
+        // Nothing configured for any agent: every listed server is bridged.
+        for agent in [BoxAgentLogin.claude, .codex, .pi, .opencode, .agy] {
+            #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: agent) == ["desktop", "fetch", "wax"], "\(agent)")
+        }
+        // Codex runs fetch itself (npx is in the image) and wax only on the Mac.
+        try """
+            [mcp_servers.fetch]
+            command = "npx"
+            args = ["-y", "fetch-mcp"]
+
+            [mcp_servers.wax]
+            command = "/Users/me/.local/bin/wax-mcp"
+            """.write(toFile: "\(home)/.codex/config.toml", atomically: true, encoding: .utf8)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .codex) == ["desktop", "wax"])
+        try #"{"mcpServers": {"fetch": {"command": "npx", "args": ["fetch-mcp"]}}}"#
+            .write(toFile: "\(home)/.pi/agent/mcp.json", atomically: true, encoding: .utf8)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .pi) == ["desktop", "wax"])
+        try #"{"mcp": {"servers": {"fetch": {"type": "local", "command": ["npx", "fetch-mcp"]}}}}"#
+            .write(toFile: "\(home)/.config/opencode/opencode.json", atomically: true, encoding: .utf8)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .opencode) == ["desktop", "wax"])
+    }
+
     @Test("Claude in the box gets its staged config's path in front of its own words")
     func claudeCommand() throws {
         let path = BoxClaudeMCPConfig.guestPath

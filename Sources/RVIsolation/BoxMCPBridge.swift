@@ -34,7 +34,7 @@ package enum BoxMCPBridge {
     /// The bridge for `project`, started once; nil when no Mac-only server
     /// of the agent's MCP config is one rv's gateway serves, or the
     /// listener or the rv command is unavailable.
-    /// `agent` picks whose MCP config is read (`macOnlyServers(agent:hostHome:)`).
+    /// `agent` picks whose MCP config is read (``bridgeable(hostHome:agent:)``).
     /// The listener serves every name any agent of the project asked for;
     /// the endpoint returned names only this agent's. `preferredPort`: the
     /// port the project's warm VM relays (``BoxWarmPorts``), tried first.
@@ -57,49 +57,61 @@ package enum BoxMCPBridge {
         }
     }
 
-    /// Names in the agent's MCP config whose command runs a Mac program
-    /// and that rv's gateway config lists, sorted.
+    /// The servers rv's gateway config lists that this agent's box does not
+    /// run itself, sorted: the Mac-only ones of the agent's own config, and
+    /// every one the agent's config does not name (added through another
+    /// app, Claude Desktop say, or `rv mcp add`). Chris, 19 Dec 2026: every
+    /// Mac-side server reaches every boxed agent.
     package static func bridgeable(hostHome: String, agent: BoxAgentLogin = .claude) -> [String] {
         let gateway = readJSON("\(hostHome)/.config/rv/mcp.json")
         let governed = Set(((gateway?["servers"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
-        return macOnlyServers(agent: agent, hostHome: hostHome).filter { governed.contains($0) }.sorted()
+        let own = configured(agent: agent, hostHome: hostHome)
+        let macOnly = Set(own.macOnly)
+        let named = Set(own.all)
+        return governed.filter { isServerName($0) && (macOnly.contains($0) || named.contains($0) == false) }.sorted()
     }
 
-    /// The Mac-only servers of `agent`'s own MCP config: `~/.claude.json`,
-    /// `~/.codex/config.toml` (`[mcp_servers.<name>]`) or Antigravity CLI's
+    /// Every server `agent`'s own MCP config names, and the Mac-only ones:
+    /// `~/.claude.json`, `~/.codex/config.toml` (`[mcp_servers.<name>]`),
+    /// OpenCode's config, Pi's `mcp.json` or Antigravity CLI's
     /// `~/.gemini/config/mcp_config.json`.
-    static func macOnlyServers(agent: BoxAgentLogin, hostHome: String) -> [String] {
+    static func configured(agent: BoxAgentLogin, hostHome: String) -> (all: [String], macOnly: [String]) {
+        func claudeShaped(_ path: String) -> (all: [String], macOnly: [String]) {
+            let object = readJSON("\(hostHome)/\(path)")
+            return servers(claude: object)
+        }
         switch agent {
-        case .claude: return macOnlyServers(claude: readJSON("\(hostHome)/.claude.json"))
-        case .agy: return macOnlyServers(claude: readJSON("\(hostHome)/\(BoxMCPStandIns.agyConfigPath)"))
+        case .claude: return claudeShaped(".claude.json")
+        case .agy: return claudeShaped(BoxMCPStandIns.agyConfigPath)
+        case .pi: return claudeShaped(BoxPiHome.mcpPath)
         case .opencode:
-            let found = [BoxOpenCodeHome.configPath, BoxOpenCodeHome.configJSONCPath].flatMap { path in
-                BoxOpenCodeHome.macOnlyServers(
-                    FileManager.default.contents(atPath: "\(hostHome)/\(path)").flatMap(BoxOpenCodeHome.parseObject))
+            var all: Set<String> = []
+            var macOnly: Set<String> = []
+            for path in [BoxOpenCodeHome.configPath, BoxOpenCodeHome.configJSONCPath] {
+                let object = FileManager.default.contents(atPath: "\(hostHome)/\(path)").flatMap(BoxOpenCodeHome.parseObject)
+                let found = BoxOpenCodeHome.servers(object)
+                all.formUnion(found.all)
+                macOnly.formUnion(found.macOnly)
             }
-            return Array(Set(found)).filter(isServerName).sorted()
-        case .pi: return macOnlyServers(claude: readJSON("\(hostHome)/\(BoxPiHome.mcpPath)"))
+            return (all.filter(isServerName).sorted(), macOnly.filter(isServerName).sorted())
         case .codex:
-            guard let data = FileManager.default.contents(atPath: "\(hostHome)/\(CodexConfigFile.path)") else { return [] }
-            return CodexMCPTables.macOnly(String(decoding: data, as: UTF8.self)).filter(isServerName).sorted()
+            guard let data = FileManager.default.contents(atPath: "\(hostHome)/\(CodexConfigFile.path)") else { return ([], []) }
+            let text = String(decoding: data, as: UTF8.self)
+            return (CodexMCPTables.shapes(CodexMCPTables.joiningValues(text)).keys.filter(isServerName).sorted(),
+                    CodexMCPTables.macOnly(text).filter(isServerName).sorted())
         }
     }
 
-    static func macOnlyServers(claude: [String: Any]?) -> [String] {
-        ((claude?["mcpServers"] as? [String: Any]) ?? [:]).compactMap { name, raw in
+    /// A Claude-shaped config's server names, and its Mac-only ones.
+    static func servers(claude: [String: Any]?) -> (all: [String], macOnly: [String]) {
+        let servers = (claude?["mcpServers"] as? [String: Any]) ?? [:]
+        let macOnly = servers.compactMap { name, raw in
             guard let server = raw as? [String: Any], isServerName(name),
                 MacOnlyCommand.server(command: server["command"], arguments: server["args"], url: server["url"])
-            else { return nil }
+            else { return nil as String? }
             return name
         }
-    }
-
-    /// The MCP config Claude in the box gets, one stand-in per server.
-    package static func config(_ endpoint: Endpoint) -> String {
-        var servers: [String: Any] = [:]
-        for name in endpoint.servers { servers[name] = standIn(name, endpoint) }
-        let data = try? JSONSerialization.data(withJSONObject: ["mcpServers": servers], options: [.sortedKeys])
-        return data.map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        return (servers.keys.filter(isServerName).sorted(), macOnly.sorted())
     }
 
     /// One stand-in server entry (`command` and `args`), any agent's shape.
