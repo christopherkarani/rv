@@ -8,7 +8,8 @@ public enum WorkspaceTerminalOutcome: Sendable, Equatable {
     /// The runtime exited with this status. `timedOutAfter` is the host's
     /// deadline in seconds when that deadline stopped it, else nil.
     case exited(Int32, timedOutAfter: UInt64? = nil)
-    /// The local input ended on purpose (Ctrl-D). The runtime keeps running.
+    /// The local input ended on purpose (Ctrl-D), or a box run stepped
+    /// away (Ctrl-] d). The runtime keeps running.
     case inputEnded
 }
 
@@ -116,6 +117,9 @@ public enum WorkspaceTerminalSession {
         var firstOutput = true
         // The box helper's lines before the agent draws go to `onStartNote`.
         var notes = BoxStartNotes()
+        // A box run that stepped away (Ctrl-] d) stays up for the agent:
+        // its marker gives the shell back (``BoxSteppedAway``).
+        var steppedAway = onStartNote == nil ? nil : BoxSteppedAway.Scanner()
         if case .failure(let error) = client.subscribeTerminal(runtime) {
             throw .client(error)
         }
@@ -187,8 +191,23 @@ public enum WorkspaceTerminalSession {
             switch next {
             case .idle:
                 guard drainHint() else { throw .outputClosed }
-            case .write(let bytes):
+            case .write(var bytes):
+                var away = false
+                if var scanner = steppedAway {
+                    let scanned = scanner.feed(Array(bytes))
+                    steppedAway = scanner
+                    bytes = Data(scanned.output)
+                    away = scanned.found
+                }
                 let shownBytes = shown(bytes)
+                if away {
+                    // The runtime keeps running for the agent; this client leaves.
+                    if shownBytes.isEmpty == false { _ = out.send(shownBytes) }
+                    let held = notes.flush()
+                    if held.isEmpty == false { _ = out.send(held) }
+                    _ = drainHint()
+                    return .inputEnded
+                }
                 if firstOutput, shownBytes.isEmpty == false {
                     // The agent's first screen waits behind whatever the
                     // caller draws first (rv's Ready line).

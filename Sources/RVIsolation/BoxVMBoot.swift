@@ -636,6 +636,45 @@ package struct BoxTerminalModes: Equatable, Sendable {
     }
 }
 
+/// What `rv-microvm run` writes when the owner steps away (Ctrl-] d). The
+/// run then stays up, parked, so the agent keeps its rv services; rv's
+/// terminal session reads this as "the agent keeps running" and gives the
+/// shell back. A private OSC: a terminal that sees one ignores it.
+package enum BoxSteppedAway {
+    package static let marker = Array("\u{1B}]6973;rv-stepped-away\u{07}".utf8)
+
+    /// Finds the marker in a stream of chunks; the bytes before a chunk
+    /// already went out, so a marker split across two chunks is closed
+    /// with BEL instead of taken out.
+    package struct Scanner: Sendable {
+        private var tail: [UInt8] = []
+
+        package init() {}
+
+        package mutating func feed(_ chunk: [UInt8]) -> (output: [UInt8], found: Bool) {
+            let joined = tail + chunk
+            guard let start = Self.find(BoxSteppedAway.marker, in: joined) else {
+                tail = Array(joined.suffix(BoxSteppedAway.marker.count - 1))
+                return (chunk, false)
+            }
+            tail = []
+            let end = start + BoxSteppedAway.marker.count
+            let inChunk = max(0, start - (joined.count - chunk.count))
+            var output = Array(chunk[..<inChunk]) + Array(joined[end...])
+            if start < joined.count - chunk.count { output.insert(0x07, at: 0) }
+            return (output, true)
+        }
+
+        static func find(_ needle: [UInt8], in haystack: [UInt8]) -> Int? {
+            guard haystack.count >= needle.count else { return nil }
+            for index in 0...(haystack.count - needle.count) where haystack[index] == needle[0] {
+                if Array(haystack[index..<(index + needle.count)]) == needle { return index }
+            }
+            return nil
+        }
+    }
+}
+
 // The warm holder (1.6) lives in BoxSharedSeat.swift, beside the seats it hands out.
 
 /// Where the holder of a project's VM listens. Short and fixed, so a run

@@ -333,9 +333,13 @@ final class BoxClientSession: Sendable {
                     let leaving = state.withLock { $0.modes.leaving }
                     if leaving.isEmpty == false { _ = writeAll(STDOUT_FILENO, leaving) }
                     restoreTerminal()
-                    report("detached; the agent keeps running in its box. Run the same command in this project to come back.")
-                    finished.signal(0)
-                    return
+                    // Parked: this run stays up, so its rv runtime (proxy,
+                    // gateway) keeps serving the agent, and ends with the
+                    // agent's exit. rv gives the shell back on the marker;
+                    // the hang-up its leaving brings is not the agent's end.
+                    signal(SIGHUP, SIG_IGN)
+                    _ = writeAll(STDOUT_FILENO, BoxSteppedAway.marker)
+                    continue
                 default:
                     break reading
                 }
