@@ -61,7 +61,7 @@ struct BoxHomeStagingTests {
         try fixture.put(".claude/commands/ship.md", "ship it\n")
         try fixture.put(".claude.json", """
             {"oauthAccount":{"emailAddress":"ada@example.com"},"userID":"u1","projects":{"/x":{}},
-             "mcpServers":{"linear":{"command":"linear-mcp","env":{"LINEAR_API_KEY":"lin_api_x","LOG":"debug",
+             "mcpServers":{"linear":{"command":"npx","args":["-y","linear-mcp"],"env":{"LINEAR_API_KEY":"lin_api_x","LOG":"debug",
                "GH_TOKEN":"${GH_TOKEN}"}}}}
             """)
         try fixture.put(".claude/projects/-x/session.jsonl", "{\"history\":1}\n")

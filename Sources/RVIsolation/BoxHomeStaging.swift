@@ -239,7 +239,7 @@ public enum BoxHomeStaging {
             for (name, raw) in (object["mcpServers"] as? [String: Any]) ?? [:] {
                 guard var server = raw as? [String: Any] else { continue }
                 // A server that runs a program on the Mac would only fail to start.
-                if MacOnlyCommand.server(command: server["command"], url: server["url"]) {
+                if MacOnlyCommand.server(command: server["command"], arguments: server["args"], url: server["url"]) {
                     masked += 1
                     continue
                 }
@@ -282,7 +282,7 @@ public enum BoxHomeStaging {
             // `[mcp_servers.<name>]` tables that run a Mac program would only
             // fail to start; Mac-only servers rv's gateway serves come back
             // as stand-ins (`BoxMCPStandIns`).
-            let text = String(decoding: data, as: UTF8.self)
+            let text = CodexMCPTables.joiningValues(String(decoding: data, as: UTF8.self))
             let macOnly = CodexMCPTables.macOnly(text)
             var masked = macOnly.count
             let lines = CodexMCPTables.dropping(macOnly, from: text).split(separator: "\n", omittingEmptySubsequences: false)
@@ -305,7 +305,7 @@ public enum BoxHomeStaging {
                     kept.append(String(line))
                 }
             }
-            return (Data(kept.joined(separator: "\n").utf8), masked)
+            return (Data(CodexMCPTables.reachingTheBoxProxy(kept.joined(separator: "\n")).utf8), masked)
         case .openCodeConfig:
             return BoxOpenCodeHome.filtered(data)
         }
@@ -507,9 +507,12 @@ package enum MacOnlyCommand {
         return host == "localhost" || host == "::1" || host.hasPrefix("127.")
     }
 
-    /// An MCP server entry, by its `command` string or else its `url`, that only the Mac can reach.
-    package static func server(command: Any?, url: Any?) -> Bool {
-        if let command = command as? String { return matches(command) }
+    /// An MCP server entry, by its `command` string and `args` or else its
+    /// `url`, that only the Mac can reach (``BoxMCPReach``).
+    package static func server(command: Any?, arguments: Any? = nil, url: Any?) -> Bool {
+        if let command = command as? String {
+            return BoxMCPReach.macOnly(command: command, arguments: (arguments as? [Any])?.compactMap { $0 as? String } ?? [])
+        }
         return (url as? String).map(loopbackURL) ?? false
     }
 }
