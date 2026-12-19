@@ -45,6 +45,9 @@ struct MCPHostConfigPathsTests {
         "/work/repo/.cursor/mcp.json",
         "/work/repo/.vscode/mcp.json",
         "/work/repo/opencode.json",
+        "/work/repo/opencode.jsonc",
+        "/work/repo/.opencode/opencode.json",
+        "/work/repo/.opencode/opencode.jsonc",
         "/work/repo/.gemini/settings.json",
         "/work/repo/.claude/skills/tool/.claude-plugin/plugin.json",
     ] + platformFiles)
@@ -87,6 +90,7 @@ struct MCPHostConfigPathsTests {
         "/work/repo/.cursor",
         "/work/repo/.vscode",
         "/work/repo/.gemini",
+        "/work/repo/.opencode",
         "/work/repo/tool/.claude-plugin",
     ])
     func containers(_ path: String) {

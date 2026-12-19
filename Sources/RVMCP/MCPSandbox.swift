@@ -75,7 +75,7 @@ public enum MCPSandbox {
         "~/Library/Keychains", "~/Library/Cookies", "~/Library/Application Support/Google/Chrome",
         "~/Library/Application Support/Firefox", "~/Library/Application Support/BraveSoftware",
         "~/.claude.json", "~/.codex", "~/.cursor", "~/.codeium", "~/.gemini", "~/.config/opencode",
-        "~/Library/Application Support/Claude", "~/.netrc", "~/.npmrc", "~/.pypirc",
+        "~/.local/share/opencode", "~/Library/Application Support/Claude", "~/.netrc", "~/.npmrc", "~/.pypirc",
     ]
 
     /// Allowlist proxies for `sandbox.hosts`, by server; they live as long

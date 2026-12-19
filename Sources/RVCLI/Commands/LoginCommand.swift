@@ -307,12 +307,25 @@ enum LoginAcquire {
     /// API key in rv's own environment is taken, and only if it looks like one.
     static func agentValue(_ recipe: AgentLoginRecipe, variables: [String: String]) -> (value: Data, origin: String)? {
         guard case .apiKey(let names) = recipe.signIn else { return nil }
-        for name in names {
+        for name in names where pointsElsewhere(name, variables: variables) == false {
             if let raw = variables[name], let value = recipe.acceptedValue(raw) {
                 return (Data(value.utf8), "imported from $\(name)")
             }
         }
         return nil
+    }
+
+    /// Whether the shell sends `name`'s key to another host than the one rv
+    /// pins it to (`OPENAI_BASE_URL` at OpenRouter or a proxy): that key
+    /// belongs to that host, and rv would send it to OpenAI or Anthropic.
+    /// It is asked for instead of imported.
+    static func pointsElsewhere(_ name: String, variables: [String: String]) -> Bool {
+        let pinned = ["OPENAI_API_KEY": ("OPENAI_BASE_URL", "api.openai.com"),
+                      "ANTHROPIC_API_KEY": ("ANTHROPIC_BASE_URL", "api.anthropic.com")]
+        guard let (variable, host) = pinned[name],
+            let base = variables[variable]?.trimmingCharacters(in: .whitespaces), base.isEmpty == false
+        else { return false }
+        return URL(string: base)?.host?.lowercased() != host
     }
 
     /// Non-empty and not an rv gateway placeholder. Inside an rv-launched
