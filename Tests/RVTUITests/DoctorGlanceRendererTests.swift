@@ -314,9 +314,10 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("  Boxes     3 boxes on: qa-pi-1, qa-pi-2 +1"))
         var withVMs = Self.model(.checked(open, unreadable: 0))
         withVMs.vmsOn = [
-            DoctorVMOn(place: "qa-pi-1", path: "~/qa-pi-1", memoryMiB: 2048),
-            DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048),
+            DoctorVMOn(place: "qa-pi-1", path: "~/qa-pi-1", memoryMiB: 2048, empty: true),
+            DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048, empty: true),
         ]
+        withVMs.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0))
         let vmLines = DoctorGlanceRenderer(machine: "this Mac").render(withVMs, palette: colorOffPalette)
         #expect(vmLines.contains("  Boxes     4 boxes on, up to 4 GB: qa-pi-1, qa-pi-2 +2"))
         #expect(vmLines.contains("  ◐ rv-qa-box-pi's box VM is still on with nobody in it"))
@@ -342,7 +343,7 @@ struct DoctorGlanceBoxHelperTests {
         model.leftovers = .summary(DoctorLeftoversSummary(
             sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
             unfinished: [DoctorUnfinishedRun(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", since: "18 Dec")]))
-        model.vmsOn = ["rv-qa-box-pi", "rv_test", "site"].map { DoctorVMOn(place: $0, path: "~/" + $0, memoryMiB: 2048) }
+        model.vmsOn = ["rv-qa-box-pi", "rv_test", "site"].map { DoctorVMOn(place: $0, path: "~/" + $0, memoryMiB: 2048, empty: true) }
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
         #expect(lines.contains("  ◐ 2 box VMs are still on with nobody in them"))
         #expect(lines.contains("      rv_test and site"))
@@ -355,6 +356,18 @@ struct DoctorGlanceBoxHelperTests {
         model.boxHelpers = .unknown("no list")
         #expect(model.vmsLeftOn.isEmpty)
         model.boxHelpers = nil
+        #expect(model.vmsLeftOn.isEmpty)
+        // Its own seat list unread, or someone in it: never turned off.
+        model.boxHelpers = .checked([], unreadable: 0)
+        model.vmsOn = model.vmsOn.map { var vm = $0; vm.empty = false; return vm }
+        #expect(model.vmsLeftOn.isEmpty)
+        // Box leftovers that couldn't be read: an unfinished run may own it.
+        model.vmsOn = model.vmsOn.map { var vm = $0; vm.empty = true; return vm }
+        model.leftovers = .notApplicable
+        #expect(model.vmsLeftOn.isEmpty)
+        var unread = DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0)
+        unread.runsKnown = false
+        model.leftovers = .summary(unread)
         #expect(model.vmsLeftOn.isEmpty)
     }
 

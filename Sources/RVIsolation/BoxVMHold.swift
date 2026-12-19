@@ -9,11 +9,31 @@ public struct BoxVMHold: Equatable, Sendable {
     public var workspace: String?
     /// The memory the VM was given; nil when the argument is missing.
     public var memoryMiB: Int?
+    /// Its `--root` (rv's micro-VM state directory).
+    public var root: String?
+    /// The holder's own seat list says nobody is in it: true only when
+    /// `seats.json` is readable, names this holder's pid and has no seat.
+    /// Nil when unknown (no list, another schema, another holder).
+    public var empty: Bool?
 
-    public init(pid: Int32, workspace: String?, memoryMiB: Int?) {
+    public init(pid: Int32, workspace: String?, memoryMiB: Int?, root: String? = nil, empty: Bool? = nil) {
         self.pid = pid
         self.workspace = workspace
         self.memoryMiB = memoryMiB
+        self.root = root
+        self.empty = empty
+    }
+
+    /// What the holder's `seats.json` says about this hold, by the rule of
+    /// `empty`. Nil when unknown.
+    static func seatsEmpty(root: String?, workspace: String?, pid: Int32) -> Bool? {
+        guard let root, let workspace, let id = BoxProjectIdentity.id(forCanonicalProject: workspace) else { return nil }
+        let layout = BoxProjectVMLayout(stateRoot: root, project: id)
+        guard let data = BoxFileRead.contents(layout.seatRoster, limit: 1 << 20),
+              let roster = try? JSONDecoder().decode(BoxSeatRoster.self, from: data),
+              roster.schema == 1, roster.holderPID == pid
+        else { return nil }
+        return roster.seats.isEmpty
     }
 
     static let executableName = "rv-microvm"
@@ -29,7 +49,9 @@ public struct BoxVMHold: Equatable, Sendable {
             let value = arguments[index + 1]
             return value.isEmpty ? nil : value
         }
-        return BoxVMHold(pid: pid, workspace: value("--workspace"), memoryMiB: value("--memory-mib").flatMap { Int($0) })
+        return BoxVMHold(
+            pid: pid, workspace: value("--workspace"), memoryMiB: value("--memory-mib").flatMap { Int($0) },
+            root: value("--root"))
     }
 }
 
@@ -43,7 +65,9 @@ extension BoxHelperProbe {
         return pids.compactMap { pid in
             guard let launch = arguments(pid) else { return nil }
             let executable = GatewayBinaryScan.executablePath(pid) ?? launch.executablePath
-            return BoxVMHold.parse(pid: pid, executable: executable, arguments: launch.arguments)
+            guard var hold = BoxVMHold.parse(pid: pid, executable: executable, arguments: launch.arguments) else { return nil }
+            hold.empty = BoxVMHold.seatsEmpty(root: hold.root, workspace: hold.workspace, pid: pid)
+            return hold
         }
     }
 
@@ -60,6 +84,13 @@ extension BoxHelperProbe {
                   arguments: launch.arguments),
               hold.workspace == workspace
         else { return kill(pid, 0) != 0 && errno == ESRCH }
+        // Right before the signal: still nobody in it by its own seat list,
+        // and no box helper has started for that folder since the check (a
+        // new run joins a VM that is already on).
+        guard BoxVMHold.seatsEmpty(root: hold.root, workspace: workspace, pid: pid) == true,
+              case .scanned(let helpers, let unreadable) = scan(), unreadable == 0,
+              helpers.allSatisfy({ $0.workspace != nil && $0.workspace != workspace })
+        else { return false }
         guard kill(pid, SIGTERM) == 0 else { return errno == ESRCH }
         for _ in 0..<50 {
             if kill(pid, 0) != 0, errno == ESRCH { return true }

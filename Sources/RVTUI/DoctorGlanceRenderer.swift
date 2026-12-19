@@ -483,8 +483,9 @@ public struct DoctorGlanceRenderer: Sendable {
             let mib = withRuns.compactMap(\.memoryMiB).reduce(0, +)
             let places = BoxHelperWords.list(withRuns.map(\.place))
             let verb = withRuns.count == 1 ? "still has its box VM" : "still have their box VMs"
-            runs[0].body += BoxHelperWords.wrap(
+            runs[0].body = BoxHelperWords.wrap(
                 "\(places) \(verb) on" + (mib > 0 ? ", up to \(DoctorMemoryWords.memory(mib))." : "."), width: bodyWidth)
+                + runs[0].body
         }
         return hidden + runs + vms + parkedFindings(summary.parked)
     }

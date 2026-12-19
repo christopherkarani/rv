@@ -38,7 +38,7 @@ enum BoxHelperFix {
             let inHome = place != DisplayedText.field(workspace) && place != "~"
             return DoctorVMOn(
                 place: place, path: inHome ? "~/" + place : DisplayedText.field(workspace), memoryMiB: hold.memoryMiB,
-                pid: hold.pid, workspace: workspace)
+                pid: hold.pid, workspace: workspace, empty: hold.empty == true)
         }
     }
 

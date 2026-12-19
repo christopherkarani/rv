@@ -105,9 +105,10 @@ struct KeeperPlanTests {
         var model = Self.model()
         model.boxHelpers = .checked([DoctorBoxHelper(facts: Self.helper(5, attached: true).facts, place: "qa-pi-1")], unreadable: 0)
         model.vmsOn = [
-            DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048, pid: 30892, workspace: "/Users/c/rv-qa-box-pi"),
-            DoctorVMOn(place: "qa-pi-1", path: "~/qa-pi-1", memoryMiB: 2048, pid: 40, workspace: "/Users/c/qa-pi-1"),
+            DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048, pid: 30892, workspace: "/Users/c/rv-qa-box-pi", empty: true),
+            DoctorVMOn(place: "qa-pi-1", path: "~/qa-pi-1", memoryMiB: 2048, pid: 40, workspace: "/Users/c/qa-pi-1", empty: true),
         ]
+        model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0))
         let items = KeeperPlan.items(model, remembered: [])
         #expect(items.compactMap(\.heal) == [.stopVMs([model.vmsOn[0]])])
         #expect(KeeperHeal.stopVMs([model.vmsOn[0]]).healedWords == "Turned off 1 box VM · files kept")

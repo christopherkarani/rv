@@ -96,7 +96,7 @@ struct ParkedSavedFolderTests {
         let argv = ["/Users/c/.local/bin/rv-microvm", "hold", "--root", "/r", "--workspace", "/Users/c/rv-qa-box-pi",
                     "--cpus", "2", "--memory-mib", "2048", "--ready-fd", "3"]
         #expect(BoxVMHold.parse(pid: 9, executable: "/Users/c/.local/bin/rv-microvm", arguments: argv)
-            == BoxVMHold(pid: 9, workspace: "/Users/c/rv-qa-box-pi", memoryMiB: 2048))
+            == BoxVMHold(pid: 9, workspace: "/Users/c/rv-qa-box-pi", memoryMiB: 2048, root: "/r"))
         #expect(BoxVMHold.parse(pid: 9, executable: "/x/rv-microvm", arguments: ["/x/rv-microvm", "prepare"]) == nil)
         #expect(BoxVMHold.parse(pid: 9, executable: "/x/other", arguments: ["/x/other", "hold"]) == nil)
     }

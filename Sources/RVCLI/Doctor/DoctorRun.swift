@@ -149,6 +149,8 @@ struct DoctorEnvironment {
                 disk.strandedMounts.compactMap(\.mountPoint).map(DisplayedText.field)
             )
         }
+        /// The lifecycle log read (or there is none).
+        var runsKnown: () -> Bool = { WorkspaceHosts.lifecycleLogReadable() }
         /// Project folders set aside for a box that is gone.
         var parked: () -> [DoctorParkedFolder] = {
             let home = CLIProcess.environment()["HOME"]
@@ -160,16 +162,16 @@ struct DoctorEnvironment {
     static func liveLeftovers(probe: LeftoversProbe = LeftoversProbe()) -> DoctorLeftoversView {
         let (stranded, unattached, hidden) = probe.disk()
         let runs = probe.sessions()
-        return .summary(
-            DoctorLeftoversSummary(
-                sessions: runs.count,
-                strandedImages: stranded,
-                unattachedImageFiles: unattached,
-                hiddenFolders: hidden,
-                unfinished: runs,
-                parked: probe.parked()
-            )
+        var summary = DoctorLeftoversSummary(
+            sessions: runs.count,
+            strandedImages: stranded,
+            unattachedImageFiles: unattached,
+            hiddenFolders: hidden,
+            unfinished: runs,
+            parked: probe.parked()
         )
+        summary.runsKnown = probe.runsKnown()
+        return .summary(summary)
     }
 
     /// Each run the lifecycle log never closed, by its folder: `ncba_demo`,

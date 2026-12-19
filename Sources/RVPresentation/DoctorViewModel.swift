@@ -192,6 +192,9 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
     public var unfinished: [DoctorUnfinishedRun]
     /// Project folders rv set aside for a box that is gone (`.rv-saved-*`).
     public var parked: [DoctorParkedFolder]
+    /// rv's box lifecycle log was read (or there is none): `unfinished`
+    /// is the whole list. False: a run may be missing from it.
+    public var runsKnown: Bool = true
 
     /// Creates leftover counts.
     public init(
@@ -445,30 +448,37 @@ public struct DoctorVMOn: Equatable, Sendable {
     /// fix that turns it off (read again before the signal).
     public var pid: Int32
     public var workspace: String
+    /// Its holder's own seat list says nobody is in it (false: unknown or
+    /// someone is). Only an empty one is ever turned off.
+    public var empty: Bool
 
-    public init(place: String, path: String, memoryMiB: Int? = nil, pid: Int32 = 0, workspace: String = "") {
+    public init(
+        place: String, path: String, memoryMiB: Int? = nil, pid: Int32 = 0, workspace: String = "", empty: Bool = false
+    ) {
         self.place = place
         self.path = path
         self.memoryMiB = memoryMiB
         self.pid = pid
         self.workspace = workspace
+        self.empty = empty
     }
 }
 
 extension DoctorViewModel {
     /// Micro-VMs on whose folder no box helper runs: an earlier rv left
-    /// them on, and nothing reaches them through a box any more. Only
-    /// when the helper scan finished with nothing unreadable (an unknown
+    /// them on, and nothing reaches them through a box any more. Only one
+    /// whose own seat list says it is empty, only when the box leftovers
+    /// were read, and only when the helper scan finished with nothing unreadable (an unknown
     /// scan could hide the helper of a box in use), and never one whose
     /// folder has a run that never finished: that run's own recovery owns
     /// it, so its changes are not put at risk here.
     public var vmsLeftOn: [DoctorVMOn] {
         guard case .checked(let helpers, let unreadable) = boxHelpers, unreadable == 0,
-              helpers.allSatisfy({ $0.place != nil })
+              helpers.allSatisfy({ $0.place != nil }),
+              case .summary(let summary) = leftovers, summary.runsKnown
         else { return [] }
-        var claimed = Set(helpers.compactMap(\.place))
-        if case .summary(let summary) = leftovers { claimed.formUnion(summary.unfinished.map(\.place)) }
-        return vmsOn.filter { claimed.contains($0.place) == false }
+        let claimed = Set(helpers.compactMap(\.place)).union(summary.unfinished.map(\.place))
+        return vmsOn.filter { $0.empty && claimed.contains($0.place) == false }
     }
 
     /// Micro-VMs on beside a run that never finished.
