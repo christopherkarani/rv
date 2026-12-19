@@ -27,6 +27,8 @@ enum BoxEnd {
         var memoryMiB: Int?
         var home: String?
         var resume: ClaudeResumeHint?
+        /// The agent's own exit status.
+        var exitStatus: Int32 = 0
     }
 
     /// `rv claude --resume <id>` or `rv codex resume <id>`, when the agent named its session.
@@ -90,7 +92,8 @@ enum BoxEnd {
         case .landed(let record, _):
             write(BoxEndRender.receipt(.init(
                 agent: session.agent, record: record, place: place(session.project, home: session.home),
-                tokens: session.resume?.tokens, memoryMiB: session.memoryMiB, resume: resume), ink: ink))
+                tokens: session.resume?.tokens, memoryMiB: session.memoryMiB, resume: resume,
+                exitStatus: session.exitStatus), ink: ink))
         case .stillRunning:
             let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: session.project)
             write(BoxEndRender.stillHere(
@@ -289,7 +292,7 @@ enum BoxEnd {
     /// Lands with live step rows at a terminal (Home, Receipt, Stopped),
     /// folded away once the receipt is ready. `folded` says the rows were
     /// shown and removed.
-    private static func land(
+    static func land(
         source: BoxHomecomingSource, boxRoot: String, client: WorkspaceClient, agent: String?, configDirectory: URL,
         memoryMiB: Int?, tokens: Int?, askAtTerminal: Bool, animate: Bool = true
     ) -> (outcome: BoxLanding.Outcome, folded: Bool) {
@@ -387,7 +390,7 @@ enum BoxEnd {
     /// stepped away from the VM (they have no runtime on the host).
     /// A host rv can't ask counts as one running: nothing ends over it.
     /// A host that closed since (another tab landed the box) runs nothing.
-    private static func running(_ client: WorkspaceClient, roster: BoxSeatRoster?, project: String? = nil) -> Int {
+    static func running(_ client: WorkspaceClient, roster: BoxSeatRoster?, project: String? = nil) -> Int {
         let detached = roster?.seats.filter(\.detached).count ?? 0
         switch client.listRuntimes() {
         case .success(let runtimes): return runtimes.filter(\.running).count + detached
@@ -398,7 +401,7 @@ enum BoxEnd {
     }
 
     /// Who they are, as the run notes and the VM's roster name them.
-    private static func others(
+    static func others(
         _ project: String, client: WorkspaceClient, configDirectory: URL, roster: BoxSeatRoster?
     ) -> [BoxEndRender.Other] {
         let now = Date()
@@ -422,7 +425,7 @@ enum BoxEnd {
     /// Asks every agent in the box to stop as a closed window would. The
     /// micro-VM's helper ends each one (their work exported first); a cage
     /// runtime is cancelled. True once none runs, within ``stopWait``.
-    private static func stopAgents(
+    static func stopAgents(
         _ client: WorkspaceClient, roster: BoxSeatRoster?, project: String, configDirectory: URL
     ) -> Bool {
         if let roster {
@@ -490,11 +493,11 @@ enum BoxEnd {
         }
     }
 
-    private static func configDirectory() -> URL? {
+    static func configDirectory() -> URL? {
         BoxRun.passwdHome().map { RVPolicyPaths.configDirectory(home: $0) }
     }
 
-    private static var atTerminal: Bool { isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 }
+    static var atTerminal: Bool { isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1 }
     #else
     static func endNow(all: Bool) throws { try BoxRun.refuse(BoxPlan.linuxHostRefusal) }
     #endif
@@ -504,7 +507,7 @@ enum BoxEnd {
         DisplayedText.field(BoxPlan.shellPath(project, home: home))
     }
 
-    private static let palette = BoxInk.palette(
+    static let palette = BoxInk.palette(
         isTerminal: isatty(STDOUT_FILENO) == 1, environment: CLIProcess.environment())
 
     static func write(_ text: String) {

@@ -33,6 +33,9 @@ struct BoxListing: Equatable, Sendable {
     var agents: [BoxSeatRoster.Seat] = []
     /// Who works in it now, as the agents' own `rv` and the VM name them.
     var running: [BoxEndRender.Other] = []
+    /// Agents its host runs now; nil when rv could not ask (it then
+    /// counts as working: nothing is closed over an agent).
+    var runningNow: Int? = nil
 }
 
 /// An rv image mounted over a folder with no box behind it: a host died
@@ -63,53 +66,170 @@ enum BoxListRender {
     }
 
     /// `platformNote` replaces the next step when boxes cannot start here.
+    ///
+    ///     ◆ 4 boxes · 1 running · 3 didn't end · 4.2 GB
+    ///         ~/rv_test        claude · ttys004 · 41 min               2.1 GB
+    ///       ◐ ~/qa-pi-4        pi · its window closed · Dec 19         2.1 GB
+    ///       ◐ ~/qa-pi-3        didn't end · Dec 19 · work waiting
+    ///       + 1 test box in a temp folder
+    ///
+    ///       close: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
     static func text(
         _ boxes: [BoxListing], home: String?, platformNote: String? = nil, timeZone: TimeZone = .current,
-        stranded: [StrandedBoxMount] = []
+        stranded: [StrandedBoxMount] = [], now: Date = Date(), ink: Ink = Ink(colorOffPalette)
     ) -> String {
-        guard stranded.isEmpty else {
-            let listed = text(boxes, home: home, platformNote: platformNote, timeZone: timeZone)
-            let head = boxes.isEmpty ? String(listed.prefix { $0 != "\n" }) + "\n" : listed
-            return head + strandedRows(stranded, home: home).joined(separator: "\n") + "\n"
-        }
         guard boxes.isEmpty == false else {
-            if let platformNote { return "\(Glyph.rv.rawValue) rv · no boxes · \(platformNote)\n" }
-            return "\(Glyph.rv.rawValue) rv · no boxes\n  \(Glyph.next.rawValue) rv box claude\n"
-        }
-        let sorted = boxes.sorted { $0.lastActive > $1.lastActive }
-        // Open boxes: what runs in each, its memory, and how to end it.
-        // Boxes in any other state keep their own rows under them.
-        let open = sorted.filter { $0.state == .open }
-        let rest = sorted.filter { $0.state != .open }
-        if platformNote == nil, open.isEmpty == false {
-            let running = open.map {
-                BoxEndRender.Running(project: $0.project, agents: $0.running,
-                                     memoryMiB: $0.walls.contains("vm") ? BoxEndRender.vmMemoryMiB : nil)
+            let head: String
+            if let platformNote {
+                head = "\(Glyph.rv.rawValue) rv · no boxes · \(platformNote)\n"
+            } else if stranded.isEmpty {
+                head = "\(Glyph.rv.rawValue) rv · no boxes\n  \(Glyph.next.rawValue) rv box claude\n"
+            } else {
+                head = "\(Glyph.rv.rawValue) rv · no boxes\n"
             }
-            let ink = Ink(colorOffPalette)
-            let head = ([BoxEndRender.runningHeader(running, ink: ink)]
-                + BoxEndRender.runningRows(running, home: home, ink: ink)).joined(separator: "\n") + "\n"
-            guard rest.isEmpty == false else { return head }
-            let others = text(rest, home: home, platformNote: nil, timeZone: timeZone)
-            return head + others.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n")
+            return head + strandedLines(stranded, home: home)
         }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "MMM d"
-        let places = sorted.map { DisplayedText.field(BoxPlan.displayPath($0.project, home: home)) }
+        let sorted = boxes.sorted { order(kind($0, now: now)) < order(kind($1, now: now))
+            || (order(kind($0, now: now)) == order(kind($1, now: now)) && $0.lastActive > $1.lastActive) }
+        let shown = sorted.filter { isTestBox($0, now: now) == false }
+        let tests = sorted.count - shown.count
+        let places = shown.map { DisplayedText.field(BoxPlan.displayPath($0.project, home: home)) }
         let width = min(places.map(\.count).max() ?? 0, 40)
-        var lines = ["\(Glyph.rv.rawValue) rv · \(boxes.count) \(boxes.count == 1 ? "box" : "boxes")"]
-        for (box, place) in zip(sorted, places) {
+        let working = shown.filter { kind($0, now: now) == .working }.count
+        let unended = shown.filter { kind($0, now: now).didNotEnd }.count
+        let memory = shown.compactMap(memoryMiB).reduce(0, +)
+        var head = [shown.isEmpty ? "\(tests) test \(tests == 1 ? "box" : "boxes")" : count(shown.count, "box")]
+        if working > 0 { head.append("\(working) running") }
+        if unended > 0 { head.append("\(unended) didn't end") }
+        if memory > 0 { head.append(BoxEndRender.memory(memory)) }
+        var lines = [ink.name("\(Glyph.rv.rawValue) " + head[0]) + ink.detail(head.dropFirst().map { " · " + $0 }.joined())]
+        for (box, place) in zip(shown, places) {
             let padded = place.count < width ? place + String(repeating: " ", count: width - place.count) : place
-            var facts = [word(box.state)]
-            facts += box.walls
-            facts.append(formatter.string(from: box.lastActive))
-            if let next = next(box, home: home) { facts.append(next) }
-            lines.append("  \(mark(box.state)) \(padded)   \(facts.joined(separator: " · "))")
-            lines += BoxSeatText.agentRows(box.agents)
+            let facts = self.facts(box, kind: kind(box, now: now), date: formatter.string(from: box.lastActive), ink: ink)
+            let memory = memoryMiB(box).map { "   " + ink.detail(BoxEndRender.memory($0)) } ?? ""
+            lines.append("  \(mark(kind(box, now: now))) \(padded)   \(facts[0])\(memory)")
+            let indent = String(repeating: " ", count: width + 7)
+            lines += facts.dropFirst().map { indent + $0 }
         }
-        return lines.joined(separator: "\n") + "\n"
+        if tests > 0 {
+            lines.append("  " + ink.detail("+ \(tests) test \(tests == 1 ? "box" : "boxes") in a temp folder"))
+        }
+        lines.append("")
+        if let platformNote {
+            lines.append("  " + ink.detail(platformNote))
+        } else {
+            let example = shown.first { kind($0, now: now) != .working } ?? shown.first
+            var hint = ink.detail("close: ") + ink.command("rv box close")
+            if let example {
+                hint += ink.detail(" · one: rv box close \(BoxPlan.shellPath(example.project, home: home))")
+            }
+            hint += ink.detail(" · all: rv box close --all")
+            lines.append("  " + hint)
+        }
+        return lines.joined(separator: "\n") + "\n" + strandedLines(stranded, home: home)
+    }
+
+    private static func strandedLines(_ stranded: [StrandedBoxMount], home: String?) -> String {
+        stranded.isEmpty ? "" : strandedRows(stranded, home: home).joined(separator: "\n") + "\n"
+    }
+
+    /// What a box is doing, as the list and the close picker say it.
+    enum Kind: Equatable {
+        /// An agent works in it now.
+        case working
+        /// Its host is up but nothing runs: an older rv left it on.
+        case idle
+        /// Its host died; its work waits for the next start or a close.
+        case unfinished
+        /// Its host is mounting, and only just began.
+        case starting
+        /// Its host has been mounting for longer than any start takes.
+        case stuck
+        case recovering
+        case blocked
+
+        var didNotEnd: Bool { self == .idle || self == .unfinished || self == .stuck }
+    }
+
+    /// A start past this is stuck, not slow.
+    static let stuckAfter: TimeInterval = 180
+
+    static func kind(_ box: BoxListing, now: Date) -> Kind {
+        switch box.state {
+        case .open: box.runningNow == 0 ? .idle : .working
+        case .starting: now.timeIntervalSince(box.lastActive) > stuckAfter ? .stuck : .starting
+        case .unfinished: .unfinished
+        case .recovering: .recovering
+        case .blocked: .blocked
+        }
+    }
+
+    private static func order(_ kind: Kind) -> Int {
+        switch kind {
+        case .working: 0
+        case .starting: 1
+        case .idle: 2
+        case .unfinished: 3
+        case .stuck: 4
+        case .recovering: 5
+        case .blocked: 6
+        }
+    }
+
+    /// A box over a temp folder (a test run's) that nothing works in:
+    /// one line for all of them.
+    /// A blocked one keeps its own row: it needs rv doctor.
+    static func isTestBox(_ box: BoxListing, now: Date) -> Bool {
+        let kind = kind(box, now: now)
+        return isTempFolder(box.project) && kind != .working && kind != .blocked
+    }
+
+    static func isTempFolder(_ path: String) -> Bool {
+        ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { path.hasPrefix($0) }
+    }
+
+    /// The micro-VM's memory while its host holds it.
+    static func memoryMiB(_ box: BoxListing) -> Int? {
+        box.state == .open && box.walls.contains("vm") ? BoxEndRender.vmMemoryMiB : nil
+    }
+
+    /// The row's words, then one line for each further agent.
+    static func facts(_ box: BoxListing, kind: Kind, date: String, ink: Ink) -> [String] {
+        func agent(_ other: BoxEndRender.Other) -> String {
+            DisplayedText.field(other.agent) + ink.detail(
+                ([other.place.map(DisplayedText.field)].compactMap { $0 }
+                    + [other.seconds.map(BoxEndRender.duration)].compactMap { $0 }).map { " · " + $0 }.joined())
+        }
+        let named = box.running.first?.agent ?? box.agents.first?.agent
+        switch kind {
+        case .working:
+            return box.running.isEmpty ? [ink.detail("an agent rv can't name")] : box.running.map(agent)
+        case .idle:
+            if let named { return [DisplayedText.field(named) + ink.detail(" · its window closed · \(date)")] }
+            return [ink.detail("nothing running · \(date)")]
+        case .unfinished: return [ink.detail("didn't end · \(date) · work waiting")]
+        case .starting: return [ink.detail("starting")]
+        case .stuck: return [ink.detail("stuck starting · \(date)")]
+        case .recovering: return [ink.detail("recovering · \(date)")]
+        case .blocked: return [ink.detail("blocked · \(date) · ") + ink.command("rv doctor")]
+        }
+    }
+
+    static func mark(_ kind: Kind) -> String {
+        switch kind {
+        case .working: " "
+        case .starting: "·"
+        case .idle, .unfinished, .stuck, .recovering: Glyph.watched.rawValue
+        case .blocked: Glyph.stopped.rawValue
+        }
+    }
+
+    private static func count(_ n: Int, _ noun: String) -> String {
+        n == 1 ? "1 \(noun)" : "\(n) \(noun == "box" ? "boxes" : noun + "s")"
     }
 
     /// Loud on purpose: nothing else on the machine says the folder is hidden.
@@ -120,36 +240,6 @@ enum BoxListRender {
                 ? "rv workspace start --workspace \(BoxPlan.shellPath(mount.folder, home: home))"
                 : "hdiutil detach \(mount.device)"
             return "  \(Glyph.stopped.rawValue) \(place)   stranded mount · files hidden · \(next)"
-        }
-    }
-
-    static func mark(_ state: BoxListing.State) -> String {
-        switch state {
-        case .open: Glyph.done.rawValue
-        case .starting: "·"
-        case .unfinished, .recovering: Glyph.watched.rawValue
-        case .blocked: Glyph.stopped.rawValue
-        }
-    }
-
-    static func word(_ state: BoxListing.State) -> String {
-        switch state {
-        case .open: "open"
-        case .starting: "starting"
-        case .unfinished: "never finished"
-        case .recovering: "recovering"
-        case .blocked: "blocked"
-        }
-    }
-
-    /// The one command for a box that needs one. Starting the project
-    /// recovers an unfinished box; status explains the others.
-    static func next(_ box: BoxListing, home: String?) -> String? {
-        let place = BoxPlan.shellPath(box.project, home: home)
-        switch box.state {
-        case .open, .starting: return nil
-        case .unfinished: return "rv workspace start --workspace \(place)"
-        case .recovering, .blocked: return "rv workspace status --workspace \(place)"
         }
     }
 

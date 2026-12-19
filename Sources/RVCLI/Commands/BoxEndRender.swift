@@ -27,7 +27,13 @@ enum BoxEndRender {
         var resume: String?
         /// Agents `rv box done` stopped on the way, by name.
         var stoppedAgents: Int = 0
+        /// The agent's own exit status.
+        var exitStatus: Int32 = 0
     }
+
+    /// An agent that ends with an error this soon, having changed nothing,
+    /// failed to start: its receipt says so instead of a ✓.
+    static let failedStartSeconds: Double = 30
 
     static func receipt(_ receipt: Receipt, ink: Ink) -> String {
         let record = receipt.record
@@ -36,6 +42,11 @@ enum BoxEndRender {
         let stopped = "box stopped" + (receipt.memoryMiB.map { ", \(memory($0)) back" } ?? "")
         let picksUp = receipt.resume.map { ink.command($0) + ink.detail(" picks up the chat") }
         guard record.files > 0 || record.held.isEmpty == false || record.yours.isEmpty == false else {
+            let seconds = record.landedAt.timeIntervalSince(record.startedAt)
+            if receipt.exitStatus != 0, receipt.agent != nil, seconds < failedStartSeconds {
+                return "\(ink.stopped) \(ink.name(who))" + ink.detail(" · ended with an error after \(time) · its words are above")
+                    + "\n  " + ink.detail("nothing changed · \(stopped)") + "\n"
+            }
             var text = "\(ink.done) \(ink.name(who))" + ink.detail(" · nothing changed · \(time) · \(stopped)") + "\n"
             if let picksUp { text += "  " + picksUp + "\n" }
             return text
@@ -209,13 +220,6 @@ enum BoxEndRender {
         lines.append("  " + ink.detail("end one: cd there && ") + ink.command("rv box done")
             + ink.detail(" · end all: ") + ink.command("rv box done --all"))
         return lines
-    }
-
-    /// `◆ 2 boxes running · 4.3 GB`.
-    static func runningHeader(_ boxes: [Running], ink: Ink) -> String {
-        let memory = boxes.compactMap(\.memoryMiB).reduce(0, +)
-        return ink.name("◆") + " " + (boxes.count == 1 ? "1 box running" : "\(boxes.count) boxes running")
-            + (memory > 0 ? ink.detail(" · \(self.memory(memory))") : "")
     }
 
     /// Bare `rv`'s block: what's on, then what rv ended while you were away.

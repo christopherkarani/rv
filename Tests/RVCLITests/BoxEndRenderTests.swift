@@ -123,3 +123,21 @@ struct BoxEndRenderTests {
         #expect(BoxStartLine.sharing(others: ["claude"], branch: "rv/codex-1") == "with claude · own branch rv/codex-1")
     }
 }
+
+@Suite("Box end: an agent that fails at start")
+struct BoxEndFailedStartTests {
+    @Test("a fast error exit with nothing changed is ✕, not ✓ (build 9: Claude EPERM after 2 s)")
+    func failedStart() {
+        let record = BoxEndRenderTests.record(files: 0, minutes: 2.0 / 60)
+        var receipt = BoxEndRender.Receipt(
+            agent: "claude", record: record, place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil)
+        let ink = Ink(colorOffPalette)
+        #expect(BoxEndRender.receipt(receipt, ink: ink) == "✓ rv claude · nothing changed · 2 s · box stopped\n")
+        receipt.exitStatus = 1
+        #expect(BoxEndRender.receipt(receipt, ink: ink) == """
+            ✕ rv claude · ended with an error after 2 s · its words are above
+              nothing changed · box stopped
+
+            """)
+    }
+}

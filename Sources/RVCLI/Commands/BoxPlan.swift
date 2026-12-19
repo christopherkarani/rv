@@ -56,8 +56,10 @@ enum BoxTarget: Equatable, Sendable {
     case setupMac
     /// `rv box tidy [--yes]`: leftovers to the 7-day trash.
     case tidy(yes: Bool)
-    /// `rv box done`: the review on the way home.
+    /// `rv box done`: end this folder's box now.
     case done
+    /// `rv box close [<folder> | --all]`: end boxes by name, all, or picked.
+    case close(BoxCloseRequest)
     /// `rv box default [on | off]`: boxed by default.
     case defaultSwitch(BoxDefaultRequest)
 }
@@ -206,6 +208,10 @@ enum BoxPlan {
             }
             return .success(.tidy(yes: rest.contains("--yes") || rest.contains("-y")))
         }
+        if first == "close" {
+            if rest.contains(where: isWallOrProfileFlag) { return .failure(wallFlagsRefusal("rv box close")) }
+            return BoxCloseRequest.parse(rest).map(BoxTarget.close)
+        }
         if first == "done" || first == "default" {
             return homeTarget(first, rest)
         }
@@ -277,9 +283,13 @@ enum BoxPlan {
         linux: Bool, mac: Bool, profile: String?, target: BoxTarget
     ) -> BoxRefusal? {
         switch target {
-        case .done, .defaultSwitch:
+        case .done, .defaultSwitch, .close:
             guard linux || mac || profile != nil else { return nil }
-            return wallFlagsRefusal(target == .done ? "rv box done" : "rv box default")
+            switch target {
+            case .done: return wallFlagsRefusal("rv box done")
+            case .close: return wallFlagsRefusal("rv box close")
+            default: return wallFlagsRefusal("rv box default")
+            }
         case .list, .sent, .setupMac, .tidy:
             guard linux || mac || profile != nil else { return nil }
             switch target {
@@ -331,6 +341,13 @@ enum BoxPlan {
             words += yes ? ["tidy", "--yes"] : ["tidy"]
         case .done:
             words.append("done")
+        case .close(let request):
+            words.append("close")
+            switch request {
+            case .pick: break
+            case .all: words.append("--all")
+            case .folder(let folder): words.append(InitRun.shellWord(folder))
+            }
         case .defaultSwitch(let request):
             words.append("default")
             if case .turn(let on) = request { words.append(on ? "on" : "off") }
@@ -521,7 +538,7 @@ enum BoxPlan {
         switch target {
         case .shell:
             return .success(.shell(project: project))
-        case .list, .sent, .setupMac, .tidy, .done, .defaultSwitch:
+        case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch:
             return .failure(BoxRefusal(why: "Nothing to launch.", fix: "rv box --help", exitCode: 64))
         case .agent(let agent, let rest):
             // Claude, Codex and Antigravity start in their no-prompt mode (6.2).

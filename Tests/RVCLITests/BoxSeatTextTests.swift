@@ -22,10 +22,11 @@ struct BoxSeatTextTests {
         let utc = try #require(TimeZone(identifier: "UTC"))
         // Every box open: who runs in it, its memory, and how to end them.
         #expect(BoxListRender.text([box], home: "/Users/chris", timeZone: utc) == """
-            ◆ 1 box running · 2.1 GB
-              ~/code/app   claude · ttys004 · 41 min   2.1 GB
-                           codex · stepped away (Ctrl-] d)
-              end one: cd there && rv box done · end all: rv box done --all
+            ◆ 1 box · 1 running · 2.1 GB
+                ~/code/app   claude · ttys004 · 41 min   2.1 GB
+                             codex · stepped away (Ctrl-] d)
+
+              close: rv box close · one: rv box close ~/code/app · all: rv box close --all
 
             """)
         let json = try RobotJSON.encode(BoxListRender.document([box]), options: .compactISO8601)

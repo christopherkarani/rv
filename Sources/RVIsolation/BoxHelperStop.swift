@@ -72,13 +72,28 @@ public struct BoxHelperStopper: Sendable {
     }
 
     public func stop(_ targets: [BoxHelperFacts]) -> BoxHelperStopReport {
+        stop(targets, when: Self.mayStop)
+    }
+
+    /// Whether `now` may be signalled as `target` for `rv box close`: the
+    /// same process, with nothing attached, current or not. The person
+    /// picked this box's helper by its folder.
+    public static func mayClose(_ now: BoxHelperFacts, as target: BoxHelperFacts) -> Bool {
+        now.isSameProcess(as: target) && now.attached == false
+    }
+
+    /// `stop`, with `rule` deciding whether a helper, as read right before
+    /// its SIGTERM, may still be signalled.
+    public func stop(
+        _ targets: [BoxHelperFacts], when rule: (BoxHelperFacts, BoxHelperFacts) -> Bool
+    ) -> BoxHelperStopReport {
         var report = BoxHelperStopReport()
         var signalled: [BoxHelperFacts] = []
         for target in targets {
             switch recheck(target.pid) {
             case .gone:
                 report.alreadyGone.append(target.pid)
-            case .found(let now) where Self.mayStop(now, as: target):
+            case .found(let now) where rule(now, target):
                 if signal(target.pid, SIGTERM) {
                     signalled.append(target)
                 } else if case .gone = recheck(target.pid) {

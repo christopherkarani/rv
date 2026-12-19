@@ -638,7 +638,7 @@ struct BoxListTests {
             == "◆ rv · no boxes · boxes run on macOS only today\n")
     }
 
-    @Test("open boxes first with what runs in them, then the rest newest first, the fix last")
+    @Test("working boxes first, then the ones that didn't end, then rv doctor's; one way to close")
     func rows() {
         let app = UUID(), site = UUID(), stuck = UUID()
         let boxes = [
@@ -650,13 +650,43 @@ struct BoxListTests {
                        lastActive: Date(timeIntervalSince1970: 1_763_337_600)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc) == """
-            ◆ 1 box running · 2.1 GB
-              ~/code/app   no agent rv can name   2.1 GB
-              end one: cd there && rv box done · end all: rv box done --all
-              ◐ ~/code/site   never finished · cage · Nov 19 · rv workspace start --workspace ~/code/site
-              ✕ /tmp/try      blocked · Nov 17 · rv workspace status --workspace /tmp/try
+            ◆ 3 boxes · 1 running · 1 didn't end · 2.1 GB
+                ~/code/app    an agent rv can't name   2.1 GB
+              ◐ ~/code/site   didn't end · Nov 19 · work waiting
+              ✕ /tmp/try      blocked · Nov 17 · rv doctor
+
+              close: rv box close · one: rv box close ~/code/site · all: rv box close --all
 
             """)
+    }
+
+    @Test("an open box nothing runs in, a stuck start, and test boxes folded into one line (Chris, 19 Dec)")
+    func leftovers() {
+        let now = Date(timeIntervalSince1970: 1_766_145_600)
+        let boxes = [
+            BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .open,
+                       lastActive: now.addingTimeInterval(-60), walls: ["vm"],
+                       running: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], runningNow: 1),
+            BoxListing(project: "/Users/chris/qa-pi-4", workspace: UUID(), state: .open,
+                       lastActive: now.addingTimeInterval(-3_600), walls: ["vm"],
+                       agents: [.init(agent: "pi", ordinal: 0, branch: nil, detached: false)], runningNow: 0),
+            BoxListing(project: "/Users/chris/qa-pi-3", workspace: UUID(), state: .unfinished,
+                       lastActive: now.addingTimeInterval(-7_200), walls: ["vm"]),
+            BoxListing(project: "/private/tmp/rv-containment-0F2D/repo/ws", workspace: UUID(), state: .starting,
+                       lastActive: now.addingTimeInterval(-9_000)),
+        ]
+        #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc, now: now) == """
+            ◆ 3 boxes · 1 running · 2 didn't end · 4.3 GB
+                ~/rv_test   claude · ttys004 · 41 min   2.1 GB
+              ◐ ~/qa-pi-4   pi · its window closed · Dec 19   2.1 GB
+              ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting
+              + 1 test box in a temp folder
+
+              close: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
+
+            """)
+        #expect(BoxListRender.kind(boxes[3], now: now) == .stuck)
+        #expect(BoxListRender.kind(boxes[3], now: boxes[3].lastActive.addingTimeInterval(5)) == .starting)
     }
 
     @Test("walls come from the runtimes started in that workspace")
