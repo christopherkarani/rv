@@ -54,6 +54,16 @@ peer, the pinned CLI included, with `requiresOperatorPermit`. The CLI can
 drive only the runtimes it launched through the legacy door.
 
 `closeWorkspace` ends every runtime in the workspace and publishes the volume.
+
+Since 19 Dec 2026 the workspace host also closes its own box, with no
+client, once every runtime has ended, no agent sits detached in the VM and
+no client is connected for 12 s (`WorkspaceHostSelfEnd`). It lands the work
+through the same `BoxLanding` the CLI uses, with nothing that would run on
+the Mac let in (those files stay in rv's trash), and keeps the project's own
+copies in the trash for `rv undo`. A micro-VM runtime nobody is attached to
+gets SIGHUP after 6 s, as a closed terminal would send. This adds no new
+power: the host already holds the volume and the owner's uid can write the
+project.
 While a permit-launched runtime still runs, the host refuses it the same way,
 so the CLI cannot end a session the owner reviewed. Once that runtime has
 exited, the CLI can bring the box home as usual. (The owner's uid can still

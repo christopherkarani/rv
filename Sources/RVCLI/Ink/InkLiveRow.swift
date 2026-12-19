@@ -124,12 +124,15 @@ struct InkLanded: Equatable, Sendable {
     var seconds: Double?
     /// The words for a narrow window, when the full ones would be cut.
     var short: String?
+    /// A step that failed: `✕` instead of `✓`.
+    var failed = false
 
-    init(_ label: String, _ detail: String, seconds: Double?, short: String? = nil) {
+    init(_ label: String, _ detail: String, seconds: Double?, short: String? = nil, failed: Bool = false) {
         self.label = label
         self.detail = detail
         self.seconds = seconds
         self.short = short
+        self.failed = failed
     }
 
     /// `0.3s`, `14m 06s`; a step under a tenth of a second reads `0.1s`
@@ -142,7 +145,7 @@ struct InkLanded: Equatable, Sendable {
     /// after the words when the window is narrow.
     func text(columns: Int, ink: Ink, popped: Bool = true) -> String {
         let room = max(8, columns - 1)
-        let mark = popped ? ink.done : ink.detail("✓")
+        let mark = failed ? ink.stopped : popped ? ink.done : ink.detail("✓")
         let time = seconds.map(Self.time)
         let lead = 2 + 10
         let wide = columns >= InkLiveRow.wideColumns

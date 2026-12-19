@@ -121,8 +121,6 @@ struct BoxSharedSeatTests {
     @Test func theStartLineNamesTheBranch() {
         #expect(BoxSeatLines.joined(branch: "rv/codex-1") == "joined · worktree rv/codex-1")
         #expect(BoxSeatLines.isStartLine(BoxSeatLines.joined(branch: "rv/codex-1")))
-        #expect(BoxSeatLines.isStartLine(BoxSeatLines.sharedTree))
-        #expect(BoxSeatLines.sharedTree.contains("need git"))
         #expect(!BoxSeatLines.isStartLine("the box VM is gone"))
     }
 

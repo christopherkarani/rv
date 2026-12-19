@@ -44,7 +44,7 @@ private final class CloseGate: Sendable {
     }
 }
 
-private final class WorkspaceControlConnection: Sendable {
+final class WorkspaceControlConnection: Sendable {
     let id = UUID()
     let peer: PlatformPeerEvidence
     private let flags: Mutex<ConnectionFlags>
@@ -119,7 +119,7 @@ private final class WorkspaceControlConnection: Sendable {
 final class WorkspaceHostServer: Sendable {
     let endpoint: WorkspaceEndpoint
     let principalAuthority: WorkspacePrincipalAuthority
-    private let supervisor: WorkspaceSessionSupervisor
+    let supervisor: WorkspaceSessionSupervisor
     private let hostID: WorkspaceHostID
     private let credential: WorkspaceOwnerCredential
     private let sessionStore: RuntimeSessionStore
@@ -132,7 +132,7 @@ final class WorkspaceHostServer: Sendable {
     private let endpointFile: URL
     private let socketDirectory: String
     private let removeSocketDirectory: Bool
-    private let registry = Mutex<Registry>(Registry())
+    let registry = Mutex<Registry>(Registry())
     private let gate = CloseGate()
     /// Serializes the TUI's ensure-terminal operation across independent
     /// Workspace Host clients.
@@ -142,7 +142,7 @@ final class WorkspaceHostServer: Sendable {
     /// in the queued window; it is not a lock.
     private let ensureLockArrivals = Mutex(0)
 
-    private struct Registry {
+    struct Registry {
         var connections: [UUID: WorkspaceControlConnection] = [:]
         var retired = false
     }
@@ -279,7 +279,7 @@ final class WorkspaceHostServer: Sendable {
             socketDirectory: prepared.directory,
             removeSocketDirectory: prepared.removeDirectory
         )
-        server.startAccepting()
+        server.startAccepting(); WorkspaceHostSelfEnd.watch(server)
         return .success(server)
     }
 
@@ -1105,7 +1105,7 @@ final class WorkspaceHostServer: Sendable {
         WorkspaceControlResponseFrame.failure(request: message, code: code, detail: detail)
     }
 
-    private func announceClosed(excluding: UUID?) {
+    func announceClosed(excluding: UUID?) {
         let others = registry.withLock { state in
             Array(state.connections.values.filter { $0.id != excluding })
         }
@@ -1124,7 +1124,7 @@ final class WorkspaceHostServer: Sendable {
         }
     }
 
-    private func retire(excluding: UUID?, notify: Bool) {
+    func retire(excluding: UUID?, notify: Bool) {
         principalAuthority.close()
         let snapshot: (first: Bool, others: [WorkspaceControlConnection]) = registry.withLock { state in
             if state.retired { return (false, []) }

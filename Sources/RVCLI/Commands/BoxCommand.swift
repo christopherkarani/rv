@@ -30,11 +30,12 @@ struct BoxCommand: AsyncParsableCommand {
         HelpRow(
             name: "rv box [--linux | --mac] [--profile <id>] -- <command> [args...]",
             description: "Run any command in the box"),
-        HelpRow(name: "rv box list [--json]", description: "Every box, any strength, newest first; --json writes schema rv.boxes.v1"),
+        HelpRow(name: "rv box list [--json]", description: "Every box: what runs in it, for how long, its memory, and the ones that didn't end; --json writes schema rv.boxes.v1"),
+        HelpRow(name: "rv box close [<folder> | --all]", description: "End boxes now: their work lands (rv undo in the folder takes it back) and they stop. With no folder, pick at your terminal; the ones that didn't end are ticked"),
         HelpRow(name: "rv box sent [--all] [--json]", description: "What the agent sent out, from rv's audit trail: uploads to new sites with bytes, API calls by service with refusals, pushes by repo and branch, and what rv blocked. Last session by default; --all for 30 days; --json writes schema rv.box.sent.v1. Never a secret value"),
         HelpRow(name: "rv box setup mac", description: "Build the Mac box image now, in the foreground (about 26 GB)"),
         HelpRow(name: "rv box tidy [--yes]", description: "Move old box images to a 7-day trash; boxes with unsaved work are never touched. --yes answers the one question, so a script or an agent may run it"),
-        HelpRow(name: "rv box done", description: "Review what changed in this project's box, in numbers, then bring it all home, pick, drop to the 7-day trash, or keep it in the box. Your newer edits are never overwritten. At your terminal only"),
+        HelpRow(name: "rv box done [--all]", description: "End this folder's box now: its work lands and it stops. A box ends by itself when its last agent exits; --all ends every box"),
         HelpRow(name: "rv box default [on | off]", description: "Boxed by default: rv opencode starts in a box and every boxed session ends with rv box done. Off until you turn it on; on or off needs you at your terminal and Touch ID or your password"),
     ]
 
@@ -46,7 +47,7 @@ struct BoxCommand: AsyncParsableCommand {
     ]
 
     /// Words offered after `rv box`: the known agents, `list` and `setup`.
-    static let completions = RuntimeAgentEntries.known + ["list", "sent", "setup", "tidy", "done", "default"]
+    static let completions = RuntimeAgentEntries.known + ["list", "close", "sent", "setup", "tidy", "done", "default"]
 
     @Flag(name: .long, help: "Run in a network-less Linux micro-VM.")
     var linux = false
@@ -62,7 +63,7 @@ struct BoxCommand: AsyncParsableCommand {
 
     @Argument(
         parsing: .captureForPassthrough,
-        help: "An agent name and its arguments, -- and a command, list, sent, tidy, done, default, or setup mac.",
+        help: "An agent name and its arguments, -- and a command, list, close, sent, tidy, done, default, or setup mac.",
         completion: .list(BoxCommand.completions))
     var words: [String] = []
 
@@ -102,7 +103,13 @@ struct BoxCommand: AsyncParsableCommand {
                 _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
                 return
             }
-            try BoxDoneRun.run()
+            try BoxEnd.endNow(all: words.contains("--all"))
+        case .close(let request):
+            if words.contains(where: { $0 == "--help" || $0 == "-h" }) {
+                _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
+                return
+            }
+            try BoxCloseRun.run(request)
         case .defaultSwitch(let request):
             if words.contains(where: { $0 == "--help" || $0 == "-h" }) {
                 _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
@@ -149,7 +156,9 @@ struct BoxListCommand: ParsableCommand {
                 try RobotJSON.encode(BoxListRender.document(boxes, stranded: stranded), options: .compactISO8601) + "\n")
         } else {
             ctx.writeStdout(BoxInk.paint(
-                BoxListRender.text(boxes, home: shownHome, platformNote: platformNote, stranded: stranded),
+                BoxListRender.text(
+                    boxes, home: shownHome, platformNote: platformNote, stranded: stranded,
+                    ink: Ink(ctx.appearance.palette)),
                 palette: ctx.appearance.palette))
         }
     }
@@ -251,6 +260,13 @@ enum BoxRun {
         let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
         if case .frontDoor = presentation { steps.showHeader() }
+        #if os(macOS)
+        // Leftovers from an older rv go first, with one row (choice 8).
+        if let tidied = BoxEnd.tidyAtStart(home: surroundings.home, project: launch.project) {
+            steps.expand()
+            steps.done("Tidied", tidied, seconds: nil)
+        }
+        #endif
         let boxWord = BoxStartLine.wallWord(launch.wall)
         // The Box row spins from here: a quick image check is part of the
         // start; a download or unpack gets its own row first.
@@ -310,6 +326,9 @@ enum BoxRun {
                 try refuse(refusal)
             }
         }
+        // Agents already in this box: the Ready row names them (choice 11).
+        let alreadyIn = seatConfig.map { BoxSeatFlow.alreadyIn(project: launch.project, configDirectory: $0) } ?? []
+        let joinedBranch = Locked<String?>(nil)
         // `rv claude` offered it already, before wiring the profile.
         if offerSignIn, let rvHome = CLIProcess.home() {
             line.pause()
@@ -327,7 +346,12 @@ enum BoxRun {
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
         let launchedAt = Date()
-        let comeHome = { (resumeHint: ClaudeResumeHint?) in
+        #if os(macOS)
+        // What the VM really holds, read while it runs: the receipt says
+        // what stopping it gave back, and a stopped VM can't be read.
+        let memorySampler = launch.wall == .linux ? BoxVMMemory.Sampler(project: launch.project) : nil
+        #endif
+        let comeHome = { (resumeHint: ClaudeResumeHint?, exitStatus: Int32) in
             // The agent can leave the cursor mid-line; rv's lines start at
             // the left edge, on a line of their own (B26).
             if isatty(STDERR_FILENO) == 1, let window = LocalTerminalWindow.current(fd: STDERR_FILENO) {
@@ -339,9 +363,8 @@ enum BoxRun {
                     writeStderr(line + "\n")
                 }
             }
-            let resume = resumeHint.map { BoxPlan.resumeCommand(sessionID: $0.sessionID) }
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
-            // OpenCode's run receipt first, then the review, then its hints.
+            // OpenCode's run receipt first, then the box's end, then its hints.
             let receipt = launch.agentName.flatMap(BoxAgentLogin.init(agentName:)) == .opencode && atTerminal
                 ? OpenCodeReceiptScreen(ink: Ink(BoxInk.palette(isTerminal: true, environment: CLIProcess.environment())))
                 : nil
@@ -352,16 +375,14 @@ enum BoxRun {
                 print(lines.joined(separator: "\n"))
             }
             defer { if let receipt { print(receipt.hints().joined(separator: "\n")) } }
-            guard atTerminal, BoxDefaultSetting.isOn(home: CLIProcess.home()) else {
-                writeStderr(BoxPlan.exitLine(
-                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
-                return
-            }
-            if let resume {
-                writeStderr(BoxPlan.resumeLine(
-                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
-            }
-            try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
+            // The box ends when its last agent does: the work lands, the box
+            // stops, a short receipt (approved 19 Dec 2026).
+            #if os(macOS)
+            BoxEnd.afterAgent(BoxEnd.Session(
+                project: launch.project, agent: launch.agentName, startedAt: launchedAt,
+                memoryMiB: memorySampler?.finish(), home: home,
+                resume: resumeHint, exitStatus: exitStatus))
+            #endif
         }
         let boxStarted = boxBegan
         line.resume()
@@ -377,7 +398,8 @@ enum BoxRun {
         // `wait` is the session's hold: the agent's first screen waits
         // behind Ready while its output is still read.
         func frontDoorReady(wait: (Double) -> Void) {
-            guard case .frontDoor(let firstStart, let summary) = presentation else { return }
+            guard case .frontDoor(let firstStart, var summary) = presentation else { return }
+            summary?.sharing = BoxStartLine.sharing(others: alreadyIn, branch: joinedBranch.value)
             var next: String?
             if case .none(let command) = launch.keys { next = command }
             guard let summary, verbose == false else {
@@ -420,6 +442,13 @@ enum BoxRun {
             steps.update("Box", BoxImageAgain.slowLaunchRow(boxWord))
         }
         defer { launchDone.set(true) }
+        // Who works in which box, for the lines that name the agents still there.
+        let runNotes = passwdHome().map { BoxRunNotes(configDirectory: RVPolicyPaths.configDirectory(home: $0)) }
+        runNotes?.write(BoxRunNote(
+            project: launch.project, agent: launch.agentName ?? (launch.executable as NSString).lastPathComponent,
+            pid: getpid(),
+            tty: ttyname(STDIN_FILENO).map { (String(cString: $0) as NSString).lastPathComponent }, startedAt: launchedAt))
+        defer { runNotes?.remove(pid: getpid()) }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
             // never shows them above its ✕.
@@ -448,6 +477,10 @@ enum BoxRun {
                 // in on a first start is its own step beside the Box row,
                 // anything else is one ◐ line above them (raw mode: "\r\n").
                 onStartNote: { note in
+                    if let branch = BoxSeatLines.joinedBranch(note) {
+                        joinedBranch.set(branch)
+                        return
+                    }
                     switch BoxStartNoteWords.said(DisplayedText.field(note)) {
                     case .spinner:
                         steps.expand()
@@ -485,7 +518,7 @@ enum BoxRun {
             // The runtime ran and exited; its writes are still in the box.
             // The review says why when it can't run; the runtime's own
             // exit status is what this command exits with.
-            do { try comeHome(resumeHint) } catch {}
+            comeHome(resumeHint, exit.rawValue)
             throw exit
         } catch let error as ValidationError {
             line.stop()
@@ -520,7 +553,7 @@ enum BoxRun {
                                             agent: launch.agentName.map(BoxStartSteps.agentLabel)),
                        detail: verbose ? BoxStartFailure.detail(String(describing: error)) : nil)
         }
-        try comeHome(resumeHint)
+        comeHome(resumeHint, 0)
     }
 
     /// The machine, as `BoxPlan` reads it; nil when the current folder
@@ -582,25 +615,77 @@ enum BoxRun {
         let runtimeLog = RVPolicyPaths.configDirectory(home: home)
             .appendingPathComponent("runtime-sessions.jsonl", isDirectory: false)
         let runtimes = RuntimeSessionLog.records(at: runtimeLog).map { (workspace: $0.workspaceSession, backend: $0.backend) }
-        return WorkspaceHosts.unclosedWorkspaces().compactMap { found -> BoxListing? in
+        let found = WorkspaceHosts.unclosedWorkspaces().compactMap { found -> BoxListing? in
             var workspace = found.workspace
             let state: BoxListing.State
+            var runningNow: Int?
             switch found.attachment {
             case .live(let endpoint):
                 state = .open
                 workspace = endpoint.workspace
+                runningNow = runtimesRunning(endpoint)
             case .starting: state = .starting
             case .orphaned, .staleEndpoint: state = .unfinished
             case .recovering: state = .recovering
             case .blocked: state = .blocked
             case .absent, .unsupported: return nil
             }
+            let configDirectory = RVPolicyPaths.configDirectory(home: home)
+            let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: found.project)?.seats ?? []
+            let now = Date()
+            var running = BoxRunNotes(configDirectory: configDirectory).live(in: found.project).map {
+                BoxEndRender.Other(agent: $0.agent, place: $0.tty, seconds: now.timeIntervalSince($0.startedAt))
+            }
+            // Seats the notes don't name: stepped away, or started by an older rv.
+            var named = running.map(\.agent)
+            for seat in seats {
+                if seat.detached {
+                    running.append(.init(agent: seat.agent, place: "stepped away (Ctrl-] d)", seconds: nil))
+                } else if let index = named.firstIndex(of: seat.agent) {
+                    named.remove(at: index)
+                } else {
+                    running.append(.init(agent: seat.agent, place: nil, seconds: nil))
+                }
+            }
             return BoxListing(
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
-                walls: BoxListRender.walls(for: workspace, runtimes: runtimes),
-                agents: BoxSharedBox.roster(
-                    configDirectory: RVPolicyPaths.configDirectory(home: home), project: found.project)?.seats ?? [])
+                walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running,
+                runningNow: runningNow.map { $0 + seats.filter(\.detached).count })
         }
+        return withHolds(found, holds: BoxHelperProbe.vmHolds() ?? [], inUse: BoxVMMemory.inUse())
+    }
+
+    /// Micro-VMs still on: their memory on their box's row, and a row of
+    /// their own when the box itself ended (an older rv left the VM on).
+    static func withHolds(_ boxes: [BoxListing], holds: [BoxVMHold], inUse: [String: Int] = [:]) -> [BoxListing] {
+        var boxes = boxes
+        var orphans: [String: [BoxVMHold]] = [:]
+        for hold in holds {
+            guard let workspace = hold.workspace else { continue }
+            let folder = canonical(workspace) ?? workspace
+            if let index = boxes.firstIndex(where: { $0.project == workspace || (canonical($0.project) ?? $0.project) == folder }) {
+                boxes[index].holds.append(hold.pid)
+            } else {
+                orphans[workspace, default: []].append(hold)
+            }
+        }
+        for (workspace, held) in orphans.sorted(by: { $0.key < $1.key }) {
+            boxes.append(BoxListing(
+                project: workspace, workspace: UUID(), state: .vmOnly, lastActive: Date(), walls: ["vm"],
+                holds: held.map(\.pid)))
+        }
+        // What each VM really holds, read from its own process: one VM per
+        // box, found by the box disk it has open.
+        for index in boxes.indices { boxes[index].memoryInUseMiB = BoxVMMemory.of(boxes[index].project, in: inUse) }
+        return boxes
+    }
+
+    /// The runtimes a live host runs now; nil when it won't say.
+    static func runtimesRunning(_ endpoint: WorkspaceEndpoint) -> Int? {
+        guard case .success(let client) = WorkspaceClient.connect(endpoint) else { return nil }
+        defer { _ = client.detach() }
+        guard case .success(let runtimes) = client.listRuntimes() else { return nil }
+        return runtimes.filter(\.running).count
     }
 
     /// rv images mounted over folders with no host and no record: a box
@@ -646,10 +731,20 @@ enum BoxRun {
     /// unmounts the volume a shell may still be standing in. `getcwd` then
     /// fails for good in that shell, but its `$PWD` still names the
     /// project, so `rv box done` from the shell that ran `rv claude` works.
+    ///
+    /// A window that was in the project when a box opened follows the real
+    /// folder as rv sets it aside (`.rv-saved-…`); its `$PWD` still names
+    /// the project (Chris's ~/rv_test, 19 Dec), so rv works there instead.
     static func workingDirectory(
         current: String, shellPWD: String?, resolve: (String) -> String?
     ) -> String? {
-        resolve(current) ?? shellPWD.flatMap(resolve)
+        guard let here = resolve(current) else { return shellPWD.flatMap(resolve) }
+        if isSetAside(here), let named = shellPWD.flatMap(resolve), isSetAside(named) == false { return named }
+        return here
+    }
+
+    static func isSetAside(_ path: String) -> Bool {
+        path.split(separator: "/").contains { $0.hasPrefix(".rv-saved-") }
     }
 
     static func canonical(_ path: String) -> String? {
@@ -708,11 +803,11 @@ extension HelpCatalog {
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "project", description: "The nearest folder at or above this one that holds .git, else this folder; never your home folder or one that holds it"),
                 HelpRow(name: "start", description: "The box starts in the project root; a relative path you name is taken from this folder"),
-                HelpRow(name: "writes", description: "Stay in the box until rv box done brings them home, after showing what changed"),
+                HelpRow(name: "writes", description: "Land when the box ends; rv undo in the folder takes them back"),
                 HelpRow(name: "keys", description: "Only what the resource profile stages; rv init writes one for this project. With a profile staged, an agent found on PATH inside the project is refused"),
                 HelpRow(name: "platform", description: "macOS only; on Linux rv box refuses rather than use a weaker wall"),
             ]),
         ],
-        examples: ["rv box claude", "rv box --linux -- npm test", "rv box done", "rv box list", "rv box tidy"]
+        examples: ["rv box claude", "rv box --linux -- npm test", "rv box list", "rv box close", "rv box tidy"]
     )
 }

@@ -235,7 +235,7 @@ enum BoxAgentFrontDoor {
             current: FileManager.default.currentDirectoryPath, shellPWD: CLIProcess.environment()["PWD"],
             resolve: BoxRun.canonical)
         if mac == false, directory == nil { try BoxRun.refuse(folderGone(agent: word)) }
-        if let directory, BoxRun.canonical(FileManager.default.currentDirectoryPath) == nil {
+        if let directory, BoxRun.canonical(FileManager.default.currentDirectoryPath) != directory {
             FileManager.default.changeCurrentDirectoryPath(directory)
         }
         if mac == false, let directory, let home = BoxRun.passwdHome() {

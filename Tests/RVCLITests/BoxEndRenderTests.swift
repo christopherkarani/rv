@@ -1,0 +1,146 @@
+import Foundation
+import RVIsolation
+import RVTheme
+import Testing
+@testable import RVCLI
+
+/// The words of a box's end, as the approved mockup shows them
+/// (https://claude.ai/artifact/7NyppkMJERatHaotk7V9W5).
+@Suite("A box's end: receipt, who's still here, rv box done, rv undo")
+struct BoxEndRenderTests {
+    static let ink = Ink(colorOffPalette)
+    static let start = Date(timeIntervalSince1970: 1_766_000_000)
+
+    static func record(files: Int, added: Int = 0, removed: Int = 0, minutes: Double = 18, held: [String] = [],
+                       yours: [String] = []) -> BoxLandingRecord {
+        BoxLandingRecord(
+            project: "/Users/chris/rv_test", agent: "codex", startedAt: start,
+            landedAt: start.addingTimeInterval(minutes * 60), files: files, linesAdded: added, linesRemoved: removed,
+            by: .you, undo: "/t", held: held, heldIn: held.isEmpty ? nil : "/t2", yours: yours, seen: true)
+    }
+
+    @Test("the receipt: what changed, where it landed, what came back, the ways back")
+    func receipt() {
+        let text = BoxEndRender.receipt(.init(
+            agent: "codex", record: Self.record(files: 4, added: 61, removed: 12), place: "~/rv_test",
+            tokens: 46_612, memoryMiB: 2048, resume: "rv codex resume 01a28ba6"), ink: Self.ink)
+        #expect(text == """
+            ✓ rv codex · changed 4 files +61 −12 · 18 min
+              landed in ~/rv_test · box stopped, 2.0 GB back · 46.6k tokens
+              rv undo takes it back · rv codex resume 01a28ba6 picks up the chat
+
+            """)
+    }
+
+    @Test("nothing changed is one line")
+    func nothingChanged() {
+        let text = BoxEndRender.receipt(.init(
+            agent: "claude", record: Self.record(files: 0, minutes: 6), place: "~/rv_test", tokens: nil,
+            memoryMiB: 2048, resume: nil), ink: Self.ink)
+        #expect(text == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back\n")
+    }
+
+    @Test("held and both-edited files say so under the receipt")
+    func heldAndYours() {
+        let text = BoxEndRender.receipt(.init(
+            agent: "codex", record: Self.record(files: 2, held: [".git/hooks/pre-commit"], yours: ["notes.md"]),
+            place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
+        #expect(text.contains("◐ notes.md you changed it too · yours stays, codex's is beside it"))
+        #expect(text.contains("◐ .git/hooks/pre-commit would run on your Mac · held in rv's trash"))
+        #expect(text.contains("landed in ~/rv_test · box stopped\n"))
+    }
+
+    @Test("another agent still in the box: named, with its terminal and time")
+    func stillHere() {
+        let text = BoxEndRender.stillHere(
+            agent: "codex", seconds: 18 * 60,
+            others: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)],
+            resume: "rv codex resume 01a28ba6", ink: Self.ink)
+        #expect(text == """
+            ✓ rv codex · 18 min · its work waits in the box
+            ◐ claude is still working here · ttys004 · 41 min
+              everything lands and the box stops when claude exits
+              end it now: rv box done · rv codex resume 01a28ba6 picks up the chat
+
+            """)
+    }
+
+    @Test("rv box done names who is still working and asks once, Enter is yes")
+    func endNowQuestion() {
+        let text = BoxEndRender.endNowQuestion([.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], ink: Self.ink)
+        #expect(text == "◆ claude is still working in this box · ttys004 · 41 min\n  Stop it and bring everything home? [Y/n] ")
+    }
+
+    @Test("bare rv: what's running, and what rv ended while you were away")
+    func bareBlock() throws {
+        var away = Self.record(files: 7)
+        away.project = "/Users/chris/api"
+        away.agent = "claude"
+        away.by = .rv
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let lines = BoxEndRender.bareBlock(
+            running: [.init(project: "/Users/chris/rv_test",
+                            agents: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], memoryMiB: 2048)],
+            away: [away], home: "/Users/chris", timeZone: utc, ink: Self.ink)
+        #expect(lines == [
+            "Running",
+            "  ~/rv_test   claude · ttys004 · 41 min   2.0 GB",
+            "  end one: cd there && rv box done · end all: rv box done --all",
+            "",
+            "While you were away",
+            "  ✓ claude in ~/api ended and rv closed its box · 19:51",
+            "    landed 7 files · box stopped · rv undo takes it back",
+        ])
+    }
+
+    @Test("rv undo for a landing: what landed, then the question")
+    func undoQuestion() {
+        let record = Self.record(files: 2)
+        let text = BoxEndRender.undoQuestion(
+            record, files: ["a.txt", "b.txt"], place: "~/rv_test", now: record.landedAt.addingTimeInterval(180),
+            ink: Self.ink)
+        #expect(text == "◆ rv codex landed 2 files in ~/rv_test · 3 min ago\n  a.txt\n  b.txt\n  Put them back as they were? [Y/n] ")
+    }
+
+    @Test("numbers: times, tokens, memory")
+    func numbers() {
+        #expect(BoxEndRender.duration(6) == "6 s")
+        #expect(BoxEndRender.duration(18 * 60) == "18 min")
+        #expect(BoxEndRender.duration(3 * 3600) == "3 h")
+        #expect(BoxEndRender.duration(2 * 3600 + 5 * 60) == "2 h 5 min")
+        #expect(BoxEndRender.tokens(812) == "812 tokens")
+        #expect(BoxEndRender.tokens(46_612) == "46.6k tokens")
+        #expect(BoxEndRender.tokens(12_000) == "12k tokens")
+        #expect(BoxEndRender.tokens(1_234_567) == "1.2M tokens")
+        #expect(BoxEndRender.memory(2048) == "2.0 GB")
+        #expect(BoxEndRender.memory(4096) == "4.0 GB")
+        // As Activity Monitor and `footprint` count it.
+        #expect(BoxEndRender.memory(562) == "562 MB")
+        #expect(BoxEndRender.memory(1081) == "1.1 GB")
+    }
+
+    @Test("the Ready row names the agents already in the box")
+    func sharing() {
+        #expect(BoxStartLine.sharing(others: [], branch: nil) == nil)
+        #expect(BoxStartLine.sharing(others: ["claude"], branch: nil) == "with claude, same files")
+        #expect(BoxStartLine.sharing(others: ["claude"], branch: "rv/codex-1") == "with claude · own branch rv/codex-1")
+    }
+}
+
+@Suite("Box end: an agent that fails at start")
+struct BoxEndFailedStartTests {
+    @Test("a fast error exit with nothing changed is ✕, not ✓ (build 9: Claude EPERM after 2 s)")
+    func failedStart() {
+        let record = BoxEndRenderTests.record(files: 0, minutes: 2.0 / 60)
+        var receipt = BoxEndRender.Receipt(
+            agent: "claude", record: record, place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil)
+        let ink = Ink(colorOffPalette)
+        #expect(BoxEndRender.receipt(receipt, ink: ink) == "✓ rv claude · nothing changed · 2 s · box stopped\n")
+        receipt.exitStatus = 1
+        #expect(BoxEndRender.receipt(receipt, ink: ink) == """
+            ✕ rv claude · ended with an error after 2 s · its words are above
+              nothing changed · box stopped
+
+            """)
+    }
+}

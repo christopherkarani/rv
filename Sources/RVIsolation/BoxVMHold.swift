@@ -1,0 +1,103 @@
+import Foundation
+import RVDomain
+
+/// A project's micro-VM still on: an `rv-microvm hold` process with the
+/// folder from its `--workspace` and the memory from its `--memory-mib`
+/// (19 Dec: pid 30892 held rv-qa-box-pi's VM for 7 h after its helper was
+/// gone, left on by an older rv, and doctor never said so).
+public struct BoxVMHold: Equatable, Sendable {
+    public var pid: Int32
+    public var workspace: String?
+    /// The memory the VM was given; nil when the argument is missing.
+    public var memoryMiB: Int?
+    /// Its `--root` (rv's micro-VM state directory).
+    public var root: String?
+    /// The holder's own seat list says nobody is in it: true only when
+    /// `seats.json` is readable, names this holder's pid and has no seat.
+    /// Nil when unknown (no list, another schema, another holder).
+    public var empty: Bool?
+
+    public init(pid: Int32, workspace: String?, memoryMiB: Int?, root: String? = nil, empty: Bool? = nil) {
+        self.pid = pid
+        self.workspace = workspace
+        self.memoryMiB = memoryMiB
+        self.root = root
+        self.empty = empty
+    }
+
+    /// What the holder's `seats.json` says about this hold, by the rule of
+    /// `empty`. Nil when unknown.
+    static func seatsEmpty(root: String?, workspace: String?, pid: Int32) -> Bool? {
+        guard let root, let workspace, let id = BoxProjectIdentity.id(forCanonicalProject: workspace) else { return nil }
+        let layout = BoxProjectVMLayout(stateRoot: root, project: id)
+        guard let data = BoxFileRead.contents(layout.seatRoster, limit: 1 << 20),
+              let roster = try? JSONDecoder().decode(BoxSeatRoster.self, from: data),
+              roster.schema == 1, roster.holderPID == pid
+        else { return nil }
+        return roster.seats.isEmpty
+    }
+
+    static let executableName = "rv-microvm"
+
+    /// A hold from its executable and argv, or nil for any other process
+    /// (`rv-microvm prepare`, `run`, another program).
+    public static func parse(pid: Int32, executable: String, arguments: [String]) -> BoxVMHold? {
+        guard (executable as NSString).lastPathComponent == executableName,
+              arguments.prefix(2).contains("hold")
+        else { return nil }
+        func value(_ flag: String) -> String? {
+            guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }
+            let value = arguments[index + 1]
+            return value.isEmpty ? nil : value
+        }
+        return BoxVMHold(
+            pid: pid, workspace: value("--workspace"), memoryMiB: value("--memory-mib").flatMap { Int($0) },
+            root: value("--root"))
+    }
+}
+
+#if os(macOS)
+extension BoxHelperProbe {
+    /// This user's running micro-VM holds; nil when the process list
+    /// could not be read. Read-only.
+    public static func vmHolds() -> [BoxVMHold]? {
+        let table = LibprocProcessTable()
+        guard let pids = table.userProcesses() else { return nil }
+        return pids.compactMap { pid in
+            guard let launch = arguments(pid) else { return nil }
+            let executable = GatewayBinaryScan.executablePath(pid) ?? launch.executablePath
+            guard var hold = BoxVMHold.parse(pid: pid, executable: executable, arguments: launch.arguments) else { return nil }
+            hold.empty = BoxVMHold.seatsEmpty(root: hold.root, workspace: hold.workspace, pid: pid)
+            return hold
+        }
+    }
+
+    /// Turns one hold off (doctor's one yes, or the keeper for a hold no
+    /// helper and no unfinished run claims): read again first, so only
+    /// the same pid, still this user's `rv-microvm hold` for `workspace`,
+    /// gets SIGTERM (a hold shuts its VM down on it; the disks stay). Waits
+    /// up to five seconds for it to end. True once it is gone.
+    public static func stopHold(pid: Int32, workspace: String) -> Bool {
+        guard LibprocProcessTable().userProcesses()?.contains(pid) == true,
+              let launch = arguments(pid),
+              let hold = BoxVMHold.parse(
+                  pid: pid, executable: GatewayBinaryScan.executablePath(pid) ?? launch.executablePath,
+                  arguments: launch.arguments),
+              hold.workspace == workspace
+        else { return kill(pid, 0) != 0 && errno == ESRCH }
+        // Right before the signal: still nobody in it by its own seat list,
+        // and no box helper has started for that folder since the check (a
+        // new run joins a VM that is already on).
+        guard BoxVMHold.seatsEmpty(root: hold.root, workspace: workspace, pid: pid) == true,
+              case .scanned(let helpers, let unreadable) = scan(), unreadable == 0,
+              helpers.allSatisfy({ $0.workspace != nil && $0.workspace != workspace })
+        else { return false }
+        guard kill(pid, SIGTERM) == 0 else { return errno == ESRCH }
+        for _ in 0..<50 {
+            if kill(pid, 0) != 0, errno == ESRCH { return true }
+            usleep(100_000)
+        }
+        return false
+    }
+}
+#endif
