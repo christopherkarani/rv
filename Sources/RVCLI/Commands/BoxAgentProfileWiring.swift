@@ -73,15 +73,17 @@ enum BoxAgentProfileWiring: Equatable {
             return .none
         case .success(let profile?) where madeByRV(profile):
             let managed = managedSecrets(agent: word)
+            let held = fitting(held, into: profile)
             let kept = profile.secrets.filter { managed.contains($0) == false || held.contains($0) }
-            let added = held.filter { kept.contains($0) == false }
+            let added = Array(held.filter { kept.contains($0) == false }.prefix(max(0, maximumSecrets - kept.count)))
             guard kept != profile.secrets || added.isEmpty == false else { return .none }
             var updated = profile
             updated.secrets = kept + added
             return .replace(updated)
         case .success(let profile?):
-            let missing = held.filter { profile.secrets.contains($0) == false }
-            return missing.isEmpty ? .none : .attach(profileID: profile.id, secrets: missing)
+            let missing = fitting(held, into: profile).filter { profile.secrets.contains($0) == false }
+            let room = Array(missing.prefix(max(0, maximumSecrets - profile.secrets.count)))
+            return room.isEmpty ? .none : .attach(profileID: profile.id, secrets: room)
         case .success(nil):
             guard held.isEmpty == false else { return .none }
             var marks = [word]
@@ -89,8 +91,21 @@ enum BoxAgentProfileWiring: Equatable {
             if marks.contains(program) == false { marks.append(program) }
             return .create(RuntimeResourceProfile(
                 id: BoxPlan.freeProfileID("box-\(program)", policy: policy), projects: [project], agents: marks,
-                secrets: held, managedBy: RuntimeResourceProfile.managedByRV))
+                secrets: Array(held.prefix(maximumSecrets)), managedBy: RuntimeResourceProfile.managedByRV))
         }
+    }
+
+    /// A profile stages at most this many secrets (`RuntimeResourcePolicyStore`).
+    static let maximumSecrets = 16
+
+    /// `held` without the names the profile already sets another way (an
+    /// `environment` or `keychain` variable): the store refuses a profile
+    /// that names one variable twice, and the box then started with no
+    /// login at all ("runtime-resources.json is invalid", rv opencode,
+    /// 19 Dec 2026). The profile's own setting stays.
+    static func fitting(_ held: [String], into profile: RuntimeResourceProfile) -> [String] {
+        let taken = Set(profile.environment.map(\.name) + profile.keychain.map(\.env))
+        return held.filter { taken.contains($0) == false }
     }
 
     /// A profile the front door wrote, as its own mark says (not its name:
