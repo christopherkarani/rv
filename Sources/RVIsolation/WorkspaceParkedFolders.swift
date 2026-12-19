@@ -187,13 +187,19 @@ extension WorkspaceHosts {
             isFree: { freeOrEmptyFolder($0) != nil })
     }
 
-    /// Whether rv's box lifecycle log reads: missing (no history) or
-    /// decoded. An unreadable log may hide a run that never finished.
+    /// Whether rv's box lifecycle log reads whole: missing (no history)
+    /// or decoded with no torn or corrupt line. Any damage may hide a run
+    /// that never finished.
     public static func lifecycleLogReadable() -> Bool {
         guard let directory = WorkspaceHostLocation.configurationDirectory() else { return false }
-        switch WorkspaceLifecycleLog.load(at: WorkspaceHostLocation.lifecycleLog(in: directory)) {
-        case .missing, .decoded: return true
-        default: return false
+        return lifecycleLogWhole(WorkspaceLifecycleLog.load(at: WorkspaceHostLocation.lifecycleLog(in: directory)))
+    }
+
+    static func lifecycleLogWhole(_ load: WorkspaceLogLoad) -> Bool {
+        switch load {
+        case .missing: return true
+        case .unreadable: return false
+        case .decoded(let read): return read.tornTrailing == false && read.interiorCorruption == false
         }
     }
 

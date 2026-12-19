@@ -371,6 +371,27 @@ struct DoctorGlanceBoxHelperTests {
         #expect(model.vmsLeftOn.isEmpty)
     }
 
+    /// 19 Dec: a VM whose seat list is gone is said plainly, never turned off.
+    @Test func aVMRvCantReadIsSaidNotTurnedOff() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.boxHelpers = .checked([], unreadable: 0)
+        model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0))
+        model.vmsOn = [DoctorVMOn(place: "rv_test", path: "~/rv_test", memoryMiB: 2048, empty: false)]
+        #expect(model.vmsLeftOn.isEmpty)
+        #expect(model.vmsUnsure.map(\.place) == ["rv_test"])
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ◐ rv_test's box VM is still on"))
+        #expect(lines.contains { $0.contains("rv can't tell if anyone is in it") })
+        #expect(lines.contains { $0.contains("nobody in it") } == false)
+        #expect(DoctorRepairPlan.plan(model)?.oneYes.contains { if case .stopVMs = $0 { true } else { false } } != true)
+        // Its own box's helper still runs: that is an open box, not a finding.
+        model.boxHelpers = .checked([DoctorBoxHelper(facts: BoxHelperFacts(
+            pid: 1, startSeconds: 1, executablePath: "/usr/local/lib/rv/rv-workspace-host",
+            replacedSinceLaunch: false, signatureInvalid: false, otherInstall: false, attached: true),
+            place: "rv_test")], unreadable: 0)
+        #expect(model.vmsUnsure.isEmpty)
+    }
+
     /// 19 Dec, build 9 on Chris's Mac: closing three boxes reprinted the
     /// set-aside block (4 → 2 folders) and three run blocks. Now: the new
     /// runs are one finding; what was above, changed or not, is one line.

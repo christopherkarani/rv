@@ -470,7 +470,7 @@ public struct DoctorGlanceRenderer: Sendable {
     /// doesn't touch.
     static func leftoverFindings(_ model: DoctorViewModel) -> [Finding] {
         let program = CommandVocabulary.program
-        let vms = vmFindings(model.vmsLeftOn)
+        let vms = vmFindings(model.vmsLeftOn) + unsureVMFindings(model.vmsUnsure)
         guard case .summary(let summary) = model.leftovers else { return vms }
         let hidden = summary.hiddenFolders.map { folder in
             Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers")
@@ -505,6 +505,21 @@ public struct DoctorGlanceRenderer: Sendable {
         return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body)]
     }
 
+    /// 19 Dec: a box VM with no helper whose own seat list is gone, so rv
+    /// can't tell if anyone is in it. Said plainly, never turned off.
+    static func unsureVMFindings(_ vms: [DoctorVMOn]) -> [Finding] {
+        guard vms.isEmpty == false else { return [] }
+        let one = vms.count == 1
+        let mib = vms.compactMap(\.memoryMiB).reduce(0, +)
+        let size = mib > 0 ? ", using up to \(DoctorMemoryWords.memory(mib))" : ""
+        let what = one ? "\(vms[0].place)'s box VM is still on" : "\(vms.count) box VMs are still on"
+        var body = BoxHelperWords.wrap(
+            (one ? "rv can't tell if anyone is in it, so it left it on\(size). If nobody is, it turns itself off within a day."
+                : "rv can't tell if anyone is in them, so it left them on\(size). Each one nobody is in turns itself off within a day:"),
+            width: bodyWidth)
+        if one == false { body.append("  " + BoxHelperWords.list(vms.map(\.place))) }
+        return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body)]
+    }
 
     /// Folders rv set aside for a box that is gone (N20): said once. Those
     /// whose old name rv knows and is free go back with the one yes (19

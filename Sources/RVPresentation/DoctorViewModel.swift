@@ -481,6 +481,16 @@ extension DoctorViewModel {
         return vmsOn.filter { $0.empty && claimed.contains($0.place) == false }
     }
 
+    /// Micro-VMs on with no box helper and no unfinished run that rv can't
+    /// turn off: its seat list is gone or unclear, so it can't tell if
+    /// anyone is in one. Said, never touched.
+    public var vmsUnsure: [DoctorVMOn] {
+        guard case .checked(let helpers, _) = boxHelpers else { return [] }
+        var claimed = Set(helpers.compactMap(\.place)).union(vmsLeftOn.map(\.place))
+        if case .summary(let summary) = leftovers { claimed.formUnion(summary.unfinished.map(\.place)) }
+        return vmsOn.filter { claimed.contains($0.place) == false }
+    }
+
     /// Micro-VMs on beside a run that never finished.
     public var vmsWithUnfinishedRuns: [DoctorVMOn] {
         guard case .summary(let summary) = leftovers else { return [] }

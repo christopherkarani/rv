@@ -100,4 +100,16 @@ struct ParkedSavedFolderTests {
         #expect(BoxVMHold.parse(pid: 9, executable: "/x/rv-microvm", arguments: ["/x/rv-microvm", "prepare"]) == nil)
         #expect(BoxVMHold.parse(pid: 9, executable: "/x/other", arguments: ["/x/other", "hold"]) == nil)
     }
+
+    #if os(macOS)
+    /// 19 Dec: a torn or corrupt lifecycle log may hide a run that never
+    /// finished, so it reads as not known (nothing is turned off).
+    @Test func aDamagedLifecycleLogIsNotKnown() {
+        #expect(WorkspaceHosts.lifecycleLogWhole(.missing))
+        #expect(WorkspaceHosts.lifecycleLogWhole(.unreadable) == false)
+        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLogRead(records: [], tornTrailing: false, interiorCorruption: false))))
+        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLogRead(records: [], tornTrailing: true, interiorCorruption: false))) == false)
+        #expect(WorkspaceHosts.lifecycleLogWhole(.decoded(WorkspaceLogRead(records: [], tornTrailing: false, interiorCorruption: true))) == false)
+    }
+    #endif
 }
