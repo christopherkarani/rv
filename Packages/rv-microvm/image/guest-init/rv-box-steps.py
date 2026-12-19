@@ -1,0 +1,452 @@
+#!/usr/bin/python3 -I
+# rv-box-steps: what an agent did in the box, as short rows, for rv term on
+# the Mac. Read only. Runs in the guest as the guest user, from the holder,
+# with this exact text (BoxStepsWire.script in Sources/RVIsolation is the
+# copy rv sends; BoxStepsWireTests keeps the two the same).
+#
+# Every agent keeps its own session log in the guest home: Claude Code
+# (~/.claude/projects/<dir>/<id>.jsonl), Codex
+# (~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl) and Pi
+# (~/.pi/agent/sessions/<dir>/<id>.jsonl); joining agents' homes sit under
+# ~/.rv-seats/<seat>/. This reads them; it writes nothing.
+#
+#   (no words)        file <TAB> <bytes> <TAB> <mtime> <TAB> <home-relative path>
+#                     newest first, at most 40, changed in the last 8 days.
+#   <path> <offset>   chunk <TAB> <next offset> <TAB> <bytes>
+#                     then row <TAB> <json> per step, from the log's complete
+#                     lines after <offset>, at most 1 MiB of them per call.
+#                     An offset past the end (the log was replaced) starts over.
+#                     Exit 3 when there is no such log.
+#
+# A row keeps only: t (unix seconds), k (prompt run read edit write search
+# tool said done end), s (subject: a command, a path, a first line, at most
+# 240 characters, secret-shaped words masked), id (pairs a call with its
+# done row), ok, x (exit code), ms, a and r (lines added and removed). No
+# command output and no file contents leave the box.
+import difflib, json, os, pwd, re, sys, time
+
+
+def home():
+    # The guest user's home from its passwd entry: the holder's exec does
+    # not set HOME. RV_STEPS_HOME is for tests on the Mac and in CI.
+    if os.environ.get("RV_STEPS_HOME"):
+        return os.environ["RV_STEPS_HOME"]
+    try:
+        return pwd.getpwuid(os.getuid()).pw_dir or "/home/rv"
+    except KeyError:
+        return "/home/rv"
+
+
+HOME = home()
+MAX_READ = 1 << 20
+SUBJECT = 240
+PATTERNS = (
+    re.compile(r"^(\.rv-seats/[a-z0-9_-]+/)?\.claude/projects/[A-Za-z0-9._=+-]+/[A-Za-z0-9._-]+\.jsonl$"),
+    re.compile(r"^(\.rv-seats/[a-z0-9_-]+/)?\.codex/sessions/[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[A-Za-z0-9._:-]+\.jsonl$"),
+    re.compile(r"^(\.rv-seats/[a-z0-9_-]+/)?\.pi/agent/sessions/[A-Za-z0-9._=+-]+/[A-Za-z0-9._-]+\.jsonl$"),
+)
+SECRET = re.compile(
+    r"(sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}"
+    r"|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
+    r"|(?i:(?:key|token|secret|password|passwd)[A-Za-z0-9_]*\s*[=:]\s*)['\"]?[^\s'\"]{8,})"
+)
+
+
+def mask(text):
+    def hide(m):
+        word = m.group(0)
+        cut = max(word.find("="), word.find(":"))
+        return (word[: cut + 1] if cut >= 0 and not word.startswith(("sk-", "gh", "xox", "AKIA", "AIza", "eyJ")) else "") + "•••"
+    return SECRET.sub(hide, text)
+
+
+def subject(text):
+    if not isinstance(text, str):
+        return ""
+    one = " ".join(text.split())
+    one = mask(one)
+    return one if len(one) <= SUBJECT else one[: SUBJECT - 1] + "…"
+
+
+def first_line(text):
+    if not isinstance(text, str):
+        return ""
+    for line in text.splitlines():
+        if line.strip():
+            return subject(line)
+    return ""
+
+
+def stamp(value):
+    if isinstance(value, (int, float)):
+        return value / 1000.0 if value > 1e11 else float(value)
+    if isinstance(value, str) and value:
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def counts(old, new):
+    a = r = 0
+    for op in difflib.SequenceMatcher(None, (old or "").splitlines(), (new or "").splitlines(), autojunk=False).get_opcodes():
+        tag, i1, i2, j1, j2 = op
+        if tag in ("replace", "delete"):
+            r += i2 - i1
+        if tag in ("replace", "insert"):
+            a += j2 - j1
+    return a, r
+
+
+def patch_counts(text):
+    a = r = 0
+    for line in (text or "").splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            a += 1
+        elif line.startswith("-") and not line.startswith("---"):
+            r += 1
+    return a, r
+
+
+def text_of(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, dict) and block.get("type") in ("text", "input_text", "output_text"):
+                parts.append(block.get("text") or "")
+        return "\n".join(parts)
+    return ""
+
+
+def is_noise_prompt(text):
+    t = (text or "").lstrip()
+    return not t or t.startswith(("<", "Caveat:", "[Request interrupted")) or "<command-name>" in t
+
+
+EXIT = re.compile(r"(?:Exit code|exit code|exited with code|Process exited with code)[:\s]+(-?\d+)")
+WALL = re.compile(r"Wall time:\s*([0-9.]+)\s*seconds")
+
+
+def exit_of(text):
+    m = EXIT.search(text or "")
+    return int(m.group(1)) if m else None
+
+
+class Rows:
+    def __init__(self):
+        self.out = []
+
+    def add(self, **row):
+        clean = {k: v for k, v in row.items() if v is not None and v != ""}
+        if "s" in clean:
+            clean["s"] = subject(clean["s"])
+        self.out.append(clean)
+
+
+TOOL_KINDS = {
+    "bash": "run", "Bash": "run", "BashOutput": None, "KillShell": None,
+    "read": "read", "Read": "read", "NotebookRead": "read",
+    "edit": "edit", "Edit": "edit", "MultiEdit": "edit", "NotebookEdit": "edit",
+    "write": "write", "Write": "write",
+    "Grep": "search", "Glob": "search", "grep": "search", "find": "search", "ls": "search", "LS": "search",
+    "TodoWrite": None, "todo": None,
+}
+
+
+def tool_row(rows, t, call_id, name, args):
+    kind = TOOL_KINDS.get(name, "tool")
+    if kind is None:
+        return
+    args = args if isinstance(args, dict) else {}
+    path = args.get("file_path") or args.get("path") or args.get("notebook_path") or ""
+    if kind == "run":
+        rows.add(t=t, k="run", id=call_id, s=args.get("command") or args.get("cmd") or "")
+    elif kind == "read":
+        rows.add(t=t, k="read", id=call_id, s=path)
+    elif kind == "search":
+        rows.add(t=t, k="search", id=call_id, s=args.get("pattern") or path or name)
+    elif kind == "edit":
+        a = r = 0
+        edits = args.get("edits") if isinstance(args.get("edits"), list) else [args]
+        for e in edits:
+            if isinstance(e, dict):
+                da, dr = counts(e.get("old_string", e.get("oldText", "")), e.get("new_string", e.get("newText", "")))
+                a, r = a + da, r + dr
+        rows.add(t=t, k="edit", id=call_id, s=path, a=a, r=r)
+    elif kind == "write":
+        content = args.get("content") or ""
+        rows.add(t=t, k="write", id=call_id, s=path, a=len(content.splitlines()))
+    else:
+        detail = args.get("description") or args.get("url") or args.get("query") or args.get("prompt") or ""
+        rows.add(t=t, k="tool", id=call_id, s=name + (" " + first_line(detail) if detail else ""))
+
+
+# ---- Claude Code -------------------------------------------------------------
+
+def claude(rows, entry, pending):
+    t = stamp(entry.get("timestamp"))
+    if entry.get("isSidechain"):
+        return
+    kind = entry.get("type")
+    message = entry.get("message") or {}
+    content = message.get("content")
+    if kind == "user":
+        if isinstance(content, str) or (isinstance(content, list) and not any(
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in content)):
+            text = text_of(content)
+            if not entry.get("isMeta") and not is_noise_prompt(text):
+                rows.add(t=t, k="prompt", s=first_line(text))
+            return
+        result = entry.get("toolUseResult") if isinstance(entry.get("toolUseResult"), dict) else {}
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            call_id = block.get("tool_use_id")
+            text = text_of(block.get("content"))
+            error = bool(block.get("is_error"))
+            code = exit_of(text) if error else None
+            started = pending.pop(call_id, None)
+            a = r = None
+            patch = result.get("structuredPatch")
+            if isinstance(patch, list):
+                a = r = 0
+                for hunk in patch:
+                    da, dr = patch_counts("\n".join(hunk.get("lines") or []) if isinstance(hunk, dict) else "")
+                    a, r = a + da, r + dr
+            rows.add(t=t, k="done", id=call_id, ok=not error, x=code,
+                     ms=int((t - started) * 1000) if (t and started) else None, a=a, r=r)
+    elif kind == "assistant" and isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                pending[block.get("id")] = t
+                tool_row(rows, t, block.get("id"), block.get("name") or "", block.get("input"))
+            elif block.get("type") == "text" and (block.get("text") or "").strip():
+                rows.add(t=t, k="said", s=first_line(block.get("text")))
+    elif kind == "system" and entry.get("subtype") == "turn_duration":
+        rows.add(t=t, k="end")
+
+
+# ---- Codex -------------------------------------------------------------------
+
+def codex(rows, entry, pending):
+    t = stamp(entry.get("timestamp"))
+    kind = entry.get("type")
+    p = entry.get("payload") or {}
+    ptype = p.get("type")
+    if kind == "event_msg":
+        if ptype == "user_message" and not is_noise_prompt(p.get("message")):
+            rows.add(t=t, k="prompt", s=first_line(p.get("message")))
+        elif ptype == "agent_message" and (p.get("message") or "").strip():
+            rows.add(t=t, k="said", s=first_line(p.get("message")))
+        elif ptype in ("task_complete", "turn_complete"):
+            rows.add(t=t, k="end")
+        return
+    if kind != "response_item":
+        return
+    if ptype in ("function_call", "local_shell_call"):
+        call_id = p.get("call_id") or p.get("id")
+        args = p.get("arguments")
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = {"cmd": args}
+        if ptype == "local_shell_call":
+            args = (p.get("action") or {})
+        args = args if isinstance(args, dict) else {}
+        command = args.get("cmd") or args.get("command")
+        if isinstance(command, list):
+            command = command[-1] if len(command) >= 3 and command[-2] in ("-lc", "-c") else " ".join(map(str, command))
+        name = p.get("name") or "shell"
+        pending[call_id] = t
+        if name in ("shell", "exec_command", "container.exec", "local_shell") or ptype == "local_shell_call":
+            rows.add(t=t, k="run", id=call_id, s=command or "")
+        elif name in ("write_stdin",):
+            return
+        else:
+            tool_row(rows, t, call_id, name, args)
+    elif ptype == "custom_tool_call" and p.get("name") == "apply_patch":
+        call_id = p.get("call_id")
+        pending[call_id] = t
+        files, current = [], None
+        tally = {}
+        for line in (p.get("input") or "").splitlines():
+            m = re.match(r"\*\*\* (Add|Update|Delete) File: (.+)", line)
+            if m:
+                current = m.group(2).strip()
+                files.append((m.group(1), current))
+                tally[current] = [0, 0]
+            elif current and line.startswith("+") and not line.startswith("+++"):
+                tally[current][0] += 1
+            elif current and line.startswith("-") and not line.startswith("---"):
+                tally[current][1] += 1
+        for verb, path in files[:20]:
+            a, r = tally.get(path, [0, 0])
+            rows.add(t=t, k="write" if verb == "Add" else "edit", id=call_id, s=path, a=a, r=r)
+    elif ptype in ("function_call_output", "custom_tool_call_output"):
+        call_id = p.get("call_id")
+        out = p.get("output")
+        code = ms = None
+        if isinstance(out, str):
+            try:
+                parsed = json.loads(out)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, dict):
+                meta = parsed.get("metadata") or {}
+                code = meta.get("exit_code")
+                if isinstance(meta.get("duration_seconds"), (int, float)):
+                    ms = int(meta["duration_seconds"] * 1000)
+                out = parsed.get("output") if isinstance(parsed.get("output"), str) else ""
+            if code is None:
+                code = exit_of(out)
+            w = WALL.search(out or "")
+            if ms is None and w:
+                ms = int(float(w.group(1)) * 1000)
+        started = pending.pop(call_id, None)
+        if ms is None and t and started:
+            ms = int((t - started) * 1000)
+        rows.add(t=t, k="done", id=call_id, ok=(code in (None, 0)), x=code, ms=ms)
+
+
+# ---- Pi ----------------------------------------------------------------------
+
+def pi(rows, entry, pending):
+    if entry.get("type") != "message":
+        return
+    m = entry.get("message") or {}
+    t = stamp(m.get("timestamp")) or stamp(entry.get("timestamp"))
+    role = m.get("role")
+    content = m.get("content")
+    if role == "user":
+        text = text_of(content)
+        if not is_noise_prompt(text):
+            rows.add(t=t, k="prompt", s=first_line(text))
+    elif role == "assistant" and isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "toolCall":
+                pending[block.get("id")] = t
+                tool_row(rows, t, block.get("id"), block.get("name") or "", block.get("arguments"))
+            elif block.get("type") == "text" and (block.get("text") or "").strip():
+                rows.add(t=t, k="said", s=first_line(block.get("text")))
+        if m.get("stopReason") in ("stop", "end_turn"):
+            rows.add(t=t, k="end")
+    elif role == "toolResult":
+        call_id = m.get("toolCallId")
+        error = bool(m.get("isError"))
+        text = text_of(content)
+        started = pending.pop(call_id, None)
+        ms = m.get("durationMs") if isinstance(m.get("durationMs"), (int, float)) else (
+            int((t - started) * 1000) if (t and started) else None)
+        rows.add(t=t, k="done", id=call_id, ok=not error, x=exit_of(text) if error else None,
+                 ms=int(ms) if ms is not None else None)
+    elif role == "bashExecution":
+        rows.add(t=t, k="run", s="! " + (m.get("command") or ""), ok=m.get("exitCode") in (0, None),
+                 x=m.get("exitCode"))
+
+
+def parser_for(path):
+    rel = path.split(".rv-seats/", 1)[-1]
+    if ".claude/projects/" in rel:
+        return claude
+    if ".codex/sessions/" in rel:
+        return codex
+    return pi
+
+
+def valid(rel):
+    return ".." not in rel.split("/") and any(p.match(rel) for p in PATTERNS)
+
+
+def listing():
+    found = []
+    cutoff = time.time() - 8 * 86400
+    roots = [""] + [".rv-seats/%s/" % s for s in sorted(os.listdir(os.path.join(HOME, ".rv-seats")))] \
+        if os.path.isdir(os.path.join(HOME, ".rv-seats")) else [""]
+    for root in roots:
+        for base, depth in ((".claude/projects", 2), (".codex/sessions", 4), (".pi/agent/sessions", 2)):
+            top = os.path.join(HOME, root + base)
+            if not os.path.isdir(top) or os.path.islink(top):
+                continue
+            for here, dirs, names in os.walk(top):
+                level = here[len(top):].count(os.sep)
+                if level >= depth - 1:
+                    dirs[:] = []
+                dirs[:] = [d for d in dirs if not os.path.islink(os.path.join(here, d))]
+                for name in names:
+                    full = os.path.join(here, name)
+                    rel = os.path.relpath(full, HOME)
+                    if not valid(rel) or os.path.islink(full):
+                        continue
+                    st = os.stat(full)
+                    if st.st_mtime >= cutoff:
+                        found.append((st.st_mtime, st.st_size, rel))
+    found.sort(reverse=True)
+    for mtime, size, rel in found[:40]:
+        print("file\t%d\t%d\t%s" % (size, int(mtime), rel))
+    return 0
+
+
+def read(rel, offset):
+    if not valid(rel):
+        return 1
+    full = os.path.join(HOME, rel)
+    if os.path.islink(full) or not os.path.isfile(full):
+        return 3
+    size = os.path.getsize(full)
+    if offset > size:
+        offset = 0
+    with open(full, "rb") as handle:
+        handle.seek(offset)
+        data = handle.read(MAX_READ)
+    end = data.rfind(b"\n")
+    if end < 0:
+        if len(data) == MAX_READ:
+            # One line longer than a whole read: skip past it.
+            with open(full, "rb") as handle:
+                handle.seek(offset + len(data))
+                while True:
+                    more = handle.read(MAX_READ)
+                    cut = more.find(b"\n")
+                    if cut >= 0 or not more:
+                        nxt = handle.tell() - len(more) + (cut + 1 if cut >= 0 else 0)
+                        break
+            print("chunk\t%d\t%d" % (nxt, size))
+            return 0
+        print("chunk\t%d\t%d" % (offset, size))
+        return 0
+    rows, pending, parse = Rows(), {}, parser_for(rel)
+    for raw in data[: end + 1].splitlines():
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(entry, dict):
+            try:
+                parse(rows, entry, pending)
+            except Exception:
+                continue
+    print("chunk\t%d\t%d" % (offset + end + 1, size))
+    for row in rows.out:
+        print("row\t" + json.dumps(row, separators=(",", ":"), ensure_ascii=False))
+    return 0
+
+
+def main(words):
+    if not words:
+        return listing()
+    if len(words) == 2 and words[1].isdigit() and len(words[1]) <= 15:
+        return read(words[0], int(words[1]))
+    print("rv-box-steps: takes nothing, or <path> <offset>", file=sys.stderr)
+    return 1
+
+
+sys.exit(main(sys.argv[1:]))

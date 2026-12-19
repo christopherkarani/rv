@@ -36,10 +36,14 @@ actor BoxHolder {
     private var timer: Task<Void, Never>?
     private let origin = ContinuousClock.now
     private let done: OneShot
+    /// What the agents did, kept on the Mac for rv term (``BoxStepsMirror``).
+    private let steps: BoxStepsMirror
+    private var stepsLoop: Task<Void, Never>?
 
     init(options: BoxHoldOptions, done: OneShot) {
         self.options = options
         self.done = done
+        steps = BoxStepsMirror(layout: options.boxLayout)
     }
 
     private var now: Double {
@@ -154,6 +158,7 @@ actor BoxHolder {
                 }
                 await session.started(process)
                 Task { await self.watch(id, process) }
+                startStepsLoop()
                 // The run vanished while the command started: it ends too.
                 guard sessions[id] != nil else {
                     try? await process.kill(Signal(rawValue: SIGKILL))
@@ -249,6 +254,8 @@ actor BoxHolder {
     func shutdown() async {
         timer?.cancel()
         timer = nil
+        stepsLoop?.cancel()
+        stepsLoop = nil
         for session in sessions.values { session.finishInput() }
         sessions = [:]
         owners = [:]
@@ -261,6 +268,29 @@ actor BoxHolder {
         }
         core.lost()
         done.signal(true)
+    }
+
+    /// While any agent runs: its new steps every two seconds (rv term's
+    /// live run page). Ends by itself when no session is left.
+    private func startStepsLoop() {
+        guard stepsLoop == nil else { return }
+        stepsLoop = Task {
+            while Task.isCancelled == false {
+                try? await Task.sleep(for: .seconds(2))
+                guard let machine = self.runningMachineOrEndLoop() else { return }
+                await steps.pull(machine, final: false)
+            }
+        }
+    }
+
+    /// The VM while an agent runs; otherwise the loop is over (in the same
+    /// step, so a session that starts next gets a new loop).
+    private func runningMachineOrEndLoop() -> BoxMachine? {
+        guard sessions.isEmpty == false, case .warm(_) = core.warmth, let machine else {
+            stepsLoop = nil
+            return nil
+        }
+        return machine
     }
 
     /// A line for every attached session (box ports opened on the Mac).
@@ -375,6 +405,8 @@ actor BoxHolder {
         // agent's worktree goes as a bundle of its branch instead: the
         // tree is still the other agents' to finish.
         if sessions[id] != nil, let machine {
+            // What the agent did up to its exit, before the VM may stop.
+            await steps.pull(machine, final: true)
             if let worktree = seats[id]?.worktree {
                 if await machine.exportSeat(worktree: worktree.directory, seat: worktree.name, to: options.boxLayout) == false {
                     sessions[id]?.note("\(worktree.branch) could not be left for rv to bring home; it stays in the box")

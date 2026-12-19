@@ -14,6 +14,8 @@ public struct TermRunLedger: Equatable, Sendable {
 
     public private(set) var facts: [String: TermRunFacts] = [:]
     public private(set) var wall = TermWallStore()
+    /// What the agents did, per project folder (the holder's record).
+    public private(set) var steps: [String: [TermStep]] = [:]
 
     public init() {}
 
@@ -54,6 +56,23 @@ public struct TermRunLedger: Equatable, Sendable {
         if let reachable { facts[key]?.reachable = reachable }
     }
 
+    /// Every step the box in `project` has kept, from all its agents' logs.
+    public mutating func setSteps(project: String, steps: [TermStep]) {
+        self.steps[project] = steps.sorted { $0.time < $1.time }
+    }
+
+    /// A run's own steps: its agent's, from its start to its end (a log
+    /// that goes on across runs, such as a resumed session, is split by
+    /// time). Steps from a few seconds either side count, for clocks.
+    static func steps(for fact: TermRunFacts, in all: [TermStep], now: Date) -> [TermStep] {
+        let from = fact.started.addingTimeInterval(-10)
+        let to = (fact.ended ?? now).addingTimeInterval(10)
+        let agent = fact.agent.lowercased()
+        return all.filter { step in
+            step.time >= from && step.time <= to && (agent == "agent" || step.agent == agent)
+        }
+    }
+
     /// The runs that may still be running: per folder, only the newest
     /// run without an end row (one folder holds one box), younger than
     /// `staleAfter`, and not one of rv's own self-test boxes. These are
@@ -89,6 +108,7 @@ public struct TermRunLedger: Equatable, Sendable {
             }
             let mine = fact.ended == nil ? asks.filter { Self.ask($0, belongsTo: fact.project) } : []
             var run = TermRun(facts: fact, lines: lines, asks: mine)
+            run.steps = Self.steps(for: fact, in: steps[fact.project] ?? [], now: now)
             run.asOf = now
             return run
         }

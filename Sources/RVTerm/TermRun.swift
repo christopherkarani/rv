@@ -199,11 +199,30 @@ public struct TermRun: Equatable, Sendable {
     public var lines: [TermWallLine]
     /// Asks waiting for this run.
     public var asks: [TermAsk]
+    /// What its agent did, oldest first (``TermSteps``); empty when the
+    /// box kept none (an older rv, or an agent whose log rv can't read).
+    public var steps: [TermStep] = []
 
-    public init(facts: TermRunFacts, lines: [TermWallLine] = [], asks: [TermAsk] = []) {
+    public init(facts: TermRunFacts, lines: [TermWallLine] = [], asks: [TermAsk] = [], steps: [TermStep] = []) {
         self.facts = facts
         self.lines = lines
         self.asks = asks
+        self.steps = steps
+    }
+
+    /// The steps as turns, each titled by its prompt.
+    public var stepTurns: [TermStepTurn] { TermSteps.turns(steps) }
+
+    /// The command or edit the agent is on now, while it runs.
+    public var currentStep: TermStep? {
+        guard isRunning else { return nil }
+        return steps.last { $0.isOpen && $0.kind != .read && $0.kind != .search }
+    }
+
+    /// Commands, failed commands and changed files over the run's steps.
+    public var stepTotals: (commands: Int, failed: Int, files: Int) {
+        let runs = steps.filter { $0.kind == .run }
+        return (runs.count, runs.filter { $0.ok == false }.count, Set(steps.filter(\.isChange).map(\.subject)).count)
     }
 
     public var id: String { facts.id }

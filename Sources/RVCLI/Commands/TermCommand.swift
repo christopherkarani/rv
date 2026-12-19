@@ -103,10 +103,12 @@ struct TermSources: Sendable {
     private var auditCursor = AuditCursor()
     private var decisionCursor: DecisionLogCursor?
     private var sawDecisionLog = false
+    private var steps: TermStepsReader
 
     init(home: HomeDirectory) {
         self.home = home
         self.configDirectory = RVPolicyPaths.configDirectory(home: home)
+        steps = TermStepsReader(home: home.path)
     }
 
     /// Runs closed with `x`, one runtime id a line, newest last.
@@ -159,6 +161,7 @@ struct TermSources: Sendable {
             state.absorb(decisions: read.records.filter { $0.time >= now.addingTimeInterval(-TermTally.weekWindow) }, now: now)
         }
         state.absorb(audit: audit, now: now)
+        steps.refresh(&state)
         state.asks = TermAsks.read(configDirectory: configDirectory, rows: state.rows, now: now)
         // The interactive loop asks boxes itself, off its thread.
         if askBoxes { TermBox.refresh(&state) }

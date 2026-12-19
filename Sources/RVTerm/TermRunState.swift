@@ -33,6 +33,11 @@ extension TermState {
         reveal.observe(runLedger.runs(asks: waiting, now: now), now: now)
     }
 
+    /// The box's kept steps for a project folder (`TermRunLedger.setSteps`).
+    public mutating func setSteps(project: String, steps: [TermStep]) {
+        runLedger.setSteps(project: project, steps: steps)
+    }
+
     /// Glance's runs: the live ones, the ones that never came home this
     /// week, then up to three finished ones from the week.
     public var glanceGroups: TermGlanceGroups {
