@@ -13,12 +13,16 @@ struct AgentFrontDoorTests {
     /// Codex's detached app-server cannot start in the cage: there it runs
     /// without one. The micro-VM and other agents keep their words as typed.
     @Test func codexInTheCageRunsWithoutItsBackgroundServer() {
-        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["resume", "x"])
+        let knows = { true }
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["resume", "x"], knowsNoDaemon: knows)
             == ["--no-daemon", "resume", "x"])
-        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["--no-daemon"])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["--no-daemon"], knowsNoDaemon: knows)
             == ["--no-daemon"])
-        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .linux, arguments: []) == [])
-        #expect(BoxAgentFrontDoor.cageArguments(agent: "claude", wall: .cage, arguments: []) == [])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .linux, arguments: [], knowsNoDaemon: knows) == [])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "claude", wall: .cage, arguments: [], knowsNoDaemon: knows) == [])
+        // An older Codex (0.142) refuses the flag: it starts as typed.
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["x"], knowsNoDaemon: { false })
+            == ["x"])
     }
 
     /// A window whose folder was replaced and whose shell names none: rv

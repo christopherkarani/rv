@@ -150,9 +150,39 @@ enum BoxAgentFrontDoor {
     /// Codex starts a detached app-server from its home, which the cage
     /// never lets run ("failed to spawn detached app-server process");
     /// in the cage it runs without one.
-    static func cageArguments(agent: String, wall: BoxWall, arguments: [String]) -> [String] {
-        guard agent == "codex", wall == .cage, arguments.contains("--no-daemon") == false else { return arguments }
+    /// Codex before the daemon (0.142) refuses the flag, so it is added
+    /// only when `knowsNoDaemon` says this Codex lists it.
+    static func cageArguments(
+        agent: String, wall: BoxWall, arguments: [String], knowsNoDaemon: () -> Bool = codexKnowsNoDaemon
+    ) -> [String] {
+        guard agent == "codex", wall == .cage, arguments.contains("--no-daemon") == false, knowsNoDaemon()
+        else { return arguments }
         return ["--no-daemon"] + arguments
+    }
+
+    /// Whether the Codex on PATH lists `--no-daemon` in its help (at most
+    /// two seconds; no answer is no).
+    static func codexKnowsNoDaemon() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["codex", "--help"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        process.standardInput = FileHandle.nullDevice
+        do { try process.run() } catch { return false }
+        let finished = DispatchSemaphore(value: 0)
+        let text = Locked(Data())
+        DispatchQueue.global().async {
+            text.set(output.fileHandleForReading.readDataToEndOfFile().prefix(256 * 1024))
+            finished.signal()
+        }
+        guard finished.wait(timeout: .now() + 2) == .success else {
+            process.terminate()
+            return false
+        }
+        process.waitUntilExit()
+        return String(decoding: text.value, as: UTF8.self).contains("--no-daemon")
     }
 
     /// This window's folder is gone and its shell names none: rv cannot
