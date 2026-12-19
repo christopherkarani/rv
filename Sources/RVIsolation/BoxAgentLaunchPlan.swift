@@ -318,6 +318,12 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             }
             // Merged into rv's opencode.json above: one global config file.
             home.files.removeAll { $0.path == BoxOpenCodeHome.configJSONCPath }
+            if let theme = BoxOpenCodeTheme.file(
+                cli: source.readFile(BoxOpenCodeTheme.cliPath), legacyState: source.readFile(BoxOpenCodeTheme.legacyStatePath))
+            {
+                home.files.removeAll { $0.path == theme.path }
+                home.files.append(theme)
+            }
         }
         if input.agent == .pi {
             let pi = BoxPiHome.Input(

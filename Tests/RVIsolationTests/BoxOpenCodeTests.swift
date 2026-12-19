@@ -49,6 +49,30 @@ struct BoxOpenCodeTests {
 
     // MARK: Agent, recipe, mode
 
+    /// Chris, 19 Dec 2026: boxed OpenCode drew its default theme, a dark
+    /// background inside Kaku's window padding. The box takes the Mac's.
+    @Test func boxedOpenCodeTakesTheMacsThemeAndNothingElse() throws {
+        func theme(_ files: [String: String]) throws -> [String: String] {
+            let plan = BoxAgentLaunchPlan.plan(
+                BoxAgentLaunchPlanTests.input(.opencode, login: nil, lease: [:]), source: BoxAgentLaunchPlanTests.source(files))
+            let file = try #require(plan.home.file(BoxOpenCodeTheme.cliPath))
+            #expect(file.rvOwned)
+            let object = try #require(JSONSerialization.jsonObject(with: file.contents) as? [String: Any])
+            #expect(Set(object.keys) == ["theme"])
+            return try #require(object["theme"] as? [String: String])
+        }
+        // OpenCode 1 on the Mac (Chris's): kv.json's theme.
+        #expect(try theme([BoxOpenCodeTheme.legacyStatePath: #"{"theme": "lucent-orng", "other": 1}"#]) == ["name": "lucent-orng"])
+        // OpenCode 2's cli.json wins, mode kept, its other keys left out.
+        #expect(try theme([
+            BoxOpenCodeTheme.cliPath: #"{"theme": {"name": "tokyonight", "mode": "dark"}, "keybinds": {"x": "y"}}"#,
+            BoxOpenCodeTheme.legacyStatePath: #"{"theme": "lucent-orng"}"#,
+        ]) == ["name": "tokyonight", "mode": "dark"])
+        // Nothing on the Mac, or a name that is not one: the terminal's colours.
+        #expect(try theme([:]) == ["name": "system"])
+        #expect(try theme([BoxOpenCodeTheme.legacyStatePath: #"{"theme": "../../x"}"#]) == ["name": "system"])
+    }
+
     @Test func opencodeIsABoxAgent() throws {
         #expect(BoxAgentLogin(agentName: "opencode") == .opencode)
         #expect(BoxAgentLogin(agentName: "open-code") == .opencode)
