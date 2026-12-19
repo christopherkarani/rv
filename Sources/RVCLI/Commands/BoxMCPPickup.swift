@@ -16,6 +16,8 @@ import RVTheme
 /// a tool's definition changes.
 enum BoxMCPPickup {
     static let declinedFileName = "box-mcp-declined.json"
+    /// The servers the last "off in boxes" line named, so it shows once.
+    static let untrustedShownFileName = "box-mcp-untrusted-shown.json"
 
     /// What the pickup would do, before anything is written.
     enum Step: Equatable {
@@ -79,8 +81,8 @@ enum BoxMCPPickup {
         }
     }
 
-    /// `bridged`: Mac-only servers of the user's that mcp.json already
-    /// lists. An untrusted mcp.json turns them off too, so it is said.
+    /// `bridged`: the servers mcp.json lists, which every box reaches. An
+    /// untrusted mcp.json turns them off too, so it is said.
     static func step(candidates: [String], bridged: [String] = [], integrity: MCPIntegrityStatus) -> Step {
         guard integrity.isTrusted else { return candidates.isEmpty && bridged.isEmpty ? .nothing : .untrusted }
         return candidates.isEmpty ? .nothing : .offer(candidates)
@@ -107,39 +109,42 @@ enum BoxMCPPickup {
     /// servers that are off in boxes this time, so nothing names them as in.
     @discardableResult
     static func run(
-        environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette, askedTrust: Bool = false,
+        environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
         say: @escaping @Sendable (String) -> Void
     ) async -> [String] {
         guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return [] }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let inventory = userEntries(environment, agent: agent)
+        if integrity.isTrusted {
+            // Untrusted again later: the line shows again.
+            try? FileManager.default.removeItem(
+                at: environment.configDirectory.appendingPathComponent(untrustedShownFileName, isDirectory: false))
+        }
         let declinedURL = environment.configDirectory.appendingPathComponent(declinedFileName, isDirectory: false)
         let declined = readDeclined(declinedURL)
         let configured = Set(base.configuration.servers.map(\.name))
         let names = candidates(entries: inventory, configured: configured, declined: declined, source: source)
         let listed = bridged(entries: inventory, configured: configured, source: source)
-        switch step(candidates: names, bridged: listed, integrity: integrity) {
+        // Every server mcp.json lists reaches every box (``BoxMCPBridge``),
+        // so an untrusted mcp.json turns all of them off, not only this
+        // agent's own.
+        switch step(candidates: names, bridged: Array(configured), integrity: integrity) {
         case .nothing:
             await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
             return []
         case .untrusted:
-            let shown = (listed + names).joined(separator: ", ")
-            // The same one confirmation as an import (no `rv mcp trust`
-            // step): the window shows what mcp.json allows before it is signed.
-            guard askedTrust == false, environment.hasTerminal() else {
-                say("  ◐ \(shown) off in boxes: mcp.json was changed outside rv · run rv mcp trust once\n")
-                return listed + names
+            // No trust window at a box start (Chris, 19 Dec 2026: no Touch
+            // ID that isn't truly needed): the servers start off, said once
+            // per set of servers, and `rv mcp trust` turns them on.
+            let off = configured.union(names).sorted()
+            let shownURL = environment.configDirectory.appendingPathComponent(untrustedShownFileName, isDirectory: false)
+            if readDeclined(shownURL) != Set(off) {
+                let them = off.count == 1 ? "it" : "them"
+                say(dim(palette, "  \(off.joined(separator: ", ")) off in boxes · rv mcp trust turns \(them) on") + "\n")
+                writeDeclined(Set(off), to: shownURL)
             }
-            say("  → \(shown) wait on mcp.json, changed outside rv · review and confirm once in the window that opens\n")
-            switch await MCPRun.trust(environment: environment, show: { _ in }) {
-            case .success:
-                say("  ✓ mcp.json trusted\n")
-                return await run(environment: environment, agent: agent, palette: palette, askedTrust: true, say: say)
-            case .failure(let failure):
-                say(dim(palette, "  \(shown) off in boxes (\(failure.message)) · rv mcp trust turns them on") + "\n")
-                return listed + names
-            }
+            return off
         case .offer(let names):
             guard environment.hasTerminal() else { return names }
             say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")

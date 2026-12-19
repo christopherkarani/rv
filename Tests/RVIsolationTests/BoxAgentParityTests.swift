@@ -84,6 +84,19 @@ struct BoxAgentParityTests {
             == "model = \"x\"\n\n[notice]\nhide_full_access_warning = true\n")
     }
 
+    /// Build 11: Codex's own "Update now" ran `npm install` in the box,
+    /// which failed, and Codex quit. The box turns the check off.
+    @Test func codexInTheBoxNeverOffersItsOwnUpdate() throws {
+        #expect(CodexConfigFile.withoutUpdateCheck("") == "check_for_update_on_startup = false\n")
+        let text = CodexConfigFile.withoutUpdateCheck(
+            "model = \"x\"\ncheck_for_update_on_startup = true\n\n[tools]\ncheck_for_update_on_startup = 1\n")
+        #expect(text == "check_for_update_on_startup = false\nmodel = \"x\"\n\n[tools]\ncheck_for_update_on_startup = 1\n")
+        let plan = BoxAgentLaunchPlan.plan(
+            BoxAgentLaunchPlanTests.input(.codex, login: nil, lease: [:]), source: BoxAgentLaunchPlanTests.source([:]))
+        let config = String(decoding: try #require(plan.home.file(CodexConfigFile.path)).contents, as: UTF8.self)
+        #expect(config.hasPrefix("check_for_update_on_startup = false\n"))
+    }
+
     @Test func agyGetsItsMCPFileWithStandInsAndTheProjectTrusted() throws {
         let mcp = #"""
             {"mcpServers": {

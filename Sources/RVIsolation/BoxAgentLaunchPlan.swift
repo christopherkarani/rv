@@ -367,7 +367,8 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         case .codex:
             guard let project else { return [] }
             let text = home.file(CodexConfigFile.path).map { String(decoding: $0.contents, as: UTF8.self) } ?? ""
-            let trusted = CodexConfigFile.trusting(CodexConfigFile.acknowledgingFullAccess(text), project: project)
+            let trusted = CodexConfigFile.trusting(
+                CodexConfigFile.withoutUpdateCheck(CodexConfigFile.acknowledgingFullAccess(text)), project: project)
             return [BoxHomeFile(path: CodexConfigFile.path, contents: Data(trusted.utf8))]
         case .pi:
             // Pi's project trust is answered by rv's package in the box (Q5).
