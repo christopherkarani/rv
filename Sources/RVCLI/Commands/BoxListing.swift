@@ -43,6 +43,8 @@ struct BoxListing: Equatable, Sendable {
     /// holds on the Mac (nil when unknown; never the allowance).
     var holds: [Int32] = []
     var memoryInUseMiB: Int? = nil
+    /// When its VM began resting (``BoxRest``); nil while awake.
+    var restingSince: Date? = nil
 }
 
 /// An rv image mounted over a folder with no box behind it: a host died
@@ -81,6 +83,14 @@ enum BoxListRender {
     ///       + 1 test box in a temp folder
     ///
     ///       close: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
+    ///
+    /// With a resting box (``BoxRest``), the approved 19 Dec look:
+    ///
+    ///     ◆ 3 boxes · 1 working · 2 resting · 3.4 GB
+    ///         ~/api       claude · working · 12 min    1.2 GB
+    ///       ☾ ~/qa-mcp    pi · resting 40 min          1.2 GB      (dim)
+    ///
+    ///       resting boxes use no CPU · any key in their tab wakes them
     static func text(
         _ boxes: [BoxListing], home: String?, platformNote: String? = nil, timeZone: TimeZone = .current,
         stranded: [StrandedBoxMount] = [], now: Date = Date(), ink: Ink = Ink(colorOffPalette)
@@ -106,11 +116,17 @@ enum BoxListRender {
         let tests = sorted.count - shown.count
         let places = shown.map { DisplayedText.field(BoxPlan.displayPath($0.project, home: home)) }
         let width = min(places.map(\.count).max() ?? 0, 40)
-        let working = shown.filter { kind($0, now: now) == .working }.count
+        let resting = shown.filter { isResting($0, now: now) }.count
+        let working = shown.filter { kind($0, now: now) == .working }.count - resting
         let unended = shown.filter { kind($0, now: now).didNotEnd && kind($0, now: now) != .vmOnly }.count
         let memory = shown.compactMap(memoryMiB).reduce(0, +)
         var head = [shown.isEmpty ? "\(tests) test \(tests == 1 ? "box" : "boxes")" : count(shown.count, "box")]
-        if working > 0 { head.append("\(working) running") }
+        if resting > 0 {
+            if working > 0 { head.append("\(working) working") }
+            head.append("\(resting) \(BoxRestLines.word)")
+        } else if working > 0 {
+            head.append("\(working) running")
+        }
         if unended > 0 { head.append("\(unended) didn't end") }
         // Every VM still on, whether its box ended or not, is counted here.
         let vmsOn = shown.filter { vmOn($0) && kind($0, now: now) != .working }.count
@@ -119,7 +135,19 @@ enum BoxListRender {
         var lines = [ink.name("\(Glyph.rv.rawValue) " + head[0]) + ink.detail(head.dropFirst().map { " · " + $0 }.joined())]
         for (box, place) in zip(shown, places) {
             let padded = place.count < width ? place + String(repeating: " ", count: width - place.count) : place
-            let facts = self.facts(box, kind: kind(box, now: now), date: formatter.string(from: box.lastActive), ink: ink)
+            if let since = restingSince(box, now: now) {
+                // A resting box is dim, mark and all.
+                let agent = box.running.first?.agent ?? box.agents.first?.agent
+                let words = [agent.map(DisplayedText.field), "\(BoxRestLines.word) \(BoxEndRender.duration(since))"]
+                    .compactMap { $0 }.joined(separator: " · ")
+                let memory = memoryMiB(box).map { "   " + BoxEndRender.memory($0) } ?? ""
+                lines.append("  " + ink.detail("\(BoxRestLines.mark) \(padded)   \(words)\(memory)"))
+                continue
+            }
+            var facts = self.facts(box, kind: kind(box, now: now), date: formatter.string(from: box.lastActive), ink: ink)
+            if resting > 0, kind(box, now: now) == .working {
+                facts = workingFacts(box, ink: ink)
+            }
             let memory = memoryMiB(box).map { "   " + ink.detail(BoxEndRender.memory($0)) } ?? ""
             lines.append("  \(mark(kind(box, now: now))) \(padded)   \(facts[0])\(memory)")
             let indent = String(repeating: " ", count: width + 7)
@@ -131,6 +159,8 @@ enum BoxListRender {
         lines.append("")
         if let platformNote {
             lines.append("  " + ink.detail(platformNote))
+        } else if resting > 0 {
+            lines.append("  " + ink.detail(BoxRestLines.hint))
         } else {
             let example = shown.first { kind($0, now: now) != .working } ?? shown.first
             var hint = ink.detail("close: ") + ink.command("rv box close")
@@ -145,6 +175,23 @@ enum BoxListRender {
 
     private static func strandedLines(_ stranded: [StrandedBoxMount], home: String?) -> String {
         stranded.isEmpty ? "" : strandedRows(stranded, home: home).joined(separator: "\n") + "\n"
+    }
+
+    /// Seconds a box with agents has rested; nil when it is awake.
+    static func restingSince(_ box: BoxListing, now: Date) -> Double? {
+        guard kind(box, now: now) == .working, let since = box.restingSince else { return nil }
+        return max(0, now.timeIntervalSince(since))
+    }
+
+    static func isResting(_ box: BoxListing, now: Date) -> Bool { restingSince(box, now: now) != nil }
+
+    /// A working row beside resting ones: `claude · working · 12 min`.
+    static func workingFacts(_ box: BoxListing, ink: Ink) -> [String] {
+        guard box.running.isEmpty == false else { return [ink.detail("an agent rv can't name")] }
+        return box.running.map { other in
+            DisplayedText.field(other.agent)
+                + ink.detail(" · working" + (other.seconds.map { " · " + BoxEndRender.duration($0) } ?? ""))
+        }
     }
 
     /// What a box is doing, as the list and the close picker say it.

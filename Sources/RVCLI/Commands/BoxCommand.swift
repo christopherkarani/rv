@@ -631,7 +631,8 @@ enum BoxRun {
             case .absent, .unsupported: return nil
             }
             let configDirectory = RVPolicyPaths.configDirectory(home: home)
-            let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: found.project)?.seats ?? []
+            let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: found.project)
+            let seats = roster?.seats ?? []
             let now = Date()
             var running = BoxRunNotes(configDirectory: configDirectory).live(in: found.project).map {
                 BoxEndRender.Other(agent: $0.agent, place: $0.tty, seconds: now.timeIntervalSince($0.startedAt))
@@ -650,7 +651,8 @@ enum BoxRun {
             return BoxListing(
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running,
-                runningNow: runningNow.map { $0 + seats.filter(\.detached).count })
+                runningNow: runningNow.map { $0 + seats.filter(\.detached).count },
+                restingSince: roster?.restingSince.map { Date(timeIntervalSince1970: $0) })
         }
         return withHolds(found, holds: BoxHelperProbe.vmHolds() ?? [], inUse: BoxVMMemory.inUse())
     }
