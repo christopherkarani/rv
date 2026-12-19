@@ -50,7 +50,34 @@ enum SecretPathGuard {
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
-        var view = matchingView.rawValue
+        let view = matchingView.rawValue
+        if let hit = firstHit(
+            inView: view, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
+            exempts: exempts, memo: &memo)
+        {
+            return hit
+        }
+        // A quote the view kept alone (`cat $(echo ')'; find ~/.config/rv)`
+        // reads `cat $(echo '); find …)`) swallows the words after it: read
+        // the view again with its quotes as blanks.
+        let singles = view.filter { $0 == "'" }.count
+        let doubles = view.filter { $0 == "\"" }.count
+        guard singles % 2 == 1 || doubles % 2 == 1 else { return nil }
+        let dequoted = String(view.map { $0 == "'" || $0 == "\"" ? " " : $0 })
+        return firstHit(
+            inView: dequoted, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
+            exempts: exempts, memo: &memo)
+    }
+
+    private static func firstHit(
+        inView matchingView: String,
+        catalog: SecretPathCatalog,
+        includeMetadata: Bool,
+        resolution: SecretPathResolution?,
+        exempts: SecretPathExemption?,
+        memo: inout EvaluationMemo
+    ) -> RuleMatch? {
+        var view = matchingView
         if includeMetadata == false {
             view = blankingUnconsumedListings(memo.segments(of: view), in: view)
         }

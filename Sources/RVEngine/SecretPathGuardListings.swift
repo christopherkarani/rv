@@ -8,22 +8,22 @@ extension SecretPathGuard {
     /// folder, and the rv-config folders of a `find` that only lists
     /// (`find ~/.config/rv ~/.rv -name x` keeps `~/.rv`). A listing counts
     /// only when its names reach nothing but the terminal or a text filter:
-    /// no `$(…)`, backquote or process substitution anywhere in `view`
+    /// it stands inside no `$(…)`, backquote or process substitution
     /// (`cat $(find ~/.config/rv -name x)`), no pipe into anything else
     /// (`| xargs cat`, `| while read f`), and no output redirect a later
     /// command could read back. `du` reading a file of names or patterns
     /// (`--files0-from`, `-X`, `--exclude-from`) stays.
     static func blankingUnconsumedListings(_ segments: [String], in view: String) -> String {
-        guard view.contains("$(") == false, view.contains("`") == false, view.contains("<(") == false,
-              view.contains(">(") == false
-        else { return view }
         var blanked = view
         for segment in segments {
             let words = droppingListingWrapper(ShellPipeline.tokenize(segment))
             guard let head = words.first, head.wasQuoted == false else { continue }
             let kind = basename(head.lexeme)
             guard kind == "du" || kind == "find",
+                  segment.contains("$(") == false, segment.contains("<(") == false,
+                  segment.contains(">(") == false, segment.contains("`") == false,
                   let range = boundedRange(of: segment, in: blanked),
+                  standsOutsideSubstitution(blanked[..<range.lowerBound]),
                   pipesOnlyToTextFilter(blanked[range.upperBound...]),
                   writesNoOutput(blanked[range.lowerBound...])
             else { continue }
@@ -44,6 +44,15 @@ extension SecretPathGuard {
             blanked.replaceSubrange(range, with: inSegment)
         }
         return blanked
+    }
+
+    /// Whether the text before a segment leaves it outside every `$(…)`,
+    /// `(…)`, process substitution and backquote: none of `(`, `)` or a
+    /// backquote before it. The matching view drops quotes (`echo ')'`
+    /// reads `echo )`), so parentheses cannot be counted: any of them
+    /// fails closed (`cat $(echo ')'; find ~/.config/rv -name x)`).
+    static func standsOutsideSubstitution(_ before: Substring) -> Bool {
+        before.contains(where: { "()`".contains($0) }) == false
     }
 
     /// Whether the pipeline that starts at `text` sends its output only to

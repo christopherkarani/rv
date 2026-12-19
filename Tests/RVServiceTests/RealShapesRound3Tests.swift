@@ -223,6 +223,9 @@ struct RealShapesRound3Tests {
             "du -a ~/.ssh | cut -f2 | xargs cat",
             "cat $(du -a ~/.ssh | cut -f2)",
             "du --files0-from=HOME/.ssh/id_rsa",
+            "cat $( (true); find ~/.config/rv -name config.json)",
+            "cat $(echo ')'; find ~/.config/rv -name config.json)",
+            "x=$(ps -o ppid= -p 1); cat `du -a ~/.ssh | cut -f2`",
             // A written script some other runner may reach.
             "cd SCRATCH; cat > show.py <<'EOF'\n\"rm\" \"-rf\" \"$HOME\"\nEOF\npython3 show.py; sh s*.py",
             "cd SCRATCH; cat > show.py <<'EOF'\n\"rm\" \"-rf\" \"$HOME\"\nEOF\npython3 show.py; cat show.py | sh",
