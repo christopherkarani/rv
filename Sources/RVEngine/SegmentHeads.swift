@@ -27,7 +27,7 @@ private func isBlank(_ character: Character) -> Bool {
 /// opener that does not peel). It is a dynamic `sh -c` payload, which the
 /// unwrap always limits, so the command fails closed instead of passing on
 /// text nobody inspected.
-let unscannableSegment = #"sh -c "$rv_unscannable""#
+package let unscannableSegment = #"sh -c "$rv_unscannable""#
 
 struct SegmentHeadState {
     private var caseDepth = 0

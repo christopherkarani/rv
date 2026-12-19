@@ -61,7 +61,12 @@ public func applyFilesystemSemantics(
     // parsed filesystem segment; the first deny wins, so a benign prefix
     // cannot hide a risky later segment. The attached analysis stays the
     // whole-command analysis.
-    let view = chainSegmentView(of: command)
+    // An interpreter's heredoc program the unwrap judged is that
+    // language, not shell: `re.compile(r'[;?<>=]*')` is no `<>` redirect
+    // (`blankingInterpreterHeredocProgram`, as `possibleCommandWords`).
+    // The program's own writes still come from the unwrap of the command
+    // as written (`chainSegmentView`'s peeled tail).
+    let view = chainSegmentView(of: command, viewing: ShellCommand(rawValue: blankingInterpreterHeredocProgram(command.rawValue)))
     if splitSegments(chainView).count > 1 {
         if let action = analysis.filesystemAction,
             let denied = filesystemSegmentResult(

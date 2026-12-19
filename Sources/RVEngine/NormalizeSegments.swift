@@ -110,6 +110,28 @@ package func blankingInterpreterHeredocProgram(_ text: String) -> String {
     return text.replacingCharacters(in: range, with: String(repeating: " ", count: text[range].count))
 }
 
+/// `raw` split for its shell parts: a heredoc body only a non-shell reads
+/// is blanked (`maskNonExecutingHeredocBodies`), and so is a quoted one an
+/// interpreter reads as its program (`python3 - <<'E'`, `node - <<'E'`),
+/// judged or not: its lines are that language, not shell, and read as
+/// shell they only ever stop (`print(…)`, `{k for k in(…)}`). What the
+/// program does is the engine's to judge from the command as written.
+package func shellPartsView(_ raw: String) -> String {
+    let masked = maskNonExecutingHeredocBodies(raw)
+    guard let heredoc = locateHeredoc(masked), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
+          let line = heredoc.header.split(separator: "\n", omittingEmptySubsequences: false).last,
+          let operatorAt = line.range(of: "<<")
+    else { return masked }
+    let before = line[..<operatorAt.lowerBound]
+    let command = before.split(whereSeparator: { ";&|({".contains($0) }).last ?? before[...]
+    let words = command.split(whereSeparator: { $0 == " " || $0 == "\t" })
+        .drop(while: { $0.contains("=") && $0.first != "-" })
+    guard let head = words.first,
+          ["python", "pypy", "node", "ruby", "perl"].contains(where: { (head.split(separator: "/").last ?? head).hasPrefix($0) })
+    else { return masked }
+    return masked.replacingCharacters(in: range, with: String(repeating: " ", count: masked[range].count))
+}
+
 /// Most substitutions read out of one heredoc body; past it the body is
 /// unscannable (fails closed, and keeps a huge body cheap).
 let maxHeredocSubstitutions = 32

@@ -67,6 +67,12 @@ enum ObserveFloor {
         /// does) has nothing to guard: an allow stays an allow, and a
         /// pause is never stricter than guarding.
         let pauseOnly: Bool
+        /// The lean stop list's run of a command rv cannot read through
+        /// (`LeanStops.cantCheckCopies`): that rv could not read it is why
+        /// it runs after a copy and a clean text scan, so the floors over
+        /// what rv cannot read step aside. rvd, rv's install, own
+        /// protection, catastrophes and a spent reading budget still hold.
+        var runsUnread = false
 
         init(
             home: HomeDirectory?,
@@ -166,7 +172,12 @@ enum ObserveFloor {
         _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context
     ) -> Ruling {
         let budget = checkBudget(context)
-        let set = programTexts(command)
+        // On an unread run, a heredoc body only a non-shell reads is its
+        // program's text, not commands (`LeanStops.cantCheckCopies` reads
+        // the same split): what that program does is why it runs unread.
+        // rv's own protection still reads the command as written.
+        let programs = context.runsUnread ? ShellCommand(rawValue: LeanStops.segmentsView(command.rawValue)) : command
+        let set = programTexts(programs)
         guard set.exhausted == false else { return .enforce(unanalyzable(result, .tooLong)) }
         // The process table is read at most once per command, however many
         // texts hold a literal-pid `kill`.
@@ -187,7 +198,7 @@ enum ObserveFloor {
         // (`sh -c 'git reset --hard; rm -rf /usr/*'`): each is read on its
         // own, and the first catastrophic one is enforced under its own rule.
         if case .deny = result.decision, let verdict = context.segmentVerdict {
-            guard let segments = catastropheSegments(command, inTime: { budget.inTime }) else {
+            guard let segments = catastropheSegments(programs, inTime: { budget.inTime }) else {
                 return .enforce(unanalyzable(result, .tooLong))
             }
             for segment in segments {
@@ -203,6 +214,10 @@ enum ObserveFloor {
             if protection.touched(by: text.raw) { return .enforce(floored(result, .feedsRV)) }
         }
         if context.pauseOnly, result.decision == .allow { return .observed }
+        // What rv cannot read through runs here once `HardStopScan` found
+        // nothing in its text (`LeanStops.cantCheck`): the reason it runs
+        // is that rv cannot read it, so being unreadable stops nothing.
+        if context.runsUnread { return .observed }
         if invocationIsOpaque(command) { return .enforce(unanalyzable(result, .unresolvedProgram)) }
         if set.opaque { return .enforce(unanalyzable(result, .unreadableCode)) }
         if isUnanalyzable(result) {
@@ -447,8 +462,9 @@ enum ObserveFloor {
             // A word only a read-only sed script holds is text it matches
             // or prints (`sed "s#'…/.local/bin/rv'#'x'#" a.py > b.py`), no
             // file it writes: those words are read with the scripts taken out.
-            let scripts = readOnlySedScripts(in: text)
-            let wiringViews = Self.withoutScripts(scripts, views: [text, unquoted]) + (matchingView.map { [$0] } ?? [])
+            // So is a grep's quoted pattern (`readOnlyGrepPatterns`).
+            let scripts = readOnlySedScripts(in: text) + readOnlyGrepPatterns(in: text)
+            let wiringViews = Self.withoutScripts(scripts, views: [text, unquoted] + (matchingView.map { [$0] } ?? []))
             let wiringWords = scripts.isEmpty ? words : Set(wiringViews.flatMap { view in
                 view.split(whereSeparator: { wordBreaks.contains($0) }).map(String.init)
             })
