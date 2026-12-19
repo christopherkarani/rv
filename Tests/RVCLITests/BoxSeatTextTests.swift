@@ -18,12 +18,12 @@ struct BoxSeatTextTests {
             running: [
                 .init(agent: "claude", place: "ttys004", seconds: 41 * 60),
                 .init(agent: "codex", place: "stepped away (Ctrl-] d)", seconds: nil),
-            ])
+            ], memoryInUseMiB: 954)
         let utc = try #require(TimeZone(identifier: "UTC"))
         // Every box open: who runs in it, its memory, and how to end them.
         #expect(BoxListRender.text([box], home: "/Users/chris", timeZone: utc) == """
-            ◆ 1 box · 1 running · 2.1 GB
-                ~/code/app   claude · ttys004 · 41 min   2.1 GB
+            ◆ 1 box · 1 running · 1.0 GB in use
+                ~/code/app   claude · ttys004 · 41 min   1.0 GB
                              codex · stepped away (Ctrl-] d)
 
               close: rv box close · one: rv box close ~/code/app · all: rv box close --all

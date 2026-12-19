@@ -645,13 +645,14 @@ struct BoxListTests {
             BoxListing(project: "/Users/chris/code/site", workspace: site, state: .unfinished,
                        lastActive: Date(timeIntervalSince1970: 1_763_510_400), walls: ["cage"]),
             BoxListing(project: "/Users/chris/code/app", workspace: app, state: .open,
-                       lastActive: Date(timeIntervalSince1970: 1_763_769_600), walls: ["cage", "vm"]),
+                       lastActive: Date(timeIntervalSince1970: 1_763_769_600), walls: ["cage", "vm"],
+                       memoryInUseMiB: 954),
             BoxListing(project: "/tmp/try", workspace: stuck, state: .blocked,
                        lastActive: Date(timeIntervalSince1970: 1_763_337_600)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc) == """
-            ◆ 3 boxes · 1 running · 1 didn't end · 2.1 GB
-                ~/code/app    an agent rv can't name   2.1 GB
+            ◆ 3 boxes · 1 running · 1 didn't end · 1.0 GB in use
+                ~/code/app    an agent rv can't name   1.0 GB
               ◐ ~/code/site   didn't end · Nov 19 · work waiting
               ✕ /tmp/try      blocked · Nov 17 · rv doctor
 
@@ -666,19 +667,21 @@ struct BoxListTests {
         let boxes = [
             BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .open,
                        lastActive: now.addingTimeInterval(-60), walls: ["vm"],
-                       running: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], runningNow: 1),
+                       running: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], runningNow: 1,
+                       memoryInUseMiB: 954),
             BoxListing(project: "/Users/chris/qa-pi-4", workspace: UUID(), state: .open,
                        lastActive: now.addingTimeInterval(-3_600), walls: ["vm"],
-                       agents: [.init(agent: "pi", ordinal: 0, branch: nil, detached: false)], runningNow: 0),
+                       agents: [.init(agent: "pi", ordinal: 0, branch: nil, detached: false)], runningNow: 0,
+                       memoryInUseMiB: 1144),
             BoxListing(project: "/Users/chris/qa-pi-3", workspace: UUID(), state: .unfinished,
                        lastActive: now.addingTimeInterval(-7_200), walls: ["vm"]),
             BoxListing(project: "/private/tmp/rv-containment-0F2D/repo/ws", workspace: UUID(), state: .starting,
                        lastActive: now.addingTimeInterval(-9_000)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc, now: now) == """
-            ◆ 3 boxes · 1 running · 2 didn't end · 1 VM on · 4.3 GB
-                ~/rv_test   claude · ttys004 · 41 min   2.1 GB
-              ◐ ~/qa-pi-4   pi · its window closed · Dec 19   2.1 GB
+            ◆ 3 boxes · 1 running · 2 didn't end · 1 VM on · 2.2 GB in use
+                ~/rv_test   claude · ttys004 · 41 min   1.0 GB
+              ◐ ~/qa-pi-4   pi · its window closed · Dec 19   1.2 GB
               ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting
               + 1 test box in a temp folder
 

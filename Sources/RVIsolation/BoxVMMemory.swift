@@ -1,0 +1,121 @@
+import Foundation
+import RVDomain
+import Synchronization
+
+/// What a box VM really holds on the Mac (Lighter rv boxes item 1, approved
+/// 19 Dec 2026), not the 2 GB it is allowed. The VM runs in its own
+/// `com.apple.Virtualization.VirtualMachine` process (parent launchd, same
+/// user), which keeps the box's `projects/<id>/project.ext4` open; its
+/// physical footprint is what `footprint` and Activity Monitor show
+/// (measured: 994 MB codex, 1,253 MB pi). Unknown stays unknown: rv never
+/// prints the allowance in its place.
+public enum BoxVMMemory {
+    static let vmProcessName = "com.apple.Virtualization.VirtualMachine"
+
+    /// The box id a VM disk path names: `…/projects/<id>/project.ext4`.
+    static func boxID(diskPath: String) -> String? {
+        let parts = diskPath.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 3, parts[parts.count - 1] == "project.ext4", parts[parts.count - 3] == "projects"
+        else { return nil }
+        return BoxProjectID(String(parts[parts.count - 2]))?.rawValue
+    }
+
+    /// The box id of a project folder, as the holder names its disks.
+    static func boxID(project: String) -> String? {
+        let canonical = realpath(project, nil).map { pointer -> String in
+            defer { free(pointer) }
+            return String(cString: pointer)
+        } ?? project
+        return BoxProjectIdentity.id(forCanonicalProject: canonical)?.rawValue
+    }
+
+    /// `project`'s box VM's real memory in `inUse` (from ``inUse()``).
+    public static func of(_ project: String, in inUse: [String: Int]) -> Int? {
+        boxID(project: project).flatMap { inUse[$0] }
+    }
+
+    /// MiB from bytes, rounded to the nearest.
+    static func mebibytes(_ bytes: UInt64) -> Int { Int((bytes + (1 << 19)) >> 20) }
+
+    #if os(macOS)
+    /// Each running box VM's real memory in MiB, by box id. Empty when
+    /// none could be read. Read-only, about a tenth of a millisecond a VM.
+    public static func inUse() -> [String: Int] {
+        guard let pids = LibprocProcessTable().userProcesses() else { return [:] }
+        var found: [String: Int] = [:]
+        for pid in pids {
+            guard let path = GatewayBinaryScan.executablePath(pid), path.hasSuffix("/" + vmProcessName),
+                  let id = openDisks(pid).lazy.compactMap(boxID(diskPath:)).first,
+                  let bytes = footprint(pid)
+            else { continue }
+            found[id, default: 0] += mebibytes(bytes)
+        }
+        return found
+    }
+
+    /// The real memory of `project`'s box VM, or nil when it is not
+    /// running or could not be read.
+    public static func inUse(project: String) -> Int? {
+        guard let id = boxID(project: project) else { return nil }
+        return inUse()[id]
+    }
+
+    private static func footprint(_ pid: pid_t) -> UInt64? {
+        var info = rusage_info_v4()
+        return pidRusage(pid, RUSAGE_INFO_V4, &info) == 0 ? info.ri_phys_footprint : nil
+    }
+
+    private static func openDisks(_ pid: pid_t) -> [String] {
+        let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard needed > 0 else { return [] }
+        let stride = MemoryLayout<proc_fdinfo>.stride
+        var fds = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / stride + 16)
+        let filled = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &fds, Int32(fds.count * stride))
+        guard filled > 0 else { return [] }
+        var paths: [String] = []
+        for fd in fds.prefix(Int(filled) / stride) where fd.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+            var vnode = vnode_fdinfowithpath()
+            let size = Int32(MemoryLayout<vnode_fdinfowithpath>.stride)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &vnode, size) == size else { continue }
+            let bytes = Mirror(reflecting: vnode.pvip.vip_path).children.lazy
+                .compactMap { $0.value as? CChar }.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }
+            let path = String(decoding: Array(bytes), as: UTF8.self)
+            if path.hasSuffix("/project.ext4") { paths.append(path) }
+        }
+        return paths
+    }
+
+    /// Reads a running box's VM every few seconds while its agent runs, so
+    /// the receipt can say what stopping it gave back: once the VM stops,
+    /// there is nothing left to read.
+    public final class Sampler: Sendable {
+        private let state = Mutex<(last: Int?, stopped: Bool)>((nil, false))
+
+        public init(project: String, every seconds: Double = 5) {
+            let thread = Thread { [state] in
+                while state.withLock({ $0.stopped }) == false {
+                    if let now = BoxVMMemory.inUse(project: project) { state.withLock { $0.last = now } }
+                    Thread.sleep(forTimeInterval: seconds)
+                }
+            }
+            thread.name = "rv-box-memory"
+            thread.start()
+        }
+
+        /// The last reading; the sampling stops.
+        public func finish() -> Int? {
+            state.withLock { state in
+                state.stopped = true
+                return state.last
+            }
+        }
+    }
+    #endif
+}
+
+#if os(macOS)
+/// `proc_pid_rusage`, whose buffer argument is the rusage struct itself
+/// (libproc types it `rusage_info_t *`).
+@_silgen_name("proc_pid_rusage")
+private func pidRusage(_ pid: Int32, _ flavor: Int32, _ buffer: UnsafeMutableRawPointer) -> Int32
+#endif
