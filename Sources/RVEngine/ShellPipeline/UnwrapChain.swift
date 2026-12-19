@@ -76,8 +76,8 @@ extension ShellPipeline {
 /// of its unwrapped form. A later `bash -c '...'` segment has its payload
 /// masked in the matching view; the unwrapped text carries the real inner
 /// command, so segment parsers see both.
-func chainSegmentView(of command: ShellCommand, viewing shown: ShellCommand? = nil) -> String {
-    let view = Normalize.matchingView(of: (shown ?? command).rawValue).rawValue
+func chainSegmentView(of command: ShellCommand) -> String {
+    let view = Normalize.matchingView(of: command.rawValue).rawValue
     let segments = splitSegments(view)
     guard segments.count > 1 || segments.first != view.trimmingCharacters(in: .whitespacesAndNewlines),
         case .complete(let unwrapped) = unwrapCommand(command),

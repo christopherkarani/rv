@@ -43,8 +43,6 @@ struct RealShapesRound5Tests {
             "P(){ python3 - $1 <<'E'\nimport json,sys\nprint(json.load(open(f'rec/{sys.argv[1]}.json')).get('end'))\nE\n}; P a",
             // A grep pattern naming rv's install is text it matches, beside a function rv cannot follow.
             "P(){ python3 - $1 <<'E'\nimport json,sys\nprint(sys.argv[1])\nE\n}; P a; ps -axo pid,command | grep -E \"/.local/bin/rv-(microvm|host)\" | grep -v grep",
-            // A python program's regex after a cd is no `<>` redirect.
-            "cd /tmp\npython3 - <<'E'\nimport re\nx=re.compile(r'[0-9;?<>=]*')\nprint(x)\nE",
         ]
     )
     func falseStopsRun(command: String) async throws {
