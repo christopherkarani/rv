@@ -470,7 +470,7 @@ public struct DoctorGlanceRenderer: Sendable {
     /// doesn't touch.
     static func leftoverFindings(_ model: DoctorViewModel) -> [Finding] {
         let program = CommandVocabulary.program
-        let vms = vmFindings(model.vmsLeftOn) + unsureVMFindings(model.vmsUnsure)
+        let vms = vmFindings(model.vmsLeftOn) + unsureVMFindings(model.vmsUnsure, unchecked: model.vmsUnchecked)
         guard case .summary(let summary) = model.leftovers else { return vms }
         let hidden = summary.hiddenFolders.map { folder in
             Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers")
@@ -507,21 +507,36 @@ public struct DoctorGlanceRenderer: Sendable {
 
     /// 19 Dec: a box VM with no helper whose own seat list is gone, so rv
     /// can't tell if anyone is in it. Said plainly, never turned off.
-    static func unsureVMFindings(_ vms: [DoctorVMOn]) -> [Finding] {
-        guard vms.isEmpty == false else { return [] }
-        let one = vms.count == 1
-        let mib = vms.compactMap(\.memoryMiB).reduce(0, +)
-        let size = mib > 0 ? ", using up to \(DoctorMemoryWords.memory(mib))" : ""
-        let what = one ? "\(vms[0].place)'s box VM is still on" : "\(vms.count) box VMs are still on"
-        // Only an earlier rv sleeps an idle VM and stops it after a day;
-        // the current one stops it when the last agent leaves.
-        let older = vms.allSatisfy(\.olderRv)
-        var lead = one ? "No box is open there\(size), and rv can't tell if anyone is in it, so it asks before turning it off; its files stay."
-            : "No box is open there\(size), and rv can't tell if anyone is in them, so it asks before turning them off; their files stay."
-        if older { lead += one ? " Left alone, it turns itself off within a day." : " Left alone, they turn themselves off within a day." }
-        var body = BoxHelperWords.wrap(one ? lead : String(lead.dropLast()) + ":", width: bodyWidth)
-        if one == false { body.append("  " + BoxHelperWords.list(vms.map(\.place))) }
-        return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body)]
+    static func unsureVMFindings(_ vms: [DoctorVMOn], unchecked: [DoctorVMOn] = []) -> [Finding] {
+        var out: [Finding] = []
+        func size(_ vms: [DoctorVMOn]) -> String? {
+            let mib = vms.compactMap(\.memoryMiB).reduce(0, +)
+            return mib > 0 ? DoctorMemoryWords.memory(mib) : nil
+        }
+        func what(_ vms: [DoctorVMOn]) -> String {
+            vms.count == 1 ? "\(vms[0].place)'s box VM is still on" : "\(vms.count) box VMs are still on"
+        }
+        if vms.isEmpty == false {
+            let one = vms.count == 1
+            let using = size(vms).map { ", but \(one ? "it's" : "they're") still using up to \($0)" } ?? ""
+            let lead = "No box is open there\(using). "
+                + (one ? "rv can't tell if anyone is in it, so it asks before turning it off; its files stay."
+                    : "rv can't tell if anyone is in them, so it asks about each before turning it off; their files stay:")
+            var body = BoxHelperWords.wrap(lead, width: bodyWidth)
+            if one == false { body.append("  " + BoxHelperWords.list(vms.map(\.place))) }
+            out.append(Finding(fail: false, what: what(vms), detail: nil, fix: nil, body: body))
+        }
+        if unchecked.isEmpty == false {
+            let one = unchecked.count == 1
+            let using = size(unchecked).map { " \(one ? "It's" : "They're") using up to \($0)." } ?? ""
+            let lead = "rv couldn't read everything it needs to check \(one ? "it" : "them"), so it leaves \(one ? "it" : "them") alone.\(using)"
+                + (one ? "" : ":")
+            var body = BoxHelperWords.wrap(lead, width: bodyWidth)
+            if one == false { body.append("  " + BoxHelperWords.list(unchecked.map(\.place))) }
+            body += BoxHelperWords.wrap("See what rv could read:", width: bodyWidth)
+            out.append(Finding(fail: false, what: what(unchecked), detail: nil, fix: "\(CommandVocabulary.program) doctor --details", body: body))
+        }
+        return out
     }
 
     /// Folders rv set aside for a box that is gone (N20): said once. Those

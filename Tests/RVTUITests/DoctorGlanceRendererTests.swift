@@ -373,17 +373,23 @@ struct DoctorGlanceBoxHelperTests {
 
     /// 19 Dec: a VM whose seat list is gone is said plainly, never turned off.
     @Test func aVMRvCantReadIsSaidNotTurnedOff() {
+        /// The finding's words as one line, wrap indents folded.
+        func prose(_ lines: [String]) -> String {
+            lines.joined(separator: " ").split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        }
         var model = DoctorGlanceRendererTests.healthy
         model.boxHelpers = .checked([], unreadable: 0)
         model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0))
         model.vmsOn = [DoctorVMOn(place: "rv_test", path: "~/rv_test", memoryMiB: 2048, empty: false, olderRv: true)]
         #expect(model.vmsLeftOn.isEmpty)
         #expect(model.vmsUnsure.map(\.place) == ["rv_test"])
+        #expect(model.vmsUnchecked.isEmpty)
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
-        let text = lines.joined(separator: " ")
+        let text = prose(lines)
         #expect(lines.contains("  ◐ rv_test's box VM is still on"))
-        #expect(text.contains("can't tell if anyone is in it"))
-        #expect(text.contains("within a day"))
+        #expect(text.contains("No box is open there, but it's still using up to 2 GB. rv can't tell if anyone is in it, so it asks before turning it off; its files stay."))
+        // Which rv started a VM can't be told yet, so no "within a day".
+        #expect(text.contains("within a day") == false)
         #expect(lines.contains { $0.contains("nobody in it") } == false)
         // Never in the one yes: its own [y/N] question.
         let plan = DoctorRepairPlan.plan(model)
@@ -392,22 +398,34 @@ struct DoctorGlanceBoxHelperTests {
         #expect(DoctorRepair.acceptsOnlyYes("") == false)
         #expect(DoctorRepair.acceptsOnlyYes("y"))
         #expect(BoxHelperWords.closeVMQuestion(["rv_test"]) == "Turn off rv_test's box VM? If anyone is in it, they stop; its files stay")
-        // Only an earlier rv's VM turns itself off within a day.
-        model.vmsOn[0].olderRv = false
-        let current = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).joined(separator: " ")
-        #expect(current.contains("within a day") == false)
         // --details lists every VM still on (it said "none running").
         model.vmsOn[0].since = "03:11"
         let details = DoctorRenderer().render(model, palette: colorOffPalette)
         #expect(details.contains { $0.contains("Box VMs") })
         #expect(details.contains { $0.contains("~/rv_test") && $0.contains("can't tell if anyone is in it") })
         #expect(details.contains { $0.contains("up to 2 GB · on since 03:11") })
+        // A damaged box log may hide an unfinished run: no question, said why.
+        var unread = DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0)
+        unread.runsKnown = false
+        model.leftovers = .summary(unread)
+        #expect(model.vmsUnsure.isEmpty)
+        #expect(model.vmsUnchecked.map(\.place) == ["rv_test"])
+        #expect(DoctorRepairPlan.plan(model)?.closeVMs.isEmpty != false)
+        let unchecked = prose(DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette))
+        #expect(unchecked.contains("rv couldn't read everything it needs to check it, so it leaves it alone."))
+        #expect(unchecked.contains("No box is open there") == false)
+        // A process rv couldn't read may be its helper: the same.
+        model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0))
+        model.boxHelpers = .checked([], unreadable: 1)
+        #expect(model.vmsUnsure.isEmpty)
+        #expect(model.vmsUnchecked.map(\.place) == ["rv_test"])
         // Its own box's helper still runs: that is an open box, not a finding.
         model.boxHelpers = .checked([DoctorBoxHelper(facts: BoxHelperFacts(
             pid: 1, startSeconds: 1, executablePath: "/usr/local/lib/rv/rv-workspace-host",
             replacedSinceLaunch: false, signatureInvalid: false, otherInstall: false, attached: true),
             place: "rv_test")], unreadable: 0)
         #expect(model.vmsUnsure.isEmpty)
+        #expect(model.vmsUnchecked.isEmpty)
     }
 
     /// 19 Dec, build 9 on Chris's Mac: closing three boxes reprinted the

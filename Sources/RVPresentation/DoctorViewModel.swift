@@ -489,14 +489,38 @@ extension DoctorViewModel {
         return vmsOn.filter { $0.empty && claimed.contains($0.place) == false }
     }
 
-    /// Micro-VMs on with no box helper and no unfinished run that rv can't
-    /// turn off: its seat list is gone or unclear, so it can't tell if
-    /// anyone is in one. Said, never touched.
+    /// Whether doctor read everything a VM's fate depends on: every
+    /// process (no helper hidden), every helper's folder, and a whole box
+    /// log (no unfinished run hidden).
+    var vmCheckComplete: Bool {
+        guard case .checked(let helpers, let unreadable) = boxHelpers, unreadable == 0,
+              helpers.allSatisfy({ $0.place != nil }),
+              case .summary(let summary) = leftovers, summary.runsKnown
+        else { return false }
+        return true
+    }
+
+    /// Micro-VMs on with no box helper and no unfinished run, all of that
+    /// read in full, whose own seat list is gone or unclear: rv can't tell
+    /// if anyone is in one, so the person is asked (default no).
     public var vmsUnsure: [DoctorVMOn] {
-        guard case .checked(let helpers, _) = boxHelpers else { return [] }
-        var claimed = Set(helpers.compactMap(\.place)).union(vmsLeftOn.map(\.place))
+        guard vmCheckComplete else { return [] }
+        return vmsOn.filter { unclaimed($0) && $0.empty == false }
+    }
+
+    /// Micro-VMs no known box or run claims when doctor could not read
+    /// everything (a process, a helper's folder, the box log): said, left
+    /// alone, never asked about.
+    public var vmsUnchecked: [DoctorVMOn] {
+        guard vmCheckComplete == false, case .checked = boxHelpers else { return [] }
+        return vmsOn.filter(unclaimed)
+    }
+
+    private func unclaimed(_ vm: DoctorVMOn) -> Bool {
+        var claimed = Set(vmsLeftOn.map(\.place))
+        if case .checked(let helpers, _) = boxHelpers { claimed.formUnion(helpers.compactMap(\.place)) }
         if case .summary(let summary) = leftovers { claimed.formUnion(summary.unfinished.map(\.place)) }
-        return vmsOn.filter { claimed.contains($0.place) == false }
+        return claimed.contains(vm.place) == false
     }
 
     /// Micro-VMs on beside a run that never finished.

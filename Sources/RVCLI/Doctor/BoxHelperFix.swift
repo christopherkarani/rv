@@ -190,7 +190,12 @@ enum BoxHelperFix {
         let started = ContinuousClock.now
         let spinner = InkSpinner.start(
             vms.count == 1 ? "Turning off 1 box VM…" : "Turning off \(vms.count) box VMs…", palette: palette)
-        let stopped = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace, askedPerson: askedPerson) }
+        // A yes without a seat list: the box log is read again first, so a
+        // run that never finished is never stopped behind the question.
+        let logWhole = askedPerson == false || WorkspaceHosts.lifecycleLogReadable()
+        let stopped = logWhole
+            ? vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace, askedPerson: askedPerson) }
+            : []
         spinner.stop()
         let parts = started.duration(to: .now).components
         let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18

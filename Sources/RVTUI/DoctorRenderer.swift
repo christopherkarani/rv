@@ -320,6 +320,7 @@ public struct DoctorRenderer: FrameRenderer {
         guard model.vmsOn.isEmpty == false else { return [] }
         let leftOn = Set(model.vmsLeftOn.map(\.pid))
         let unsure = Set(model.vmsUnsure.map(\.pid))
+        let unchecked = Set(model.vmsUnchecked.map(\.pid))
         let withRuns = Set(model.vmsWithUnfinishedRuns.map(\.pid))
         var lines = ["", heading("Box VMs", palette: palette)]
         for vm in model.vmsOn {
@@ -329,6 +330,7 @@ public struct DoctorRenderer: FrameRenderer {
             if leftOn.contains(vm.pid) { state = "nobody in it · rv turns it off" }
             else if withRuns.contains(vm.pid) { state = "its run never finished · left to that run" }
             else if unsure.contains(vm.pid) { state = "no box open · rv can't tell if anyone is in it" }
+            else if unchecked.contains(vm.pid) { state = "rv couldn't check it fully · left alone" }
             else { state = "its box is open" }
             lines.append("•  \(paint(vm.path, slot: palette.fact, reset: palette.reset))  \(paint(state, slot: palette.silver, reset: palette.reset))")
             if facts.isEmpty == false {

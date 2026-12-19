@@ -95,11 +95,12 @@ struct Doctor: AsyncParsableCommand {
             }
             // A box VM rv can't tell is empty: its own question, default
             // no. Anyone in it is stopped; its files stay.
-            if plan.closeVMs.isEmpty == false {
-                CommandContext.writeStderr(Self.closeVMQuestion(plan.closeVMs, palette: palette))
+            // One question for each, so the person picks which.
+            for vm in plan.closeVMs {
+                CommandContext.writeStderr(Self.closeVMQuestion([vm], palette: palette))
                 if DoctorRepair.acceptsOnlyYes(readLine()) {
                     CommandContext.writeStderr("\n")
-                    BoxHelperFix.stopVMs(plan.closeVMs, palette: palette, askedPerson: true)
+                    BoxHelperFix.stopVMs([vm], palette: palette, askedPerson: true)
                     ran = true
                 }
             }
