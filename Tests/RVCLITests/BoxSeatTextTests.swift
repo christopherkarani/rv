@@ -18,7 +18,7 @@ struct BoxSeatTextTests {
             running: [
                 .init(agent: "claude", place: "ttys004", seconds: 41 * 60),
                 .init(agent: "codex", place: "stepped away (Ctrl-] d)", seconds: nil),
-            ], memoryInUseMiB: 954)
+            ], memoryInUseMiB: 1024)
         let utc = try #require(TimeZone(identifier: "UTC"))
         // Every box open: who runs in it, its memory, and how to end them.
         #expect(BoxListRender.text([box], home: "/Users/chris", timeZone: utc) == """
