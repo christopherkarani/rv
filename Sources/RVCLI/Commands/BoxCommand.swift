@@ -102,7 +102,7 @@ struct BoxCommand: AsyncParsableCommand {
                 _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
                 return
             }
-            try BoxDoneRun.run()
+            try BoxEnd.endNow(all: words.contains("--all"))
         case .defaultSwitch(let request):
             if words.contains(where: { $0 == "--help" || $0 == "-h" }) {
                 _ = HelpDispatch.tryEmit(arguments: ["box", "--help"])
@@ -251,6 +251,13 @@ enum BoxRun {
         let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
         if case .frontDoor = presentation { steps.showHeader() }
+        #if os(macOS)
+        // Leftovers from an older rv go first, with one row (choice 8).
+        if let tidied = BoxEnd.tidyAtStart(home: surroundings.home) {
+            steps.expand()
+            steps.done("Tidied", tidied, seconds: nil)
+        }
+        #endif
         let boxWord = BoxStartLine.wallWord(launch.wall)
         // The Box row spins from here: a quick image check is part of the
         // start; a download or unpack gets its own row first.
@@ -310,6 +317,9 @@ enum BoxRun {
                 try refuse(refusal)
             }
         }
+        // Agents already in this box: the Ready row names them (choice 11).
+        let alreadyIn = seatConfig.map { BoxSeatFlow.alreadyIn(project: launch.project, configDirectory: $0) } ?? []
+        let joinedBranch = Locked<String?>(nil)
         // `rv claude` offered it already, before wiring the profile.
         if offerSignIn, let rvHome = CLIProcess.home() {
             line.pause()
@@ -339,9 +349,8 @@ enum BoxRun {
                     writeStderr(line + "\n")
                 }
             }
-            let resume = resumeHint.map { BoxPlan.resumeCommand(sessionID: $0.sessionID) }
             let atTerminal = isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
-            // OpenCode's run receipt first, then the review, then its hints.
+            // OpenCode's run receipt first, then the box's end, then its hints.
             let receipt = launch.agentName.flatMap(BoxAgentLogin.init(agentName:)) == .opencode && atTerminal
                 ? OpenCodeReceiptScreen(ink: Ink(BoxInk.palette(isTerminal: true, environment: CLIProcess.environment())))
                 : nil
@@ -352,16 +361,13 @@ enum BoxRun {
                 print(lines.joined(separator: "\n"))
             }
             defer { if let receipt { print(receipt.hints().joined(separator: "\n")) } }
-            guard atTerminal, BoxDefaultSetting.isOn(home: CLIProcess.home()) else {
-                writeStderr(BoxPlan.exitLine(
-                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
-                return
-            }
-            if let resume {
-                writeStderr(BoxPlan.resumeLine(
-                    project: launch.project, workingDirectory: workingDirectory, home: home, resume: resume))
-            }
-            try BoxDoneRun.run(agent: launch.agentName, project: launch.project)
+            // The box ends when its last agent does: the work lands, the box
+            // stops, a short receipt (approved 19 Dec 2026).
+            #if os(macOS)
+            BoxEnd.afterAgent(BoxEnd.Session(
+                project: launch.project, agent: launch.agentName, startedAt: launchedAt,
+                memoryMiB: launch.wall == .linux ? microVM?.memoryMiB : nil, home: home, resume: resumeHint))
+            #endif
         }
         let boxStarted = boxBegan
         line.resume()
@@ -377,7 +383,8 @@ enum BoxRun {
         // `wait` is the session's hold: the agent's first screen waits
         // behind Ready while its output is still read.
         func frontDoorReady(wait: (Double) -> Void) {
-            guard case .frontDoor(let firstStart, let summary) = presentation else { return }
+            guard case .frontDoor(let firstStart, var summary) = presentation else { return }
+            summary?.sharing = BoxStartLine.sharing(others: alreadyIn, branch: joinedBranch.value)
             var next: String?
             if case .none(let command) = launch.keys { next = command }
             guard let summary, verbose == false else {
@@ -420,6 +427,12 @@ enum BoxRun {
             steps.update("Box", BoxImageAgain.slowLaunchRow(boxWord))
         }
         defer { launchDone.set(true) }
+        // Who works in which box, for the lines that name the agents still there.
+        let runNotes = passwdHome().map { BoxRunNotes(configDirectory: RVPolicyPaths.configDirectory(home: $0)) }
+        runNotes?.write(BoxRunNote(
+            project: launch.project, agent: launch.agentName ?? "box", pid: getpid(),
+            tty: ttyname(STDIN_FILENO).map { (String(cString: $0) as NSString).lastPathComponent }, startedAt: launchedAt))
+        defer { runNotes?.remove(pid: getpid()) }
         do {
             // The ✓ lines wait for the host's launch, so a refused launch
             // never shows them above its ✕.
@@ -448,6 +461,10 @@ enum BoxRun {
                 // in on a first start is its own step beside the Box row,
                 // anything else is one ◐ line above them (raw mode: "\r\n").
                 onStartNote: { note in
+                    if let branch = BoxSeatLines.joinedBranch(note) {
+                        joinedBranch.set(branch)
+                        return
+                    }
                     switch BoxStartNoteWords.said(DisplayedText.field(note)) {
                     case .spinner:
                         steps.expand()
@@ -595,11 +612,15 @@ enum BoxRun {
             case .blocked: state = .blocked
             case .absent, .unsupported: return nil
             }
+            let configDirectory = RVPolicyPaths.configDirectory(home: home)
+            let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: found.project)?.seats ?? []
+            let now = Date()
+            let running = BoxRunNotes(configDirectory: configDirectory).live(in: found.project).map {
+                BoxEndRender.Other(agent: $0.agent, place: $0.tty, seconds: now.timeIntervalSince($0.startedAt))
+            } + seats.filter(\.detached).map { BoxEndRender.Other(agent: $0.agent, place: "stepped away (Ctrl-] d)", seconds: nil) }
             return BoxListing(
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
-                walls: BoxListRender.walls(for: workspace, runtimes: runtimes),
-                agents: BoxSharedBox.roster(
-                    configDirectory: RVPolicyPaths.configDirectory(home: home), project: found.project)?.seats ?? [])
+                walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running)
         }
     }
 

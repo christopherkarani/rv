@@ -703,35 +703,16 @@ enum BoxPlan {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// After the runtime exits: its writes are still on the volume, and
-    /// `rv box done` reviews them on the way home. It finds the box from
-    /// anywhere in the project, as `rv box` did.
-    /// `resume` is the boxed way back into the agent's session, for a box
-    /// whose home outlives the run; it stands in for the agent's own exit
-    /// hint, whose command would run unboxed on the Mac.
-    static func exitLine(project: String, workingDirectory: String, home: String?, resume: String? = nil) -> String {
-        let here = cdPrefix(project: project, workingDirectory: workingDirectory, home: home)
-        let lines = "  \(Glyph.next.rawValue) bring it home: \(here)rv box done\n"
-        guard let resume else { return lines }
-        return lines + resumeLine(project: project, workingDirectory: workingDirectory, home: home, resume: resume)
-    }
-
-    /// The resume line alone, above the review `rv box done` opens.
-    static func resumeLine(project: String, workingDirectory: String, home: String?, resume: String) -> String {
-        let here = cdPrefix(project: project, workingDirectory: workingDirectory, home: home)
-        return "  \(Glyph.next.rawValue) pick it up again: \(here)\(resume)\n"
-    }
-
-    private static func cdPrefix(project: String, workingDirectory: String, home: String?) -> String {
-        let inside = normalized(workingDirectory) == project || isInside(workingDirectory, project)
-        return inside ? "" : "cd \(shellPath(project, home: home)) && "
-    }
-
-    /// Whether `agent` gets a boxed resume line: Claude in the micro-VM,
+    /// Whether `agent` gets a boxed resume line: Claude or Codex in the micro-VM,
     /// whose home disk keeps its sessions between runs. The cage's private
     /// home is removed when the run ends, so there is nothing to resume there.
     static func offersResume(agentName: String?, wall: BoxWall) -> Bool {
-        agentName == "claude" && wall == .linux
+        (agentName == "claude" || agentName == "codex") && wall == .linux
+    }
+
+    /// `rv codex resume <id>`: Codex's own session, boxed.
+    static func codexResumeCommand(sessionID: String) -> String {
+        "rv codex resume \(sessionID)"
     }
 
     /// The boxed resume: the session Claude's own exit lines named, or

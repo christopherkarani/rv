@@ -12,12 +12,13 @@ import Synchronization
 /// socket (``BoxHolderPaths``). Every agent in the project runs in this one
 /// VM. The VM boots on the first agent and is shared by the agents that
 /// join while it runs; when the last session ends the project tree is left
-/// for rv to bring home and the VM stays warm with its relays to the Mac
-/// shut (``BoxWarmHolder/lingers``), so the next run with the same rv ports
-/// (``BoxWarmPorts``) starts with no boot. It sleeps when idle, and stops
-/// (the holder exits with it) after a day asleep. A run that brings other
-/// ports joins a busy VM on a spare relay lane (``BoxSeatLanes``); an idle
-/// one boots again on that run's relays. The disks persist either way.
+/// for rv to bring home and the VM stops, and the holder exits with it
+/// (19 Dec 2026: nothing of a box stays on after its last agent; it used to
+/// linger warm, then asleep for a day, holding its memory). A run that
+/// brings other ports joins a busy VM on a spare relay lane
+/// (``BoxSeatLanes``). The disks persist. SIGTERM (`rv box done` ending a
+/// box with an agent stepped away) ends every agent the normal way, its
+/// work exported first, then stops.
 ///
 /// The run keeps the owner's terminal: input, output, size and signals
 /// travel as ``BoxAttachFrame``s, so this process never holds a descriptor
@@ -25,7 +26,7 @@ import Synchronization
 /// detach keys leave one running.
 actor BoxHolder {
     private let options: BoxHoldOptions
-    private var core = BoxWarmHolder(lingers: true)
+    private var core = BoxWarmHolder(lingers: false)
     private var machine: BoxMachine?
     private var booting: Task<BoxMachine, Error>?
     private var sessions: [Int: BoxSession] = [:]
@@ -245,6 +246,27 @@ actor BoxHolder {
         }
     }
 
+    /// Ends every agent as a closed terminal would (SIGHUP, then SIGKILL
+    /// after three seconds): each exits the normal way, its tree exported
+    /// for rv to bring home, and the last one stops the VM. Stops anyway
+    /// after twenty seconds.
+    func endAll() async {
+        let processes = sessions.values.compactMap(\.process)
+        guard processes.isEmpty == false else {
+            await shutdown()
+            return
+        }
+        for process in processes {
+            try? await process.kill(Signal(rawValue: SIGHUP))
+        }
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            for process in processes { try? await process.kill(Signal(rawValue: SIGKILL)) }
+            try? await Task.sleep(for: .seconds(17))
+            await self.shutdown()
+        }
+    }
+
     /// Stops everything and lets the holder exit.
     func shutdown() async {
         timer?.cancel()
@@ -334,10 +356,8 @@ actor BoxHolder {
         let home = BoxAgentSeat.homeDirectory(home: machine.plan.home, seat: name)
         // Its own home either way: the staged files name its own rv services.
         seats[id, default: Seat()].home = home
-        guard await machine.prepareSeat(directory, branch: branch, home: home) else {
-            connection.note(BoxSeatLines.sharedTree)
-            return options.project
-        }
+        // No git: it shares the project's files; rv's Ready row says so.
+        guard await machine.prepareSeat(directory, branch: branch, home: home) else { return options.project }
         seats[id, default: Seat()].worktree = (directory: directory, name: name, branch: branch)
         connection.note(BoxSeatLines.joined(branch: branch))
         return directory
@@ -900,8 +920,8 @@ struct BoxHolderMain {
         let signals = AsyncSignalHandler.create(notify: [SIGTERM, SIGINT, SIGHUP])
         let stream = signals.signals
         let watcher = Task {
-            for await _ in stream {
-                await holder.shutdown()
+            for await number in stream {
+                if number == SIGTERM { await holder.endAll() } else { await holder.shutdown() }
                 return
             }
         }

@@ -6,14 +6,6 @@ import Testing
 /// `rv box list` and the start of a second agent in a shared box.
 @Suite("Shared box: list and questions")
 struct BoxSeatTextTests {
-    @Test("only y or yes shares the tree; no answer is no")
-    func answers() {
-        #expect(BoxSeatText.isYes("y") && BoxSeatText.isYes(" YES "))
-        #expect(!BoxSeatText.isYes(nil) && !BoxSeatText.isYes("") && !BoxSeatText.isYes("n") && !BoxSeatText.isYes("yep"))
-        #expect(BoxSeatText.sharedTreeQuestion(running: 1).contains("Parallel agents need git"))
-        #expect(BoxSeatText.sharedTreeRefusal.text.contains("git init"))
-    }
-
     @Test("each agent in a box is a row under it")
     func listRows() throws {
         let box = BoxListing(
@@ -22,13 +14,18 @@ struct BoxSeatTextTests {
             agents: [
                 .init(agent: "claude", ordinal: 0, branch: nil, detached: false),
                 .init(agent: "codex", ordinal: 1, branch: "rv/codex-1", detached: true),
+            ],
+            running: [
+                .init(agent: "claude", place: "ttys004", seconds: 41 * 60),
+                .init(agent: "codex", place: "stepped away (Ctrl-] d)", seconds: nil),
             ])
         let utc = try #require(TimeZone(identifier: "UTC"))
+        // Every box open: who runs in it, its memory, and how to end them.
         #expect(BoxListRender.text([box], home: "/Users/chris", timeZone: utc) == """
-            ◆ rv · 1 box
-              ✓ ~/code/app   open · vm · Nov 22
-                · claude · project tree
-                · codex · worktree rv/codex-1 · detached
+            ◆ 1 box running · 2.1 GB
+              ~/code/app   claude · ttys004 · 41 min   2.1 GB
+                           codex · stepped away (Ctrl-] d)
+              end one: cd there && rv box done · end all: rv box done --all
 
             """)
         let json = try RobotJSON.encode(BoxListRender.document([box]), options: .compactISO8601)

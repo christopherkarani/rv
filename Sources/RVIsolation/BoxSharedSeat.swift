@@ -267,9 +267,14 @@ package enum BoxSeatLines {
     /// The joining agent's start line.
     package static func joined(branch: String) -> String { "joined · worktree \(branch)" }
 
-    /// A joining agent in a project that is not a git repository.
-    package static let sharedTree =
-        "joined · shared tree: parallel agents need git for their own worktrees, so this one works in the same files as the others"
+    /// The branch a `joined` line names; the Ready row says it instead.
+    package static func joinedBranch(_ line: String) -> String? {
+        let prefix = "joined · worktree "
+        guard line.hasPrefix(prefix) else { return nil }
+        var branch = Substring(line.dropFirst(prefix.count))
+        while let last = branch.last, last.isWhitespace { branch = branch.dropLast() }
+        return BoxAgentSeat.isSeatBranch(String(branch)) ? String(branch) : nil
+    }
 
     /// Lines the run prints as they are, without its own prefix.
     package static func isStartLine(_ line: String) -> Bool { line.hasPrefix("joined · ") }

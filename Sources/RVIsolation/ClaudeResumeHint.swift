@@ -9,9 +9,18 @@ import Foundation
 /// current line while it could still be that header, and the line under a
 /// header until it ends; ``drain()`` hands them back when output pauses or
 /// the run ends, so a held line is late by one pause at most.
+///
+/// Codex's exit lines get the same treatment (19 Dec 2026, box ending
+/// choice 11): `Token usage: total=…` becomes the receipt's tokens and
+/// `To continue this session, run codex resume <id>` becomes
+/// `rv codex resume <id>`.
 public struct ClaudeResumeHint: Sendable, Equatable {
     /// The session Claude's dropped lines named; nil until they come.
     public private(set) var sessionID: String?
+    /// The session Codex's dropped lines named.
+    public private(set) var codexSessionID: String?
+    /// The run's total tokens, when the agent printed them.
+    public private(set) var tokens: Int?
     /// A complete header line, held until the line under it shows whether
     /// it is Claude's resume command.
     private var header: Data?
@@ -19,6 +28,9 @@ public struct ClaudeResumeHint: Sendable, Equatable {
     private var line = Data()
 
     static let headerText = "Resume this session with:"
+    static let codexHeaderText = "To continue this session, run:"
+    /// Codex's one-line exit lines, held whole until they end.
+    static let codexLines = ["Token usage:", "To continue this session, run", "Or run codex resume"]
     /// Longer than any resume command; past it the held lines go out as they are.
     static let maxHeld = 4096
 
@@ -64,14 +76,48 @@ public struct ClaudeResumeHint: Sendable, Equatable {
                 sessionID = id
                 return Data()
             }
+            if let id = Self.codexSession(complete) {
+                codexSessionID = id
+                return Data()
+            }
             // Not Claude's command after all: both lines go out.
             return held + take(complete)
         }
-        if Self.text(complete) == Self.headerText {
+        let shown = Self.text(complete)
+        if shown == Self.headerText || shown == Self.codexHeaderText {
             header = complete
             return Data()
         }
+        if shown.hasPrefix("Token usage:"), let total = Self.total(shown) {
+            tokens = total
+            return Data()
+        }
+        if shown.hasPrefix("To continue this session, run"), let id = Self.codexSession(complete) {
+            codexSessionID = codexSessionID ?? id
+            return Data()
+        }
+        // Codex's other unboxed way back; rv's line names the boxed one.
+        if shown.hasPrefix("Or run codex resume") { return Data() }
         return complete
+    }
+
+    /// The id in `codex resume <id>`, anywhere on the line.
+    static func codexSession(_ line: Data) -> String? {
+        let words = text(line).split(whereSeparator: \.isWhitespace).map(String.init)
+        for index in words.indices.dropLast(2)
+        where (words[index] as NSString).lastPathComponent == "codex" && words[index + 1] == "resume" {
+            let value = words[index + 2].trimmingCharacters(in: CharacterSet(charactersIn: "`'\".,"))
+            if let id = UUID(uuidString: value) { return id.uuidString.lowercased() }
+        }
+        return nil
+    }
+
+    /// `total=46,612` (or `total: 46612`) in Codex's token line.
+    static func total(_ shown: String) -> Int? {
+        guard let range = shown.range(of: "total") else { return nil }
+        let digits = shown[range.upperBound...].drop { $0 == "=" || $0 == ":" || $0 == " " }
+            .prefix { $0.isNumber || $0 == "," }.filter(\.isNumber)
+        return Int(digits)
     }
 
     /// The id in `claude … --resume <id>` (or `-r <id>`).
@@ -95,7 +141,9 @@ public struct ClaudeResumeHint: Sendable, Equatable {
     /// An unfinished line that may still turn into the header.
     static func couldBeHeader(_ partial: Data) -> Bool {
         let shown = text(partial)
-        return shown.isEmpty == false && headerText.hasPrefix(shown)
+        guard shown.isEmpty == false else { return false }
+        if headerText.hasPrefix(shown) || codexHeaderText.hasPrefix(shown) { return true }
+        return codexLines.contains { $0.hasPrefix(shown) || shown.hasPrefix($0) }
     }
 
     /// A line as it reads on screen: escape sequences and line ends removed,

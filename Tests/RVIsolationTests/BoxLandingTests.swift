@@ -1,0 +1,223 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+import Foundation
+import Synchronization
+import Testing
+@testable import RVIsolation
+
+/// The box ends when its agent does (19 Dec 2026): its work lands with no
+/// question, files that would run on the Mac wait for a yes, and `rv undo`
+/// takes the whole landing back. Real folders; a closure stands in for the
+/// host's close.
+@Suite("A box's work lands when it ends")
+struct BoxLandingTests {
+    final class World: Sendable {
+        let root: URL
+        let start: Date
+        let snapshot: BoxSnapshot
+        private let closes = Mutex(0)
+        var closed: Int { closes.withLock { $0 } }
+        var saved: String { root.appendingPathComponent("code/.rv-saved-0123456789ab").path }
+        var box: String { root.appendingPathComponent("code/app").path }
+        var config: URL { root.appendingPathComponent("config", isDirectory: true) }
+
+        init(original: [String: String], agent: [String: String?]) throws {
+            root = FileManager.default.temporaryDirectory
+                .appendingPathComponent("rv-box-landing-\(UUID().uuidString)", isDirectory: true)
+            let saved = root.appendingPathComponent("code/.rv-saved-0123456789ab").path
+            let box = root.appendingPathComponent("code/app").path
+            for directory in [saved, box] {
+                try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
+                for (path, text) in original { try Self.put(text, at: directory + "/" + path) }
+            }
+            var stamps: [String: BoxInodeStamp] = [:]
+            for relative in FileManager.default.subpaths(atPath: saved) ?? [] {
+                var info = stat()
+                guard lstat(saved + "/" + relative, &info) == 0 else { continue }
+                let kind: BoxInodeStamp.Kind = info.st_mode & S_IFMT == S_IFDIR ? .directory : .regular
+                stamps[relative] = BoxInodeStamp(
+                    device: UInt64(info.st_dev), inode: UInt64(info.st_ino), links: UInt64(info.st_nlink), kind: kind)
+            }
+            snapshot = BoxSnapshot(stamps: stamps)
+            Thread.sleep(forTimeInterval: 0.05)
+            start = Date()
+            Thread.sleep(forTimeInterval: 0.05)
+            for (path, text) in agent { try Self.put(text, at: box + "/" + path) }
+        }
+
+        deinit { try? FileManager.default.removeItem(at: root) }
+
+        static func put(_ text: String?, at path: String) throws {
+            guard let text else {
+                try FileManager.default.removeItem(atPath: path)
+                return
+            }
+            try FileManager.default.createDirectory(
+                atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: URL(fileURLWithPath: path))
+        }
+
+        func read(_ relative: String) -> String? {
+            FileManager.default.contents(atPath: box + "/" + relative).map { String(decoding: $0, as: UTF8.self) }
+        }
+
+        var log: BoxLandingLog { BoxLandingLog(configDirectory: config) }
+        var trash: BoxTrash { BoxTrash(configDirectory: config) }
+
+        func machine(running: Int = 0, letIn: Set<String> = []) -> BoxLandingMachine {
+            var savedInfo = stat()
+            var boxInfo = stat()
+            lstat(saved, &savedInfo)
+            stat(box, &boxInfo)
+            let source = BoxHomecomingSource(
+                project: box, savedRoot: saved, startedAt: start,
+                saved: (UInt64(savedInfo.st_dev), UInt64(savedInfo.st_ino)),
+                volumeDevice: UInt64(boxInfo.st_dev), snapshot: snapshot)
+            return BoxLandingMachine(
+                source: source, boxRoot: box, trash: trash, log: log, agent: "codex", by: .you, now: Date.init,
+                stillRunning: { running }, letIn: { holds in Set(holds.map(\.relative)).intersection(letIn) },
+                close: { [self] in
+                    closes.withLock { $0 += 1 }
+                    return nil
+                })
+        }
+    }
+
+    @Test("everything the agent changed lands, with no question, and the box closes")
+    func landsEverything() throws {
+        let world = try World(original: ["a.txt": "one\n", "gone.txt": "bye\n"], agent: [
+            "a.txt": "two\nthree\n", "b.txt": "new\n", "gone.txt": nil,
+        ])
+        let outcome = BoxLanding.run(world.machine())
+        guard case .landed(let record, _) = outcome else {
+            Issue.record("expected a landing, got \(outcome)")
+            return
+        }
+        #expect(world.closed == 1)
+        #expect(record.files == 3)
+        #expect(record.agent == "codex" && record.by == .you && record.seen)
+        #expect(record.undo != nil)
+        #expect(world.read("a.txt") == "two\nthree\n" && world.read("b.txt") == "new\n" && world.read("gone.txt") == nil)
+        #expect(world.log.records() == [record])
+    }
+
+    @Test("nothing lands while another agent still works in the box")
+    func stillRunning() throws {
+        let world = try World(original: ["a.txt": "one\n"], agent: ["a.txt": "two\n"])
+        #expect(BoxLanding.run(world.machine(running: 1)) == .stillRunning(1))
+        #expect(world.closed == 0)
+        #expect(world.log.records().isEmpty)
+    }
+
+    @Test("a file that would run on the Mac is held unless let in")
+    func holdsRunOnMacFiles() throws {
+        let world = try World(original: ["a.txt": "one\n"], agent: ["a.txt": "two\n", ".envrc": "export X=1\n"])
+        let outcome = BoxLanding.run(world.machine())
+        guard case .landed(let record, _) = outcome else {
+            Issue.record("expected a landing, got \(outcome)")
+            return
+        }
+        #expect(record.held == [".envrc"])
+        #expect(record.heldIn != nil)
+        #expect(world.read(".envrc") == nil)
+        #expect(world.read("a.txt") == "two\n")
+
+        let again = try World(original: ["a.txt": "one\n"], agent: [".envrc": "export X=1\n"])
+        guard case .landed(let letIn, _) = BoxLanding.run(again.machine(letIn: [".envrc"])) else {
+            Issue.record("expected a landing")
+            return
+        }
+        #expect(letIn.held.isEmpty)
+        #expect(again.read(".envrc") == "export X=1\n")
+    }
+
+    @Test("rv undo puts the project back as it was before the landing")
+    func undoTakesItBack() throws {
+        let world = try World(original: ["a.txt": "one\n", "gone.txt": "bye\n"], agent: [
+            "a.txt": "two\n", "new/b.txt": "new\n", "gone.txt": nil,
+        ])
+        let outcome = BoxLanding.run(world.machine())
+        guard case .landed(let record, _) = outcome else {
+            Issue.record("expected a landing, got \(outcome)")
+            return
+        }
+        #expect(BoxLandingUndo.files(record) == ["a.txt", "gone.txt", "new/b.txt"])
+        guard case .undone(let files, let trash) = BoxLandingUndo.undo(record, trash: world.trash, log: world.log, now: Date())
+        else {
+            Issue.record("expected the landing undone")
+            return
+        }
+        #expect(files == 3)
+        #expect(trash != nil)
+        #expect(world.read("a.txt") == "one\n" && world.read("gone.txt") == "bye\n" && world.read("new/b.txt") == nil)
+        #expect(FileManager.default.fileExists(atPath: world.box + "/new") == false)
+        #expect(world.log.records().first?.undone == true)
+        #expect(world.log.latest(in: world.box, now: Date()) == nil)
+    }
+
+    @Test("files that run code on the Mac, and when")
+    func runOnMac() {
+        #expect(BoxRunOnMac.when(".git/hooks/pre-commit") { nil } == "at every commit")
+        #expect(BoxRunOnMac.when(".git/hooks/pre-push") { nil } == "at every push")
+        #expect(BoxRunOnMac.when(".git/hooks/pre-commit.sample") { nil } == nil)
+        #expect(BoxRunOnMac.when(".git/config") { "[core]\n\tbare = false\n" } == nil)
+        #expect(BoxRunOnMac.when(".git/config") { "[core]\n\thooksPath = x\n" } != nil)
+        #expect(BoxRunOnMac.when(".envrc") { nil } != nil)
+        #expect(BoxRunOnMac.when(".claude/settings.json") { nil } != nil)
+        #expect(BoxRunOnMac.when("src/main.swift") { nil } == nil)
+    }
+
+    @Test("bare rv hears once about what rv ended on its own; a landing clears a stuck note")
+    func logSeenAndStuck() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-landing-log-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let log = BoxLandingLog(configDirectory: directory)
+        var stuck = BoxLandingRecord(
+            project: "/p", agent: nil, startedAt: Date(), landedAt: Date(), files: 0, linesAdded: 0, linesRemoved: 0,
+            by: .rv, undo: nil, held: [], heldIn: nil, yours: [], seen: false)
+        stuck.stuck = "a.txt was replaced outside the box"
+        log.append(stuck)
+        let away = BoxLandingRecord(
+            project: "/p", agent: "claude", startedAt: Date(), landedAt: Date(), files: 7, linesAdded: 1,
+            linesRemoved: 0, by: .rv, undo: "/t", held: [], heldIn: nil, yours: [], seen: false)
+        log.append(away)
+        #expect(log.records() == [away])
+        #expect(log.unseen(now: Date()) == [away])
+        log.markSeen([away])
+        #expect(log.unseen(now: Date()).isEmpty)
+        #expect(log.latest(in: "/p", now: Date())?.agent == "claude")
+    }
+
+    @Test("a run note whose process is gone is skipped and removed")
+    func runNotes() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-run-notes-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let notes = BoxRunNotes(configDirectory: directory)
+        notes.write(BoxRunNote(project: "/p", agent: "claude", pid: getpid(), tty: "ttys004", startedAt: Date()))
+        // A pid far past any live one.
+        notes.write(BoxRunNote(project: "/p", agent: "codex", pid: 4_000_000, tty: nil, startedAt: Date()))
+        #expect(notes.live(in: "/p").map(\.agent) == ["claude"])
+        #expect(FileManager.default.fileExists(atPath: notes.directory.appendingPathComponent("4000000.json").path) == false)
+        notes.remove(pid: getpid())
+        #expect(notes.live().isEmpty)
+    }
+
+    @Test("Codex's exit lines become the receipt's tokens and a boxed resume")
+    func codexExitLines() {
+        var hint = ClaudeResumeHint()
+        let out = hint.pass(Data("bye\nToken usage: total=46,612 input=40,000 output=6,612\nTo continue this session, run codex resume 01a28ba6-1111-2222-3333-444455556666\n".utf8))
+            + hint.drain()
+        #expect(String(decoding: out, as: UTF8.self) == "bye\n")
+        #expect(hint.tokens == 46_612)
+        #expect(hint.codexSessionID == "01a28ba6-1111-2222-3333-444455556666")
+
+        var twoLines = ClaudeResumeHint()
+        let shown = twoLines.pass(Data("To continue this session, run:\n  codex resume 01A28BA6-1111-2222-3333-444455556666\n".utf8))
+            + twoLines.drain()
+        #expect(shown.isEmpty)
+        #expect(twoLines.codexSessionID == "01a28ba6-1111-2222-3333-444455556666")
+    }
+}

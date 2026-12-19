@@ -166,7 +166,7 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// Leases profile `secrets` per launch; the gateway starts on first use.
     private let secretBroker: SecretLaunchBroker?
     /// rv's config directory: where the box VM leaves its tree to come home.
-    private let boxConfigDirectory: URL?
+    let boxConfigDirectory: URL?
 
     private init(
         id: WorkspaceSessionID,
@@ -2270,12 +2270,14 @@ final class WorkspaceSessionSupervisor: Sendable {
                 terminal: terminal,
                 rows: terminal ? window?.rows : nil,
                 columns: terminal ? window?.columns : nil,
-                inputOwner: child.live.pty?.hasInputOwner ?? false
+                inputOwner: child.live.pty?.hasInputOwner ?? false,
+                backend: child.live.session.backend, subscribed: child.live.pty?.hasSubscribers ?? false
             )
         }
         .sorted { $0.id.uuidString < $1.id.uuidString }
     }
-
+    /// SIGHUP to a left runtime's leader, as a closed window would (WorkspaceHostSelfEnd).
+    func hangUp(_ runtime: UUID) { if let pid = state.withLock({ $0.children[RuntimeSessionID(rawValue: runtime)]?.live.pid }) { kill(pid, SIGHUP) } }
     func subscribeTerminal(
         runtime: UUID,
         client: UUID,

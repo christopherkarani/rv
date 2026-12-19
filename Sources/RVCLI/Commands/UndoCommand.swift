@@ -65,6 +65,14 @@ struct Undo: AsyncParsableCommand {
         let repository = UndoKeeper.repositoryRoot(from: cwd)
         // Copies of files outside any repository (no root) show everywhere.
         let copies = store.list().filter { $0.repoRoot.isEmpty || (repository != nil && $0.repoRoot == repository) }
+        // A box's landing, when it is newer than any copy: the whole landing goes back.
+        if id == nil, list == false, self.copies == false,
+            let landing = BoxLandingUndoRun.latest(cwd: cwd, home: home, newerThan: copies.first?.createdAt)
+        {
+            let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
+            try BoxLandingUndoRun.run(landing, home: home, palette: palette, terminal: allowsInteractiveAllowOnce(tty))
+            return
+        }
         let screen = UndoScreen(palette: palette, home: home.rawValue)
         if list {
             screen.list(copies).forEach { print($0) }

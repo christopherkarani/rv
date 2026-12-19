@@ -9,27 +9,11 @@ import Glibc
 #endif
 
 /// A shared box for parallel agents, as `rv claude` / `rv box --linux`
-/// meets it: before the start, a second agent in a project that is not a
-/// git repository is asked first; after the run, joining agents' work is
+/// meets it: a second agent in a project that is not a git repository
+/// shares the first one's files; after the run, joining agents' work is
 /// fetched into your repository as `rv/<agent>-<n>` branches. Pure words
 /// and choices here; `BoxSeatFlow` reads the machine.
 enum BoxSeatText {
-    /// Asked before a second agent shares the files of the running one.
-    static func sharedTreeQuestion(running: Int) -> String {
-        "! Parallel agents need git: this project is not a git repository, so this agent would work in the same files as the \(running == 1 ? "agent" : "\(running) agents") already in its box.\n  Share them? [y/N] "
-    }
-
-    /// Said no, or no terminal to ask at.
-    static let sharedTreeRefusal = BoxRefusal(
-        why: "Parallel agents need git; this project is not a git repository, and another agent is working in its box.",
-        fix: "finish the other agent first, or make the project a repository: git init")
-
-    /// Whether the answer is a yes; anything else is no.
-    static func isYes(_ answer: String?) -> Bool {
-        guard let answer = answer?.trimmingCharacters(in: .whitespaces).lowercased() else { return false }
-        return answer == "y" || answer == "yes"
-    }
-
     /// Joining agents' work that could not come home now.
     static func keptLine(waiting: Bool) -> String? {
         waiting ? "! a joining agent's branch waits beside the box; it comes home after your next box run here" : nil
@@ -46,19 +30,20 @@ enum BoxSeatText {
 
 #if os(macOS)
 enum BoxSeatFlow {
-    /// Before a VM launch: when agents already run in this project's box
-    /// and the project has no `.git`, asks the owner; no answer, or no, is
-    /// a refusal (fail closed).
+    /// Before a VM launch. A second agent in a project without git shares
+    /// the first one's files, with no question (19 Dec 2026, box ending
+    /// choice 11): the Ready row says `with claude, same files`, and the
+    /// box ends when the last of them exits.
     static func beforeLaunch(
         project: String, hasGit: Bool, configDirectory: URL, beforeAsking: () -> Void = {}
-    ) throws {
-        guard !hasGit, let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: project),
-            !roster.seats.isEmpty
-        else { return }
-        beforeAsking()
-        guard isatty(STDIN_FILENO) == 1, isatty(STDERR_FILENO) == 1 else { throw BoxSeatText.sharedTreeRefusal }
-        FileHandle.standardError.write(Data(BoxSeatText.sharedTreeQuestion(running: roster.seats.count).utf8))
-        guard BoxSeatText.isYes(readLine()) else { throw BoxSeatText.sharedTreeRefusal }
+    ) throws {}
+
+    /// The agents already in this project's box, by name, for the Ready row.
+    static func alreadyIn(project: String, configDirectory: URL) -> [String] {
+        let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: project)?.seats ?? []
+        var names: [String] = []
+        for seat in seats where names.contains(seat.agent) == false { names.append(seat.agent) }
+        return names
     }
 
     /// After a VM run: every joining agent's bundle goes into the real

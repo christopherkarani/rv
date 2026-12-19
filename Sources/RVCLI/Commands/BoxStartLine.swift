@@ -44,6 +44,9 @@ struct BoxStartSummary: Equatable, Sendable {
     var folder: String? = nil
     /// The names of the logins rv holds for the agent (`OPENAI_API_KEY`).
     var loginNames: [String] = []
+    /// Agents already in this box: `with claude, same files` (no git) or
+    /// `with claude · own branch rv/codex-1`.
+    var sharing: String? = nil
 }
 
 enum BoxStartLine {
@@ -176,11 +179,20 @@ enum BoxStartLine {
     ///
     /// `folder` names the boxed folder (a start that showed its steps);
     /// `next` is one more step when the box still needs one.
+    /// `with claude, same files`, or `with claude · own branch rv/codex-1`.
+    static func sharing(others: [String], branch: String?) -> String? {
+        guard others.isEmpty == false else { return nil }
+        let names = others.map(DisplayedText.field).joined(separator: ", ")
+        guard let branch else { return "with \(names), same files" }
+        return "with \(names) · own branch \(DisplayedText.field(branch))"
+    }
+
     static func ready(
         _ summary: BoxStartSummary, wall: BoxWall, keys: Int, seconds: Double, folder: Bool, next: String?,
         columns: Int, ink: Ink
     ) -> String {
         var parts = [wallWord(wall)]
+        if let sharing = summary.sharing { parts.append(DisplayedText.field(sharing)) }
         if folder, let shown = summary.folder ?? summary.place {
             parts.append(DisplayedText.field((shown as NSString).lastPathComponent))
         }
