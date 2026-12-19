@@ -340,6 +340,44 @@ package enum BoxHomeStage {
         return [BoxVMBoot.initPath, "--home", "\(guestDirectory)/\(token)", home]
     }
 
+    /// Guest argv, run as the image's user before ``guestArguments``, that
+    /// undoes what a box stopped before its disks were flushed left behind:
+    /// files with their length but only zero bytes (or none). A copied
+    /// file that is damaged while rv's staged copy is not goes, so the copy
+    /// writes it again (the damaged manifest no longer vouches for it), and
+    /// so do a damaged manifest and OpenCode's `service.json`, which
+    /// OpenCode refuses to start over. Nothing behind a link is touched.
+    package static func repairArguments(token: String, home: String) -> [String]? {
+        guard isToken(token), home.hasPrefix("/") else { return nil }
+        return ["/bin/sh", "-c", repairScript, "rv-home-repair", "\(guestDirectory)/\(token)", home]
+    }
+
+    /// `$1` the stage, `$2` the home. See ``repairArguments(token:home:)``.
+    package static let repairScript = #"""
+        stage=$1 home=$2
+        damaged() {
+            [ -f "$1" ] && [ ! -L "$1" ] && [ "$(tr -d '\000' < "$1" | head -c 1 | wc -c | tr -d ' ')" = 0 ]
+        }
+        unlinked() {
+            parent=$(dirname "$1")
+            [ "$(cd "$parent" 2>/dev/null && pwd -P)" = "$parent" ]
+        }
+        drop() {
+            if damaged "$1" && unlinked "$1"; then rm -f "$1"; fi
+        }
+        if [ -d "$stage/copied" ] && cd "$stage/copied"; then
+            find . -type f | while IFS= read -r relative; do
+                relative=${relative#./}
+                case "/$relative/" in */../*|*/./*|//) continue ;; esac
+                [ -s "$relative" ] && ! damaged "$relative" || continue
+                drop "$home/$relative"
+            done
+        fi
+        drop "$home/.cache/rv/home-manifest"
+        drop "$home/.config/opencode/service.json"
+        exit 0
+        """#
+
     /// Whether a home-relative path can travel to the guest copy, which
     /// reads one path per line: no control characters, no `.`/`..`.
     package static func isStageablePath(_ path: String) -> Bool {
