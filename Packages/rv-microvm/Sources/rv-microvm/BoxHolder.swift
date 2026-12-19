@@ -35,6 +35,9 @@ actor BoxHolder {
     /// of the lane they took.
     private var seats: [Int: Seat] = [:]
     private var timer: Task<Void, Never>?
+    /// The last agent's VM stopping; a run admitted meanwhile boots only
+    /// after it (never two VMs on one box's disks). `true` when it stopped.
+    private var stopping: Task<Bool, Never>?
     private let origin = ContinuousClock.now
     private let done: OneShot
 
@@ -110,6 +113,9 @@ actor BoxHolder {
             session.attach(connection)
             await connection.bind(session)
             do {
+                if let stopping, await stopping.value == false {
+                    throw SetupError("the box's last VM did not stop in time; run the command again")
+                }
                 if stopFirst, let old = machine {
                     machine = nil
                     await old.stop()
@@ -295,7 +301,9 @@ actor BoxHolder {
     /// the next start.
     static let stopLimit: Duration = .seconds(30)
 
-    static func stopWithin(_ machine: BoxMachine, seconds limit: Duration) async {
+    /// Whether the VM stopped within `limit`.
+    @discardableResult
+    static func stopWithin(_ machine: BoxMachine, seconds limit: Duration) async -> Bool {
         let finished = Mutex(false)
         Task {
             await machine.stop()
@@ -305,6 +313,7 @@ actor BoxHolder {
         while finished.withLock({ $0 }) == false, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
+        return finished.withLock { $0 }
     }
 
     /// A line for every attached session (box ports opened on the Mac).
@@ -457,7 +466,16 @@ actor BoxHolder {
         timer = nil
         if let machine {
             self.machine = nil
-            await Self.stopWithin(machine, seconds: Self.stopLimit)
+            let stop = Task { await Self.stopWithin(machine, seconds: Self.stopLimit) }
+            stopping = stop
+            let stopped = await stop.value
+            stopping = nil
+            // A VM that would not stop: the holder exits (the VM ends with
+            // it), and a run that came meanwhile was told to start again.
+            if stopped == false {
+                await shutdown()
+                return
+            }
         }
         await stopIfUnused()
     }
