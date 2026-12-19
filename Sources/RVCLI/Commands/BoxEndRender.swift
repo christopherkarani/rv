@@ -289,9 +289,15 @@ enum BoxEndRender {
     }
 
     /// `a box helper from an older rv was still on · stopped`.
-    static func tidied(_ helpers: Int) -> String {
-        helpers == 1 ? "a box helper from an older rv was still on · stopped"
-            : "\(helpers) box helpers from an older rv were still on · stopped"
+    /// The `Tidied` row's words; nil when nothing was on.
+    static func tidied(_ helpers: Int, vms: Int = 0) -> String? {
+        var parts: [String] = []
+        if helpers > 0 {
+            parts.append(helpers == 1 ? "a box helper from an older rv" : "\(helpers) box helpers from an older rv")
+        }
+        if vms > 0 { parts.append(vms == 1 ? "a VM nobody was in" : "\(vms) VMs nobody was in") }
+        guard parts.isEmpty == false else { return nil }
+        return parts.joined(separator: " and ") + " · turned off"
     }
 
     // MARK: Held files

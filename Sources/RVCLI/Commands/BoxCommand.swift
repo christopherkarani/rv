@@ -262,7 +262,7 @@ enum BoxRun {
         if case .frontDoor = presentation { steps.showHeader() }
         #if os(macOS)
         // Leftovers from an older rv go first, with one row (choice 8).
-        if let tidied = BoxEnd.tidyAtStart(home: surroundings.home) {
+        if let tidied = BoxEnd.tidyAtStart(home: surroundings.home, project: launch.project) {
             steps.expand()
             steps.done("Tidied", tidied, seconds: nil)
         }

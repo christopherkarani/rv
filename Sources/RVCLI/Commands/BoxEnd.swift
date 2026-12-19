@@ -448,15 +448,23 @@ enum BoxEnd {
 
     /// At each start (choice 8): box helpers from an older rv that nothing
     /// is attached to are stopped. The `Tidied` row's words, or nil.
-    static func tidyAtStart(home: String?) -> String? {
-        guard case .checked(let helpers, _) = BoxHelperFix.view(BoxHelperFix.scan(), home: home, now: Date())
-        else { return nil }
-        let stoppable = helpers.filter(\.facts.isBatchStoppable)
-        guard stoppable.isEmpty == false else { return nil }
-        let report = BoxHelperProbe.stopper().stop(stoppable.map(\.facts))
-        let ended = report.stopped.count
-        guard ended > 0 else { return nil }
-        return BoxEndRender.tidied(ended)
+    /// Micro-VMs left on that their own seat list proves empty, and no
+    /// helper claims, are turned off too (never this project's: its start
+    /// may join it).
+    static func tidyAtStart(home: String?, project: String) -> String? {
+        var ended = 0
+        if case .checked(let helpers, _) = BoxHelperFix.view(BoxHelperFix.scan(), home: home, now: Date()) {
+            let stoppable = helpers.filter(\.facts.isBatchStoppable)
+            if stoppable.isEmpty == false { ended = BoxHelperProbe.stopper().stop(stoppable.map(\.facts)).stopped.count }
+        }
+        let mine = BoxRun.canonical(project) ?? project
+        var vms = 0
+        for hold in BoxHelperProbe.vmHolds() ?? [] where hold.empty == true {
+            guard let workspace = hold.workspace, workspace != project, (BoxRun.canonical(workspace) ?? workspace) != mine
+            else { continue }
+            if BoxHelperProbe.stopHold(pid: hold.pid, workspace: workspace) { vms += 1 }
+        }
+        return BoxEndRender.tidied(ended, vms: vms)
     }
 
     // MARK: Bare rv

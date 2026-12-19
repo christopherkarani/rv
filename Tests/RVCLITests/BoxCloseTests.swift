@@ -109,3 +109,14 @@ struct BoxCloseTests {
         #expect(pick.picked == [0, 1])
     }
 }
+
+@Suite("Box start: leftovers turned off")
+struct BoxTidiedTests {
+    @Test("old helpers and empty VMs in one dim row; nothing, no row")
+    func words() {
+        #expect(BoxEndRender.tidied(0) == nil)
+        #expect(BoxEndRender.tidied(1) == "a box helper from an older rv · turned off")
+        #expect(BoxEndRender.tidied(2, vms: 1) == "2 box helpers from an older rv and a VM nobody was in · turned off")
+        #expect(BoxEndRender.tidied(0, vms: 3) == "3 VMs nobody was in · turned off")
+    }
+}
