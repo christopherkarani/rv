@@ -11,9 +11,19 @@ import Foundation
 import RVCLI
 import ArgumentParser
 
+/// The SIGPIPE handler: a plain C function, isolated to no actor, since a
+/// closure written in `main` would check the main actor from the signal.
+private func endOnClosedPipe(_: Int32) {
+    _exit(128 + SIGPIPE)
+}
+
 @main
 enum RVEntry {
     static func main() async {
+        // A reader that closes the pipe early (`rv log | head -1`) ends rv
+        // quietly, with the shell's 128+SIGPIPE status, instead of the
+        // signal killing it and leaving a crash report on the Mac.
+        signal(SIGPIPE, endOnClosedPipe)
         let typed = VersionSpelling.normalized(Array(CommandLine.arguments.dropFirst()))
         // Watch mode is gone (0.4.0): `rv watch …` and bare `rv guard`
         // say so in one line and change nothing.
