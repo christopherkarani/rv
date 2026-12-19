@@ -407,6 +407,11 @@ final class BoxMachine: Sendable {
     /// image's user (`rv-box-init --home`). False when it did not finish.
     func stageHome(token: String, home: String? = nil) async -> Bool {
         guard let arguments = BoxHomeStage.guestArguments(token: token, home: home ?? plan.home) else { return false }
+        // Files an unflushed stop left as zeros go first, so the copy
+        // writes them again. Best effort: the copy runs either way.
+        if let repair = BoxHomeStage.repairArguments(token: token, home: home ?? plan.home) {
+            _ = await runQuietly(repair, name: "rv-repair")
+        }
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
         process.arguments = arguments
         process.workingDirectory = "/"
@@ -419,6 +424,24 @@ final class BoxMachine: Sendable {
         var status: Int32 = 1
         if (try? await copy.start()) != nil, let exit = try? await copy.wait() { status = exit.exitCode }
         try? await copy.delete()
+        return status == 0
+    }
+
+    /// Runs `arguments` in the guest as the image's user, output kept off
+    /// the terminal. True when it exited 0.
+    private func runQuietly(_ arguments: [String], name: String) async -> Bool {
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = arguments
+        process.workingDirectory = "/"
+        process.terminal = false
+        let output = CapturedOutput()
+        process.stdout = output
+        process.stderr = output
+        guard let run = try? await container.exec("\(name)-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+        else { return false }
+        var status: Int32 = 1
+        if (try? await run.start()) != nil, let exit = try? await run.wait() { status = exit.exitCode }
+        try? await run.delete()
         return status == 0
     }
 
