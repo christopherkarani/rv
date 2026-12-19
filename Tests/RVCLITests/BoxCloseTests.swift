@@ -133,15 +133,15 @@ struct BoxListRestingTests {
             BoxListing(project: "/Users/chris/api", workspace: UUID(), state: .open,
                        lastActive: Self.now, walls: ["vm"],
                        running: [.init(agent: "claude", place: "ttys004", seconds: 720)], runningNow: 1,
-                       memoryInUseMiB: 1_144),
+                       memoryInUseMiB: 1_229),
             BoxListing(project: "/Users/chris/qa-mcp", workspace: UUID(), state: .open,
                        lastActive: Self.now, walls: ["vm"],
                        running: [.init(agent: "pi", place: "ttys005", seconds: 4_000)], runningNow: 1,
-                       memoryInUseMiB: 1_144, restingSince: Self.now.addingTimeInterval(-2_400)),
+                       memoryInUseMiB: 1_229, restingSince: Self.now.addingTimeInterval(-2_400)),
             BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .open,
                        lastActive: Self.now.addingTimeInterval(-60), walls: ["vm"],
                        running: [.init(agent: "codex", place: "ttys006", seconds: 9_000)], runningNow: 1,
-                       memoryInUseMiB: 954, restingSince: Self.now.addingTimeInterval(-7_200)),
+                       memoryInUseMiB: 1_024, restingSince: Self.now.addingTimeInterval(-7_200)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
             ◆ 3 boxes · 1 working · 2 resting · 3.4 GB in use
