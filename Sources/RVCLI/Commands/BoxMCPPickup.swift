@@ -62,12 +62,19 @@ enum BoxMCPPickup {
         var seen = Set<String>()
         return entries.compactMap { entry in
             guard source.owns(entry), entry.isDisabled == false,
-                entry.governedServer == nil, case .stdio(let command, _) = entry.transport,
-                MacOnlyCommand.matches(command), configured.contains(entry.name) == false,
+                entry.governedServer == nil, onlyTheMacReaches(entry.transport), configured.contains(entry.name) == false,
                 declined.contains(entry.name) == false, seen.insert(entry.name).inserted
             else { return nil }
             return entry.name
         }.sorted()
+    }
+
+    /// A program the box cannot start (``BoxMCPReach``) or a URL on the Mac's loopback.
+    static func onlyTheMacReaches(_ transport: MCPTransport) -> Bool {
+        switch transport {
+        case .stdio(let command, let arguments): BoxMCPReach.macOnly(command: command, arguments: arguments)
+        case .remote(let url): MacOnlyCommand.loopbackURL(url)
+        }
     }
 
     /// `bridged`: Mac-only servers of the user's that mcp.json already
@@ -98,7 +105,7 @@ enum BoxMCPPickup {
     /// servers that are off in boxes this time, so nothing names them as in.
     @discardableResult
     static func run(
-        environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
+        environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette, askedTrust: Bool = false,
         say: @escaping @Sendable (String) -> Void
     ) async -> [String] {
         guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return [] }
@@ -116,8 +123,21 @@ enum BoxMCPPickup {
             return []
         case .untrusted:
             let shown = (listed + names).joined(separator: ", ")
-            say("  ◐ \(shown) off in boxes: mcp.json was changed outside rv · run rv mcp trust once\n")
-            return listed + names
+            // The same one confirmation as an import (no `rv mcp trust`
+            // step): the window shows what mcp.json allows before it is signed.
+            guard askedTrust == false, environment.hasTerminal() else {
+                say("  ◐ \(shown) off in boxes: mcp.json was changed outside rv · run rv mcp trust once\n")
+                return listed + names
+            }
+            say("  → \(shown) wait on mcp.json, changed outside rv · review and confirm once in the window that opens\n")
+            switch await MCPRun.trust(environment: environment, show: { _ in }) {
+            case .success:
+                say("  ✓ mcp.json trusted\n")
+                return await run(environment: environment, agent: agent, palette: palette, askedTrust: true, say: say)
+            case .failure(let failure):
+                say(dim(palette, "  \(shown) off in boxes (\(failure.message)) · rv mcp trust turns them on") + "\n")
+                return listed + names
+            }
         case .offer(let names):
             guard environment.hasTerminal() else { return names }
             say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")

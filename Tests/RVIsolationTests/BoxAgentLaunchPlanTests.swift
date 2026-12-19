@@ -113,7 +113,7 @@ struct BoxAgentLaunchPlanTests {
             Self.input(.claude, login: nil, lease: [:]),
             source: Self.source([
                 ".claude/settings.json": #"{"model":"opus","permissions":{"allow":["Bash(ls:*)"],"defaultMode":"plan"}}"#,
-                ".claude.json": #"{"oauthAccount":{"x":1},"mcpServers":{"fs":{"command":"mcp-fs"}}}"#,
+                ".claude.json": #"{"oauthAccount":{"x":1},"mcpServers":{"fs":{"command":"npx","args":["mcp-fs"]}}}"#,
             ]))
         let settings = try #require(Self.json(plan.home.file(".claude/settings.json")))
         #expect(settings["skipDangerousModePermissionPrompt"] as? Bool == true)

@@ -208,6 +208,55 @@ enum BoxHomeSecretMask {
         return nil
     }
 
+    /// A one-line TOML array of strings (`["-y", "pkg"]`) as its strings;
+    /// nil for any other value.
+    static func stringArray(_ value: String) -> [String]? {
+        let value = value.trimmingCharacters(in: .whitespaces)
+        guard value.hasPrefix("["), let close = matchingClose(value), let items = topLevelItems(value, close: close) else {
+            return nil
+        }
+        let strings = items.map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.isEmpty == false }
+        let decoded = strings.compactMap(stringValue)
+        return decoded.count == strings.count ? decoded : nil
+    }
+
+    /// Whether `text` leaves a `[` or `{` open outside strings: a TOML value
+    /// that goes on over the next lines.
+    static func opensValue(_ text: String) -> Bool {
+        var depth = 0
+        var quote: Character?
+        var escaped = false
+        for character in text {
+            if let open = quote {
+                if escaped { escaped = false } else if character == "\\" && open == "\"" { escaped = true } else if character == open { quote = nil }
+                continue
+            }
+            switch character {
+            case "\"", "'": quote = character
+            case "{", "[": depth += 1
+            case "}", "]": depth -= 1
+            case "#": return depth > 0
+            default: break
+            }
+        }
+        return depth > 0
+    }
+
+    /// `line` without a `#` comment outside strings.
+    static func uncommented(_ line: String) -> String {
+        var quote: Character?
+        var escaped = false
+        for index in line.indices {
+            let character = line[index]
+            if let open = quote {
+                if escaped { escaped = false } else if character == "\\" && open == "\"" { escaped = true } else if character == open { quote = nil }
+                continue
+            }
+            if character == "\"" || character == "'" { quote = character } else if character == "#" { return String(line[..<index]) }
+        }
+        return line
+    }
+
     /// The comma-separated items between the first bracket and `close`.
     private static func topLevelItems(_ text: String, close: String.Index) -> [String]? {
         let body = text[text.index(after: text.startIndex)..<close]
