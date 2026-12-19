@@ -165,7 +165,10 @@ final class BoxPortForwarder: Sendable {
         }
         state.withLock { $0.listeners[port] = fd }
         Thread.detachNewThread { [self] in acceptLoop(port: port, listener: fd) }
-        note(BoxPortForward.openedLine(port: port))
+        // The line lands in the agent's screen. An ephemeral listener (an
+        // agent's own server, a sign-in callback) is nothing to visit, so
+        // it opens quietly.
+        if BoxPortForward.isEphemeral(port) == false { note(BoxPortForward.openedLine(port: port)) }
         if browse {
             let browser = Process()
             browser.executableURL = URL(fileURLWithPath: "/usr/bin/open")
