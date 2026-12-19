@@ -103,26 +103,15 @@ enum CodexMCPTables {
         return (name, tail.isEmpty)
     }
 
-    /// Servers whose `command` runs a program on the Mac, or whose `url` is
-    /// the Mac's loopback (``MacOnlyCommand``).
+    /// Servers only the Mac can reach: a stdio server ``BoxMCPReach`` says
+    /// cannot start in the box, or a `url` on the Mac's loopback.
     static func macOnly(_ text: String) -> Set<String> {
-        var found = Set<String>()
-        var current: (name: String, main: Bool)?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("[") {
-                current = server(header: trimmed)
-                continue
+        Set(shapes(joiningValues(text)).compactMap { name, shape in
+            if let command = shape.command {
+                return BoxMCPReach.macOnly(command: command, arguments: shape.arguments) ? name : nil
             }
-            guard let table = current, table.main, let key = CodexConfigFile.tomlKey(trimmed),
-                key == "command" || key == "url",
-                let equals = trimmed.firstIndex(of: "="),
-                let value = unquoted(trimmed[trimmed.index(after: equals)...]),
-                key == "command" ? MacOnlyCommand.matches(value) : MacOnlyCommand.loopbackURL(value)
-            else { continue }
-            found.insert(table.name)
-        }
-        return found
+            return shape.url.map(MacOnlyCommand.loopbackURL) == true ? name : nil
+        })
     }
 
     /// `text` without the tables (and sub-tables) of `names`.

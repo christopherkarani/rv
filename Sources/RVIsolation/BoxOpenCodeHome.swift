@@ -177,7 +177,7 @@ package enum BoxOpenCodeHome {
     static func isMacOnly(_ server: [String: Any]) -> Bool {
         if let url = server["url"] as? String, server["command"] == nil { return MacOnlyCommand.loopbackURL(url) }
         guard let command = server["command"] as? [String], let program = command.first else { return false }
-        return MacOnlyCommand.matches(program)
+        return BoxMCPReach.macOnly(command: program, arguments: Array(command.dropFirst()))
     }
 
     // MARK: MCP servers, either shape
