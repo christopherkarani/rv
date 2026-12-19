@@ -144,7 +144,8 @@ enum BoxCloseRender {
             return (agent.map { DisplayedText.field($0.agent) } ?? "an agent") + " working"
                 + (agent?.seconds.map { " · " + BoxEndRender.duration($0) } ?? "")
         case .idle: return named.map { "\($0) · its window closed" } ?? "nothing running"
-        case .unfinished: return "didn't end · work waiting"
+        case .unfinished: return "didn't end · work waiting" + (box.holds.isEmpty ? "" : " · VM on")
+        case .vmOnly: return "its VM is still on, nobody in it"
         case .starting: return "starting now"
         case .stuck: return "stuck starting"
         case .recovering: return "recovering"

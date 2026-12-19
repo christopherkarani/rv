@@ -610,7 +610,7 @@ enum BoxRun {
         let runtimeLog = RVPolicyPaths.configDirectory(home: home)
             .appendingPathComponent("runtime-sessions.jsonl", isDirectory: false)
         let runtimes = RuntimeSessionLog.records(at: runtimeLog).map { (workspace: $0.workspaceSession, backend: $0.backend) }
-        return WorkspaceHosts.unclosedWorkspaces().compactMap { found -> BoxListing? in
+        let found = WorkspaceHosts.unclosedWorkspaces().compactMap { found -> BoxListing? in
             var workspace = found.workspace
             let state: BoxListing.State
             var runningNow: Int?
@@ -647,6 +647,30 @@ enum BoxRun {
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running,
                 runningNow: runningNow.map { $0 + seats.filter(\.detached).count })
         }
+        return withHolds(found, holds: BoxHelperProbe.vmHolds() ?? [])
+    }
+
+    /// Micro-VMs still on: their memory on their box's row, and a row of
+    /// their own when the box itself ended (an older rv left the VM on).
+    static func withHolds(_ boxes: [BoxListing], holds: [BoxVMHold]) -> [BoxListing] {
+        var boxes = boxes
+        var orphans: [String: [BoxVMHold]] = [:]
+        for hold in holds {
+            guard let workspace = hold.workspace else { continue }
+            let folder = canonical(workspace) ?? workspace
+            if let index = boxes.firstIndex(where: { $0.project == workspace || (canonical($0.project) ?? $0.project) == folder }) {
+                boxes[index].holds.append(hold.pid)
+                boxes[index].holdMemoryMiB = (boxes[index].holdMemoryMiB ?? 0) + (hold.memoryMiB ?? BoxEndRender.vmMemoryMiB)
+            } else {
+                orphans[workspace, default: []].append(hold)
+            }
+        }
+        for (workspace, held) in orphans.sorted(by: { $0.key < $1.key }) {
+            boxes.append(BoxListing(
+                project: workspace, workspace: UUID(), state: .vmOnly, lastActive: Date(), walls: ["vm"],
+                holds: held.map(\.pid), holdMemoryMiB: held.reduce(0) { $0 + ($1.memoryMiB ?? BoxEndRender.vmMemoryMiB) }))
+        }
+        return boxes
     }
 
     /// The runtimes a live host runs now; nil when it won't say.

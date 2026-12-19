@@ -87,4 +87,25 @@ struct BoxCloseTests {
             """)
         #expect(BoxCloseRender.summary([("~/x", .failed("rv doctor"))], keptRunning: [], ink: ink) == "✕ ~/x  rv doctor\n")
     }
+
+    @Test("a VM left on after its box ended gets a row, its memory, and a tick (Mac, 19 Dec: rv_test's hold)")
+    func vmLeftOn() throws {
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let boxes = [
+            BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .vmOnly, lastActive: Self.now,
+                       walls: ["vm"], holds: [5402], holdMemoryMiB: 2048),
+            BoxListing(project: "/Users/chris/qa-pi-3", workspace: UUID(), state: .unfinished,
+                       lastActive: Self.now.addingTimeInterval(-7_200), holds: [12159], holdMemoryMiB: 2048),
+        ]
+        #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
+            ◆ 2 boxes · 2 didn't end · 4.3 GB
+              ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting · VM still on   2.1 GB
+              ◐ ~/rv_test   ended · its VM is still on, nobody in it   2.1 GB
+
+              close: rv box close · one: rv box close ~/qa-pi-3 · all: rv box close --all
+
+            """)
+        let pick = BoxClosePick(choices: BoxCloseRender.choices(boxes, home: "/Users/chris", now: Self.now))
+        #expect(pick.picked == [0, 1])
+    }
 }

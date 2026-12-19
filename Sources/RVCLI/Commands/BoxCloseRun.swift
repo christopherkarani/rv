@@ -224,7 +224,34 @@ enum BoxCloseRun {
 
     /// Closes one box, as its state allows.
     static func close(_ box: BoxListing, now: Date, configDirectory: URL) -> BoxCloseRender.Outcome {
+        let outcome = closeBox(box, now: now, configDirectory: configDirectory)
+        if case .failed = outcome { return outcome }
+        // Its micro-VM goes too, even one an older rv left on.
+        let left = (BoxHelperProbe.vmHolds() ?? []).filter { hold in
+            guard let workspace = hold.workspace else { return false }
+            return BoxCloseRun.same(box.project, BoxRun.canonical(workspace) ?? workspace) || workspace == box.project
+        }
+        var freed = 0
+        for hold in left {
+            guard let workspace = hold.workspace, BoxHelperProbe.stopHold(pid: hold.pid, workspace: workspace) else {
+                return .failed("its VM is still in use · rv doctor")
+            }
+            freed += hold.memoryMiB ?? BoxEndRender.vmMemoryMiB
+        }
+        switch outcome {
+        case .landed(let files, let stopped, let memory):
+            return .landed(files: files, stopped: stopped, memoryMiB: freed > 0 ? max(memory ?? 0, freed) : memory)
+        case .cleared where freed > 0:
+            return .landed(files: 0, stopped: [], memoryMiB: freed)
+        default:
+            return outcome
+        }
+    }
+
+    static func closeBox(_ box: BoxListing, now: Date, configDirectory: URL) -> BoxCloseRender.Outcome {
         switch BoxListRender.kind(box, now: now) {
+        case .vmOnly:
+            return .cleared
         case .working, .idle:
             return land(box.project, configDirectory: configDirectory)
         case .unfinished:

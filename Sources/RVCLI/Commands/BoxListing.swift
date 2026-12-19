@@ -19,6 +19,9 @@ struct BoxListing: Equatable, Sendable {
         case recovering
         /// Recovery stopped without destroying either copy of the work.
         case blocked
+        /// No box record, but its micro-VM is still on (an older rv left
+        /// its `rv-microvm hold` running after the box ended).
+        case vmOnly = "vm-left-on"
     }
 
     var project: String
@@ -36,6 +39,9 @@ struct BoxListing: Equatable, Sendable {
     /// Agents its host runs now; nil when rv could not ask (it then
     /// counts as working: nothing is closed over an agent).
     var runningNow: Int? = nil
+    /// Its micro-VM's holds still running, and the memory they were given.
+    var holds: [Int32] = []
+    var holdMemoryMiB: Int? = nil
 }
 
 /// An rv image mounted over a folder with no box behind it: a host died
@@ -151,8 +157,10 @@ enum BoxListRender {
         case stuck
         case recovering
         case blocked
+        /// The box ended; its micro-VM did not.
+        case vmOnly
 
-        var didNotEnd: Bool { self == .idle || self == .unfinished || self == .stuck }
+        var didNotEnd: Bool { self == .idle || self == .unfinished || self == .stuck || self == .vmOnly }
     }
 
     /// A start past this is stuck, not slow.
@@ -165,6 +173,7 @@ enum BoxListRender {
         case .unfinished: .unfinished
         case .recovering: .recovering
         case .blocked: .blocked
+        case .vmOnly: .vmOnly
         }
     }
 
@@ -175,8 +184,9 @@ enum BoxListRender {
         case .idle: 2
         case .unfinished: 3
         case .stuck: 4
-        case .recovering: 5
-        case .blocked: 6
+        case .vmOnly: 5
+        case .recovering: 6
+        case .blocked: 7
         }
     }
 
@@ -194,7 +204,8 @@ enum BoxListRender {
 
     /// The micro-VM's memory while its host holds it.
     static func memoryMiB(_ box: BoxListing) -> Int? {
-        box.state == .open && box.walls.contains("vm") ? BoxEndRender.vmMemoryMiB : nil
+        if let held = box.holdMemoryMiB { return held }
+        return box.state == .open && box.walls.contains("vm") ? BoxEndRender.vmMemoryMiB : nil
     }
 
     /// The row's words, then one line for each further agent.
@@ -211,9 +222,11 @@ enum BoxListRender {
         case .idle:
             if let named { return [DisplayedText.field(named) + ink.detail(" · its window closed · \(date)")] }
             return [ink.detail("nothing running · \(date)")]
-        case .unfinished: return [ink.detail("didn't end · \(date) · work waiting")]
+        case .unfinished:
+            return [ink.detail("didn't end · \(date) · work waiting" + (box.holds.isEmpty ? "" : " · VM still on"))]
         case .starting: return [ink.detail("starting")]
         case .stuck: return [ink.detail("stuck starting · \(date)")]
+        case .vmOnly: return [ink.detail("ended · its VM is still on, nobody in it")]
         case .recovering: return [ink.detail("recovering · \(date)")]
         case .blocked: return [ink.detail("blocked · \(date) · ") + ink.command("rv doctor")]
         }
@@ -223,7 +236,7 @@ enum BoxListRender {
         switch kind {
         case .working: " "
         case .starting: "·"
-        case .idle, .unfinished, .stuck, .recovering: Glyph.watched.rawValue
+        case .idle, .unfinished, .stuck, .recovering, .vmOnly: Glyph.watched.rawValue
         case .blocked: Glyph.stopped.rawValue
         }
     }
