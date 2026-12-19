@@ -25,10 +25,12 @@ struct AuthContextWindowTests {
         let clock = Clock()
         let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })
         let first = window.current()
+        window.authenticated()
         clock.advance(.seconds(30))
         let second = window.current()
         #expect(second !== first)
         // A burst keeps reusing the replacement until its own deadline.
+        window.authenticated()
         clock.advance(.seconds(10))
         #expect(window.current() === second)
         clock.advance(.seconds(20))
@@ -42,6 +44,31 @@ struct AuthContextWindowTests {
         let first = window.current()
         clock.advance(.seconds(29))
         #expect(window.current() === first)
+    }
+
+    @Test func aSheetLeftOpenPastTheWindowStillCoversTheNextRead() {
+        // 19 Dec: a sheet up for 47 s was answered, then the next key read
+        // asked again because the window had counted from when it opened.
+        let clock = Clock()
+        let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })
+        let first = window.current()
+        clock.advance(.seconds(47))
+        window.authenticated()
+        clock.advance(.milliseconds(200))
+        #expect(window.current() === first)
+        clock.advance(.seconds(30))
+        #expect(window.current() !== first)
+    }
+
+    @Test func aRepeatedAuthenticationDoesNotExtendTheWindow() {
+        let clock = Clock()
+        let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })
+        let first = window.current()
+        window.authenticated()
+        clock.advance(.seconds(20))
+        window.authenticated()
+        clock.advance(.seconds(10))
+        #expect(window.current() !== first)
     }
 
     @Test func resetEndsTheWindowEarly() {
