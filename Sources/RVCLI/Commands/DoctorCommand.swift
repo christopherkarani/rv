@@ -90,11 +90,6 @@ struct Doctor: AsyncParsableCommand {
                 if DoctorRepair.accepts(readLine()) {
                     CommandContext.writeStderr("\n")
                     _ = BoxHelperFix.stop(plan.closeHelpers, palette: palette, closing: true)
-                    // 19 Dec: closing an older rv's helper left its box VM on
-                    // (2 GB each). Its folder's VM goes with it.
-                    let closed = Set(plan.closeHelpers.compactMap(\.place))
-                    BoxHelperFix.stopVMs(
-                        outcome.model?.vmsOn.filter { closed.contains($0.place) } ?? [], palette: palette, indent: "  ")
                     ran = true
                 }
             }
