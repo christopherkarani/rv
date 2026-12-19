@@ -451,9 +451,15 @@ public struct DoctorVMOn: Equatable, Sendable {
     /// Its holder's own seat list says nobody is in it (false: unknown or
     /// someone is). Only an empty one is ever turned off.
     public var empty: Bool
+    /// When it was turned on (`03:11`, `18 Dec 21:50`), for `--details`.
+    public var since: String?
+    /// An earlier rv runs it: that rv sleeps an idle VM, then stops it
+    /// after a day.
+    public var olderRv: Bool
 
     public init(
-        place: String, path: String, memoryMiB: Int? = nil, pid: Int32 = 0, workspace: String = "", empty: Bool = false
+        place: String, path: String, memoryMiB: Int? = nil, pid: Int32 = 0, workspace: String = "", empty: Bool = false,
+        since: String? = nil, olderRv: Bool = false
     ) {
         self.place = place
         self.path = path
@@ -461,6 +467,8 @@ public struct DoctorVMOn: Equatable, Sendable {
         self.pid = pid
         self.workspace = workspace
         self.empty = empty
+        self.since = since
+        self.olderRv = olderRv
     }
 }
 

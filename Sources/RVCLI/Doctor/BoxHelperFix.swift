@@ -31,14 +31,18 @@ enum BoxHelperFix {
         #endif
     }
 
-    static func vmsOn(_ holds: [BoxVMHold], home: String?) -> [DoctorVMOn] {
+    static func vmsOn(
+        _ holds: [BoxVMHold], home: String?, now: Date = Date(), calendar: Calendar = .current
+    ) -> [DoctorVMOn] {
         holds.compactMap { hold in
             guard let workspace = hold.workspace else { return nil }
             let place = place(workspace, home: home)
             let inHome = place != DisplayedText.field(workspace) && place != "~"
             return DoctorVMOn(
                 place: place, path: inHome ? "~/" + place : DisplayedText.field(workspace), memoryMiB: hold.memoryMiB,
-                pid: hold.pid, workspace: workspace, empty: hold.empty == true)
+                pid: hold.pid, workspace: workspace, empty: hold.empty == true,
+                since: hold.startSeconds.map { onSince(Date(timeIntervalSince1970: TimeInterval($0)), now: now, calendar: calendar) },
+                olderRv: hold.olderRv == true)
         }
     }
 
@@ -80,6 +84,16 @@ enum BoxHelperFix {
     /// `9 Dec` when the helper started on another day than `now`.
     static func since(_ facts: BoxHelperFacts, now: Date, calendar: Calendar) -> String? {
         day(Date(timeIntervalSince1970: TimeInterval(facts.startSeconds)), now: now, calendar: calendar)
+    }
+
+    /// `03:11` today, `18 Dec 21:50` on another day.
+    static func onSince(_ date: Date, now: Date, calendar: Calendar) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = calendar
+        formatter.timeZone = calendar.timeZone
+        formatter.dateFormat = calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "d MMM HH:mm"
+        return formatter.string(from: date)
     }
 
     /// `9 Dec` when `date` is on another day than `now`.
@@ -169,14 +183,14 @@ enum BoxHelperFix {
 
     /// Turns off each box VM after the yes (`BoxHelperProbe.stopHold`);
     /// one ✓ line for those that ended, one ✕ line for the rest.
-    static func stopVMs(_ vms: [DoctorVMOn], palette: Palette, indent: String = "") {
+    static func stopVMs(_ vms: [DoctorVMOn], palette: Palette, indent: String = "", askedPerson: Bool = false) {
         guard vms.isEmpty == false else { return }
         #if os(macOS)
         let ink = Ink(palette)
         let started = ContinuousClock.now
         let spinner = InkSpinner.start(
             vms.count == 1 ? "Turning off 1 box VM…" : "Turning off \(vms.count) box VMs…", palette: palette)
-        let stopped = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace) }
+        let stopped = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace, askedPerson: askedPerson) }
         spinner.stop()
         let parts = started.duration(to: .now).components
         let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18

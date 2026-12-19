@@ -513,10 +513,13 @@ public struct DoctorGlanceRenderer: Sendable {
         let mib = vms.compactMap(\.memoryMiB).reduce(0, +)
         let size = mib > 0 ? ", using up to \(DoctorMemoryWords.memory(mib))" : ""
         let what = one ? "\(vms[0].place)'s box VM is still on" : "\(vms.count) box VMs are still on"
-        var body = BoxHelperWords.wrap(
-            (one ? "rv can't tell if anyone is in it, so it left it on\(size). If nobody is, it turns itself off within a day."
-                : "rv can't tell if anyone is in them, so it left them on\(size). Each one nobody is in turns itself off within a day:"),
-            width: bodyWidth)
+        // Only an earlier rv sleeps an idle VM and stops it after a day;
+        // the current one stops it when the last agent leaves.
+        let older = vms.allSatisfy(\.olderRv)
+        var lead = one ? "No box is open there\(size), and rv can't tell if anyone is in it, so it asks before turning it off; its files stay."
+            : "No box is open there\(size), and rv can't tell if anyone is in them, so it asks before turning them off; their files stay."
+        if older { lead += one ? " Left alone, it turns itself off within a day." : " Left alone, they turn themselves off within a day." }
+        var body = BoxHelperWords.wrap(one ? lead : String(lead.dropLast()) + ":", width: bodyWidth)
         if one == false { body.append("  " + BoxHelperWords.list(vms.map(\.place))) }
         return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body)]
     }

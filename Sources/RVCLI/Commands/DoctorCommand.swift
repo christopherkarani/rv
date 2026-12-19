@@ -93,6 +93,16 @@ struct Doctor: AsyncParsableCommand {
                     ran = true
                 }
             }
+            // A box VM rv can't tell is empty: its own question, default
+            // no. Anyone in it is stopped; its files stay.
+            if plan.closeVMs.isEmpty == false {
+                CommandContext.writeStderr(Self.closeVMQuestion(plan.closeVMs, palette: palette))
+                if DoctorRepair.acceptsOnlyYes(readLine()) {
+                    CommandContext.writeStderr("\n")
+                    BoxHelperFix.stopVMs(plan.closeVMs, palette: palette, askedPerson: true)
+                    ran = true
+                }
+            }
             if plan.count > 0 {
                 CommandContext.writeStderr(Self.question(plan, palette: palette))
                 if DoctorRepair.accepts(readLine()) {
@@ -160,6 +170,11 @@ struct Doctor: AsyncParsableCommand {
 
     /// `Close rv_test's box (its files are kept) and stop the old helper? [Y/n] `,
     /// flush left as in the doctor mockup.
+    /// `  Turn off rv_test's box VM? If anyone is in it, they stop; its files stay [y/N] `.
+    static func closeVMQuestion(_ vms: [DoctorVMOn], palette: Palette) -> String {
+        "\n  \(BoxHelperWords.closeVMQuestion(vms.map(\.place))) \(Ink(palette).detail("[y/N]")) "
+    }
+
     static func closeQuestion(_ helpers: [DoctorBoxHelper], palette: Palette) -> String {
         "\n\(BoxHelperWords.closeQuestion(helpers)) \(Ink(palette).detail("[Y/n]")) "
     }

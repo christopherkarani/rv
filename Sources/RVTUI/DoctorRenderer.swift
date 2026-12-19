@@ -41,7 +41,8 @@ public struct DoctorRenderer: FrameRenderer {
             lines.append("")
             lines.append(contentsOf: leftoversSection(leftovers, palette: palette))
         }
-        if let helpers = model.boxHelpers, let section = boxHelpersSection(helpers, palette: palette) {
+        if let helpers = model.boxHelpers, var section = boxHelpersSection(helpers, palette: palette) {
+            section += boxVMLines(model, palette: palette)
             lines.append("")
             lines.append(contentsOf: section)
         }
@@ -310,6 +311,31 @@ public struct DoctorRenderer: FrameRenderer {
             }
             return lines
         }
+    }
+
+    /// Each box micro-VM still on: folder, memory, since when, and what
+    /// doctor makes of it (19 Dec: details said "none running" while four
+    /// VMs were on).
+    private func boxVMLines(_ model: DoctorViewModel, palette: Palette) -> [String] {
+        guard model.vmsOn.isEmpty == false else { return [] }
+        let leftOn = Set(model.vmsLeftOn.map(\.pid))
+        let unsure = Set(model.vmsUnsure.map(\.pid))
+        let withRuns = Set(model.vmsWithUnfinishedRuns.map(\.pid))
+        var lines = ["", heading("Box VMs", palette: palette)]
+        for vm in model.vmsOn {
+            let facts = [vm.memoryMiB.map { "up to " + DoctorMemoryWords.memory($0) }, vm.since.map { "on since \($0)" },
+                         vm.olderRv ? "an earlier rv's" : nil].compactMap { $0 }
+            let state: String
+            if leftOn.contains(vm.pid) { state = "nobody in it · rv turns it off" }
+            else if withRuns.contains(vm.pid) { state = "its run never finished · left to that run" }
+            else if unsure.contains(vm.pid) { state = "no box open · rv can't tell if anyone is in it" }
+            else { state = "its box is open" }
+            lines.append("•  \(paint(vm.path, slot: palette.fact, reset: palette.reset))  \(paint(state, slot: palette.silver, reset: palette.reset))")
+            if facts.isEmpty == false {
+                lines.append("   " + paint(facts.joined(separator: " · ") + " · pid \(vm.pid)", slot: palette.silver, reset: palette.reset))
+            }
+        }
+        return lines
     }
 
     static func helperState(_ helper: DoctorBoxHelper, palette: Palette) -> (String, String, String) {

@@ -376,14 +376,32 @@ struct DoctorGlanceBoxHelperTests {
         var model = DoctorGlanceRendererTests.healthy
         model.boxHelpers = .checked([], unreadable: 0)
         model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0))
-        model.vmsOn = [DoctorVMOn(place: "rv_test", path: "~/rv_test", memoryMiB: 2048, empty: false)]
+        model.vmsOn = [DoctorVMOn(place: "rv_test", path: "~/rv_test", memoryMiB: 2048, empty: false, olderRv: true)]
         #expect(model.vmsLeftOn.isEmpty)
         #expect(model.vmsUnsure.map(\.place) == ["rv_test"])
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let text = lines.joined(separator: " ")
         #expect(lines.contains("  ◐ rv_test's box VM is still on"))
-        #expect(lines.contains { $0.contains("rv can't tell if anyone is in it") })
+        #expect(text.contains("can't tell if anyone is in it"))
+        #expect(text.contains("within a day"))
         #expect(lines.contains { $0.contains("nobody in it") } == false)
-        #expect(DoctorRepairPlan.plan(model)?.oneYes.contains { if case .stopVMs = $0 { true } else { false } } != true)
+        // Never in the one yes: its own [y/N] question.
+        let plan = DoctorRepairPlan.plan(model)
+        #expect(plan?.oneYes.contains { if case .stopVMs = $0 { true } else { false } } != true)
+        #expect(plan?.closeVMs.map(\.place) == ["rv_test"])
+        #expect(DoctorRepair.acceptsOnlyYes("") == false)
+        #expect(DoctorRepair.acceptsOnlyYes("y"))
+        #expect(BoxHelperWords.closeVMQuestion(["rv_test"]) == "Turn off rv_test's box VM? If anyone is in it, they stop; its files stay")
+        // Only an earlier rv's VM turns itself off within a day.
+        model.vmsOn[0].olderRv = false
+        let current = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).joined(separator: " ")
+        #expect(current.contains("within a day") == false)
+        // --details lists every VM still on (it said "none running").
+        model.vmsOn[0].since = "03:11"
+        let details = DoctorRenderer().render(model, palette: colorOffPalette)
+        #expect(details.contains { $0.contains("Box VMs") })
+        #expect(details.contains { $0.contains("~/rv_test") && $0.contains("can't tell if anyone is in it") })
+        #expect(details.contains { $0.contains("up to 2 GB · on since 03:11") })
         // Its own box's helper still runs: that is an open box, not a finding.
         model.boxHelpers = .checked([DoctorBoxHelper(facts: BoxHelperFacts(
             pid: 1, startSeconds: 1, executablePath: "/usr/local/lib/rv/rv-workspace-host",

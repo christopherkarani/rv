@@ -38,6 +38,13 @@ public enum DoctorRepair: String, Equatable, Sendable {
     /// The question, on one line: `Fix it now? rv runs rv setup [Y/n] `.
     public var question: String { "Fix it now? rv runs \(command) [Y/n] " }
 
+    /// A `[y/N]` question: only y or yes; Enter is no.
+    public static func acceptsOnlyYes(_ answer: String?) -> Bool {
+        guard let answer else { return false }
+        let word = answer.trimmingCharacters(in: .whitespaces).lowercased()
+        return word == "y" || word == "yes"
+    }
+
     /// Enter, `y` and `yes` say yes; anything else, and no answer, no.
     public static func accepts(_ answer: String?) -> Bool {
         guard let answer else { return false }
@@ -57,6 +64,8 @@ public struct DoctorRepairPlan: Equatable, Sendable {
     /// Stale helpers with an agent in them, or maybe one: stopping one
     /// closes its box, so they get their own question, never the one yes.
     public var closeHelpers: [DoctorBoxHelper] = []
+    /// Box VMs rv can't tell are empty: their own question, default no.
+    public var closeVMs: [DoctorVMOn] = []
     /// A slow rvd, or two rvds / a stale socket: restart it, timed again.
     public var speed: DoctorSpeedRepair? = nil
     /// The checks' own fixes (`DoctorMoreCheck.action`): the one-yes ones run
@@ -92,7 +101,8 @@ public struct DoctorRepairPlan: Equatable, Sendable {
             actions: model.checks.compactMap(\.action) + putBack(model)
                 + (model.vmsLeftOn.isEmpty ? [] : [.stopVMs(model.vmsLeftOn)]))
         plan.closeHelpers = model.boxHelpers?.needPerson ?? []
-        return plan.count == 0 && plan.admin.isEmpty && plan.closeHelpers.isEmpty ? nil : plan
+        plan.closeVMs = model.vmsUnsure
+        return plan.count == 0 && plan.admin.isEmpty && plan.closeHelpers.isEmpty && plan.closeVMs.isEmpty ? nil : plan
     }
 
     /// Set-aside folders whose old name is known and free go back with the

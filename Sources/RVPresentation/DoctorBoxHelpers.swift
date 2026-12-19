@@ -103,6 +103,13 @@ public enum BoxHelperWords {
             + (one ? "helper?" : "helpers?")
     }
 
+    /// `Turn off rv_test's box VM? If anyone is in it, they stop; its files stay`.
+    public static func closeVMQuestion(_ places: [String]) -> String {
+        let one = places.count == 1
+        return "Turn off " + (one ? "\(places[0])'s box VM?" : "the box VMs of \(list(places))?")
+            + " If anyone is in " + (one ? "it, they stop; its files stay" : "them, they stop; their files stay")
+    }
+
     /// `Stop 2 old box helpers`.
     public static func stopAction(_ count: Int) -> String {
         count == 1 ? "Stop 1 old box helper" : "Stop \(count) old box helpers"

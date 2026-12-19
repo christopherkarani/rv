@@ -16,13 +16,24 @@ public struct BoxVMHold: Equatable, Sendable {
     /// `seats.json` is readable, names this holder's pid and has no seat.
     /// Nil when unknown (no list, another schema, another holder).
     public var empty: Bool?
+    /// When the holder started (seconds since 1970); nil when unread.
+    public var startSeconds: UInt64?
+    /// Its `rv-microvm` file was replaced since it started: an earlier rv
+    /// runs it (one that sleeps an idle VM and stops it after a day). Nil
+    /// when unread.
+    public var olderRv: Bool?
 
-    public init(pid: Int32, workspace: String?, memoryMiB: Int?, root: String? = nil, empty: Bool? = nil) {
+    public init(
+        pid: Int32, workspace: String?, memoryMiB: Int?, root: String? = nil, empty: Bool? = nil,
+        startSeconds: UInt64? = nil, olderRv: Bool? = nil
+    ) {
         self.pid = pid
         self.workspace = workspace
         self.memoryMiB = memoryMiB
         self.root = root
         self.empty = empty
+        self.startSeconds = startSeconds
+        self.olderRv = olderRv
     }
 
     /// What the holder's `seats.json` says about this hold, by the rule of
@@ -68,6 +79,12 @@ extension BoxHelperProbe {
             let executable = GatewayBinaryScan.executablePath(pid) ?? launch.executablePath
             guard var hold = BoxVMHold.parse(pid: pid, executable: executable, arguments: launch.arguments) else { return nil }
             hold.empty = BoxVMHold.seatsEmpty(root: hold.root, workspace: hold.workspace, pid: pid)
+            if case .found(let identity) = table.lookup(pid) {
+                hold.startSeconds = identity.startSeconds
+                let path = launch.executablePath.hasPrefix("/") ? launch.executablePath : executable
+                hold.olderRv = replaced(
+                    path: path, startSeconds: identity.startSeconds, startMicroseconds: identity.startMicroseconds)
+            }
             return hold
         }
     }
@@ -77,7 +94,10 @@ extension BoxHelperProbe {
     /// the same pid, still this user's `rv-microvm hold` for `workspace`,
     /// gets SIGTERM (a hold shuts its VM down on it; the disks stay). Waits
     /// up to five seconds for it to end. True once it is gone.
-    public static func stopHold(pid: Int32, workspace: String) -> Bool {
+    /// `askedPerson`: the person said yes to turning off a VM whose seat
+    /// list rv can't read, so emptiness is not required; the helper
+    /// recheck still is.
+    public static func stopHold(pid: Int32, workspace: String, askedPerson: Bool = false) -> Bool {
         guard LibprocProcessTable().userProcesses()?.contains(pid) == true,
               let launch = arguments(pid),
               let hold = BoxVMHold.parse(
@@ -88,7 +108,7 @@ extension BoxHelperProbe {
         // Right before the signal: still nobody in it by its own seat list,
         // and no box helper has started for that folder since the check (a
         // new run joins a VM that is already on).
-        guard BoxVMHold.seatsEmpty(root: hold.root, workspace: workspace, pid: pid) == true,
+        guard askedPerson || BoxVMHold.seatsEmpty(root: hold.root, workspace: workspace, pid: pid) == true,
               case .scanned(let helpers, let unreadable) = scan(), unreadable == 0,
               helpers.allSatisfy({ $0.workspace != nil && $0.workspace != workspace })
         else { return false }
