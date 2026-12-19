@@ -131,7 +131,7 @@ struct BoxAgentParityTests {
         #expect(settings["trustedWorkspaces"] as? [String: Bool] == ["/x": true])
     }
 
-    @Test func eachAgentsOwnConfigNamesItsBridgeableServers() throws {
+    @Test func everyListedServerIsBridgedUnlessTheAgentRunsItInTheBox() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-parity-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: home) }
         for folder in [".config/rv", ".codex", ".gemini/config"] {
@@ -142,8 +142,10 @@ struct BoxAgentParityTests {
             .write(toFile: "\(home)/.gemini/config/mcp_config.json", atomically: true, encoding: .utf8)
         try #"{"version": 1, "servers": [{"name": "wax"}, {"name": "notes"}, {"name": "fetch"}]}"#
             .write(toFile: "\(home)/.config/rv/mcp.json", atomically: true, encoding: .utf8)
+        // Every server rv lists reaches every agent, except one the agent's
+        // own config runs in the box (fetch, npx): Chris, 19 Dec 2026.
         #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .codex) == ["notes", "wax"])
-        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .agy) == ["notes"])
-        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .claude).isEmpty)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .agy) == ["notes", "wax"])
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .claude) == ["fetch", "notes", "wax"])
     }
 }
