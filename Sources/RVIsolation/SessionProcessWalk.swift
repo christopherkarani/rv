@@ -40,3 +40,90 @@ func listedPIDs(
     }
 }
 #endif
+
+#if os(macOS)
+/// What a run's watch sleeps on between passes (19 Dec 2026: the watch
+/// used to wake every 10 ms and walk the process tree each time, about 3%
+/// of a core per open box). It now sleeps until something happens: a
+/// process it knows forks, execs or exits, the handshake or the admission
+/// pipe has bytes, or ``cap`` passes (cancels and the legacy door have no
+/// descriptor; the cap is their latency). Busy runs still pass at most
+/// every ``floor``, as before.
+///
+/// Process events are edge-triggered (`EV_CLEAR`): a pipe at EOF wakes the
+/// watch once, not on every pass. Registration is best effort: a pid that
+/// is already gone or not ours only loses its early wake, never the walk.
+final class SessionWatchWaiter {
+    /// The longest the watch sleeps with nothing happening.
+    static let cap: Double = 0.25
+    /// The shortest pass, as the old fixed sleep.
+    static let floor: Double = 0.01
+
+    private static let processEvents = UInt32(truncatingIfNeeded: NOTE_FORK)
+        | UInt32(truncatingIfNeeded: NOTE_EXEC) | UInt32(truncatingIfNeeded: NOTE_EXIT)
+
+    private let queue: Int32
+    private var watched: Set<pid_t> = []
+    private var readers: Set<Int32> = []
+    private var lastPass = ContinuousClock.now
+
+    init() {
+        queue = kqueue()
+        if queue >= 0 { _ = fcntl(queue, F_SETFD, FD_CLOEXEC) }
+    }
+
+    deinit {
+        if queue >= 0 { close(queue) }
+    }
+
+    /// Wakes on fork, exec and exit of each pid not watched yet.
+    func watch(_ pids: Set<pid_t>) {
+        guard queue >= 0 else { return }
+        for pid in pids.subtracting(watched) where pid > 1 {
+            watched.insert(pid)
+            var change = kevent(
+                ident: UInt(pid), filter: Int16(EVFILT_PROC), flags: UInt16(EV_ADD | EV_CLEAR),
+                fflags: Self.processEvents, data: 0, udata: nil)
+            _ = kevent(queue, &change, 1, nil, 0, nil)
+        }
+    }
+
+    /// Wakes when `fd` becomes readable or reaches EOF. A negative `fd` is
+    /// ignored; a closed one drops out of the queue on its own.
+    func watchRead(_ fd: Int32) {
+        guard queue >= 0, fd >= 0, readers.insert(fd).inserted else { return }
+        var change = kevent(
+            ident: UInt(fd), filter: Int16(EVFILT_READ), flags: UInt16(EV_ADD | EV_CLEAR),
+            fflags: 0, data: 0, udata: nil)
+        _ = kevent(queue, &change, 1, nil, 0, nil)
+    }
+
+    /// Stops waking on `fd` (before it is closed or handed on).
+    func forgetRead(_ fd: Int32) {
+        guard queue >= 0, readers.remove(fd) != nil else { return }
+        var change = kevent(
+            ident: UInt(fd), filter: Int16(EVFILT_READ), flags: UInt16(EV_DELETE), fflags: 0, data: 0, udata: nil)
+        _ = kevent(queue, &change, 1, nil, 0, nil)
+    }
+
+    /// Sleeps until an event or `limit` seconds (``cap`` at most), but
+    /// never returns sooner than ``floor`` after the last pass.
+    func wait(upTo limit: Double = SessionWatchWaiter.cap) {
+        let bound = max(0, min(limit, Self.cap))
+        if queue >= 0 {
+            var events = [kevent](repeating: kevent(), count: 16)
+            var timeout = timespec(tv_sec: Int(bound), tv_nsec: Int((bound - Double(Int(bound))) * 1e9))
+            _ = kevent(queue, nil, 0, &events, Int32(events.count), &timeout)
+        } else {
+            usleep(UInt32(Self.floor * 1_000_000))
+        }
+        let since = ContinuousClock.now - lastPass
+        let floor = Duration.milliseconds(Int(Self.floor * 1000))
+        if since < floor {
+            let rest = floor - since
+            usleep(UInt32(max(0, rest.components.attoseconds / 1_000_000_000_000)))
+        }
+        lastPass = ContinuousClock.now
+    }
+}
+#endif

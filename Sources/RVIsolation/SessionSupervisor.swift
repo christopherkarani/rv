@@ -1459,7 +1459,23 @@ private func waitForSeatbeltSession(
     var recorded: Set<pid_t> = [root]
     var deadlineReached = false
     var reapedAtDeadline = false
+    let waiter = SessionWatchWaiter()
+    waiter.watch(recorded)
+    waiter.watchRead(readEnd)
+    var first = true
     while true {
+        if first {
+            first = false
+        } else {
+            // Sleeps until a known process forks, execs or exits, a pipe
+            // has bytes, or the cap; a deadline due sooner shortens it.
+            let untilDeadline = deadlineReached ? nil : deadline.map { deadline -> Double in
+                let left = (deadline - ContinuousClock.now).components
+                return Double(left.seconds) + Double(left.attoseconds) / 1e18 + 0.001
+            }
+            waiter.watchRead(admission.requestReadDescriptor)
+            waiter.wait(upTo: untilDeadline ?? SessionWatchWaiter.cap)
+        }
         // The deadline reuses the cancel path below: the same group kill,
         // reap and teardown budget. Marked before the request, so whoever
         // reads the cancel also sees why. A leader that already exited
@@ -1486,10 +1502,12 @@ private func waitForSeatbeltSession(
             if matcher.append(readAvailable(readEnd, limit: expected.count)) {
                 outcome.established = true
                 onEstablished()
+                waiter.forgetRead(readEnd)
             }
         }
         drain()
         recorded.formUnion(visibleSessionPIDs(root: root))
+        waiter.watch(recorded)
         var status: Int32 = 0
         let waited = reapedAtDeadline ? -1 : waitpid(root, &status, WNOHANG)
         if waited == root {
@@ -1533,7 +1551,6 @@ private func waitForSeatbeltSession(
         if outcome.established {
             admission.service()
         }
-        usleep(10_000)
     }
 }
 
