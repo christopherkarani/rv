@@ -101,7 +101,7 @@ extension BoxRest {
     /// must not wake the box. Anything that changes the tree wakes it.
     package static func answersFromCache(_ verb: BoxTurnVerb) -> Bool {
         switch verb {
-        case .list, .now, .log, .runs, .diff, .stat, .preview: true
+        case .list, .now, .log, .runs, .steps, .diff, .stat, .preview: true
         case .undo, .start, .restore, .rewind, .redo: false
         }
     }
