@@ -342,13 +342,24 @@ public struct MCPConfiguration: Sendable, Equatable {
     }
 
     /// Writes and signs mcp.json (`MCPIntegrity`), so `rv mcp check` knows rv wrote it.
+    /// Signed before anything is written: a cancelled Touch ID sheet
+    /// leaves the signed mcp.json there as it was.
     public func write(configDirectory: URL, signing: MCPApprovalSigning) -> Result<Void, MCPConfigurationError> {
+        signature(signing: signing).flatMap { write(configDirectory: configDirectory, signature: $0) }
+    }
+
+    /// The key's signature over the bytes `write` would write; nothing is written.
+    public func signature(signing: MCPApprovalSigning) -> Result<String, MCPConfigurationError> {
         let data = Data(encoded().prettyText.utf8)
         if case .failure(let error) = Self.decode(data) { return .failure(error) }
-        // Signed before anything is written: a cancelled Touch ID sheet
-        // leaves the signed mcp.json there as it was.
-        guard let mac = MCPIntegrity.signature(of: data, signing: signing),
-            OwnerOnlyFile.write(data, to: Self.fileURL(configDirectory: configDirectory)),
+        guard let mac = MCPIntegrity.signature(of: data, signing: signing) else { return .failure(.unreadable) }
+        return .success(mac)
+    }
+
+    /// Writes mcp.json with a signature `signature(signing:)` made over it.
+    public func write(configDirectory: URL, signature mac: String) -> Result<Void, MCPConfigurationError> {
+        let data = Data(encoded().prettyText.utf8)
+        guard OwnerOnlyFile.write(data, to: Self.fileURL(configDirectory: configDirectory)),
             MCPIntegrity.save(mac, configDirectory: configDirectory)
         else {
             return .failure(.unreadable)

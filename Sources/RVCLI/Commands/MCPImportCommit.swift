@@ -51,6 +51,23 @@ extension MCPRun {
             return .failure(CommandFailure("not imported: \(refusal); nothing imported"))
         }
         if let failure = stillConfirmed() { return .failure(failure) }
+        var updated = configuration
+        updated.servers += plan.servers
+        // A first import chooses the compact tool listing: clients see only
+        // rv_search_tools and rv_call_tool instead of every upstream schema.
+        // Existing configs keep whatever mode the operator already chose.
+        if let toolModeForFreshConfig, configuration.servers.isEmpty {
+            updated.toolMode = toolModeForFreshConfig
+        }
+        // Signed first: the key's sheet (on macOS the only one) is answered
+        // before any secret is stored, so a killed or cancelled import
+        // leaves nothing behind.
+        let signature: String
+        switch updated.signature(signing: environment.approvalSigning) {
+        case .success(let mac): signature = mac
+        case .failure(let error):
+            return .failure(CommandFailure("not imported: \(approval.signingFailure(error.message)); nothing imported"))
+        }
         var stored: [String] = []
         func rollback() -> Bool {
             stored.allSatisfy { environment.keychain.delete(SecretKeychain.service, $0) }
@@ -77,17 +94,7 @@ extension MCPRun {
                 return .failure(CommandFailure(message))
             }
         }
-        var updated = configuration
-        updated.servers += plan.servers
-        // A first import chooses the compact tool listing: clients see only
-        // rv_search_tools and rv_call_tool instead of every upstream schema.
-        // Existing configs keep whatever mode the operator already chose.
-        if let toolModeForFreshConfig, configuration.servers.isEmpty {
-            updated.toolMode = toolModeForFreshConfig
-        }
-        // Signing authenticates for itself: `ownerApprovesSigning` ended
-        // any window the integrity check opened.
-        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signing: environment.approvalSigning) {
+        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signature: signature) {
             let restoredSecrets: Bool
             if plan.secrets.isEmpty {
                 restoredSecrets = true
@@ -97,10 +104,9 @@ extension MCPRun {
                 restoredSecrets = false
             }
             let cleared = rollback()
-            let failure = approval.signingFailure(error.message)
             let message = restoredSecrets && cleared
-                ? failure
-                : "\(failure); could not remove secrets this import already stored"
+                ? error.message
+                : "\(error.message); could not remove secrets this import already stored"
             return .failure(CommandFailure(message))
         }
         guard fileMatches(updated, configDirectory: environment.configDirectory) else {

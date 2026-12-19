@@ -69,25 +69,39 @@ struct CustodianClientTests {
         #expect(MCPApprovalSigning.file(configDirectory: Self.scratch()).presenceAtSigning == false)
     }
 
-    /// The Touch ID sheet's words reach the custodian as one short printable
-    /// line; anything else still ends the window, without words.
-    @Test func theSheetsWordsReachTheCustodianOnlyAsOneShortLine() throws {
-        let said = Mutex<[String?]>([])
+    /// The Touch ID sheet's words travel inside the signature's own request,
+    /// so the custodian ends its window and reads the key in one step;
+    /// words it would refuse still sign fresh, in its own words.
+    @Test func theSheetsWordsTravelWithTheSignatureItAsksFor() throws {
+        let said = Mutex<[String]>([])
+        let key = [UInt8](repeating: 7, count: 32)
         let backing = MCPApprovalSigning(
-            status: { .enrolled }, mac: { _, _, _ in nil }, verify: { _, _, _ in .noKey },
-            beginFreshAuth: { said.withLock { $0.append(nil) } },
-            beginFreshAuthSaying: { reason in said.withLock { $0.append(reason) } })
+            status: { .enrolled },
+            mac: { purpose, fields, _ in
+                said.withLock { $0.append("mac") }
+                return MCPSigner(key: key)?.mac(purpose.rawValue, fields)
+            },
+            verify: { _, _, _ in .noKey },
+            beginFreshAuth: { said.withLock { $0.append("reset") } },
+            beginFreshAuthSaying: { reason in said.withLock { $0.append("reset: \(reason)") } })
         let signing = MCPApprovalSigning.custodian(transport: MCPCustodianKeyService(signing: backing).transport)
 
         signing.beginFreshAuthSaying("trust your MCP servers")
-        signing.beginFreshAuthSaying("trust\nyour MCP servers")
-        signing.beginFreshAuthSaying(String(repeating: "x", count: MCPCustodianWire.maximumReasonCharacters + 1))
-        signing.beginFreshAuthSaying("")
-        signing.beginFreshAuth()
-        #expect(said.withLock { $0 } == ["trust your MCP servers", nil, nil, nil, nil])
-        #expect(MCPCustodianKeyService(signing: backing).handle(.beginFreshAuth(reason: "a\u{202E}b")) == .error(.badRequest))
+        #expect(signing.mac(.mcpJSON, ["d"], true) != nil)
+        #expect(signing.mac(.mcpJSON, ["d"], true) != nil)
+        #expect(said.withLock { $0 } == ["reset", "reset: trust your MCP servers", "mac", "mac"])
 
-        // A request without words is the same bytes as before they existed.
+        said.withLock { $0 = [] }
+        signing.beginFreshAuthSaying("trust\nyour MCP servers")
+        #expect(signing.mac(.mcpJSON, ["d"], true) != nil)
+        #expect(said.withLock { $0 } == ["reset", "reset: \(MCPCustodianWire.defaultFreshReason)", "mac"])
+
+        let service = MCPCustodianKeyService(signing: backing)
+        #expect(service.handle(.beginFreshAuth(reason: "a\u{202E}b")) == .error(.badRequest))
+        #expect(service.handle(.mac(purpose: .grant, fields: ["a"], createIfMissing: true, freshReason: String(
+            repeating: "x", count: MCPCustodianWire.maximumReasonCharacters + 1))) == .error(.badRequest))
+
+        // Requests without words are the same bytes as before they existed.
         let plain = try JSONEncoder().encode(MCPCustodianRequest.beginFreshAuth())
         #expect(String(decoding: plain, as: UTF8.self) == #"{"beginFreshAuth":{}}"#)
         #expect(try JSONDecoder().decode(MCPCustodianRequest.self, from: Data(#"{"beginFreshAuth":{}}"#.utf8))
