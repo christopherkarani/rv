@@ -275,9 +275,15 @@ enum ApprovalCheckedMACs {
     static let cachedPurposes: Set<MCPMACPurpose> = [.mcpJSON]
     static let maximumEntries = 64
 
+    /// The newest signature for a slot and the digest it signs.
+    struct Entry: Equatable {
+        var mac: String
+        var digest: String
+    }
+
     struct Store: Equatable {
         var keyID: String
-        var entries: [String: String]
+        var entries: [String: Entry]
     }
 
     static func keyID(_ signer: MCPSigner) -> String {
@@ -285,20 +291,17 @@ enum ApprovalCheckedMACs {
     }
 
     /// Nil for purposes that are never cached, or no digest to keep apart.
+    /// Netstring-encoded (`length:field`), so field boundaries count.
     static func slot(_ purpose: MCPMACPurpose, _ fields: [String]) -> String? {
         guard cachedPurposes.contains(purpose), fields.isEmpty == false else { return nil }
-        var message: [UInt8] = []
-        for field in [purpose.rawValue] + fields.dropLast() {
-            let bytes = Array(field.utf8)
-            var length = UInt64(bytes.count).bigEndian
-            withUnsafeBytes(of: &length) { message += $0 }
-            message += bytes
-        }
-        return RVDigest.sha256Hex(message)
+        let text = ([purpose.rawValue] + fields.dropLast()).map { "\($0.utf8.count):\($0)" }.joined()
+        return RVDigest.sha256Hex(Array(text.utf8))
     }
 
     static func encode(_ store: Store) -> Data {
-        let lines = ["key \(store.keyID)"] + store.entries.keys.sorted().map { "\($0) \(store.entries[$0] ?? "")" }
+        let lines = ["key \(store.keyID)"] + store.entries.keys.sorted().compactMap { slot in
+            store.entries[slot].map { "\(slot) \($0.mac) \($0.digest)" }
+        }
         return Data((lines.joined(separator: "\n") + "\n").utf8)
     }
 
@@ -308,19 +311,21 @@ enum ApprovalCheckedMACs {
         guard lines.isEmpty == false, lines[0].hasPrefix("key ") else { return nil }
         let keyID = String(lines.removeFirst().dropFirst(4))
         guard keyID.count == 64 else { return nil }
-        var entries: [String: String] = [:]
+        var entries: [String: Entry] = [:]
         for line in lines {
-            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
-            guard parts.count == 2, parts[0].count == 64, parts[1].count == 64 else { return nil }
-            entries[parts[0]] = parts[1]
+            let parts = line.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 3, parts[0].count == 64, parts[1].count == 64, parts[2].isEmpty == false else { return nil }
+            entries[parts[0]] = Entry(mac: parts[1], digest: parts[2])
         }
         return Store(keyID: keyID, entries: entries)
     }
 
-    /// True only when `candidate` is the newest signature kept for its slot.
+    /// True only when `candidate` is the newest signature kept for its slot
+    /// and it was made over these exact fields (the content's digest).
     static func matches(_ store: Store?, candidate: String, purpose: MCPMACPurpose, fields: [String]) -> Bool {
-        guard let store, let slot = slot(purpose, fields), let kept = store.entries[slot] else { return false }
-        return ApprovalKeyMAC.equal(kept, candidate)
+        guard let store, let slot = slot(purpose, fields), let digest = fields.last, let kept = store.entries[slot]
+        else { return false }
+        return ApprovalKeyMAC.equal(kept.mac, candidate) && ApprovalKeyMAC.equal(kept.digest, digest)
     }
 
     /// `store` with `mac` as the newest for its slot, made with `keyID`.
@@ -328,11 +333,14 @@ enum ApprovalCheckedMACs {
     static func recording(
         _ mac: String, purpose: MCPMACPurpose, fields: [String], keyID: String, in store: Store?
     ) -> Store? {
-        guard let slot = slot(purpose, fields), mac.count == 64, keyID.count == 64 else { return nil }
+        guard let slot = slot(purpose, fields), let digest = fields.last, digest.isEmpty == false,
+            digest.contains(where: \.isWhitespace) == false, mac.count == 64, keyID.count == 64
+        else { return nil }
         var next = (store?.keyID == keyID ? store : nil) ?? Store(keyID: keyID, entries: [:])
-        guard next.entries[slot] != mac || next != store else { return nil }
-        next.entries[slot] = mac
-        if next.entries.count > maximumEntries { next.entries = [slot: mac] }
+        let entry = Entry(mac: mac, digest: digest)
+        guard next.entries[slot] != entry || next != store else { return nil }
+        next.entries[slot] = entry
+        if next.entries.count > maximumEntries { next.entries = [slot: entry] }
         return next
     }
 }
