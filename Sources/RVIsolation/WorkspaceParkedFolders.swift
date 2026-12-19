@@ -18,8 +18,8 @@ public struct ParkedSavedFolder: Sendable, Equatable {
     /// Nothing is at `original` now but, at most, an empty folder (the
     /// mount point a closed box left), so putting it back replaces nothing.
     public var originalFree: Bool
-    /// `original` is named from the folder's own git remote, not from rv's
-    /// records (19 Dec: Chris's four set-aside folders predate them).
+    /// `original` is named from the folder's own git remote or Swift
+    /// package name, not from rv's records (19 Dec: Chris's four set-aside folders predate them).
     public var guessed: Bool
 
     public init(
@@ -30,6 +30,21 @@ public struct ParkedSavedFolder: Sendable, Equatable {
         self.original = original
         self.originalFree = original != nil && originalFree
         self.guessed = original != nil && guessed
+    }
+
+    /// The package name in a `Package.swift` (`Package(name: "Hive"`), or
+    /// nil: the first `name:` after `Package(`, a plain word only.
+    public static func packageName(manifest: String) -> String? {
+        guard let call = manifest.range(of: "Package(") else { return nil }
+        let rest = manifest[call.upperBound...]
+        guard let label = rest.range(of: "name:") else { return nil }
+        let after = rest[label.upperBound...].drop { $0 == " " || $0 == "\t" || $0.isNewline }
+        guard after.first == "\"" else { return nil }
+        let name = after.dropFirst().prefix { $0 != "\"" && $0.isNewline == false }
+        guard name.isEmpty == false, name.hasPrefix(".") == false, name.count < 100,
+              name.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) })
+        else { return nil }
+        return String(name)
     }
 
     /// The repository name in a git config's first remote `url`
@@ -158,8 +173,11 @@ extension WorkspaceHosts {
                     marker: try? String(contentsOfFile: orphanMarkerPath(forSaved: path), encoding: .utf8)) {
                     return (known, false)
                 }
-                guard let config = try? String(contentsOfFile: path + "/.git/config", encoding: .utf8),
-                      let name = ParkedSavedFolder.remoteName(gitConfig: config),
+                let remote = (try? String(contentsOfFile: path + "/.git/config", encoding: .utf8))
+                    .flatMap(ParkedSavedFolder.remoteName(gitConfig:))
+                let package = (try? String(contentsOfFile: path + "/Package.swift", encoding: .utf8))
+                    .flatMap(ParkedSavedFolder.packageName(manifest:))
+                guard let name = remote ?? package,
                       let guess = ParkedSavedFolder.original(
                           saved: path, recorded: ((path as NSString).deletingLastPathComponent as NSString)
                               .appendingPathComponent(name), marker: nil)

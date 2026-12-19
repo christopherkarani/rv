@@ -298,7 +298,7 @@ struct DoctorGlanceBoxHelperTests {
                 DoctorParkedFolder(path: "~/.rv-saved-93D4", since: "20 Oct", was: "~/Clank", guessed: true),
             ]))
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
-        #expect(lines.contains("      ~/Hive · named by its git remote · set aside 20 Oct"))
+        #expect(lines.contains("      ~/Hive · named from its contents · set aside 20 Oct"))
         #expect(lines.contains("    open ~/.rv-saved-93D4  looks like Clank, ~/Clank is taken · from 20 Oct"))
     }
 
@@ -312,6 +312,17 @@ struct DoctorGlanceBoxHelperTests {
         }
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.checked(open, unreadable: 0)), palette: colorOffPalette)
         #expect(lines.contains("  Boxes     3 boxes open: qa-pi-1, qa-pi-2 +1"))
+    }
+
+    /// 19 Dec: observing skips the live proof; wired hooks read as watching.
+    @Test func observingWithoutProofsReadsAsWatching() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.observingAll = true
+        model.proofs = nil
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains { $0.hasPrefix("  Agents    4 watching · ") })
+        #expect(lines[0].hasPrefix("◐ rv is observing this Mac · nothing stops"))
+        #expect(lines.contains { $0.contains("✕") } == false)
     }
 
     @Test func oneFolderSetAsideReadsAsOne() {

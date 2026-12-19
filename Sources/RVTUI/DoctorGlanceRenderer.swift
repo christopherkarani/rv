@@ -215,6 +215,10 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append(row("Agents", Self.watchingRow(proofs, watched: model.watchedHosts)))
         } else if let proofs = model.proofs, proofs.isEmpty == false {
             lines.append(row("Agents", Self.provedRow(proofs)))
+        } else if model.observingAll, wired.isEmpty == false {
+            // Observing skips the live proof: the wired hooks are watching.
+            let names = wired.prefix(3).map(\.displayName).joined(separator: ", ")
+            lines.append(row("Agents", "\(wired.count) watching · " + names + (wired.count > 3 ? " +\(wired.count - 3)" : "")))
         } else if wired.isEmpty == false {
             let names = wired.prefix(3).map(\.displayName) + (wired.count > 3 ? ["+\(wired.count - 3)"] : [])
             let list = wired.count > 3
@@ -441,7 +445,7 @@ public struct DoctorGlanceRenderer: Sendable {
         }
         var body = BoxHelperWords.wrap(lead, width: bodyWidth)
         body += back.map { folder in
-            let notes = [folder.guessed ? "named by its git remote" : nil, folder.since.map { "set aside \($0)" }]
+            let notes = [folder.guessed ? "named from its contents" : nil, folder.since.map { "set aside \($0)" }]
             return "  " + ([folder.was ?? folder.path] + notes.compactMap { $0 }).joined(separator: " · ")
         }
         if back.isEmpty == false, stay.isEmpty == false {

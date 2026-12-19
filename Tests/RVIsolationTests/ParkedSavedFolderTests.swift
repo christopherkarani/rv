@@ -81,4 +81,13 @@ struct ParkedSavedFolderTests {
         #expect(ParkedSavedFolder.remoteName(gitConfig: "[core]\n") == nil)
         #expect(ParkedSavedFolder.remoteName(gitConfig: "\turlx = https://h/x\n") == nil)
     }
+
+    /// Hive and Clank had no remote, only a Package.swift.
+    @Test func aSwiftPackageNamesTheFolder() {
+        let manifest = "// swift-tools-version:6.0\nimport PackageDescription\nlet package = Package(\n    name: \"Hive\",\n    targets: []\n)\n"
+        #expect(ParkedSavedFolder.packageName(manifest: manifest) == "Hive")
+        #expect(ParkedSavedFolder.packageName(manifest: "let p = Package(name: \"../x\")") == nil)
+        #expect(ParkedSavedFolder.packageName(manifest: "let p = Package(name: nameVar)") == nil)
+        #expect(ParkedSavedFolder.packageName(manifest: "let p = 1") == nil)
+    }
 }

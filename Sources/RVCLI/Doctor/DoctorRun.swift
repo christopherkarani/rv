@@ -69,6 +69,10 @@ struct DoctorEnvironment {
             url: HookMissNotes.url(configDirectory: URL(fileURLWithPath: paths.configDirectory)),
             now: Int64(Date().timeIntervalSince1970))
         let uptime = RVDUptime.make(events: health, misses: missNotes, now: Date())
+        let observing = observingAll(home: home)
+        let liveProve: @Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult] = { snapshot, paths in
+            await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+        }
         return DoctorEnvironment(
             home: home,
             pathEntries: pathEntries,
@@ -79,9 +83,11 @@ struct DoctorEnvironment {
             install: install,
             box: liveBox(environment: environment),
             boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
-            prove: { snapshot, paths in
-                await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
-            },
+            // 19 Dec: while observing, no live proof. Each one wrote a
+            // would-stop row (200 of 334 that day, pushing real ones out of
+            // the 200-row ledger), and rv's config dir, nonce included, is
+            // open to agents under observe. `rv observe off` proves again.
+            prove: observing ? nil : liveProve,
             wiredMemory: WiredAgentsRecord(
                 configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
             ).read(),
@@ -97,7 +103,7 @@ struct DoctorEnvironment {
             rvdUptime: uptime.line,
             rvdUptimePerfect: uptime.missed == 0 && uptime.stalls == 0 && uptime.selfRestarts == 0
                 && uptime.unexpectedExits == 0,
-            observingAll: observingAll(home: home)
+            observingAll: observing
         )
     }
 
