@@ -300,6 +300,9 @@ actor BoxHolder {
     /// The holder's exit ends the VM with it; its disks are repaired at
     /// the next start.
     static let stopLimit: Duration = .seconds(30)
+    /// How long a joining run waits for the boot another run was told to
+    /// start (50 ms polls: 30 s).
+    static let joinBootPolls = 600
 
     /// Whether the VM stopped within `limit`.
     @discardableResult
@@ -366,8 +369,14 @@ actor BoxHolder {
             guard let machine else { throw SetupError("the box VM is gone") }
             return machine
         case .nothing:
-            if let booting { return try await booting.value }
-            if let machine { return machine }
+            // Another run was told to boot and may not have started it yet
+            // (both waited on the same stop): wait for its boot a while.
+            for _ in 0..<Self.joinBootPolls {
+                if let booting { return try await booting.value }
+                if let machine { return machine }
+                if stopping == nil, core.sessions.count <= 1 { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
             throw SetupError("the box VM is not running")
         case .sleep, .stop:
             throw SetupError("the box VM is stopping")
