@@ -59,7 +59,7 @@ public final class LocalTerminalRestorer: Sendable {
         // shell as typed lines. Turn those modes off, give answers in
         // flight a moment to land, and drop them while still raw (no echo).
         let output = isatty(STDOUT_FILENO) == 1 ? STDOUT_FILENO : fd
-        Self.modeReset.withUnsafeBytes { bytes in _ = write(output, bytes.baseAddress, bytes.count) }
+        try? FileHandle(fileDescriptor: output, closeOnDealloc: false).write(contentsOf: Data(Self.modeReset))
         usleep(Self.answersSettleMicroseconds)
         tcflush(fd, TCIFLUSH)
         guard applySavedTermios(saved, fd: fd) else { return }
