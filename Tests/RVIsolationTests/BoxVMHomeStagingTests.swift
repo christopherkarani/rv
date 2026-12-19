@@ -103,9 +103,14 @@ struct BoxVMHomeStagingTests {
     /// OpenCode then refused every later start. The repair takes those
     /// out (so the copy writes them again) and nothing the agent wrote.
     @Test func repairDropsZeroFilledCopiesAndLeavesTheAgentsFiles() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("rv-home-repair-\(UUID().uuidString)").resolvingSymlinksInPath()
-        defer { try? FileManager.default.removeItem(at: root) }
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("rv-home-repair-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: made, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: made) }
+        // The script leaves alone anything reached through a link, and
+        // macOS's /var is one: the real path, as pwd -P gives it.
+        let real = try #require(realpath(made.path, nil))
+        let root = URL(fileURLWithPath: String(cString: real), isDirectory: true)
+        free(real)
         let stage = root.appendingPathComponent("stage")
         let home = root.appendingPathComponent("home")
         let outside = root.appendingPathComponent("outside")
