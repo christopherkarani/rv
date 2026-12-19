@@ -219,10 +219,27 @@ public struct TermRun: Equatable, Sendable {
         return steps.last { $0.isOpen && $0.kind != .read && $0.kind != .search }
     }
 
+    /// The number of the turn the agent is on, or would start next: the step
+    /// turns' count when the agent's log was read, else the box's own marks.
+    public var turnNumber: Int {
+        let turns = stepTurns
+        if !turns.isEmpty { return turns.count }
+        return (facts.turns.last?.number ?? 0) + 1
+    }
+
     /// Commands, failed commands and changed files over the run's steps.
     public var stepTotals: (commands: Int, failed: Int, files: Int) {
         let runs = steps.filter { $0.kind == .run }
         return (runs.count, runs.filter { $0.ok == false }.count, Set(steps.filter(\.isChange).map(\.subject)).count)
+    }
+
+    /// Working while the newest prompt's turn is open and the agent did
+    /// something in the last 15 minutes; waiting once its turn ended.
+    private var stepStatus: TermRunStatus? {
+        guard let turn = stepTurns.last else { return nil }
+        guard turn.ended == nil else { return .idle }
+        guard let now = asOf else { return .working }
+        return now.timeIntervalSince(turn.lastActivity) >= Self.quietAfter ? .idle : .working
     }
 
     public var id: String { facts.id }
@@ -234,7 +251,7 @@ public struct TermRun: Equatable, Sendable {
         switch facts.current?.state {
         case .busy: return quietTooLong ? .idle : .working
         case .idle: return .idle
-        case .unknown, nil: return .running
+        case .unknown, nil: return stepStatus ?? .running
         }
     }
 

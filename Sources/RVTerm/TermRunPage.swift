@@ -24,9 +24,10 @@ extension TermRunScreen {
         canvas.put(0, 1, String(repeating: "─", count: width), .hair)
         canvas.segs(3, 3, aligned(sentence(run, state: state), right: sentenceRight(run, state: state), width: width - 6),
                     limit: width - 6)
-        canvas.segs(3, 4, stats(run, state: state, width: width - 6), limit: width - 6)
+        let steps = run.steps.isEmpty == false
+        canvas.segs(3, 4, steps ? stepStats(run) : stats(run, state: state, width: width - 6), limit: width - 6)
         var top = 6
-        if height >= 20 {
+        if height >= 20, steps == false {
             canvas.segs(3, 6, timeline(run, state: state, width: width - 6), limit: width - 6)
             canvas.segs(3, 7, axis(run, state: state, width: width - 6), limit: width - 6)
             top = 9
@@ -37,7 +38,16 @@ extension TermRunScreen {
             if let command = message.command { line += [TermSpan("   > ", .mute), TermSpan(command, .go)] }
             canvas.segs(3, height - 2, line, limit: width - 6)
         }
-        if width >= splitWidth {
+        if steps {
+            // What the agent did and what crossed the wall, as one timeline.
+            let tail = TermGlance.paneTail(run, state: state)
+            let room = bottom - top - (tail.isEmpty ? 0 : tail.count + 1)
+            var lines = stepColumn(run, state: state, width: width - 6, room: room)
+            if !tail.isEmpty { lines += [[]] + tail }
+            for (offset, line) in lines.enumerated() where top + offset < bottom {
+                canvas.segs(3, top + offset, line, limit: width - 6)
+            }
+        } else if width >= splitWidth {
             split(&canvas, state, run, top: top, bottom: bottom)
         } else {
             stacked(&canvas, state, run, top: top, bottom: bottom)
@@ -123,8 +133,12 @@ extension TermRunScreen {
         let agent = TermSpan(run.facts.agent, .fg, bold: true)
         let place = TermSpan(" in " + home(run.facts.project), .fg)
         switch run.status {
-        case .working: return [TermSpan(spin(state.now) + " ", .watch), agent, TermSpan(" is working", .fg), place]
-        case .running: return [TermSpan(spin(state.now) + " ", .watch), agent, TermSpan(" is running", .fg), place]
+        case .working, .running:
+            if let doing = doing(run) {
+                return [TermSpan(spin(state.now) + " ", .watch), agent, TermSpan(" is " + TermScreen.fit(doing, 48), .fg), place]
+            }
+            return [TermSpan(spin(state.now) + " ", .watch), agent,
+                    TermSpan(run.status == .working ? " is working" : " is running", .fg), place]
         case .idle: return [TermSpan("○ ", .mute), agent, TermSpan(" is waiting for your prompt", .fg), place]
         case .needsYou: return [TermSpan("⏺ ", .agent, bold: true), agent, TermSpan(" needs you", .fg), place]
         case .finished:
@@ -138,8 +152,13 @@ extension TermRunScreen {
     /// `turn 5 · 15m 02s`; `4 turns · 11m 59s` once finished.
     static func sentenceRight(_ run: TermRun, state: TermState) -> [TermSpan] {
         let took = duration(run.duration(now: state.now))
+        if run.steps.isEmpty == false {
+            let turns = run.stepTurns.count
+            return run.isRunning ? [TermSpan("turn \(max(1, turns))", .fg), TermSpan(" · " + took, .mute)]
+                : [TermSpan("\(turns) \(turns == 1 ? "turn" : "turns")", .fg), TermSpan(" · " + took, .mute)]
+        }
         if run.isRunning {
-            return [TermSpan("turn \((run.facts.turns.last?.number ?? 0) + 1)", .fg), TermSpan(" · " + took, .mute)]
+            return [TermSpan("turn \(run.turnNumber)", .fg), TermSpan(" · " + took, .mute)]
         }
         let own = run.ownTurns.count
         return [TermSpan("\(own) \(own == 1 ? "turn" : "turns")", .fg), TermSpan(" · " + took, .mute)]

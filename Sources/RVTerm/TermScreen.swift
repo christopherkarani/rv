@@ -207,8 +207,9 @@ public enum TermScreen {
         let running = groups.live
         if let first = running.first {
             let busy = running.contains { $0.status == .working || $0.status == .running }
+            let doing = busy ? TermRunScreen.doing(first).map { fit($0, max(12, width - 40)) } ?? "working" : "waiting for you"
             let head = running.count == 1
-                ? "\(first.facts.agent) is \(busy ? "working" : "waiting for you") in \(TermRunScreen.home(first.facts.project))."
+                ? "\(first.facts.agent) is \(doing) in \(TermRunScreen.home(first.facts.project))."
                 : "\(running.count) agents are \(busy ? "working" : "waiting") in boxes."
             return ([TermSpan(head, .fg, bold: true)], [TermSpan("Nothing needs you.  ", .mute)] + sub)
         }
@@ -279,18 +280,30 @@ public enum TermScreen {
                 canvas.fill(x - 1, y, span + 2, 1, focusOnAgents ? .panel : .sel)
             }
             var column = canvas.put(x, y, clock(row.time, calendar: calendar, seconds: false), .ghost) + 2
-            column = canvas.put(column, y, glyph(row.event, ranMark: "·").text, glyph(row.event, ranMark: "·").ink, bold: row.event != .ran) + 2
+            let mark = boxMark(row) ?? glyph(row.event, ranMark: "·")
+            column = canvas.put(column, y, mark.text, mark.ink, bold: row.event != .ran || row.failed) + 2
             if state.agentFilter == nil {
                 column = canvas.put(column, y, pad(fit(row.agent, 9), 9), .agent)
             }
             if hasBox { column = canvas.put(column, y, row.run == nil ? "     " : "box  ", .ghost) }
             let ran = row.event == .ran
-            canvas.put(column, y, fit(row.display, x + span - column), row.isLogged ? (ran ? .soft : .fg) : .mute, bold: !ran && row.isLogged)
+            let failed = row.exitCode.map { "  exit \($0)" } ?? ""
+            let text = fit(row.display, max(4, x + span - column - (row.failed ? failed.count : 0)))
+            column = canvas.put(column, y, text, row.isLogged ? (ran ? .soft : .fg) : .mute, bold: !ran && row.isLogged)
+            if row.failed { canvas.put(column, y, failed, .stop) }
         }
         if inspectorWidth > 0, let row = list[safe: selected] {
             inspector(&canvas, row, x: width - inspectorWidth - 1, y: top - 1, width: inspectorWidth + 1, height: room + 2,
                       closable: false, calendar: calendar)
         }
+    }
+
+    /// A box command's own mark: `✓` when it exited 0, a red `✕` when it
+    /// failed, `·` while it runs. Nil for a command rv checked.
+    static func boxMark(_ row: TermRow) -> TermSpan? {
+        guard row.fromBox else { return nil }
+        guard let code = row.exitCode else { return TermSpan("·", .ghost) }
+        return code == 0 ? TermSpan("✓", .ok) : TermSpan("✕", .stop)
     }
 
     /// Why one row ran or stopped: the side panel on a wide Stream, and
@@ -306,6 +319,9 @@ public enum TermScreen {
         switch row.event {
         case .stopped: head = TermSpan("✕  Stopped", .stop, bold: true)
         case .wouldStop: head = TermSpan("◐  Would stop", .watch, bold: true)
+        case .ran where row.failed: head = TermSpan("✕  Failed in the box", .stop, bold: true)
+        case .ran where row.fromBox: head = TermSpan(row.exitCode == nil ? "·  Running in the box" : "✓  Ran in the box",
+                                                     row.exitCode == nil ? .mute : .ok, bold: true)
         case .ran: head = TermSpan("✓  Ran", .ok, bold: true)
         }
         canvas.segs(left, line, [head])
@@ -327,6 +343,10 @@ public enum TermScreen {
         line += 1
         var facts: [(String, String)] = []
         switch row.event {
+        case .ran where row.fromBox:
+            if let code = row.exitCode { facts.append(("Exit code", "\(code)")) }
+            if let cwd = row.cwd { facts.append(("Box", TermRunScreen.home(cwd))) }
+            facts.append(("Why it ran", "inside the box, only the wall stops things"))
         case .ran:
             facts.append(("Why it ran", row.rule ?? "no rule matched"))
         case .wouldStop, .stopped:

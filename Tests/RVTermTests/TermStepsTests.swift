@@ -94,3 +94,95 @@ struct TermStepsTests {
         #expect(run.stepTotals.files == 1)
     }
 }
+
+extension TermStepsTests {
+    /// A pi run six minutes in: two turns done, the third building.
+    static func liveRun() -> TermState {
+        var state = TermState(now: now, mode: .guarding, calendar: TermScreenTests.calendar)
+        state.absorb(audit: [
+            AuditEvent(time: now.addingTimeInterval(-400), kind: .runtimeSession, decision: .info, subject: project,
+                       workspace: TermRunTests.workspace, runtime: TermRunTests.runtime, source: "test",
+                       detail: ["backend": "microvm", "host": "pi"]),
+            AuditEvent(time: now.addingTimeInterval(-40), kind: .secretUse, decision: .denied, subject: "OPENROUTER_API_KEY",
+                       workspace: TermRunTests.workspace, runtime: TermRunTests.runtime, source: "test", detail: [:]),
+        ], now: now)
+        let rows = [
+            row(-380, "prompt", #""s":"add a login form to the settings page""#),
+            row(-379, "run", #""id":"a","s":"npm test""#), row(-370, "done", #""id":"a","ok":true,"ms":9000"#),
+            row(-360, "end"),
+            row(-300, "prompt", #""s":"the tests fail on CI, fix them""#),
+            row(-299, "edit", #""id":"b","s":"jest.config.js","a":2,"r":1"#), row(-298, "done", #""id":"b","ok":true"#),
+            row(-250, "end"),
+            row(-63, "prompt", #""s":"now wire it to the API""#),
+            row(-60, "read", #""id":"r1","s":"/rv/project/tree/src/api/client.ts""#), row(-60, "done", #""id":"r1","ok":true"#),
+            row(-59, "read", #""id":"r2","s":"/rv/project/tree/src/settings/LoginForm.tsx""#), row(-59, "done", #""id":"r2","ok":true"#),
+            row(-55, "edit", #""id":"c","s":"/rv/project/tree/src/settings/LoginForm.tsx","a":24,"r":3"#),
+            row(-55, "done", #""id":"c","ok":true"#),
+            row(-51, "run", #""id":"d","s":"npm test -- settings""#), row(-45, "done", #""id":"d","ok":false,"x":1,"ms":6200"#),
+            row(-44, "edit", #""id":"e","s":"/rv/project/tree/src/settings/LoginForm.test.tsx","a":8,"r":2"#),
+            row(-44, "done", #""id":"e","ok":true"#),
+            row(-41, "run", #""id":"f","s":"npm test -- settings""#), row(-35, "done", #""id":"f","ok":true,"ms":5900"#),
+            row(-30, "said", #""s":"Tests pass. Building once to check types before I wire the fetch call.""#),
+            row(-2, "run", #""id":"g","s":"npm run build""#),
+        ]
+        state.setSteps(project: project, steps: TermSteps.decode(rows: rows, agent: "pi", seat: nil, project: project))
+        return state
+    }
+
+    @Test(arguments: [(132, 34), (80, 24)]) func theRunPageShowsTheTimeline(width: Int, height: Int) {
+        var state = Self.liveRun()
+        state.open(run: TermRunID.short(TermRunTests.runtime))
+        let page = TermRunTests.text(state, width: width, height: height)
+        if ProcessInfo.processInfo.environment["RV_TERM_PRINT"] != nil { print(page.joined(separator: "\n")) }
+        #expect(page.allSatisfy { $0.count <= width })
+        #expect(page.contains { $0.contains("\"now wire it to the API\"") })
+        #expect(page.contains { $0.contains("npm test -- settings") && $0.contains("exit 1") })
+        #expect(page.contains { $0.contains("OPENROUTER_API_KEY") && $0.contains("wall") })
+        #expect(page.contains { $0.contains("pi is running npm run build") })
+    }
+
+    @Test(arguments: [(132, 34), (80, 24)]) func glanceSaysWhatTheAgentIsDoing(width: Int, height: Int) {
+        let state = Self.liveRun()
+        let page = TermRunTests.text(state, width: width, height: height)
+        if ProcessInfo.processInfo.environment["RV_TERM_PRINT"] != nil { print(page.joined(separator: "\n")) }
+        #expect(page.allSatisfy { $0.count <= width })
+        #expect(page.contains { $0.contains("pi is running npm run build") })
+    }
+}
+
+extension TermStepsTests {
+    @Test("Stream lists box commands with a box tag; a failed one says exit, not stopped")
+    func streamShowsBoxCommands() throws {
+        var state = Self.liveRun()
+        let rows = state.streamRows.filter(\.fromBox)
+        #expect(rows.map(\.text).contains("npm run build"))
+        let failed = try #require(rows.first { $0.failed })
+        #expect(failed.text == "npm test -- settings")
+        #expect(failed.exitCode == 1)
+        #expect(failed.event == .ran)
+        #expect(rows.allSatisfy { $0.run != nil && $0.id < 0 })
+        state.wouldStopsOnly = true
+        #expect(state.streamRows.allSatisfy { !$0.fromBox })
+        state.wouldStopsOnly = false
+        state.boxOnly = true
+        #expect(state.streamRows.contains { $0.fromBox })
+        state.boxOnly = false
+        state.navigation.open(.stream)
+        for (width, height) in [(132, 34), (80, 24)] {
+            let page = TermRunTests.text(state, width: width, height: height)
+            if ProcessInfo.processInfo.environment["RV_TERM_PRINT"] != nil { print(page.joined(separator: "\n")) }
+            #expect(page.allSatisfy { $0.count <= width })
+            #expect(page.contains { $0.contains("✕") && $0.contains("npm test -- settings") && $0.contains("exit 1") })
+        }
+    }
+
+    @Test("A key the gateway couldn't match reads as a key rv doesn't hold")
+    func unknownKeyReadsPlainly() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = AuditEvent(time: now, kind: .secretUse, decision: .denied, subject: "unknown",
+                               workspace: TermRunTests.workspace, runtime: TermRunTests.runtime, source: "test", detail: [:])
+        let line = TermWall.line(event)
+        #expect(line?.subject == "a key rv doesn't hold")
+        #expect(line?.note == "refused")
+    }
+}

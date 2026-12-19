@@ -36,6 +36,32 @@ extension TermState {
     /// The box's kept steps for a project folder (`TermRunLedger.setSteps`).
     public mutating func setSteps(project: String, steps: [TermStep]) {
         runLedger.setSteps(project: project, steps: steps)
+        boxRows = Self.boxRows(runLedger.runs(now: now))
+    }
+
+    /// Most box commands Stream keeps.
+    static let boxRowLimit = 2000
+
+    /// Each run's commands as Stream rows, tagged with the run. Ids are
+    /// negative so they never meet a checked row's.
+    static func boxRows(_ runs: [TermRun]) -> [TermRow] {
+        var out: [TermRow] = []
+        for run in runs {
+            for step in run.steps where step.kind == .run {
+                var hasher = Hasher()
+                hasher.combine(run.id)
+                hasher.combine(step.time)
+                hasher.combine(step.callID)
+                hasher.combine(step.subject)
+                var row = TermRow(id: -1 - (hasher.finalize() & Int.max), time: step.time, event: .ran,
+                                  agent: run.facts.agent, text: step.subject, cwd: run.facts.project, run: run.id)
+                row.exitCode = step.exitCode ?? (step.ok == false ? 1 : step.ok == true ? 0 : nil)
+                row.fromBox = true
+                out.append(row)
+            }
+        }
+        out.sort { $0.time < $1.time }
+        return Array(out.suffix(boxRowLimit))
     }
 
     /// Glance's runs: the live ones, the ones that never came home this

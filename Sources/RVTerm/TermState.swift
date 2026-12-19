@@ -81,6 +81,13 @@ public struct TermRow: Equatable, Sendable {
     /// When rv term first showed it, for a row that was new then (nil for
     /// history read at start): Glance lights it for a moment.
     public var arrived: Date?
+    /// A command an agent ran inside a box, read from its own session log:
+    /// its exit code once it ended (nil while it runs or when the log
+    /// gave none). A failed box command failed; rv did not stop it.
+    public var exitCode: Int?
+    /// Whether this row is a box command from the agent's log, not a
+    /// command rv checked.
+    public var fromBox = false
 
     public init(
         id: Int = 0, time: Date, event: TermEvent, agent: String, text: String, cwd: String? = nil, rule: String? = nil,
@@ -95,6 +102,9 @@ public struct TermRow: Equatable, Sendable {
         self.cwd = cwd
         self.rule = rule
     }
+
+    /// A box command that exited non-zero.
+    public var failed: Bool { fromBox && (exitCode ?? 0) != 0 }
 
     /// Whether the decision log had the command itself.
     public var isLogged: Bool { text != Self.notLogged }
@@ -244,6 +254,9 @@ public struct TermState: Equatable, Sendable {
     public var wouldStopsOnly = false
     /// Stream's `b`: only lines that crossed a box's wall.
     public var boxOnly = false
+    /// Commands agents ran inside boxes, one per step, for Stream
+    /// (`setSteps` builds them).
+    public internal(set) var boxRows: [TermRow] = []
     /// This Mac's name, for the breadcrumb.
     public var hostName: String?
     /// Box runs, from the audit log and the guest.
@@ -381,8 +394,10 @@ public struct TermState: Equatable, Sendable {
     // MARK: - What the views show
 
     /// Stream's rows, newest first, with `f`, `b` and the agent applied.
+    /// Box commands from the agents' own logs join rv's checked commands.
     public var streamRows: [TermRow] {
-        rows.reversed().filter { row in
+        let all = boxRows.isEmpty ? rows : (rows + boxRows).sorted { $0.time < $1.time }
+        return all.reversed().filter { row in
             (!wouldStopsOnly || row.event != .ran) && (!boxOnly || row.run != nil)
                 && (agentFilter.map { row.agent == $0 } ?? true)
         }
@@ -404,7 +419,8 @@ public struct TermState: Equatable, Sendable {
     public var agents: [(name: String, project: String?)] {
         var seen: [String] = []
         var projects: [String: String] = [:]
-        for row in rows.reversed() where !seen.contains(row.agent) {
+        let all = boxRows.isEmpty ? rows : (rows + boxRows).sorted { $0.time < $1.time }
+        for row in all.reversed() where !seen.contains(row.agent) {
             seen.append(row.agent)
             if let project = row.project { projects[row.agent] = project }
         }

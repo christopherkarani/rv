@@ -62,7 +62,7 @@ public enum TermRunScreen {
                 ?? max(run.facts.turns.last?.ended ?? run.facts.started, run.facts.started)
             out.append(aligned([
                 TermSpan("▾ ", .ghost), busy ? TermSpan(spin(state.now) + " ", .watch) : TermSpan("○ ", .mute),
-                TermSpan("turn \((run.facts.turns.last?.number ?? 0) + 1)", .fg), TermSpan("  " + words, .mute),
+                TermSpan("turn \(run.turnNumber)", .fg), TermSpan("  " + words, .mute),
             ], right: [TermSpan(duration(state.now.timeIntervalSince(since)), .mute)], width: width))
             for line in current where inline { out.append(wallLine(line, state: state, width: width)) }
             for ask in run.asks.prefix(2) {

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// One thing an agent did in the box, from its own session log (the
 /// holder keeps the rows on the Mac; `BoxStepsWire` in RVIsolation says
@@ -113,18 +114,19 @@ public enum TermSteps {
     public static func decode(rows: [String], agent: String, seat: String?, project: String) -> [TermStep] {
         var out: [TermStep] = []
         var open: [String: Int] = [:]
+        let decoder = JSONDecoder()
         for row in rows {
-            guard let object = (try? JSONSerialization.jsonObject(with: Data(row.utf8))) as? [String: Any],
-                let seconds = number(object["t"]), let raw = object["k"] as? String
+            guard let object = try? decoder.decode(JSONValue.self, from: Data(row.utf8)), object.asObject != nil,
+                let seconds = number(object["t"]), let raw = object["k"]?.string
             else { continue }
             let time = Date(timeIntervalSince1970: seconds)
-            let id = (object["id"] as? String).map { String($0.prefix(128)) }
+            let id = object["id"]?.string.map { String($0.prefix(128)) }
             if raw == "done" {
                 guard let id, let index = open.removeValue(forKey: id) else { continue }
                 // One call can carry several edits (a Codex patch): all finish.
                 for at in out.indices where at >= index && out[at].callID == id && out[at].finished == nil {
                     out[at].finished = time
-                    out[at].ok = object["ok"] as? Bool ?? true
+                    out[at].ok = object["ok"]?.bool ?? true
                     out[at].exitCode = integer(object["x"])
                     out[at].took = integer(object["ms"]).map { Double($0) / 1000 } ?? time.timeIntervalSince(out[at].time)
                     if out[at].isChange, let added = integer(object["a"]), let removed = integer(object["r"]),
@@ -137,11 +139,11 @@ public enum TermSteps {
                 continue
             }
             guard let kind = TermStep.Kind(rawValue: raw) else { continue }
-            var subject = TermText.clean(object["s"] as? String ?? "")
+            var subject = TermText.clean(object["s"]?.string ?? "")
             if [.read, .edit, .write, .search].contains(kind) { subject = relative(subject, project: project, seat: seat) }
             if subject.count > subjectLimit { subject = String(subject.prefix(subjectLimit - 1)) + "…" }
             var step = TermStep(time: time, kind: kind, subject: subject, callID: id, agent: agent, seat: seat)
-            if kind == .run, let ok = object["ok"] as? Bool {
+            if kind == .run, let ok = object["ok"]?.bool {
                 // A command the person ran themselves (Pi's `!`): its result is in the row.
                 step.ok = ok
                 step.exitCode = integer(object["x"])
@@ -203,12 +205,12 @@ public enum TermSteps {
         return path
     }
 
-    static func number(_ value: Any?) -> Double? {
-        guard let double = (value as? NSNumber)?.doubleValue, double.isFinite else { return nil }
+    static func number(_ value: JSONValue?) -> Double? {
+        guard let double = value?.double, double.isFinite else { return nil }
         return double
     }
 
-    static func integer(_ value: Any?) -> Int? {
+    static func integer(_ value: JSONValue?) -> Int? {
         guard let double = number(value), abs(double) < 1e12 else { return nil }
         return Int(double)
     }

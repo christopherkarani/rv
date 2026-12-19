@@ -89,6 +89,15 @@ enum TermGlance {
         // last), then how its work comes home.
         let tail = paneTail(run, state: state)
         let tailRows = tail.isEmpty ? 0 : tail.count + 1
+        if run.steps.isEmpty == false {
+            // What the agent did: its newest turn's timeline, wall lines in it.
+            lines += stepPane(run, state: state, width: paneWidth, room: bottom - top - lines.count - tailRows)
+            if !tail.isEmpty { lines += [[]] + tail }
+            for (offset, line) in lines.enumerated() where top + offset < bottom {
+                canvas.segs(x, top + offset, line, limit: paneWidth)
+            }
+            return
+        }
         let steps = TermRunScreen.stepLines(run, state: state, width: paneWidth, inline: false)
         lines += steps.suffix(max(1, min(steps.count, (bottom - top - lines.count - tailRows) / 2)))
         let wall = TermRunScreen.wallLines(run, state: state)
@@ -102,6 +111,21 @@ enum TermGlance {
         for (offset, line) in lines.enumerated() where top + offset < bottom {
             canvas.segs(x, top + offset, line, limit: paneWidth)
         }
+    }
+
+    /// `Now  pi · turn 3 "now wire it to the API"`, then that turn's newest
+    /// lines; `Last turn` once the run has finished.
+    static func stepPane(_ run: TermRun, state: TermState, width: Int, room: Int) -> [[TermSpan]] {
+        let turns = run.stepTurns
+        guard let last = turns.last else { return [] }
+        let live = run.isRunning && last.ended == nil
+        let prompt = last.prompt.map { " \"\($0)\"" } ?? ""
+        var out: [[TermSpan]] = [[TermSpan(live ? "Now" : "Last turn", .fg, bold: true),
+                                  TermSpan(TermScreen.fit("  \(run.facts.agent) · turn \(turns.count)" + prompt, width - 10), .mute)]]
+        let items = TermRunScreen.items(last, next: nil, run: run, state: state)
+            .map { TermRunScreen.itemLine($0, run: run, state: state, width: width, indent: 2) }
+        out += items.suffix(max(1, room - 1))
+        return out
     }
 
     /// Under the selected run's steps: what it is doing now and how its
@@ -171,7 +195,13 @@ enum TermGlance {
                                                          width: inner), limit: inner)
         let files = run.facts.current?.files ?? 0
         var now: [TermSpan] = []
-        if let last = run.lines.last {
+        if let step = run.steps.last(where: { $0.kind != .said && $0.kind != .end && $0.kind != .prompt }) {
+            let age = state.now.timeIntervalSince(step.time)
+            now += [TermSpan(age < 180 ? "now  " : "last ", .mute), TermSpan(step.kind.rawValue + " ", .mute),
+                    TermSpan(TermScreen.fit(step.subject, inner - 30), .fg),
+                    TermSpan(" · " + (age < 180 ? TermScreen.clock(step.time, calendar: state.calendar, seconds: false)
+                        : TermScreen.ago(step.time, state.now)), .mute)]
+        } else if let last = run.lines.last {
             // "now" only while it is fresh; an older line says how old.
             let age = state.now.timeIntervalSince(last.time)
             now += [TermSpan(age < 180 ? "now  " : "last ", .mute), TermSpan(last.kind.rawValue + " ", .mute),
@@ -207,7 +237,7 @@ enum TermGlance {
         }
         let left = [mark, TermSpan(run.facts.agent, .fg, bold: true),
                     TermSpan("  " + TermScreen.pad(TermScreen.fit(TermRunScreen.home(run.facts.project), 14), 14), .soft),
-                    TermSpan("  turn \((run.facts.turns.last?.number ?? 0) + 1) · \(doing)", .mute)]
+                    TermSpan("  turn \(run.turnNumber) · \(doing)", .mute)]
         guard let width else { return left }
         return TermRunScreen.aligned(left, right: [TermSpan(TermRunScreen.duration(run.duration(now: state.now)), .mute)],
                                      width: width)
