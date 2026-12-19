@@ -54,7 +54,6 @@ struct RealShapesRound3Tests {
             // mid-script, and a pipe into xargs after a cd.
             "ls -la ~/Library/Application\\ Support/Claude/vm_bundles/x.bundle | head -20; file ~/Library/Application\\ Support/Claude/vm_bundles/x.bundle/vmlinuz",
             "ls -la ~/.config/rv/microvm 2>/dev/null; timeout 30 find ~/.config/rv ~/.rv -maxdepth 5 \\( -name 'vmlinux*' -o -name '*.ext4' \\) 2>/dev/null | head",
-            "K=$(find ~/.config/rv/microvm/kernel -type f | head -1); echo \"kernel $K\"",
             "cd SCRATCH\nsed 's|tbl\\[1<<20\\];|tbl;|' a.h > b.h\npython3 - <<'E'\ns=open('h.c').read()\nopen('b.c','w').write(s.replace('a','b'))\nE\nsed -i '' 's|x|y|' b.c\nbash go.sh; nm t | head",
             "cd SCRATCH\ncp b b_bad\ncd HOME/work; git ls-files .. | head -100 | xargs -n 20 file 2>/dev/null | grep ELF | head",
         ]
@@ -214,6 +213,18 @@ struct RealShapesRound3Tests {
             "find ~/.ssh -type f",
             "find ~/.config/rv/../../.ssh -type f",
             "find -L ~/.config/rv -type f | head",
+            // Listings whose names something reads on.
+            "find ~/.config/rv -name config.json | xargs cat",
+            "cat $(find ~/.config/rv -name config.json)",
+            "timeout 5 find ~/.config/rv -type f | head -1 | xargs cat",
+            "find ~/.config/rv -type f | while read f; do cat \"$f\"; done",
+            "find ~/.config/rv -name config.json > /tmp/rv-r3-l; xargs cat < /tmp/rv-r3-l",
+            "du -a ~/.ssh | cut -f2 | xargs cat",
+            "cat $(du -a ~/.ssh | cut -f2)",
+            "du --files0-from=HOME/.ssh/id_rsa",
+            // A written script some other runner may reach.
+            "cd SCRATCH; cat > show.py <<'EOF'\n\"rm\" \"-rf\" \"$HOME\"\nEOF\npython3 show.py; sh s*.py",
+            "cd SCRATCH; cat > show.py <<'EOF'\n\"rm\" \"-rf\" \"$HOME\"\nEOF\npython3 show.py; cat show.py | sh",
             "timeout 30 cat ~/.ssh/id_rsa",
             // A quoted `<<` before the program, then a stop after it.
             "cd SCRATCH\nsed 's|[1<<2]|x|' a.h > b.h\npython3 - <<'E'\nprint(1)\nE\nrm -rf ~",

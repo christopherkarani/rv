@@ -50,7 +50,10 @@ enum SecretPathGuard {
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
-        let view = matchingView.rawValue
+        var view = matchingView.rawValue
+        if includeMetadata == false {
+            view = blankingUnconsumedListings(memo.segments(of: view), in: view)
+        }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
             firstHit(
@@ -99,96 +102,16 @@ enum SecretPathGuard {
                   // opened, unless a text filter only prints them (`| head`).
                   pipesOnlyToTextFilter(blanked[range.upperBound...])
             else { continue }
-            if headKind(basename(head.lexeme)) == .metadata {
-                blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
-            } else if headKind(basename(head.lexeme)) == .find {
-                // A listing find: only its rv-config folders are blanked
-                // (`find ~/.config/rv ~/.rv -name x` keeps `~/.rv`).
-                let arguments = words.dropFirst().map(\.lexeme)
-                guard findOnlyLists(arguments) else { continue }
-                var inSegment = String(blanked[range])
-                for path in findPaths(arguments) where isRVConfigListing(path) {
-                    guard let found = boundedRange(of: path, in: inSegment) else { continue }
-                    inSegment.replaceSubrange(found, with: String(repeating: " ", count: inSegment[found].count))
-                }
-                blanked.replaceSubrange(range, with: inSegment)
-            }
+            guard headKind(basename(head.lexeme)) == .metadata else { continue }
+            blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
         }
         return blanked
     }
 
-    /// `words` past a `time` or `timeout [-k T] [-s SIG] DURATION` in
-    /// front (`timeout 30 find ~/.config/rv -name x`).
-    private static func droppingListingWrapper(_ words: [ShellPipeline.Token]) -> [ShellPipeline.Token] {
-        guard let head = words.first, head.wasQuoted == false,
-              let inner = listingWrapperInner(words.map(\.lexeme))
-        else { return words }
-        return Array(words.suffix(inner.count))
-    }
-
-    /// The command a `time` or `timeout [-k T] [-s SIG] DURATION` runs, or
-    /// nil for any other head. Any other option keeps the whole: the head
-    /// is then read as the wrapper word itself.
-    static func listingWrapperInner(_ argv: [String]) -> [String]? {
-        guard let head = argv.first, argv.count > 1 else { return nil }
-        if head == "time" { return Array(argv.dropFirst()) }
-        guard head == "timeout" else { return nil }
-        var rest = argv.dropFirst()
-        while let option = rest.first, option.hasPrefix("-") {
-            guard option == "-k" || option == "-s", rest.count > 2 else { return nil }
-            rest = rest.dropFirst(2)
-        }
-        guard let duration = rest.first, duration.isEmpty == false,
-              duration.allSatisfy({ $0.isNumber || "smhd.".contains($0) }), rest.count > 1
-        else { return nil }
-        return Array(rest.dropFirst())
-    }
-
-    /// Whether a `find` only lists names: no action that runs a command,
-    /// deletes, or writes a file (`-exec`, `-delete`, `-fprint`, `-fls`),
-    /// and no option that follows links out of the folders it is given
-    /// (`-L`, `-H`, `-follow`).
-    private static func findOnlyLists(_ arguments: [String]) -> Bool {
-        let actions: Set<String> = [
-            "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
-            "-L", "-H", "-follow",
-        ]
-        return arguments.allSatisfy { actions.contains($0) == false && $0.contains("exec") == false }
-    }
-
-    /// The leading path operands of a find (before its first option or
-    /// predicate word).
-    private static func findPaths(_ arguments: [String]) -> ArraySlice<String> {
-        arguments.prefix { $0.hasPrefix("-") == false && ["(", "\\(", "!"].contains($0) == false }
-    }
-
-    /// A name in rv's own config folder (`~/.config/rv`, `…/.config/rv/x`),
-    /// spelled plainly: no `..`, glob or expansion that may leave it.
-    private static func isRVConfigListing(_ path: String) -> Bool {
-        guard path.contains("..") == false, path.contains(where: { "*?[{$`".contains($0) }) == false,
-              let range = path.range(of: "/.config/rv")
-        else { return false }
-        let prefix = path[..<range.lowerBound]
-        // A home folder: `~`, `$HOME`, or `/Users/NAME`, `/home/NAME`, `/root`.
-        let parts = prefix.split(separator: "/", omittingEmptySubsequences: false)
-        let homeLike = ["~", "$HOME", "${HOME}", "/root"].contains(String(prefix))
-            || (parts.count == 3 && parts[0].isEmpty && ["Users", "home"].contains(parts[1]) && parts[2].isEmpty == false)
-        guard homeLike else { return false }
-        let after = path[range.upperBound...]
-        return after.isEmpty || after.hasPrefix("/")
-    }
-
-    /// `arguments` without the path operands that only list rv's config.
-    private static func droppingRVConfigListings(_ arguments: [String]) -> [String] {
-        let paths = findPaths(arguments)
-        return paths.filter { isRVConfigListing($0) == false } + arguments.dropFirst(paths.count)
-    }
-
-
     /// What follows a segment: no pipe, or a pipeline of filters that
     /// each print their input as text and open no name they read (`| head
     /// -1 | wc -l`). `| head | xargs cat` opens what the listing named.
-    private static func pipesOnlyToTextFilter(_ rest: Substring) -> Bool {
+    static func pipesOnlyToTextFilter(_ rest: Substring) -> Bool {
         let trimmed = rest.drop(while: { $0 == " " || $0 == "\t" })
         guard trimmed.first == "|", trimmed.dropFirst().first != "|" else { return true }
         // The pipeline ends at the first list character or newline.
@@ -203,7 +126,7 @@ enum SecretPathGuard {
     /// The first place `segment` stands in `text` as a whole segment: with
     /// a blank or a list or pipe character (or nothing) on either side, so
     /// `du x` is never found inside `du x/*`.
-    private static func boundedRange(of segment: String, in text: String) -> Range<String.Index>? {
+    static func boundedRange(of segment: String, in text: String) -> Range<String.Index>? {
         let edges: Set<Character> = [" ", "\t", "\n", ";", "&", "|", "(", ")"]
         var from = text.startIndex
         while let found = text.range(of: segment, range: from..<text.endIndex) {
@@ -426,12 +349,6 @@ enum SecretPathGuard {
         case .grep:
             return grepCandidates(args(), head: name.lowercased())
         case .find:
-            // A find that only lists names in rv's own config folder is
-            // metadata there, like `ls ~/.config/rv`: those operands go.
-            // Every other path (`find ~/.ssh -type f`) still counts.
-            if includeMetadata == false, findOnlyLists(args()) {
-                return findCandidates(droppingRVConfigListings(args()), includeMetadata: includeMetadata)
-            }
             return findCandidates(args(), includeMetadata: includeMetadata)
         case .metadata:
             guard includeMetadata else { return .empty }
@@ -496,7 +413,7 @@ private func headKind(_ argv0: String) -> HeadKind {
         return .grep
     case "find":
         return .find
-    case "ls", "test", "stat", "du":
+    case "ls", "test", "stat":
         return .metadata
     case "man":
         return .man
