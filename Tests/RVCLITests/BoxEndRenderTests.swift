@@ -88,7 +88,7 @@ struct BoxEndRenderTests {
             "  end one: cd there && rv box done · end all: rv box done --all",
             "",
             "While you were away",
-            "  ✓ claude in ~/api ended when its window closed · 19:51",
+            "  ✓ claude in ~/api ended and rv closed its box · 19:51",
             "    landed 7 files · box stopped · rv undo takes it back",
         ])
     }

@@ -45,6 +45,15 @@ public enum BareRV {
             await BareStatus.run()
         case .term:
             await RV.main([CommandVocabulary.Command.term.rawValue])
+            #if os(macOS)
+            // Boxes on now, and what rv ended while you were away, once rv
+            // term gives the terminal back.
+            if let home = CLIProcess.home() {
+                let lines = BoxEnd.bareBlock(home: home, palette: BoxInk.palette(
+                    isTerminal: isatty(STDOUT_FILENO) == 1, environment: CLIProcess.environment()))
+                if lines.isEmpty == false { CommandContext.writeStdout(lines.joined(separator: "\n") + "\n") }
+            }
+            #endif
         }
     }
 }

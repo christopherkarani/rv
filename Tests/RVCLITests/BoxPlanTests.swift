@@ -503,7 +503,7 @@ struct BoxPlanTests {
         let launch = Self.launchFor(.cage, keys: .placeholders(["ANTHROPIC_API_KEY"]))
         #expect(BoxPlan.headerLine(launch, home: Self.home) == "◆ rv · box for ~/code/app\n")
         #expect(BoxPlan.launchedLines(launch, seconds: 0.43, home: Self.home, workingDirectory: Self.app) == """
-              ✓ sealed    writes stay in the box until you bring them home
+              ✓ sealed    writes land when the box ends · rv undo takes them back
               ✓ keys      ANTHROPIC_API_KEY via rv · the value never enters
               ✓ network   public HTTPS through rv · LAN closed
               ready in 0.4 s
@@ -532,7 +532,7 @@ struct BoxPlanTests {
         let linux = Self.launchFor(.linux, keys: .none(next: "keys need the cage: rv box claude"))
         #expect(BoxPlan.headerLine(linux, home: Self.home) == "◆ rv · linux box for ~/code/app · alpine 3.20\n")
         #expect(BoxPlan.launchedLines(linux, seconds: 1.04, home: Self.home, workingDirectory: Self.app + "/src") == """
-              ✓ sealed    writes stay in the box until you bring them home
+              ✓ sealed    writes land when the box ends · rv undo takes them back
               ◐ keys      none staged
               ✓ network   public HTTPS through rv · no network card
               ready in 1.0 s · starts in ~/code/app

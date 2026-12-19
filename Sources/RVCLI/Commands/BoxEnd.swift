@@ -42,6 +42,10 @@ enum BoxEnd {
     /// Right after the agent's own session ended in its terminal.
     static func afterAgent(_ session: Session) {
         guard let configDirectory = configDirectory() else { return }
+        // A late Ctrl-C (the agent's second one) must not cut the landing
+        // and its receipt short; the host would land it anyway, unsaid.
+        let previous = signal(SIGINT, SIG_IGN)
+        defer { signal(SIGINT, previous) }
         let ink = Ink(palette)
         let resume = resumeCommand(agent: session.agent, hint: session.resume)
         let elapsed = Date().timeIntervalSince(session.startedAt)
@@ -285,7 +289,10 @@ enum BoxEnd {
         let machine = BoxLandingMachine(
             source: source, boxRoot: boxRoot, trash: BoxTrash(configDirectory: configDirectory),
             log: BoxLandingLog(configDirectory: configDirectory), agent: agent, by: .you, now: Date.init,
-            stillRunning: { running(client, roster: BoxSharedBox.roster(configDirectory: configDirectory, project: source.project)) },
+            stillRunning: {
+                running(client, roster: BoxSharedBox.roster(configDirectory: configDirectory, project: source.project),
+                        project: source.project)
+            },
             letIn: { holds in
                 guard askAtTerminal else { return [] }
                 var allowed: Set<String> = []
@@ -370,11 +377,14 @@ enum BoxEnd {
     /// Agents still running: the host's running runtimes, and agents
     /// stepped away from the VM (they have no runtime on the host).
     /// A host rv can't ask counts as one running: nothing ends over it.
-    private static func running(_ client: WorkspaceClient, roster: BoxSeatRoster?) -> Int {
+    /// A host that closed since (another tab landed the box) runs nothing.
+    private static func running(_ client: WorkspaceClient, roster: BoxSeatRoster?, project: String? = nil) -> Int {
         let detached = roster?.seats.filter(\.detached).count ?? 0
         switch client.listRuntimes() {
         case .success(let runtimes): return runtimes.filter(\.running).count + detached
-        case .failure: return 1 + detached
+        case .failure:
+            if let project, WorkspaceHosts.inspect(project: project) == .absent { return detached }
+            return 1 + detached
         }
     }
 
@@ -414,7 +424,7 @@ enum BoxEnd {
         let deadline = Date().addingTimeInterval(stopWait)
         while Date() < deadline {
             let now = BoxSharedBox.roster(configDirectory: configDirectory, project: project)
-            if running(client, roster: now) == 0 { return true }
+            if running(client, roster: now, project: project) == 0 { return true }
             Thread.sleep(forTimeInterval: 0.25)
         }
         return false

@@ -77,15 +77,21 @@ enum BoxListRender {
             return "\(Glyph.rv.rawValue) rv · no boxes\n  \(Glyph.next.rawValue) rv box claude\n"
         }
         let sorted = boxes.sorted { $0.lastActive > $1.lastActive }
-        // Every box open: what runs in each, its memory, and how to end it.
-        if platformNote == nil, sorted.allSatisfy({ $0.state == .open }) {
-            let running = sorted.map {
+        // Open boxes: what runs in each, its memory, and how to end it.
+        // Boxes in any other state keep their own rows under them.
+        let open = sorted.filter { $0.state == .open }
+        let rest = sorted.filter { $0.state != .open }
+        if platformNote == nil, open.isEmpty == false {
+            let running = open.map {
                 BoxEndRender.Running(project: $0.project, agents: $0.running,
                                      memoryMiB: $0.walls.contains("vm") ? BoxEndRender.vmMemoryMiB : nil)
             }
             let ink = Ink(colorOffPalette)
-            return ([BoxEndRender.runningHeader(running, ink: ink)]
+            let head = ([BoxEndRender.runningHeader(running, ink: ink)]
                 + BoxEndRender.runningRows(running, home: home, ink: ink)).joined(separator: "\n") + "\n"
+            guard rest.isEmpty == false else { return head }
+            let others = text(rest, home: home, platformNote: nil, timeZone: timeZone)
+            return head + others.split(separator: "\n", omittingEmptySubsequences: false).dropFirst().joined(separator: "\n")
         }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")

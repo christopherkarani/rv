@@ -190,7 +190,7 @@ enum BoxEndRender {
             let padded = place.count < width ? place + String(repeating: " ", count: width - place.count) : place
             let memory = box.memoryMiB.map { "   " + ink.detail(self.memory($0)) } ?? ""
             let agents = box.agents.isEmpty
-                ? [ink.detail("no agent · ends on its own")]
+                ? [ink.detail("no agent rv can name")]
                 : box.agents.map { agent in
                     DisplayedText.field(agent.agent) + ink.detail(
                         ([agent.place].compactMap { $0.map(DisplayedText.field) }
@@ -237,7 +237,7 @@ enum BoxEndRender {
                     continue
                 }
                 let who = record.agent.map(DisplayedText.field) ?? "an agent"
-                lines.append("  \(ink.done) \(who) in \(place) ended when its window closed"
+                lines.append("  \(ink.done) \(who) in \(place) ended and rv closed its box"
                     + ink.detail(" · \(formatter.string(from: record.landedAt))"))
                 var facts = [record.files == 0 ? "nothing changed" : "landed \(BoxDoneRender.count(record.files, "file"))",
                              "box stopped"]

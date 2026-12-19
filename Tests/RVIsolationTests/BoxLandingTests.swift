@@ -166,6 +166,7 @@ struct BoxLandingTests {
         #expect(BoxRunOnMac.when(".git/config") { "[core]\n\tbare = false\n" } == nil)
         #expect(BoxRunOnMac.when(".git/config") { "[core]\n\thooksPath = x\n" } != nil)
         #expect(BoxRunOnMac.when(".envrc") { nil } != nil)
+        #expect(BoxRunOnMac.when("sub/.envrc") { nil } != nil)
         #expect(BoxRunOnMac.when(".claude/settings.json") { nil } != nil)
         #expect(BoxRunOnMac.when("src/main.swift") { nil } == nil)
     }

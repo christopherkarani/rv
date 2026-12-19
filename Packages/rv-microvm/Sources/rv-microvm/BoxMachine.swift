@@ -548,6 +548,28 @@ final class BoxMachine: Sendable {
         ports.releaseLane(lanes.close(lane: lane))
     }
 
+    /// `sync` in the guest, bounded to five seconds; a guest that can't
+    /// answer is stopped anyway.
+    private func syncGuest() async {
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = ["/bin/sync"]
+        process.workingDirectory = "/"
+        process.terminal = false
+        let container = self.container
+        let synced = Task {
+            guard let run = try? await container.exec("rv-sync-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+            else { return }
+            if (try? await run.start()) != nil { _ = try? await run.wait() }
+            try? await run.delete()
+        }
+        let deadline = Task {
+            try? await Task.sleep(for: .seconds(5))
+            synced.cancel()
+        }
+        _ = await synced.value
+        deadline.cancel()
+    }
+
     func pause() async throws {
         try await container.withVirtualMachineInstance { try await $0.pause() }
     }
@@ -560,6 +582,10 @@ final class BoxMachine: Sendable {
     /// disks stay. Safe to call twice.
     func stop() async {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
+        // The guest's writes reach its disks first: the VM now stops the
+        // moment its last agent exits, and a file the agent wrote just
+        // before (OpenCode's service.json, 19 Dec 2026) was left torn.
+        await syncGuest()
         publish.stop()
         ports.stop()
         try? await container.stop()

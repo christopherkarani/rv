@@ -678,7 +678,7 @@ enum BoxPlan {
         let network = launch.wall == .cage
             ? "public HTTPS through rv · LAN closed"
             : "public HTTPS through rv · no network card"
-        var lines = ["  \(Glyph.done.rawValue) sealed    writes stay in the box until you bring them home"]
+        var lines = ["  \(Glyph.done.rawValue) sealed    writes land when the box ends · rv undo takes them back"]
         var next: String?
         switch launch.keys {
         case .placeholders(let names):

@@ -27,8 +27,9 @@ public enum BoxRunOnMac {
             return riskyGitSettings.contains(where: text.contains) ? "when git runs" : nil
         }
         if relative.hasPrefix(".husky/") { return "at every commit" }
+        // direnv loads one in any folder you cd into.
+        if name == ".envrc" { return "when you cd into the folder" }
         switch relative {
-        case ".envrc": return "when you cd into the folder"
         case ".vscode/tasks.json", ".vscode/launch.json": return "from your editor"
         case ".claude/settings.json", ".claude/settings.local.json": return "as Claude Code hooks"
         case ".mcp.json", ".cursor/mcp.json", ".codex/config.toml": return "when an agent starts"

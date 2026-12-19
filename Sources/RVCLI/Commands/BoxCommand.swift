@@ -366,7 +366,8 @@ enum BoxRun {
             #if os(macOS)
             BoxEnd.afterAgent(BoxEnd.Session(
                 project: launch.project, agent: launch.agentName, startedAt: launchedAt,
-                memoryMiB: launch.wall == .linux ? microVM?.memoryMiB : nil, home: home, resume: resumeHint))
+                memoryMiB: launch.wall == .linux ? microVM?.memoryMiB ?? BoxEndRender.vmMemoryMiB : nil, home: home,
+                resume: resumeHint))
             #endif
         }
         let boxStarted = boxBegan
@@ -430,7 +431,8 @@ enum BoxRun {
         // Who works in which box, for the lines that name the agents still there.
         let runNotes = passwdHome().map { BoxRunNotes(configDirectory: RVPolicyPaths.configDirectory(home: $0)) }
         runNotes?.write(BoxRunNote(
-            project: launch.project, agent: launch.agentName ?? "box", pid: getpid(),
+            project: launch.project, agent: launch.agentName ?? (launch.executable as NSString).lastPathComponent,
+            pid: getpid(),
             tty: ttyname(STDIN_FILENO).map { (String(cString: $0) as NSString).lastPathComponent }, startedAt: launchedAt))
         defer { runNotes?.remove(pid: getpid()) }
         do {
@@ -615,9 +617,20 @@ enum BoxRun {
             let configDirectory = RVPolicyPaths.configDirectory(home: home)
             let seats = BoxSharedBox.roster(configDirectory: configDirectory, project: found.project)?.seats ?? []
             let now = Date()
-            let running = BoxRunNotes(configDirectory: configDirectory).live(in: found.project).map {
+            var running = BoxRunNotes(configDirectory: configDirectory).live(in: found.project).map {
                 BoxEndRender.Other(agent: $0.agent, place: $0.tty, seconds: now.timeIntervalSince($0.startedAt))
-            } + seats.filter(\.detached).map { BoxEndRender.Other(agent: $0.agent, place: "stepped away (Ctrl-] d)", seconds: nil) }
+            }
+            // Seats the notes don't name: stepped away, or started by an older rv.
+            var named = running.map(\.agent)
+            for seat in seats {
+                if seat.detached {
+                    running.append(.init(agent: seat.agent, place: "stepped away (Ctrl-] d)", seconds: nil))
+                } else if let index = named.firstIndex(of: seat.agent) {
+                    named.remove(at: index)
+                } else {
+                    running.append(.init(agent: seat.agent, place: nil, seconds: nil))
+                }
+            }
             return BoxListing(
                 project: found.project, workspace: workspace, state: state, lastActive: found.recordedAt,
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running)
