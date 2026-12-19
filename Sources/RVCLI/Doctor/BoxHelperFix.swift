@@ -36,7 +36,9 @@ enum BoxHelperFix {
             guard let workspace = hold.workspace else { return nil }
             let place = place(workspace, home: home)
             let inHome = place != DisplayedText.field(workspace) && place != "~"
-            return DoctorVMOn(place: place, path: inHome ? "~/" + place : DisplayedText.field(workspace), memoryMiB: hold.memoryMiB)
+            return DoctorVMOn(
+                place: place, path: inHome ? "~/" + place : DisplayedText.field(workspace), memoryMiB: hold.memoryMiB,
+                pid: hold.pid, workspace: workspace)
         }
     }
 
@@ -162,6 +164,36 @@ enum BoxHelperFix {
         return report.allGone
         #else
         return false
+        #endif
+    }
+
+    /// Turns off each box VM after the yes (`BoxHelperProbe.stopHold`);
+    /// one ✓ line for those that ended, one ✕ line for the rest.
+    static func stopVMs(_ vms: [DoctorVMOn], palette: Palette, indent: String = "") {
+        guard vms.isEmpty == false else { return }
+        #if os(macOS)
+        let ink = Ink(palette)
+        let started = ContinuousClock.now
+        let spinner = InkSpinner.start(
+            vms.count == 1 ? "Turning off 1 box VM…" : "Turning off \(vms.count) box VMs…", palette: palette)
+        let stopped = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace) }
+        spinner.stop()
+        let parts = started.duration(to: .now).components
+        let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        var lines: [String] = []
+        if stopped.isEmpty == false {
+            let mib = stopped.compactMap(\.memoryMiB).reduce(0, +)
+            let what = stopped.count == 1 ? "Turned off \(stopped[0].place)'s box VM" : "Turned off \(stopped.count) box VMs"
+            lines.append(ink.doneLine(
+                what + ink.detail(" · files kept" + (mib > 0 ? ", up to \(DoctorMemoryWords.memory(mib)) back" : "")),
+                seconds: seconds))
+        }
+        let left = vms.filter { vm in stopped.contains(vm) == false }
+        if left.isEmpty == false {
+            lines.append("\(ink.stopped) \(BoxHelperWords.list(left.map(\.place))) still on: rv couldn't turn \(left.count == 1 ? "it" : "them") off\n  "
+                + ink.detail("see: ") + ink.command("rv doctor --details"))
+        }
+        CommandContext.writeStderr(lines.map { indent + $0 + "\n" }.joined())
         #endif
     }
 }

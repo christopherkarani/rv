@@ -173,7 +173,7 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("  ◐ A box run in ncba_demo never finished  from 19 Nov"))
         #expect(lines.contains("    rv workspace leftovers"))
         #expect(lines.contains("  ◐ A box run in site never finished"))
-        #expect(lines.contains("    rv box done ~/site"))
+        #expect(lines.contains("    cd ~/site && rv box done"))
     }
 
     /// N20, 14 Dec: folders rv set aside for a box that is gone are shown,
@@ -238,7 +238,7 @@ struct DoctorGlanceBoxHelperTests {
         let rest = renderer.afterFix(model, palette: colorOffPalette, verdictShown: true)
         #expect(rest.first == "One is yours:")
         #expect(rest.contains("  ◐ A box run in rv_test never finished"))
-        #expect(rest.contains("    rv box done ~/rv_test"))
+        #expect(rest.contains("    cd ~/rv_test && rv box done"))
         #expect(rest.contains { $0.hasPrefix("  rvd") || $0.hasPrefix("  Agents") } == false)
         let clean = renderer.afterFix(DoctorGlanceRendererTests.healthy, palette: colorOffPalette, verdictShown: false)
         #expect(clean == ["✓ rv is guarding this Mac"])
@@ -318,10 +318,10 @@ struct DoctorGlanceBoxHelperTests {
             DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048),
         ]
         let vmLines = DoctorGlanceRenderer(machine: "this Mac").render(withVMs, palette: colorOffPalette)
-        #expect(vmLines.contains("  Boxes     4 boxes on, 4 GB: qa-pi-1, qa-pi-2 +2"))
-        #expect(vmLines.contains("  ◐ rv-qa-box-pi's box is still on with nobody in it"))
-        #expect(vmLines.contains("    rv box done ~/rv-qa-box-pi"))
-        #expect(vmLines.contains { $0.contains("qa-pi-1's box is still on") } == false)
+        #expect(vmLines.contains("  Boxes     4 boxes on, up to 4 GB: qa-pi-1, qa-pi-2 +2"))
+        #expect(vmLines.contains("  ◐ rv-qa-box-pi's box VM is still on with nobody in it"))
+        #expect(vmLines.contains { $0.contains("qa-pi-1's box VM") } == false)
+        #expect(DoctorRepairPlan.plan(withVMs)?.items.last == "Turn off 1 box VM left on")
     }
 
     /// 19 Dec: observing skips the live proof; wired hooks read as watching.
@@ -335,17 +335,48 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains { $0.contains("✕") } == false)
     }
 
-    /// A VM left on beside its unfinished run is said under that run.
-    @Test func aVMLeftOnJoinsItsUnfinishedRun() {
+    /// 19 Dec: box VMs left on are one finding beside the runs.
+    @Test func vmsLeftOnAreOneFinding() {
         var model = DoctorGlanceRendererTests.healthy
         model.leftovers = .summary(DoctorLeftoversSummary(
             sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
             unfinished: [DoctorUnfinishedRun(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", since: "18 Dec")]))
-        model.vmsOn = [DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048)]
+        model.vmsOn = ["rv-qa-box-pi", "rv_test"].map { DoctorVMOn(place: $0, path: "~/" + $0, memoryMiB: 2048) }
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
-        #expect(lines.contains { $0.contains("Its micro-VM is still on, using up to 2 GB, with nobody in it.") })
-        #expect(lines.contains { $0.contains("rv-qa-box-pi's box is still on") } == false)
-        #expect(lines.filter { $0 == "    rv box done ~/rv-qa-box-pi" }.count == 1)
+        #expect(lines.contains("  ◐ 2 box VMs are still on with nobody in them"))
+        #expect(lines.contains("      rv-qa-box-pi and rv_test"))
+        #expect(lines.contains { $0.contains("up to 4 GB") })
+        #expect(lines.filter { $0 == "    cd ~/rv-qa-box-pi && rv box done" }.count == 1)
+    }
+
+    /// 19 Dec, build 9 on Chris's Mac: closing three boxes reprinted the
+    /// set-aside block (4 → 2 folders) and three run blocks. Now: the new
+    /// runs are one finding; what was above, changed or not, is one line.
+    @Test func afterClosingBoxesOnlyTheNewRunsPrint() {
+        func folder(_ token: String, back: Bool) -> DoctorParkedFolder {
+            DoctorParkedFolder(
+                path: "~/.rv-saved-\(token)", was: "~/\(token)",
+                putBack: back ? DoctorPutBack(saved: "/Users/c/.rv-saved-\(token)", original: "/Users/c/\(token)") : nil)
+        }
+        let old = DoctorUnfinishedRun(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", since: "18 Dec")
+        var before = DoctorGlanceRendererTests.healthy
+        before.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 1, strandedImages: 0, unattachedImageFiles: 0, unfinished: [old],
+            parked: [folder("cbT", back: true), folder("Hive", back: true), folder("Clank", back: false), folder("B1CC", back: false)]))
+        var after = before
+        after.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 4, strandedImages: 0, unattachedImageFiles: 0,
+            unfinished: [old] + ["rv_test", "qa-pi-3", "qa-pi-4"].map { DoctorUnfinishedRun(place: $0, path: "~/" + $0) },
+            parked: [folder("Clank", back: false), folder("B1CC", back: false)]))
+        let rest = DoctorGlanceRenderer(machine: "this Mac")
+            .afterFix(after, before: before, palette: colorOffPalette, verdictShown: true)
+        #expect(rest.first == "One is yours:")
+        #expect(rest.contains("  ◐ 3 box runs never finished"))
+        #expect(rest.contains("    cd ~/qa-pi-3 && rv box done"))
+        #expect(rest.contains { $0.contains("folders rv set aside") } == false)
+        #expect(rest.contains { $0.contains("rv-qa-box-pi") } == false)
+        #expect(rest.last == "Still open: 2 things from above")
+        #expect(rest.count <= 10)
     }
 
     @Test func oneFolderSetAsideReadsAsOne() {

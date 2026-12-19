@@ -89,7 +89,8 @@ public struct DoctorRepairPlan: Equatable, Sendable {
         if service == .restart, case .cleanup = speed { service = nil }
         var plan = DoctorRepairPlan(
             service: service, stopHelpers: model.boxHelpers?.stoppable ?? [], speed: speed,
-            actions: model.checks.compactMap(\.action) + putBack(model))
+            actions: model.checks.compactMap(\.action) + putBack(model)
+                + (model.vmsLeftOn.isEmpty ? [] : [.stopVMs(model.vmsLeftOn)]))
         plan.closeHelpers = model.boxHelpers?.needPerson ?? []
         return plan.count == 0 && plan.admin.isEmpty && plan.closeHelpers.isEmpty ? nil : plan
     }

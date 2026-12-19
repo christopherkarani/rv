@@ -60,7 +60,8 @@ struct DoctorSpeedTests {
         #expect(findings[0].body == ["3 too slow, 1 not running · last at 15:10"])
         #expect(findings.allSatisfy { $0.fail })
         #expect(view.isHealthy == false)
-        #expect(view.repair == .restart)
+        // Fast now: the misses are said, but restarting rvd fixes nothing.
+        #expect(view.repair == nil)
         // Hours ago and fast now: shown, but it needs no one.
         let old = DoctorSpeedView(timing: DoctorSpeedTiming(answeredMs: [9], sent: 1), missesToday: misses)
         #expect(old.findings.isEmpty)

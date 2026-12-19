@@ -441,10 +441,34 @@ public struct DoctorVMOn: Equatable, Sendable {
     /// The folder as a command takes it (`~/rv-qa-box-pi`).
     public var path: String
     public var memoryMiB: Int?
+    /// The `rv-microvm hold` process and its full `--workspace`, for the
+    /// fix that turns it off (read again before the signal).
+    public var pid: Int32
+    public var workspace: String
 
-    public init(place: String, path: String, memoryMiB: Int? = nil) {
+    public init(place: String, path: String, memoryMiB: Int? = nil, pid: Int32 = 0, workspace: String = "") {
         self.place = place
         self.path = path
         self.memoryMiB = memoryMiB
+        self.pid = pid
+        self.workspace = workspace
+    }
+}
+
+extension DoctorViewModel {
+    /// Micro-VMs on whose folder no box helper runs: an earlier rv left
+    /// them on, and nothing reaches them through a box any more.
+    public var vmsLeftOn: [DoctorVMOn] {
+        let held = Set((boxHelpers?.helpers ?? []).compactMap(\.place))
+        return vmsOn.filter { held.contains($0.place) == false }
+    }
+}
+
+/// `2 GB`, `1.5 GB`, `512 MB`.
+public enum DoctorMemoryWords {
+    public static func memory(_ mib: Int) -> String {
+        guard mib >= 1024 else { return "\(mib) MB" }
+        let tenths = (mib * 10 + 512) / 1024
+        return tenths % 10 == 0 ? "\(tenths / 10) GB" : "\(tenths / 10).\(tenths % 10) GB"
     }
 }

@@ -63,6 +63,8 @@ enum DoctorCheckFix {
             spinner.stop()
             write(ok ? ink.doneLine("Restarted the judge pool", seconds: elapsed(since: started))
                 : "\(ink.stopped) The judge pool didn't restart\n  " + ink.detail("next: ") + ink.command("rv setup"))
+        case .stopVMs(let vms):
+            BoxHelperFix.stopVMs(vms, palette: palette)
         case .putBackFolders(let folders):
             // The same HOME the scan that found them used.
             let home = CLIProcess.environment()["HOME"]

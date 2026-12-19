@@ -46,5 +46,25 @@ extension BoxHelperProbe {
             return BoxVMHold.parse(pid: pid, executable: executable, arguments: launch.arguments)
         }
     }
+
+    /// Turns one hold off after the person's yes: read again first, so only
+    /// the same pid, still this user's `rv-microvm hold` for `workspace`,
+    /// gets SIGTERM (a hold shuts its VM down on it; the disks stay). Waits
+    /// up to five seconds for it to end. True once it is gone.
+    public static func stopHold(pid: Int32, workspace: String) -> Bool {
+        guard LibprocProcessTable().userProcesses()?.contains(pid) == true,
+              let launch = arguments(pid),
+              let hold = BoxVMHold.parse(
+                  pid: pid, executable: GatewayBinaryScan.executablePath(pid) ?? launch.executablePath,
+                  arguments: launch.arguments),
+              hold.workspace == workspace
+        else { return kill(pid, 0) != 0 && errno == ESRCH }
+        guard kill(pid, SIGTERM) == 0 else { return errno == ESRCH }
+        for _ in 0..<50 {
+            if kill(pid, 0) != 0, errno == ESRCH { return true }
+            usleep(100_000)
+        }
+        return false
+    }
 }
 #endif

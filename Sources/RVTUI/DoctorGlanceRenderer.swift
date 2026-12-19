@@ -108,8 +108,14 @@ public struct DoctorGlanceRenderer: Sendable {
         // Only what the fix changed prints in full; what was already on
         // screen above is one line (18 Dec: 25 lines of repeats).
         let shown = Set((before.map(Self.findings) ?? []).map(\.what))
-        let new = findings.filter { shown.contains($0.what) == false }
-        let left = findings.filter { shown.contains($0.what) }
+        // A group's words change when one of its items does (4 folders →
+        // 2), so box runs and set-aside folders are split by item: those
+        // that were on screen are still open; only new ones print.
+        let (fresh, kept) = before.map { Self.split(model, before: $0) } ?? (model, nil)
+        let new = Self.findings(fresh).filter { shown.contains($0.what) == false }
+        let left = (kept.map(Self.findings) ?? findings).filter { finding in
+            new.contains { $0.what == finding.what } == false
+        }
         guard findings.isEmpty == false else { return lines }
         if lines.isEmpty == false { lines.append("") }
         if new.isEmpty == false {
@@ -123,6 +129,27 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append(ink.detail("Still open: \(what)"))
         }
         return lines
+    }
+
+    /// `model` as two: its box runs and set-aside folders that `before`
+    /// did not have, and those it did. Everything else is in both.
+    static func split(_ model: DoctorViewModel, before: DoctorViewModel) -> (fresh: DoctorViewModel, kept: DoctorViewModel) {
+        guard case .summary(let now) = model.leftovers else { return (model, model) }
+        var was = DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0)
+        if case .summary(let summary) = before.leftovers { was = summary }
+        let oldRuns = Set(was.unfinished.map(\.place))
+        let oldParked = Set(was.parked.map(\.path))
+        var fresh = now
+        fresh.unfinished = now.unfinished.filter { oldRuns.contains($0.place) == false }
+        fresh.parked = now.parked.filter { oldParked.contains($0.path) == false }
+        var kept = now
+        kept.unfinished = now.unfinished.filter { oldRuns.contains($0.place) }
+        kept.parked = now.parked.filter { oldParked.contains($0.path) }
+        var freshModel = model
+        freshModel.leftovers = .summary(fresh)
+        var keptModel = model
+        keptModel.leftovers = .summary(kept)
+        return (freshModel, keptModel)
     }
 
     /// `  This week 3 things broke, rv fixed all 3 itself`, the count grey.
@@ -248,7 +275,7 @@ public struct DoctorGlanceRenderer: Sendable {
         if count > 0 {
             let named = places.prefix(2).joined(separator: ", ") + (places.count > 2 ? " +\(places.count - 2)" : "")
             let mib = model.vmsOn.compactMap(\.memoryMiB).reduce(0, +)
-            boxes.append((count == 1 ? "1 box on" : "\(count) boxes on") + (mib > 0 ? ", \(Self.memory(mib))" : "")
+            boxes.append((count == 1 ? "1 box on" : "\(count) boxes on") + (mib > 0 ? ", up to \(DoctorMemoryWords.memory(mib))" : "")
                 + (named.isEmpty ? "" : ": " + named))
         }
         if case .summary(let summary) = model.leftovers, summary.sessions > 0 {
@@ -410,66 +437,61 @@ public struct DoctorGlanceRenderer: Sendable {
     /// Each box run that never finished, by its folder, with what to do.
     static func unfinishedFindings(_ runs: [DoctorUnfinishedRun]) -> [Finding] {
         let program = CommandVocabulary.program
-        return runs.map { run in
-            let body = run.blocked
-                ? "Its changes were never kept or dropped, and rv can't tell which box they belong to, so it left them alone. See what rv knows:"
-                : "Its changes were never kept or dropped. See them, then keep or drop:"
-            return Finding(
+        let open = runs.filter { $0.blocked == false }
+        var out: [Finding] = []
+        if open.count > 1 {
+            // 19 Dec: closing three boxes made three blocks of the same
+            // words. Several runs are one finding, one command each.
+            out.append(Finding(
+                fail: false, what: "\(open.count) box runs never finished", detail: nil, fix: nil,
+                body: BoxHelperWords.wrap("Their changes were never kept or dropped. See each, then keep or drop:", width: bodyWidth),
+                commands: open.map { FixLine(command: boxDone($0.path), note: $0.since.map { "from \($0)" }) }))
+        }
+        for run in runs where run.blocked || open.count == 1 {
+            out.append(Finding(
                 fail: false, what: "A box run in \(run.place) never finished",
                 detail: run.since.map { "from \($0)" },
-                fix: run.blocked ? "\(program) workspace leftovers" : "\(program) box done \(run.path)",
-                body: BoxHelperWords.wrap(body, width: bodyWidth))
+                fix: run.blocked ? "\(program) workspace leftovers" : boxDone(run.path),
+                body: BoxHelperWords.wrap(run.blocked
+                    ? "Its changes were never kept or dropped, and rv can't tell which box they belong to, so it left them alone. See what rv knows:"
+                    : "Its changes were never kept or dropped. See them, then keep or drop:", width: bodyWidth)))
         }
+        return out
+    }
+
+    /// `cd ~/rv_test && rv box done`: box done takes no folder, it works on
+    /// the box of the folder it runs in.
+    static func boxDone(_ path: String) -> String {
+        "cd \(path) && \(CommandVocabulary.program) box done"
     }
 
     /// Box leftovers: said even when rv isn't set up, which rv setup
     /// doesn't touch.
     static func leftoverFindings(_ model: DoctorViewModel) -> [Finding] {
         let program = CommandVocabulary.program
-        guard case .summary(let summary) = model.leftovers else {
-            return vmsAlone(model).map { vmAloneFinding($0) }
-        }
+        let vms = vmFindings(model.vmsLeftOn)
+        guard case .summary(let summary) = model.leftovers else { return vms }
         let hidden = summary.hiddenFolders.map { folder in
             Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers")
         }
-        var unfinished = unfinishedFindings(summary.unfinished)
-        var vmFindings: [Finding] = []
-        // 19 Dec: a micro-VM left on with no helper (pid 30892, 7 h, an
-        // older rv's). Said under its folder's unfinished run when there is
-        // one, else on its own; rv box done ends it.
-        for vm in vmsAlone(model) {
-            let size = vm.memoryMiB.map { ", using up to \(Self.memory($0))," } ?? ""
-            let line = "Its micro-VM is still on\(size) with nobody in it."
-            if let index = summary.unfinished.firstIndex(where: { $0.place == vm.place && $0.blocked == false }) {
-                unfinished[index].body += BoxHelperWords.wrap(line + " Ending the run turns it off.", width: bodyWidth)
-            } else {
-                vmFindings.append(vmAloneFinding(vm))
-            }
-        }
-        return hidden + unfinished + vmFindings + parkedFindings(summary.parked)
+        return hidden + unfinishedFindings(summary.unfinished) + vms + parkedFindings(summary.parked)
     }
 
-    /// `rv-qa-box-pi's box is still on with nobody in it`, and how to end it.
-    static func vmAloneFinding(_ vm: DoctorVMOn) -> Finding {
-        let size = vm.memoryMiB.map { ", using up to \(Self.memory($0))," } ?? ""
-        return Finding(
-            fail: false, what: "\(vm.place)'s box is still on with nobody in it", detail: nil,
-            fix: "\(CommandVocabulary.program) box done \(vm.path)",
-            body: BoxHelperWords.wrap("Its micro-VM is still on\(size) with nobody in it. Turn it off; its files stay:", width: bodyWidth))
+    /// 19 Dec: box VMs an earlier rv left on with no helper (pid 30892,
+    /// 7 h). One finding; the one yes turns them off, their files stay.
+    static func vmFindings(_ vms: [DoctorVMOn]) -> [Finding] {
+        guard vms.isEmpty == false else { return [] }
+        let one = vms.count == 1
+        let mib = vms.compactMap(\.memoryMiB).reduce(0, +)
+        let size = mib > 0 ? ", using up to \(DoctorMemoryWords.memory(mib))" : ""
+        let what = one ? "\(vms[0].place)'s box VM is still on with nobody in it" : "\(vms.count) box VMs are still on with nobody in them"
+        var body = BoxHelperWords.wrap(
+            (one ? "An earlier rv left it on\(size). rv can turn it off; its files stay."
+                : "An earlier rv left them on\(size). rv can turn them off; their files stay:"), width: bodyWidth)
+        if one == false { body.append("  " + BoxHelperWords.list(vms.map(\.place))) }
+        return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body)]
     }
 
-    /// Micro-VMs on whose folder no box helper holds: left on.
-    static func vmsAlone(_ model: DoctorViewModel) -> [DoctorVMOn] {
-        let held = Set((model.boxHelpers?.helpers ?? []).compactMap(\.place))
-        return model.vmsOn.filter { held.contains($0.place) == false }
-    }
-
-    /// `2 GB`, `1.5 GB`, `512 MB`.
-    static func memory(_ mib: Int) -> String {
-        guard mib >= 1024 else { return "\(mib) MB" }
-        let tenths = (mib * 10 + 512) / 1024
-        return tenths % 10 == 0 ? "\(tenths / 10) GB" : "\(tenths / 10).\(tenths % 10) GB"
-    }
 
     /// Folders rv set aside for a box that is gone (N20): said once. Those
     /// whose old name rv knows and is free go back with the one yes (19

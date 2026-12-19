@@ -171,7 +171,11 @@ public struct DoctorSpeedView: Equatable, Sendable {
         if let instances, instances.needsFix {
             return .cleanup(stop: instances.toStop, socket: instances.staleSocket)
         }
-        return isSlow || recentMiss ? .restart : nil
+        // 19 Dec: a restart was offered for misses from before an install
+        // while rvd answered 20 of 20 under 20 ms. A fast rvd is not
+        // restarted for the past (the keeper's rule too); the misses stay a
+        // finding.
+        return isSlow ? .restart : nil
     }
 
     /// The rvd row's words after `running`: `answers in 9 ms`, or `slow`
