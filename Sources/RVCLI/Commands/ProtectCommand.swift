@@ -215,6 +215,7 @@ enum ProtectFlow {
         }
         guard let authorization = try await packsOffAuthorization(
             "turn off \(target.name) protection (\(target.packID.rawValue))",
+            sheet: "turn off protection for \(target.name)",
             packs: [target.packID.rawValue], command: "protect", propose: propose)
         else {
             return

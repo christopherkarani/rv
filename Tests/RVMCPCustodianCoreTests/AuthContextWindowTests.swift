@@ -95,4 +95,19 @@ struct AuthContextWindowTests {
         let window = AuthContextWindow(duration: .seconds(30))
         #expect(window.current().touchIDAuthenticationAllowableReuseDuration == 0)
     }
+
+    /// The sheet finishes "RVApprovals is trying to …" with rv's words for
+    /// the one key use they were given for, and its own words otherwise.
+    @Test func theSheetSaysTheCommandsWordsOnlyForItsOwnKeyUse() {
+        let clock = Clock()
+        let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })
+        #expect(window.current().localizedReason == AuthContextWindow.defaultReason)
+        window.reset(reason: "trust your MCP servers")
+        #expect(window.current().localizedReason == "trust your MCP servers")
+        window.authenticated()
+        clock.advance(.seconds(30))
+        #expect(window.current().localizedReason == AuthContextWindow.defaultReason)
+        window.reset()
+        #expect(window.current().localizedReason == AuthContextWindow.defaultReason)
+    }
 }

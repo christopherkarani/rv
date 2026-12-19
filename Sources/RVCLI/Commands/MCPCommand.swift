@@ -53,6 +53,56 @@ struct MCPEnvironment: Sendable {
     var integrity: MCPIntegrityStatus {
         MCPIntegrity.status(configDirectory: configDirectory, signing: approvalSigning)
     }
+
+    /// The owner's yes to a change that rv's approvals key then signs, as
+    /// one sheet. On macOS the key's own sheet is that proof (nothing is
+    /// signed without it), so rv asks nothing first and the key's sheet
+    /// says `sheet` ("RVApprovals is trying to <sheet>."). Elsewhere, and
+    /// where the key asks nothing, the owner confirms `reason` first. Either
+    /// way the next key use authenticates fresh, after the review.
+    func ownerApprovesSigning(reason: String, sheet: String) async -> SigningApproval {
+        #if canImport(LocalAuthentication)
+        if approvalSigning.presenceAtSigning {
+            approvalSigning.beginFreshAuthSaying(sheet)
+            return .atSigning
+        }
+        #endif
+        let outcome = await presence.confirm(reason, .deviceOwner(sheet: sheet))
+        guard case .confirmed(let method) = outcome else {
+            return .refused(if case .refused(let why) = outcome { why } else { "not confirmed" })
+        }
+        // The integrity check may already have authenticated the key's
+        // context; end that window so signing asks for itself.
+        approvalSigning.beginFreshAuth()
+        return .confirmed(method: method)
+    }
+}
+
+/// How the owner approved a signed change (`MCPEnvironment.ownerApprovesSigning`).
+enum SigningApproval: Equatable, Sendable {
+    /// Confirmed before signing.
+    case confirmed(method: String)
+    /// The approvals key's own sheet decides, when it signs: a failed
+    /// signature is then a no (or a key rv could not use).
+    case atSigning
+    case refused(String)
+
+    static let atSigningMethod = "Touch ID or password (rv's approvals key)"
+
+    /// The audit's `authorized_by` for a signature that went through.
+    var method: String? {
+        switch self {
+        case .confirmed(let method): method
+        case .atSigning: Self.atSigningMethod
+        case .refused: nil
+        }
+    }
+
+    /// What to say when signing failed after this approval.
+    func signingFailure(_ text: String) -> String {
+        guard case .atSigning = self else { return text }
+        return "nothing signed: the Touch ID sheet was cancelled, or \(text)"
+    }
 }
 
 /// What serve launches: the mcp.json `MCPRun.upstreamLaunches` verified,
@@ -804,17 +854,13 @@ enum MCPRun {
         }
         if let pinningSkipped { review += "\n" + pinningSkipped }
         show(review + "\n")
-        // The reason-bearing confirmation is the authentication: the
-        // custodian's key prompt carries no context about what is trusted.
-        let outcome = await environment.presence.confirm(prompt, .deviceOwner)
-        guard case .confirmed(let method) = outcome else {
-            let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }
+        // One sheet: the review stays in the terminal; the sheet names the change.
+        let approval = await environment.ownerApprovesSigning(
+            reason: prompt, sheet: configTrusted ? "trust new tools from your MCP servers" : "trust your MCP servers")
+        guard let method = approval.method else {
+            let refusal = if case .refused(let why) = approval { why } else { "not confirmed" }
             return .failure(CommandFailure("not trusted: \(refusal)"))
         }
-        // The integrity check above may already have authenticated the
-        // custodian's key context; end that window so signing prompts for
-        // itself, after this review rather than before it.
-        environment.approvalSigning.beginFreshAuth()
         var done: [String] = []
         if configTrusted == false {
             let sign = { MCPIntegrity.sign(data, configDirectory: environment.configDirectory, signing: environment.approvalSigning) }
@@ -835,7 +881,8 @@ enum MCPRun {
                 signed = sign()
             }
             guard signed else {
-                return .failure(CommandFailure(Self.signingFailureText(status: environment.approvalSigning.status())))
+                return .failure(CommandFailure(
+                    approval.signingFailure(Self.signingFailureText(status: environment.approvalSigning.status()))))
             }
             guard environment.integrity == .trusted else {
                 return .failure("mcp.json changed while you reviewed it; run `rv mcp trust` again")
@@ -862,7 +909,8 @@ enum MCPRun {
             case .failed:
                 return .failure(CommandFailure(
                     (done.isEmpty ? "" : done.joined(separator: "\n") + "\n")
-                        + "could not pin the reviewed MCP tool definitions in \(MCPToolPinStore.fileName)"))
+                        + approval.signingFailure(
+                            "could not pin the reviewed MCP tool definitions in \(MCPToolPinStore.fileName)")))
             }
             auditOrLog(
                 AuditEvent(

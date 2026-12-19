@@ -749,8 +749,8 @@ enum ApprovalKeychain {
 
     /// Ends the reuse window (invalidates the authenticated context), so
     /// the next promptable read authenticates fresh.
-    static func resetAuthContext() {
-        authWindow.reset()
+    static func resetAuthContext(reason: String? = nil) {
+        authWindow.reset(reason: reason)
     }
     #endif
 
@@ -878,7 +878,8 @@ extension MCPApprovalSigning {
             status: { ApprovalKeychain.keyStatus(configDirectory: configDirectory) },
             mac: { purpose, fields, createIfMissing in checked.mac(purpose, fields, createIfMissing: createIfMissing) },
             verify: { candidate, purpose, fields in checked.verify(candidate, purpose, fields) },
-            beginFreshAuth: { ApprovalKeychain.resetAuthContext() })
+            beginFreshAuth: { ApprovalKeychain.resetAuthContext() },
+            beginFreshAuthSaying: { ApprovalKeychain.resetAuthContext(reason: $0) })
     }
 }
 #endif
@@ -932,16 +933,23 @@ final class AuthContextWindow: Sendable {
         }
     }
 
-    func reset() {
+    /// Ends the window. `reason` finishes the next sheet's sentence
+    /// ("RVApprovals is trying to <reason>."), for that context only: the
+    /// one after it says `defaultReason` again.
+    func reset(reason: String? = nil) {
         state.withLock { state in
             state.context.invalidate()
-            state = State(context: Self.makeContext(duration), firstUsed: nil)
+            state = State(context: Self.makeContext(duration, reason: reason), firstUsed: nil)
         }
     }
 
-    private static func makeContext(_ duration: Duration) -> LAContext {
+    /// Without it the sheet says only "needs to authenticate to continue".
+    static let defaultReason = "check an rv approval"
+
+    private static func makeContext(_ duration: Duration, reason: String? = nil) -> LAContext {
         _ = duration
         let context = LAContext()
+        context.localizedReason = reason ?? defaultReason
         // 0: a recent Touch ID unlock of the Mac must not stand in for the
         // sheet. A burst still asks once: it reuses this evaluated context.
         context.touchIDAuthenticationAllowableReuseDuration = 0

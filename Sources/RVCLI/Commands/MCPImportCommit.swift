@@ -44,9 +44,10 @@ extension MCPRun {
         // `rv mcp add` keeps the whole review (it is in --details, and saved
         // once confirmed) instead of printing it; the owner confirms its digest.
         if let keepReview { keepReview(review.shown) } else { show(review.shown) }
-        let outcome = await environment.presence.confirm(review.reason, .deviceOwner)
-        guard case .confirmed = outcome else {
-            let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }
+        let count = plan.servers.count
+        let approval = await environment.ownerApprovesSigning(
+            reason: review.reason, sheet: "add \(count) MCP server\(count == 1 ? "" : "s") to rv")
+        if case .refused(let refusal) = approval {
             return .failure(CommandFailure("not imported: \(refusal); nothing imported"))
         }
         if let failure = stillConfirmed() { return .failure(failure) }
@@ -84,10 +85,8 @@ extension MCPRun {
         if let toolModeForFreshConfig, configuration.servers.isEmpty {
             updated.toolMode = toolModeForFreshConfig
         }
-        // End any custodian auth window an earlier key use opened (the
-        // integrity check) so signing authenticates for itself, after the
-        // confirmed review.
-        environment.approvalSigning.beginFreshAuth()
+        // Signing authenticates for itself: `ownerApprovesSigning` ended
+        // any window the integrity check opened.
         if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signing: environment.approvalSigning) {
             let restoredSecrets: Bool
             if plan.secrets.isEmpty {
@@ -98,9 +97,10 @@ extension MCPRun {
                 restoredSecrets = false
             }
             let cleared = rollback()
+            let failure = approval.signingFailure(error.message)
             let message = restoredSecrets && cleared
-                ? error.message
-                : "\(error.message); could not remove secrets this import already stored"
+                ? failure
+                : "\(failure); could not remove secrets this import already stored"
             return .failure(CommandFailure(message))
         }
         guard fileMatches(updated, configDirectory: environment.configDirectory) else {

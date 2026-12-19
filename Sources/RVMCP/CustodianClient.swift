@@ -28,7 +28,12 @@ extension MCPApprovalSigning {
                 guard MCPCustodianWire.isValid(request), case .verify(let valid)? = transport(request) else { return .noKey }
                 return MCPMACVerdict(wire: valid)
             },
-            beginFreshAuth: { _ = transport(.beginFreshAuth) })
+            beginFreshAuth: { _ = transport(.beginFreshAuth()) },
+            beginFreshAuthSaying: { reason in
+                let request = MCPCustodianRequest.beginFreshAuth(reason: reason)
+                // Words the custodian would refuse: end the window without them.
+                _ = transport(MCPCustodianWire.isValid(request) ? request : .beginFreshAuth())
+            })
     }
 }
 
@@ -46,8 +51,8 @@ public struct MCPCustodianKeyService: Sendable {
         guard MCPCustodianWire.isValid(request) else { return .error(.badRequest) }
         switch request {
         case .status: return .status(signing.status())
-        case .beginFreshAuth:
-            signing.beginFreshAuth()
+        case .beginFreshAuth(let reason):
+            if let reason { signing.beginFreshAuthSaying(reason) } else { signing.beginFreshAuth() }
             return .status(signing.status())
         case .mac(let purpose, let fields, let createIfMissing):
             return .mac(signing.mac(purpose, fields, createIfMissing))

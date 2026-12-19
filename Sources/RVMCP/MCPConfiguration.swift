@@ -345,8 +345,11 @@ public struct MCPConfiguration: Sendable, Equatable {
     public func write(configDirectory: URL, signing: MCPApprovalSigning) -> Result<Void, MCPConfigurationError> {
         let data = Data(encoded().prettyText.utf8)
         if case .failure(let error) = Self.decode(data) { return .failure(error) }
-        guard OwnerOnlyFile.write(data, to: Self.fileURL(configDirectory: configDirectory)),
-            MCPIntegrity.sign(data, configDirectory: configDirectory, signing: signing)
+        // Signed before anything is written: a cancelled Touch ID sheet
+        // leaves the signed mcp.json there as it was.
+        guard let mac = MCPIntegrity.signature(of: data, signing: signing),
+            OwnerOnlyFile.write(data, to: Self.fileURL(configDirectory: configDirectory)),
+            MCPIntegrity.save(mac, configDirectory: configDirectory)
         else {
             return .failure(.unreadable)
         }

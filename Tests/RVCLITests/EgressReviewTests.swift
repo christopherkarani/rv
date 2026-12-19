@@ -167,10 +167,10 @@ struct EgressReviewTests {
     @Test func ceremonyReasonsNameTheGrant() {
         #expect(
             EgressReviewRun.approveReason(host: "a.example.com", port: 443)
-                == "Allow network egress to a.example.com:443.")
+                == "let boxes reach a.example.com")
         #expect(
             EgressReviewRun.denyReason(host: "a.example.com", port: 443)
-                == "Deny network egress to a.example.com:443.")
+                == "block boxes from reaching a.example.com")
     }
 
     @Test func approveCeremonyResolvesAllowOnce() async throws {

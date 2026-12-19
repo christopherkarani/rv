@@ -143,7 +143,7 @@ enum PolicyDraftRun {
             if save, preview.allowedToSave {
                 // The typed rule, never the model's words, goes in the prompt.
                 let authorization = try await OwnerConfirmation.require(
-                    "save the policy rule \(formatDocumentRule(preview.rule))")
+                    "save the policy rule \(formatDocumentRule(preview.rule))", sheet: ruleSheet("save", preview.rule))
                 savedDocument = try await ConfigChangeAudit.$authorization.withValue(authorization) {
                     try PolicyWorkspace(home: home, workspace: workspace).upsert(
                         preview.rule,
@@ -227,6 +227,14 @@ struct PolicyDraftRobotRefuse: Equatable, Sendable, Codable {
     var refuse: EnglishCompileRefusal
     /// One line saying why, as the text output prints it.
     var reason: String
+}
+
+/// rvd's Touch ID sheet for a rule change: "<verb> the rule <id>", or
+/// without the id when it is too long to fit on the sheet.
+func ruleSheet(_ verb: String, _ rule: PolicyDocumentRule, tail: String = "") -> String {
+    let id = DisplayedText.field(rule.id.rawValue)
+    let named = "\(verb) the rule \(id)\(tail)"
+    return named.count <= 60 ? named : "\(verb) a \(rule.verdict.rawValue) rule\(tail)"
 }
 
 func formatDocumentRule(_ rule: PolicyDocumentRule) -> String {

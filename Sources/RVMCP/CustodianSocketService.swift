@@ -273,6 +273,7 @@ public struct MCPCustodianSocketService: Sendable {
         case .status:
             return .key(.status(status(uid)))
         case .beginFreshAuth:
+            // Linux asks for the password on the terminal: no sheet to word.
             connection.unlocked = nil
             return .key(.status(status(uid)))
         case .verify(let candidate, let purpose, let fields):

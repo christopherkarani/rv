@@ -605,8 +605,10 @@ enum WorkspaceCommandRun {
     #endif
 
     static func abandon(_ raw: String?) async throws {
+        let folder = raw ?? CLIProcess.workspacePath()
         try await OwnerConfirmation.require(
-            "abandon the blocked workspace for \(raw ?? CLIProcess.workspacePath()), restoring the saved tree; its unpublished changes leave the project and are kept only in a detached disk image")
+            "abandon the blocked workspace for \(folder), restoring the saved tree; its unpublished changes leave the project and are kept only in a detached disk image",
+            sheet: "restore \(DisplayedText.field(URL(fileURLWithPath: folder).lastPathComponent)) from its saved copy")
         try abandonBlockedWorkspace(raw)
     }
 

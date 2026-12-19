@@ -45,7 +45,7 @@ struct PauseCommand: AsyncParsableCommand {
                 #if canImport(LocalAuthentication)
                 CommandContext.writeStderr("  Touch ID to pause …\n")
                 #endif
-                return try await CLIOwnerAuth.requireAuthenticated(reason: "Authenticate to \(summary).")
+                return try await CLIOwnerAuth.requireAuthenticated(reason: summary)
             }))
     }
 }

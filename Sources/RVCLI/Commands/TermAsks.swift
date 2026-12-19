@@ -153,13 +153,9 @@ enum TermAnswerRun {
     /// meets rvd's. Elsewhere rvd checks the login password for a decline
     /// too (`ProposalsRun.ownerProof`), so a second check would only ask
     /// twice.
-    static var declineChecksOwnerHere: Bool {
-        #if canImport(LocalAuthentication)
-        true
-        #else
-        false
-        #endif
-    }
+    /// A decline only makes rv stricter: no Touch ID for it anywhere
+    /// (Chris, 19 Dec: no Touch ID unless it protects something).
+    static var declineChecksOwnerHere: Bool { false }
 
     static func perform(_ request: TermRequest, declineChecksOwner: Bool = declineChecksOwnerHere) async -> Outcome {
         guard request.askID.hasPrefix(TermAsks.proposalPrefix),
