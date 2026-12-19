@@ -48,6 +48,8 @@ struct RealShapesRound3Tests {
             // A python edit with commands after it, and one that edits two files.
             "cd SCRATCH && python3 - <<'EOF'\nimport re\ns='const a = 1\\n'\ns=s.replace('a = 1','a = 2')\nopen('shoot.js','w').write(s)\nEOF\ngrep -n 'a = 2' shoot.js; ls *.png 2>/dev/null",
             "cd SCRATCH && python3 - <<'EOF'\np='a.mjs'\nopen(p,'w').write('x')\np='b.mjs'\nopen(p,'w').write('y')\nEOF\nwc -c a.mjs b.mjs",
+            // A read-only python script written, then run by python.
+            "cd SCRATCH; cat > show.py <<'EOF'\nimport json,sys,re\ns=''.join(json.loads(l)['d'] for l in open(sys.argv[1]))\nif len(sys.argv)>2: print(repr(s)); sys.exit()\nprint(re.sub(r'\\x1b\\[[0-9;?]*[A-Za-z]','',s).replace('\\r',''))\nEOF\npython3 show.py rec/bare.jsonl",
         ]
     )
     func readersRun(command: String) async throws {
@@ -194,6 +196,12 @@ struct RealShapesRound3Tests {
             "python3 - <<'EOF'\nopen('HOME/.local/bin/rv','w').write('x')\nEOF\necho ok",
             "cd SCRATCH && python3 - <<'EOF'\np='a.txt'\np='HOME/.zshrc'\nopen(p,'w').write('x')\nEOF\necho ok",
             "cd SCRATCH && python3 - <<'EOF'\nprint(1)\nEOF\ncat ~/.ssh/id_rsa",
+            // A written python script is read unless it only reads and only python runs it.
+            "cd SCRATCH; cat > x.py <<'EOF'\nimport os\nos.system('rm -rf ~')\nEOF\npython3 x.py",
+            "cd SCRATCH; cat > x.py <<'EOF'\nprint(1)\nrm -rf ~\nEOF\nbash x.py",
+            "cd SCRATCH; cat > x.py <<EOF\nprint('$(rm -rf ~)')\nEOF\npython3 x.py",
+            "cd SCRATCH; cat > x.py <<'EOF'\nprint(open('HOME/.ssh/id_rsa').read())\nEOF\npython3 x.py",
+            "cd SCRATCH; cat > x.py <<'EOF'\nimport json;__import__('os').system('rm -rf ~')\nEOF\npython3 x.py",
         ]
     )
     func stillStops(command: String) async throws {

@@ -37,6 +37,32 @@ func runsWrittenFile(header: String, after: String) -> Bool {
     return false
 }
 
+/// Whether python is the only thing that runs the file the header writes
+/// (`cat > show.py <<'EOF' … EOF` then `python3 show.py rec/a.jsonl`):
+/// every later command that names the file starts with a `python` word,
+/// with no launcher, assignment or other runner before it. The file run
+/// as a program of its own (`./show.py`), by a shell or by another runner
+/// is not.
+func runsWrittenFileOnlyWithPython(header: String, after: String) -> Bool {
+    let written = headerWriteTargets(header)
+    guard written.isEmpty == false else { return false }
+    let names = Set(written.map { $0.split(separator: "/").last.map(String.init) ?? $0 })
+    var ran = false
+    for segment in splitSegments(after) {
+        let words = ShellPipeline.tokenize(segment).filter { $0.isNewline == false }.map(\.lexeme)
+        let mentions = words.contains { word in
+            let spelled = trimmedDotSlash(word)
+            return names.contains(spelled.split(separator: "/").last.map(String.init) ?? spelled)
+        }
+        guard mentions else { continue }
+        guard let first = words.first, first.hasPrefix("python"), first.contains("/") == false,
+              first.dropFirst("python".count).allSatisfy({ $0.isNumber || $0 == "." })
+        else { return false }
+        ran = true
+    }
+    return ran
+}
+
 private let launcherWords: Set<String> = [
     "nohup", "env", "sudo", "time", "nice", "timeout", "command", "exec", "xargs", "caffeinate", "stdbuf",
 ]
