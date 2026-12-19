@@ -218,6 +218,8 @@ final class BoxClientSession: Sendable {
         var started = false
         var relaying = false
         var savedTerminal: termios?
+        /// The agent's terminal modes, so stepping away turns them off.
+        var modes = BoxTerminalModes()
     }
 
     private let state = Mutex(State())
@@ -318,6 +320,7 @@ final class BoxClientSession: Sendable {
                     beginRelaying()
                     if terminal { sendSize() }
                 case .stdout(let bytes):
+                    if terminal { state.withLock { $0.modes.feed(bytes) } }
                     _ = writeAll(STDOUT_FILENO, bytes)
                 case .stderr(let bytes):
                     _ = writeAll(STDERR_FILENO, bytes)
@@ -325,6 +328,10 @@ final class BoxClientSession: Sendable {
                     finished.signal(status)
                     return
                 case .detached:
+                    // Off the agent's alternate screen and mouse modes, so
+                    // the shell is not left under the agent's last frame.
+                    let leaving = state.withLock { $0.modes.leaving }
+                    if leaving.isEmpty == false { _ = writeAll(STDOUT_FILENO, leaving) }
                     restoreTerminal()
                     report("detached; the agent keeps running in its box. Run the same command in this project to come back.")
                     finished.signal(0)

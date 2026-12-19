@@ -469,6 +469,10 @@ package struct BoxDetachKeys: Equatable, Sendable {
     package static let help = "Ctrl-] d"
 
     private var pendingPrefix = false
+    /// A terminal report the agent asked for (a mouse move, a focus
+    /// change) that arrived between Ctrl-] and d: it goes to the guest
+    /// and the chord still counts, so a moving mouse never eats it.
+    private var report: [UInt8] = []
 
     package init() {}
 
@@ -478,6 +482,25 @@ package struct BoxDetachKeys: Equatable, Sendable {
         var out: [UInt8] = []
         out.reserveCapacity(bytes.count)
         for byte in bytes {
+            if pendingPrefix, report.isEmpty == false || byte == 0x1b {
+                report.append(byte)
+                switch Self.reportState(report) {
+                case .partial:
+                    continue
+                case .complete:
+                    out += report
+                    report = []
+                    continue
+                case .notAReport:
+                    // Not a report: the prefix and these bytes are the
+                    // owner's typing, in the order typed.
+                    pendingPrefix = false
+                    out.append(Self.prefix)
+                    out += report
+                    report = []
+                    continue
+                }
+            }
             if pendingPrefix {
                 pendingPrefix = false
                 if byte == Self.detach { return (out, true) }
@@ -494,6 +517,122 @@ package struct BoxDetachKeys: Equatable, Sendable {
             }
         }
         return (out, false)
+    }
+
+    enum ReportState: Equatable { case partial, complete, notAReport }
+
+    /// SGR mouse (`ESC [ < b ; x ; y M|m`), X10 mouse (`ESC [ M` and three
+    /// bytes) and focus (`ESC [ I|O`): what a terminal sends unasked while
+    /// a full-screen agent tracks the mouse.
+    static func reportState(_ bytes: [UInt8]) -> ReportState {
+        guard bytes.count <= 32, bytes.first == 0x1b else { return .notAReport }
+        guard bytes.count > 1 else { return .partial }
+        guard bytes[1] == 0x5b else { return .notAReport }  // [
+        guard bytes.count > 2 else { return .partial }
+        switch bytes[2] {
+        case 0x49, 0x4f:  // I, O
+            return bytes.count == 3 ? .complete : .notAReport
+        case 0x4d:  // M: three raw bytes follow
+            return bytes.count < 6 ? .partial : (bytes.count == 6 ? .complete : .notAReport)
+        case 0x3c:  // <
+            for (index, byte) in bytes.enumerated().dropFirst(3) {
+                if (0x30...0x39).contains(byte) || byte == 0x3b { continue }
+                if (byte == 0x4d || byte == 0x6d), index == bytes.count - 1 { return .complete }
+                return .notAReport
+            }
+            return .partial
+        default:
+            return .notAReport
+        }
+    }
+}
+
+/// The terminal modes a full-screen agent turned on, read from its output:
+/// stepping away turns them off (the owner's shell is not left on the
+/// agent's alternate screen), coming back turns them on again before the
+/// agent repaints.
+package struct BoxTerminalModes: Equatable, Sendable {
+    /// Alternate screens, mouse reports, focus events and bracketed paste.
+    package static let tracked: Set<Int> = [47, 1047, 1049, 1000, 1002, 1003, 1004, 1005, 1006, 1015, 2004]
+    static let alternateScreens = [1049, 1047, 47]
+
+    package private(set) var on: Set<Int> = []
+    /// Keyboard protocol flags the agent pushed (`CSI > flags u`).
+    package private(set) var keyboard: Int?
+    private var pending: [UInt8] = []
+
+    package init() {}
+
+    package mutating func feed(_ bytes: [UInt8]) {
+        for byte in bytes {
+            if byte == 0x1b {
+                pending = [byte]
+                continue
+            }
+            guard pending.isEmpty == false else { continue }
+            pending.append(byte)
+            if pending.count == 2 {
+                if byte != 0x5b { pending = [] }  // [
+                continue
+            }
+            switch byte {
+            case 0x20...0x3f where pending.count <= 64:
+                continue
+            case 0x40...0x7e:
+                apply(pending)
+                pending = []
+            default:
+                pending = []
+            }
+        }
+    }
+
+    private mutating func apply(_ sequence: [UInt8]) {
+        guard sequence.count >= 4 else { return }
+        let prefix = sequence[2]
+        let final = sequence[sequence.count - 1]
+        let body = sequence[3..<(sequence.count - 1)]
+        guard body.allSatisfy({ (0x30...0x39).contains($0) || $0 == 0x3b }) else { return }
+        let numbers = body.split(separator: 0x3b, omittingEmptySubsequences: false)
+            .map { Int(String(decoding: $0, as: UTF8.self)) }
+        switch (prefix, final) {
+        case (0x3f, 0x68), (0x3f, 0x6c):  // ? h / ? l
+            for case let mode? in numbers where Self.tracked.contains(mode) {
+                if final == 0x68 { on.insert(mode) } else { on.remove(mode) }
+            }
+        case (0x3e, 0x75):  // > flags u
+            let flags = numbers.first.flatMap { $0 } ?? 0
+            keyboard = flags == 0 ? nil : flags
+        case (0x3c, 0x75):  // < u
+            keyboard = nil
+        default:
+            break
+        }
+    }
+
+    /// Turns every tracked mode that is on off, the alternate screen last.
+    package var leaving: [UInt8] {
+        var text = keyboard == nil ? "" : "\u{1B}[<u"
+        for mode in on.sorted() where Self.alternateScreens.contains(mode) == false {
+            text += "\u{1B}[?\(mode)l"
+        }
+        for mode in Self.alternateScreens where on.contains(mode) {
+            text += "\u{1B}[?\(mode)l"
+        }
+        return Array(text.utf8)
+    }
+
+    /// Turns them on again, the alternate screen first.
+    package var restoring: [UInt8] {
+        var text = ""
+        for mode in Self.alternateScreens.reversed() where on.contains(mode) {
+            text += "\u{1B}[?\(mode)h"
+        }
+        for mode in on.sorted() where Self.alternateScreens.contains(mode) == false {
+            text += "\u{1B}[?\(mode)h"
+        }
+        if let keyboard { text += "\u{1B}[>\(keyboard)u" }
+        return Array(text.utf8)
     }
 }
 
