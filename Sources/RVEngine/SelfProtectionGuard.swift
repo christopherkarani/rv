@@ -54,6 +54,14 @@ public enum SelfProtectionGuard {
         {
             return false
         }
+        // The one reader holds the line's one heredoc (`python3 - <<'E'`):
+        // that body is its stdin, whatever pipes run elsewhere on the line.
+        if shellOnStdin == false, readers.count == 1, let reader = readers.first,
+           isPlainPythonStdinReader(reader), reader.guardArgv.contains(where: { $0.hasPrefix("<<") }),
+           let program = soleQuotedHeredocProgram(command.rawValue), pythonMayRunCode(program) == false
+        {
+            return false
+        }
         return carriesWeakeningRV(command.rawValue) || carriesWrappedBareRV(command.rawValue)
     }
 }

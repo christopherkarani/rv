@@ -33,7 +33,9 @@ extension SecretPathGuard {
     /// and every rv-config word in it names a readable log. One word that
     /// names anything else (`cat ~/.config/rv/box-landings.jsonl
     /// ~/.config/rv/mcp.json`) keeps the whole segment.
-    static func blankingReadableRVLogs(_ segments: [String], in view: String) -> String {
+    static func blankingReadableRVLogs(
+        _ segments: [String], in view: String, atTop: TopLevelSegments = .none
+    ) -> String {
         var blanked = view
         for segment in segments {
             let words = ShellPipeline.tokenize(segment)
@@ -41,7 +43,7 @@ extension SecretPathGuard {
                   segment.replacingOccurrences(of: "2>/dev/null", with: "").replacingOccurrences(of: "2>&1", with: "")
                       .contains(where: { "`()<>".contains($0) }) == false,
                   let range = boundedRange(of: segment, in: blanked),
-                  standsOutsideSubstitution(blanked[..<range.lowerBound]),
+                  standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
                   pipesOnlyToTextFilter(blanked[range.upperBound...]),
                   writesNoOutput(blanked[range.lowerBound...])
             else { continue }

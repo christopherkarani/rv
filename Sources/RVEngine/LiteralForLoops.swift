@@ -98,11 +98,15 @@ private func bodyIsPlain(_ body: String, name: String) -> Bool {
 }
 
 /// NAME appears nowhere in `raw` outside the loop (after the loop it would
-/// hold the last word; before it, a value rv does not model).
+/// hold the last word; before it, a value rv does not model). A one-letter
+/// option word (`mkdir -p` beside `for p in …`) names no variable and does
+/// not count.
 private func nameStaysInLoop(_ name: String, raw: String, loop: Range<String.Index>) -> Bool {
     let outside = String(raw[..<loop.lowerBound]) + " " + String(raw[loop.upperBound...])
     let escaped = NSRegularExpression.escapedPattern(for: name)
-    return outside.range(of: #"(?<![A-Za-z0-9_])"# + escaped + #"(?![A-Za-z0-9_])"#, options: .regularExpression) == nil
+    return outside.range(
+        of: #"(?<![A-Za-z0-9_])(?<![ \t\n;]-)(?<!^-)"# + escaped + #"(?![A-Za-z0-9_])"#, options: .regularExpression
+    ) == nil
 }
 
 /// `body` with each `$NAME` / `${NAME}` outside single quotes replaced by

@@ -1,0 +1,90 @@
+import Foundation
+import RVDomain
+import RVPolicy
+import Testing
+@testable import RVService
+
+/// Round five of real command shapes under the lean (default) list, with
+/// rv's MCP gateway in use: false stops from build 10's would-stop log on a
+/// Mac (helper functions, `$'…'` sed scripts, line ranges from `grep -n`,
+/// sed regexes, rv's logs after a substitution), and the stops each fix
+/// must keep. Every path and name is made up.
+@Suite("Real command shapes under lean, round five", .timeLimit(.minutes(6)))
+struct RealShapesRound5Tests {
+    typealias Place = LeanStopsTests.Place
+
+    static func lean(_ command: String, _ place: Place) async throws -> GatedVerdict {
+        // The gateway in use turns the host MCP config guard on.
+        let config = RVPolicyPaths.configDirectory(home: place.lean)
+        try "{}".write(to: config.appendingPathComponent("mcp.json"), atomically: true, encoding: .utf8)
+        return try await RealShapesRound3Tests.lean(command, place)
+    }
+
+    @Test(
+        "runs: helper functions, $'…' scripts, grep -n line ranges, sed regexes and rv's logs",
+        arguments: [
+            "c(){ sed -E 's/  \\(in ([^)]*)\\)[^[]*\\[0x[0-9a-f]+\\]/ <\\1>/; s/load address.*//'| cut -c1-210; }; sed -n '59,200p' /tmp/rv-r5-sample.txt | c | cut -c1-190",
+            "L=/tmp/rv-r5-build; s(){ sed -E $'s/\\x1b\\\\[[0-9;]*m//g' \"$1\"; }; s $L/test.log | grep -E 'error:|Build complete' | cut -c1-330 | sort -u | head -30; tail -c 200 $L/vm.log",
+            "L=/tmp/rv-r5-build; mkdir -p $L; c(){ sed -E $'s/\\x1b\\\\[[0-9;]*m//g' $L/$1.raw > $L/$1.txt; }\nfor p in app cli; do swift build --product $p > $L/$p.raw 2>&1; echo \"== $p exit $?\"; c $p; grep -E '^error:' $L/$p.txt | head -30; done",
+            "S=Sources; n=$(grep -n 'func watch' $S/a.swift | cut -d: -f1); echo \"line $n\"; sed -n \"$((n-8)),$((n+190))p\" $S/a.swift",
+            "n=$(git show HEAD:README.md | grep -n \"hello \\[\" | head -1 | cut -d: -f1); git show HEAD:README.md | sed -n \"$((n-3)),$((n+14))p\"",
+            "H=$(git rev-parse --short=9 HEAD); echo \"(now) $H\"; tail -2 ~/.config/rv/box-landings.jsonl | cut -c1-220",
+            "W=$(cat /tmp/rv-r5.win); echo \"window $W (busy)\"; grep '\"agent\":\"pi\"' ~/.config/rv/box-landings.jsonl | tail -3 | cut -c1-260",
+        ]
+    )
+    func falseStopsRun(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = try await Self.lean(command, place)
+        #expect(lean.result.decision == .allow, "\(command): \(lean.result.decision)")
+    }
+
+    @Test(
+        "stops: what each round-five reading must never let through",
+        arguments: [
+            // A function written out still runs its body.
+            "c(){ rm -rf \"$1\"; }; c /",
+            "c(){ rm -rf \"$1\"; }; c ~",
+            "c(){ rm -rf $1; }; c $(pwd)",
+            "c(){ cat \"$1\"; }; c ~/.ssh/id_rsa",
+            "s(){ sed -i '' 's/a/b/' \"$1\"; }; s ~/.config/rv/config.json",
+            "c(){ rm -rf $1; }; eval c ~",
+            "rm -rf HOME; rm(){ echo hi; }",
+            "cat HOME/.ssh/id_rsa; cat(){ echo hi; }",
+            "rv uninstall; rv(){ echo hi; }",
+            "false && rm(){ echo hi; }; rm -rf HOME",
+            "bash -c $'\\x72\\x6d -rf /'",
+            // `$'…'` decodes to what the shell runs.
+            "rm -rf $'/'",
+            "rm -rf $'\\x2f'",
+            "cat $'\\x7e/.ssh/id_rsa'",
+            // A line number is a number only inside a sed print range.
+            "n=$(grep -n 'x' notes.txt | cut -d: -f1); kill -9 $((n-2))",
+            "n=$(grep -rn 'x' . | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
+            "n=$(grep 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
+            "false && n=$(grep -n 'x' notes.txt | cut -d: -f1); sed -n \"$((n-2)),$((n+2))p\" notes.txt",
+            "if false; then n=$(grep -n 'x' notes.txt | cut -d: -f1); fi; sed -n \"$((n-2))p\" notes.txt",
+            // A sed that runs or writes a host's config is no reader.
+            "sed 's/x/claude mcp add y -- z/e' notes.txt",
+            "sed 's/([^)]*)//w .mcp.json' notes.txt",
+            "sed -n 's/x/claude mcp add y/p' notes.txt | sh",
+            // rv's logs read inside a substitution, or beside a token file.
+            "cat $(echo ')'; tail -2 ~/.config/rv/box-landings.jsonl)",
+            "x=$(cat <<'E'\n)\nE\ntail -2 ~/.config/rv/box-landings.jsonl); cat $x",
+            "x=$(tail -2 ~/.config/rv/box-landings.jsonl); cat $x; tail -2 ~/.config/rv/box-landings.jsonl",
+            "H=$(git rev-parse HEAD); tail -2 ~/.config/rv/seats.json",
+            "H=$(git rev-parse HEAD); echo \"(x)\"; tail -2 ~/.config/rv/box-landings.jsonl > ~/.config/rv/config.json",
+            // Python that may run rv's own off switch.
+            "python3 -c 'import subprocess; subprocess.run([\"rv\", \"uninstall\"])'",
+            "python3 - <<'E'\nimport os\nos.system('rv uninstall')\nE",
+            "python3 tools/x.py rv uninstall",
+            "python3 -i tools/x.py",
+        ]
+    )
+    func stillStops(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = try await Self.lean(command, place)
+        #expect(lean.result.decision != .allow, "\(command) ran")
+    }
+}

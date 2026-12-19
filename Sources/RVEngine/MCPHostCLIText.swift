@@ -317,10 +317,12 @@ func carriesHostMCPText(_ launched: [LaunchedCommand], reads: inout HostTextRead
         // `ls mcp $DIR` re-read as `mcp $DIR`), as written, on a line that
         // defines no command (`commandsArePlain`).
         let operandsStayWords = reads.commandsArePlain && leavesOperandsAlone(command)
-        // An `awk` whose quoted program only reads (`awkOnlyReads`) is a
-        // reader too: its program and files are words, never run.
+        // An `awk` or `sed` whose quoted program only reads (`awkOnlyReads`,
+        // `sedOnlyReads`) is a reader too: its program and files are words,
+        // never run.
         let literalOnly = isPrinter == false
-            && (isNonExecutor(command) || operandsStayWords || awkOnlyReads(command, line: line))
+            && (isNonExecutor(command) || operandsStayWords || awkOnlyReads(command, line: line)
+                || sedOnlyReads(command, line: line))
         for word in args + values {
             for variant in reads.ordered([word, word.ansiCDecodedIfMarked, decodedWord(word)])
             where variant.contains(where: \.isWhitespace) {

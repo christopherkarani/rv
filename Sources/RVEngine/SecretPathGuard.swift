@@ -47,13 +47,14 @@ enum SecretPathGuard {
         includeMetadata: Bool = false,
         resolution: SecretPathResolution? = nil,
         exempts: SecretPathExemption? = nil,
+        topLevel: [String]? = nil,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         guard !catalog.rules.isEmpty else { return nil }
         let view = matchingView.rawValue
         if let hit = firstHit(
             inView: view, catalog: catalog, includeMetadata: includeMetadata, resolution: resolution,
-            exempts: exempts, memo: &memo)
+            exempts: exempts, topLevel: topLevel, memo: &memo)
         {
             return hit
         }
@@ -75,12 +76,14 @@ enum SecretPathGuard {
         includeMetadata: Bool,
         resolution: SecretPathResolution?,
         exempts: SecretPathExemption?,
+        topLevel: [String]? = nil,
         memo: inout EvaluationMemo
     ) -> RuleMatch? {
         var view = matchingView
         if includeMetadata == false {
-            view = blankingUnconsumedListings(memo.segments(of: view), in: view)
-            view = blankingReadableRVLogs(memo.segments(of: view), in: view)
+            let atTop = TopLevelSegments(view: matchingView, pieces: topLevel ?? [])
+            view = blankingUnconsumedListings(memo.segments(of: view), in: view, atTop: atTop)
+            view = blankingReadableRVLogs(memo.segments(of: view), in: view, atTop: atTop)
         }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
@@ -155,15 +158,33 @@ enum SecretPathGuard {
     /// a blank or a list or pipe character (or nothing) on either side, so
     /// `du x` is never found inside `du x/*`.
     static func boundedRange(of segment: String, in text: String) -> Range<String.Index>? {
-        let edges: Set<Character> = [" ", "\t", "\n", ";", "&", "|", "(", ")"]
+        boundedRanges(of: segment, in: text, upTo: 1).first
+    }
+
+    /// The characters that end a segment in a view.
+    static let segmentEdges: Set<Character> = [" ", "\t", "\n", ";", "&", "|", "(", ")"]
+
+    /// How many times `segment` stands in `text` between segment edges
+    /// (overlapping copies counted too).
+    static func boundedOccurrences(of segment: String, in text: String) -> Int {
+        boundedRanges(of: segment, in: text, upTo: 2).count
+    }
+
+    private static func boundedRanges(of segment: String, in text: String, upTo limit: Int) -> [Range<String.Index>] {
+        guard segment.isEmpty == false else { return [] }
+        var ranges: [Range<String.Index>] = []
         var from = text.startIndex
-        while let found = text.range(of: segment, range: from..<text.endIndex) {
-            let before = found.lowerBound == text.startIndex || edges.contains(text[text.index(before: found.lowerBound)])
-            let after = found.upperBound == text.endIndex || edges.contains(text[found.upperBound])
-            if before, after { return found }
+        while from < text.endIndex, let found = text.range(of: segment, range: from..<text.endIndex) {
+            let before = found.lowerBound == text.startIndex
+                || segmentEdges.contains(text[text.index(before: found.lowerBound)])
+            let after = found.upperBound == text.endIndex || segmentEdges.contains(text[found.upperBound])
+            if before, after {
+                ranges.append(found)
+                if ranges.count == limit { break }
+            }
             from = text.index(after: found.lowerBound)
         }
-        return nil
+        return ranges
     }
 
     private static let textFilters: Set<String> = ["head", "tail", "wc", "sort", "uniq", "cut", "column", "tr"]

@@ -13,7 +13,9 @@ extension SecretPathGuard {
     /// (`| xargs cat`, `| while read f`), and no output redirect a later
     /// command could read back. `du` reading a file of names or patterns
     /// (`--files0-from`, `-X`, `--exclude-from`) stays.
-    static func blankingUnconsumedListings(_ segments: [String], in view: String) -> String {
+    static func blankingUnconsumedListings(
+        _ segments: [String], in view: String, atTop: TopLevelSegments = .none
+    ) -> String {
         var blanked = view
         for segment in segments {
             let words = droppingListingWrapper(ShellPipeline.tokenize(segment))
@@ -23,7 +25,7 @@ extension SecretPathGuard {
                   segment.contains("$(") == false, segment.contains("<(") == false,
                   segment.contains(">(") == false, segment.contains("`") == false,
                   let range = boundedRange(of: segment, in: blanked),
-                  standsOutsideSubstitution(blanked[..<range.lowerBound]),
+                  standsOutsideSubstitution(blanked[..<range.lowerBound]) || atTop.begins(segment),
                   pipesOnlyToTextFilter(blanked[range.upperBound...]),
                   writesNoOutput(blanked[range.lowerBound...])
             else { continue }
@@ -53,6 +55,29 @@ extension SecretPathGuard {
     /// fails closed (`cat $(echo ')'; find ~/.config/rv -name x)`).
     static func standsOutsideSubstitution(_ before: Substring) -> Bool {
         before.contains(where: { "()`".contains($0) }) == false
+    }
+
+    /// Segments known to stand outside every substitution because the raw
+    /// command's top-level split (quote-aware, which the view is not)
+    /// begins a piece with them. A segment counts only when the whole view
+    /// holds it once (`boundedOccurrences`): a second copy may be the one
+    /// inside `$(…)`, and blanking one copy must never blank the other.
+    struct TopLevelSegments {
+        let view: String
+        let pieces: [String]
+
+        static let none = TopLevelSegments(view: "", pieces: [])
+
+        func begins(_ segment: String) -> Bool {
+            let trimmed = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.isEmpty == false,
+                  pieces.contains(where: { piece in
+                      piece == trimmed || (piece.hasPrefix(trimmed)
+                          && SecretPathGuard.segmentEdges.contains(piece[piece.index(piece.startIndex, offsetBy: trimmed.count)]))
+                  })
+            else { return false }
+            return SecretPathGuard.boundedOccurrences(of: trimmed, in: view) == 1
+        }
     }
 
     /// Whether the pipeline that starts at `text` sends its output only to
