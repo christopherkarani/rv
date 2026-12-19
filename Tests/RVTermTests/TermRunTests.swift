@@ -140,15 +140,12 @@ struct TermRunTests {
         #expect(state.rows.isEmpty)
     }
 
-    @Test func theStatusFollowsTheGuestAndTheAsks() {
+    @Test func theStatusFollowsTheGuest() {
         var state = Self.busyRun()
         state.runLedger.setTurns(runtime: Self.runtime, turns: nil, current: TermTurnNow(state: .idle))
         #expect(state.runs.first?.status == .idle)
         state.runLedger.setTurns(runtime: Self.runtime, turns: nil, current: nil)
         #expect(state.runs.first?.status == .running)
-        state.asks = [TermAsk(agent: "claude", summary: "asks for: registry.yarnpkg.com", since: Self.now, kind: "Egress",
-                              detail: "in /Users/chris/code/app")]
-        #expect(state.runs.first?.status == .needsYou)
     }
 
     // MARK: - Screens
@@ -238,8 +235,8 @@ struct TermRunTests {
         state.absorb(decisions: [TermScreenTests.decision(-60, "swift build")], now: Self.now, calendar: Self.calendar)
         state.navigation.open(.stream)
         let lines = Self.text(state)
-        #expect(lines.contains { $0.contains("claude   box  ") && $0.contains("OPENAI_API_KEY") })
-        #expect(lines.contains { $0.contains("claude        swift build") })
+        #expect(lines.contains { $0.contains("claude  box  ") && $0.contains("OPENAI_API_KEY") })
+        #expect(lines.contains { $0.contains("claude") && $0.contains("✓  swift build") && !$0.contains("box") })
         state.press(.boxOnly, width: 80)
         #expect(!state.streamRows.contains { $0.run == nil })
         #expect(state.streamRows.count == 3)

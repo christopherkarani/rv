@@ -3,13 +3,13 @@ import Foundation
 import RVPolicy
 
 enum CommandInvocation {
-    static func emit(kind: CLIKind, commandParts: [String], format: FormatFlags) async throws {
+    static func emit(kind: CLIKind, commandParts: some Collection<String>, format: FormatFlags) async throws {
         let raw = commandParts.joined(separator: " ")
         guard !raw.isEmpty else {
             throw ValidationError("missing command")
         }
         let ctx = CommandContext.current(
-            command: kind == .explain ? "explain" : "test",
+            command: kind.isExplain ? "explain" : "test",
             format: format
         )
         let result = try await CommandRun.run(

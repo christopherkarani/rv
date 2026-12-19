@@ -94,9 +94,8 @@ public struct TermRunLedger: Equatable, Sendable {
         return ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { fact.project.hasPrefix($0) }
     }
 
-    /// Runs, running first, then newest first. `asks` are the requests
-    /// waiting; a box's ask names its folder, which ties it to its run.
-    public func runs(asks: [TermAsk] = [], now: Date) -> [TermRun] {
+    /// Runs, running first, then newest first.
+    public func runs(now: Date) -> [TermRun] {
         let live = Set(candidates(now: now).filter { $0.reachable != false }.map(\.runtime))
         return facts.values.filter { !Self.isSelfTest($0) }.map { fact -> TermRun in
             var fact = fact
@@ -106,20 +105,12 @@ public struct TermRunLedger: Equatable, Sendable {
                 fact.ended = max(lines.last?.time ?? fact.started, fact.turns.last?.ended ?? fact.started)
                 fact.stranded = true
             }
-            let mine = fact.ended == nil ? asks.filter { Self.ask($0, belongsTo: fact.project) } : []
-            var run = TermRun(facts: fact, lines: lines, asks: mine)
+            var run = TermRun(facts: fact, lines: lines)
             run.steps = Self.steps(for: fact, in: steps[fact.project] ?? [], now: now)
             run.asOf = now
             return run
         }
         .sorted { ($0.isRunning ? 1 : 0, $0.facts.started) > ($1.isRunning ? 1 : 0, $1.facts.started) }
-    }
-
-    /// A box's ask says `in <folder>`.
-    static func ask(_ ask: TermAsk, belongsTo project: String) -> Bool {
-        guard let detail = ask.detail, ask.kind == "Egress" || ask.kind == "Request" else { return false }
-        let folder = (project as NSString).lastPathComponent
-        return !folder.isEmpty && (detail.hasSuffix("/" + folder) || detail == "in \(folder)" || detail.hasSuffix(project))
     }
 
     /// `claude`, `codex`, `agy` from a hook host's raw name.

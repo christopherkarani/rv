@@ -180,11 +180,10 @@ struct OwnerGateRefusalTests {
         }
         #expect(calls == wired.count, "a failOwnerGate call does not use the literal (error, command:, subject:) shape")
         #expect(wired.sorted() == [
-            "allow-once -> grant",
-            // `rv unlock CODE --always` (`AlwaysAllowRun`) redeems the same grant.
+            // `rv unlock` redeems no codes now; what is left is the owner's
+            // own grants (`rv unlock list|clear`).
             "allow-once -> grant",
             "allow-once clear -> grant",
-            "allow-once mint -> newCode",
             "allowlist add -> allowlistEntry",
             "allowlist add-command -> allowlistEntry",
             "allowlist remove -> allowlistEntry",

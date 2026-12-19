@@ -5,10 +5,10 @@ import Foundation
 /// then what rv would have stopped (or stopped), grouped by reason in
 /// rv's words, with the latest example and `w why`.
 ///
-///     Last 30 min   ● ◐ · · • ● · ●   28 ran · ◐ 10 would stop · ✕ 0 stopped
+///     Last 30 min   ● ◐ · · • ● · ●   28 ran · ◐ 10 way back · ✕ 0 stopped
 ///                   00:35        00:50        now
 ///
-///     Would stop    ◐ 6× writing outside ~/rv_test   ◐ 3× the judge called it risky
+///     Way back      ◐ 6× writing outside ~/rv_test   ◐ 3× the judge called it risky
 ///                   latest 01:01  ln -sf ~/.local/bin/rv …   w why
 public enum TermActivity {
     /// Rows the strip takes.
@@ -110,7 +110,7 @@ public enum TermActivity {
         pulse.append(TermSpan(wide ? "   " : "  "))
         pulse.append(TermSpan("\(TermScreen.format(ran)) ran", .mute))
         pulse.append(TermSpan(" · ", .ghost))
-        pulse.append(TermSpan(wide ? "◐ \(would) would stop" : "\(would) ◐", would > 0 ? .watch : .ghost))
+        pulse.append(TermSpan(wide ? "◐ \(would) way back" : "\(would) ◐", would > 0 ? .watch : .ghost))
         pulse.append(TermSpan(" · ", .ghost))
         pulse.append(TermSpan(wide ? "✕ \(stopped) stopped" : "\(stopped) ✕", stopped > 0 ? .stop : .ghost))
         canvas.segs(3, y, pulse, limit: width)
@@ -127,11 +127,11 @@ public enum TermActivity {
 
         let groups = reasons(state)
         guard let first = groups.first else {
-            canvas.segs(3, y + 3, [TermSpan(TermScreen.pad(window.isEmpty ? "Quiet" : "Would stop", label), .mute),
+            canvas.segs(3, y + 3, [TermSpan(TermScreen.pad(window.isEmpty ? "Quiet" : "Risky", label), .mute),
                                    TermSpan("✓ ", .ok), TermSpan("Nothing risky in 30 minutes.", .soft)], limit: width)
             return
         }
-        var line = [TermSpan(TermScreen.pad(first.stopped ? "Stopped" : "Would stop", label), .mute)]
+        var line = [TermSpan(TermScreen.pad(first.stopped ? "Stopped" : "Way back", label), .mute)]
         var used = label
         for (index, reason) in groups.enumerated() {
             let lit = reason.rows.contains { isLit($0, state.now) }

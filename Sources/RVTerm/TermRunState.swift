@@ -24,13 +24,13 @@ public struct TermUndoRequest: Equatable, Sendable {
 extension TermState {
     /// Runs, running first, as they show now: a line or turn waiting for
     /// its moment (`TermReveal`) is not on them yet.
-    public var runs: [TermRun] { runLedger.runs(asks: waiting, now: now).map { reveal.visible($0, now: now) } }
+    public var runs: [TermRun] { runLedger.runs(now: now).map { reveal.visible($0, now: now) } }
 
     /// The guest's turns for a run (`TermRunLedger.setTurns`), each new
     /// one given its moment.
     public mutating func setTurns(runtime: String, turns: [TermTurn]?, current: TermTurnNow?, reachable: Bool? = nil) {
         runLedger.setTurns(runtime: runtime, turns: turns, current: current, reachable: reachable)
-        reveal.observe(runLedger.runs(asks: waiting, now: now), now: now)
+        reveal.observe(runLedger.runs(now: now), now: now)
     }
 
     /// The box's kept steps for a project folder (`TermRunLedger.setSteps`).
@@ -64,7 +64,7 @@ extension TermState {
         return Array(out.suffix(boxRowLimit))
     }
 
-    /// Glance's runs: the live ones, the ones that never came home this
+    /// Glance's runs: the live ones, the box runs that never finished this
     /// week, then up to three finished ones from the week.
     public var glanceGroups: TermGlanceGroups {
         let all = runs
@@ -187,7 +187,7 @@ extension TermState {
             }
             confirmingUndo = run.id
         case .filter:
-            wouldStopsOnly.toggle()
+            stopsOnly.toggle()
         case .bringHome:
             if let run = shownRun { bringHome(run) }
         case .enterAgent:
@@ -198,14 +198,6 @@ extension TermState {
             if let run = shownRun { openRewind(run) }
         case .redo:
             if let run = shownRun { redo(run) }
-        case .allow, .deny:
-            if let ask = shownRun?.asks.first, let index = waiting.firstIndex(of: ask) {
-                // `answer` takes the first waiting request: put this run's first.
-                let saved = asks
-                asks = [waiting[index]] + waiting.filter { $0.id != ask.id }
-                answer(input == .allow ? .allow : .deny)
-                asks = saved
-            }
         case .keys:
             sheet = .keys
             openRun = nil

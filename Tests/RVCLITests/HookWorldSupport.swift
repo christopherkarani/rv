@@ -19,27 +19,18 @@ func hookWorld(
     )
 }
 
-/// The plain-voice ask stop of `git reset --hard` with no code minted, as
-/// the launch stop card renders it: on macOS a recorded ask names the RV
-/// app, elsewhere the owner runs it in their own terminal.
-func resetHardAskCard(recorded: Bool = true) -> StopCard {
+/// The plain-voice stop of `git reset --hard`, as the stop card renders
+/// it. An ask-tier verdict is the same plain stop (no asks, no codes).
+func resetHardAskCard() -> StopCard {
     stopCard(
         command: ShellCommand(rawValue: "git reset --hard"),
         deny: Deny(
             ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
             reason: "git reset --hard destroys uncommitted changes. Use 'git stash' first."),
-        kind: .ask(recorded: recorded), unlock: nil, voice: .plain)
+        voice: .plain)
 }
 
 /// What a host's separate `next` field carries for `card`: the person's step.
 func cardNext(_ card: StopCard) -> String {
-    card.youLines.joined(separator: "; ")
-}
-
-/// The `who` line of a stop text, without its label: what a host's
-/// separate `next` field carries.
-func stopWho(_ text: String) -> String? {
-    text.split(separator: "\n").last.flatMap { line in
-        line.hasPrefix("who     ") ? String(line.dropFirst("who     ".count)) : nil
-    }
+    card.youLine
 }

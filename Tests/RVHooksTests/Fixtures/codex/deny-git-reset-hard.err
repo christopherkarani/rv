@@ -1,5 +1,3 @@
 ✕ Stopped · destroys uncommitted changes
-rv stopped this. Don't retry it or a variant of it.
-Owner:   only your user can run it, in their own terminal.
-You:     run it yourself, in your terminal
-         no unlock for this one · rv why
+  git reset --hard
+Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.

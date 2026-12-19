@@ -115,7 +115,7 @@ extension TermRunScreen {
     // MARK: - The wall
 
     static func wallLines(_ run: TermRun, state: TermState) -> [TermWallLine] {
-        run.lines.filter { !state.wouldStopsOnly || $0.verdict != .ran }
+        run.lines.filter { !state.stopsOnly || $0.verdict != .ran }
     }
 
     static func wallHeader(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
@@ -123,7 +123,7 @@ extension TermRunScreen {
             ? [TermSpan("●", .ok), TermSpan(" live", .mute)]
             : [TermSpan("\(run.lines.count) \(run.lines.count == 1 ? "line" : "lines")", .mute)]
         return aligned([TermSpan("Wall", .fg, bold: true), TermSpan("  what crossed the box wall", .mute)]
-            + (state.wouldStopsOnly ? [TermSpan(" · stops only", .watch)] : []), right: right, width: width)
+            + (state.stopsOnly ? [TermSpan(" · stops only", .watch)] : []), right: right, width: width)
     }
 
     // MARK: - The top
@@ -140,10 +140,9 @@ extension TermRunScreen {
             return [TermSpan(spin(state.now) + " ", .watch), agent,
                     TermSpan(run.status == .working ? " is working" : " is running", .fg), place]
         case .idle: return [TermSpan("○ ", .mute), agent, TermSpan(" is waiting for your prompt", .fg), place]
-        case .needsYou: return [TermSpan("⏺ ", .agent, bold: true), agent, TermSpan(" needs you", .fg), place]
         case .finished:
             if run.facts.stranded {
-                return [TermSpan("◌ ", .watch), agent, TermSpan(" never came home", .fg), TermSpan(" from " + home(run.facts.project), .fg)]
+                return [TermSpan("◌ ", .watch), TermSpan("A box run", .fg), place, TermSpan(" never finished", .fg)]
             }
             return [TermSpan("✓ ", .ok, bold: true), agent, TermSpan(" finished", .fg), place]
         }

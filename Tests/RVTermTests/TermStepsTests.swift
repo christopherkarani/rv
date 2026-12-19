@@ -161,9 +161,9 @@ extension TermStepsTests {
         #expect(failed.exitCode == 1)
         #expect(failed.event == .ran)
         #expect(rows.allSatisfy { $0.run != nil && $0.id < 0 })
-        state.wouldStopsOnly = true
+        state.stopsOnly = true
         #expect(state.streamRows.allSatisfy { !$0.fromBox })
-        state.wouldStopsOnly = false
+        state.stopsOnly = false
         state.boxOnly = true
         #expect(state.streamRows.contains { $0.fromBox })
         state.boxOnly = false
@@ -174,6 +174,13 @@ extension TermStepsTests {
             #expect(page.allSatisfy { $0.count <= width })
             #expect(page.contains { $0.contains("✕") && $0.contains("npm test -- settings") && $0.contains("exit 1") })
         }
+        // ⏎ on the failed command: it failed in the box; rv did not stop it.
+        state.selectedRowID = failed.id
+        _ = state.press(.enter, width: 80)
+        let sheet = TermRunTests.text(state, width: 80, height: 24)
+        if ProcessInfo.processInfo.environment["RV_TERM_PRINT"] != nil { print(sheet.joined(separator: "\n")) }
+        #expect(sheet.contains { $0.contains("Failed in the box") && $0.contains("exit 1") })
+        #expect(!sheet.contains { $0.contains("Stopped") })
     }
 
     @Test("A key the gateway couldn't match reads as a key rv doesn't hold")

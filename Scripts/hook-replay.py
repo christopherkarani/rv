@@ -207,38 +207,24 @@ def payload(command: str, cwd: str, session: str) -> bytes:
     }).encode()
 
 
-STOP_LABELS = ("why     ", "safer   ", "who     ")
-
-
 def stop_shape_ok(reason: object) -> bool:
-    """Stop card: `✕ Stopped · <harm>` with one `You:` line. Older shape
-    (C fallback, `✕ Stopped   (rule)`): + command + (rule id), one why of at
-    most nine words, at most one safer line and one again line, then exactly one who line that
-    asks a person (or, from a pack, says no one acts); no line before `who`
-    names an unlock."""
+    """The plain stop card every surface prints: `✕ Stopped · <why>`, then
+    the command, fact, Safer and Again lines, then exactly one sentence
+    for the agent ("Don't retry it ..."). Never a code, an ask or a rule
+    id in the text."""
     if not isinstance(reason, str) or "\x1b" in reason:
         return False
     lines = reason.split("\n")
-    if lines[0].startswith("\u2715 Stopped \u00b7 "):
-        # Stop card (shared text): harm headline, agent lines, then exactly
-        # one `You:` line for the person; no allow-once wording.
-        you = [line for line in lines[1:] if line.startswith("You:     ")]
-        return len(you) == 1 and not any("allow-once" in line for line in lines)
-    if len(lines) not in (3, 4, 5) or not lines[0].startswith("\u2715 Stopped   ") or not lines[0].endswith(")"):
+    if len(lines) < 2 or not lines[0].startswith("\u2715 Stopped \u00b7 "):
         return False
-    body = lines[1:]
-    if not body[0].startswith("why     ") or len(body[0][8:].split()) > 9:
+    last = lines[-1]
+    if not (last.startswith("Don't retry it") or (
+            last.startswith("rv is restarting itself.") and " If it stops again, ask " in last)):
         return False
-    # Between why and who: at most one safer line, then at most one again
-    # line (a down or slow rvd: the stop is temporary, retry).
-    middle = [line[:8] for line in body[1:-1]]
-    if middle not in ([], ["safer   "], ["again   "], ["safer   ", "again   "]):
+    if sum(1 for line in lines if line.startswith("Don't retry it")) > 1:
         return False
-    # A who line asks a person; a pack's `who_acts` may instead say no one
-    # acts ("no one: there is no safe form", the fork bomb).
-    if not (body[-1].startswith("who     ask ") or body[-1].startswith("who     no one")):
-        return False
-    return not any("allow-once" in line or "rv unlock" in line for line in lines[1:-1])
+    return not any(
+        word in line for line in lines for word in ("allow-once", "rv unlock", "--always", "rv.hook/", "rv.indeterminate/"))
 
 
 def classify(stdout: str, exit_code: int) -> str:
