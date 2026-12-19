@@ -79,9 +79,14 @@ enum WorkspaceTransferRun {
         let hostSource = absolute(source)
         let target = destination ?? URL(fileURLWithPath: hostSource).lastPathComponent
         let resolved = try resolvedParent(of: hostSource)
-        // Files go into the box, never out of it: no owner check (Chris,
-        // 19 Dec: no Touch ID unless it protects something). Protected
-        // roots still refuse rv's and secret paths below.
+        // Kept (not cut): a box can reach the network, and only rv's own
+        // folder is refused below, so this sheet is what stops an agent
+        // sending ~/.ssh or a key file into a box.
+        try await OwnerConfirmation.require(
+            "upload \(WorkspaceTransfer.escaped(resolved.display)) into the workspace at \(project) as \(WorkspaceTransfer.escaped(target))"
+                + (gitignore ? "" : ", ignoring .gitignore"),
+            sheet: "copy \(WorkspaceTransfer.escaped(URL(fileURLWithPath: hostSource).lastPathComponent)) into the box"
+        )
         let workspace = try liveWorkspaceVolume(project)
         var request = WorkspaceUploadRequest(
             source: hostSource, workspace: workspace, destination: destination,
