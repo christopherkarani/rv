@@ -114,6 +114,8 @@ public final class SecretGateway: @unchecked Sendable {
         /// The runtime leader's process group, set once it is spawned. Only
         /// a connection from that runtime may spend the value; nil refuses all.
         var processGroup: ProcessGroupFact?
+        /// The open box's holder a box seat joined (`BoxHolderGroup`): its members may spend too.
+        var boxHolder: ProcessGroupFact?
         /// From this instant requests are refused.
         public var expires: Date?
         /// How the value is re-resolved while the runtime lives; nil keeps the launch value.
@@ -865,19 +867,20 @@ public final class SecretGateway: @unchecked Sendable {
     /// may have changed hands since `insideARuntime` looked.
     private func verifyPeer(_ client: Int32, _ presented: [Entry]) -> (refusal: GatewayRefusal, entry: Entry?)? {
         guard let peer = GatewayPeer.of(client) else { return (.runtimeUnverified, presented.first) }
-        var checked: [ProcessGroupFact] = []
+        var homes = GatewayPeerHomes(peer: peer, check: peers)
+        var matched: [ProcessGroupFact?] = []
         for entry in presented {
-            guard let group = entry.processGroup else { return (.runtimeUnverified, entry) }
-            guard checked.contains(group) == false else { continue }
-            checked.append(group)
-            switch peers.verify(peer, group) {
-            case .member: continue
+            guard entry.processGroup != nil else { return (.runtimeUnverified, entry) }
+            let home = homes.home(among: entry.homes)
+            switch home.verdict {
+            case .member: matched.append(home.group)
             case .outsider: return (.runtimeMismatch, entry)
             case .unverifiable: return (.runtimeUnverified, entry)
             }
         }
-        for entry in presented where entry.binaries.isEmpty == false {
-            guard let group = entry.processGroup else { return (.runtimeUnverified, entry) }
+        // Binaries are read in the group the peer was found in.
+        for (entry, group) in zip(presented, matched) where entry.binaries.isEmpty == false {
+            guard let group else { return (.runtimeUnverified, entry) }
             switch peers.binaries(peer, group, entry.binaries) {
             case .allowed: continue
             case .mismatch: return (.binaryMismatch, entry)
@@ -894,7 +897,7 @@ public final class SecretGateway: @unchecked Sendable {
         guard let peer = GatewayPeer.of(client) else { return .unverifiable }
         lock.lock()
         var groups: [ProcessGroupFact] = []
-        for group in entries.values.compactMap(\.processGroup) where groups.contains(group) == false {
+        for group in entries.values.flatMap(\.homes) where groups.contains(group) == false {
             groups.append(group)
         }
         lock.unlock()

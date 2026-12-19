@@ -142,6 +142,9 @@ final class LiveSeatbeltChild: Sendable {
     let deadline: ContinuousClock.Instant?
     /// The deadline's length in seconds, as this host resolved it.
     let timeoutSeconds: UInt64?
+    /// A box seat's `rv-microvm`: the box holder it may start is spared
+    /// when this run ends (``BoxHolderSpare``). Nil for every other run.
+    let boxHolderHelper: String?
     private let timedOut = Mutex(false)
     private let handshakeIO = Mutex<HandshakeIO>(HandshakeIO())
 
@@ -187,9 +190,11 @@ final class LiveSeatbeltChild: Sendable {
         terminal: RuntimeTerminal?,
         resources: RuntimeResourceManifest?,
         placeholderWorkspace: String? = nil,
-        timeoutSeconds: UInt64? = nil
+        timeoutSeconds: UInt64? = nil,
+        boxHolderHelper: String? = nil
     ) {
         self.timeoutSeconds = timeoutSeconds
+        self.boxHolderHelper = boxHolderHelper
         self.deadline = timeoutSeconds.map { ContinuousClock.now + .seconds(Int64($0)) }
         self.session = session
         self.capability = capability
@@ -613,6 +618,7 @@ func spawnSeatbeltProcessBody(
     // watch sees the session dead (`watchSeatbeltProcess`).
     var placeholdersHeld = false
     defer { if placeholdersHeld { MicroVMControlPlaceholders.shared.release(workspace: workspace) } }
+    var boxHolderHelper: String?
     if let microVM {
         // The guest sees only the shared workspace: no host staging, no
         // agent homes, no host cage environment. Guest values ride
@@ -654,6 +660,9 @@ func spawnSeatbeltProcessBody(
         // guest home, which takes it when the agent starts.
         var homeStage: String?
         var mcpBridge: BoxMCPBridge.Endpoint?
+        if guestKind == .linux, microVMBoxSeat(profile: microVM, command: request.command) != nil {
+            boxHolderHelper = helper
+        }
         if guestKind == .linux, let seat = microVMBoxSeat(profile: microVM, command: request.command),
             let agent = BoxAgentLaunchStaging.agent(
                 executable: request.command.executable, arguments: request.command.arguments)
@@ -852,7 +861,8 @@ func spawnSeatbeltProcessBody(
         terminal: terminal,
         resources: request.resources,
         placeholderWorkspace: placeholdersHeld ? workspace : nil,
-        timeoutSeconds: limits.timeoutSeconds
+        timeoutSeconds: limits.timeoutSeconds,
+        boxHolderHelper: boxHolderHelper
     )
     handedOff = true
     resourceStageHandedOff = true
@@ -1259,6 +1269,13 @@ private func addingResourceEnvironment(
         values.append(("TMP", tmpdir))
         present = Set(values.map(\.0))
     }
+    // Claude Code keeps its own temp files in /tmp/claude-<uid> whatever
+    // TMPDIR says, and the cage denies that; its variable moves them here.
+    if let tmp = values.last(where: { $0.0 == "TMPDIR" })?.1 {
+        values.removeAll { $0.0 == "CLAUDE_CODE_TMPDIR" }
+        values.append(("CLAUDE_CODE_TMPDIR", tmp))
+        present.insert("CLAUDE_CODE_TMPDIR")
+    }
     let host = hostEnvironment ?? ProcessInfo.processInfo.environment
     for entry in resources?.profile.environment ?? [] {
         let value: String?
@@ -1332,7 +1349,12 @@ func watchSeatbeltProcess(
         onTimedOut: { live.markTimedOut() },
         onEstablished: { live.markEstablished() },
         drain: { live.drainPending() },
-        onDeathObserved: onDeathObserved
+        onDeathObserved: onDeathObserved,
+        spared: { recorded in
+            guard let helper = live.boxHolderHelper else { return [] }
+            return BoxHolderSpare.holders(
+                among: recorded, root: live.pid, helper: helper, in: HostProcessTable.make())
+        }
     )
     if outcome.cancelled {
         // The clock starts at cancel, which is before this poll. The poll
@@ -1428,7 +1450,8 @@ private func waitForSeatbeltSession(
     onTimedOut: () -> Void = {},
     onEstablished: () -> Void,
     drain: () -> Void,
-    onDeathObserved: (() -> Void)? = nil
+    onDeathObserved: (() -> Void)? = nil,
+    spared: (Set<pid_t>) -> Set<pid_t> = { _ in [] }
 ) -> SeatbeltWaitOutcome {
     var outcome = SeatbeltWaitOutcome()
     let expected = Data(nonce.utf8)
@@ -1486,6 +1509,9 @@ private func waitForSeatbeltSession(
                 onDeathObserved?()
             }
             recorded.formUnion(visibleSessionPIDs(root: root))
+            // A box holder this run started keeps the VM the box's other
+            // agents run in; it stops the VM itself after the last one.
+            recorded.subtract(spared(recorded))
             terminateSession(pgid: root, also: recorded)
             if outcome.established == false {
                 if matcher.append(readAvailable(readEnd, limit: expected.count)) {
@@ -1615,42 +1641,6 @@ private func readAvailable(_ fd: Int32, limit: Int) -> Data {
         return Data(bytes)
     }
     return Data(bytes)
-}
-
-private func visibleSessionPIDs(root: pid_t) -> Set<pid_t> {
-    var found: Set<pid_t> = []
-    var pending = [root]
-    var seen = Set<pid_t>()
-    while let pid = pending.popLast() {
-        guard pid > 1, seen.insert(pid).inserted else { continue }
-        found.insert(pid)
-        for child in listedPIDs(proc_listchildpids, pid) {
-            pending.append(child)
-        }
-    }
-    for member in listedPIDs(proc_listpgrppids, root) {
-        found.insert(member)
-    }
-    return found
-}
-
-/// `proc_listchildpids` and `proc_listpgrppids` return a pid count, not
-/// bytes like `proc_listpids`.
-func listedPIDs(
-    _ call: (pid_t, UnsafeMutableRawPointer?, Int32) -> Int32,
-    _ pid: pid_t
-) -> [pid_t] {
-    let capacity = 512
-    var buffer = [Int32](repeating: 0, count: capacity)
-    let listed = buffer.withUnsafeMutableBytes { raw -> Int32 in
-        guard let base = raw.baseAddress else { return -1 }
-        return call(pid, base, Int32(raw.count))
-    }
-    guard listed > 0 else { return [] }
-    let count = min(Int(listed), capacity)
-    return buffer.prefix(count).compactMap { value in
-        value > 1 ? pid_t(value) : nil
-    }
 }
 
 /// `POSIX_SPAWN_START_SUSPENDED` stops the child before its image runs.

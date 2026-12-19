@@ -12,6 +12,11 @@ import RVMicroVMCore
 /// One pull at a time: a periodic pull that finds one running skips, the
 /// last pull of a session waits for it, so no offset is read twice.
 actor BoxStepsMirror {
+    /// Longest a last pull may hold an agent's exit.
+    static let finalLimit: Duration = .seconds(3)
+    /// Longest a periodic pull runs before the next one.
+    static let pullLimit: Duration = .seconds(10)
+
     private let directory: String
     private var offsets: [String: Int]?
     private var pulling = false
@@ -32,15 +37,18 @@ actor BoxStepsMirror {
         pulling = true
         defer { pulling = false }
         guard prepare() else { return }
+        // A last pull holds the agent's exit: it gets a few seconds. What it
+        // leaves unread stays in the log and comes at the box's next start.
+        let deadline = ContinuousClock.now + (final ? BoxStepsMirror.finalLimit : BoxStepsMirror.pullLimit)
         guard let listing = await machine.turn(.steps), listing.status == 0,
             case .listed(let logs)? = BoxStepsAnswer.parse(listing.stdout, read: false)
         else { return }
         var known = offsets ?? [:]
-        for listed in logs {
+        for listed in logs where ContinuousClock.now < deadline {
             let file = "\(directory)/\(BoxStepsRecord.fileName(listed.log))"
             guard var next = BoxStepsRecord.next(listed, offset: known[listed.log.path]) else { continue }
             if next.restart { unlink(file) }
-            for _ in 0..<BoxStepsRecord.readsPerPull {
+            for _ in 0..<BoxStepsRecord.readsPerPull where ContinuousClock.now < deadline {
                 guard let offset = BoxStepsOffset(next.from),
                     let read = await machine.turn(.steps(listed.log, from: offset)), read.status == 0,
                     case .read(let after, let size, let rows)? = BoxStepsAnswer.parse(read.stdout, read: true),

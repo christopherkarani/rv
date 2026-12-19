@@ -336,6 +336,13 @@ final class SecretLaunchBroker: @unchecked Sendable {
         gateway.bind(lease.placeholders, processGroup: processGroup)
     }
 
+    /// A box seat that joined an open box: its agent reaches the gateway
+    /// through the box's holder (`BoxHolderGroup`), so the holder spends too.
+    func bind(_ lease: SecretLease, boxHolder: ProcessGroupFact) {
+        guard lease.placeholders.isEmpty == false else { return }
+        gateway.bind(lease.placeholders, boxHolder: boxHolder)
+    }
+
     /// The runtime's admission channel files `approve` requests for a human.
     /// Without one, a request an `approve` rule matches is refused.
     func bind(_ lease: SecretLease, approver: SecretRequestApprover) {

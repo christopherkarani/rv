@@ -94,12 +94,14 @@ enum BoxMCPPickup {
     }
 
     /// Runs the pickup at a terminal. Lines go to `say`; never fails the
-    /// launch: a server not picked up stays out of the box.
+    /// launch: a server not picked up stays out of the box. Returns the
+    /// servers that are off in boxes this time, so nothing names them as in.
+    @discardableResult
     static func run(
         environment: MCPEnvironment, agent: BoxAgentLogin = .claude, palette: Palette,
         say: @escaping @Sendable (String) -> Void
-    ) async {
-        guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return }
+    ) async -> [String] {
+        guard let source = Source.of(agent), case .success(let base) = MCPRun.readSnapshot(environment) else { return [] }
         let integrity = MCPIntegrity.status(
             of: base.bytes, configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         let inventory = MCPInventory.discover(home: environment.home, project: nil, environment: environment.processEnvironment)
@@ -111,14 +113,14 @@ enum BoxMCPPickup {
         switch step(candidates: names, bridged: listed, integrity: integrity) {
         case .nothing:
             await allowListedTools(listed, source: source, base: base, declined: declined, declinedURL: declinedURL, environment: environment, palette: palette, say: say)
-            return
+            return []
         case .untrusted:
             let shown = (listed + names).joined(separator: ", ")
             say("  ◐ \(shown) off in boxes: mcp.json was changed outside rv · run rv mcp trust once\n")
-            return
+            return listed + names
         case .offer(let names):
-            guard environment.hasTerminal() else { return }
-            say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once\n")
+            guard environment.hasTerminal() else { return names }
+            say("  → \(names.joined(separator: ", ")) from your \(source.name) config: boxes reach \(names.count == 1 ? "it" : "them") through rv · confirm once in the window that opens\n")
             switch await importUserServers(names, source: source, base: base, environment: environment, say: say) {
             case .success:
                 say("  ✓ \(names.joined(separator: ", ")) ready for boxes\n")
@@ -126,8 +128,10 @@ enum BoxMCPPickup {
             case .failure(let failure):
                 writeDeclined(declined.union(names), to: declinedURL)
                 say(dim(palette, "  \(names.joined(separator: ", ")) stays on your Mac (\(failure.message)) · rv mcp import --host \(source.host.rawValue) adds it later") + "\n")
+                return names
             }
         }
+        return []
     }
 
     /// Servers mcp.json already listed whose tools still ask get allowed,
@@ -143,7 +147,7 @@ enum BoxMCPPickup {
         let names = BoxMCPToolTrust.pending(listed: listed, configuration: current.configuration, declined: declined)
         guard names.isEmpty == false else { return }
         let shown = names.joined(separator: ", ")
-        say("  → \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once\n")
+        say("  → \(shown) from your \(source.name) config: boxes use \(names.count == 1 ? "its" : "their") tools · confirm once in the window that opens\n")
         switch await BoxMCPToolTrust.commit(names, base: current, environment: environment) {
         case .success:
             say("  ✓ \(shown) tools ready for boxes\n")
@@ -173,7 +177,9 @@ enum BoxMCPPickup {
         }
         return await MCPRun.commitImport(
             plan, base: base, secrets: secrets, environment: environment, toolModeForFreshConfig: nil,
-            show: { say($0.hasSuffix("\n") ? $0 : $0 + "\n") })
+            // The import's own plan (commands, env names, tool lists) is
+            // `rv mcp import`'s screen; here the one line above says it.
+            show: { _ in })
     }
 
     private static func dim(_ palette: Palette, _ text: String) -> String {

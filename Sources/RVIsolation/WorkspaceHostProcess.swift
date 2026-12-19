@@ -59,6 +59,12 @@ public enum WorkspaceHostProcess {
             configurationDirectory: configuration,
             sessionStore: .file(runtime),
             resourcePolicy: resourcePolicy,
+            reloadResourcePolicy: {
+                guard case .success(let current) = RuntimeResourcePolicyStore.load(from: resourceConfiguration) else {
+                    return nil
+                }
+                return current
+            },
             agentDefinitions: agentDefinitions,
             admission: admission
         ) {

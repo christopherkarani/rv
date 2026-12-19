@@ -22,9 +22,11 @@ enum LoginCodexChatGPT {
         + "(never ~/.codex). rv keeps the login and refreshes it; boxes get a stand-in."
 
     /// Runs the sign-in and stores it. `run` runs `codex` with these
-    /// arguments and extra environment in this terminal.
+    /// arguments and extra environment in this terminal. `intro` is the
+    /// explaining line `rv auth login codex` starts with; the first
+    /// `rv codex` goes straight to its spinner.
     static func connect(
-        environment: SecretsEnvironment, deviceCode: Bool, atTerminal: Bool,
+        environment: SecretsEnvironment, deviceCode: Bool, atTerminal: Bool, intro showsIntro: Bool = true,
         variables: [String: String] = ProcessInfo.processInfo.environment,
         run: (String, [String], [String: String]) -> Int32? = runInTerminal, say: (String) -> Void
     ) -> Result<String, CommandFailure> {
@@ -37,7 +39,7 @@ enum LoginCodexChatGPT {
         guard prepare(home) else {
             return .failure(CommandFailure("rv could not make its sign-in folder \(DisplayedText.field(home.path))"))
         }
-        say(intro + "\n")
+        if showsIntro { say(intro + "\n") }
         let arguments = CodexChatGPTLogin.signInArguments(
             deviceCode: CodexChatGPTLogin.wantsDeviceCode(asked: deviceCode, environment: variables))
         guard let status = run("codex", arguments, ["CODEX_HOME": home.path]) else {
@@ -138,7 +140,10 @@ enum LoginCodexChatGPT {
         return .success("Disconnected Codex (ChatGPT sign-in).\n")
     }
 
-    /// `codex` with this terminal's stdio and `extra` over rv's environment.
+    /// `codex` in this terminal with `extra` over rv's environment. The
+    /// browser sign-in runs behind rv's spinner (`LoginCodexSignInScreen`);
+    /// the device-code one keeps this terminal's stdio, since the person
+    /// must read its code.
     static func runInTerminal(_ executable: String, _ arguments: [String], _ extra: [String: String]) -> Int32? {
         var variables = ProcessInfo.processInfo.environment
         let searched = LoginAgentSignIn.searchDirectories(path: variables["PATH"] ?? "")
@@ -146,6 +151,9 @@ enum LoginCodexChatGPT {
             .first(where: { access($0, X_OK) == 0 })
         else { return nil }
         variables.merge(extra) { _, new in new }
-        return LoginForegroundSpawn.run(path: path, arguments: arguments, environment: variables)
+        if arguments.contains("--device-auth") {
+            return LoginForegroundSpawn.run(path: path, arguments: arguments, environment: variables)
+        }
+        return LoginCodexSignInScreen.run(path: path, arguments: arguments, environment: variables)
     }
 }

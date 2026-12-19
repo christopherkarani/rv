@@ -177,9 +177,9 @@ public enum CodexChatGPTLogin {
     }
 
     /// The box's `~/.codex/auth.json`: both tokens are placeholders, the
-    /// id token is unsigned and carries only the account id and plan, and
-    /// `last_refresh` is launch time so Codex does not try to refresh for
-    /// days. A refresh it tries anyway sends only a placeholder.
+    /// id token is unsigned (`unsignedJWT`) and carries only the account id
+    /// and plan, and `last_refresh` is launch time so Codex does not try to
+    /// refresh for days. A refresh it tries anyway sends only a placeholder.
     public static func boxAuthFile(
         accessPlaceholder: String, refreshPlaceholder: String, session: Session, now: Date
     ) -> Data? {
@@ -228,13 +228,19 @@ public enum CodexChatGPTLogin {
         return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
 
-    /// `alg: none`, empty signature: it proves nothing and is worth nothing.
+    /// `alg: none` and a fixed signature segment: it proves nothing and is
+    /// worth nothing. Codex (0.174, `token_data.rs` `decode_jwt_payload`)
+    /// refuses an id token with an empty segment, and an unreadable
+    /// `auth.json` stops it at start, so the segment is never empty.
     static func unsignedJWT(claims: [String: Any]) -> String? {
         guard let header = try? JSONSerialization.data(withJSONObject: ["alg": "none", "typ": "JWT"], options: .sortedKeys),
             let body = try? JSONSerialization.data(withJSONObject: claims, options: .sortedKeys)
         else { return nil }
-        return base64URL(header) + "." + base64URL(body) + "."
+        return base64URL(header) + "." + base64URL(body) + "." + placeholderSignature
     }
+
+    /// `rv-stand-in`, base64url: a signature segment that is not a signature.
+    static let placeholderSignature = "cnYtc3RhbmQtaW4"
 
     static func base64URL(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
