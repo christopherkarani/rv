@@ -198,6 +198,18 @@ enum BoxStartFailure {
         "  Stop \(count == 1 ? "it" : "them") and start \(agent ?? "the box")? [Y/n] "
     }
 
+    /// The refusal as this launch says it: the command the person typed
+    /// (`rv pi`, not `rv box`), and, once the agent had started, that it
+    /// stopped rather than never started.
+    static func said(_ refusal: BoxRefusal, again: String, agentStarted: Bool, agent: String?) -> BoxRefusal {
+        var said = refusal
+        said.fix = said.fix?.replacingOccurrences(of: "run rv box again", with: "run \(again) again")
+        guard agentStarted else { return said }
+        let why = said.why.replacingOccurrences(of: " before the agent started", with: "")
+        said.why = "\(agent ?? "The agent")'s box stopped talking to this window. \(why)"
+        return said
+    }
+
     /// A message no entry knows: never its text, which can carry paths,
     /// ids and commands meant for `rv workspace`.
     static let fallback = BoxRefusal(why: "The box could not start.", fix: doctor)

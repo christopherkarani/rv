@@ -81,3 +81,15 @@ struct WorkspaceCloseLineTests {
         #expect(line == "✓ Closed ~/qa-v2-new's box [0.3s]")
     }
 }
+
+@Suite("a box failure names the command that was typed")
+struct BoxFailureWordsTests {
+    @Test func theFixNamesRvPiAndSaysThePiStopped() {
+        let refusal = BoxStartFailure.refusal("terminal output closed")
+        let before = BoxStartFailure.said(refusal, again: "rv pi", agentStarted: false, agent: "Pi")
+        #expect(before.fix == "run rv pi again; if it repeats: rv doctor")
+        #expect(before.why == "The box's terminal closed before the agent started.")
+        let after = BoxStartFailure.said(refusal, again: "rv pi", agentStarted: true, agent: "Pi")
+        #expect(after.why == "Pi's box stopped talking to this window. The box's terminal closed.")
+    }
+}

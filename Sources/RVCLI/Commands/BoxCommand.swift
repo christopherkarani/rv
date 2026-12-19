@@ -504,14 +504,17 @@ enum BoxRun {
             // The project's own host from before the last update (main's
             // check) still names its pid when the scan found nothing.
             let stalePID = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
-            try refuse(stale.isEmpty
+            let refusal = stale.isEmpty
                 ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
-                : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count),
+                : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count)
+            try refuse(BoxStartFailure.said(refusal, again: again, agentStarted: finished.value,
+                                            agent: launch.agentName.map(BoxStartSteps.agentLabel)),
                        detail: verbose ? BoxStartFailure.detail(error.message) : nil)
         } catch {
             line.stop()
             // Anything else the start throws is still one line and one fix.
-            try refuse(BoxStartFailure.fallback,
+            try refuse(BoxStartFailure.said(BoxStartFailure.fallback, again: again, agentStarted: finished.value,
+                                            agent: launch.agentName.map(BoxStartSteps.agentLabel)),
                        detail: verbose ? BoxStartFailure.detail(String(describing: error)) : nil)
         }
         try comeHome(resumeHint)
