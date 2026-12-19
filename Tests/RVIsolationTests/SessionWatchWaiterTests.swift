@@ -15,16 +15,16 @@ struct SessionWatchWaiterTests {
         defer { ends.forEach { close($0) } }
         waiter.watchRead(ends[0])
         var start = ContinuousClock.now
-        waiter.wait(upTo: 0.25)
-        #expect(ContinuousClock.now - start >= .milliseconds(200))
+        waiter.wait()
+        #expect(ContinuousClock.now - start >= .milliseconds(40))
         var byte: UInt8 = 1
         _ = write(ends[1], &byte, 1)
         start = ContinuousClock.now
-        waiter.wait(upTo: 0.25)
-        #expect(ContinuousClock.now - start < .milliseconds(150))
+        waiter.wait()
+        #expect(ContinuousClock.now - start < .milliseconds(40))
     }
 
-    @Test("a watched process exiting wakes it")
+    @Test("a watched process exiting wakes it and asks for a walk")
     func exit() throws {
         var pid: pid_t = 0
         let arguments = ["/bin/sleep", "0.05"]
@@ -32,11 +32,19 @@ struct SessionWatchWaiterTests {
         defer { argv.forEach { free($0) } }
         #expect(posix_spawn(&pid, "/bin/sleep", nil, nil, &argv, environ) == 0)
         let waiter = SessionWatchWaiter()
+        #expect(waiter.shouldWalk())
+        #expect(waiter.shouldWalk() == false)
         waiter.watch([pid])
-        // Past the floor: the first event is the exit at ~50 ms.
+        // Quiet passes at the cap until the exit at ~50 ms asks for a
+        // walk, well before the one-second walk.
         let start = ContinuousClock.now
-        waiter.wait(upTo: 0.25)
-        #expect(ContinuousClock.now - start < .milliseconds(200))
+        var walked = false
+        for _ in 0..<10 where walked == false {
+            waiter.wait()
+            walked = waiter.shouldWalk()
+        }
+        #expect(walked)
+        #expect(ContinuousClock.now - start < .milliseconds(500))
         var status: Int32 = 0
         _ = waitpid(pid, &status, 0)
     }
@@ -46,7 +54,7 @@ struct SessionWatchWaiterTests {
         let waiter = SessionWatchWaiter()
         let start = ContinuousClock.now
         waiter.wait(upTo: 0.02)
-        #expect(ContinuousClock.now - start < .milliseconds(150))
+        #expect(ContinuousClock.now - start < .milliseconds(45))
     }
 }
 #endif

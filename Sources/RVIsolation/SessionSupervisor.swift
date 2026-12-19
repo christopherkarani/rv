@@ -1506,8 +1506,10 @@ private func waitForSeatbeltSession(
             }
         }
         drain()
-        recorded.formUnion(visibleSessionPIDs(root: root))
-        waiter.watch(recorded)
+        if waiter.shouldWalk() {
+            recorded.formUnion(visibleSessionPIDs(root: root))
+            waiter.watch(recorded)
+        }
         var status: Int32 = 0
         let waited = reapedAtDeadline ? -1 : waitpid(root, &status, WNOHANG)
         if waited == root {

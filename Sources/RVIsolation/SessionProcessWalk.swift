@@ -47,15 +47,19 @@ func listedPIDs(
 /// of a core per open box). It now sleeps until something happens: a
 /// process it knows forks, execs or exits, the handshake or the admission
 /// pipe has bytes, or ``cap`` passes (cancels and the legacy door have no
-/// descriptor; the cap is their latency). Busy runs still pass at most
-/// every ``floor``, as before.
+/// descriptor; the cap is their latency, kept short so a cancel's kill
+/// budget is not spent waiting). The tree walk, the costly part, runs
+/// only after a process event or every ``walkEvery`` (``shouldWalk``).
+/// Busy runs still pass at most every ``floor``, as before.
 ///
 /// Process events are edge-triggered (`EV_CLEAR`): a pipe at EOF wakes the
 /// watch once, not on every pass. Registration is best effort: a pid that
 /// is already gone or not ours only loses its early wake, never the walk.
 final class SessionWatchWaiter {
     /// The longest the watch sleeps with nothing happening.
-    static let cap: Double = 0.25
+    static let cap: Double = 0.05
+    /// The longest the tree goes unwalked with no process event.
+    static let walkEvery: Double = 1
     /// The shortest pass, as the old fixed sleep.
     static let floor: Double = 0.01
 
@@ -66,6 +70,8 @@ final class SessionWatchWaiter {
     private var watched: Set<pid_t> = []
     private var readers: Set<Int32> = []
     private var lastPass = ContinuousClock.now
+    private var lastWalk = ContinuousClock.now
+    private var processEvent = true
 
     init() {
         queue = kqueue()
@@ -113,8 +119,12 @@ final class SessionWatchWaiter {
         if queue >= 0 {
             var events = Array(repeating: kevent(), count: 16)
             var timeout = timespec(tv_sec: Int(bound), tv_nsec: Int((bound - Double(Int(bound))) * 1e9))
-            _ = kevent(queue, nil, 0, &events, Int32(events.count), &timeout)
+            let count = kevent(queue, nil, 0, &events, Int32(events.count), &timeout)
+            if count > 0, events.prefix(Int(count)).contains(where: { $0.filter == Int16(EVFILT_PROC) }) {
+                processEvent = true
+            }
         } else {
+            processEvent = true
             usleep(UInt32(Self.floor * 1_000_000))
         }
         let since = ContinuousClock.now - lastPass
@@ -124,6 +134,17 @@ final class SessionWatchWaiter {
             usleep(UInt32(max(0, rest.components.attoseconds / 1_000_000_000_000)))
         }
         lastPass = ContinuousClock.now
+    }
+
+    /// Whether this pass walks the process tree: after a fork, exec or
+    /// exit of a known process, at least every ``walkEvery``, and always
+    /// when the queue could not be made.
+    func shouldWalk() -> Bool {
+        let due = ContinuousClock.now - lastWalk >= .milliseconds(Int(Self.walkEvery * 1000))
+        guard processEvent || due else { return false }
+        processEvent = false
+        lastWalk = ContinuousClock.now
+        return true
     }
 }
 #endif
