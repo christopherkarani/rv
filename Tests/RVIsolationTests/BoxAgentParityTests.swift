@@ -84,6 +84,21 @@ struct BoxAgentParityTests {
             == "model = \"x\"\n\n[notice]\nhide_full_access_warning = true\n")
     }
 
+    /// Build 11: Codex's own "Update now" ran `npm install` in the box,
+    /// which failed, and Codex quit. The box turns the check off.
+    @Test func codexInTheBoxNeverOffersItsOwnUpdate() throws {
+        #expect(CodexConfigFile.withoutUpdateCheck("") == "check_for_update_on_startup = false\n")
+        let text = CodexConfigFile.withoutUpdateCheck(
+            "model = \"x\"\ncheck_for_update_on_startup = true\n\n[tools]\ncheck_for_update_on_startup = 1\n")
+        #expect(text == "check_for_update_on_startup = false\nmodel = \"x\"\n\n[tools]\ncheck_for_update_on_startup = 1\n")
+        let plan = BoxAgentLaunchPlan.plan(
+            BoxAgentLaunchPlanTests.input(.codex, login: nil, lease: [:]), source: BoxAgentLaunchPlanTests.source([:]))
+        let config = String(decoding: try #require(plan.home.file(CodexConfigFile.path)).contents, as: UTF8.self)
+        // A top-level key: above every table (on the Mac rv's `notify` line may come first).
+        let topLevel = config.range(of: "\n[").map { config[..<$0.lowerBound] } ?? config[...]
+        #expect(topLevel.split(separator: "\n").contains("check_for_update_on_startup = false"))
+    }
+
     @Test func agyGetsItsMCPFileWithStandInsAndTheProjectTrusted() throws {
         let mcp = #"""
             {"mcpServers": {
@@ -131,7 +146,7 @@ struct BoxAgentParityTests {
         #expect(settings["trustedWorkspaces"] as? [String: Bool] == ["/x": true])
     }
 
-    @Test func eachAgentsOwnConfigNamesItsBridgeableServers() throws {
+    @Test func everyListedServerIsBridgedUnlessTheAgentRunsItInTheBox() throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("rv-parity-\(UUID().uuidString)").path
         defer { try? FileManager.default.removeItem(atPath: home) }
         for folder in [".config/rv", ".codex", ".gemini/config"] {
@@ -142,8 +157,10 @@ struct BoxAgentParityTests {
             .write(toFile: "\(home)/.gemini/config/mcp_config.json", atomically: true, encoding: .utf8)
         try #"{"version": 1, "servers": [{"name": "wax"}, {"name": "notes"}, {"name": "fetch"}]}"#
             .write(toFile: "\(home)/.config/rv/mcp.json", atomically: true, encoding: .utf8)
+        // Every server rv lists reaches every agent, except one the agent's
+        // own config runs in the box (fetch, npx): Chris, 19 Dec 2026.
         #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .codex) == ["notes", "wax"])
-        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .agy) == ["notes"])
-        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .claude).isEmpty)
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .agy) == ["notes", "wax"])
+        #expect(BoxMCPBridge.bridgeable(hostHome: home, agent: .claude) == ["fetch", "notes", "wax"])
     }
 }

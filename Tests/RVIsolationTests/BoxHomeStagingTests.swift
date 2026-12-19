@@ -211,7 +211,7 @@ struct BoxHomeMacOnlyTests {
         let kept = try #require((try JSONSerialization.jsonObject(with: servers) as? [String: Any])?["mcpServers"] as? [String: Any])
         #expect(Set(kept.keys) == ["docs"])
         let claude = try #require(try JSONSerialization.jsonObject(with: Data(mcp.utf8)) as? [String: Any])
-        #expect(BoxMCPBridge.macOnlyServers(claude: claude) == ["wax"])
+        #expect(BoxMCPBridge.servers(claude: claude).macOnly == ["wax"])
 
         let codex = "[mcp_servers.wax]\nurl = \"http://localhost:3000/mcp\"\n\n[mcp_servers.docs]\nurl = \"https://mcp.example.com\"\n"
         #expect(CodexMCPTables.macOnly(codex) == ["wax"])

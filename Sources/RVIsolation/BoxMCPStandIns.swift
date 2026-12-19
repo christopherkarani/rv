@@ -31,7 +31,9 @@ package enum BoxMCPStandIns {
     {
         let servers = bridge.map { endpoint in endpoint.servers.filter(BoxMCPBridge.isServerName) } ?? []
         switch agent {
-        case .claude, .opencode:
+        case .claude:
+            return BoxClaudeMCPConfig.file(over: home, bridge: bridge).map { [$0] } ?? []
+        case .opencode:
             // OpenCode's stand-ins go through rv's plugin (``BoxOpenCodeHome``).
             return []
         case .codex:
@@ -175,6 +177,24 @@ extension CodexConfigFile {
     /// Codex with approvals and its own sandbox off (rv's box is the wall),
     /// and the one-time warning about that would only stand in the way. A
     /// `[notice]` table the user has keeps its other keys.
+    /// `text` with Codex's own update check off (a top-level key, so it goes
+    /// first). In the box Codex offered "Update now", whose `npm install`
+    /// fails there (no write to the image's packages) and Codex then quit;
+    /// the image pins Codex, and rv updates it with the image.
+    static func withoutUpdateCheck(_ text: String) -> String {
+        let key = "check_for_update_on_startup"
+        var lines: [String] = []
+        var topLevel = true
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("[") { topLevel = false }
+            if topLevel, tomlKey(trimmed) == key { continue }
+            lines.append(line)
+        }
+        let rest = lines.joined(separator: "\n")
+        return "\(key) = false\n" + (rest.isEmpty ? "" : rest)
+    }
+
     static func acknowledgingFullAccess(_ text: String) -> String {
         let key = "hide_full_access_warning"
         var lines: [String] = []

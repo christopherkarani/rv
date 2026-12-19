@@ -26,7 +26,7 @@ struct BoxEndRenderTests {
             tokens: 46_612, memoryMiB: 2048, resume: "rv codex resume 01a28ba6"), ink: Self.ink)
         #expect(text == """
             ✓ rv codex · changed 4 files +61 −12 · 18 min
-              landed in ~/rv_test · box stopped, 2.1 GB back · 46.6k tokens
+              landed in ~/rv_test · box stopped, 2.0 GB back · 46.6k tokens
               rv undo takes it back · rv codex resume 01a28ba6 picks up the chat
 
             """)
@@ -37,7 +37,7 @@ struct BoxEndRenderTests {
         let text = BoxEndRender.receipt(.init(
             agent: "claude", record: Self.record(files: 0, minutes: 6), place: "~/rv_test", tokens: nil,
             memoryMiB: 2048, resume: nil), ink: Self.ink)
-        #expect(text == "✓ rv claude · nothing changed · 6 min · box stopped, 2.1 GB back\n")
+        #expect(text == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back\n")
     }
 
     @Test("held and both-edited files say so under the receipt")
@@ -84,7 +84,7 @@ struct BoxEndRenderTests {
             away: [away], home: "/Users/chris", timeZone: utc, ink: Self.ink)
         #expect(lines == [
             "Running",
-            "  ~/rv_test   claude · ttys004 · 41 min   2.1 GB",
+            "  ~/rv_test   claude · ttys004 · 41 min   2.0 GB",
             "  end one: cd there && rv box done · end all: rv box done --all",
             "",
             "While you were away",
@@ -112,8 +112,11 @@ struct BoxEndRenderTests {
         #expect(BoxEndRender.tokens(46_612) == "46.6k tokens")
         #expect(BoxEndRender.tokens(12_000) == "12k tokens")
         #expect(BoxEndRender.tokens(1_234_567) == "1.2M tokens")
-        #expect(BoxEndRender.memory(2048) == "2.1 GB")
-        #expect(BoxEndRender.memory(4096) == "4.3 GB")
+        #expect(BoxEndRender.memory(2048) == "2.0 GB")
+        #expect(BoxEndRender.memory(4096) == "4.0 GB")
+        // As Activity Monitor and `footprint` count it.
+        #expect(BoxEndRender.memory(562) == "562 MB")
+        #expect(BoxEndRender.memory(1081) == "1.1 GB")
     }
 
     @Test("the Ready row names the agents already in the box")

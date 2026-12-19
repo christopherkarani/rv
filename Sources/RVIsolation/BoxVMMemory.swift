@@ -94,8 +94,12 @@ public enum BoxVMMemory {
         public init(project: String, every seconds: Double = 15) {
             let thread = Thread { [self] in
                 while state.withLock({ $0.stopped }) == false {
-                    if let now = BoxVMMemory.inUse(project: project) { state.withLock { $0.last = now } }
-                    Thread.sleep(forTimeInterval: seconds)
+                    let now = BoxVMMemory.inUse(project: project)
+                    if let now { state.withLock { $0.last = now } }
+                    // Every second until the VM is up, so a short run still
+                    // gets a reading; then every `seconds`.
+                    let read = state.withLock { $0.last != nil }
+                    Thread.sleep(forTimeInterval: read ? seconds : 1)
                 }
             }
             thread.name = "rv-box-memory"

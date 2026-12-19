@@ -682,7 +682,7 @@ func spawnSeatbeltProcessBody(
             relayPorts: Array(Set(relayPorts)).sorted(),
             forwardedNames: guest.forwardedNames,
             nonce: nonce,
-            command: BoxMCPBridge.command(request.command, bridge: mcpBridge, hostHome: homeStage == nil ? nil : home),
+            command: BoxMCPBridge.command(request.command, configPath: homeStage.flatMap(BoxClaudeMCPConfig.guestPath(token:))),
             homeStage: homeStage,
             gatewayPort: secretGatewayPort
         )

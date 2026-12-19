@@ -352,11 +352,11 @@ enum BoxEndRender {
         }
     }
 
-    /// `2.1 GB` (decimal, as macOS shows memory in Activity Monitor's totals).
+    /// Counted as Activity Monitor and `footprint` count memory (1 GB =
+    /// 1,024 MB), so rv's number reads the same as the Mac's own.
     static func memory(_ mebibytes: Int) -> String {
-        let gigabytes = Double(mebibytes) * 1_048_576 / 1_000_000_000
-        if gigabytes < 1 { return "\(Int((Double(mebibytes) * 1.048576).rounded())) MB" }
-        let tenths = Int((gigabytes * 10).rounded())
+        if mebibytes < 1_000 { return "\(mebibytes) MB" }
+        let tenths = Int((Double(mebibytes) / 1_024 * 10).rounded())
         return "\(tenths / 10).\(tenths % 10) GB"
     }
 }

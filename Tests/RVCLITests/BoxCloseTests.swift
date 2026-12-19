@@ -81,7 +81,7 @@ struct BoxCloseTests {
             ("~/qa-pi-3", .landed(files: 2, stopped: [], memoryMiB: nil)),
             ("test box", .cleared),
         ], keptRunning: ["~/rv_test"], ink: ink) == """
-            ✓ 3 boxes closed · 5 files landed · 2.1 GB back
+            ✓ 3 boxes closed · 5 files landed · 2.0 GB back
               rv undo in a folder takes its landing back · ~/rv_test keeps running
 
             """)
@@ -98,9 +98,9 @@ struct BoxCloseTests {
                        lastActive: Self.now.addingTimeInterval(-7_200), holds: [12159], memoryInUseMiB: 1100),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
-            ◆ 2 boxes · 1 didn't end · 2 VMs on · 2.3 GB in use
-              ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting · VM still on   1.2 GB
-              ◐ ~/rv_test   ended · its VM is still on   1.2 GB
+            ◆ 2 boxes · 1 didn't end · 2 VMs on · 2.1 GB in use
+              ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting · VM still on   1.1 GB
+              ◐ ~/rv_test   ended · its VM is still on   1.1 GB
 
               close: rv box close · one: rv box close ~/qa-pi-3 · all: rv box close --all
 
