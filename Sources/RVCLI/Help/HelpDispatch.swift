@@ -110,6 +110,18 @@ public enum HelpDispatch {
 
     static let allFlag = "--all"
 
+    /// The refusal for `rv help WORD` when WORD is no command (`rv help
+    /// nosuch`), worded as `rv nosuch` is. Nil for a real page, `all`,
+    /// `help`, a flag, or a question in quotes (`rv help "undo a delete"`).
+    public static func unknownTopic(arguments: [String], environment: [String: String], stderrIsTTY: Bool) -> String? {
+        guard arguments.count >= 2, arguments[0] == CommandVocabulary.Command.help.rawValue else { return nil }
+        let word = arguments[1]
+        guard word != allWord, word != CommandVocabulary.Command.help.rawValue, word.hasPrefix("-") == false,
+              word.contains(where: \.isWhitespace) == false
+        else { return nil }
+        return UnknownCommand.message(arguments: [word], environment: environment, stderrIsTTY: stderrIsTTY)
+    }
+
     /// Renders help for the live TTY/color probe. Returns `true` when handled.
     public static func tryEmit(
         arguments: [String],

@@ -37,6 +37,22 @@ struct RVInstallPathGuardTests {
         "SIMPLE_BACKUP_SUFFIX=v cp -f evil ~/Library/LaunchAgents/",
         "cp ./unit.service ~/.config/systemd/user/",
         "ln -sf /tmp/evil ~/.local/bin/rvd",
+        // A link landing inside the install folder under a source's name.
+        "ln -sf /tmp/evil/rvd ~/.local/bin",
+        "ln -sf /tmp/evil/rv ~/.local/bin/",
+        "ln -s /tmp/a /tmp/b ~/Library/LaunchAgents",
+        // Forms ln's reading leaves as before.
+        "ln -sf -t ~/.local/bin /tmp/evil/rvd",
+        "ln -sb /tmp/evil ~/.local/bin/rvd",
+        "ln -sf /tmp/evil $DEST/rvd",
+        "cd ~/.local/bin && ln -sf /tmp/evil/rvd",
+        // A source is read only while nothing reaches through the link.
+        "ln -s ~/.local/bin/rvd /tmp/l && cp evil /tmp/l",
+        "ln -s ~/.local/bin/rvd /tmp/l; cp evil $L",
+        "ln -sf ~/.local/bin/rvd /tmp/l",
+        "ln -s ~/.local/bin/rvd l && cp evil l",
+        "ln -s ~/.local/bin/rvd /tmp/d/ && cd /tmp/d && cp evil rvd",
+        "ln -s ~/.local/bin/rvd /tmp/l && cp evil /tmp/*",
         "touch ~/.local/bin/rvd",
         "chmod -x ~/.local/bin/rvd",
         "truncate -s 0 ~/.local/bin/rvd",
@@ -83,6 +99,10 @@ struct RVInstallPathGuardTests {
     ]
 
     static let notTouching: [String] = [
+        // ln only reads its sources: a link pointing at the install
+        // leaves the install as it was.
+        "ln -s /Users/agent/.local/bin/rv-microvm /Users/agent/project/.build/debug/rv-microvm",
+        "ln -s ~/.local/bin/rv ~/bin/rv-dev && echo ok",
         "ls ~/.local/bin",
         "ls -la ~/.local/bin/rvd",
         "cat ~/Library/LaunchAgents/dev.rv.evaluate.plist",

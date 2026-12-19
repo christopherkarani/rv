@@ -166,7 +166,7 @@ enum ObserveFloor {
         _ result: EvaluationResult, command: ShellCommand, store: PolicyStoreInputs, context: Context
     ) -> Ruling {
         let budget = checkBudget(context)
-        let set = observeTexts(command)
+        let set = programTexts(command)
         guard set.exhausted == false else { return .enforce(unanalyzable(result, .tooLong)) }
         // The process table is read at most once per command, however many
         // texts hold a literal-pid `kill`.
@@ -212,6 +212,33 @@ enum ObserveFloor {
         return .observed
     }
 
+    /// The texts the floor reads in `command`. An interpreter's heredoc
+    /// program the unwrap judged whole (`interpreterHeredocProgram`) is
+    /// read as the commands its effects peel to, not as shell: its string
+    /// literals (`s.replace("a()", "b({ x: 1 })")`) are no commands, and
+    /// any way it has to run one peels to that command or leaves the
+    /// program unjudged. The command as written is still what rv's own
+    /// protection reads.
+    static func programTexts(_ command: ShellCommand) -> (texts: [ObserveTexts.Text], opaque: Bool, exhausted: Bool) {
+        guard interpreterHeredocChain(command.rawValue) != nil else {
+            let set = observeTexts(command)
+            return (set.texts, set.opaque, set.exhausted)
+        }
+        let blanked = observeTexts(ShellCommand(rawValue: blankingInterpreterHeredocProgram(command.rawValue)))
+        var texts = blanked.texts
+        var opaque = blanked.opaque
+        // A program too long to read as written still fails closed: the
+        // reading cap is on the command, not on what is left once blanked.
+        var exhausted = blanked.exhausted || observeTexts(command).exhausted
+        if case .complete(let unwrapped) = unwrapCommand(command), unwrapped.layers.isEmpty == false {
+            let peeled = observeTexts(unwrapped.command)
+            texts += peeled.texts
+            opaque = opaque || peeled.opaque
+            exhausted = exhausted || peeled.exhausted
+        }
+        return (texts, opaque, exhausted)
+    }
+
     /// The commands read on their own for a catastrophe, once each and
     /// never the whole command again: for the command and for each shell
     /// or `eval` payload in it (`ObserveShellPayloads`, which reads the
@@ -221,6 +248,31 @@ enum ObserveFloor {
     /// outer segments as written. nil: the budget ran out while reading.
     static func catastropheSegments(_ command: ShellCommand, inTime: () -> Bool) -> [String]? {
         func nonEmpty(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+        // An interpreter's heredoc program (`cd x && python3 - <<'EOF' …
+        // EOF`) is one segment with its body, plus every command its
+        // effects peel to: its lines are no shell commands, and the
+        // header cut from its body reads as a program rv cannot see.
+        // Commands after its terminator line read as a command of their own.
+        if let program = interpreterHeredocChain(command.rawValue) {
+            var segments: [String] = []
+            if program.head.isEmpty == false {
+                guard let before = catastropheSegments(ShellCommand(rawValue: program.head), inTime: inTime)
+                else { return nil }
+                segments = [program.head] + before
+            }
+            if program.rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+                guard let after = catastropheSegments(ShellCommand(rawValue: program.rest), inTime: inTime)
+                else { return nil }
+                segments += [program.rest] + after
+            }
+            if program.program != command.rawValue { segments.append(program.program) }
+            if case .complete(let unwrapped) = unwrapCommand(ShellCommand(rawValue: program.program)),
+               unwrapped.layers.isEmpty == false {
+                segments += shellChainSegments(unwrapped.command.rawValue, keepingGroups: true).filter(nonEmpty)
+            }
+            var seen: Set<String> = [command.rawValue]
+            return segments.filter { seen.insert($0).inserted }
+        }
         var seen: Set<String> = [command.rawValue]
         var segments: [String] = []
         for text in [command.rawValue] + ObserveShellPayloads.payloads(command.rawValue) {
@@ -384,13 +436,59 @@ enum ObserveFloor {
             // A delete, move or mode change of a directory above a wiring
             // file (`rm -rf ~/.claude`) unhooks rv for that host as surely
             // as editing the file inside (`RVWiringPaths.matchesAncestor`).
-            let namesWiringFile = words.contains(where: { namesWiring($0) })
+            // rv's own program run by its path (`~/.local/bin/rv log > /tmp/x`)
+            // is `rv` run by name: what it does is `weakensPolicy`'s to read.
+            // Only a word that names the file anywhere else counts.
+            // A link's source the command only reads (`readOnlyLinkSources`:
+            // nothing else in it reaches through the link) is no write either.
+            let ranOnly = Self.wordsOnlyRun(views).union(readOnlyLinkSources(text))
+            let namesWiringFile = words.contains(where: { namesWiring($0) && ranOnly.contains($0) == false })
             let unhooksAncestor = namesWiringFile == false
                 && words.contains(where: { Self.unhookingVerbs.contains($0) })
                 && words.contains(where: { namesWiringAncestor($0) })
             guard namesWiringFile || unhooksAncestor else { return false }
             return provesCommandOnlyReads() == false
         }
+
+        /// Words that, in every view, only ever stand where a command is run
+        /// (at the start, or after `;`, `&`, `|`, `(`, a newline or a
+        /// backquote, past `NAME=value` words), name one of rv's own
+        /// programs (`rv`, `rvd`, `rv-*`) and are given a verb that only
+        /// reports (`readingVerbs`: `rv log`, `rv-microvm status`; never
+        /// `setup`, `host`, `doctor` or `observe`). A quoted, escaped or
+        /// launcher-run head is not read as one, so it still counts as named.
+        static func wordsOnlyRun(_ views: [String]) -> Set<String> {
+            guard let commandHead else { return [] }
+            var heads: [String: Int] = [:]
+            var all: [String: Int] = [:]
+            for view in views {
+                for word in view.split(whereSeparator: { wordBreaks.contains($0) }) {
+                    all[String(word), default: 0] += 1
+                }
+                let range = NSRange(view.startIndex..., in: view)
+                for match in commandHead.matches(in: view, range: range) {
+                    guard let found = Range(match.range(at: 1), in: view),
+                          let verb = Range(match.range(at: 2), in: view),
+                          readingVerbs.contains(String(view[verb]))
+                    else { continue }
+                    heads[String(view[found]), default: 0] += 1
+                }
+            }
+            return Set(heads.compactMap { word, count in
+                let name = word.split(separator: "/").last.map(String.init) ?? word
+                let isRV = name == "rv" || name == "rvd" || name.hasPrefix("rv-")
+                return isRV && word.contains("/") && all[word] == count ? word : nil
+            })
+        }
+
+        private static let readingVerbs: Set<String> = [
+            "log", "status", "why", "test", "explain", "help", "--help", "-h", "--version", "version",
+        ]
+
+        // swallow: a constant pattern; when it does not compile, every word counts as named.
+        private static let commandHead: NSRegularExpression? = (try? NSRegularExpression(
+            pattern: #"(?:^|[;&|(\n`])[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s;&|()<>'"`]*[ \t]+)*([^\s;&|()<>'"`=\\$]+)[ \t]+([A-Za-z-]+)(?=[\s;&|)<>]|$)"#,
+            options: [.anchorsMatchLines]))
 
         /// Verbs that delete, move or re-mode what they name.
         private static let unhookingVerbs: Set<String> = [

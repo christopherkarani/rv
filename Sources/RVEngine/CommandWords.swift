@@ -18,12 +18,14 @@ import RVDomain
 /// `watch`, `script -c`, `su -c`, `tmux`, `parallel`, `entr -s`, `expect`,
 /// `busybox sh -c`). A quoted word with a separator anywhere else is nil.
 func possibleCommandWords(_ command: ShellCommand) -> Set<String>? {
-    let raw = command.rawValue
+    // An interpreter's heredoc program is not shell text: none of its
+    // words is a command (`blankingInterpreterHeredocProgram`).
+    let raw = blankingInterpreterHeredocProgram(command.rawValue)
     if raw.contains("$'") || substitutesInsideDoubleQuotes(raw) || launchIsTruncated(raw) { return nil }
     guard quotedPiecesAreData(raw) else { return nil }
     var words = ShellPipeline.tokenize(raw).map(\.lexeme)
     if case .complete(let unwrapped) = unwrapCommand(command) {
-        words += ShellPipeline.tokenize(unwrapped.command.rawValue).map(\.lexeme)
+        words += ShellPipeline.tokenize(blankingInterpreterHeredocProgram(unwrapped.command.rawValue)).map(\.lexeme)
     }
     words += launchedCommandHeads(raw).map(\.head)
     return Set(words + words.map(basename))

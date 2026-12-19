@@ -142,7 +142,10 @@ func locateHeredoc(_ text: String) -> HeredocMatch? {
             if currentQuote == "\"", character == "`" || (character == "$" && following == "(") {
                 ambiguousPrefix = true
             }
-            if isHeredocOperator(in: text, at: index) {
+            // Inside single quotes `<<` is literal text (`sed 's|[1<<20]|'`):
+            // nothing there can open a body. Inside double quotes it may sit
+            // in a substitution this scan does not follow.
+            if currentQuote == "\"", isHeredocOperator(in: text, at: index) {
                 ambiguousPrefix = true
             }
             if character == currentQuote {
