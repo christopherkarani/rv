@@ -248,7 +248,7 @@ struct BoxOpenCodeTests {
         let mcp = try #require(config["mcp"] as? [String: Any])
         #expect(mcp["wax"] == nil)
         #expect(mcp["web"] != nil)
-        #expect(BoxOpenCodeHome.macOnlyServers(BoxOpenCodeHome.parseObject(Data(v1.utf8))) == ["wax"])
+        #expect(BoxOpenCodeHome.servers(BoxOpenCodeHome.parseObject(Data(v1.utf8))).macOnly == ["wax"])
     }
 
     @Test func aProjectThatTurnsRvOffIsSeen() {
