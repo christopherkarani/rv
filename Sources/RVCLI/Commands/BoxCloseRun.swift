@@ -269,6 +269,11 @@ enum BoxCloseRun {
             helperGone = noHelper()
         }
         if BoxHelperProbe.stopHold(pid: hold.pid, workspace: workspace) { return true }
+        // Never over a run that never finished: its work may be in that VM.
+        switch WorkspaceHosts.inspect(project: workspace) {
+        case .absent: break
+        default: return false
+        }
         guard hold.empty == nil, hold.seatListMissing(workspace: workspace), helperGone,
             // Still that hold, right before the signal (never a reused pid).
             BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true
