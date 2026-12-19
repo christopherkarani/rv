@@ -135,7 +135,6 @@ struct BoxReviewFixesTests {
         #expect(holder.end(2, now: 3) == .stop)
         #expect(holder.warmth == .cold)
         #expect(holder.bootedRelayPorts == nil)
-        #expect(holder.nextDeadline == nil)
     }
 
     // MARK: 7. Bounded output queue

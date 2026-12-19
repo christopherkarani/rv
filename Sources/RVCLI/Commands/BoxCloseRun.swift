@@ -235,6 +235,7 @@ enum BoxCloseRun {
             guard let workspace = hold.workspace else { return false }
             return BoxCloseRun.same(box.project, BoxRun.canonical(workspace) ?? workspace) || workspace == box.project
         }
+        // The list read what the VM really held before anything stopped.
         var freed = 0
         for hold in left {
             guard let workspace = hold.workspace, stopHold(hold, workspace: workspace) else {
@@ -245,7 +246,7 @@ enum BoxCloseRun {
                 if case .landed = outcome { return .failed("landed · VM still on") }
                 return .failed("VM still on")
             }
-            freed += hold.memoryMiB ?? BoxEndRender.vmMemoryMiB
+            freed = box.memoryInUseMiB ?? 0
         }
         switch outcome {
         case .landed(let files, let stopped, let memory):
@@ -335,7 +336,8 @@ enum BoxCloseRun {
             return .failed("rv can't reach its helper · rv doctor")
         }
         let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: project)
-        let memory = roster == nil ? nil : BoxEndRender.vmMemoryMiB
+        // Read before it stops: a stopped VM has nothing left to read.
+        let memory = BoxVMMemory.inUse(project: project)
         var stopped: [String] = []
         if BoxEnd.running(client, roster: roster, project: project) > 0 {
             let found = BoxEnd.others(project, client: client, configDirectory: configDirectory, roster: roster)

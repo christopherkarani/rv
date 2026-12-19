@@ -149,7 +149,8 @@ enum BoxEnd {
         }
         let started = Date()
         var roster = BoxSharedBox.roster(configDirectory: configDirectory, project: project)
-        let memory = roster == nil ? nil : 2048
+        // Read now: once the VM stops there is nothing left to read.
+        let memory = BoxVMMemory.inUse(project: project)
         var stoppedOthers: [BoxEndRender.Other] = []
         if running(client, roster: roster) > 0 {
             let found = others(project, client: client, configDirectory: configDirectory, roster: roster)
@@ -261,6 +262,7 @@ enum BoxEnd {
                 steps.finish { _ in .stopped("\(where_) " + ink.detail("rv can't find what it started from")) }
                 continue
             }
+            let held = BoxVMMemory.inUse(project: box.project)
             let landed = land(
                 source: source, boxRoot: box.endpoint.canonicalPath, client: box.client, agent: nil,
                 configDirectory: configDirectory, memoryMiB: nil, tokens: nil, askAtTerminal: false, animate: false)
@@ -268,7 +270,7 @@ enum BoxEnd {
             case .landed(let record, _):
                 ended += 1
                 files += record.files
-                if box.roster != nil { memory += 2048 }
+                memory += held ?? 0
                 steps.finish { seconds in
                     .done("\(where_)  " + ink.detail("\(BoxDoneRender.count(record.files, "file")) landed"),
                           detail: Ink.timing(seconds))
@@ -476,7 +478,7 @@ enum BoxEnd {
         let shownHome = BoxRun.canonical(home.rawValue)
         let running = BoxRun.listings(home: home).filter { $0.state == .open }.map {
             BoxEndRender.Running(project: $0.project, agents: $0.running,
-                                 memoryMiB: $0.walls.contains("vm") ? BoxEndRender.vmMemoryMiB : nil)
+                                 memoryMiB: $0.memoryInUseMiB)
         }
         let log = BoxLandingLog(configDirectory: configDirectory)
         // A stuck box that is no longer open needs nothing.

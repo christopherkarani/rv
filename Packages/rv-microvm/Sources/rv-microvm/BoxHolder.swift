@@ -28,7 +28,7 @@ import Synchronization
 /// detach keys leave one running.
 actor BoxHolder {
     private let options: BoxHoldOptions
-    private var core = BoxWarmHolder(lingers: false)
+    private var core = BoxWarmHolder()
     private var machine: BoxMachine?
     private var booting: Task<BoxMachine, Error>?
     private var sessions: [Int: BoxSession] = [:]
@@ -36,7 +36,6 @@ actor BoxHolder {
     /// Joining sessions' seats: worktree, branch, home, and the guest relay
     /// of the lane they took.
     private var seats: [Int: Seat] = [:]
-    private var timer: Task<Void, Never>?
     /// The last agent's VM stopping; a run admitted meanwhile boots only
     /// after it (never two VMs on one box's disks). `true` when it stopped.
     private var stopping: Task<Bool, Never>?
@@ -158,7 +157,12 @@ actor BoxHolder {
                 {
                     throw SetupError(line)
                 }
-                guard sessions[id] != nil else { return }
+                // The run left while the VM booted: with nobody else in
+                // the box, the VM it booted stops now.
+                guard sessions[id] != nil else {
+                    if sessions.isEmpty { await stopIdleMachine() }
+                    return
+                }
                 // A run with other rv services: its own ports on a spare lane.
                 if let lane {
                     guard let relay = await booted.openLane(lane, ports: lanePorts) else {
@@ -215,7 +219,6 @@ actor BoxHolder {
                 await stopIfUnused()
             }
             writeRoster()
-            reschedule()
         }
     }
 
@@ -305,7 +308,6 @@ actor BoxHolder {
             // Still booting or seating: the admission sees it gone.
             sessions[id] = nil
             if await endSession(id) == .stop { await stopIdleMachine() }
-            reschedule()
             return
         }
         await awake()
@@ -344,8 +346,6 @@ actor BoxHolder {
         await awake()
         reader?.cancel()
         reader = nil
-        timer?.cancel()
-        timer = nil
         for session in sessions.values { session.finishInput() }
         sessions = [:]
         owners = [:]
@@ -424,18 +424,6 @@ actor BoxHolder {
                 core.lost()
                 throw error
             }
-        case .wake:
-            guard let machine else { throw SetupError("the box VM is gone") }
-            do {
-                try await machine.resume()
-            } catch {
-                self.machine = nil
-                await machine.stop()
-                core.lost()
-                throw SetupError("the box VM did not wake: \(error)")
-            }
-            core.ready(now: now)
-            return machine
         case .reattach:
             guard let machine else { throw SetupError("the box VM is gone") }
             return machine
@@ -449,7 +437,7 @@ actor BoxHolder {
                 try await Task.sleep(for: .milliseconds(50))
             }
             throw SetupError("the box VM is not running")
-        case .sleep, .stop:
+        case .stop:
             throw SetupError("the box VM is stopping")
         }
     }
@@ -518,11 +506,7 @@ actor BoxHolder {
         sessions[id]?.finish(status: status)
         sessions[id] = nil
         owners = owners.filter { $0.value != id }
-        if await endSession(id) == .stop {
-            await stopIdleMachine()
-            return
-        }
-        reschedule()
+        if await endSession(id) == .stop { await stopIdleMachine() }
     }
 
     /// Ends `id` everywhere: its lane closes and its seat goes, the
@@ -547,8 +531,6 @@ actor BoxHolder {
         await awake()
         reader?.cancel()
         reader = nil
-        timer?.cancel()
-        timer = nil
         if let machine {
             self.machine = nil
             let stop = Task { await Self.stopWithin(machine, seconds: Self.stopLimit) }
@@ -563,37 +545,6 @@ actor BoxHolder {
             }
         }
         await stopIfUnused()
-    }
-
-    private func reschedule() {
-        timer?.cancel()
-        timer = nil
-        guard let deadline = core.nextDeadline else { return }
-        let delay = max(0, deadline - now)
-        timer = Task {
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            await self.tick()
-        }
-    }
-
-    private func tick() async {
-        switch core.tick(now: now) {
-        case .sleep:
-            do {
-                try await machine?.pause()
-            } catch {
-                report("cannot pause the idle box VM (\(error)); stopping it")
-                await shutdown()
-                return
-            }
-        case .stop:
-            await shutdown()
-            return
-        default:
-            break
-        }
-        reschedule()
     }
 
     // MARK: Resting

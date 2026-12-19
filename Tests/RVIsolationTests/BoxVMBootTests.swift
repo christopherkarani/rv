@@ -259,8 +259,6 @@ struct BoxVMBootTests {
         holder.ready(now: 1)
         #expect(holder.end(1, now: 100) == .stop)
         #expect(holder.warmth == .cold)
-        #expect(holder.nextDeadline == nil)
-        #expect(holder.tick(now: 100_000) == .nothing)
         #expect(holder.admit(agent: "claude", relayPorts: [2], now: 800)
             == .start(session: 2, ordinal: 0, stopFirst: false, action: .boot))
     }
@@ -271,7 +269,6 @@ struct BoxVMBootTests {
         holder.ready(now: 0)
         holder.detach(1)
         #expect(holder.warmth == .warm(attached: 1))
-        #expect(holder.tick(now: 10_000) == .nothing)
         #expect(holder.admit(agent: "claude", relayPorts: [1], now: 10_001) == .reattach(session: 1))
         #expect(holder.sessions.first?.detached == false)
     }
