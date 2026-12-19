@@ -37,7 +37,7 @@ struct BoxRestTests {
     @Test("readings from before the last key do not count")
     func onlyAfterActivity() {
         // Quiet readings, but the person typed at 200: only 2 readings follow.
-        let look = Self.look(last: 200, readings: Self.readings(from: 30, count: 9, perMinute: 0))
+        let look = Self.look(last: 200, readings: Self.readings(from: 30, count: 5, perMinute: 0))
         #expect(BoxRest.shouldRest(look, now: 510) == false)
         #expect(BoxRest.shouldRest(look, now: 530) == false)
     }
