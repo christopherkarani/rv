@@ -59,9 +59,7 @@ enum StatusRun {
         let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let agents = wiredAgents(home: home, paths: paths, pathEntries: pathEntries, fileManager: fileManager)
         let recorded = DenialLedgerPreferences.isEnabled(inConfigDirectory: configDirectory)
-        let events = recorded
-            ? DenialLedger(configDirectory: configDirectory).records(asOf: now).filter { $0.lean == false }.map(event)
-            : []
+        let events = recorded ? todayEvents(configDirectory: configDirectory, home: home, now: now) : []
         let secrets = (try? SecretsConfiguration.load(configDirectory: configDirectory).get())?.secrets.count ?? 0
         let console = consoleConnected(home: home, configDirectory: configDirectory, fileManager: fileManager)
         let health = ServiceHealth.inspect(
@@ -116,6 +114,37 @@ enum StatusRun {
     /// A ledger row as status shows it: the rule, or the tool and its
     /// redacted path. The ledger holds no argv, so no command text (and no
     /// secret in one) can reach the screen from here.
+    /// Today's stops and would-stops, read as `rv log` reads them: from
+    /// rvd's decision log when it is there (the whole day, not the
+    /// ledger's last 200 rows), the ledger adding only rows the log lacks.
+    /// rv doctor's own probe rows (`DecisionRecord.doctorTag`) and the
+    /// commands the lean list let run are left out.
+    static func todayEvents(
+        configDirectory: URL, home: HomeDirectory, now: Date, calendar: Calendar = .current
+    ) -> [StatusEvent] {
+        var decisions = LogRun.decisionLog(
+            configDirectory: configDirectory, since: calendar.startOfDay(for: now), now: now)
+        // A probe row's ledger twin shares its id; drop both, or the
+        // ledger would add back what the log left out.
+        let probes = Set(decisions?.records.filter { $0.tag == DecisionRecord.doctorTag }.compactMap(\.id) ?? [])
+        decisions?.records.removeAll { $0.tag == DecisionRecord.doctorTag }
+        let ledger = DenialLedger(configDirectory: configDirectory).records(asOf: now)
+            .filter { record in record.id.map(probes.contains) != true }
+        let entries = LogSources.entries(
+            ledger: ledger, decisions: decisions, home: HomePath(validating: home.rawValue), leanCuts: false)
+        return entries.map(event)
+    }
+
+    /// A `rv log` row as bare `rv` reads it.
+    static func event(_ entry: LogEntry) -> StatusEvent {
+        let what = entry.tool == LedgerTool.bash.rawValue
+            ? DisplayedText.field(RuleID(rawValue: entry.rule).flatMap(statusHarm) ?? entry.rule)
+            : entry.tool + " " + DisplayedText.field(entry.target)
+        return StatusEvent(
+            time: entry.time, agent: entry.agent, stopped: entry.stopped,
+            isJudgeNote: entry.stopped == false && entry.isJudge, what: what)
+    }
+
     static func event(_ record: DenialLedgerRecord) -> StatusEvent {
         let what: String
         switch record.tool {

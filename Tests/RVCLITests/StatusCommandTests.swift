@@ -233,6 +233,47 @@ struct StatusCommandTests {
         #expect(sessions.withLock { $0 } == 0)
     }
 
+    /// The decision log counts the whole day (the ledger keeps only 200
+    /// rows), and rv doctor's proof rows count nowhere, ledger twin included.
+    @Test func todayCountsTheWholeLogAndLeavesOutDoctorProofs() throws {
+        let home = try isolatedHome()
+        let configDirectory = RVPolicyPaths.configDirectory(home: home)
+        try FileManager.default.createDirectory(at: configDirectory, withIntermediateDirectories: true)
+        let log = DecisionLog(configDirectory: configDirectory)
+        let ledger = DenialLedger(configDirectory: configDirectory)
+        let push = RuleID(rawValue: "core.git:push-force")!
+        for index in 0..<250 {
+            let time = Self.now.addingTimeInterval(-Double(index + 1))
+            let id = String(format: "%012x", index + 1)
+            log.append(DecisionRecord(
+                time: time, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "git push -f",
+                id: id, wouldBe: DecisionWouldBe(verdict: .denied, rule: push.rawValue)), now: Self.now, prunes: false)
+            ledger.append(DenialLedgerRecord(
+                timestamp: time, host: .hook(.claude), tool: .bash, ruleID: push,
+                category: .pack(.coreGit), path: "", observed: true, id: id), now: Self.now)
+        }
+        let probeID = "fffffffffff0"
+        let probeTime = Self.now.addingTimeInterval(-0.5)
+        log.append(DecisionRecord(
+            time: probeTime, verdict: .allowed, host: .hook(.claude), tool: .bash, command: "rm -rf /",
+            id: probeID, wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf-root-home"),
+            tag: DecisionRecord.doctorTag), now: Self.now, prunes: false)
+        ledger.append(DenialLedgerRecord(
+            timestamp: probeTime, host: .hook(.claude), tool: .bash,
+            ruleID: RuleID(rawValue: "core.filesystem:rm-rf-root-home")!, category: .pack(.coreFilesystem),
+            path: "", observed: true, id: probeID), now: Self.now)
+
+        let events = StatusRun.todayEvents(
+            configDirectory: configDirectory, home: home, now: Self.now, calendar: Self.utc)
+        let model = StatusViewModel(StatusInputs(
+            version: "0.3.2", service: .running, agents: [.claude: .observe], events: events,
+            secrets: 0, consoleConnected: false
+        ), now: Self.now, calendar: Self.utc)
+        #expect(model.wouldStopToday == 250)
+        #expect(model.stoppedToday == 0)
+        #expect(events.contains { $0.time == probeTime } == false)
+    }
+
     @Test func ledgerRowsBecomeEventsWithoutArgv() {
         let bash = StatusRun.event(DenialLedgerRecord(
             timestamp: Self.now, host: .hook(.codex), tool: .bash, ruleID: RuleID(rawValue: "core.git:reset-hard")!,

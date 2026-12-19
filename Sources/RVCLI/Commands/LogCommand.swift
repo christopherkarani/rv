@@ -93,13 +93,18 @@ enum LogRun {
     /// no log to read: `decisions.enabled` is false, or this rvd never
     /// wrote one (its directory is missing).
     static func decisionLog(configDirectory: URL, now: Date) -> DecisionLogStops? {
+        decisionLog(configDirectory: configDirectory, since: now.addingTimeInterval(-RVHistory.maxAge), now: now)
+    }
+
+    /// `decisionLog(configDirectory:now:)` from `since` on.
+    static func decisionLog(configDirectory: URL, since: Date, now: Date) -> DecisionLogStops? {
         guard DecisionLog.isEnabled(inConfigDirectory: configDirectory) else { return nil }
         let log = DecisionLog(configDirectory: configDirectory)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: log.directory.path, isDirectory: &isDirectory),
               isDirectory.boolValue
         else { return nil }
-        return log.stops(since: now.addingTimeInterval(-RVHistory.maxAge), now: now)
+        return log.stops(since: since, now: now)
     }
 }
 
