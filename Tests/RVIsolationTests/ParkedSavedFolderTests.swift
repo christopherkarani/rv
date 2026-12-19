@@ -59,13 +59,26 @@ struct ParkedSavedFolderTests {
             isDirectory: { _ in true }, modified: { _ in nil },
             original: { path in
                 switch path {
-                case "/Users/c/.rv-saved-A": "/Users/c/a"
-                case "/Users/c/.rv-saved-B": "/Users/c/b"
+                case "/Users/c/.rv-saved-A": ("/Users/c/a", false)
+                case "/Users/c/.rv-saved-B": ("/Users/c/b", true)
                 default: nil
                 }
             },
-            exists: { $0 == "/Users/c/b" })
+            isFree: { $0 != "/Users/c/b" })
         #expect(found.map(\.originalFree) == [true, false, false])
         #expect(found.map(\.original) == ["/Users/c/a", "/Users/c/b", nil])
+        #expect(found.map(\.guessed) == [false, true, false])
+    }
+
+    /// 19 Dec: Chris's set-aside folders predate rv's records; their git
+    /// remote names them.
+    @Test func aGitRemoteNamesTheFolder() {
+        let config = "[core]\n\tbare = false\n[remote \"origin\"]\n\turl = git@github.com:me/Hive.git\n"
+        #expect(ParkedSavedFolder.remoteName(gitConfig: config) == "Hive")
+        #expect(ParkedSavedFolder.remoteName(gitConfig: "\turl = https://github.com/me/Clank/\n") == "Clank")
+        #expect(ParkedSavedFolder.remoteName(gitConfig: "\turl = https://h/me/..\n") == nil)
+        #expect(ParkedSavedFolder.remoteName(gitConfig: "\turl = https://h/me/a b\n") == nil)
+        #expect(ParkedSavedFolder.remoteName(gitConfig: "[core]\n") == nil)
+        #expect(ParkedSavedFolder.remoteName(gitConfig: "\turlx = https://h/x\n") == nil)
     }
 }

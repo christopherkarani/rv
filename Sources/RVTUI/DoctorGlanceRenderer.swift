@@ -198,7 +198,10 @@ public struct DoctorGlanceRenderer: Sendable {
             lines.append(row("rvd", Self.noted(service, model.checks, .rvd)))
         }
         // A perfect week is not news: the mockup's rvd row is one line.
-        if let uptime = model.rvdUptime, model.rvdUptimePerfect == false {
+        // The last day's health line says the same exits more recently, so
+        // the week line stays in --details then (19 Dec: "17 unexpected
+        // exits" printed twice).
+        if let uptime = model.rvdUptime, model.rvdUptimePerfect == false, model.rvdHealth == nil {
             lines.append(String(repeating: " ", count: 12) + ink.detail(uptime))
         }
         if let speed = model.speed, speed.recentMiss == false, speed.missesToday.isEmpty == false {
@@ -228,6 +231,13 @@ public struct DoctorGlanceRenderer: Sendable {
         rules += model.judgeEnabled ? (model.judgeLive ? " · judge on" : " · judge logs only") : " · judge off"
         lines.append(row("Rules", Self.noted(rules, model.checks, .rules)))
         var boxes: [String] = model.checks.filter { $0.row == .boxes }.compactMap(\.rowNote)
+        // 19 Dec: boxes still on are named, so none is forgotten running.
+        let open = (model.boxHelpers?.helpers ?? []).filter { $0.facts.verdict.isStale == false }
+        if open.isEmpty == false {
+            let places = open.compactMap(\.place)
+            let named = places.prefix(2).joined(separator: ", ") + (places.count > 2 ? " +\(places.count - 2)" : "")
+            boxes.append((open.count == 1 ? "1 box open" : "\(open.count) boxes open") + (named.isEmpty ? "" : ": " + named))
+        }
         if case .summary(let summary) = model.leftovers, summary.sessions > 0 {
             boxes.append(summary.sessions == 1 ? "1 box run never finished" : "\(summary.sessions) box runs never finished")
         }
@@ -431,7 +441,8 @@ public struct DoctorGlanceRenderer: Sendable {
         }
         var body = BoxHelperWords.wrap(lead, width: bodyWidth)
         body += back.map { folder in
-            "  " + ([folder.was ?? folder.path] + (folder.since.map { ["set aside \($0)"] } ?? [])).joined(separator: " · ")
+            let notes = [folder.guessed ? "named by its git remote" : nil, folder.since.map { "set aside \($0)" }]
+            return "  " + ([folder.was ?? folder.path] + notes.compactMap { $0 }).joined(separator: " · ")
         }
         if back.isEmpty == false, stay.isEmpty == false {
             body += BoxHelperWords.wrap(
@@ -439,7 +450,10 @@ public struct DoctorGlanceRenderer: Sendable {
                 width: bodyWidth)
         }
         let commands = stay.map { folder in
-            let notes = [folder.was.map { "\($0) is taken" }, folder.since.map { "from \($0)" }].compactMap { $0 }
+            let taken = folder.was.map { was in
+                folder.guessed ? "looks like \(String(was.split(separator: "/").last ?? Substring(was))), \(was) is taken" : "\(was) is taken"
+            }
+            let notes = [taken, folder.since.map { "from \($0)" }].compactMap { $0 }
             return FixLine(command: "open \(folder.path)", note: notes.isEmpty ? nil : notes.joined(separator: " · "))
         }
         return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body, commands: commands)]

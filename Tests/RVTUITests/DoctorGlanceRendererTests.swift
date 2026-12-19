@@ -51,8 +51,13 @@ struct DoctorGlanceRendererTests {
         model.rvdHealth = "2 stalls (longest 4.0 s)"
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(model, palette: colorOffPalette)
         let row = lines.firstIndex(of: "  rvd       running")
-        #expect(row.map { lines[$0 + 1] } == "            rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart")
-        #expect(row.map { lines[$0 + 2] } == "            last day: 2 stalls (longest 4.0 s)")
+        // 19 Dec: one grey line under rvd; the last day says the same
+        // exits more recently, so the week waits for --details.
+        #expect(row.map { lines[$0 + 1] } == "            last day: 2 stalls (longest 4.0 s)")
+        #expect(lines.contains { $0.contains("last 7 days") } == false)
+        model.rvdHealth = nil
+        let week = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(model, palette: colorOffPalette)
+        #expect(row.map { week[$0 + 1] } == "            rvd, last 7 days: 99.94% · 2 stalls · 1 self-restart")
     }
 
     @Test func aPerfectWeekOfUptimeStaysOutOfTheGlance() {
@@ -279,6 +284,34 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains("    open ~/.rv-saved-9014  ~/rv_test is taken"))
         #expect(lines.contains { $0.contains("open ~/.rv-saved-2E52") } == false)
         #expect(lines.contains { $0.contains("rm ") } == false)
+    }
+
+    /// 19 Dec: a name from the folder's git remote says so.
+    @Test func aGuessedNameSaysWhereItCameFrom() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
+            parked: [
+                DoctorParkedFolder(
+                    path: "~/.rv-saved-9014", since: "20 Oct", was: "~/Hive",
+                    putBack: DoctorPutBack(saved: "/Users/c/.rv-saved-9014", original: "/Users/c/Hive"), guessed: true),
+                DoctorParkedFolder(path: "~/.rv-saved-93D4", since: "20 Oct", was: "~/Clank", guessed: true),
+            ]))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("      ~/Hive · named by its git remote · set aside 20 Oct"))
+        #expect(lines.contains("    open ~/.rv-saved-93D4  looks like Clank, ~/Clank is taken · from 20 Oct"))
+    }
+
+    /// 19 Dec: boxes still on are named on the Boxes row.
+    @Test func openBoxesAreNamed() {
+        let open = (1...3).map { n in
+            DoctorBoxHelper(facts: BoxHelperFacts(
+                pid: Int32(n), startSeconds: 1, executablePath: "/usr/local/lib/rv/rv-workspace-host",
+                replacedSinceLaunch: false, signatureInvalid: false, otherInstall: false, attached: true),
+                place: "qa-pi-\(n)")
+        }
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.checked(open, unreadable: 0)), palette: colorOffPalette)
+        #expect(lines.contains("  Boxes     3 boxes open: qa-pi-1, qa-pi-2 +1"))
     }
 
     @Test func oneFolderSetAsideReadsAsOne() {

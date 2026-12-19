@@ -202,7 +202,8 @@ struct DoctorEnvironment {
                 since: folder.modified.flatMap { BoxHelperFix.day($0, now: now, calendar: calendar) },
                 was: folder.original.map(shown),
                 putBack: folder.originalFree
-                    ? folder.original.map { DoctorPutBack(saved: folder.path, original: $0) } : nil)
+                    ? folder.original.map { DoctorPutBack(saved: folder.path, original: $0) } : nil,
+                guessed: folder.guessed)
         }
     }
 }

@@ -15,14 +15,40 @@ public struct ParkedSavedFolder: Sendable, Equatable {
     /// The folder it was before rv set it aside (same parent), when rv's
     /// lifecycle log or the folder's orphan marker says; nil when unknown.
     public var original: String?
-    /// Nothing exists at `original` now, so putting it back replaces nothing.
+    /// Nothing is at `original` now but, at most, an empty folder (the
+    /// mount point a closed box left), so putting it back replaces nothing.
     public var originalFree: Bool
+    /// `original` is named from the folder's own git remote, not from rv's
+    /// records (19 Dec: Chris's four set-aside folders predate them).
+    public var guessed: Bool
 
-    public init(path: String, modified: Date?, original: String? = nil, originalFree: Bool = false) {
+    public init(
+        path: String, modified: Date?, original: String? = nil, originalFree: Bool = false, guessed: Bool = false
+    ) {
         self.path = path
         self.modified = modified
         self.original = original
         self.originalFree = original != nil && originalFree
+        self.guessed = original != nil && guessed
+    }
+
+    /// The repository name in a git config's first remote `url`
+    /// (`git@github.com:me/Hive.git` → `Hive`), or nil.
+    public static func remoteName(gitConfig: String) -> String? {
+        for raw in gitConfig.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            guard line.hasPrefix("url"), let equals = line.firstIndex(of: "=") else { continue }
+            guard line[..<equals].trimmingCharacters(in: .whitespaces) == "url" else { continue }
+            var url = line[line.index(after: equals)...].trimmingCharacters(in: .whitespaces)
+            while url.hasSuffix("/") { url.removeLast() }
+            if url.hasSuffix(".git") { url.removeLast(4) }
+            let name = String(url.split(whereSeparator: { $0 == "/" || $0 == ":" }).last ?? "")
+            guard name.isEmpty == false, name.hasPrefix(".") == false,
+                  name.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) })
+            else { return nil }
+            return name
+        }
+        return nil
     }
 
     /// The old name rv recorded for `saved`, only when it is a sibling with
@@ -69,8 +95,8 @@ public struct ParkedSavedFolder: Sendable, Equatable {
         claimedTokens: Set<String>?,
         isDirectory: (String) -> Bool,
         modified: (String) -> Date?,
-        original: (String) -> String? = { _ in nil },
-        exists: (String) -> Bool = { _ in true }
+        original: (String) -> (path: String, guessed: Bool)? = { _ in nil },
+        isFree: (String) -> Bool = { _ in false }
     ) -> [ParkedSavedFolder] {
         guard let claimedTokens else { return [] }
         var found: [ParkedSavedFolder] = []
@@ -81,8 +107,8 @@ public struct ParkedSavedFolder: Sendable, Equatable {
                 guard isDirectory(path) else { continue }
                 let was = original(path)
                 found.append(ParkedSavedFolder(
-                    path: path, modified: modified(path), original: was,
-                    originalFree: was.map { exists($0) == false } ?? false))
+                    path: path, modified: modified(path), original: was?.path,
+                    originalFree: was.map { isFree($0.path) } ?? false, guessed: was?.guessed ?? false))
             }
         }
         return found.sorted { $0.path < $1.path }
@@ -127,19 +153,36 @@ extension WorkspaceHosts {
                 (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
             },
             original: { path in
-                ParkedSavedFolder.original(
+                if let known = ParkedSavedFolder.original(
                     saved: path, recorded: recorded[path],
-                    marker: try? String(contentsOfFile: orphanMarkerPath(forSaved: path), encoding: .utf8))
+                    marker: try? String(contentsOfFile: orphanMarkerPath(forSaved: path), encoding: .utf8)) {
+                    return (known, false)
+                }
+                guard let config = try? String(contentsOfFile: path + "/.git/config", encoding: .utf8),
+                      let name = ParkedSavedFolder.remoteName(gitConfig: config),
+                      let guess = ParkedSavedFolder.original(
+                          saved: path, recorded: ((path as NSString).deletingLastPathComponent as NSString)
+                              .appendingPathComponent(name), marker: nil)
+                else { return nil }
+                return (guess, true)
             },
-            exists: pathExists)
+            isFree: { freeOrEmptyFolder($0) != nil })
     }
 
-    /// `lstat` sees something at `path`, a dangling link included; any
-    /// error but "no such file" counts as something there.
-    static func pathExists(_ path: String) -> Bool {
+    /// Nothing at `path` (`.nothing`), or an empty real folder on the
+    /// parent's own disk (`.emptyFolder`: the mount point a closed box
+    /// left); nil for anything else, a link or a mounted volume included.
+    enum FreeSpot { case nothing, emptyFolder }
+    static func freeOrEmptyFolder(_ path: String) -> FreeSpot? {
         var node = stat()
-        if lstat(path, &node) == 0 { return true }
-        return errno != ENOENT
+        guard lstat(path, &node) == 0 else { return errno == ENOENT ? .nothing : nil }
+        guard node.st_mode & S_IFMT == S_IFDIR else { return nil }
+        var parent = stat()
+        guard lstat((path as NSString).deletingLastPathComponent, &parent) == 0, parent.st_dev == node.st_dev,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: path)
+        else { return nil }
+        // Finder's .DS_Store alone still counts as empty.
+        return names.allSatisfy { $0 == ".DS_Store" } ? .emptyFolder : nil
     }
 
     /// Puts one parked folder back under its old name, after the person's
@@ -151,8 +194,23 @@ extension WorkspaceHosts {
         guard let folder = parkedSavedFolders(home: home).first(where: { $0.path == saved }),
               folder.original == original, folder.originalFree
         else { return false }
-        let moved = saved.withCString { from in
-            original.withCString { to in renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 }
+        func rename() -> Bool {
+            saved.withCString { from in
+                original.withCString { to in renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 }
+            }
+        }
+        var moved = false
+        switch freeOrEmptyFolder(original) {
+        case .nothing:
+            moved = rename()
+        case .emptyFolder:
+            // rmdir only takes an empty folder; .DS_Store goes first.
+            try? FileManager.default.removeItem(atPath: original + "/.DS_Store")
+            guard rmdir(original) == 0 else { return false }
+            moved = rename()
+            if moved == false { _ = mkdir(original, 0o755) }
+        case nil:
+            return false
         }
         if moved { retireOrphanMarker(savedPath: saved) }
         return moved

@@ -223,12 +223,17 @@ public struct DoctorParkedFolder: Equatable, Sendable {
     public var was: String?
     /// One yes puts it back: rv knows its old name and nothing is there.
     public var putBack: DoctorPutBack?
+    /// `was` comes from the folder's git remote, not rv's records.
+    public var guessed: Bool
 
-    public init(path: String, since: String? = nil, was: String? = nil, putBack: DoctorPutBack? = nil) {
+    public init(
+        path: String, since: String? = nil, was: String? = nil, putBack: DoctorPutBack? = nil, guessed: Bool = false
+    ) {
         self.path = path
         self.since = since
         self.was = was
         self.putBack = putBack
+        self.guessed = was != nil && guessed
     }
 }
 
