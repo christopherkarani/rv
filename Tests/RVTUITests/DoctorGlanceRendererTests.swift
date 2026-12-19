@@ -311,7 +311,17 @@ struct DoctorGlanceBoxHelperTests {
                 place: "qa-pi-\(n)")
         }
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.checked(open, unreadable: 0)), palette: colorOffPalette)
-        #expect(lines.contains("  Boxes     3 boxes open: qa-pi-1, qa-pi-2 +1"))
+        #expect(lines.contains("  Boxes     3 boxes on: qa-pi-1, qa-pi-2 +1"))
+        var withVMs = Self.model(.checked(open, unreadable: 0))
+        withVMs.vmsOn = [
+            DoctorVMOn(place: "qa-pi-1", path: "~/qa-pi-1", memoryMiB: 2048),
+            DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048),
+        ]
+        let vmLines = DoctorGlanceRenderer(machine: "this Mac").render(withVMs, palette: colorOffPalette)
+        #expect(vmLines.contains("  Boxes     4 boxes on, 4 GB: qa-pi-1, qa-pi-2 +2"))
+        #expect(vmLines.contains("  ◐ rv-qa-box-pi's box is still on with nobody in it"))
+        #expect(vmLines.contains("    rv box done ~/rv-qa-box-pi"))
+        #expect(vmLines.contains { $0.contains("qa-pi-1's box is still on") } == false)
     }
 
     /// 19 Dec: observing skips the live proof; wired hooks read as watching.
@@ -323,6 +333,19 @@ struct DoctorGlanceBoxHelperTests {
         #expect(lines.contains { $0.hasPrefix("  Agents    4 watching · ") })
         #expect(lines[0].hasPrefix("◐ rv is observing this Mac · nothing stops"))
         #expect(lines.contains { $0.contains("✕") } == false)
+    }
+
+    /// A VM left on beside its unfinished run is said under that run.
+    @Test func aVMLeftOnJoinsItsUnfinishedRun() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
+            unfinished: [DoctorUnfinishedRun(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", since: "18 Dec")]))
+        model.vmsOn = [DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048)]
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains { $0.contains("Its micro-VM is still on, using up to 2 GB, with nobody in it.") })
+        #expect(lines.contains { $0.contains("rv-qa-box-pi's box is still on") } == false)
+        #expect(lines.filter { $0 == "    rv box done ~/rv-qa-box-pi" }.count == 1)
     }
 
     @Test func oneFolderSetAsideReadsAsOne() {

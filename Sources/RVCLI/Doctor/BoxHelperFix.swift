@@ -22,6 +22,24 @@ enum BoxHelperFix {
         #endif
     }
 
+    /// Project micro-VMs still on, each by its folder.
+    static func vmsOn(home: String?) -> [DoctorVMOn] {
+        #if os(macOS)
+        vmsOn(BoxHelperProbe.vmHolds() ?? [], home: home)
+        #else
+        []
+        #endif
+    }
+
+    static func vmsOn(_ holds: [BoxVMHold], home: String?) -> [DoctorVMOn] {
+        holds.compactMap { hold in
+            guard let workspace = hold.workspace else { return nil }
+            let place = place(workspace, home: home)
+            let inHome = place != DisplayedText.field(workspace) && place != "~"
+            return DoctorVMOn(place: place, path: inHome ? "~/" + place : DisplayedText.field(workspace), memoryMiB: hold.memoryMiB)
+        }
+    }
+
     /// The scan as doctor shows it: places home-relative, and the day a
     /// helper started when that is not today.
     static func view(

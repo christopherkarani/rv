@@ -349,6 +349,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// Running box helpers, when the caller probed for them. A stale one
     /// (an older rv's, still running) keeps every box from opening.
     public var boxHelpers: DoctorBoxHelpersView? = nil
+    /// Project micro-VMs still on, by folder (`rv-microvm hold`).
+    public var vmsOn: [DoctorVMOn] = []
     /// How fast rvd answers hooks and what hooks noted when it did not,
     /// when the caller timed it.
     public var speed: DoctorSpeedView? = nil
@@ -429,5 +431,20 @@ public struct DoctorViewModel: Equatable, Sendable {
             && lostHooks.isEmpty
             && (speed?.isHealthy ?? true)
             && checks.allSatisfy { $0.severity != .fail }
+    }
+}
+
+/// A project's micro-VM still on.
+public struct DoctorVMOn: Equatable, Sendable {
+    /// Its folder, home-relative (`rv-qa-box-pi`).
+    public var place: String
+    /// The folder as a command takes it (`~/rv-qa-box-pi`).
+    public var path: String
+    public var memoryMiB: Int?
+
+    public init(place: String, path: String, memoryMiB: Int? = nil) {
+        self.place = place
+        self.path = path
+        self.memoryMiB = memoryMiB
     }
 }

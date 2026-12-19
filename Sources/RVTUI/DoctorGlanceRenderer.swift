@@ -236,11 +236,20 @@ public struct DoctorGlanceRenderer: Sendable {
         lines.append(row("Rules", Self.noted(rules, model.checks, .rules)))
         var boxes: [String] = model.checks.filter { $0.row == .boxes }.compactMap(\.rowNote)
         // 19 Dec: boxes still on are named, so none is forgotten running.
+        // A box is on when a trusted helper or its micro-VM runs; the
+        // micro-VMs' memory is said, so none is forgotten running.
         let open = (model.boxHelpers?.helpers ?? []).filter { $0.facts.verdict.isStale == false }
-        if open.isEmpty == false {
-            let places = open.compactMap(\.place)
+        var places: [String] = []
+        for place in open.compactMap(\.place) + model.vmsOn.map(\.place) where places.contains(place) == false {
+            places.append(place)
+        }
+        let unnamed = open.filter { $0.place == nil }.count
+        let count = places.count + unnamed
+        if count > 0 {
             let named = places.prefix(2).joined(separator: ", ") + (places.count > 2 ? " +\(places.count - 2)" : "")
-            boxes.append((open.count == 1 ? "1 box open" : "\(open.count) boxes open") + (named.isEmpty ? "" : ": " + named))
+            let mib = model.vmsOn.compactMap(\.memoryMiB).reduce(0, +)
+            boxes.append((count == 1 ? "1 box on" : "\(count) boxes on") + (mib > 0 ? ", \(Self.memory(mib))" : "")
+                + (named.isEmpty ? "" : ": " + named))
         }
         if case .summary(let summary) = model.leftovers, summary.sessions > 0 {
             boxes.append(summary.sessions == 1 ? "1 box run never finished" : "\(summary.sessions) box runs never finished")
@@ -416,12 +425,50 @@ public struct DoctorGlanceRenderer: Sendable {
     /// Box leftovers: said even when rv isn't set up, which rv setup
     /// doesn't touch.
     static func leftoverFindings(_ model: DoctorViewModel) -> [Finding] {
-        guard case .summary(let summary) = model.leftovers else { return [] }
         let program = CommandVocabulary.program
+        guard case .summary(let summary) = model.leftovers else {
+            return vmsAlone(model).map { vmAloneFinding($0) }
+        }
         let hidden = summary.hiddenFolders.map { folder in
             Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers")
         }
-        return hidden + unfinishedFindings(summary.unfinished) + parkedFindings(summary.parked)
+        var unfinished = unfinishedFindings(summary.unfinished)
+        var vmFindings: [Finding] = []
+        // 19 Dec: a micro-VM left on with no helper (pid 30892, 7 h, an
+        // older rv's). Said under its folder's unfinished run when there is
+        // one, else on its own; rv box done ends it.
+        for vm in vmsAlone(model) {
+            let size = vm.memoryMiB.map { ", using up to \(Self.memory($0))," } ?? ""
+            let line = "Its micro-VM is still on\(size) with nobody in it."
+            if let index = summary.unfinished.firstIndex(where: { $0.place == vm.place && $0.blocked == false }) {
+                unfinished[index].body += BoxHelperWords.wrap(line + " Ending the run turns it off.", width: bodyWidth)
+            } else {
+                vmFindings.append(vmAloneFinding(vm))
+            }
+        }
+        return hidden + unfinished + vmFindings + parkedFindings(summary.parked)
+    }
+
+    /// `rv-qa-box-pi's box is still on with nobody in it`, and how to end it.
+    static func vmAloneFinding(_ vm: DoctorVMOn) -> Finding {
+        let size = vm.memoryMiB.map { ", using up to \(Self.memory($0))," } ?? ""
+        return Finding(
+            fail: false, what: "\(vm.place)'s box is still on with nobody in it", detail: nil,
+            fix: "\(CommandVocabulary.program) box done \(vm.path)",
+            body: BoxHelperWords.wrap("Its micro-VM is still on\(size) with nobody in it. Turn it off; its files stay:", width: bodyWidth))
+    }
+
+    /// Micro-VMs on whose folder no box helper holds: left on.
+    static func vmsAlone(_ model: DoctorViewModel) -> [DoctorVMOn] {
+        let held = Set((model.boxHelpers?.helpers ?? []).compactMap(\.place))
+        return model.vmsOn.filter { held.contains($0.place) == false }
+    }
+
+    /// `2 GB`, `1.5 GB`, `512 MB`.
+    static func memory(_ mib: Int) -> String {
+        guard mib >= 1024 else { return "\(mib) MB" }
+        let tenths = (mib * 10 + 512) / 1024
+        return tenths % 10 == 0 ? "\(tenths / 10) GB" : "\(tenths / 10).\(tenths % 10) GB"
     }
 
     /// Folders rv set aside for a box that is gone (N20): said once. Those

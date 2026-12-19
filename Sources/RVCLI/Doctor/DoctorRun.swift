@@ -24,6 +24,7 @@ struct DoctorEnvironment {
     var box: DoctorBoxView? = nil
     /// Running box helpers (`BoxHelperFix`). Nil where doctor does not probe.
     var boxHelpers: DoctorBoxHelpersView? = nil
+    var vmsOn: [DoctorVMOn] = []
     /// Proves each wired agent through its own hook (`DoctorHookEntrypoints`).
     /// Nil skips proofs; `proofs` holds what it found once `collect` ran it.
     var prove: (@Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult])? = nil
@@ -83,6 +84,7 @@ struct DoctorEnvironment {
             install: install,
             box: liveBox(environment: environment),
             boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
+            vmsOn: BoxHelperFix.vmsOn(home: home.rawValue),
             // The proof call keeps guarding under `rv observe on` (rvd, the
             // C hook and the wrappers check `rv_proof`), so it runs while
             // observing too; its stop stays out of the records.
@@ -406,6 +408,7 @@ enum DoctorRun {
         )
         model.box = environment.box
         model.boxHelpers = environment.boxHelpers
+        model.vmsOn = environment.vmsOn
         model.proofs = environment.proofs
         model.lostHooks = HookHost.setupSlotOrder.filter {
             environment.wiredMemory.contains($0) && snapshot.hosts.installation(for: $0).state == .missing
