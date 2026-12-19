@@ -64,50 +64,59 @@ struct ApprovalKeyRestoreTests {
         #expect(ApprovalKeyEnrollment.load(directory) == nil)
     }
 
-    @Test func aCheckedMACMatchesOnlyItsOwnPurposeFieldsAndKey() throws {
-        let directory = try Self.scratch()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let verifyKey = try #require(MCPSigner(key: [UInt8](repeating: 7, count: 32)))
-        let mac = String(repeating: "c", count: 64)
-        let tag = ApprovalVerifiedMACs.tag(verifyKey, candidate: mac, purpose: "mcp-json", fields: ["d1"])
-        #expect(ApprovalVerifiedMACs.contains(tag, configDirectory: directory) == false)
-        ApprovalVerifiedMACs.record(tag, configDirectory: directory)
-        #expect(ApprovalVerifiedMACs.contains(tag, configDirectory: directory))
-        #expect(ApprovalVerifiedMACs.contains(
-            ApprovalVerifiedMACs.tag(verifyKey, candidate: mac, purpose: "mcp-json", fields: ["d2"]),
-            configDirectory: directory) == false)
-        #expect(ApprovalVerifiedMACs.contains(
-            ApprovalVerifiedMACs.tag(verifyKey, candidate: mac, purpose: "grant", fields: ["d1"]),
-            configDirectory: directory) == false)
-        let otherKey = try #require(MCPSigner(key: [UInt8](repeating: 8, count: 32)))
-        #expect(ApprovalVerifiedMACs.contains(
-            ApprovalVerifiedMACs.tag(otherKey, candidate: mac, purpose: "mcp-json", fields: ["d1"]),
-            configDirectory: directory) == false)
-        // Field boundaries are part of the tag.
-        #expect(ApprovalVerifiedMACs.tag(verifyKey, candidate: mac, purpose: "a", fields: ["bc"])
-            != ApprovalVerifiedMACs.tag(verifyKey, candidate: mac, purpose: "ab", fields: ["c"]))
-        ApprovalVerifiedMACs.remove(directory)
-        #expect(ApprovalVerifiedMACs.contains(tag, configDirectory: directory) == false)
+    static let digestA = String(repeating: "a", count: 64)
+    static let digestB = String(repeating: "b", count: 64)
+    static let macA = String(repeating: "1", count: 64)
+    static let macB = String(repeating: "2", count: 64)
+    static let keyOne = String(repeating: "e", count: 64)
+    static let keyTwo = String(repeating: "f", count: 64)
+
+    @Test func onlyMCPJSONSignaturesAreKeptGrantsAndCodesAlwaysReadTheKey() {
+        #expect(ApprovalCheckedMACs.slot(.mcpJSON, [Self.digestA]) != nil)
+        for purpose in [MCPMACPurpose.grant, .code, .argumentKeys] {
+            #expect(ApprovalCheckedMACs.slot(purpose, ["x", Self.digestA]) == nil)
+            #expect(ApprovalCheckedMACs.recording(
+                Self.macA, purpose: purpose, fields: ["x", Self.digestA], keyID: Self.keyOne, in: nil) == nil)
+        }
+        #expect(ApprovalCheckedMACs.slot(.mcpJSON, []) == nil)
     }
 
-    @Test func linesWrittenByHandMatchNothingAndTheFileStaysBounded() throws {
-        let directory = try Self.scratch()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let verifyKey = try #require(MCPSigner(key: [UInt8](repeating: 7, count: 32)))
-        let forged = String(repeating: "0", count: 64)
-        try Data((forged + "\nnot-a-tag\n").utf8).write(to: ApprovalVerifiedMACs.url(directory))
-        chmod(ApprovalVerifiedMACs.url(directory).path, 0o600)
-        let tag = ApprovalVerifiedMACs.tag(verifyKey, candidate: forged, purpose: "mcp-json", fields: [])
-        #expect(ApprovalVerifiedMACs.contains(tag, configDirectory: directory) == false)
-        for index in 0..<(ApprovalVerifiedMACs.maximumEntries + 20) {
-            ApprovalVerifiedMACs.record(
-                ApprovalVerifiedMACs.tag(verifyKey, candidate: "\(index)", purpose: "p", fields: []), configDirectory: directory)
-        }
-        #expect(ApprovalVerifiedMACs.entries(directory).count == ApprovalVerifiedMACs.maximumEntries)
-        let newest = ApprovalVerifiedMACs.tag(
-            verifyKey, candidate: "\(ApprovalVerifiedMACs.maximumEntries + 19)", purpose: "p", fields: [])
-        #expect(ApprovalVerifiedMACs.contains(newest, configDirectory: directory))
-        #expect(ApprovalVerifiedMACs.contains(
-            ApprovalVerifiedMACs.tag(verifyKey, candidate: "0", purpose: "p", fields: []), configDirectory: directory) == false)
+    @Test func theNewestSignatureMatchesAndAnOlderOnePutBackDoesNot() throws {
+        let first = try #require(ApprovalCheckedMACs.recording(
+            Self.macA, purpose: .mcpJSON, fields: [Self.digestA], keyID: Self.keyOne, in: nil))
+        #expect(ApprovalCheckedMACs.matches(first, candidate: Self.macA, purpose: .mcpJSON, fields: [Self.digestA]))
+        // Same slot, different digest: not this signature.
+        #expect(ApprovalCheckedMACs.matches(first, candidate: Self.macA, purpose: .mcpJSON, fields: [Self.digestB]) == false)
+        let second = try #require(ApprovalCheckedMACs.recording(
+            Self.macB, purpose: .mcpJSON, fields: [Self.digestB], keyID: Self.keyOne, in: first))
+        #expect(ApprovalCheckedMACs.matches(second, candidate: Self.macB, purpose: .mcpJSON, fields: [Self.digestB]))
+        // mcp.json signed earlier and restored: it asks again.
+        #expect(ApprovalCheckedMACs.matches(second, candidate: Self.macA, purpose: .mcpJSON, fields: [Self.digestA]) == false)
+        // Tool pins (domain + digest) keep their own slot.
+        let pins = try #require(ApprovalCheckedMACs.recording(
+            Self.macA, purpose: .mcpJSON, fields: ["tool-pins", Self.digestA], keyID: Self.keyOne, in: second))
+        #expect(ApprovalCheckedMACs.matches(pins, candidate: Self.macB, purpose: .mcpJSON, fields: [Self.digestB]))
+        #expect(ApprovalCheckedMACs.matches(pins, candidate: Self.macA, purpose: .mcpJSON, fields: ["tool-pins", Self.digestA]))
+        #expect(ApprovalCheckedMACs.recording(
+            Self.macA, purpose: .mcpJSON, fields: ["tool-pins", Self.digestA], keyID: Self.keyOne, in: pins) == nil)
+    }
+
+    @Test func aDifferentKeyStartsTheStoreOver() throws {
+        let old = try #require(ApprovalCheckedMACs.recording(
+            Self.macA, purpose: .mcpJSON, fields: [Self.digestA], keyID: Self.keyOne, in: nil))
+        let fresh = try #require(ApprovalCheckedMACs.recording(
+            Self.macB, purpose: .mcpJSON, fields: ["tool-pins", Self.digestB], keyID: Self.keyTwo, in: old))
+        #expect(fresh.keyID == Self.keyTwo)
+        #expect(ApprovalCheckedMACs.matches(fresh, candidate: Self.macA, purpose: .mcpJSON, fields: [Self.digestA]) == false)
+    }
+
+    @Test func theStoreRoundTripsAndRefusesAnythingMalformed() throws {
+        let store = try #require(ApprovalCheckedMACs.recording(
+            Self.macA, purpose: .mcpJSON, fields: [Self.digestA], keyID: Self.keyOne, in: nil))
+        #expect(ApprovalCheckedMACs.decode(ApprovalCheckedMACs.encode(store)) == store)
+        #expect(ApprovalCheckedMACs.decode(nil) == nil)
+        #expect(ApprovalCheckedMACs.decode(Data("key short\n".utf8)) == nil)
+        #expect(ApprovalCheckedMACs.decode(Data("key \(Self.keyOne)\nnot an entry\n".utf8)) == nil)
+        #expect(ApprovalCheckedMACs.matches(nil, candidate: Self.macA, purpose: .mcpJSON, fields: [Self.digestA]) == false)
     }
 }

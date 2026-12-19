@@ -256,56 +256,84 @@ extension ApprovalKeyAccess {
     }
 }
 
-/// MACs the custodian has already checked or made with the approvals key,
-/// so checking one again does not need the person present. Verifying is
-/// not an approval: it only answers whether a MAC the caller already holds
-/// is rv's. Before this, every verify read the user-presence key, so every
-/// box start and every `rv mcp serve` asked for Touch ID just to check
-/// mcp.json's signature.
+/// The newest mcp.json and tool-pin signatures the custodian made or
+/// checked with the approvals key, so checking the same one again does not
+/// need the person present. Checking is not approving: it only answers
+/// whether a signature the caller already holds is rv's. Before this,
+/// every check read the user-presence key, so every box start and every
+/// `rv mcp serve` asked for Touch ID just to check mcp.json.
 ///
-/// Each entry is a tag, HMAC(V, purpose, fields, MAC), under a second key V
-/// that has no user-presence rule but lives only in the custodian's own
-/// keychain access group (no other program can read it). The custodian
-/// writes a tag only right after the presence key itself made or checked
-/// that MAC. The tag file is on disk: anyone can delete it (the next check
-/// asks again) or add lines (they match nothing without V).
-enum ApprovalVerifiedMACs {
-    static let fileName = "approvals.verified"
-    static let maximumEntries = 512
-    static let tagPurpose = "rv.verified-mac"
-    private static let lock = Mutex(())
+/// Only `.mcpJSON` (mcp.json and the tool pins). Grants, codes and argument
+/// keys are used up or bound to one request and always read the key.
+/// One entry per slot (the purpose and every field but the digest), so an
+/// older signed file put back by someone else is not the newest and asks
+/// again. The store is a keychain item in the custodian's own access
+/// group (no other program reads or writes it), written only right after
+/// the presence key made or checked that signature. `keyID` names the key
+/// the entries were made with; a different key starts the store over.
+enum ApprovalCheckedMACs {
+    static let cachedPurposes: Set<MCPMACPurpose> = [.mcpJSON]
+    static let maximumEntries = 64
 
-    static func url(_ configDirectory: URL) -> URL {
-        configDirectory.appendingPathComponent(fileName, isDirectory: false)
+    struct Store: Equatable {
+        var keyID: String
+        var entries: [String: String]
     }
 
-    static func tag(_ verifyKey: MCPSigner, candidate: String, purpose: String, fields: [String]) -> String {
-        verifyKey.mac(tagPurpose, [purpose, candidate] + fields)
+    static func keyID(_ signer: MCPSigner) -> String {
+        signer.mac("rv.approvals-key-id", [])
     }
 
-    static func entries(_ configDirectory: URL) -> [String] {
-        guard case .success(let data?) = OwnerOnlyFile.read(url(configDirectory), maximumBytes: (maximumEntries + 1) * 65),
-            let text = String(data: data, encoding: .utf8)
-        else { return [] }
-        return text.split(separator: "\n").map(String.init).filter { $0.count == 64 }
-    }
-
-    static func contains(_ tag: String, configDirectory: URL) -> Bool {
-        entries(configDirectory).contains { ApprovalKeyMAC.equal($0, tag) }
-    }
-
-    static func record(_ tag: String, configDirectory: URL) {
-        lock.withLock { _ in
-            var kept = entries(configDirectory)
-            guard kept.contains(where: { ApprovalKeyMAC.equal($0, tag) }) == false else { return }
-            kept.append(tag)
-            if kept.count > maximumEntries { kept.removeFirst(kept.count - maximumEntries) }
-            _ = OwnerOnlyFile.write(Data((kept.joined(separator: "\n") + "\n").utf8), to: url(configDirectory))
+    /// Nil for purposes that are never cached, or no digest to keep apart.
+    static func slot(_ purpose: MCPMACPurpose, _ fields: [String]) -> String? {
+        guard cachedPurposes.contains(purpose), fields.isEmpty == false else { return nil }
+        var message: [UInt8] = []
+        for field in [purpose.rawValue] + fields.dropLast() {
+            let bytes = Array(field.utf8)
+            var length = UInt64(bytes.count).bigEndian
+            withUnsafeBytes(of: &length) { message += $0 }
+            message += bytes
         }
+        return RVDigest.sha256Hex(message)
     }
 
-    static func remove(_ configDirectory: URL) {
-        lock.withLock { _ in _ = unlink(url(configDirectory).path) }
+    static func encode(_ store: Store) -> Data {
+        let lines = ["key \(store.keyID)"] + store.entries.keys.sorted().map { "\($0) \(store.entries[$0] ?? "")" }
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
+    }
+
+    static func decode(_ data: Data?) -> Store? {
+        guard let data, let text = String(data: data, encoding: .utf8) else { return nil }
+        var lines = text.split(separator: "\n").map(String.init)
+        guard lines.isEmpty == false, lines[0].hasPrefix("key ") else { return nil }
+        let keyID = String(lines.removeFirst().dropFirst(4))
+        guard keyID.count == 64 else { return nil }
+        var entries: [String: String] = [:]
+        for line in lines {
+            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+            guard parts.count == 2, parts[0].count == 64, parts[1].count == 64 else { return nil }
+            entries[parts[0]] = parts[1]
+        }
+        return Store(keyID: keyID, entries: entries)
+    }
+
+    /// True only when `candidate` is the newest signature kept for its slot.
+    static func matches(_ store: Store?, candidate: String, purpose: MCPMACPurpose, fields: [String]) -> Bool {
+        guard let store, let slot = slot(purpose, fields), let kept = store.entries[slot] else { return false }
+        return ApprovalKeyMAC.equal(kept, candidate)
+    }
+
+    /// `store` with `mac` as the newest for its slot, made with `keyID`.
+    /// Nil when the purpose is never cached or nothing changes.
+    static func recording(
+        _ mac: String, purpose: MCPMACPurpose, fields: [String], keyID: String, in store: Store?
+    ) -> Store? {
+        guard let slot = slot(purpose, fields), mac.count == 64, keyID.count == 64 else { return nil }
+        var next = (store?.keyID == keyID ? store : nil) ?? Store(keyID: keyID, entries: [:])
+        guard next.entries[slot] != mac || next != store else { return nil }
+        next.entries[slot] = mac
+        if next.entries.count > maximumEntries { next.entries = [slot: mac] }
+        return next
     }
 }
 
@@ -428,7 +456,7 @@ enum ApprovalKeychain {
     }
 
     /// The seal key from the data-protection item. A missing or non-presence
-    /// item is `.absent` (not a seal). A cancelled prompt is `.failed`.
+    /// item is `.absent` (not a seal). A cancelled prompt is `.cancelled`.
     private static func copyAnchor() -> AnchorCopy {
         switch copyProtectedItem(account: MCPApprovalKeyIdentity.anchorAccount) {
         case .absent:
@@ -462,12 +490,12 @@ enum ApprovalKeychain {
         let status = SecItemCopyMatching(readQuery(account: account, accessGroup: liveAccessGroup) as CFDictionary, &result)
         if status == errSecItemNotFound { return .absent }
         if status == errSecUserCanceled { return .cancelled }
-        guard status == errSecSuccess, let result else { return .failed }
         #if canImport(LocalAuthentication)
         // The context is authenticated from here on, whatever is done with
         // the item: start the reuse window now, not when the sheet opened.
-        authWindow.authenticated()
+        if status == errSecSuccess { authWindow.authenticated() }
         #endif
+        guard status == errSecSuccess, let result else { return .failed }
         let attributes: [String: Any]
         if let dict = result as? [String: Any] {
             attributes = dict
@@ -514,8 +542,7 @@ enum ApprovalKeychain {
         deleteProtectedItem(account: MCPApprovalKeyIdentity.anchorAccount)
         ApprovalKeyAnchor.remove(configDirectory)
         // A new key: nothing checked under the old one stays checked.
-        deleteVerifyKey()
-        ApprovalVerifiedMACs.remove(configDirectory)
+        guard deleteChecked() else { return nil }
         let raw = newKeyBytes()
         let anchor = newKeyBytes()
         guard protectedStoreEnabled, let accessGroup = liveAccessGroup,
@@ -653,7 +680,7 @@ enum ApprovalKeychain {
     /// 3-7 times. The silent ACL probe deliberately never uses this
     /// context, so presence detection is unchanged. An evaluated
     /// LAContext stays authenticated until invalidated, so the window is
-    /// enforced here: `authReuseDuration` after the context is first used
+    /// enforced here: `authReuseDuration` after the person first answers for it
     /// it is invalidated and replaced, and `resetAuthContext()` ends it
     /// early. The window is process-wide, not per-client: callers are
     /// only the pinned CLI peer, but any of its operations inside the
@@ -713,77 +740,67 @@ enum ApprovalKeychain {
 }
 
 extension ApprovalKeychain {
-    /// The custodian-only key behind `ApprovalVerifiedMACs`. No user
-    /// presence: it is read silently. It lives in the same access group as
-    /// the approvals key, this device only, so only this custodian can read it.
-    static let verifyKeyAccount = "verify-key"
+    /// The keychain item behind `ApprovalCheckedMACs`. No user presence
+    /// (read silently), this device only, in the approvals access group.
+    static let checkedAccount = "checked-macs"
 
-    static func verifyKeyQuery(accessGroup: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: MCPApprovalKeyIdentity.keychainService,
-            kSecAttrAccount as String: verifyKeyAccount,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecAttrAccessGroup as String: accessGroup,
-        ]
-    }
-
-    /// Nil when it is missing or cannot be read without asking.
-    static func readVerifyKey() -> MCPSigner? {
+    static func readChecked() -> ApprovalCheckedMACs.Store? {
         guard let accessGroup = liveAccessGroup else { return nil }
-        var query = verifyKeyQuery(accessGroup: accessGroup)
+        var query = deleteQuery(account: checkedAccount, accessGroup: accessGroup)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         query[kSecUseAuthenticationUI as String] = kSecUseAuthenticationUIFail
         var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-            let data = result as? Data, let text = String(data: data, encoding: .utf8),
-            let key = MCPHex.decode(Array(text.utf8))
-        else { return nil }
-        return MCPSigner(key: key)
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return nil }
+        return ApprovalCheckedMACs.decode(result as? Data)
     }
 
-    /// Only after the approvals key was just read with the person present.
-    static func verifyKeyAfterPresence() -> MCPSigner? {
-        if let key = readVerifyKey() { return key }
-        guard let accessGroup = liveAccessGroup else { return nil }
-        let raw = newKeyBytes()
-        var add = verifyKeyQuery(accessGroup: accessGroup)
-        add[kSecValueData as String] = Data(MCPHex.encode(raw).utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { return nil }
-        return readVerifyKey()
-    }
-
-    static func deleteVerifyKey() {
+    static func writeChecked(_ store: ApprovalCheckedMACs.Store) {
         guard let accessGroup = liveAccessGroup else { return }
-        SecItemDelete(verifyKeyQuery(accessGroup: accessGroup) as CFDictionary)
+        let match = deleteQuery(account: checkedAccount, accessGroup: accessGroup)
+        let data = ApprovalCheckedMACs.encode(store)
+        let update = [kSecValueData as String: data] as CFDictionary
+        if SecItemUpdate(match as CFDictionary, update) == errSecItemNotFound {
+            var add = match
+            add[kSecValueData as String] = data
+            add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            SecItemAdd(add as CFDictionary, nil)
+        }
     }
 
-    /// True when this MAC was made or checked with the approvals key before,
-    /// and that key is still the enrolled one. Never asks.
-    static func checkedBefore(
-        _ candidate: String, purpose: MCPMACPurpose, fields: [String], configDirectory: URL
-    ) -> Bool {
-        guard keyStatus(configDirectory: configDirectory) == .enrolled, let verifyKey = readVerifyKey() else { return false }
-        let tag = ApprovalVerifiedMACs.tag(verifyKey, candidate: candidate, purpose: purpose.rawValue, fields: fields)
-        return ApprovalVerifiedMACs.contains(tag, configDirectory: configDirectory)
+    /// False when the store could not be removed: a new key must not start
+    /// next to signatures checked under the old one.
+    static func deleteChecked() -> Bool {
+        guard let accessGroup = liveAccessGroup else { return true }
+        let status = SecItemDelete(deleteQuery(account: checkedAccount, accessGroup: accessGroup) as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
+    }
+
+    /// Never asks. True only for the newest kept mcp.json/pin signature.
+    static func checkedBefore(_ candidate: String, purpose: MCPMACPurpose, fields: [String], configDirectory: URL) -> Bool {
+        guard ApprovalCheckedMACs.slot(purpose, fields) != nil,
+            keyStatus(configDirectory: configDirectory) == .enrolled
+        else { return false }
+        return ApprovalCheckedMACs.matches(readChecked(), candidate: candidate, purpose: purpose, fields: fields)
     }
 
     /// Call only right after `signer` (the presence key) made or checked `mac`.
-    static func rememberChecked(_ mac: String, purpose: MCPMACPurpose, fields: [String], configDirectory: URL) {
-        guard let verifyKey = verifyKeyAfterPresence() else { return }
-        let tag = ApprovalVerifiedMACs.tag(verifyKey, candidate: mac, purpose: purpose.rawValue, fields: fields)
-        ApprovalVerifiedMACs.record(tag, configDirectory: configDirectory)
+    static func rememberChecked(_ mac: String, signer: MCPSigner, purpose: MCPMACPurpose, fields: [String]) {
+        guard ApprovalCheckedMACs.slot(purpose, fields) != nil,
+            let next = ApprovalCheckedMACs.recording(
+                mac, purpose: purpose, fields: fields, keyID: ApprovalCheckedMACs.keyID(signer), in: readChecked())
+        else { return }
+        writeChecked(next)
     }
 }
 
 extension MCPApprovalSigning {
     /// Custodian-side signing over the data-protection keychain item.
     /// Making a MAC reads the item fresh (one user-presence prompt per
-    /// operation, shared inside the reuse window). Checking a MAC the
-    /// custodian already made or checked does not ask
-    /// (`ApprovalVerifiedMACs`); any other check reads the item as before.
+    /// operation, shared inside the reuse window). Checking the newest
+    /// mcp.json or tool-pin signature the custodian already made or checked
+    /// does not ask (`ApprovalCheckedMACs`); any other check reads the item
+    /// as before.
     /// `status` never prompts. Key bytes exist only inside this adapter's
     /// signer loads, and this adapter exists only in the custodian —
     /// clients never link it.
@@ -803,7 +820,7 @@ extension MCPApprovalSigning {
             mac: { purpose, fields, createIfMissing in
                 guard let signer = createIfMissing ? loadOrCreate() : load() else { return nil }
                 let mac = signer.mac(purpose.rawValue, fields)
-                ApprovalKeychain.rememberChecked(mac, purpose: purpose, fields: fields, configDirectory: configDirectory)
+                ApprovalKeychain.rememberChecked(mac, signer: signer, purpose: purpose, fields: fields)
                 return mac
             },
             verify: { candidate, purpose, fields in
@@ -814,7 +831,7 @@ extension MCPApprovalSigning {
                 }
                 guard let signer = load() else { return .noKey }
                 guard signer.verify(candidate, purpose.rawValue, fields), let candidate else { return .forged }
-                ApprovalKeychain.rememberChecked(candidate, purpose: purpose, fields: fields, configDirectory: configDirectory)
+                ApprovalKeychain.rememberChecked(candidate, signer: signer, purpose: purpose, fields: fields)
                 return .valid
             },
             beginFreshAuth: { ApprovalKeychain.resetAuthContext() })
@@ -829,8 +846,14 @@ extension MCPApprovalSigning {
 final class AuthContextWindow: Sendable {
     private struct State {
         var context: LAContext
+        /// When the person first authenticated with this context.
         var firstUsed: ContinuousClock.Instant?
+        /// When it was first handed out: a context nobody marked
+        /// authenticated is still replaced after `unansweredLimit`.
+        var handedOut: ContinuousClock.Instant?
     }
+
+    static let unansweredLimit: Duration = .seconds(300)
 
     private let duration: Duration
     private let now: @Sendable () -> ContinuousClock.Instant
@@ -845,10 +868,13 @@ final class AuthContextWindow: Sendable {
     func current() -> LAContext {
         state.withLock { state in
             let instant = now()
-            if let firstUsed = state.firstUsed, instant - firstUsed >= duration {
+            let expired = state.firstUsed.map { instant - $0 >= duration }
+                ?? state.handedOut.map { instant - $0 >= Self.unansweredLimit } ?? false
+            if expired {
                 state.context.invalidate()
                 state = State(context: Self.makeContext(duration), firstUsed: nil)
             }
+            if state.handedOut == nil { state.handedOut = instant }
             return state.context
         }
     }

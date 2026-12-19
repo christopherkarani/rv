@@ -71,6 +71,16 @@ struct AuthContextWindowTests {
         #expect(window.current() !== first)
     }
 
+    @Test func aContextNobodyAnsweredIsStillReplacedInTime() {
+        let clock = Clock()
+        let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })
+        let first = window.current()
+        clock.advance(.seconds(299))
+        #expect(window.current() === first)
+        clock.advance(.seconds(1))
+        #expect(window.current() !== first)
+    }
+
     @Test func resetEndsTheWindowEarly() {
         let clock = Clock()
         let window = AuthContextWindow(duration: .seconds(30), now: { clock.now })
