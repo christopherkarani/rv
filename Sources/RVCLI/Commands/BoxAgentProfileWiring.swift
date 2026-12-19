@@ -24,6 +24,14 @@ enum BoxAgentProfileWiring: Equatable {
     /// out (or git for a project with no GitHub remote) leaves it, so the
     /// lease never names a gone secret. Anything else in it stays.
     case replace(RuntimeResourceProfile)
+    /// No profile serves the agent here, and one rv made for another
+    /// folder stages exactly these secrets: this folder joins it, so
+    /// folders share a profile instead of filling the store's 32.
+    case join(profileID: String, project: String)
+    /// This folder shares an rv-made profile whose secrets would change for
+    /// it: it leaves that profile (the other folders keep theirs), then
+    /// joins or creates one of its own.
+    indirect case leave(profileID: String, project: String, then: BoxAgentProfileWiring)
 
     /// The secrets a box launch of `agent` should lease, of those rv holds
     /// with gateway delivery: its login, then git when the project has a
@@ -79,21 +87,89 @@ enum BoxAgentProfileWiring: Equatable {
             guard kept != profile.secrets || added.isEmpty == false else { return .none }
             var updated = profile
             updated.secrets = kept + added
-            return .replace(updated)
+            guard profile.projects.count > 1, profile.projects.contains(project) else { return .replace(updated) }
+            return .leave(
+                profileID: profile.id, project: project,
+                then: placement(agent: word, project: project, secrets: updated.secrets, policy: policy, leaving: profile.id))
         case .success(let profile?):
             let missing = fitting(held, into: profile).filter { profile.secrets.contains($0) == false }
             let room = Array(missing.prefix(max(0, maximumSecrets - profile.secrets.count)))
             return room.isEmpty ? .none : .attach(profileID: profile.id, secrets: room)
         case .success(nil):
             guard held.isEmpty == false else { return .none }
-            var marks = [word]
-            let program = BoxAgentFrontDoor.executableName(word)
-            if marks.contains(program) == false { marks.append(program) }
-            return .create(RuntimeResourceProfile(
-                id: BoxPlan.freeProfileID("box-\(program)", policy: policy), projects: [project], agents: marks,
-                secrets: Array(held.prefix(maximumSecrets)), managedBy: RuntimeResourceProfile.managedByRV))
+            return placement(agent: word, project: project, secrets: Array(held.prefix(maximumSecrets)), policy: policy)
         }
     }
+
+    /// Where a folder with no profile goes: into an rv-made profile for the
+    /// same agent that stages the same secrets and has room, else a new one.
+    static func placement(
+        agent word: String, project: String, secrets: [String], policy: RuntimeResourcePolicy, leaving: String? = nil
+    ) -> BoxAgentProfileWiring {
+        var marks = [word]
+        let program = BoxAgentFrontDoor.executableName(word)
+        if marks.contains(program) == false { marks.append(program) }
+        if let shared = policy.profiles.first(where: { profile in
+            profile.id != leaving && isBare(profile) && Set(profile.agents) == Set(marks) && Set(profile.secrets) == Set(secrets)
+                && profile.projects.count < maximumProjects
+        }) {
+            return .join(profileID: shared.id, project: project)
+        }
+        return .create(RuntimeResourceProfile(
+            id: BoxPlan.freeProfileID("box-\(program)", policy: policy), projects: [project], agents: marks,
+            secrets: secrets, managedBy: RuntimeResourceProfile.managedByRV))
+    }
+
+    /// The store's caps (`RuntimeResourcePolicyStore`): profiles in the
+    /// file, folders in one profile.
+    static let maximumProfiles = 32
+    static let maximumProjects = 32
+
+    /// An rv-made profile that holds only folders, agent marks and secrets
+    /// (what the front door writes), so folders can share it.
+    static func isBare(_ profile: RuntimeResourceProfile) -> Bool {
+        madeByRV(profile)
+            && profile == RuntimeResourceProfile(
+                id: profile.id, projects: profile.projects, agents: profile.agents, secrets: profile.secrets,
+                managedBy: profile.managedBy)
+    }
+
+    /// `policy` with room made the only safe way: rv-made profiles forget
+    /// folders that are gone (one left with none goes), and bare ones for
+    /// the same agent and secrets merge into the first of them. Profiles
+    /// the user wrote are never touched.
+    static func compacted(_ policy: RuntimeResourcePolicy, exists: (String) -> Bool) -> RuntimeResourcePolicy {
+        var profiles: [RuntimeResourceProfile] = []
+        for var profile in policy.profiles {
+            if profile.id == policy.defaultProfile {
+                profiles.append(profile)
+                continue
+            }
+            if madeByRV(profile) {
+                profile.projects = profile.projects.filter(exists)
+                if profile.projects.isEmpty { continue }
+            }
+            if isBare(profile),
+                let index = profiles.firstIndex(where: { kept in
+                    kept.id != policy.defaultProfile && isBare(kept) && Set(kept.agents) == Set(profile.agents) && Set(kept.secrets) == Set(profile.secrets)
+                        && kept.projects.count < maximumProjects
+                })
+            {
+                let room = maximumProjects - profiles[index].projects.count
+                let moving = profile.projects.filter { profiles[index].projects.contains($0) == false }
+                profiles[index].projects += moving.prefix(room)
+                profile.projects = Array(moving.dropFirst(room))
+                if profile.projects.isEmpty { continue }
+            }
+            profiles.append(profile)
+        }
+        var updated = policy
+        updated.profiles = profiles
+        return updated
+    }
+
+    static let tooManyProfiles =
+        "too many box profiles in runtime-resources.json (\(maximumProfiles) is the limit, and rv could not free one)"
 
     /// A profile stages at most this many secrets (`RuntimeResourcePolicyStore`).
     static let maximumSecrets = 16
@@ -127,11 +203,18 @@ enum BoxAgentProfileWiring: Equatable {
                 : "rv: profile \(DisplayedText.field(profile.id)) now stages \(profile.secrets.joined(separator: ", ")) as placeholders"
         case .create(let profile):
             "rv: added profile \(DisplayedText.field(profile.id)) for this project: \(profile.secrets.joined(separator: ", ")) as placeholders"
+        case .join(let id, _):
+            "rv: profile \(DisplayedText.field(id)) now serves this project too"
+        case .leave(_, _, let then):
+            then.line
         }
     }
 
-    /// Writes the change to runtime-resources.json.
-    func apply(configDirectory: URL) -> Result<Void, CommandFailure> {
+    /// Writes the change to runtime-resources.json. `exists`: whether a
+    /// folder is still there (room is made only when the file is full).
+    func apply(
+        configDirectory: URL, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> Result<Void, CommandFailure> {
         switch self {
         case .none:
             return .success(())
@@ -143,7 +226,37 @@ enum BoxAgentProfileWiring: Equatable {
             }
             return .success(())
         case .create(let profile):
-            return InitRun.writeProfile(profile, configDirectory: configDirectory)
+            return Self.update(configDirectory) { policy in
+                var updated = policy
+                if updated.profiles.count >= Self.maximumProfiles { updated = Self.compacted(updated, exists: exists) }
+                guard updated.profiles.count < Self.maximumProfiles else { return .failure(CommandFailure(Self.tooManyProfiles)) }
+                var added = profile
+                if updated.profiles.contains(where: { $0.id == profile.id }) {
+                    added.id = BoxPlan.freeProfileID(profile.id, policy: updated)
+                }
+                updated.profiles.append(added)
+                return .success(updated)
+            }
+        case .join(let id, let project):
+            return Self.update(configDirectory) { policy in
+                var updated = policy
+                guard let index = updated.profiles.firstIndex(where: { $0.id == id }),
+                    updated.profiles[index].projects.count < Self.maximumProjects
+                else { return .failure(CommandFailure("profile \(DisplayedText.field(id)) changed while rv was adding this folder; run it again")) }
+                if updated.profiles[index].projects.contains(project) == false { updated.profiles[index].projects.append(project) }
+                return .success(updated)
+            }
+        case .leave(let id, let project, let then):
+            let left = Self.update(configDirectory) { policy in
+                var updated = policy
+                if let index = updated.profiles.firstIndex(where: { $0.id == id }) {
+                    updated.profiles[index].projects.removeAll { $0 == project }
+                    if updated.profiles[index].projects.isEmpty { updated.profiles.remove(at: index) }
+                }
+                return .success(updated)
+            }
+            if case .failure = left { return left }
+            return then.apply(configDirectory: configDirectory, exists: exists)
         case .replace(let profile):
             let policy: RuntimeResourcePolicy
             switch RuntimeResourcePolicyStore.load(from: configDirectory) {
@@ -153,6 +266,25 @@ enum BoxAgentProfileWiring: Equatable {
             guard let index = policy.profiles.firstIndex(where: { $0.id == profile.id }) else { return .success(()) }
             var updated = policy
             updated.profiles[index] = profile
+            return RuntimeResourcePolicyFile.write(updated, configDirectory: configDirectory)
+                .map { _ in () }.mapError { CommandFailure(RuntimeResourcePolicyFile.message($0)) }
+        }
+    }
+}
+
+extension BoxAgentProfileWiring {
+    /// Loads runtime-resources.json, changes it, and writes it back.
+    static func update(
+        _ configDirectory: URL, _ change: (RuntimeResourcePolicy) -> Result<RuntimeResourcePolicy, CommandFailure>
+    ) -> Result<Void, CommandFailure> {
+        let policy: RuntimeResourcePolicy
+        switch RuntimeResourcePolicyStore.load(from: configDirectory) {
+        case .failure(let error): return .failure(CommandFailure(RuntimeResourcePolicyFile.message(error)))
+        case .success(let loaded): policy = loaded
+        }
+        switch change(policy) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let updated):
             return RuntimeResourcePolicyFile.write(updated, configDirectory: configDirectory)
                 .map { _ in () }.mapError { CommandFailure(RuntimeResourcePolicyFile.message($0)) }
         }
