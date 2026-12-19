@@ -638,7 +638,7 @@ struct BoxListTests {
             == "◆ rv · no boxes · boxes run on macOS only today\n")
     }
 
-    @Test("boxes newest first, one line each, the fix last")
+    @Test("open boxes first with what runs in them, then the rest newest first, the fix last")
     func rows() {
         let app = UUID(), site = UUID(), stuck = UUID()
         let boxes = [
@@ -650,8 +650,9 @@ struct BoxListTests {
                        lastActive: Date(timeIntervalSince1970: 1_763_337_600)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc) == """
-            ◆ rv · 3 boxes
-              ✓ ~/code/app    open · cage · vm · Nov 22
+            ◆ 1 box running · 2.1 GB
+              ~/code/app   no agent rv can name   2.1 GB
+              end one: cd there && rv box done · end all: rv box done --all
               ◐ ~/code/site   never finished · cage · Nov 19 · rv workspace start --workspace ~/code/site
               ✕ /tmp/try      blocked · Nov 17 · rv workspace status --workspace /tmp/try
 
