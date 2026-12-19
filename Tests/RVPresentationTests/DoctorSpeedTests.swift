@@ -56,17 +56,14 @@ struct DoctorSpeedTests {
         let view = DoctorSpeedView(
             timing: DoctorSpeedTiming(answeredMs: [9], sent: 1), missesToday: misses, recentMiss: true)
         let findings = view.findings
-        #expect(findings.map(\.what) == [
-            "rvd was too slow 3 times today, so 3 agent commands were stopped",
-            "rvd wasn't running once today, so 1 agent command was stopped",
-        ])
-        #expect(findings[0].body == ["at 14:40, 14:41 and 14:52 · the slowest waited 8.4s"])
+        #expect(findings.map(\.what) == ["rvd missed 4 agent commands today, so they were stopped"])
+        #expect(findings[0].body == ["3 too slow, 1 not running · last at 15:10"])
         #expect(findings.allSatisfy { $0.fail })
         #expect(view.isHealthy == false)
         #expect(view.repair == .restart)
         // Hours ago and fast now: shown, but it needs no one.
         let old = DoctorSpeedView(timing: DoctorSpeedTiming(answeredMs: [9], sent: 1), missesToday: misses)
-        #expect(old.findings.allSatisfy { $0.fail == false })
+        #expect(old.findings.isEmpty)
         #expect(old.isHealthy)
         #expect(old.repair == nil)
     }

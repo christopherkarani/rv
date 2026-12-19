@@ -40,4 +40,32 @@ struct ParkedSavedFolderTests {
         #expect(ParkedSavedFolder.imageToken("rv-inode-.sparseimage") == nil)
         #expect(ParkedSavedFolder.imageToken("other.sparseimage") == nil)
     }
+
+    /// 19 Dec: the old name is only ever a sibling with an ordinary name.
+    @Test func theOldNameIsASiblingOnly() {
+        let saved = "/Users/c/.rv-saved-2E52"
+        #expect(ParkedSavedFolder.original(saved: saved, recorded: "/Users/c/rv_test", marker: nil) == "/Users/c/rv_test")
+        #expect(ParkedSavedFolder.original(saved: saved, recorded: nil, marker: "/Users/c/site\n") == "/Users/c/site")
+        #expect(ParkedSavedFolder.original(saved: saved, recorded: "/Users/c/a", marker: "/Users/c/b") == "/Users/c/a")
+        #expect(ParkedSavedFolder.original(saved: saved, recorded: "/Users/other/rv_test", marker: nil) == nil)
+        #expect(ParkedSavedFolder.original(saved: saved, recorded: "/Users/c/x/../../etc", marker: nil) == nil)
+        #expect(ParkedSavedFolder.original(saved: saved, recorded: "/Users/c/.rv-saved-99", marker: nil) == nil)
+        #expect(ParkedSavedFolder.original(saved: saved, recorded: "", marker: nil) == nil)
+    }
+
+    @Test func aFreeOldNameIsMarked() {
+        let found = ParkedSavedFolder.find(
+            listing: ["/Users/c": [".rv-saved-A", ".rv-saved-B", ".rv-saved-C"]], claimedTokens: [],
+            isDirectory: { _ in true }, modified: { _ in nil },
+            original: { path in
+                switch path {
+                case "/Users/c/.rv-saved-A": "/Users/c/a"
+                case "/Users/c/.rv-saved-B": "/Users/c/b"
+                default: nil
+                }
+            },
+            exists: { $0 == "/Users/c/b" })
+        #expect(found.map(\.originalFree) == [true, false, false])
+        #expect(found.map(\.original) == ["/Users/c/a", "/Users/c/b", nil])
+    }
 }

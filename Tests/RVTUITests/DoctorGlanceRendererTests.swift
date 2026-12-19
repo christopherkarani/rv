@@ -146,7 +146,11 @@ struct DoctorGlanceBoxHelperTests {
         let model = Self.model(.checked([Self.helper(33257, place: "rv_test", since: "11 Dec", attached: true)], unreadable: 0))
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.3.2").render(model, palette: colorOffPalette)
         #expect(lines[1] == "✕ rv_test's box can't open · 1 thing needs you")
-        #expect(lines.contains("  Boxes     can't open in rv_test · 1 helper from an older rv"))
+        #expect(lines.contains("  Boxes     rv_test's box can't open · other folders can · 1 helper from an older rv"))
+        let palette = Palette(for: ColorCapability(colorsEnabled: true))
+        let colored = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: palette)
+        #expect(colored.contains { $0.contains(Ink(palette).warn("rv_test's box can't open")) })
+        #expect(colored.contains { $0.contains(Ink(palette).bad("can't open")) } == false)
         #expect(lines.contains("    pid 33257, from 11 Dec, with an agent still in it. Only rv_test's"))
         #expect(lines.contains("    box is held up."))
     }
@@ -234,6 +238,47 @@ struct DoctorGlanceBoxHelperTests {
         let clean = renderer.afterFix(DoctorGlanceRendererTests.healthy, palette: colorOffPalette, verdictShown: false)
         #expect(clean == ["✓ rv is guarding this Mac"])
         #expect(renderer.afterFix(DoctorGlanceRendererTests.healthy, palette: colorOffPalette, verdictShown: true).isEmpty)
+    }
+
+    /// 18 Dec: after a fix, what was on screen above is one line, not
+    /// printed again; only what the fix brought prints in full.
+    @Test func afterAFixWhatWasShownAboveIsOneLine() {
+        var before = DoctorGlanceRendererTests.healthy
+        before.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
+            parked: [DoctorParkedFolder(path: "~/.rv-saved-2E52", since: "14 Jul")]))
+        var after = before
+        after.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
+            unfinished: [DoctorUnfinishedRun(place: "rv_test", path: "~/rv_test")],
+            parked: [DoctorParkedFolder(path: "~/.rv-saved-2E52", since: "14 Jul")]))
+        let rest = DoctorGlanceRenderer(machine: "this Mac")
+            .afterFix(after, before: before, palette: colorOffPalette, verdictShown: true)
+        #expect(rest.first == "One is yours:")
+        #expect(rest.contains("  ◐ A box run in rv_test never finished"))
+        #expect(rest.last == "Still open: A folder rv set aside was never put back")
+        #expect(rest.contains { $0.contains("open ~/.rv-saved") } == false)
+    }
+
+    /// 19 Dec (build 8): the set-aside folders had no fix. Those rv knows
+    /// the old free name of are listed for the one yes; a taken one keeps
+    /// its open command.
+    @Test func foldersSetAsideGoBackWithTheOneYes() {
+        var model = DoctorGlanceRendererTests.healthy
+        model.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
+            parked: [
+                DoctorParkedFolder(
+                    path: "~/.rv-saved-2E52", since: "14 Jul", was: "~/demo",
+                    putBack: DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/demo")),
+                DoctorParkedFolder(path: "~/.rv-saved-9014", was: "~/rv_test"),
+            ]))
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        #expect(lines.contains("  ◐ 2 folders rv set aside were never put back"))
+        #expect(lines.contains("      ~/demo · set aside 14 Jul"))
+        #expect(lines.contains("    open ~/.rv-saved-9014  ~/rv_test is taken"))
+        #expect(lines.contains { $0.contains("open ~/.rv-saved-2E52") } == false)
+        #expect(lines.contains { $0.contains("rm ") } == false)
     }
 
     @Test func oneFolderSetAsideReadsAsOne() {

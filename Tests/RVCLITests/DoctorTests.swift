@@ -1115,6 +1115,28 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
     ])
 }
 
+/// 19 Dec: a folder whose old name rv knows and is free carries the
+/// put-back; a taken one shows its old name but stays the person's.
+@Test func doctor_parkedFoldersKnowWhereTheyWere() {
+    let now = Date(timeIntervalSince1970: 1_797_000_000)
+    let shown = DoctorEnvironment.parked(
+        [
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-2E52", modified: nil, original: "/Users/c/rv_test", originalFree: true),
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-AB", modified: nil, original: "/Users/c/site", originalFree: false),
+        ], home: "/Users/c", now: now)
+    #expect(shown == [
+        DoctorParkedFolder(
+            path: "~/.rv-saved-2E52", was: "~/rv_test",
+            putBack: DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/rv_test")),
+        DoctorParkedFolder(path: "~/.rv-saved-AB", was: "~/site"),
+    ])
+    var model = KeeperPlanTests.model()
+    model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0, parked: shown))
+    let plan = DoctorRepairPlan.plan(model)
+    #expect(plan?.oneYes == [.putBackFolders([DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/rv_test")])])
+    #expect(plan?.items.last == "Put 1 folder back where it was")
+}
+
 @Test func doctor_modeWordUsesTheVocabulary() {
     #expect(DoctorRun.modeWord(.enforce) == CommandVocabulary.PlannedWord.guarding)
     // Watch mode is gone (0.4.0): doctor never says watching.

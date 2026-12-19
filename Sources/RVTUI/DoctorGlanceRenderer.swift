@@ -95,7 +95,9 @@ public struct DoctorGlanceRenderer: Sendable {
     /// doctor finds"): not the whole report again. The verdict, unless
     /// `verdictShown` (`✓ Boxes open again` already said it), then only
     /// what is left: `One is yours:` and each finding.
-    public func afterFix(_ model: DoctorViewModel, palette: Palette, verdictShown: Bool) -> [String] {
+    public func afterFix(
+        _ model: DoctorViewModel, before: DoctorViewModel? = nil, palette: Palette, verdictShown: Bool
+    ) -> [String] {
         let ink = Ink(palette)
         let findings = Self.findings(model)
         var lines: [String] = []
@@ -103,11 +105,23 @@ public struct DoctorGlanceRenderer: Sendable {
             let time = seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
             lines.append(verdict(model, findings: findings, ink: ink) + time)
         }
+        // Only what the fix changed prints in full; what was already on
+        // screen above is one line (18 Dec: 25 lines of repeats).
+        let shown = Set((before.map(Self.findings) ?? []).map(\.what))
+        let new = findings.filter { shown.contains($0.what) == false }
+        let left = findings.filter { shown.contains($0.what) }
         guard findings.isEmpty == false else { return lines }
         if lines.isEmpty == false { lines.append("") }
-        lines.append(findings.count == 1 ? "One is yours:" : "\(findings.count) are yours:")
-        // The heading stands in for the first blank line.
-        lines += Self.findingLines(findings, ink: ink).dropFirst()
+        if new.isEmpty == false {
+            lines.append(new.count == 1 ? "One is yours:" : "\(new.count) are yours:")
+            // The heading stands in for the first blank line.
+            lines += Self.findingLines(new, ink: ink).dropFirst()
+        }
+        if left.isEmpty == false {
+            if new.isEmpty == false { lines.append("") }
+            let what = left.count == 1 ? (left.first?.what ?? "") : "\(left.count) things from above"
+            lines.append(ink.detail("Still open: \(what)"))
+        }
         return lines
     }
 
@@ -138,9 +152,10 @@ public struct DoctorGlanceRenderer: Sendable {
         let failing = findings.filter(\.fail)
         let needs = findings.count == 1 ? "1 thing needs" : "\(findings.count) things need"
         if model.observingAll {
-            // `rv observe on`: the owner chose that nothing stops. The
-            // mark still shows the worst finding.
-            let mark = failing.isEmpty ? ink.watched : ink.stopped
+            // `rv observe on`: the owner chose that nothing stops. A calm
+            // mark: each finding keeps its own (18 Dec: a red headline
+            // read as broken on a working Mac).
+            let mark = ink.watched
             return "\(mark) rv is observing \(machine) · nothing stops"
                 + (findings.isEmpty ? "" : " · \(needs) you")
         }
@@ -186,6 +201,9 @@ public struct DoctorGlanceRenderer: Sendable {
         if let uptime = model.rvdUptime, model.rvdUptimePerfect == false {
             lines.append(String(repeating: " ", count: 12) + ink.detail(uptime))
         }
+        if let speed = model.speed, speed.recentMiss == false, speed.missesToday.isEmpty == false {
+            lines.append(String(repeating: " ", count: 12) + ink.detail(DoctorSpeedWords.earlierLine(speed.missesToday)))
+        }
         if let health = model.rvdHealth {
             lines.append(String(repeating: " ", count: 12) + ink.detail("last day: " + health))
         }
@@ -226,9 +244,16 @@ public struct DoctorGlanceRenderer: Sendable {
         if stale.isEmpty == false {
             let from = stale.count == 1 ? "1 helper from an older rv" : "\(stale.count) helpers from an older rv"
             let rest = ([from] + boxes).joined(separator: " · ")
-            let places = Self.heldPlaces(model).map { " in " + BoxHelperWords.list($0) } ?? ""
-            lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open")
-                + ink.detail(places + " · " + rest))
+            if let places = Self.heldPlaces(model) {
+                // 19 Dec (B3 again): an old helper holds only its own
+                // folders, so the row is amber and says every other folder
+                // still opens; red is for when no box can open.
+                let held = places.count == 1 ? "\(places[0])'s box can't open" : "\(BoxHelperWords.list(places)) can't open"
+                lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.warn(held)
+                    + ink.detail(" · other folders can · " + rest))
+            } else {
+                lines.append("  Boxes" + String(repeating: " ", count: 5) + ink.bad("can't open") + ink.detail(" · " + rest))
+            }
         } else if case .unknown = model.boxHelpers {
             lines.append(row("Boxes", (["couldn't check running helpers"] + boxes).joined(separator: " · ")))
         } else if model.checks.contains(where: { $0.row == .boxes && $0.severity == .fail }) {
@@ -385,18 +410,39 @@ public struct DoctorGlanceRenderer: Sendable {
         return hidden + unfinishedFindings(summary.unfinished) + parkedFindings(summary.parked)
     }
 
-    /// Folders rv set aside for a box that is gone (N20): said once, each
-    /// with the command that opens it. rv never moves or deletes them.
+    /// Folders rv set aside for a box that is gone (N20): said once. Those
+    /// whose old name rv knows and is free go back with the one yes (19
+    /// Dec); the rest keep the command that opens them. Nothing is deleted.
     static func parkedFindings(_ folders: [DoctorParkedFolder]) -> [Finding] {
         guard folders.isEmpty == false else { return [] }
         let one = folders.count == 1
         let what = one ? "A folder rv set aside was never put back" : "\(folders.count) folders rv set aside were never put back"
-        let body = "rv hides a project folder while its box is open. "
-            + (one ? "That box is gone, so the files are still here under a hidden name. Look inside, then move it back where it belongs:"
-                : "Those boxes are gone, so the files are still here under hidden names. Look inside, then move each back where it belongs:")
-        return [Finding(
-            fail: false, what: what, detail: nil, fix: nil, body: BoxHelperWords.wrap(body, width: bodyWidth),
-            commands: folders.map { FixLine(command: "open \($0.path)", note: $0.since.map { "from \($0)" }) })]
+        let back = folders.filter { $0.putBack != nil }
+        let stay = folders.filter { $0.putBack == nil }
+        var lead = "rv hides a project folder while its box is open. "
+            + (one ? "That box is gone, so the files are still here under a hidden name."
+                : "Those boxes are gone, so the files are still here under hidden names.")
+        if back.isEmpty == false {
+            lead += back.count == folders.count
+                ? (one ? " rv can put it back where it was; nothing is deleted:" : " rv can put them back where they were; nothing is deleted:")
+                : " rv can put \(back.count == 1 ? "this one" : "these") back; nothing is deleted:"
+        } else {
+            lead += one ? " Look inside, then move it back where it belongs:" : " Look inside, then move each back where it belongs:"
+        }
+        var body = BoxHelperWords.wrap(lead, width: bodyWidth)
+        body += back.map { folder in
+            "  " + ([folder.was ?? folder.path] + (folder.since.map { ["set aside \($0)"] } ?? [])).joined(separator: " · ")
+        }
+        if back.isEmpty == false, stay.isEmpty == false {
+            body += BoxHelperWords.wrap(
+                stay.count == 1 ? "This one needs you: look inside, then move it back:" : "These need you: look inside, then move each back:",
+                width: bodyWidth)
+        }
+        let commands = stay.map { folder in
+            let notes = [folder.was.map { "\($0) is taken" }, folder.since.map { "from \($0)" }].compactMap { $0 }
+            return FixLine(command: "open \(folder.path)", note: notes.isEmpty ? nil : notes.joined(separator: " · "))
+        }
+        return [Finding(fail: false, what: what, detail: nil, fix: nil, body: body, commands: commands)]
     }
 
     /// Every stale helper's folder, when doctor knows them all and no other
@@ -432,8 +478,6 @@ public struct DoctorGlanceRenderer: Sendable {
         ([value] + checks.filter { $0.row == row }.compactMap(\.rowNote)).joined(separator: " · ")
     }
 
-    /// The rest of doctor's checks, each with its fix. A failing Boxes
-    /// check reads like a stale helper: alone, it is the verdict.
     /// `Grok, Pi, OpenCode, Claude Code, …` under a grouped finding,
     /// wrapped to the body width, after an optional lead sentence.
     static func agentList(_ hosts: [HookHost], lead: String?) -> [String] {
@@ -441,6 +485,8 @@ public struct DoctorGlanceRenderer: Sendable {
         return BoxHelperWords.wrap((lead.map { $0 + ": " } ?? "") + names, width: bodyWidth)
     }
 
+    /// The rest of doctor's checks, each with its fix. A failing Boxes
+    /// check reads like a stale helper: alone, it is the verdict.
     static func checkFindings(_ checks: [DoctorMoreCheck]) -> [Finding] {
         checks.map { check in
             Finding(

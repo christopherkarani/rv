@@ -219,10 +219,28 @@ public struct DoctorParkedFolder: Equatable, Sendable {
     public var path: String
     /// When it last changed (`14 Jul`), only when that is not today.
     public var since: String?
+    /// Its old name as a command takes it (`~/rv_test`), when rv knows it.
+    public var was: String?
+    /// One yes puts it back: rv knows its old name and nothing is there.
+    public var putBack: DoctorPutBack?
 
-    public init(path: String, since: String? = nil) {
+    public init(path: String, since: String? = nil, was: String? = nil, putBack: DoctorPutBack? = nil) {
         self.path = path
         self.since = since
+        self.was = was
+        self.putBack = putBack
+    }
+}
+
+/// One set-aside folder doctor may rename back, by full paths: the
+/// `.rv-saved-*` folder and the free name it had before its box.
+public struct DoctorPutBack: Equatable, Sendable {
+    public var saved: String
+    public var original: String
+
+    public init(saved: String, original: String) {
+        self.saved = saved
+        self.original = original
     }
 }
 

@@ -232,18 +232,15 @@ public struct DoctorSpeedView: Equatable, Sendable {
             }
             out.append(Finding(id: "rvd-slow", fail: true, what: "rvd is slow", body: body))
         }
-        for ran in [false, true] {
-            for kind in [DoctorMissKind.slow, .down, .untrusted, .unchecked] {
-                let misses = missesToday.filter { $0.kind == kind && $0.ran == ran }
-                guard misses.isEmpty == false else { continue }
-                var body = ["at " + DoctorSpeedWords.times(misses.map(\.time))]
-                if let slowest = misses.compactMap(\.waitedMs).max(), kind == .slow {
-                    body[0] += " · the slowest waited \(DoctorSpeedWords.duration(ms: slowest))"
-                }
-                out.append(Finding(
-                    id: "rvd-misses-\(kind.rawValue)" + (ran ? "-ran" : ""), fail: recentMiss || isSlow,
-                    what: DoctorSpeedWords.missLine(kind, count: misses.count, ran: ran), body: body))
-            }
+        // Every miss today is one finding, and only while one is recent
+        // (the last hour): older ones are a grey line under the rvd row
+        // (`missedLine`). 18 Dec: three red findings, most from rvd being
+        // stopped on purpose, read as three problems on a working Mac.
+        if recentMiss, missesToday.isEmpty == false {
+            let allRan = missesToday.allSatisfy(\.ran)
+            out.append(Finding(
+                id: "rvd-misses", fail: allRan == false,
+                what: DoctorSpeedWords.missedLine(missesToday), body: [DoctorSpeedWords.missedDetail(missesToday)]))
         }
         return out
     }
@@ -266,22 +263,33 @@ public enum DoctorSpeedWords {
         count == 1 ? "1 agent command" : "\(count) agent commands"
     }
 
-    /// `rvd was too slow 3 times today, so 3 agent commands were stopped`;
-    /// while rv observes (`ran`), `... so 3 agent commands ran unchecked`.
-    public static func missLine(_ kind: DoctorMissKind, count: Int, ran: Bool = false) -> String {
-        let times = count == 1 ? "once" : "\(count) times"
-        let verb = ran ? "ran unchecked" : "stopped"
+    /// `rvd missed 36 agent commands today, so they were stopped`, or
+    /// `…; rv is observing, so they ran` when observe let all of them run.
+    public static func missedLine(_ misses: [DoctorMiss]) -> String {
+        let count = misses.count
         let what = count == 1 ? "1 agent command" : "\(count) agent commands"
-        let stopped = ran ? "\(what) \(verb)" : (count == 1 ? "\(what) was stopped" : "\(what) were stopped")
-        switch kind {
-        case .slow: return "rvd was too slow \(times) today, so \(stopped)"
-        case .down: return "rvd wasn't running \(times) today, so \(stopped)"
-        case .untrusted: return "Hooks couldn't trust rvd \(times) today, so \(stopped)"
-        case .unchecked:
-            return ran
-                ? "rvd couldn't finish checking \(what) today; rv is observing, so \(count == 1 ? "it" : "they") ran"
-                : "rvd couldn't finish checking \(what) today, so \(count == 1 ? "it was" : "they were") stopped"
+        if misses.allSatisfy(\.ran) {
+            return "rvd missed \(what) today; rv is observing, so \(count == 1 ? "it" : "they") ran"
         }
+        return "rvd missed \(what) today, so \(count == 1 ? "it was" : "they were") stopped"
+    }
+
+    /// `22 too slow, 8 not running, 6 unfinished · last at 03:05`.
+    public static func missedDetail(_ misses: [DoctorMiss]) -> String {
+        let words: [(DoctorMissKind, String)] = [
+            (.slow, "too slow"), (.down, "not running"), (.untrusted, "not trusted"), (.unchecked, "unfinished"),
+        ]
+        let parts = words.compactMap { kind, word -> String? in
+            let n = misses.filter { $0.kind == kind }.count
+            return n == 0 ? nil : "\(n) \(word)"
+        }
+        return (parts.count > 1 ? parts.joined(separator: ", ") + " · " : "") + "last at " + (misses.last?.time ?? "")
+    }
+
+    /// The grey line under the rvd row for misses earlier today that need
+    /// nothing now: `missed 36 earlier today, last at 03:05`.
+    public static func earlierLine(_ misses: [DoctorMiss]) -> String {
+        "missed \(misses.count) earlier today, last at \(misses.last?.time ?? "")"
     }
 
     /// `14:40, 14:41 and 14:52`; past six, the first five and `+3 more`.

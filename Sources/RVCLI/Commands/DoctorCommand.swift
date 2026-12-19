@@ -139,7 +139,7 @@ struct Doctor: AsyncParsableCommand {
             // Only what is left, not the whole report again.
             if let model = again.model {
                 let rest = DoctorGlanceRenderer(machine: DoctorRun.machine, seconds: seconds)
-                    .afterFix(model, palette: palette, verdictShown: opened)
+                    .afterFix(model, before: outcome.model, palette: palette, verdictShown: opened)
                 if rest.isEmpty == false {
                     let text = (opened ? "\n" : "") + PrettyWriter.join(rest)
                     if motion != nil {

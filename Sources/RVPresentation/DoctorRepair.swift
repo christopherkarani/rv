@@ -89,9 +89,17 @@ public struct DoctorRepairPlan: Equatable, Sendable {
         if service == .restart, case .cleanup = speed { service = nil }
         var plan = DoctorRepairPlan(
             service: service, stopHelpers: model.boxHelpers?.stoppable ?? [], speed: speed,
-            actions: model.checks.compactMap(\.action))
+            actions: model.checks.compactMap(\.action) + putBack(model))
         plan.closeHelpers = model.boxHelpers?.needPerson ?? []
         return plan.count == 0 && plan.admin.isEmpty && plan.closeHelpers.isEmpty ? nil : plan
+    }
+
+    /// Set-aside folders whose old name is known and free go back with the
+    /// one yes; the rest stay a finding to open.
+    static func putBack(_ model: DoctorViewModel) -> [DoctorCheckAction] {
+        guard case .summary(let summary) = model.leftovers else { return [] }
+        let folders = summary.parked.compactMap(\.putBack)
+        return folders.isEmpty ? [] : [.putBackFolders(folders)]
     }
 
     /// How many fixes the one yes runs (the password fixes ask on their own).

@@ -105,7 +105,7 @@ struct DoctorEnvironment {
     /// hooks read it (`observingSince`). Doctor uses it to read a proof
     /// that answered allow as an agent being watched; it decides nothing.
     static func observingAll(home: HomeDirectory) -> Bool {
-        observingSince(home: home) != nil
+        DoctorRun.observingSince(home: home) != nil
     }
 
     /// The last day of rvd's own health log in one line; nil when nothing
@@ -191,12 +191,18 @@ struct DoctorEnvironment {
     static func parked(
         _ folders: [ParkedSavedFolder], home: String?, now: Date, calendar: Calendar = .current
     ) -> [DoctorParkedFolder] {
-        folders.map { folder in
-            let place = BoxHelperFix.place(folder.path, home: home)
-            let inHome = place != DisplayedText.field(folder.path) && place != "~"
-            return DoctorParkedFolder(
-                path: inHome ? "~/" + place : DisplayedText.field(folder.path),
-                since: folder.modified.flatMap { BoxHelperFix.day($0, now: now, calendar: calendar) })
+        func shown(_ path: String) -> String {
+            let place = BoxHelperFix.place(path, home: home)
+            let inHome = place != DisplayedText.field(path) && place != "~"
+            return inHome ? "~/" + place : DisplayedText.field(path)
+        }
+        return folders.map { folder in
+            DoctorParkedFolder(
+                path: shown(folder.path),
+                since: folder.modified.flatMap { BoxHelperFix.day($0, now: now, calendar: calendar) },
+                was: folder.original.map(shown),
+                putBack: folder.originalFree
+                    ? folder.original.map { DoctorPutBack(saved: folder.path, original: $0) } : nil)
         }
     }
 }
