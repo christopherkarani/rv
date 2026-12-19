@@ -161,7 +161,7 @@ struct BoxOpenCodeTests {
             ]}
             """.utf8)).get()
         let held = try #require(BoxAgentHeldLogin.held(.opencode, configuration: configuration, codexAccount: nil))
-        guard case .openCodeKeys(let keys) = held else { Issue.record("not OpenCode's keys"); return }
+        guard case .openCodeKeys(let keys, _) = held else { Issue.record("not OpenCode's keys"); return }
         // An environment-delivered key would be a real value in the box.
         #expect(keys.map(\.secretName) == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"])
         #expect(BoxAgentLaunchPlan.leaseNames(login: held, remote: nil, configuration: configuration)
@@ -255,6 +255,71 @@ struct BoxOpenCodeTests {
         for file in Self.plan(bridge: Self.bridge, linuxVM: true).home.files {
             #expect(String(decoding: file.contents, as: UTF8.self).contains("sk-ant-real") == false, "\(file.path)")
         }
+    }
+
+    /// Chris, 19 Dec 2026 ("Yes, lend it"): boxed OpenCode gets Codex's
+    /// ChatGPT models through the sign-in rv holds for `rv codex`. The box
+    /// gets the lease's placeholder and route only, in the plugin's context;
+    /// OpenAI's API key stays out (both would be OpenCode's `openai`).
+    @Test func rvsChatGPTSignInIsLentToOpenCodeAsAStandIn() throws {
+        func gateway(_ name: String, _ upstream: String, _ variable: String) -> String {
+            #"{"name":"\#(name)","source":{"keychain":{"service":"rv.secrets","account":"\#(name)"}},"delivery":{"gateway":{"upstream":"\#(upstream)","baseURLEnv":"\#(variable)"}}}"#
+        }
+        let configuration = try SecretsConfiguration.decode(Data("""
+            {"version":1,"secrets":[
+              \(gateway("OPENAI_API_KEY", "https://api.openai.com/v1", "OPENAI_BASE_URL")),
+              \(gateway("ANTHROPIC_API_KEY", "https://api.anthropic.com", "ANTHROPIC_BASE_URL")),
+              \(gateway(CodexChatGPTLogin.secretName, "https://chatgpt.com/backend-api/codex", CodexChatGPTLogin.baseURLEnv))
+            ]}
+            """.utf8)).get()
+        let account = try #require(CodexChatGPTLogin.Account(accountID: "acct-1", planType: "plus"))
+        let held = try #require(BoxAgentHeldLogin.held(.opencode, configuration: configuration, codexAccount: account))
+        #expect(held == .openCodeKeys(OpenCodeProviderKey.all.filter { $0.secretName == "ANTHROPIC_API_KEY" }, chatGPT: account))
+        #expect(BoxAgentLaunchPlan.leaseNames(login: held, remote: nil, configuration: configuration)
+            == ["ANTHROPIC_API_KEY", CodexChatGPTLogin.secretName])
+        // No account file: OpenAI's key as before.
+        let unlent = try #require(BoxAgentHeldLogin.held(.opencode, configuration: configuration, codexAccount: nil))
+        #expect(unlent.secretNames == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"])
+        // The sign-in alone is enough to start.
+        let onlyChatGPT = try SecretsConfiguration.decode(Data("""
+            {"version":1,"secrets":[\(gateway(CodexChatGPTLogin.secretName, "https://chatgpt.com/backend-api/codex", CodexChatGPTLogin.baseURLEnv))]}
+            """.utf8)).get()
+        #expect(BoxAgentHeldLogin.held(.opencode, configuration: onlyChatGPT, codexAccount: account)?.secretNames
+            == [CodexChatGPTLogin.secretName])
+
+        var lease = Self.lease
+        lease[CodexChatGPTLogin.secretName] = Self.placeholder("d")
+        lease[CodexChatGPTLogin.baseURLEnv] = "http://127.0.0.1:4400/s/RV_CODEX_ACCESS_TOKEN"
+        let login = BoxAgentHeldLogin.leased(.opencode, lease: lease, codexAccount: account)
+        var input = BoxAgentLaunchPlanTests.input(.opencode, login: login, lease: lease)
+        input.wall = "linux"
+        let plan = BoxAgentLaunchPlan.plan(
+            input, source: BoxAgentLaunchPlanTests.source([BoxOpenCodeHome.configJSONCPath: Self.userConfig]))
+        #expect(plan.notes.isEmpty)
+        let context = try #require(BoxAgentLaunchPlanTests.json(plan.home.file(BoxOpenCodeHome.contextPath)))
+        let chatGPT = try #require(context["chatgpt"] as? [String: Any])
+        #expect(chatGPT["accountID"] as? String == "acct-1")
+        #expect(chatGPT["token"] as? String == Self.placeholder("d"))
+        #expect(chatGPT["baseURL"] as? String == "http://127.0.0.1:4400/s/RV_CODEX_ACCESS_TOKEN")
+        #expect(context["keys"] as? [String] == ["ANTHROPIC_API_KEY", "GEMINI_API_KEY"])
+        let config = try #require(BoxAgentLaunchPlanTests.json(plan.home.file(BoxOpenCodeHome.configPath)))
+        let openAI = try #require((config["providers"] as? [String: Any])?["openai"] as? [String: Any])
+        let settings = try #require(openAI["settings"] as? [String: Any])
+        // Plain HTTP, which the plugin routes; no URL or key of the user's around the gateway.
+        #expect(settings["transport"] as? String == "http")
+        #expect(settings["baseURL"] == nil && settings["apiKey"] == nil)
+        #expect((openAI["models"] as? [String: Any])?["coding"] != nil)
+        for file in plan.home.files {
+            #expect(String(decoding: file.contents, as: UTF8.self).contains(Self.placeholder("b")) == false, "\(file.path)")
+        }
+
+        // A route that is not the sign-in's own: no lend, and a note.
+        lease[CodexChatGPTLogin.baseURLEnv] = "http://127.0.0.1:4400/s/OPENAI_API_KEY"
+        var bad = BoxAgentLaunchPlanTests.input(.opencode, login: login, lease: lease)
+        bad.wall = "linux"
+        let refused = BoxAgentLaunchPlan.plan(bad, source: BoxAgentLaunchPlanTests.source([:]))
+        #expect(try #require(BoxAgentLaunchPlanTests.json(refused.home.file(BoxOpenCodeHome.contextPath)))["chatgpt"] == nil)
+        #expect(refused.notes == ["RV_CODEX_ACCESS_TOKEN is not in this box's profile; OpenCode starts without ChatGPT"])
     }
 
     @Test func aKeyWhoseRouteIsNotItsOwnIsLeftOutWithANote() throws {
