@@ -78,17 +78,21 @@ public enum WorkspaceTerminalSession {
         resumeHint: inout ClaudeResumeHint?,
         interrupted: () -> Bool = { false },
         closesOnInterrupt: Bool = false,
-        onFirstOutput: () -> Void = {},
+        onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil
     ) throws(WorkspaceTerminalSessionFailure) -> WorkspaceTerminalOutcome {
         var restorer: LocalTerminalRestorer?
         var bridge: TerminalStdinBridge?
+        var pump: TerminalOutputPump?
         BrokenPipe.ignore()
         defer {
             // Stopping an unstarted bridge waits out its full timeout, so
             // only a started one is set here. The reader leaves `input`
             // before restore, or a pending read makes restore set PENDIN.
             bridge?.stop()
+            // The runtime's last output reaches the terminal before the
+            // terminal is put back.
+            pump?.finish()
             restorer?.restore()
             _ = client.detach()
             BrokenPipe.restore()
@@ -133,10 +137,41 @@ public enum WorkspaceTerminalSession {
             bridge = reader
         }
         var window = LocalTerminalWindow(rows: rows, columns: columns)
+        let out = TerminalOutputPump(fd: output)
+        pump = out
+        // The runtime's bytes as the terminal gets them: the box helper's
+        // start lines and Claude's resume lines taken out.
+        func shown(_ bytes: Data) -> Data {
+            var bytes = bytes
+            if let onStartNote, notes.passing == false {
+                let taken = notes.take(bytes)
+                taken.notes.forEach(onStartNote)
+                bytes = taken.output
+            }
+            return resumeHint?.pass(bytes) ?? bytes
+        }
+        func send(_ data: Data) throws(WorkspaceTerminalSessionFailure) {
+            switch out.send(data) {
+            case .queued: return
+            case .full: throw .fellBehind
+            case .closed: throw .outputClosed
+            }
+        }
         // Held output goes out when the runtime pauses or the session ends.
         func drainHint() -> Bool {
             guard let held = resumeHint?.drain(), held.isEmpty == false else { return true }
-            return writeOutput(held, to: output) == .written
+            return out.send(held) == .queued
+        }
+        // An exit or failure that came while the first screen was held.
+        var ended: Step?
+        // `onFirstOutput` waits through this: the stream is still read (a
+        // busy agent fills its 64 KB queue in well under a second), and
+        // what comes queues behind the paused terminal.
+        func holdOutput(_ seconds: Double) {
+            guard ended == nil else { return }
+            ended = hold(
+                seconds: seconds, next: { client.nextTerminalEvent(timeout: $0) },
+                runtime: runtime, shown: shown, pump: out)
         }
         while true {
             let inputEnded = bridge?.inputEnded ?? false
@@ -148,28 +183,60 @@ public enum WorkspaceTerminalSession {
                 window = size
                 _ = client.resizeTerminal(runtime, rows: size.rows, columns: size.columns)
             }
-            switch step(client.nextTerminalEvent(timeout: 0.2), runtime: runtime) {
+            let next = ended ?? step(client.nextTerminalEvent(timeout: 0.2), runtime: runtime)
+            switch next {
             case .idle:
                 guard drainHint() else { throw .outputClosed }
-            case .write(var bytes):
-                if let onStartNote, notes.passing == false {
-                    let taken = notes.take(bytes)
-                    taken.notes.forEach(onStartNote)
-                    bytes = taken.output
-                }
-                let shown = resumeHint?.pass(bytes) ?? bytes
-                if firstOutput, shown.isEmpty == false {
+            case .write(let bytes):
+                let shownBytes = shown(bytes)
+                if firstOutput, shownBytes.isEmpty == false {
+                    // The agent's first screen waits behind whatever the
+                    // caller draws first (rv's Ready line).
                     firstOutput = false
-                    onFirstOutput()
+                    out.pause()
+                    try send(shownBytes)
+                    onFirstOutput(holdOutput)
+                    out.resume()
+                    continue
                 }
-                guard shown.isEmpty || writeOutput(shown, to: output) == .written else { throw .outputClosed }
+                try send(shownBytes)
             case .exited(let status, let timedOutAfter):
                 let held = notes.flush()
-                if held.isEmpty == false { _ = writeOutput(held, to: output) }
+                if held.isEmpty == false { _ = out.send(held) }
                 _ = drainHint()
                 return .exited(status, timedOutAfter: timedOutAfter)
             case .failed(let failure):
                 throw failure
+            }
+        }
+    }
+
+    /// Reads the stream for `seconds` while the terminal is paused; what
+    /// arrives queues in `pump`. Returns an exit or failure that came
+    /// meanwhile, or nil when the time ran out.
+    static func hold(
+        seconds: Double,
+        next: (TimeInterval) -> Result<WorkspaceTerminalRead, WorkspaceClientFailure>,
+        runtime: UUID,
+        shown: (Data) -> Data,
+        pump: TerminalOutputPump
+    ) -> Step? {
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, seconds) * 1_000_000_000)
+        while true {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline else { return nil }
+            let read = step(next(min(Double(deadline - now) / 1_000_000_000, 0.05)), runtime: runtime)
+            switch read {
+            case .idle:
+                continue
+            case .write(let bytes):
+                switch pump.send(shown(bytes)) {
+                case .queued: continue
+                case .full: return .failed(.fellBehind)
+                case .closed: return .failed(.outputClosed)
+                }
+            case .exited, .failed:
+                return read
             }
         }
     }

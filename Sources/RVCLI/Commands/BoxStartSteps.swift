@@ -106,13 +106,18 @@ struct BoxStartSteps: Sendable {
     /// The step is done: `✓ Label     detail      time`, after its spinner
     /// had its minimum time. A step that never spun lands at once; before
     /// the start turns out slow it is held.
-    func done(_ label: String, _ detail: String, seconds: Double?, short: String? = nil) {
+    /// `wait` is how the step's minimum time passes: by default a sleep;
+    /// once the agent is talking, the session's hold, which keeps reading it.
+    func done(
+        _ label: String, _ detail: String, seconds: Double?, short: String? = nil,
+        wait: (Double) -> Void = BoxStartSteps.sleep
+    ) {
         let landed = InkLanded(label, detail, seconds: seconds, short: short)
         let (shown, expanded): (UInt64?, Bool) = state.withLock { state in
             (state.running[label].map { DispatchTime.now().uptimeNanoseconds - $0.began }, state.expanded)
         }
         if expanded, let shown, shown < InkMotion.minimumStepNs, line.isLive {
-            usleep(useconds_t((InkMotion.minimumStepNs - shown) / 1_000))
+            wait(Double(InkMotion.minimumStepNs - shown) / 1_000_000_000)
         }
         let lands = state.withLock { state in
             state.running[label] = nil
@@ -155,8 +160,9 @@ struct BoxStartSteps: Sendable {
     /// The end of the start: every step folds into `text` (the Ready line,
     /// `\r\n` between lines). A start that showed steps keeps them a moment
     /// first, so the finished list is seen. True when the steps folded.
+    /// The holds pass through `wait` (see `done`).
     @discardableResult
-    func fold(_ text: String) -> Bool {
+    func fold(_ text: String, wait: (Double) -> Void = BoxStartSteps.sleep) -> Bool {
         state.withLock { state in
             state.running = [:]
             state.order = []
@@ -164,12 +170,18 @@ struct BoxStartSteps: Sendable {
         push()
         line.footer(nil)
         let expanded = isExpanded
-        if expanded, line.isLive { usleep(useconds_t(Self.listHoldNs / 1_000)) }
+        if expanded, line.isLive { wait(Double(Self.listHoldNs) / 1_000_000_000) }
         let folded = line.fold(text)
         // The agent's screen comes next and may take the whole window:
         // Ready stays long enough to be read first.
-        if line.isLive { usleep(useconds_t((expanded ? Self.readyHoldNs : Self.quickReadyHoldNs) / 1_000)) }
+        if line.isLive { wait(Double(expanded ? Self.readyHoldNs : Self.quickReadyHoldNs) / 1_000_000_000) }
         return folded
+    }
+
+    /// A plain wait, for steps that land before the agent talks.
+    static func sleep(_ seconds: Double) {
+        guard seconds > 0 else { return }
+        usleep(useconds_t(seconds * 1_000_000))
     }
 
     /// How long a finished list of steps stays before it folds.

@@ -374,7 +374,9 @@ enum BoxRun {
         let finished = Locked(false)
         // The front door's steps fold into one Ready line at the agent's
         // first output, before its first byte reaches the screen.
-        func frontDoorReady() {
+        // `wait` is the session's hold: the agent's first screen waits
+        // behind Ready while its output is still read.
+        func frontDoorReady(wait: (Double) -> Void) {
             guard case .frontDoor(let firstStart, let summary) = presentation else { return }
             var next: String?
             if case .none(let command) = launch.keys { next = command }
@@ -395,15 +397,16 @@ enum BoxRun {
             // let it be read are not part of the start's time.
             let total = Self.seconds(since: summary.started)
             steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: microVM?.memoryMiB),
-                       seconds: Self.seconds(since: boxStarted), short: boxWord)
+                       seconds: Self.seconds(since: boxStarted), short: boxWord, wait: wait)
             if let began = copyBegan.value {
                 steps.done("Folder", DisplayedText.field((launch.project as NSString).lastPathComponent),
-                           seconds: Self.seconds(since: began))
+                           seconds: Self.seconds(since: began), wait: wait)
             }
             let keys = summary.logins + (summary.maskedKeys?.value(waitingMilliseconds: 150) ?? 0)
             steps.fold(BoxStartLine.ready(
                 summary, wall: launch.wall, keys: keys, seconds: total,
-                folder: steps.isExpanded, next: next, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette)))
+                folder: steps.isExpanded, next: next, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette)),
+                wait: wait)
         }
         // A start still going after three seconds shows its steps; after a
         // few more it is usually waiting on a macOS window: the Box row
@@ -433,9 +436,9 @@ enum BoxRun {
                 agentGetsInterrupts: true,
                 interrupted: { interrupt.happened },
                 closesOnInterrupt: opensNewBox,
-                onFirstOutput: {
+                onFirstOutput: { wait in
                     finished.set(true)
-                    if case .frontDoor = presentation { frontDoorReady() }
+                    if case .frontDoor = presentation { frontDoorReady(wait: wait) }
                     line.stop()
                     // The agent has the terminal (raw mode keeps Ctrl-C for
                     // it); Ctrl-C is rv's own again.

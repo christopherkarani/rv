@@ -53,7 +53,7 @@ extension WorkspaceCommandRun {
         agentGetsInterrupts: Bool = false,
         interrupted: () -> Bool = { false },
         closesOnInterrupt: Bool = false,
-        onFirstOutput: () -> Void = {},
+        onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil,
         onLaunched: () -> Void = {}
     ) throws {
@@ -80,7 +80,7 @@ extension WorkspaceCommandRun {
         agentGetsInterrupts: Bool = false,
         interrupted: () -> Bool = { false },
         closesOnInterrupt: Bool = false,
-        onFirstOutput: () -> Void = {},
+        onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil,
         onLaunched: () -> Void = {}
     ) throws {
