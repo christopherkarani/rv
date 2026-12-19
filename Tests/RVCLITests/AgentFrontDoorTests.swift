@@ -10,6 +10,25 @@ import Testing
 
 @Suite("rv claude, rv codex, rv agy")
 struct AgentFrontDoorTests {
+    /// Codex's detached app-server cannot start in the cage: there it runs
+    /// without one. The micro-VM and other agents keep their words as typed.
+    @Test func codexInTheCageRunsWithoutItsBackgroundServer() {
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["resume", "x"])
+            == ["--no-daemon", "resume", "x"])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .cage, arguments: ["--no-daemon"])
+            == ["--no-daemon"])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "codex", wall: .linux, arguments: []) == [])
+        #expect(BoxAgentFrontDoor.cageArguments(agent: "claude", wall: .cage, arguments: []) == [])
+    }
+
+    /// A window whose folder was replaced and whose shell names none: rv
+    /// says so instead of starting somewhere it guessed.
+    @Test func aWindowWithNoFolderIsToldToCdBack() {
+        let refusal = BoxAgentFrontDoor.folderGone(agent: "claude")
+        #expect(refusal.text.contains("This window's folder no longer exists"))
+        #expect(refusal.fix == "cd into the project folder, then run rv claude again")
+    }
+
     @Test func theFrontDoorsParseAndPassEveryWordThrough() throws {
         let claude = try #require(try RV.parseAsRoot(["claude", "--resume", "-p", "fix it"]) as? ClaudeCommand)
         #expect(claude.agentArguments == ["--resume", "-p", "fix it"])

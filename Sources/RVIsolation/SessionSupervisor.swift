@@ -1259,6 +1259,13 @@ private func addingResourceEnvironment(
         values.append(("TMP", tmpdir))
         present = Set(values.map(\.0))
     }
+    // Claude Code keeps its own temp files in /tmp/claude-<uid> whatever
+    // TMPDIR says, and the cage denies that; its variable moves them here.
+    if let tmp = values.last(where: { $0.0 == "TMPDIR" })?.1 {
+        values.removeAll { $0.0 == "CLAUDE_CODE_TMPDIR" }
+        values.append(("CLAUDE_CODE_TMPDIR", tmp))
+        present.insert("CLAUDE_CODE_TMPDIR")
+    }
     let host = hostEnvironment ?? ProcessInfo.processInfo.environment
     for entry in resources?.profile.environment ?? [] {
         let value: String?
