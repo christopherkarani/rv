@@ -90,6 +90,30 @@ struct WorkspaceLeftoversTests {
         #expect(found.map(\.attachment) == [.orphaned(orphan), .starting(starting)])
     }
 
+    /// 19 Dec: stopHold never turns off the VM of a folder whose run never
+    /// finished, nor of one whose folder is gone (rv can't look there).
+    @Test func aVMsFolderWithAnUnfinishedRunIsNeverTurnedOff() throws {
+        let closed = UUID(), orphan = UUID(), gone = UUID(), absent = UUID()
+        let url = try log([
+            record(.created, closed, "/p/closed", at: 1),
+            record(.closed, closed, "/p/closed", at: 2),
+            record(.created, orphan, "/p/orphan", at: 3),
+            record(.created, gone, "/p/gone", at: 4),
+            record(.created, absent, "/p/absent", at: 5),
+        ])
+        defer { try? FileManager.default.removeItem(at: url) }
+        func unfinished(_ folder: String) -> Bool {
+            BoxVMHold.unfinishedRun(
+                in: folder, lifecycleLog: url, projectExists: { $0 != "/p/gone" },
+                inspect: { $0 == "/p/absent" ? .absent : .orphaned(orphan) })
+        }
+        #expect(unfinished("/p/orphan"))
+        #expect(unfinished("/p/gone"))
+        #expect(unfinished("/p/closed") == false)
+        #expect(unfinished("/p/absent") == false)
+        #expect(unfinished("/p/never") == false)
+    }
+
     @Test func newestUnclosedWorkspacePerProjectWinsAndBlockedIsReported() throws {
         let older = UUID(), newer = UUID()
         let block = WorkspaceRecoveryBlock(workspace: newer, reason: .corrupt)

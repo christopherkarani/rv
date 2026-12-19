@@ -89,13 +89,28 @@ extension BoxHelperProbe {
         }
     }
 
-    /// A run the box log never closed is in `workspace`.
+    /// A run the box log never closed may be in `workspace`: an unclosed
+    /// record for that folder with something to recover or in use, or one
+    /// whose folder is gone (rv can't look, so it counts).
     static func unfinishedRun(in workspace: String) -> Bool {
+        guard let directory = WorkspaceHostLocation.configurationDirectory() else { return true }
+        return unfinishedRun(
+            in: workspace, lifecycleLog: WorkspaceHostLocation.lifecycleLog(in: directory),
+            projectExists: { FileManager.default.fileExists(atPath: $0) },
+            inspect: { WorkspaceDiscovery.inspect(project: $0, configurationDirectory: directory) })
+    }
+
+    static func unfinishedRun(
+        in workspace: String, lifecycleLog: URL, projectExists: (String) -> Bool, inspect: (String) -> WorkspaceAttachment
+    ) -> Bool {
         func canonical(_ path: String) -> String {
             URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
         }
         let target = canonical(workspace)
-        return WorkspaceHosts.leftovers().contains { canonical($0.project) == target }
+        return WorkspaceHosts.unclosedWorkspaces(
+            lifecycleLog: lifecycleLog, projectExists: { _ in true },
+            inspect: { projectExists($0) ? inspect($0) : .staleEndpoint }
+        ).contains { canonical($0.project) == target }
     }
 
     /// Turns one hold off (doctor's one yes, or the keeper for a hold no
