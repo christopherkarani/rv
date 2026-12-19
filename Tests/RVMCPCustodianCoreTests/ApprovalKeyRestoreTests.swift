@@ -102,11 +102,15 @@ struct ApprovalKeyRestoreTests {
             Self.macA, purpose: .mcpJSON, fields: ["tool-pins", Self.digestA], keyID: Self.keyOne, in: pins) == nil)
     }
 
-    @Test func aDifferentKeyStartsTheStoreOver() throws {
+    @Test func onlyANewKeysCreateStartsTheStoreOver() throws {
+        // A store made with another key is never taken over by recording:
+        // `create` deletes it before a new key exists.
         let old = try #require(ApprovalCheckedMACs.recording(
             Self.macA, purpose: .mcpJSON, fields: [Self.digestA], keyID: Self.keyOne, in: nil))
+        #expect(ApprovalCheckedMACs.recording(
+            Self.macB, purpose: .mcpJSON, fields: ["tool-pins", Self.digestB], keyID: Self.keyTwo, in: old) == nil)
         let fresh = try #require(ApprovalCheckedMACs.recording(
-            Self.macB, purpose: .mcpJSON, fields: ["tool-pins", Self.digestB], keyID: Self.keyTwo, in: old))
+            Self.macB, purpose: .mcpJSON, fields: ["tool-pins", Self.digestB], keyID: Self.keyTwo, in: nil))
         #expect(fresh.keyID == Self.keyTwo)
         #expect(ApprovalCheckedMACs.matches(fresh, candidate: Self.macA, purpose: .mcpJSON, fields: [Self.digestA]) == false)
     }
