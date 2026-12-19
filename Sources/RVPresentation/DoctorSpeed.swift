@@ -278,10 +278,10 @@ public enum DoctorSpeedWords {
         return "rvd missed \(what) today, so \(count == 1 ? "it was" : "they were") stopped"
     }
 
-    /// `22 too slow, 8 not running, 6 it still tried to stop · last at 03:05`.
+    /// `22 too slow, 8 not running, 6 rvd would have stopped · last at 03:05`.
     public static func missedDetail(_ misses: [DoctorMiss]) -> String {
         let words: [(DoctorMissKind, String)] = [
-            (.slow, "too slow"), (.down, "not running"), (.untrusted, "not trusted"), (.unchecked, "it still tried to stop"),
+            (.slow, "too slow"), (.down, "not running"), (.untrusted, "not trusted"), (.unchecked, "rvd would have stopped"),
         ]
         let parts = words.compactMap { kind, word -> String? in
             let n = misses.filter { $0.kind == kind }.count

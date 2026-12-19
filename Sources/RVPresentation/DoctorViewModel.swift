@@ -457,10 +457,25 @@ public struct DoctorVMOn: Equatable, Sendable {
 
 extension DoctorViewModel {
     /// Micro-VMs on whose folder no box helper runs: an earlier rv left
-    /// them on, and nothing reaches them through a box any more.
+    /// them on, and nothing reaches them through a box any more. Only
+    /// when the helper scan finished with nothing unreadable (an unknown
+    /// scan could hide the helper of a box in use), and never one whose
+    /// folder has a run that never finished: that run's own recovery owns
+    /// it, so its changes are not put at risk here.
     public var vmsLeftOn: [DoctorVMOn] {
-        let held = Set((boxHelpers?.helpers ?? []).compactMap(\.place))
-        return vmsOn.filter { held.contains($0.place) == false }
+        guard case .checked(let helpers, let unreadable) = boxHelpers, unreadable == 0,
+              helpers.allSatisfy({ $0.place != nil })
+        else { return [] }
+        var claimed = Set(helpers.compactMap(\.place))
+        if case .summary(let summary) = leftovers { claimed.formUnion(summary.unfinished.map(\.place)) }
+        return vmsOn.filter { claimed.contains($0.place) == false }
+    }
+
+    /// Micro-VMs on beside a run that never finished.
+    public var vmsWithUnfinishedRuns: [DoctorVMOn] {
+        guard case .summary(let summary) = leftovers else { return [] }
+        let runs = Set(summary.unfinished.map(\.place))
+        return vmsOn.filter { runs.contains($0.place) }
     }
 }
 

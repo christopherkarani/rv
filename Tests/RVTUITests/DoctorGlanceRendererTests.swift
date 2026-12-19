@@ -338,15 +338,24 @@ struct DoctorGlanceBoxHelperTests {
     /// 19 Dec: box VMs left on are one finding beside the runs.
     @Test func vmsLeftOnAreOneFinding() {
         var model = DoctorGlanceRendererTests.healthy
+        model.boxHelpers = .checked([], unreadable: 0)
         model.leftovers = .summary(DoctorLeftoversSummary(
             sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
             unfinished: [DoctorUnfinishedRun(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", since: "18 Dec")]))
-        model.vmsOn = ["rv-qa-box-pi", "rv_test"].map { DoctorVMOn(place: $0, path: "~/" + $0, memoryMiB: 2048) }
+        model.vmsOn = ["rv-qa-box-pi", "rv_test", "site"].map { DoctorVMOn(place: $0, path: "~/" + $0, memoryMiB: 2048) }
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
         #expect(lines.contains("  ◐ 2 box VMs are still on with nobody in them"))
-        #expect(lines.contains("      rv-qa-box-pi and rv_test"))
-        #expect(lines.contains { $0.contains("up to 4 GB") })
-        #expect(lines.filter { $0 == "    rv workspace start --workspace ~/rv-qa-box-pi" }.count == 1)
+        #expect(lines.contains("      rv_test and site"))
+        // The unfinished run's VM is said under the run, never turned off here.
+        #expect(lines.contains { $0.contains("rv-qa-box-pi still has its box VM on, up to 2 GB.") })
+        #expect(DoctorRepairPlan.plan(model)?.oneYes.contains(.stopVMs(Array(model.vmsOn.dropFirst()))) == true)
+        // A helper scan that couldn't read everything turns nothing off.
+        model.boxHelpers = .checked([], unreadable: 1)
+        #expect(model.vmsLeftOn.isEmpty)
+        model.boxHelpers = .unknown("no list")
+        #expect(model.vmsLeftOn.isEmpty)
+        model.boxHelpers = nil
+        #expect(model.vmsLeftOn.isEmpty)
     }
 
     /// 19 Dec, build 9 on Chris's Mac: closing three boxes reprinted the

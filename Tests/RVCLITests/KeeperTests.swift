@@ -111,6 +111,18 @@ struct KeeperPlanTests {
         let items = KeeperPlan.items(model, remembered: [])
         #expect(items.compactMap(\.heal) == [.stopVMs([model.vmsOn[0]])])
         #expect(KeeperHeal.stopVMs([model.vmsOn[0]]).healedWords == "Turned off 1 box VM · files kept")
+        // A helper rv couldn't read might be that box's: nothing is turned off.
+        var unsure = model
+        unsure.boxHelpers = .checked(model.boxHelpers?.helpers ?? [], unreadable: 1)
+        #expect(KeeperPlan.items(unsure, remembered: []).contains { $0.heal != nil } == false)
+        unsure.boxHelpers = .unknown("no list")
+        #expect(KeeperPlan.items(unsure, remembered: []).contains { $0.heal != nil } == false)
+        // A run that never finished owns its VM.
+        var run = model
+        run.leftovers = .summary(DoctorLeftoversSummary(
+            sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
+            unfinished: [DoctorUnfinishedRun(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi")]))
+        #expect(KeeperPlan.items(run, remembered: []).contains { $0.heal != nil } == false)
     }
 
     @Test func aVolumeBoxRecoveryRestoresIsLeftToIt() {

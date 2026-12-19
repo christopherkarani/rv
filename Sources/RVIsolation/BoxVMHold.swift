@@ -47,7 +47,8 @@ extension BoxHelperProbe {
         }
     }
 
-    /// Turns one hold off after the person's yes: read again first, so only
+    /// Turns one hold off (doctor's one yes, or the keeper for a hold no
+    /// helper and no unfinished run claims): read again first, so only
     /// the same pid, still this user's `rv-microvm hold` for `workspace`,
     /// gets SIGTERM (a hold shuts its VM down on it; the disks stay). Waits
     /// up to five seconds for it to end. True once it is gone.

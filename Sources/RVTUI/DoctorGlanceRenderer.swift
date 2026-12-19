@@ -444,7 +444,7 @@ public struct DoctorGlanceRenderer: Sendable {
             // words. Several runs are one finding, one command each.
             out.append(Finding(
                 fail: false, what: "\(open.count) box runs never finished", detail: nil, fix: nil,
-                body: BoxHelperWords.wrap("Their changes were never kept or dropped. Bring each back as it was, then keep or drop:", width: bodyWidth),
+                body: BoxHelperWords.wrap("Their changes were never kept or dropped. Bring each back as it was, then keep or drop them with rv box done in that folder:", width: bodyWidth),
                 commands: open.map { FixLine(command: boxDone($0.path), note: $0.since.map { "from \($0)" }) }))
         }
         for run in runs where run.blocked || open.count == 1 {
@@ -454,7 +454,7 @@ public struct DoctorGlanceRenderer: Sendable {
                 fix: run.blocked ? "\(program) workspace leftovers" : boxDone(run.path),
                 body: BoxHelperWords.wrap(run.blocked
                     ? "Its changes were never kept or dropped, and rv can't tell which box they belong to, so it left them alone. See what rv knows:"
-                    : "Its changes were never kept or dropped. Bring it back as it was, then keep or drop:", width: bodyWidth)))
+                    : "Its changes were never kept or dropped. Bring it back as it was, then keep or drop them with rv box done in that folder:", width: bodyWidth)))
         }
         return out
     }
@@ -475,7 +475,18 @@ public struct DoctorGlanceRenderer: Sendable {
         let hidden = summary.hiddenFolders.map { folder in
             Finding(fail: true, what: "\(folder) is hidden under an old box", detail: nil, fix: "\(program) workspace leftovers")
         }
-        return hidden + unfinishedFindings(summary.unfinished) + vms + parkedFindings(summary.parked)
+        var runs = unfinishedFindings(summary.unfinished)
+        // A VM beside an unfinished run is left to that run: said, never
+        // turned off here.
+        let withRuns = model.vmsWithUnfinishedRuns
+        if withRuns.isEmpty == false, runs.isEmpty == false {
+            let mib = withRuns.compactMap(\.memoryMiB).reduce(0, +)
+            let places = BoxHelperWords.list(withRuns.map(\.place))
+            let verb = withRuns.count == 1 ? "still has its box VM" : "still have their box VMs"
+            runs[0].body += BoxHelperWords.wrap(
+                "\(places) \(verb) on" + (mib > 0 ? ", up to \(DoctorMemoryWords.memory(mib))." : "."), width: bodyWidth)
+        }
+        return hidden + runs + vms + parkedFindings(summary.parked)
     }
 
     /// 19 Dec: box VMs an earlier rv left on with no helper (pid 30892,

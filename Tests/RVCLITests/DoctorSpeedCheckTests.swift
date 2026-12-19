@@ -86,7 +86,7 @@ struct DoctorSpeedCheckTests {
         #expect(view.missesToday.map(\.ran) == [false, true, true, true])
         let lines = view.findings.map(\.what)
         #expect(lines == ["rvd missed 4 agent commands today, so they were stopped"], "\(lines)")
-        #expect(view.findings.first?.body == ["1 too slow, 1 not running, 2 it still tried to stop · last at 07:55"])
+        #expect(view.findings.first?.body == ["1 too slow, 1 not running, 2 rvd would have stopped · last at 07:55"])
     }
 
     // MARK: Two rvds or a stale socket
