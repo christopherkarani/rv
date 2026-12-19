@@ -112,7 +112,7 @@ enum WorkspaceTransferRun {
         try await OwnerConfirmation.require(
             "download \(WorkspaceTransfer.escaped(source)) from the workspace at \(project) to \(WorkspaceTransfer.escaped(resolved.display))"
                 + (gitignore ? "" : ", ignoring .gitignore"),
-            sheet: "copy \(sheetPath(source)) to \(sheetPath(resolved.display))"
+            sheet: "copy \(sheetPath(resolved.display)) out of the box"
         )
         let workspace = try liveWorkspaceVolume(project)
         var request = WorkspaceDownloadRequest(
