@@ -258,9 +258,17 @@ enum BoxCloseRun {
     /// box helper for that folder (every start runs one) reads as empty.
     static func stopHold(_ hold: BoxVMHold, workspace: String) -> Bool {
         if BoxHelperProbe.stopHold(pid: hold.pid, workspace: workspace) { return true }
-        guard hold.empty == nil, hold.seatListMissing(workspace: workspace),
-            case .scanned(let helpers, let unreadable) = BoxHelperProbe.scan(), unreadable == 0,
-            helpers.allSatisfy({ $0.workspace != nil && $0.workspace != workspace }),
+        // The helper a recovery just closed may still be exiting: up to 5 s.
+        func noHelper() -> Bool {
+            guard case .scanned(let helpers, let unreadable) = BoxHelperProbe.scan(), unreadable == 0 else { return false }
+            return helpers.allSatisfy { $0.workspace != nil && $0.workspace != workspace }
+        }
+        var helperGone = noHelper()
+        for _ in 0..<25 where helperGone == false {
+            usleep(200_000)
+            helperGone = noHelper()
+        }
+        guard hold.empty == nil, hold.seatListMissing(workspace: workspace), helperGone,
             // Still that hold, right before the signal (never a reused pid).
             BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true
         else { return false }
