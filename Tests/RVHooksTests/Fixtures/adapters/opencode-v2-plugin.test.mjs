@@ -786,3 +786,31 @@ test("V2 box: the RPC reports box mode, keys, MCP and usage", async () => {
   assert.deepEqual(state.steps, [], "no rv-box-turns here: no steps");
   await cleanup();
 });
+
+// OpenCode 2 refuses an RPC answer with an undefined field (rpc.invalid_output,
+// HTTP 500), and the footer then reads "rv ✕ not answering" (Chris, 19 Dec).
+function undefinedPaths(value, at = "$") {
+  if (value === undefined) return [at];
+  if (Array.isArray(value)) return value.flatMap((item, index) => undefinedPaths(item, `${at}[${index}]`));
+  if (value && typeof value === "object") {
+    return Object.keys(value).flatMap((key) => undefinedPaths(value[key], `${at}.${key}`));
+  }
+  return [];
+}
+
+test("V2: every RPC answer is plain JSON (no session, no steps, Mac or box)", async () => {
+  for (const context of [boxContext({ keys: [] }), undefined]) {
+    const { mod } = await load(context ? { context } : {});
+    const { ctx } = fakeContext({ events: [] });
+    const rpc = fakeRpc();
+    ctx.rpc = rpc.rpc;
+    const cleanup = await mod.default.setup(ctx);
+    for (const input of [{}, { sessionID: "ses_none" }]) {
+      const state = await rpc.registered.rv.handlers.state(input);
+      assert.deepEqual(undefinedPaths(state), [], `state ${JSON.stringify(input)} in ${context ? "box" : "host"}`);
+    }
+    const undo = await rpc.registered.rv.handlers.undo({});
+    assert.deepEqual(undefinedPaths(undo), []);
+    await cleanup();
+  }
+});

@@ -1382,12 +1382,12 @@ async function registerRvRpc(ctx, run, turns) {
     registration = await rpc.register(RV_RPC, {
       state: async (input) => {
         const sessionID = isRecord(input) ? stringCommand(input.sessionID) : undefined;
-        return run.snapshot(sessionID, turns ? await turns.list() : undefined);
+        return jsonOnly(run.snapshot(sessionID, turns ? await turns.list() : undefined));
       },
       undo: async (input) => {
         if (!turns) return { done: false, undone: 0, message: RV_V2_UNDO_HOST };
         const step = isRecord(input) && Number.isInteger(input.step) ? input.step : undefined;
-        return await turns.undo(step);
+        return jsonOnly(await turns.undo(step));
       },
     });
   } catch {
@@ -1406,6 +1406,20 @@ async function registerRvRpc(ctx, run, turns) {
       if (registration && typeof registration.dispose === "function") await registration.dispose();
     },
   };
+}
+
+// OpenCode 2 checks an RPC answer as JSON and refuses one with an
+// `undefined` field (no session, an unpriced step, no steps outside a box)
+// as `rpc.invalid_output`, a 500 the footer shows as "rv ✕ not answering".
+// Fields that are undefined are left out; an answer that is not an object
+// becomes an empty one.
+function jsonOnly(value) {
+  try {
+    const plain = JSON.parse(JSON.stringify(value ?? {}));
+    return isRecord(plain) ? plain : {};
+  } catch {
+    return {};
+  }
 }
 
 function disposeQuietly(registration) {

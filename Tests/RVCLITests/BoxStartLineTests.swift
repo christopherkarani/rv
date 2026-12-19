@@ -133,8 +133,9 @@ struct BoxStartLineTests {
         #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: try #require(.of(.agy))) == ["cli"])
         #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: []) == ["cl"])
         #expect(BoxMCPPickup.bridged(entries: entries, configured: ["cli"], source: try #require(.of(.agy))) == ["cli"])
-        // rv's MCP inventory does not read Pi's mcp.json yet: no pickup.
-        #expect(BoxMCPPickup.Source.of(.pi) == nil)
+        // Pi's pickup reads Pi's own mcp.json (BoxMCPPickup.piEntries), not Claude's.
+        #expect(BoxMCPPickup.Source.of(.pi)?.name == "Pi")
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: try #require(.of(.pi))).isEmpty)
     }
 
     // MARK: v2 (mockup 2mRemSYPnLNsKg8ezDsR95)

@@ -346,6 +346,11 @@ enum BoxRun {
         // Boxed by default: the review comes on the way home, at a
         // terminal. Anywhere else the exit line says how to ask for it.
         let launchedAt = Date()
+        #if os(macOS)
+        // What the VM really holds, read while it runs: the receipt says
+        // what stopping it gave back, and a stopped VM can't be read.
+        let memorySampler = launch.wall == .linux ? BoxVMMemory.Sampler(project: launch.project) : nil
+        #endif
         let comeHome = { (resumeHint: ClaudeResumeHint?, exitStatus: Int32) in
             // The agent can leave the cursor mid-line; rv's lines start at
             // the left edge, on a line of their own (B26).
@@ -375,7 +380,7 @@ enum BoxRun {
             #if os(macOS)
             BoxEnd.afterAgent(BoxEnd.Session(
                 project: launch.project, agent: launch.agentName, startedAt: launchedAt,
-                memoryMiB: launch.wall == .linux ? microVM?.memoryMiB ?? BoxEndRender.vmMemoryMiB : nil, home: home,
+                memoryMiB: memorySampler?.finish(), home: home,
                 resume: resumeHint, exitStatus: exitStatus))
             #endif
         }
@@ -647,12 +652,12 @@ enum BoxRun {
                 walls: BoxListRender.walls(for: workspace, runtimes: runtimes), agents: seats, running: running,
                 runningNow: runningNow.map { $0 + seats.filter(\.detached).count })
         }
-        return withHolds(found, holds: BoxHelperProbe.vmHolds() ?? [])
+        return withHolds(found, holds: BoxHelperProbe.vmHolds() ?? [], inUse: BoxVMMemory.inUse())
     }
 
     /// Micro-VMs still on: their memory on their box's row, and a row of
     /// their own when the box itself ended (an older rv left the VM on).
-    static func withHolds(_ boxes: [BoxListing], holds: [BoxVMHold]) -> [BoxListing] {
+    static func withHolds(_ boxes: [BoxListing], holds: [BoxVMHold], inUse: [String: Int] = [:]) -> [BoxListing] {
         var boxes = boxes
         var orphans: [String: [BoxVMHold]] = [:]
         for hold in holds {
@@ -660,7 +665,6 @@ enum BoxRun {
             let folder = canonical(workspace) ?? workspace
             if let index = boxes.firstIndex(where: { $0.project == workspace || (canonical($0.project) ?? $0.project) == folder }) {
                 boxes[index].holds.append(hold.pid)
-                boxes[index].holdMemoryMiB = (boxes[index].holdMemoryMiB ?? 0) + (hold.memoryMiB ?? BoxEndRender.vmMemoryMiB)
             } else {
                 orphans[workspace, default: []].append(hold)
             }
@@ -668,8 +672,11 @@ enum BoxRun {
         for (workspace, held) in orphans.sorted(by: { $0.key < $1.key }) {
             boxes.append(BoxListing(
                 project: workspace, workspace: UUID(), state: .vmOnly, lastActive: Date(), walls: ["vm"],
-                holds: held.map(\.pid), holdMemoryMiB: held.reduce(0) { $0 + ($1.memoryMiB ?? BoxEndRender.vmMemoryMiB) }))
+                holds: held.map(\.pid)))
         }
+        // What each VM really holds, read from its own process: one VM per
+        // box, found by the box disk it has open.
+        for index in boxes.indices { boxes[index].memoryInUseMiB = BoxVMMemory.of(boxes[index].project, in: inUse) }
         return boxes
     }
 

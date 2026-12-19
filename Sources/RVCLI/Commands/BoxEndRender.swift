@@ -185,9 +185,6 @@ enum BoxEndRender {
 
     // MARK: What's on (rv box list, bare rv)
 
-    /// A project's micro-VM memory (BoxVMSize.standard).
-    static let vmMemoryMiB = 2048
-
     /// One open box and who works in it.
     struct Running: Equatable {
         var project: String

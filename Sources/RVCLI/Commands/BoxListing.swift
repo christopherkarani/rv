@@ -39,9 +39,10 @@ struct BoxListing: Equatable, Sendable {
     /// Agents its host runs now; nil when rv could not ask (it then
     /// counts as working: nothing is closed over an agent).
     var runningNow: Int? = nil
-    /// Its micro-VM's holds still running, and the memory they were given.
+    /// Its micro-VM's holds still running, and the memory its VM really
+    /// holds on the Mac (nil when unknown; never the allowance).
     var holds: [Int32] = []
-    var holdMemoryMiB: Int? = nil
+    var memoryInUseMiB: Int? = nil
 }
 
 /// An rv image mounted over a folder with no box behind it: a host died
@@ -73,9 +74,9 @@ enum BoxListRender {
 
     /// `platformNote` replaces the next step when boxes cannot start here.
     ///
-    ///     ◆ 4 boxes · 1 running · 3 didn't end · 4.2 GB
-    ///         ~/rv_test        claude · ttys004 · 41 min               2.1 GB
-    ///       ◐ ~/qa-pi-4        pi · its window closed · Dec 19         2.1 GB
+    ///     ◆ 4 boxes · 1 running · 3 didn't end · 2.2 GB in use
+    ///         ~/rv_test        claude · ttys004 · 41 min               1.0 GB
+    ///       ◐ ~/qa-pi-4        pi · its window closed · Dec 19         1.2 GB
     ///       ◐ ~/qa-pi-3        didn't end · Dec 19 · work waiting
     ///       + 1 test box in a temp folder
     ///
@@ -112,9 +113,9 @@ enum BoxListRender {
         if working > 0 { head.append("\(working) running") }
         if unended > 0 { head.append("\(unended) didn't end") }
         // Every VM still on, whether its box ended or not, is counted here.
-        let vmsOn = shown.filter { memoryMiB($0) != nil && kind($0, now: now) != .working }.count
+        let vmsOn = shown.filter { vmOn($0) && kind($0, now: now) != .working }.count
         if vmsOn > 0 { head.append(vmsOn == 1 ? "1 VM on" : "\(vmsOn) VMs on") }
-        if memory > 0 { head.append(BoxEndRender.memory(memory)) }
+        if memory > 0 { head.append(BoxEndRender.memory(memory) + " in use") }
         var lines = [ink.name("\(Glyph.rv.rawValue) " + head[0]) + ink.detail(head.dropFirst().map { " · " + $0 }.joined())]
         for (box, place) in zip(shown, places) {
             let padded = place.count < width ? place + String(repeating: " ", count: width - place.count) : place
@@ -205,10 +206,12 @@ enum BoxListRender {
         ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { path.hasPrefix($0) }
     }
 
-    /// The micro-VM's memory while its host holds it.
-    static func memoryMiB(_ box: BoxListing) -> Int? {
-        if let held = box.holdMemoryMiB { return held }
-        return box.state == .open && box.walls.contains("vm") ? BoxEndRender.vmMemoryMiB : nil
+    /// What the box's VM really holds on the Mac; nil when unknown.
+    static func memoryMiB(_ box: BoxListing) -> Int? { box.memoryInUseMiB }
+
+    /// Whether the box's micro-VM is on.
+    static func vmOn(_ box: BoxListing) -> Bool {
+        box.holds.isEmpty == false || box.memoryInUseMiB != nil || (box.state == .open && box.walls.contains("vm"))
     }
 
     /// The row's words, then one line for each further agent.

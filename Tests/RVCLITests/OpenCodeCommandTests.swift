@@ -165,6 +165,11 @@ struct OpenCodeCommandTests {
                 try await command.run()
                 Issue.record("empty or relative PATH entries must not resolve the agent")
             } catch is ValidationError {
+            } catch let exit as ExitCode {
+                // On a Mac `rv opencode` goes through the box front door,
+                // which prints "No opencode on your PATH." and exits 1
+                // before anything launches.
+                #expect(exit == .failure)
             }
         }
     }

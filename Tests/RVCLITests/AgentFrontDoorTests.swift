@@ -334,6 +334,138 @@ struct BoxAgentProfileWiringTests {
             held: ["RV_GIT_GITHUB"]) == .attach(profileID: "main", secrets: ["RV_GIT_GITHUB"]))
     }
 
+    /// The store refuses a profile that names a variable twice or stages
+    /// more than 16 secrets; the box then started with no login at all.
+    @Test func theWiredProfileStaysOneTheStoreAccepts() throws {
+        var mine = RuntimeResourceProfile(id: "main", projects: [Self.project], agents: ["opencode"])
+        mine.keychain = [RuntimeResourceProfile.KeychainEntry(service: "s", account: "a", env: "ANTHROPIC_API_KEY")]
+        mine.environment = [RuntimeResourceProfile.Environment(name: "OPENAI_API_KEY", hostVariable: "OPENAI_API_KEY")]
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
+            held: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"])
+        #expect(wiring == .attach(profileID: "main", secrets: ["OPENROUTER_API_KEY"]))
+
+        let many = (1...20).map { "KEY_\($0)" }
+        guard case .create(let made) = BoxAgentProfileWiring.plan(
+            agent: "pi", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(), held: many)
+        else {
+            Issue.record("expected a new profile")
+            return
+        }
+        #expect(made.secrets == Array(many.prefix(16)))
+        let written = RuntimeResourcePolicyFile.encode(RuntimeResourcePolicy(profiles: [made]))
+        #expect((try? RuntimeResourcePolicyStore.decode(written).get()) != nil)
+    }
+
+    /// Chris's Mac, 19 Dec 2026: 32 profiles (the store's cap), nearly all
+    /// rv-made for test folders, so a new folder's profile was refused and
+    /// the box started with no logins. Folders now share one.
+    @Test func aNewFolderJoinsAProfileWithTheSameAgentAndSecrets() {
+        let other = RuntimeResourceProfile(
+            id: "box-opencode", projects: ["/Users/me/qa-1"], agents: ["opencode"], secrets: ["ANTHROPIC_API_KEY"],
+            managedBy: RuntimeResourceProfile.managedByRV)
+        let policy = RuntimeResourcePolicy(profiles: [other])
+        #expect(BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: policy, held: ["ANTHROPIC_API_KEY"])
+            == .join(profileID: "box-opencode", project: Self.project))
+        // Other secrets, or a profile the user wrote: a profile of its own.
+        guard case .create = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: policy,
+            held: ["ANTHROPIC_API_KEY", "RV_GIT_GITHUB"])
+        else {
+            Issue.record("different secrets must not share")
+            return
+        }
+        var users = other
+        users.managedBy = nil
+        guard case .create = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(profiles: [users]),
+            held: ["ANTHROPIC_API_KEY"])
+        else {
+            Issue.record("a profile the user wrote is never joined")
+            return
+        }
+    }
+
+    /// A shared profile whose secrets would change for one folder: that
+    /// folder leaves it; the others keep theirs.
+    @Test func aFolderWhoseSecretsChangeLeavesASharedProfile() {
+        let shared = RuntimeResourceProfile(
+            id: "box-opencode", projects: ["/Users/me/qa-1", Self.project], agents: ["opencode"],
+            secrets: ["ANTHROPIC_API_KEY"], managedBy: RuntimeResourceProfile.managedByRV)
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(profiles: [shared]),
+            held: ["ANTHROPIC_API_KEY", "RV_GIT_GITHUB"])
+        guard case .leave("box-opencode", Self.project, .create(let made)) = wiring else {
+            Issue.record("expected leave then create, got \(wiring)")
+            return
+        }
+        #expect(made.projects == [Self.project])
+        #expect(made.secrets == ["ANTHROPIC_API_KEY", "RV_GIT_GITHUB"])
+        #expect(made.id == "box-opencode-2")
+    }
+
+    /// A full file makes room only from rv-made profiles: gone folders are
+    /// forgotten and same-agent, same-secret profiles merge. The user's
+    /// profiles and the default stay as they are.
+    @Test func aFullFileMergesRvMadeProfilesAndForgetsGoneFolders() {
+        func made(_ id: String, _ project: String, secrets: [String] = ["ANTHROPIC_API_KEY"]) -> RuntimeResourceProfile {
+            RuntimeResourceProfile(
+                id: id, projects: [project], agents: ["opencode"], secrets: secrets,
+                managedBy: RuntimeResourceProfile.managedByRV)
+        }
+        let users = RuntimeResourceProfile(id: "mine", projects: ["/gone/mine"], agents: ["opencode"])
+        let policy = RuntimeResourcePolicy(
+            profiles: [made("a", "/qa/1"), users, made("b", "/qa/2"), made("c", "/gone/3"),
+                       made("d", "/qa/4", secrets: ["OPENAI_API_KEY"]), made("e", "/qa/5")],
+            defaultProfile: "e")
+        let compacted = BoxAgentProfileWiring.compacted(policy, exists: { $0.hasPrefix("/gone") == false })
+        #expect(compacted.profiles.map(\.id) == ["a", "mine", "d", "e"])
+        #expect(compacted.profiles[0].projects == ["/qa/1", "/qa/2"])
+        #expect(compacted.profiles[1] == users)
+        #expect(compacted.profiles[3].projects == ["/qa/5"])
+        #expect((try? RuntimeResourcePolicyStore.decode(RuntimeResourcePolicyFile.encode(compacted)).get()) != nil)
+    }
+
+    /// Through the real file: 32 rv-made profiles, one per test folder; a
+    /// new folder still gets its profile, and a file nothing frees says so.
+    @Test func applyMakesRoomInAFullFileOrSaysTooManyProfiles() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("rv-wiring-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let full = RuntimeResourcePolicy(profiles: (1...32).map { index in
+            RuntimeResourceProfile(
+                id: "box-opencode-\(index)", projects: ["/qa/\(index)"], agents: ["opencode"],
+                secrets: ["KEY_\(index % 2)"], managedBy: RuntimeResourceProfile.managedByRV)
+        })
+        guard case .success = RuntimeResourcePolicyFile.write(full, configDirectory: directory) else {
+            Issue.record("could not write the fixture")
+            return
+        }
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: full, held: ["OTHER_KEY"])
+        guard case .success = wiring.apply(configDirectory: directory, exists: { _ in true }) else {
+            Issue.record("a full file of rv's own profiles must make room")
+            return
+        }
+        let after = try RuntimeResourcePolicyStore.load(from: directory).get()
+        #expect(after.profiles.count == 3)
+        #expect(after.profiles.contains { $0.projects == [Self.project] && $0.secrets == ["OTHER_KEY"] })
+
+        let users = RuntimeResourcePolicy(profiles: (1...32).map { index in
+            RuntimeResourceProfile(id: "mine-\(index)", projects: ["/mine/\(index)"])
+        })
+        guard case .success = RuntimeResourcePolicyFile.write(users, configDirectory: directory) else {
+            Issue.record("could not write the fixture")
+            return
+        }
+        guard case .failure(let failure) = wiring.apply(configDirectory: directory, exists: { _ in true }) else {
+            Issue.record("nothing to free: the launch must say so")
+            return
+        }
+        #expect(failure.message.contains("too many box profiles"))
+    }
+
     @Test func nothingHeldOrAnAmbiguousChoiceChangesNothing() {
         #expect(BoxAgentProfileWiring.plan(
             agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(), held: []) == .none)
