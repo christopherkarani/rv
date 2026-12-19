@@ -441,7 +441,9 @@ enum ObserveFloor {
             // Only a word that names the file anywhere else counts.
             // A link's source the command only reads (`readOnlyLinkSources`:
             // nothing else in it reaches through the link) is no write either.
-            let ranOnly = Self.wordsOnlyRun(views).union(readOnlyLinkSources(text))
+            // Nor is a value only ever assigned to a name the text never reads
+            // again (`valuesOnlyAssigned`): its uses stand written out.
+            let ranOnly = Self.wordsOnlyRun(views, besides: ObserveFloor.valuesOnlyAssigned(views)).union(readOnlyLinkSources(text))
             // A word only a read-only sed script holds is text it matches
             // or prints (`sed "s#'…/.local/bin/rv'#'x'#" a.py > b.py`), no
             // file it writes: those words are read with the scripts taken out.
@@ -465,7 +467,10 @@ enum ObserveFloor {
         /// reports (`readingVerbs`: `rv log`, `rv-microvm status`; never
         /// `setup`, `host`, `doctor` or `observe`). A quoted, escaped or
         /// launcher-run head is not read as one, so it still counts as named.
-        static func wordsOnlyRun(_ views: [String]) -> Set<String> {
+        /// A word that also stands as a value only ever assigned
+        /// (`besides`, from `valuesOnlyAssigned`) counts those places as
+        /// run ones; a word standing only there is set aside too.
+        static func wordsOnlyRun(_ views: [String], besides assigned: [String: Int] = [:]) -> Set<String> {
             guard let commandHead else { return [] }
             var heads: [String: Int] = [:]
             var all: [String: Int] = [:]
@@ -482,11 +487,15 @@ enum ObserveFloor {
                     heads[String(view[found]), default: 0] += 1
                 }
             }
-            return Set(heads.compactMap { word, count in
+            let named = Set(heads.keys).union(assigned.keys)
+            return named.filter { word in
+                let ran = heads[word, default: 0]
+                guard all[word] == ran + assigned[word, default: 0] else { return false }
+                guard ran > 0 else { return true }
                 let name = word.split(separator: "/").last.map(String.init) ?? word
                 let isRV = name == "rv" || name == "rvd" || name.hasPrefix("rv-")
-                return isRV && word.contains("/") && all[word] == count ? word : nil
-            })
+                return isRV && word.contains("/")
+            }
         }
 
         /// `views` (the text as written, then with its quotes removed) with
@@ -615,7 +624,7 @@ enum ObserveFloor {
             .causedBy(cause)
     }
 
-    private static let wordBreaks: Set<Character> = [
+    static let wordBreaks: Set<Character> = [
         " ", "\t", "\n", "\r", ";", "|", "&", "(", ")", "<", ">", "'", "\"", "`", "=", ",",
     ]
 }

@@ -34,6 +34,9 @@ struct RealShapesRound5Tests {
             "sed \"s#'HOME/work/.build/release-stage/rv'#'HOME/.local/bin/rv'#\" /tmp/rv-r5-shot.py > /tmp/rv-r5-shot-i.py",
             // An escaped quote in a grep pattern, lines before a heredoc.
             "grep -nE \"hold\\\"|spawn\" -r Sources | head -20; grep -nE \"signal|unlink\" Sources/a.swift | head\nps -axo pid,command | head\npython3 -I - <<'E'\nprint(1)\nE",
+            // rv's path kept in a name, each use written out, beside a scratch write.
+            "S=/tmp/rv-r5-s; R=HOME/.local/bin/rv; $R status; $R --version; echo x > $S/a.py",
+            "R=HOME/.local/bin/rv\necho x > /tmp/rv-r5-a.py",
         ]
     )
     func falseStopsRun(command: String) async throws {
@@ -84,6 +87,16 @@ struct RealShapesRound5Tests {
             "sed 's/x/y/w HOME/.local/bin/rv' /tmp/a",
             "cp /tmp/a HOME/.local/bin/rv; sed \"s#HOME/.local/bin/rv#x#\" /tmp/a",
             "sed \"s#$X#HOME/.local/bin/rv#\" /tmp/a > $OUT",
+            // rv's path kept in a name the shell can still reach.
+            "R=HOME/.local/bin/rv; cp /tmp/a $R",
+            "R=HOME/.local/bin/rv; cp /tmp/a \"${R}\"",
+            "R=HOME/.local/bin/rv; bash -c 'cp /tmp/a $R'",
+            "R=HOME/.local/bin/rv; cp /tmp/a HOME/.local/bin/rv",
+            "R=HOME/.local/bin/rv; eval \"cp /tmp/a \\$\"\"R\"",
+            "n=R; R=HOME/.local/bin/rv; cp /tmp/a ${!n}",
+            "R=HOME/.local/bin/rv; export R; echo x > /tmp/a.py; sh /tmp/a.py",
+            "R=HOME/.local/bin/rv cp /tmp/a /tmp/b",
+            "R=HOME/.local/bin/rv; . /tmp/a.sh; echo x > /tmp/b",
             // Lines before a heredoc, read as the shell reads them.
             "grep -E \"a\\\"|b\" f\nrm -rf ~\ncat <<'E'\nE",
             "grep -E \"a\\\"|b\" f; rm -rf ~\npython3 - <<'E'\nprint(1)\nE",
