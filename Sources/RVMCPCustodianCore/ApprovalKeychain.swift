@@ -329,19 +329,68 @@ enum ApprovalCheckedMACs {
     }
 
     /// `store` with `mac` as the newest for its slot, made with `keyID`.
-    /// Nil when the purpose is never cached or nothing changes.
+    /// Nil when the purpose is never cached, nothing changes, the store
+    /// belongs to another key (only a new key's `create` starts it over),
+    /// or `replace` is false and the slot already holds a signature: only a
+    /// fresh signing moves a slot, never a check of an older one.
     static func recording(
-        _ mac: String, purpose: MCPMACPurpose, fields: [String], keyID: String, in store: Store?
+        _ mac: String, purpose: MCPMACPurpose, fields: [String], keyID: String, in store: Store?, replace: Bool = true
     ) -> Store? {
         guard let slot = slot(purpose, fields), let digest = fields.last, digest.isEmpty == false,
             digest.contains(where: \.isWhitespace) == false, mac.count == 64, keyID.count == 64
         else { return nil }
-        var next = (store?.keyID == keyID ? store : nil) ?? Store(keyID: keyID, entries: [:])
+        if let store, store.keyID != keyID { return nil }
+        if replace == false, store?.entries[slot] != nil { return nil }
+        var next = store ?? Store(keyID: keyID, entries: [:])
         let entry = Entry(mac: mac, digest: digest)
         guard next.entries[slot] != entry || next != store else { return nil }
         next.entries[slot] = entry
         if next.entries.count > maximumEntries { next.entries = [slot: entry] }
         return next
+    }
+}
+
+/// The custodian's mac/verify over the approvals key and the checked
+/// store, with the keychain injected so it runs in tests on any platform.
+struct ApprovalCheckedSigning: Sendable {
+    /// Reads the presence key (asks the person).
+    var load: @Sendable () -> MCPSigner?
+    var loadOrCreate: @Sendable () -> MCPSigner?
+    /// Prompt-free: the key item exists and its enrollment file binds.
+    var keyEnrolled: @Sendable () -> Bool
+    /// Prompt-free.
+    var readChecked: @Sendable () -> ApprovalCheckedMACs.Store?
+    var writeChecked: @Sendable (ApprovalCheckedMACs.Store) -> Void
+
+    func mac(_ purpose: MCPMACPurpose, _ fields: [String], createIfMissing: Bool) -> String? {
+        guard let signer = createIfMissing ? loadOrCreate() : load() else { return nil }
+        let mac = signer.mac(purpose.rawValue, fields)
+        remember(mac, signer: signer, purpose: purpose, fields: fields, replace: true)
+        return mac
+    }
+
+    func verify(_ candidate: String?, _ purpose: MCPMACPurpose, _ fields: [String]) -> MCPMACVerdict {
+        if let candidate, let slot = ApprovalCheckedMACs.slot(purpose, fields), keyEnrolled(),
+            let store = readChecked(), store.entries[slot] != nil
+        {
+            // The slot holds the newest signature rv made: this one is it,
+            // or it is an older one put back, which never passes.
+            return ApprovalCheckedMACs.matches(store, candidate: candidate, purpose: purpose, fields: fields)
+                ? .valid : .forged
+        }
+        guard let signer = load() else { return .noKey }
+        guard let candidate, signer.verify(candidate, purpose.rawValue, fields) else { return .forged }
+        remember(candidate, signer: signer, purpose: purpose, fields: fields, replace: false)
+        return .valid
+    }
+
+    private func remember(_ mac: String, signer: MCPSigner, purpose: MCPMACPurpose, fields: [String], replace: Bool) {
+        guard ApprovalCheckedMACs.slot(purpose, fields) != nil,
+            let next = ApprovalCheckedMACs.recording(
+                mac, purpose: purpose, fields: fields, keyID: ApprovalCheckedMACs.keyID(signer), in: readChecked(),
+                replace: replace)
+        else { return }
+        writeChecked(next)
     }
 }
 
@@ -763,16 +812,27 @@ extension ApprovalKeychain {
         return ApprovalCheckedMACs.decode(result as? Data)
     }
 
+    /// Set when a write and the delete after it both failed: the store
+    /// may hold an older entry, so nothing is taken from it again in this
+    /// process (every check reads the key, as before).
+    private static let checkedUnsure = Mutex(false)
+
+    static func checkedTrusted() -> Bool { checkedUnsure.withLock { $0 } == false }
+
     static func writeChecked(_ store: ApprovalCheckedMACs.Store) {
         guard let accessGroup = liveAccessGroup else { return }
         let match = deleteQuery(account: checkedAccount, accessGroup: accessGroup)
         let data = ApprovalCheckedMACs.encode(store)
         let update = [kSecValueData as String: data] as CFDictionary
-        if SecItemUpdate(match as CFDictionary, update) == errSecItemNotFound {
+        var status = SecItemUpdate(match as CFDictionary, update)
+        if status == errSecItemNotFound {
             var add = match
             add[kSecValueData as String] = data
             add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            SecItemAdd(add as CFDictionary, nil)
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        if status != errSecSuccess, deleteChecked() == false {
+            checkedUnsure.withLock { $0 = true }
         }
     }
 
@@ -782,23 +842,6 @@ extension ApprovalKeychain {
         guard let accessGroup = liveAccessGroup else { return true }
         let status = SecItemDelete(deleteQuery(account: checkedAccount, accessGroup: accessGroup) as CFDictionary)
         return status == errSecSuccess || status == errSecItemNotFound
-    }
-
-    /// Never asks. True only for the newest kept mcp.json/pin signature.
-    static func checkedBefore(_ candidate: String, purpose: MCPMACPurpose, fields: [String], configDirectory: URL) -> Bool {
-        guard ApprovalCheckedMACs.slot(purpose, fields) != nil,
-            keyStatus(configDirectory: configDirectory) == .enrolled
-        else { return false }
-        return ApprovalCheckedMACs.matches(readChecked(), candidate: candidate, purpose: purpose, fields: fields)
-    }
-
-    /// Call only right after `signer` (the presence key) made or checked `mac`.
-    static func rememberChecked(_ mac: String, signer: MCPSigner, purpose: MCPMACPurpose, fields: [String]) {
-        guard ApprovalCheckedMACs.slot(purpose, fields) != nil,
-            let next = ApprovalCheckedMACs.recording(
-                mac, purpose: purpose, fields: fields, keyID: ApprovalCheckedMACs.keyID(signer), in: readChecked())
-        else { return }
-        writeChecked(next)
     }
 }
 
@@ -822,26 +865,19 @@ extension MCPApprovalSigning {
             case .unusable: ApprovalKeychain.create(configDirectory: configDirectory, afterRead: true)
             }
         }
+        let checked = ApprovalCheckedSigning(
+            load: load, loadOrCreate: loadOrCreate,
+            keyEnrolled: {
+                ApprovalKeychain.checkedTrusted()
+                    && ApprovalKeychain.keyStatus(configDirectory: configDirectory) == .enrolled
+            },
+            readChecked: { ApprovalKeychain.readChecked() },
+            writeChecked: { ApprovalKeychain.writeChecked($0) })
         return MCPApprovalSigning(
             honorsGrants: true,
             status: { ApprovalKeychain.keyStatus(configDirectory: configDirectory) },
-            mac: { purpose, fields, createIfMissing in
-                guard let signer = createIfMissing ? loadOrCreate() : load() else { return nil }
-                let mac = signer.mac(purpose.rawValue, fields)
-                ApprovalKeychain.rememberChecked(mac, signer: signer, purpose: purpose, fields: fields)
-                return mac
-            },
-            verify: { candidate, purpose, fields in
-                if let candidate, ApprovalKeychain.checkedBefore(
-                    candidate, purpose: purpose, fields: fields, configDirectory: configDirectory)
-                {
-                    return .valid
-                }
-                guard let signer = load() else { return .noKey }
-                guard signer.verify(candidate, purpose.rawValue, fields), let candidate else { return .forged }
-                ApprovalKeychain.rememberChecked(candidate, signer: signer, purpose: purpose, fields: fields)
-                return .valid
-            },
+            mac: { purpose, fields, createIfMissing in checked.mac(purpose, fields, createIfMissing: createIfMissing) },
+            verify: { candidate, purpose, fields in checked.verify(candidate, purpose, fields) },
             beginFreshAuth: { ApprovalKeychain.resetAuthContext() })
     }
 }
@@ -904,8 +940,11 @@ final class AuthContextWindow: Sendable {
     }
 
     private static func makeContext(_ duration: Duration) -> LAContext {
+        _ = duration
         let context = LAContext()
-        context.touchIDAuthenticationAllowableReuseDuration = Double(duration.components.seconds)
+        // 0: a recent Touch ID unlock of the Mac must not stand in for the
+        // sheet. A burst still asks once: it reuses this evaluated context.
+        context.touchIDAuthenticationAllowableReuseDuration = 0
         return context
     }
 }

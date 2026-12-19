@@ -89,8 +89,10 @@ struct AuthContextWindowTests {
         #expect(window.current() !== first)
     }
 
-    @Test func eachContextCarriesTheConfiguredTouchIDReuse() {
+    @Test func aRecentMacUnlockNeverStandsInForTheSheet() {
+        // A Touch ID unlock of the Mac must not satisfy a key read an agent
+        // timed right after it; bursts reuse the evaluated context instead.
         let window = AuthContextWindow(duration: .seconds(30))
-        #expect(window.current().touchIDAuthenticationAllowableReuseDuration == 30)
+        #expect(window.current().touchIDAuthenticationAllowableReuseDuration == 0)
     }
 }

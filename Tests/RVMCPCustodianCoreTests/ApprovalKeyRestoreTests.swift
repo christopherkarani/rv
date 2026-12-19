@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import Synchronization
 import Testing
 import RVDomain
 @testable import RVMCP
@@ -118,5 +119,94 @@ struct ApprovalKeyRestoreTests {
         #expect(ApprovalCheckedMACs.decode(Data("key short\n".utf8)) == nil)
         #expect(ApprovalCheckedMACs.decode(Data("key \(Self.keyOne)\nnot an entry\n".utf8)) == nil)
         #expect(ApprovalCheckedMACs.matches(nil, candidate: Self.macA, purpose: .mcpJSON, fields: [Self.digestA]) == false)
+    }
+}
+
+/// The custodian's mac/verify with the keychain swapped for memory.
+@Suite("Approvals key: checks without the key")
+struct ApprovalCheckedSigningTests {
+    final class World: Sendable {
+        let store = Mutex<ApprovalCheckedMACs.Store?>(nil)
+        let keyReads = Mutex(0)
+        let keyAvailable = Mutex(true)
+        let signer = MCPSigner(key: [UInt8](repeating: 5, count: 32))!
+
+        var signing: ApprovalCheckedSigning {
+            ApprovalCheckedSigning(
+                load: { self.keyReads.withLock { $0 += 1 }; return self.keyAvailable.withLock { $0 } ? self.signer : nil },
+                loadOrCreate: { self.keyReads.withLock { $0 += 1 }; return self.signer },
+                keyEnrolled: { true },
+                readChecked: { self.store.withLock { $0 } },
+                writeChecked: { next in self.store.withLock { $0 = next } })
+        }
+        var reads: Int { keyReads.withLock { $0 } }
+    }
+
+    static let digestA = String(repeating: "a", count: 64)
+    static let digestB = String(repeating: "b", count: 64)
+
+    @Test func anEditedMCPJSONUnderAnOldSignatureIsNotValidWithoutTheKey() throws {
+        let world = World()
+        let signing = world.signing
+        let macA = try #require(signing.mac(.mcpJSON, [Self.digestA], createIfMissing: true))
+        world.keyAvailable.withLock { $0 = false }
+        // Control: the signed contents check with no key read.
+        let before = world.reads
+        #expect(signing.verify(macA, .mcpJSON, [Self.digestA]) == .valid)
+        #expect(world.reads == before)
+        // Contents changed to B, A's signature kept.
+        #expect(signing.verify(macA, .mcpJSON, [Self.digestB]) != .valid)
+        world.keyAvailable.withLock { $0 = true }
+        #expect(signing.verify(macA, .mcpJSON, [Self.digestB]) == .forged)
+    }
+
+    @Test func anOlderSignedFilePutBackIsRefusedWithoutAsking() throws {
+        let world = World()
+        let signing = world.signing
+        let macA = try #require(signing.mac(.mcpJSON, [Self.digestA], createIfMissing: true))
+        let macB = try #require(signing.mac(.mcpJSON, [Self.digestB], createIfMissing: true))
+        let before = world.reads
+        #expect(signing.verify(macB, .mcpJSON, [Self.digestB]) == .valid)
+        // A is a real signature, but not the newest: refused, key never read.
+        #expect(signing.verify(macA, .mcpJSON, [Self.digestA]) == .forged)
+        #expect(world.reads == before)
+        // Checking it did not make it the newest.
+        #expect(signing.verify(macB, .mcpJSON, [Self.digestB]) == .valid)
+    }
+
+    @Test func grantsAndCodesAlwaysReadTheKey() throws {
+        let world = World()
+        let signing = world.signing
+        let fields = ["server", "tool", Self.digestA]
+        let grant = try #require(signing.mac(.grant, fields, createIfMissing: true))
+        #expect(world.store.withLock { $0 } == nil)
+        let before = world.reads
+        #expect(signing.verify(grant, .grant, fields) == .valid)
+        #expect(world.reads == before + 1)
+        world.keyAvailable.withLock { $0 = false }
+        #expect(signing.verify(grant, .grant, fields) == .noKey)
+    }
+
+    @Test func aCheckWithAnEmptySlotReadsTheKeyOnceThenNotAgain() throws {
+        let world = World()
+        let signing = world.signing
+        let macA = world.signer.mac(MCPMACPurpose.mcpJSON.rawValue, [Self.digestA])
+        #expect(signing.verify(macA, .mcpJSON, [Self.digestA]) == .valid)
+        let after = world.reads
+        #expect(after == 1)
+        #expect(signing.verify(macA, .mcpJSON, [Self.digestA]) == .valid)
+        #expect(world.reads == after)
+        #expect(signing.verify(String(repeating: "0", count: 64), .mcpJSON, [Self.digestA]) == .forged)
+    }
+
+    @Test func aStoreFromAnotherKeyIsNeverTakenOver() throws {
+        let world = World()
+        world.store.withLock {
+            $0 = ApprovalCheckedMACs.Store(keyID: String(repeating: "f", count: 64), entries: [:])
+        }
+        let signing = world.signing
+        _ = try #require(signing.mac(.mcpJSON, [Self.digestA], createIfMissing: true))
+        #expect(world.store.withLock { $0 }?.keyID == String(repeating: "f", count: 64))
+        #expect(world.store.withLock { $0 }?.entries.isEmpty == true)
     }
 }
