@@ -147,6 +147,22 @@ enum BoxAgentFrontDoor {
         }
     }
 
+    /// Codex starts a detached app-server from its home, which the cage
+    /// never lets run ("failed to spawn detached app-server process");
+    /// in the cage it runs without one.
+    static func cageArguments(agent: String, wall: BoxWall, arguments: [String]) -> [String] {
+        guard agent == "codex", wall == .cage, arguments.contains("--no-daemon") == false else { return arguments }
+        return ["--no-daemon"] + arguments
+    }
+
+    /// This window's folder is gone and its shell names none: rv cannot
+    /// tell which project is meant.
+    static func folderGone(agent: String) -> BoxRefusal {
+        BoxRefusal(
+            why: "This window's folder no longer exists, so rv can't tell which project to box.",
+            fix: "cd into the project folder, then run rv \(agent) again")
+    }
+
     /// `rv claude …` as the `rv box` words it stands for.
     static func boxWords(agent: String, arguments: [String]) -> [String] {
         [agent, "--"] + arguments
@@ -181,9 +197,18 @@ enum BoxAgentFrontDoor {
         var signedIn = false
         var firstStart = false
         var summary: BoxStartSummary?
-        if mac == false, let directory = BoxRun.canonical(FileManager.default.currentDirectoryPath),
-            let home = BoxRun.passwdHome()
-        {
+        // A window whose folder rv replaced (an older box's mount over the
+        // project, since taken down) has no current folder; the shell's
+        // PWD still names the project. rv works there, as `rv box` does,
+        // instead of skipping the micro-VM check and landing in the cage.
+        let directory = BoxRun.workingDirectory(
+            current: FileManager.default.currentDirectoryPath, shellPWD: CLIProcess.environment()["PWD"],
+            resolve: BoxRun.canonical)
+        if mac == false, directory == nil { try BoxRun.refuse(folderGone(agent: word)) }
+        if let directory, BoxRun.canonical(FileManager.default.currentDirectoryPath) == nil {
+            FileManager.default.changeCurrentDirectoryPath(directory)
+        }
+        if mac == false, let directory, let home = BoxRun.passwdHome() {
             let found = projectRoot(
                 agent: word, directory: directory, home: BoxRun.canonical(home.rawValue),
                 hasGitEntry: { FileManager.default.fileExists(atPath: $0 + "/.git") })
@@ -224,6 +249,7 @@ enum BoxAgentFrontDoor {
                 live.say(text)
             }
             linux = choice.wall == .linux
+            arguments = cageArguments(agent: word, wall: choice.wall, arguments: arguments)
             // These can ask a question (a large copy, a first sign-in, an
             // MCP confirmation): the spinner steps aside while they run.
             live.pause()
