@@ -103,7 +103,7 @@ struct WorkspaceLeftoversTests {
         ])
         defer { try? FileManager.default.removeItem(at: url) }
         func unfinished(_ folder: String) -> Bool {
-            BoxVMHold.unfinishedRun(
+            BoxHelperProbe.unfinishedRun(
                 in: folder, lifecycleLog: url, projectExists: { $0 != "/p/gone" },
                 inspect: { $0 == "/p/absent" ? .absent : .orphaned(orphan) })
         }
