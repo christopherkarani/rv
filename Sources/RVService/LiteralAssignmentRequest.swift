@@ -10,8 +10,12 @@ extension EvaluationRequest {
     /// grants, the ledger and the copy-first step see.
     func literalsResolved(_ home: HomePath?) -> EvaluationRequest {
         var resolved = self
+        // Arithmetic first too: `A=120; sed -n "$A,$((A+75))p" f` names A bare
+        // inside `$(( ))`, which keeps the assignment pass from writing `$A`
+        // until that use reads `$((120+75))`.
+        let loops = resolvingLiteralForLoops(command)
         resolved.command = resolvingArithmeticLiterals(
-            resolvingLiteralAssignments(resolvingLiteralForLoops(command), home: home?.rawValue))
+            resolvingLiteralAssignments(resolvingArithmeticLiterals(loops), home: home?.rawValue))
         return resolved
     }
 }

@@ -80,6 +80,7 @@ enum SecretPathGuard {
         var view = matchingView
         if includeMetadata == false {
             view = blankingUnconsumedListings(memo.segments(of: view), in: view)
+            view = blankingReadableRVLogs(memo.segments(of: view), in: view)
         }
         let segments = memo.segments(of: view)
         func scan(_ haystack: String, treatOverflowAsDenial: Bool, memo: inout EvaluationMemo) -> RuleMatch? {
@@ -105,9 +106,9 @@ enum SecretPathGuard {
             // that only lists names (`ls ~/.config/rv`, `du -sh x`) was read
             // whole above: its words are blanked, so the head of an earlier
             // segment (`pgrep x; ls ~/.config/rv`) never claims them.
-            return scan(
-                blankingMetadataSegments(segments, in: view, includeMetadata: includeMetadata),
-                treatOverflowAsDenial: false, memo: &memo)
+            let joined = blankingSearchSegments(
+                segments, in: blankingMetadataSegments(segments, in: view, includeMetadata: includeMetadata))
+            return scan(joined, treatOverflowAsDenial: false, memo: &memo)
         }
         return scan(view, treatOverflowAsDenial: true, memo: &memo)
     }

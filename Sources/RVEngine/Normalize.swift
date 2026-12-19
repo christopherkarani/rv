@@ -372,6 +372,18 @@ func applyRoleAwareQuotesDetailed(
             continue
         }
 
+        // `stat -f '%SB -> %Sm'`, `date '+%H > %M'`: a format string kept
+        // in the view must not read as a redirect or a separator. Only
+        // heads that print their argument as text; a shell, interpreter,
+        // awk or git (`--exec`) runs its quoted words.
+        if token.wasQuoted, revealed == false, token.containsInlineCode == false,
+           token.isRedirectStructural == false, let commandBase, inertFormatHeads.contains(commandBase),
+           decoded.contains(where: { "<>|;&".contains($0) })
+        {
+            masked.append(decoded)
+            tokens[index].lexeme = String(decoded.map { "<>|;&".contains($0) ? "_" : $0 })
+        }
+
         pendingDataFlag = false
         gitGrepPatternPending = false
         // Redirect operators are shell structure, not the sed script.
@@ -387,6 +399,10 @@ func applyRoleAwareQuotesDetailed(
     }
     return (joinTokenLexemes(tokens), masked)
 }
+
+/// Heads whose quoted words are only printed or matched as text: their
+/// format strings may hold `>` or `|` without any redirect.
+private let inertFormatHeads: Set<String> = ["stat", "date", "gdate", "gstat", "printf", "ls", "du", "df", "ps"]
 
 private enum WrapperSeek {
     case none

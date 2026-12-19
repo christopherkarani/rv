@@ -132,4 +132,26 @@ extension SecretPathGuard {
         let after = path[range.upperBound...]
         return after.isEmpty || after.hasPrefix("/")
     }
+
+    private static let searchHeads: Set<String> = ["grep", "egrep", "fgrep", "rg", "ripgrep", "ag", "ack"]
+
+    /// `view` with each plain search segment (`grep -v "^x/.*///"`) blanked
+    /// for the whole-view fallback. Its own scan already ran to completion,
+    /// and in the joined view an earlier head would claim its pattern as a
+    /// file (`grep a src | grep -v '^S/.*///'` read `.*` as `.env`). Plain
+    /// means no expansion, substitution or redirect, so nothing in it can
+    /// join a word across segments.
+    static func blankingSearchSegments(_ segments: [String], in view: String) -> String {
+        var blanked = view
+        for segment in segments {
+            guard segment.contains(where: { "$`()<>\\".contains($0) }) == false else { continue }
+            let words = ShellPipeline.tokenize(segment)
+            guard let head = words.first, head.wasQuoted == false, searchHeads.contains(basename(head.lexeme)),
+                  let range = boundedRange(of: segment, in: blanked)
+            else { continue }
+            blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
+        }
+        return blanked
+    }
 }
+
