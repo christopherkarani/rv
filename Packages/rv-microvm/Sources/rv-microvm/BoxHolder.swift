@@ -104,6 +104,9 @@ actor BoxHolder {
             let session = BoxSession(id: id, terminal: request.terminal)
             sessions[id] = session
             owners[ObjectIdentifier(connection)] = id
+            // The seat is on the list from admission, before the VM boots:
+            // a box starting now is never read as empty.
+            writeRoster()
             session.attach(connection)
             await connection.bind(session)
             do {
@@ -369,13 +372,12 @@ actor BoxHolder {
         if let lane = seat.lane { await machine?.closeLane(lane.number, relay: lane.relay) }
     }
 
-    /// The seats as `rv box list` reads them (``BoxSeatRoster``).
+    /// The seats as `rv box list` reads them (``BoxSeatRoster``). An
+    /// empty list stays written while the holder runs: it is how doctor
+    /// and `rv box close` prove nobody is in a VM before turning it off
+    /// (only `shutdown` removes the file).
     private func writeRoster() {
         let layout = options.boxLayout
-        guard !core.sessions.isEmpty else {
-            unlink(layout.seatRoster)
-            return
-        }
         let roster = BoxSeatRoster.of(
             core, branches: seats.compactMapValues { $0.worktree?.branch }, holderPID: getpid())
         guard let data = try? JSONEncoder().encode(roster) else { return }

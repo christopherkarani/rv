@@ -226,7 +226,7 @@ enum BoxListRender {
             return [ink.detail("didn't end · \(date) · work waiting" + (box.holds.isEmpty ? "" : " · VM still on"))]
         case .starting: return [ink.detail("starting")]
         case .stuck: return [ink.detail("stuck starting · \(date)")]
-        case .vmOnly: return [ink.detail("ended · its VM is still on, nobody in it")]
+        case .vmOnly: return [ink.detail("ended · its VM is still on")]
         case .recovering: return [ink.detail("recovering · \(date)")]
         case .blocked: return [ink.detail("blocked · \(date) · ") + ink.command("rv doctor")]
         }
@@ -262,10 +262,13 @@ enum BoxListRender {
         let walls: [String]
         let lastActive: Date
         let agents: [BoxSeatRoster.Seat]
+        /// The memory its micro-VM holds while still on; nil when off.
+        var vmMemoryMiB: Int? = nil
 
         enum CodingKeys: String, CodingKey {
             case project, state, walls, agents
             case lastActive = "last_active"
+            case vmMemoryMiB = "vm_memory_mib"
         }
 
         /// `agents` only for a box with agents in it: rv.boxes.v1 rows
@@ -277,6 +280,7 @@ enum BoxListRender {
             try container.encode(walls, forKey: .walls)
             try container.encode(lastActive, forKey: .lastActive)
             if !agents.isEmpty { try container.encode(agents, forKey: .agents) }
+            if let vmMemoryMiB { try container.encode(vmMemoryMiB, forKey: .vmMemoryMiB) }
         }
     }
 
@@ -313,7 +317,8 @@ enum BoxListRender {
     static func document(_ boxes: [BoxListing], stranded: [StrandedBoxMount] = []) -> Document {
         Document(
             boxes: boxes.sorted { $0.lastActive > $1.lastActive }.map {
-                Row(project: $0.project, state: $0.state, walls: $0.walls, lastActive: $0.lastActive, agents: $0.agents)
+                Row(project: $0.project, state: $0.state, walls: $0.walls, lastActive: $0.lastActive, agents: $0.agents,
+                    vmMemoryMiB: BoxListRender.memoryMiB($0))
             },
             stranded: stranded.sorted { $0.folder < $1.folder }.map {
                 StrandedRow(folder: $0.folder, device: $0.device, restoresOnStart: $0.restoresOnStart)

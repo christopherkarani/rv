@@ -233,8 +233,12 @@ enum BoxCloseRun {
         }
         var freed = 0
         for hold in left {
-            guard let workspace = hold.workspace, BoxHelperProbe.stopHold(pid: hold.pid, workspace: workspace) else {
-                return .failed("its VM is still in use · rv doctor")
+            guard let workspace = hold.workspace, stopHold(hold, workspace: workspace) else {
+                // What landed is said, even with the VM still on.
+                if case .landed(let files, _, _) = outcome, files > 0 {
+                    return .failed("\(BoxDoneRender.count(files, "file")) landed, but its VM is still on · rv doctor")
+                }
+                return .failed("its VM is still on · rv doctor")
             }
             freed += hold.memoryMiB ?? BoxEndRender.vmMemoryMiB
         }
@@ -246,6 +250,26 @@ enum BoxCloseRun {
         default:
             return outcome
         }
+    }
+
+    /// Doctor's rule first (the hold's own seat list says empty). A hold
+    /// from an rv before 19 Dec deletes its list when its last agent
+    /// leaves, so for one the person picked by name: no list at all and no
+    /// box helper for that folder (every start runs one) reads as empty.
+    static func stopHold(_ hold: BoxVMHold, workspace: String) -> Bool {
+        if BoxHelperProbe.stopHold(pid: hold.pid, workspace: workspace) { return true }
+        guard hold.empty == nil, hold.seatListMissing(workspace: workspace),
+            case .scanned(let helpers, let unreadable) = BoxHelperProbe.scan(), unreadable == 0,
+            helpers.allSatisfy({ $0.workspace != nil && $0.workspace != workspace }),
+            // Still that hold, right before the signal (never a reused pid).
+            BoxHelperProbe.vmHolds()?.contains(where: { $0.pid == hold.pid && $0.workspace == workspace }) == true
+        else { return false }
+        guard kill(hold.pid, SIGTERM) == 0 else { return errno == ESRCH }
+        for _ in 0..<50 {
+            if kill(hold.pid, 0) != 0, errno == ESRCH { return true }
+            usleep(100_000)
+        }
+        return false
     }
 
     static func closeBox(_ box: BoxListing, now: Date, configDirectory: URL) -> BoxCloseRender.Outcome {

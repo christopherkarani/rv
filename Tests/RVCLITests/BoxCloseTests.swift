@@ -100,7 +100,7 @@ struct BoxCloseTests {
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
             ◆ 2 boxes · 2 didn't end · 4.3 GB
               ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting · VM still on   2.1 GB
-              ◐ ~/rv_test   ended · its VM is still on, nobody in it   2.1 GB
+              ◐ ~/rv_test   ended · its VM is still on   2.1 GB
 
               close: rv box close · one: rv box close ~/qa-pi-3 · all: rv box close --all
 
