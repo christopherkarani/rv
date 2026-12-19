@@ -60,9 +60,6 @@ public struct DoctorRenderer: FrameRenderer {
     /// Each proof call (`rm -rf ~` through the agent's own hook) and each
     /// lost hook; nil when doctor ran no proof and lost nothing.
     private func proofsSection(_ model: DoctorViewModel, palette: Palette) -> [String]? {
-        if model.proofs == nil, model.observingAll, model.lostHooks.isEmpty {
-            return [heading("Proofs  skipped while observing · rv observe off proves each hook again", palette: palette)]
-        }
         let proofs = model.proofs ?? []
         guard proofs.isEmpty == false || model.lostHooks.isEmpty == false else { return nil }
         let names = proofs.map(\.host) + model.lostHooks

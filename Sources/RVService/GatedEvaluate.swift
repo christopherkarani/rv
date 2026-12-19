@@ -515,7 +515,7 @@ public struct GatedEvaluate: Sendable {
         // cooperative pool, as they were when they ran inside the offload.
         // A quiet proof call drops only its own denial rows (read here, on
         // the request's task, where the gate is bound).
-        let effects = HookProofGate.quieted(decided.effects)
+        let effects = HookProofGate.quieted(decided.effects, denied: HookProofGate.hides(decided.result))
         let overridesRecorded = await HookTiming.measure(.effects) {
             await JudgeOffload.run { Self.perform(effects, home: home) }
         }

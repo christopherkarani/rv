@@ -83,11 +83,10 @@ struct DoctorEnvironment {
             install: install,
             box: liveBox(environment: environment),
             boxHelpers: BoxHelperFix.view(BoxHelperFix.scan(), home: home.rawValue, now: Date()),
-            // 19 Dec: while observing, no live proof. Each one wrote a
-            // would-stop row (200 of 334 that day, pushing real ones out of
-            // the 200-row ledger), and rv's config dir, nonce included, is
-            // open to agents under observe. `rv observe off` proves again.
-            prove: observing ? nil : liveProve,
+            // The proof call keeps guarding under `rv observe on` (rvd, the
+            // C hook and the wrappers check `rv_proof`), so it runs while
+            // observing too; its stop stays out of the records.
+            prove: liveProve,
             wiredMemory: WiredAgentsRecord(
                 configDirectory: URL(fileURLWithPath: OwnedPaths(home: home).configDirectory, isDirectory: true)
             ).read(),
