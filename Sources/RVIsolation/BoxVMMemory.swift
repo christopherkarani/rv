@@ -92,7 +92,7 @@ public enum BoxVMMemory {
         private let state = Mutex<(last: Int?, stopped: Bool)>((nil, false))
 
         public init(project: String, every seconds: Double = 5) {
-            let thread = Thread { [state] in
+            let thread = Thread { [self] in
                 while state.withLock({ $0.stopped }) == false {
                     if let now = BoxVMMemory.inUse(project: project) { state.withLock { $0.last = now } }
                     Thread.sleep(forTimeInterval: seconds)
