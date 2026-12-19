@@ -334,6 +334,29 @@ struct BoxAgentProfileWiringTests {
             held: ["RV_GIT_GITHUB"]) == .attach(profileID: "main", secrets: ["RV_GIT_GITHUB"]))
     }
 
+    /// The store refuses a profile that names a variable twice or stages
+    /// more than 16 secrets; the box then started with no login at all.
+    @Test func theWiredProfileStaysOneTheStoreAccepts() throws {
+        var mine = RuntimeResourceProfile(id: "main", projects: [Self.project], agents: ["opencode"])
+        mine.keychain = [RuntimeResourceProfile.KeychainEntry(service: "s", account: "a", env: "ANTHROPIC_API_KEY")]
+        mine.environment = [RuntimeResourceProfile.Environment(name: "OPENAI_API_KEY", hostVariable: "OPENAI_API_KEY")]
+        let wiring = BoxAgentProfileWiring.plan(
+            agent: "opencode", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(profiles: [mine]),
+            held: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"])
+        #expect(wiring == .attach(profileID: "main", secrets: ["OPENROUTER_API_KEY"]))
+
+        let many = (1...20).map { "KEY_\($0)" }
+        guard case .create(let made) = BoxAgentProfileWiring.plan(
+            agent: "pi", wall: .linux, project: Self.project, policy: RuntimeResourcePolicy(), held: many)
+        else {
+            Issue.record("expected a new profile")
+            return
+        }
+        #expect(made.secrets == Array(many.prefix(16)))
+        let written = RuntimeResourcePolicyFile.encode(RuntimeResourcePolicy(profiles: [made]))
+        #expect((try? RuntimeResourcePolicyStore.decode(written).get()) != nil)
+    }
+
     @Test func nothingHeldOrAnAmbiguousChoiceChangesNothing() {
         #expect(BoxAgentProfileWiring.plan(
             agent: "claude", wall: .cage, project: Self.project, policy: RuntimeResourcePolicy(), held: []) == .none)
