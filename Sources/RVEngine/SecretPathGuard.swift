@@ -92,18 +92,98 @@ enum SecretPathGuard {
         guard includeMetadata == false else { return view }
         var blanked = view
         for segment in segments {
-            let words = ShellPipeline.tokenize(segment)
+            let words = droppingListingWrapper(ShellPipeline.tokenize(segment))
             guard let head = words.first, head.wasQuoted == false,
-                  headKind(basename(head.lexeme)) == .metadata,
                   let range = boundedRange(of: segment, in: blanked),
                   // Its names piped on (`ls ~/.config/rv/* | xargs cat`) may be
                   // opened, unless a text filter only prints them (`| head`).
                   pipesOnlyToTextFilter(blanked[range.upperBound...])
             else { continue }
-            blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
+            if headKind(basename(head.lexeme)) == .metadata {
+                blanked.replaceSubrange(range, with: String(repeating: " ", count: blanked[range].count))
+            } else if headKind(basename(head.lexeme)) == .find {
+                // A listing find: only its rv-config folders are blanked
+                // (`find ~/.config/rv ~/.rv -name x` keeps `~/.rv`).
+                let arguments = words.dropFirst().map(\.lexeme)
+                guard findOnlyLists(arguments) else { continue }
+                var inSegment = String(blanked[range])
+                for path in findPaths(arguments) where isRVConfigListing(path) {
+                    guard let found = boundedRange(of: path, in: inSegment) else { continue }
+                    inSegment.replaceSubrange(found, with: String(repeating: " ", count: inSegment[found].count))
+                }
+                blanked.replaceSubrange(range, with: inSegment)
+            }
         }
         return blanked
     }
+
+    /// `words` past a `time` or `timeout [-k T] [-s SIG] DURATION` in
+    /// front (`timeout 30 find ~/.config/rv -name x`).
+    private static func droppingListingWrapper(_ words: [ShellPipeline.Token]) -> [ShellPipeline.Token] {
+        guard let head = words.first, head.wasQuoted == false,
+              let inner = listingWrapperInner(words.map(\.lexeme))
+        else { return words }
+        return Array(words.suffix(inner.count))
+    }
+
+    /// The command a `time` or `timeout [-k T] [-s SIG] DURATION` runs, or
+    /// nil for any other head. Any other option keeps the whole: the head
+    /// is then read as the wrapper word itself.
+    static func listingWrapperInner(_ argv: [String]) -> [String]? {
+        guard let head = argv.first, argv.count > 1 else { return nil }
+        if head == "time" { return Array(argv.dropFirst()) }
+        guard head == "timeout" else { return nil }
+        var rest = argv.dropFirst()
+        while let option = rest.first, option.hasPrefix("-") {
+            guard option == "-k" || option == "-s", rest.count > 2 else { return nil }
+            rest = rest.dropFirst(2)
+        }
+        guard let duration = rest.first, duration.isEmpty == false,
+              duration.allSatisfy({ $0.isNumber || "smhd.".contains($0) }), rest.count > 1
+        else { return nil }
+        return Array(rest.dropFirst())
+    }
+
+    /// Whether a `find` only lists names: no action that runs a command,
+    /// deletes, or writes a file (`-exec`, `-delete`, `-fprint`, `-fls`),
+    /// and no option that follows links out of the folders it is given
+    /// (`-L`, `-H`, `-follow`).
+    private static func findOnlyLists(_ arguments: [String]) -> Bool {
+        let actions: Set<String> = [
+            "-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls",
+            "-L", "-H", "-follow",
+        ]
+        return arguments.allSatisfy { actions.contains($0) == false && $0.contains("exec") == false }
+    }
+
+    /// The leading path operands of a find (before its first option or
+    /// predicate word).
+    private static func findPaths(_ arguments: [String]) -> ArraySlice<String> {
+        arguments.prefix { $0.hasPrefix("-") == false && ["(", "\\(", "!"].contains($0) == false }
+    }
+
+    /// A name in rv's own config folder (`~/.config/rv`, `…/.config/rv/x`),
+    /// spelled plainly: no `..`, glob or expansion that may leave it.
+    private static func isRVConfigListing(_ path: String) -> Bool {
+        guard path.contains("..") == false, path.contains(where: { "*?[{$`".contains($0) }) == false,
+              let range = path.range(of: "/.config/rv")
+        else { return false }
+        let prefix = path[..<range.lowerBound]
+        // A home folder: `~`, `$HOME`, or `/Users/NAME`, `/home/NAME`, `/root`.
+        let parts = prefix.split(separator: "/", omittingEmptySubsequences: false)
+        let homeLike = ["~", "$HOME", "${HOME}", "/root"].contains(String(prefix))
+            || (parts.count == 3 && parts[0].isEmpty && ["Users", "home"].contains(parts[1]) && parts[2].isEmpty == false)
+        guard homeLike else { return false }
+        let after = path[range.upperBound...]
+        return after.isEmpty || after.hasPrefix("/")
+    }
+
+    /// `arguments` without the path operands that only list rv's config.
+    private static func droppingRVConfigListings(_ arguments: [String]) -> [String] {
+        let paths = findPaths(arguments)
+        return paths.filter { isRVConfigListing($0) == false } + arguments.dropFirst(paths.count)
+    }
+
 
     /// What follows a segment: no pipe, or a pipeline of filters that
     /// each print their input as text and open no name they read (`| head
@@ -332,6 +412,10 @@ enum SecretPathGuard {
         if head.hasPrefix("<") {
             return otherCandidates(argv)
         }
+        // `timeout 30 find ~/.config/rv -name x` lists like the find it runs.
+        if let inner = listingWrapperInner(argv) {
+            return argvCandidates(inner, includeMetadata: includeMetadata)
+        }
         let name = basename(head)
         let kind = headKind(name)
         // Deferred so only the consuming arm pays for materialization.
@@ -342,6 +426,12 @@ enum SecretPathGuard {
         case .grep:
             return grepCandidates(args(), head: name.lowercased())
         case .find:
+            // A find that only lists names in rv's own config folder is
+            // metadata there, like `ls ~/.config/rv`: those operands go.
+            // Every other path (`find ~/.ssh -type f`) still counts.
+            if includeMetadata == false, findOnlyLists(args()) {
+                return findCandidates(droppingRVConfigListings(args()), includeMetadata: includeMetadata)
+            }
             return findCandidates(args(), includeMetadata: includeMetadata)
         case .metadata:
             guard includeMetadata else { return .empty }

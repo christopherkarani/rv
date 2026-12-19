@@ -212,7 +212,8 @@ struct MCPHostCLITextTests {
         // `\"` inside double quotes is a plain `"` to the shell and to the
         // tokenizer alike (`ShellPipeline.decode`): followable.
         #expect(hasUnfollowableShellText("echo \"a \\\"b\\\"\"") == false)
-        #expect(hasUnfollowableShellText("a\\ b"))
+        // So is `a\ b` outside quotes: one word with a blank, to both.
+        #expect(hasUnfollowableShellText("a\\ b") == false)
         #expect(hasUnfollowableShellText("echo $'a \\'b'"))
         #expect(hasUnfollowableShellText("cat =(true)"))
         #expect(hasUnfollowableShellText("echo 'a\\ b' \"a\\$b\" $'a\\x27b' a\\\nb") == false)

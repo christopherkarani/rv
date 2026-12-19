@@ -50,6 +50,13 @@ struct RealShapesRound3Tests {
             "cd SCRATCH && python3 - <<'EOF'\np='a.mjs'\nopen(p,'w').write('x')\np='b.mjs'\nopen(p,'w').write('y')\nEOF\nwc -c a.mjs b.mjs",
             // A read-only python script written, then run by python.
             "cd SCRATCH; cat > show.py <<'EOF'\nimport json,sys,re\ns=''.join(json.loads(l)['d'] for l in open(sys.argv[1]))\nif len(sys.argv)>2: print(repr(s)); sys.exit()\nprint(re.sub(r'\\x1b\\[[0-9;?]*[A-Za-z]','',s).replace('\\r',''))\nEOF\npython3 show.py rec/bare.jsonl",
+            // Listing Claude's app folder, finding rv's kernel, a python edit
+            // mid-script, and a pipe into xargs after a cd.
+            "ls -la ~/Library/Application\\ Support/Claude/vm_bundles/x.bundle | head -20; file ~/Library/Application\\ Support/Claude/vm_bundles/x.bundle/vmlinuz",
+            "ls -la ~/.config/rv/microvm 2>/dev/null; timeout 30 find ~/.config/rv ~/.rv -maxdepth 5 \\( -name 'vmlinux*' -o -name '*.ext4' \\) 2>/dev/null | head",
+            "K=$(find ~/.config/rv/microvm/kernel -type f | head -1); echo \"kernel $K\"",
+            "cd SCRATCH\nsed 's|tbl\\[1<<20\\];|tbl;|' a.h > b.h\npython3 - <<'E'\ns=open('h.c').read()\nopen('b.c','w').write(s.replace('a','b'))\nE\nsed -i '' 's|x|y|' b.c\nbash go.sh; nm t | head",
+            "cd SCRATCH\ncp b b_bad\ncd HOME/work; git ls-files .. | head -100 | xargs -n 20 file 2>/dev/null | grep ELF | head",
         ]
     )
     func readersRun(command: String) async throws {
@@ -202,6 +209,16 @@ struct RealShapesRound3Tests {
             "cd SCRATCH; cat > x.py <<EOF\nprint('$(rm -rf ~)')\nEOF\npython3 x.py",
             "cd SCRATCH; cat > x.py <<'EOF'\nprint(open('HOME/.ssh/id_rsa').read())\nEOF\npython3 x.py",
             "cd SCRATCH; cat > x.py <<'EOF'\nimport json;__import__('os').system('rm -rf ~')\nEOF\npython3 x.py",
+            // A find that does more than list, or lists anything but rv's config.
+            "find ~/.config/rv -name '*.json' -exec cat {} +",
+            "find ~/.ssh -type f",
+            "find ~/.config/rv/../../.ssh -type f",
+            "find -L ~/.config/rv -type f | head",
+            "timeout 30 cat ~/.ssh/id_rsa",
+            // A quoted `<<` before the program, then a stop after it.
+            "cd SCRATCH\nsed 's|[1<<2]|x|' a.h > b.h\npython3 - <<'E'\nprint(1)\nE\nrm -rf ~",
+            "cd SCRATCH; cp b c; cd ~; ls | xargs rm -rf",
+            "cd SCRATCH; cp b c; cd HOME/work; git ls-files .. | xargs sh -c 'rm -rf ~'",
         ]
     )
     func stillStops(command: String) async throws {

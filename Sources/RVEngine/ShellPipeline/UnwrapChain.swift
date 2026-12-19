@@ -127,7 +127,7 @@ func chainHeredocTail(_ text: String) -> (head: String, tail: String)? {
     guard segments.count > 1,
           let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
           last.contains("<<"), header.hasSuffix(last),
-          segments.dropLast().allSatisfy({ $0.contains("<<") == false })
+          segments.dropLast().allSatisfy({ mayHoldHeredoc($0) == false })
     else { return nil }
     let cut = header.count - last.count
     let head = String(text.prefix(cut))
@@ -149,20 +149,22 @@ func chainHeredocTail(_ text: String) -> (head: String, tail: String)? {
 func chainHeredocSplit(_ text: String) -> (head: String, tail: String, rest: String)? {
     if let split = chainHeredocTail(text) { return (split.head, split.tail, "") }
     guard let heredoc = locateHeredoc(text), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
-          text.hasPrefix(heredoc.header + "\n"),
-          let operatorRange = HeredocAside.lastOperator(in: heredoc.header),
+          text.hasPrefix(heredoc.header + "\n")
+    else { return nil }
+    let header = String(heredoc.header.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
+    let segments = splitSegments(header)
+    // The operator is read off the last segment alone: an earlier one
+    // holds no `<<` outside single quotes (`sed 's|[1<<20]|…|'`).
+    guard let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
+          last.contains("<<"), header.hasSuffix(last),
+          segments.dropLast().allSatisfy({ mayHoldHeredoc($0) == false }),
+          let operatorRange = HeredocAside.lastOperator(in: last),
           let terminatorEnd = HeredocAside.terminatorEnd(
-              text, after: range.upperBound, operator: String(heredoc.header[operatorRange])),
+              text, after: range.upperBound, operator: String(last[operatorRange])),
           terminatorEnd < text.endIndex
     else { return nil }
     let rest = String(text[terminatorEnd...])
     guard rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return nil }
-    let header = String(heredoc.header.reversed().drop(while: { $0 == " " || $0 == "\t" }).reversed())
-    let segments = splitSegments(header)
-    guard let last = segments.last?.trimmingCharacters(in: .whitespacesAndNewlines),
-          last.contains("<<"), header.hasSuffix(last),
-          segments.dropLast().allSatisfy({ $0.contains("<<") == false })
-    else { return nil }
     let cut = header.count - last.count
     let head = String(text.prefix(cut))
     if head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
@@ -176,6 +178,35 @@ func chainHeredocSplit(_ text: String) -> (head: String, tail: String, rest: Str
     let start = text.index(text.startIndex, offsetBy: cut)
     return (head.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : head,
             String(text[start..<tailEnd]), rest)
+}
+
+/// Whether `segment` may open a heredoc: a `<<` anywhere but inside single
+/// quotes (`sed 's|[1<<20]|…|'` opens none). Any `<<` in a segment with a
+/// substitution counts: fails closed.
+private func mayHoldHeredoc(_ segment: String) -> Bool {
+    guard segment.contains("<<") else { return false }
+    // Quotes nest inside a substitution (`"$(echo "it's")"`): not followed here.
+    if segment.contains("$(") || segment.contains("`") { return true }
+    enum Quote { case bare, single, ansi, double }
+    var quote = Quote.bare
+    var chars = segment.makeIterator()
+    var previous: Character?
+    while let char = chars.next() {
+        let before = previous
+        previous = char
+        switch quote {
+        case .single:
+            if char == "'" { quote = .bare }
+        case .ansi:
+            if char == "\\" { _ = chars.next(); previous = nil } else if char == "'" { quote = .bare }
+        case .bare, .double:
+            if char == "\\" { _ = chars.next(); previous = nil; continue }
+            if char == "\"" { quote = quote == .double ? .bare : .double; continue }
+            if char == "'", quote == .bare { quote = before == "$" ? .ansi : .single; continue }
+            if char == "<", before == "<" { return true }
+        }
+    }
+    return false
 }
 
 /// An interpreter fed its program by a quoted heredoc, alone or as the

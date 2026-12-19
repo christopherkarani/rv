@@ -742,12 +742,15 @@ struct MCPHostSpellingTests {
         ("grep -rn claude *", false), ("rg codex * | head", false), ("ls mcp *", false),
         ("git add mcp *", false), ("cp -r packages/mcp \"$DEST\"", false), ("rm -rf build/mcp $TMP", false),
         ("npm install $PKG", false), ("make $TARGET install", false), ("touch {a..z}{0..9}", false),
-        ("mkdir -p {a..h}/{1..9}", false), ("ls ~/Library/Application\\ Support/*", true),
+        ("mkdir -p {a..h}/{1..9}", false),
         ("find . -name '*.swift' -exec wc -l {} +", false), ("git commit -m \"fix config $IFS handling\"", false),
         ("claude -p \"explain f() { ... }\"", false), ("for f in *; do echo $f; done", false),
         // Rechecked against the deny rows: `\"` inside double quotes is
         // followable now, and `grep`'s glob operands stay words.
         ("grep -rn \"\\\"version\\\"\" * | head", false), ("cd \"$DIR\" && npm test", false),
+        // Rechecked against the deny rows: a backslash-escaped blank is the
+        // shell's own blank, and the tokenizer decodes it as bash does.
+        ("ls ~/Library/Application\\ Support/*", false),
         ("npx $PKG --version", false), ("rm -rf \"$TMP\"", false), ("cp -r \"$SRC\" mcp", false),
         // A dynamic word after a program that may run it, with a group word
         // later: it may be a host CLI (`$VAR` is now read as dynamic).
