@@ -60,12 +60,15 @@ enum ProtectView {
         }
 
         let file = PacksConfigStore.configURL(home: home).path
-        let skipped = ((try? PacksFacade.configProblems(home: home)) ?? [])
-            .flatMap { $0.lines(file: DisplayedText.field(file)) }
+        // A config rv can't read is said, never read as "nothing skipped"
+        // (every bundled pack is enforced then: PacksConfigStore fails closed).
+        let unreadable = (try? PacksConfigStore.load(home: home)) == nil
+        let problems = unreadable ? [] : ((try? PacksFacade.configProblems(home: home)) ?? [])
+        let skipped = problems.flatMap { $0.lines(file: DisplayedText.field(file)) }
         return ProtectOverview(
             fromTheStart: start, added: added, rules: rules, broken: broken, notYet: notYet, notYetCommand: next,
             observing: GuardConfig.read(home: home).machineMode == .observe,
-            skippedLines: skipped, configFile: tilde(file, home: home), known: snapshot.totalCount)
+            skippedLines: skipped, skippedCount: problems.count, configUnreadable: unreadable, configFile: tilde(file, home: home), known: snapshot.totalCount)
     }
 
     /// `rv protect --all`.

@@ -26,8 +26,11 @@ public enum ProtectRenderer {
         if model.observing {
             head.append("\(ink.watched) Observe mode: nothing stops; would-stops go to \(ink.command("rv log"))")
         }
-        if model.skippedLines.isEmpty == false {
-            let count = model.skippedLines.count
+        if model.configUnreadable {
+            head.append("\(ink.stopped) rv can't read \(model.configFile), so every tool it knows is protected")
+            head.append("  " + ink.detail("until you fix or remove that file"))
+        } else if model.skippedLines.isEmpty == false {
+            let count = max(1, model.skippedCount)
             head.append("\(ink.watched) \(count == 1 ? "1 line" : "\(count) lines") in \(model.configFile) \(count == 1 ? "is" : "are") skipped")
             head += model.skippedLines.map { "  " + ink.detail($0) }
         }

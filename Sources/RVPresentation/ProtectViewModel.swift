@@ -59,16 +59,21 @@ public struct ProtectOverview: Equatable, Sendable {
     public var notYetCommand: String?
     /// guard.mode is observe: nothing stops.
     public var observing: Bool
-    /// `[packs]` lines rv skips, said as one warning line each.
+    /// What rv says about the `[packs]` lines it skips (several lines per
+    /// skipped line: where, why, and what to do).
     public var skippedLines: [String]
+    /// How many `[packs]` lines rv skips.
+    public var skippedCount: Int
+    /// config.toml exists but rv can't read it: every bundled pack is on.
+    public var configUnreadable: Bool
     public var configFile: String
     /// Every tool rv knows (bundled and the owner's).
     public var known: Int
 
     public init(
         fromTheStart: [Tool], added: [Tool], rules: [Rule], broken: [Broken] = [], notYet: [String] = [],
-        notYetCommand: String? = nil, observing: Bool = false, skippedLines: [String] = [], configFile: String = "",
-        known: Int
+        notYetCommand: String? = nil, observing: Bool = false, skippedLines: [String] = [], skippedCount: Int = 0, configUnreadable: Bool = false,
+        configFile: String = "", known: Int
     ) {
         self.fromTheStart = fromTheStart
         self.added = added
@@ -78,6 +83,8 @@ public struct ProtectOverview: Equatable, Sendable {
         self.notYetCommand = notYetCommand
         self.observing = observing
         self.skippedLines = skippedLines
+        self.skippedCount = skippedCount
+        self.configUnreadable = configUnreadable
         self.configFile = configFile
         self.known = known
     }

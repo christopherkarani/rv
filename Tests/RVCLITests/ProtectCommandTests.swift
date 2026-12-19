@@ -207,6 +207,26 @@ struct ProtectCommandTests {
         #expect(capture.stdout.contains("database.") == false)
     }
 
+    @Test func bare_saysWhichConfigLinesAreSkipped_andAConfigItCantRead() async throws {
+        let home = try isolatedHome()
+        let config = URL(fileURLWithPath: home.rawValue).appendingPathComponent(".config/rv/config.toml")
+        try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "[packs]\nbogus = 3\n".write(to: config, atomically: true, encoding: .utf8)
+        let skipped = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: skipped) { try await Packs.List.parse([]).run() }
+        #expect(skipped.stdout.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
+        #expect(skipped.stdout.contains("unknown key bogus in [packs]"))
+
+        // A config.toml that is not a file stands in for one rv can't read.
+        try FileManager.default.removeItem(at: config)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let unreadable = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: unreadable) { try await Packs.List.parse([]).run() }
+        #expect(unreadable.stdout.contains(
+            "✕ rv can't read ~/.config/rv/config.toml, so every tool it knows is protected\n"
+            + "  until you fix or remove that file\n"))
+    }
+
     @Test func all_isOneScreen_byKind_withNoIDs() async throws {
         let home = try isolatedHome()
         let capture = CLIOutputCapture()
