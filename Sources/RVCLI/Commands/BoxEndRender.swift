@@ -139,6 +139,12 @@ enum BoxEndRender {
             + "  " + ink.detail("try again in a moment: ") + ink.command("rv box done") + "\n"
     }
 
+    /// `rv box done` where the box's helper is gone.
+    static func unfinished(place: String, ink: Ink) -> String {
+        "\(ink.watched) This box's run never finished, so there is no box to end here.\n"
+            + "  " + ink.detail("bring it back as it was: ") + ink.command("rv workspace start --workspace \(place)") + "\n"
+    }
+
     static let busy = "\(Glyph.watched.rawValue) Another box is landing on this Mac right now; this one waits for it.\n"
         + "  \(Glyph.next.rawValue) rv box done\n"
 

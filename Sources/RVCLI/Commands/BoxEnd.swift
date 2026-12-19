@@ -128,9 +128,18 @@ enum BoxEnd {
         let project = try currentProject()
         let ink = Ink(palette)
         let home = BoxRun.passwdHome().flatMap { BoxRun.canonical($0.rawValue) }
-        guard case .live(let endpoint) = WorkspaceHosts.inspect(project: project) else {
+        let endpoint: WorkspaceEndpoint
+        switch WorkspaceHosts.inspect(project: project) {
+        case .live(let live):
+            endpoint = live
+        case .absent:
             write(BoxDoneRender.noBox)
             return
+        default:
+            // Its helper is gone (a box run that never finished): starting
+            // the project again recovers it.
+            write(BoxEndRender.unfinished(place: place(project, home: home), ink: ink))
+            throw ExitCode(1)
         }
         guard case .success(let client) = WorkspaceClient.connect(endpoint) else {
             try BoxRun.refuse(BoxStartFailure.refusal(WorkspaceCommandRun.hostNotReachableText))
