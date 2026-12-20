@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVIsolation
 import RVPresentation
 
 /// Every way a box can fail to start after `BoxPlan` resolved it, as one
@@ -104,15 +105,14 @@ enum BoxStartFailure {
             fix: "see what it needs: rv workspace status")),
 
         // Launch (`WorkspaceCommandRun.text(WorkspaceClientFailure)`).
-        Entry(prefix: "runtime resource profile '", refusal: BoxRefusal(
-            why: "The profile for this box doesn't serve this project.",
-            fix: "write one for this project: rv init")),
-        Entry(prefix: "runtime resource profile is unavailable", refusal: BoxRefusal(
-            why: "The profile for this box doesn't serve this project.",
-            fix: "write one for this project: rv init")),
+        // rv writes the box's profile on every start, so a profile that
+        // doesn't serve this folder is rv's to mend on the next start,
+        // never the person's to write (`rv init` is not an everyday word).
+        Entry(prefix: "runtime resource profile '", refusal: outdatedProfile),
+        Entry(prefix: "runtime resource profile is unavailable", refusal: outdatedProfile),
         Entry(prefix: "runtime resource staging failed", refusal: BoxRefusal(
-            why: "A key or file the profile stages could not be copied into the box.",
-            fix: "check the profile's keys: rv secrets list")),
+            why: "A file or key this box takes along could not be copied into it.",
+            fix: "see your keys: rv keys")),
         Entry(prefix: "incompatible workspace protocol", refusal: BoxRefusal(
             why: "The running box helper is from another rv version.",
             fix: "close it, then run rv box again: rv workspace close")),
@@ -174,8 +174,45 @@ enum BoxStartFailure {
         let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
         if let staleHostPID, mayBeTrust(trimmed) { return staleHost(pid: staleHostPID) }
         if hostTrustReason != nil, mayBeTrust(trimmed) { return trustPin }
+        if let secret = secretRefusal(trimmed) { return secret }
         if let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) { return entry.refusal }
         return fallback
+    }
+
+    static let outdatedProfile = BoxRefusal(
+        why: "The settings rv keeps for this folder's box are out of date.",
+        fix: "run rv box again; if it repeats: rv doctor")
+
+    /// A start that failed on one key (`… staging failed: secret NAME: …`,
+    /// the lease's words): that key and its own fix, never the profile.
+    /// rv's ChatGPT sign-in names `rv auth login codex`; a key whose
+    /// provider didn't answer is a connection to try again; any other key
+    /// is named so the person can find it in `rv keys`.
+    static func secretRefusal(_ message: String) -> BoxRefusal? {
+        guard message.hasPrefix("runtime resource"),
+            let marker = message.range(of: "staging failed: secret ")
+        else { return nil }
+        let rest = message[marker.upperBound...]
+        let name = String(rest.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+        guard name.isEmpty == false else { return nil }
+        let unreachable = rest.contains(": provider unavailable:") || rest.contains(": timed out:")
+        if name == CodexChatGPTLogin.secretName {
+            return unreachable
+                ? BoxRefusal(
+                    why: "rv couldn't reach ChatGPT to renew your sign-in for this box.",
+                    fix: "check your connection, then run rv box again")
+                : BoxRefusal(
+                    why: "ChatGPT no longer accepts the sign-in rv holds, so this box can't use it.",
+                    fix: "sign in once more: rv auth login codex")
+        }
+        let shown = DisplayedText.field(name)
+        return unreachable
+            ? BoxRefusal(
+                why: "rv couldn't reach where your key \(shown) is kept.",
+                fix: "check your connection, then run rv box again")
+            : BoxRefusal(
+                why: "rv couldn't read your key \(shown) for this box.",
+                fix: "see your keys: rv keys")
     }
 
     /// Boxes can't open because box helpers from an older rv are still
