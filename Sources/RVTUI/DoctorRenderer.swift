@@ -370,7 +370,7 @@ public struct DoctorRenderer: FrameRenderer {
     private func nextSection(_ model: DoctorViewModel, palette: Palette) -> [String]? {
         let actions = nextActions(for: model)
         guard actions.isEmpty == false else { return nil }
-        let arrow = paint("→  ", slot: palette.silver, reset: palette.reset)
+        let arrow = paint(">  ", slot: palette.silver, reset: palette.reset)
         return [heading("Next", palette: palette)] + actions.map { "\(arrow)\($0)" }
     }
 

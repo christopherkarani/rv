@@ -264,7 +264,7 @@ enum ManagedRun {
         lines += report.checked.map { "  ✓ \($0)" }
         lines += report.restrictions.map { "    " + DisplayedText.field($0) }
         lines += report.notChecked.map { "  ◐ not checked: \($0)" }
-        lines.append("  → " + verifyNext(report))
+        lines.append("> " + verifyNext(report))
         return lines.joined(separator: "\n") + "\n"
     }
 

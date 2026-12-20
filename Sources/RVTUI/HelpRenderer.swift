@@ -40,20 +40,17 @@ public struct HelpRenderer: FrameRenderer {
             appendBlank(&lines)
             lines.append(paint("Examples", slot: palette.silver, reset: palette.reset))
             for example in model.examples {
-                let prefix = paint("  → ", slot: palette.silver, reset: palette.reset)
-                lines.append(prefix + example)
+                lines.append("  " + Ink(palette).command(example))
             }
         }
 
         if model.next.isEmpty == false, model.nextHeading.isEmpty {
-            // No heading: `  → rv setup    wire your agents`, the command
-            // last on the page and ready to copy (North Star v2).
+            // No heading: `> Wire your agents: rv setup`, the command
+            // last on the page and ready to copy (the one look).
             appendBlank(&lines)
-            let nameWidth = model.next.map(\.command.count).max() ?? 0
+            let ink = Ink(palette)
             for item in model.next {
-                let head = paint("\(CommandVocabulary.Glyph.next.rawValue) \(item.command)", slot: palette.heading, reset: palette.reset)
-                let gap = String(repeating: " ", count: nameWidth - item.command.count + 4)
-                lines.append("  \(head)\(gap)\(item.description)")
+                lines.append(ink.hint(Self.nextWords(item.description), command: item.command))
             }
         } else if model.next.isEmpty == false {
             appendBlank(&lines)
@@ -68,6 +65,13 @@ public struct HelpRenderer: FrameRenderer {
         }
 
         return lines
+    }
+
+    /// `wire your agents` as the words before a next step's command:
+    /// `Wire your agents:`. No words, no colon.
+    public static func nextWords(_ description: String) -> String {
+        guard let first = description.first else { return "" }
+        return first.uppercased() + description.dropFirst() + ":"
     }
 
     private func appendBlank(_ lines: inout [String]) {
@@ -153,7 +157,7 @@ public struct HelpRenderer: FrameRenderer {
             return ink.detail(" · ") + ink.watched + ink.detail(" observing \(agents == 1 ? "1 agent" : "\(agents) agents") ·")
                 + " stop with " + ink.command("\(CommandVocabulary.Command.observe.invocation) off")
         case .notSetUp(let start):
-            return ink.detail(" · ") + ink.watched + ink.detail(" not set up ·") + " start here: " + ink.command(start)
+            return ink.detail(" · ") + ink.mark(.off) + ink.detail(" not set up ·") + " start here: " + ink.command(start)
         }
     }
 

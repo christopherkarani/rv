@@ -72,7 +72,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.stdout.contains("Pi") && outcome.stdout.contains("missing"))
         #expect(outcome.stdout.contains("OpenCode") && outcome.stdout.contains("missing"))
         #expect(outcome.stdout.contains("Claude") && outcome.stdout.contains("missing"))
-        #expect(outcome.stdout.contains("→  rv setup"))
+        #expect(outcome.stdout.contains(">  rv setup"))
         #expect(outcome.stdout.contains("safety normal"))
         #expect(outcome.stdout.contains("block ledger on"))
         #expect(outcome.stdout.contains("judge  off · opt in with judge.mode"))
@@ -105,7 +105,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("wired"))
         #expect(outcome.stdout.contains("file-tool"))
-        #expect(outcome.stdout.contains("→  rv setup    Wire Grok") == false)
+        #expect(outcome.stdout.contains(">  rv setup    Wire Grok") == false)
     }
 }
 
@@ -445,7 +445,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("occupied"))
         #expect(outcome.stdout.contains("rv setup --force"))
-        #expect(outcome.stdout.contains("→  rv setup    Wire Grok") == false)
+        #expect(outcome.stdout.contains(">  rv setup    Wire Grok") == false)
         #expect(try String(contentsOfFile: paths.grokHook, encoding: .utf8) == foreign)
     }
 }
@@ -467,7 +467,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("broken"))
-        #expect(outcome.stdout.contains("→  rv setup"))
+        #expect(outcome.stdout.contains(">  rv setup"))
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("wired") == false)
     }
 }
@@ -602,7 +602,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
         #expect(outcome.exitCode == 0)
         #expect(outcome.stdout.contains("Grok") && outcome.stdout.contains("absent-file"))
-        #expect(outcome.stdout.contains("→  rv setup"))
+        #expect(outcome.stdout.contains(">  rv setup"))
         #expect(FileManager.default.fileExists(atPath: paths.grokHook) == false)
     }
 }
@@ -624,7 +624,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
         #expect(outcome.exitCode == 1)
         #expect(outcome.stdout.contains("disabled core.git"))
-        #expect(outcome.stdout.contains("→  rv packs enable core.git"))
+        #expect(outcome.stdout.contains(">  rv packs enable core.git"))
         #expect(outcome.stdout.contains("missing core.git") == false)
     }
 }
@@ -1079,7 +1079,7 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
         #expect(quiet.stdout.contains("Workspaces") == false)
         #expect(found.exitCode == quiet.exitCode)
         #expect(found.stdout.contains("1 unfinished session · 0 stranded images · 2 unattached image files"))
-        #expect(found.stdout.contains("→  rv workspace leftovers"))
+        #expect(found.stdout.contains(">  rv workspace leftovers"))
         #expect(robot.stdout.contains(#""leftovers":{"applicable":true,"sessions":1,"stranded_images":0,"unattached_image_files":2}"#))
     }
 }

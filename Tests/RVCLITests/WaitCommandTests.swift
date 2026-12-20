@@ -161,7 +161,7 @@ struct WaitCommandTests {
             "✕ rv restarted, so code a7c835 no longer works.",
             "Retry the exact command for a new code.",
         ])
-        #expect(text(.stillWaiting) == ["⏺ Still waiting on Chris (1m 12s).", "→ rv wait a7c835"])
+        #expect(text(.stillWaiting) == ["⏺ Still waiting on Chris (1m 12s).", "> rv wait a7c835"])
         #expect(text(.unknownCode) == ["✕ rv has no stop with code a7c835.", "Use the code from rv's stop message."])
     }
 

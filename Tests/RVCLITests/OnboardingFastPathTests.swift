@@ -211,7 +211,7 @@ struct OnboardingFastPathTests {
             Issue.record("onboard ran without a terminal")
             return
         }
-        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was imported\n→ rv mcp onboard --host cursor")
+        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was imported\n> rv mcp onboard --host cursor")
         #expect(asked.withLock { $0 } == false)
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent("mcp.json").path) == false)
         #expect(fixture.text(".cursor/mcp.json").contains("rv mcp serve") == false)
@@ -237,7 +237,7 @@ struct OnboardingFastPathTests {
             Issue.record("trust ran without a terminal")
             return
         }
-        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was signed\n→ rv mcp trust")
+        #expect(failure.message == "✕ needs you at your own terminal, and this process has no terminal; nothing was signed\n> rv mcp trust")
         #expect(keyUsed.withLock { $0 } == false)
         #expect(FileManager.default.fileExists(atPath: fixture.config.appendingPathComponent(MCPIntegrity.fileName).path) == false)
     }

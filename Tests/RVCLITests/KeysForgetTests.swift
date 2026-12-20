@@ -41,7 +41,7 @@ struct KeysForgetTests {
         #expect(capture.stdout == """
               Forget GITHUB_TOKEN? ⏎   password · ✓
             ✓ Forgot GITHUB_TOKEN · running agents lose it on their next call
-            → rv keys
+            > rv keys
 
             """)
         #expect(capture.stderr.isEmpty)
@@ -91,7 +91,7 @@ struct KeysForgetTests {
             ✓ Forgot B · agents already running keep it until they stop
               Its value stays at op://x/y/z; rv no longer uses it.
               Profiles ci still list it; their launches fail until you take it out.
-            → rv keys
+            > rv keys
 
             """)
     }
@@ -111,7 +111,7 @@ struct KeysForgetTests {
         defer { fixture.tearDown() }
         let capture = CLIOutputCapture()
         #expect(try await forget(fixture, "NOPE", capture: capture) == 2)
-        #expect(capture.stderr == "✕ No key called NOPE.\n→ rv keys\n")
+        #expect(capture.stderr == "✕ No key called NOPE.\n> rv keys\n")
     }
 
     @Test func anAgentOrARefusalForgetsNothing() async throws {

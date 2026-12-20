@@ -2,7 +2,7 @@ import RVDomain
 import RVTheme
 
 /// `rv box` colours only its glyphs, as the policy refusals and the
-/// secrets hook do: red `✕`, blue `→`, green `✓`, amber `◐`, and the
+/// secrets hook do: red `✕`, a grey `>` before the next step, green `✓`, amber `◐`, and the
 /// heading ink for rv's `◆`. Every word stays in the terminal's own colour.
 /// A colour-off palette passes the text through unchanged.
 enum BoxInk {
@@ -46,7 +46,7 @@ enum BoxInk {
         case .stopped: palette.deny
         case .watched: palette.mark
         case .done: palette.allow
-        case .next: palette.trace
+        case .next: palette.silver
         case .ask: nil
         }
     }

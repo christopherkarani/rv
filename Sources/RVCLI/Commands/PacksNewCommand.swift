@@ -50,7 +50,7 @@ enum CustomPackText {
 
     static func created(path: String, id: PackID) -> String {
         "  ✓ Wrote \(DisplayedText.field(path)). It starts off.\n"
-            + "  → Write your rules, then: \(CommandVocabulary.Command.packs.invocation) test \(id.rawValue)\n"
+            + "  > Write your rules, then: \(CommandVocabulary.Command.packs.invocation) test \(id.rawValue)\n"
     }
 
     /// `rv packs`'s line for a pack that did not load.
@@ -63,7 +63,7 @@ enum CustomPackText {
     /// `rv packs test` for a pack that did not load.
     static func refusedTest(_ problem: CustomPackProblem) -> String {
         "  ✕ \(problem.label) did not load: \(DisplayedText.field(problem.why))\n"
-            + "  → Fix it in \(folderShown)/\(problem.packID.flatMap(stem).map { $0 + ".json" } ?? DisplayedText.field(problem.fileName)), then test it again.\n"
+            + "  > Fix it in \(folderShown)/\(problem.packID.flatMap(stem).map { $0 + ".json" } ?? DisplayedText.field(problem.fileName)), then test it again.\n"
     }
 
     /// `rv packs`'s warning for a pack `[packs]` turns on that did not load.

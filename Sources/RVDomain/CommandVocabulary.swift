@@ -123,8 +123,9 @@ public enum CommandVocabulary {
         case watched = "◐"
         /// It ran; success, healthy.
         case done = "✓"
-        /// The one command to type next.
-        case next = "→"
+        /// The one command to type next: a grey `>` (the one look,
+        /// 2026-12-20). rv for Mac draws its own arrow.
+        case next = ">"
         /// Waiting for a human to approve it.
         case ask = "⏺"
 

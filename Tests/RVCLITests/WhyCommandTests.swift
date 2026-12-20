@@ -63,7 +63,7 @@ struct WhyCommandTests {
               rule    core.git:reset-hard
               safer   git status
 
-              → rv log   every decision this week
+              > Every decision this week: rv log
 
             """)
     }
@@ -139,7 +139,7 @@ struct WhyCommandTests {
             code: "fff-fff", home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
         #expect(outcome.exitCode == 1)
-        #expect(outcome.stdout == "\n  ✕ No decision fff-fff in rv's log this week.\n\n  → rv log   find its code\n")
+        #expect(outcome.stdout == "\n  ✕ No decision fff-fff in rv's log this week.\n\n  > Find its code: rv log\n")
     }
 
     @Test func theStoryComesFromOneRowWhenIdsShareACode() throws {
@@ -162,7 +162,7 @@ struct WhyCommandTests {
         #expect(outcome.stdout.contains("· claude · in ~/code/app"))
         #expect(outcome.stdout.contains("~/code/old") == false)
         #expect(outcome.stdout.contains("also    1 other call shares this code; this is the newest"))
-        #expect(outcome.stdout.contains("→ rv log --all   find the others with this code"))
+        #expect(outcome.stdout.contains("> Find the others with this code: rv log --all"))
         let json = try WhyRun.output(
             code: "a7c-835", home: home, json: true, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts).stdout

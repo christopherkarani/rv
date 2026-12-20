@@ -62,7 +62,7 @@ struct CustomPacksCommandTests {
         let home = try isolatedHome()
         try Self.install(Self.acme, "acme.json", home: home)
         let capture = try await Self.run(home) { try await Protect.parse(["acme"]).run() }
-        #expect(capture.stdout.hasPrefix("\n✓ Turned on Acme 1 check ["), "\(capture.stdout)")
+        #expect(capture.stdout.hasPrefix("\n✓ Turned on Acme 1 check"), "\(capture.stdout)")
         #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "custom.acme")))
     }
 
@@ -76,7 +76,7 @@ struct CustomPacksCommandTests {
         }
         #expect(test.stdout == """
               ✕ custom.acme did not load: rule prod-rollback: severity must be critical or high (custom rules stop commands)
-              → Fix it in ~/.config/rv/packs/acme.json, then test it again.
+              > Fix it in ~/.config/rv/packs/acme.json, then test it again.
 
             """)
         let protect = try await Self.run(home) {
@@ -116,7 +116,7 @@ struct CustomPacksCommandTests {
         let home = try isolatedHome()
         let capture = try await Self.run(home) { try await Packs.NewPack.parse(["acme_deploy"]).run() }
         let path = CustomPackDirectory.fileURL(home: home, stem: "acme_deploy").path
-        #expect(capture.stdout == "  ✓ Wrote \(path). It starts off.\n  → Write your rules, then: rv packs test custom.acme_deploy\n")
+        #expect(capture.stdout == "  ✓ Wrote \(path). It starts off.\n  > Write your rules, then: rv packs test custom.acme_deploy\n")
         let test = try await Self.run(home) {
             let command = try Packs.TestPack.parse(["custom.acme_deploy", "--plain", "--no-color"])
             await #expect(throws: ExitCode(0)) { try await command.run() }

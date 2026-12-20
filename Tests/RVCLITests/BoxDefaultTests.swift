@@ -21,7 +21,7 @@ struct BoxDefaultTests {
         }
         #expect(capture.stdout == """
             ◆ rv · boxed by default is off · boxed agents leave their changes in the box until rv box done
-              → turn it on: rv box default on
+              > turn it on: rv box default on
 
             """)
         #expect(BoxDefaultSetting.isOn(home: home) == false)
@@ -42,7 +42,7 @@ struct BoxDefaultTests {
         let word = on ? "on" : "off"
         #expect(capture.stderr == """
             ✕ Only you can turn boxed by default \(word), at your terminal.
-              → type it in Terminal: rv box default \(word)
+              > type it in Terminal: rv box default \(word)
 
             """)
         #expect(BoxDefaultSetting.isOn(home: home) == (on == false))
@@ -74,7 +74,7 @@ struct BoxDefaultTests {
               ◐ claude isn't boxed yet: rv hears its tool calls, not its start · rv box claude boxes it
               ◐ codex isn't boxed yet: rv hears its tool calls, not its start · rv box codex boxes it
               ◐ cursor isn't boxed yet: it's an app, and rv can't start an app in a box
-              → Undo: rv box default off
+              > Undo: rv box default off
 
             """)
         #expect(BoxDefaultSetting.isOn(home: home))
@@ -96,7 +96,7 @@ struct BoxDefaultTests {
               ◐ claude isn't boxed yet: rv hears its tool calls, not its start · rv box claude boxes it
               ◐ codex isn't boxed yet: rv hears its tool calls, not its start · rv box codex boxes it
               ◐ cursor isn't boxed yet: it's an app, and rv can't start an app in a box
-              → turn it off: rv box default off
+              > turn it off: rv box default off
 
             """)
     }
@@ -113,7 +113,7 @@ struct BoxDefaultTests {
         }
         #expect(capture.stdout == """
               ✓ Boxed by default is off. Boxed agents leave their changes in the box until rv box done.
-              → Turn it back on: rv box default on
+              > Turn it back on: rv box default on
 
             """)
         #expect(BoxDefaultSetting.isOn(home: home) == false)
@@ -182,11 +182,11 @@ struct BoxDefaultTests {
             Issue.record("default, done and walls must refuse stray words")
             return
         }
-        #expect(maybe.text == "✕ rv box default takes on or off.\n  → rv box default on\n")
-        #expect(extra.text == "✕ rv box done takes no now.\n  → rv box done\n")
-        #expect(wall.text == "✕ rv box done takes no --linux, --mac or --profile.\n  → rv box done\n")
+        #expect(maybe.text == "✕ rv box default takes on or off.\n  > rv box default on\n")
+        #expect(extra.text == "✕ rv box done takes no now.\n  > rv box done\n")
+        #expect(wall.text == "✕ rv box done takes no --linux, --mac or --profile.\n  > rv box done\n")
         #expect(BoxPlan.checkFlags(linux: false, mac: true, profile: nil, target: .defaultSwitch(.show))?.text
-            == "✕ rv box default takes no --linux, --mac or --profile.\n  → rv box default\n")
+            == "✕ rv box default takes no --linux, --mac or --profile.\n  > rv box default\n")
     }
 
     @Test func theBoxedLineIsTheOnlySign() {
@@ -198,7 +198,7 @@ struct BoxDefaultTests {
         var keyless = launch
         keyless.keys = .none(next: "rv init")
         #expect(BoxPlan.boxedLine(keyless, home: "/Users/chris")
-            == "◆ boxed · ~/code/app · no keys staged · public HTTPS only\n  → rv init\n")
+            == "◆ boxed · ~/code/app · no keys staged · public HTTPS only\n  > rv init\n")
         #expect(launch.agentName == "opencode")
     }
 }

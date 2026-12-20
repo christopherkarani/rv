@@ -58,7 +58,7 @@ struct SecretsScriptsTests {
         #expect(SecretsKindNo.text(row, secret: secret) == """
             ◆ rv rv never shows a value. That's the point.
               ✓ GITHUB_TOKEN is in \(store) · fingerprint 24ee62e4
-            → rv run --secret GITHUB_TOKEN -- <command>
+            > rv run --secret GITHUB_TOKEN -- <command>
 
             """)
         let json = try compactSorted(try RobotJSON.encode(SecretsKindNo.report(row, secret: secret), options: .pretty))
@@ -72,7 +72,7 @@ struct SecretsScriptsTests {
         let capture = CLIOutputCapture()
         #expect(try run(SecretsGet.self, ["STRIPE_KEY"], home: home, capture: capture) == 2)
         #expect(capture.stdout.isEmpty)
-        #expect(capture.stderr == "✕ No key called STRIPE_KEY.\n→ rv keys\n")
+        #expect(capture.stderr == "✕ No key called STRIPE_KEY.\n> rv keys\n")
         let bare = CLIOutputCapture()
         #expect(try run(SecretsShow.self, [], home: home, capture: bare) == 1)
         #expect(bare.stdout.isEmpty)
@@ -117,7 +117,7 @@ struct SecretsScriptsTests {
         #expect(report.findings == [SecretLeakFinding(path: "src/config.ts", line: 2, secret: "github-token")])
         #expect(SecretsScanTargets.text(report, defined: []) == """
             ✕ src/config.ts:2   github-token
-            → rv secrets add GITHUB_TOKEN   moves it out of the file
+            > rv secrets add GITHUB_TOKEN   moves it out of the file
 
             """)
         let folders = try SecretsScanTargets.resolve(["src", ".env.local"], directory: root.path).get()

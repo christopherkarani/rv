@@ -74,7 +74,7 @@ struct SecretsEditTests {
               + POST /graphql  reads and writes look the same here
               Save? ⏎   password · ✓
             ✓ Saved. New runs use it; agents already running keep the old rules until they restart.
-            → rv run --secret GITHUB_TOKEN -- <command>
+            > Use it: rv run --secret GITHUB_TOKEN -- <command>
 
             """)
         #expect(capture.stderr.isEmpty)
@@ -218,6 +218,6 @@ struct SecretsEditTests {
         #expect(KeyNames.suggestion(for: "STRIEP_KEY", among: names) == "STRIPE_KEY")
         #expect(KeyNames.suggestion(for: "stripe_key", among: names) == "STRIPE_KEY")
         #expect(KeyNames.suggestion(for: "NOPE", among: names) == nil)
-        #expect(KeyNames.unknown("NOPE", among: names, list: "rv keys") == "✕ No key called NOPE.\n→ rv keys\n")
+        #expect(KeyNames.unknown("NOPE", among: names, list: "rv keys") == "✕ No key called NOPE.\n> rv keys\n")
     }
 }

@@ -127,7 +127,7 @@ struct ProposalsCommandTests {
         #expect(result.stdout == """
             ◆ Sent to \(owner) as proposal p-1. An exception is looser.
               \(owner) decides with \(ProposalText.how). Nothing changes until then. Don't retry.
-            → rv proposals p-1
+            > rv proposals p-1
 
             """)
         #expect(result.stderr.isEmpty)
@@ -214,7 +214,7 @@ struct ProposalsCommandTests {
                     from claude · ~/code/app · just now
                     claude says: rebasing the release branch
 
-            → rv proposals approve p-1
+            > rv proposals approve p-1
 
             """)
     }

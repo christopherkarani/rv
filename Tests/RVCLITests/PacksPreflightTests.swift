@@ -56,9 +56,9 @@ struct PacksPreflightTests {
         #expect(capture.stderr == """
         ✕ [packs] has lines rv does not read, so nothing was changed:
         ✕ \(path):2  unknown key enable in [packs]
-        → did you mean enabled?
+        > did you mean enabled?
         ✕ \(path):3  no pack, category or preset is named containers.dockr
-        → did you mean containers.docker? rv packs --all lists every pack
+        > did you mean containers.docker? rv packs --all lists every pack
 
         """)
         #expect(try Data(contentsOf: PacksConfigStore.configURL(home: home)) == before)

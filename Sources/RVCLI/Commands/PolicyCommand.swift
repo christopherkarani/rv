@@ -607,7 +607,7 @@ enum PolicyDocumentRun {
         if let problem = (error as? PolicyDocumentError)?.problem {
             return PolicyFileErrorText.text(problem, file: path)
         }
-        return "  ✕ \(DisplayedText.field(path))  cannot be read as UTF-8 text\n  → check the path and that it is a text file\n"
+        return "  ✕ \(DisplayedText.field(path))  cannot be read as UTF-8 text\n  > check the path and that it is a text file\n"
     }
 }
 

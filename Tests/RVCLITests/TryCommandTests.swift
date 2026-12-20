@@ -168,7 +168,7 @@ struct TryCommandTests {
     func letThroughIsHonest() {
         let work = TryUnsavedWork(files: 14, lines: 2314)
         let lines = TryScreen.lines(.letThrough, work: work, palette: colorOffPalette, columns: 80).stop
-        #expect(lines == ["  rv let git reset --hard through. It did not run here.", "", "  → rv doctor    find out why"])
+        #expect(lines == ["  rv let git reset --hard through. It did not run here.", "", "  > rv doctor    find out why"])
     }
 
     /// v2 Reimagined, "First run" (`$ rv try`), without the prompt line.
@@ -193,7 +193,7 @@ struct TryCommandTests {
       ◐ Would stop  git reset --hard
                     would discard 14 files · 2,314 lines
 
-      → rv guard claude    stop it for real
+      > rv guard claude    stop it for real
 
     """
 

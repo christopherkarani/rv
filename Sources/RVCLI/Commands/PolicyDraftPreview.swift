@@ -1,4 +1,5 @@
 import RVDomain
+import RVPolicy
 import RVTheme
 import Foundation
 
@@ -23,7 +24,7 @@ enum PolicyDraftPreview {
         let (command, target, detail) = words(rule.predicate)
         var line = "  \(paint(glyph, ink, palette)) \(verb) \(paint(command, palette.fact, palette))"
         if let target {
-            line += " \(paint(Glyph.next.rawValue, palette.muted, palette)) \(paint(DisplayedText.field(target), palette.fact, palette))"
+            line += " \(paint(RuleExamples.towards, palette.muted, palette)) \(paint(DisplayedText.field(target), palette.fact, palette))"
         }
         for note in [detail, readAs(preview.sentence)].compactMap({ $0 }) {
             line += " " + paint("· \(note)", palette.muted, palette)
@@ -90,7 +91,7 @@ enum PolicyDraftPreview {
         let headline = saysNo ? problem : "\(lead(refusal)): \(problem)"
         return [
             "  \(paint(Glyph.stopped.rawValue, palette.deny, palette)) \(headline)",
-            "  \(paint(Glyph.next.rawValue, palette.trace, palette)) \(fix)",
+            "  \(paint(Glyph.next.rawValue, palette.silver, palette)) \(fix)",
         ]
     }
 

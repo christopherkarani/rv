@@ -52,7 +52,7 @@ private let doctorRendererFixture = DoctorViewModel(
         "    judge  shadow · logs only",
         "",
         "  Next",
-        "  →  rv setup    Wire Pi, OpenCode, and Claude",
+        "  >  rv setup    Wire Pi, OpenCode, and Claude",
     ])
 }
 
@@ -88,7 +88,7 @@ private let doctorRendererFixture = DoctorViewModel(
     let lines = DoctorRenderer().render(doctorRendererFixture, palette: colorOffPalette)
     let joined = lines.joined(separator: "\n")
 
-    #expect(joined.contains("→  rv setup    Wire Pi, OpenCode, and Claude"))
+    #expect(joined.contains(">  rv setup    Wire Pi, OpenCode, and Claude"))
     #expect(joined.contains("Grok") && joined.contains("wired"))
     #expect(lines.contains { $0.contains("Grok") && $0.contains("rv setup") } == false)
 }
@@ -121,8 +121,8 @@ private let doctorRendererFixture = DoctorViewModel(
     let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
     let joined = lines.joined(separator: "\n")
 
-    #expect(joined.contains("→  rv setup --force    Replace occupied Pi and OpenCode"))
-    #expect(joined.contains("→  rv setup    Wire") == false)
+    #expect(joined.contains(">  rv setup --force    Replace occupied Pi and OpenCode"))
+    #expect(joined.contains(">  rv setup    Wire") == false)
 }
 
 @Test func doctorRenderer_brokenRegistryDoesNotClaimPacksAreMissing() {
@@ -149,7 +149,7 @@ private let doctorRendererFixture = DoctorViewModel(
 
     #expect(joined.contains("disabled core.git"))
     #expect(joined.contains("missing ") == false)
-    #expect(joined.contains("→  rv packs enable core.git"))
+    #expect(joined.contains(">  rv packs enable core.git"))
     #expect(joined.contains("rv setup") == false)
 }
 
@@ -165,8 +165,8 @@ private let doctorRendererFixture = DoctorViewModel(
 
     let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
     let joined = lines.joined(separator: "\n")
-    let enable = try #require(joined.range(of: "→  rv packs enable core.git"))
-    let force = try #require(joined.range(of: "→  rv setup --force    Replace occupied Pi"))
+    let enable = try #require(joined.range(of: ">  rv packs enable core.git"))
+    let force = try #require(joined.range(of: ">  rv setup --force    Replace occupied Pi"))
 
     #expect(enable.lowerBound < force.lowerBound)
 }
@@ -322,7 +322,7 @@ private let doctorRendererFixture = DoctorViewModel(
         "    1 unfinished session · 2 stranded images · 3 unattached image files",
         "",
         "  Next",
-        "  →  rv workspace leftovers    Review unfinished sessions and stranded images",
+        "  >  rv workspace leftovers    Review unfinished sessions and stranded images",
     ])
 }
 
@@ -358,7 +358,7 @@ private let doctorRendererFixture = DoctorViewModel(
     fixture.modeWord = "paused"
     let lines = DoctorRenderer().render(fixture, palette: colorOffPalette)
     let next = Array(lines.suffix(2))
-    #expect(next[0] == "  →  rv service restart    rvd is down")
+    #expect(next[0] == "  >  rv service restart    rvd is down")
     #expect(next[1].contains("rv workspace leftovers"))
     #expect(lines.contains { $0.contains("paused · readable") })
     // Next names only commands; the problems carry their own fixes.
@@ -392,6 +392,6 @@ private let doctorRendererFixture = DoctorViewModel(
         "    ✕ /Users/chris/rv_test is hidden under a stranded rv image",
         "",
         "  Next",
-        "  →  rv workspace leftovers    Detach the rv image hiding /Users/chris/code/rv and 1 more",
+        "  >  rv workspace leftovers    Detach the rv image hiding /Users/chris/code/rv and 1 more",
     ])
 }

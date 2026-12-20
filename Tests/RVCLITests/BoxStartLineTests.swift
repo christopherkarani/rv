@@ -81,7 +81,7 @@ struct BoxStartLineTests {
         #expect(text.contains("rv undo can't take back pushes, API calls or uploads"))
         #expect(BoxStartLine.text(summary, wall: .cage, keys: 1, seconds: 1, firstStart: false, next: nil, palette: plain)
             .contains("rv undo") == false)
-        #expect(text.hasSuffix("→ rv auth claude login\n"))
+        #expect(text.hasSuffix("> rv auth claude login\n"))
     }
 
     /// Started below the project, the line names the folder it boxed.

@@ -58,7 +58,7 @@ struct PolicyShareExpiryTests {
             }
         }
         #expect(out.stderr.contains("a shared policy cannot give a rule an end"), "\(out.stderr)")
-        #expect(out.stderr.contains("→ remove the expires_at line; rules from a share are permanent"), "\(out.stderr)")
+        #expect(out.stderr.contains("> remove the expires_at line; rules from a share are permanent"), "\(out.stderr)")
         #expect(out.stdout.contains("apply") == false, "\(out.stdout)")
         #expect(try PolicyWorkspace(home: home).loadMachineDocument().rules == [ask])
     }

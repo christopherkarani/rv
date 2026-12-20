@@ -247,8 +247,7 @@ enum SecretsRun {
     static func listText(_ report: ListReport) -> String {
         guard report.secrets.isEmpty == false || report.warnings.isEmpty == false else {
             // The short form: `rv secrets add --help` keeps the flags.
-            return "No secrets configured. Add one with:\n"
-                + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Alias.secretsAdd.invocation) NAME\n"
+            return "\(CommandVocabulary.Glyph.next.rawValue) Nothing here yet. Add one: \(CommandVocabulary.Alias.secretsAdd.invocation) NAME\n"
         }
         let width = report.secrets.map(\.name.count).max() ?? 0
         var lines = report.secrets.map { row -> String in
@@ -859,7 +858,7 @@ enum SecretsRun {
         lines += report.tooLarge.map(notScanned)
         lines += skipped
         if gaps { lines.append(hookGapSummary(files: report.tooLarge.count, secrets: skipped.count)) }
-        let next = paint(CommandVocabulary.Glyph.next.rawValue, palette.trace, palette)
+        let next = paint(CommandVocabulary.Glyph.next.rawValue, palette.silver, palette)
         lines += hookNextSteps(findings, defined: Set(configuration.secrets.map(\.name))).map { "\(next) \($0)" }
         return .success((lines.joined(separator: "\n") + "\n", findings.isEmpty == false))
     }
@@ -941,12 +940,12 @@ enum SecretsRun {
     /// is used through a runtime profile.
     static func nextStep(_ secret: SecretDefinition, inProfile: Bool) -> String {
         let name = DisplayedText.field(secret.name)
-        if runsWithRVRun(secret) { return "→ rv run --secret \(name) -- <command>\n" }
+        if runsWithRVRun(secret) { return "> Use it: rv run --secret \(name) -- <command>\n" }
         return inProfile ? "" : profileStep(name)
     }
 
     static func profileStep(_ displayedName: String) -> String {
-        "→ add \"\(displayedName)\" to a profile's \"secrets\" in runtime-resources.json\n"
+        "> Use it: add \"\(displayedName)\" to a profile's \"secrets\" in runtime-resources.json\n"
     }
 
     /// What `rv run --secret` accepts: a stand-in delivery and no agents filter.
@@ -958,7 +957,7 @@ enum SecretsRun {
     /// `text` with `lines` put before its last line, the next step, which
     /// stays last.
     static func insertingBeforeNextStep(_ lines: String, into text: String) -> String {
-        guard lines.isEmpty == false, let range = text.range(of: "\n→ ", options: .backwards) else {
+        guard lines.isEmpty == false, let range = text.range(of: "\n\(CommandVocabulary.Glyph.next.rawValue) ", options: .backwards) else {
             return text + lines
         }
         let split = text.index(after: range.lowerBound)

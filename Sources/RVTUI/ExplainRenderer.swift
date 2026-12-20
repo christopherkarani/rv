@@ -252,8 +252,7 @@ public struct DecisionStoryRenderer: FrameRenderer {
             : (DecisionStory.nextCommand, "every decision this week")
         lines += [
             "",
-            paint("\(CommandVocabulary.Glyph.next.rawValue) \(next.0)", slot: palette.heading, reset: palette.reset)
-                + "   " + paint(next.1, slot: palette.silver, reset: palette.reset),
+            Ink(palette).hint(HelpRenderer.nextWords(next.1), command: next.0),
         ]
         return lines.map { $0.isEmpty ? $0 : Self.pad + $0 }
     }
@@ -265,8 +264,7 @@ public struct DecisionStoryRenderer: FrameRenderer {
             paint(CommandVocabulary.Glyph.stopped.rawValue, slot: palette.deny, reset: palette.reset)
                 + " No decision \(DisplayedText.field(code)) in rv's log this week.",
             "",
-            paint("\(CommandVocabulary.Glyph.next.rawValue) \(DecisionStory.nextCommand)", slot: palette.heading, reset: palette.reset)
-                + "   " + paint("find its code", slot: palette.silver, reset: palette.reset),
+            Ink(palette).hint("Find its code:", command: DecisionStory.nextCommand),
         ].map { $0.isEmpty ? $0 : Self.pad + $0 }
     }
 

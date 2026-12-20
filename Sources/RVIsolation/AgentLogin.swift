@@ -90,7 +90,7 @@ public struct AgentLoginRecipe: Sendable, Equatable {
         signIn: .insideBox,
         valuePrefix: nil,
         userSessionFiles: [".claude/.credentials.json"],
-        signInIntro: "→ Claude will ask you to sign in, once. Every box on this Mac shares it.",
+        signInIntro: "> Claude will ask you to sign in, once. Every box on this Mac shares it.",
         allow: [])
 
     /// Codex with an API key. The ChatGPT sign-in path (`CodexChatGPTLogin`)
