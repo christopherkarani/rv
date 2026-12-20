@@ -17,6 +17,7 @@ complete -c rv -n "__fish_use_subcommand" -a "review" -d "Have Opus 5.5 review a
 complete -c rv -n "__fish_use_subcommand" -a "pause" -d "Pause rv for a while (owner only)"
 complete -c rv -n "__fish_use_subcommand" -a "observe" -d "Let everything run, log would-stops (owner only)"
 complete -c rv -n "__fish_use_subcommand" -a "auto" -d "On-device model also stops risky commands"
+complete -c rv -n "__fish_use_subcommand" -a "budget" -d "What agents spent today; a daily line"
 complete -c rv -n "__fish_use_subcommand" -a "explain" -d "Explain a decision"
 complete -c rv -n "__fish_use_subcommand" -a "check" -d "Check a plan before an agent runs it"
 complete -c rv -n "__fish_use_subcommand" -a "prompt" -d "One glyph for your shell prompt"

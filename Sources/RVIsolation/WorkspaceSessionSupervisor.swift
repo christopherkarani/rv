@@ -1573,11 +1573,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             review: makeEgressReview(),
             upload: uploadMeter,
             allowed: EgressAllowedAudit(workspace: id.rawValue.uuidString, runtime: session.rawValue.uuidString)
-        )
-        // At today's budget line (`rv budget`), the box's next model call is refused.
-        if let line = SpendLine.live() {
-            proxy.refuseModelCalls(when: line.isSpent)
-        }
+        ).budgeted()
         switch proxy.start(preferring: port) {
         case .success(let port):
             return RuntimeEgress(proxy: proxy, credential: credential, port: port)

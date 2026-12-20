@@ -73,3 +73,17 @@ public final class SpendLine: Sendable {
         modelHosts.contains(host.lowercased())
     }
 }
+
+extension EgressProxy {
+    /// While `spent` says so, new tunnels to model APIs are refused
+    /// (`budget-spent`). Set once, when the box's proxy starts.
+    public func refuseModelCalls(when spent: @escaping @Sendable () -> Bool) {
+        modelCallsRefused.withLock { $0 = spent }
+    }
+
+    /// The box's proxy, refusing model calls past today's line (`rv budget`).
+    func budgeted(_ line: SpendLine? = SpendLine.live()) -> EgressProxy {
+        if let line { refuseModelCalls(when: line.isSpent) }
+        return self
+    }
+}
