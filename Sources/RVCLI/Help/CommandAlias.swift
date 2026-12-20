@@ -70,6 +70,14 @@ public enum CommandAlias {
             let palette = BoxInk.palette(isTerminal: stderrIsTTY, environment: environment)
             var text = CLIErrorRender.message(for: error, arguments: expanded, palette: palette) ?? ""
             if text.hasSuffix("\n") { text.removeLast() }
+            // `rv guard nope` points to `rv guard --help`, the name typed,
+            // not the `rv host mode --help` it runs.
+            if let alias = CommandVocabulary.Alias.leading(typed),
+                alias.runs.contains(CommandVocabulary.Alias.hostSlot)
+            {
+                text = text.replacingOccurrences(
+                    of: CLIErrorRender.helpCommand(expanded), with: alias.invocation + " --help")
+            }
             return (inTypedWords(text, typed: typed), code)
         }
     }
