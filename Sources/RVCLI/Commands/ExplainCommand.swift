@@ -48,13 +48,17 @@ struct Explain: AsyncParsableCommand {
             try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
             return
         }
-        // `rv why '<command>' --all`: the full frame (pack text, regex,
-        // pipeline). Only a trailing `--all` after a quoted command counts.
-        if commandParts.count >= 2, commandParts.last == "--all" {
-            try await CommandInvocation.emit(kind: .explainAll, commandParts: commandParts.dropLast(), format: format)
-            return
+        // `rv why '<command>' --all` (the full frame: pack text, regex,
+        // pipeline) and `--json`: rv's own flags after a quoted command.
+        var trailing = try TrailingFlags.split(commandParts, verb: "why", extra: "--all")
+        // Unquoted, a last `--all` still asks for the full frame, as before.
+        if trailing.command.count >= 2, trailing.command.last == "--all" {
+            trailing.command.removeLast()
+            trailing.extra = true
         }
-        try await CommandInvocation.emit(kind: .explain, commandParts: commandParts, format: format)
+        try await CommandInvocation.emit(
+            kind: trailing.extra ? .explainAll : .explain, commandParts: trailing.command,
+            format: trailing.applied(to: format))
     }
 }
 

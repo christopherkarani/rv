@@ -190,7 +190,7 @@ struct UndoScreen {
     /// lines are unknown (git copies, clones).
     static func amount(_ tally: UndoTally) -> String {
         let files = tally.files == 1 ? "1 file" : "\(TryScreen.grouped(tally.files)) files"
-        if let lines = tally.lines, lines > 0 { return "\(files) · \(TryScreen.grouped(lines)) lines" }
+        if let lines = tally.lines, lines > 0 { return "\(files) · \(lines == 1 ? "1 line" : "\(TryScreen.grouped(lines)) lines")" }
         if tally.bytes > 0 { return "\(files) · \(UndoSize.words(tally.bytes))" }
         return files
     }

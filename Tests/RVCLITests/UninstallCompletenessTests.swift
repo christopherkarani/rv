@@ -393,7 +393,7 @@ private final class BinaryWitnessLaunchctl: LaunchctlApplying {
             let outcome = SetupRun.uninstall(environment, purge: true)
 
             #expect(outcome.exitCode == EX_SOFTWARE, "\(outcome.stderr)")
-            #expect(outcome.stderr.contains("owned path still exists"), "\(outcome.stderr)")
+            #expect(outcome.stderr.contains("Owned path still exists"), "\(outcome.stderr)")
             #expect(outcome.stderr.contains("GH_TOKEN"), "\(outcome.stderr)")
         }
     }
