@@ -69,7 +69,7 @@ public enum TermRunScreen {
             // A finished run keeps what was stopped after its last turn.
             for line in current where inline && line.verdict != .ran { out.append(wallLine(line, state: state, width: width)) }
         }
-        if out.isEmpty { out.append([TermSpan(inline ? "  Nothing crossed the box wall yet." : "  No turns yet.", .mute)]) }
+        if out.isEmpty { out.append([TermSpan(inline ? "  Nothing left the box yet." : "  rv kept no steps for this run.", .mute)]) }
         return out
     }
 
@@ -119,17 +119,18 @@ public enum TermRunScreen {
     static func footer(_ canvas: inout TermCanvas, _ state: TermState, _ run: TermRun, row: Int) {
         var keys: [(String, String)]
         if state.confirmingUndo != nil {
-            let line: [TermSpan] = [TermSpan("Undo the newest turn?", .fg, bold: true),
-                                    TermSpan(" Its files go back inside the box.   ", .mute),
+            let line: [TermSpan] = [TermSpan("Rewind the last turn?", .fg, bold: true),
+                                    TermSpan(" Its files go back inside the box; r brings them again.   ", .mute),
                                     TermSpan("⏎", .soft, bold: true), TermSpan(" yes  ", .mute), TermSpan("esc", .soft, bold: true),
                                     TermSpan(" no", .mute)]
             canvas.segs(1, row, line, limit: canvas.width - 2)
             return
         } else if run.isRunning {
-            keys = [("c", "changes"), ("u", "undo turn"), ("U", "rewind"), ("f", state.stopsOnly ? "everything" : "stops only"),
-                    ("esc", "back")]
+            keys = [("c", "changes"), ("u", "rewind last turn"), ("U", "rewind to a turn"), ("esc", "back")]
+        } else if run.facts.stranded {
+            keys = [("h", "land its files"), ("e", "reopen"), ("esc", "back")]
         } else {
-            keys = [("e", "reopen"), ("h", "bring home"), ("esc", "back")]
+            keys = [("e", "reopen in its box"), ("esc", "back")]
         }
         keys.insert(("ctrl-k", "everything"), at: keys.count - 1)
         // Narrow: ctrl-k goes first, then the keys just before esc.
@@ -183,6 +184,27 @@ public enum TermRunScreen {
     }
 
     // MARK: - Words
+
+    /// A line from the box's edge in plain words, and the grey detail at
+    /// its right: `reached api.anthropic.com` · `first time`, `asked for a
+    /// key rv doesn't hold` · `refused`. Never a status code.
+    static func edgeWords(_ line: TermWallLine) -> (text: String, detail: String) {
+        let times = line.count > 1 ? "×\(line.count)" : ""
+        let stopped = line.verdict == .stopped
+        switch line.kind {
+        case .key:
+            if line.subject == "a key rv doesn't hold" { return ("asked for a key rv doesn't hold", "refused") }
+            if stopped { return ("used \(line.subject) where it isn't allowed", "stopped") }
+            return ("used \(line.subject)" + (line.note.map { " " + $0 } ?? ""), times)
+        case .net:
+            if stopped { return ("tried to reach \(line.subject)", "stopped") }
+            return ("reached \(line.subject)", line.verdict == .wouldStop ? "noted" : times.isEmpty ? "first time" : times)
+        case .gh:
+            return ("GitHub " + line.subject, stopped ? "stopped" : times)
+        case .upload:
+            return ("tried to upload to \(line.subject)", "stopped" + (line.detail.map { " · " + $0 } ?? ""))
+        }
+    }
 
     /// Right-aligns `right` against `width`.
     static func aligned(_ left: [TermSpan], right: [TermSpan], width: Int) -> [TermSpan] {

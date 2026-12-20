@@ -421,6 +421,7 @@ enum TermPaint {
             case .ok: return (RGB24(hex: light ? 0x0E7A50 : 0x6EE7B7), light ? 2 : 10)
             case .go: return (RGB24(hex: light ? 0x0A66C2 : 0x7CC4FF), light ? 4 : 12)
             case .agent: return (RGB24(hex: light ? 0xA3329C : 0xF0A6FF), light ? 6 : 14)
+            case .back: return (RGB24(hex: light ? 0x4F5BD5 : 0x8EA2FF), light ? 4 : 12)
             }
         }
 

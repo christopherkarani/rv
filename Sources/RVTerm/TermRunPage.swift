@@ -1,53 +1,50 @@
 import Foundation
 
-/// The run page, as the approved mock draws it: a sentence that says what
-/// the agent is doing, one line of facts, a timeline of this run's turns,
-/// then the turns and the wall. From `splitWidth` the turns sit left and
-/// the wall streams on the right; narrower, the wall's newest lines sit
-/// under the turns.
+/// The run page, as agreed in "rv term direction": one run's story. Its
+/// number and what the agent is doing, the prompt, one line of counts,
+/// then the turns on the left and, on the right, what left the box and
+/// what landed. Narrower than `splitWidth` the box's edge sits under the
+/// turns.
+///
+///     run 3  ✓ opencode finished in ~/qa-b10-oc          in a micro-VM · 04:14 – 04:22 · 8m
+///     "add a dark mode toggle to the settings page"
+///     22 commands · ✕ 1 stopped · 6 files landed · 1 key used
+///
+///     Turns                                          │ Left the box
+///     ▸ ✓ turn 1  "add a dark mode toggle"   …       │ ✓ used OPENROUTER_API_KEY → openrouter.ai
+///     ▾ ✓ turn 2  "make it remember"                 │ ✕ asked for a key rv doesn't hold   refused
+///         14:20:09  run    npm test   ✓  6.2s        │
+///                                                    │ Landed in ~/qa-b10-oc
+///                                                    │ 6 files · +35 −11
 extension TermRunScreen {
-    /// This wide or wider: turns left, wall right.
+    /// This wide or wider: turns left, the box's edge right.
     public static let splitWidth = 110
     /// The turns column when split.
-    static let turnsWidth = 58
-    /// Wall lines under the turns when stacked.
+    static let turnsWidth = 72
+    /// Edge lines under the turns when stacked.
     static let stackedWall = 4
 
     static func page(_ canvas: inout TermCanvas, _ state: TermState, _ run: TermRun, calendar: Calendar) {
         let width = canvas.width
         let height = canvas.height
-        canvas.segs(1, 0, [
-            TermSpan("◆ rv", .fg, bold: true), TermSpan(" / ", .ghost), TermSpan(host(state), .soft), TermSpan(" / ", .ghost),
-            TermSpan("run \(run.id)", .fg, bold: true),
-        ])
-        canvas.segs(width - 10, 0, [TermSpan("esc", .soft, bold: true), TermSpan(" back", .ghost)])
-        canvas.put(0, 1, String(repeating: "─", count: width), .hair)
-        canvas.segs(3, 3, aligned(sentence(run, state: state), right: sentenceRight(run, state: state), width: width - 6),
-                    limit: width - 6)
-        let steps = run.steps.isEmpty == false
-        canvas.segs(3, 4, steps ? stepStats(run) : stats(run, state: state, width: width - 6), limit: width - 6)
-        var top = 6
-        if height >= 20, steps == false {
-            canvas.segs(3, 6, timeline(run, state: state, width: width - 6), limit: width - 6)
-            canvas.segs(3, 7, axis(run, state: state, width: width - 6), limit: width - 6)
-            top = 9
+        let name = state.runName(run)
+        TermScreen.topBar(&canvas, state, calendar: calendar, crumb: name)
+        canvas.segs(3, 3, aligned([TermSpan(name + "  ", .fg, bold: true)] + sentence(run, state: state),
+                                  right: facts(run, state: state), width: width - 6), limit: width - 6)
+        var top = 4
+        if let prompt = run.stepTurns.first?.prompt {
+            canvas.put(3, top, TermScreen.fit("\u{201C}\(prompt)\u{201D}", width - 6), .soft)
+            top += 1
         }
+        canvas.segs(3, top, summary(run), limit: width - 6)
+        top += 2
         let bottom = height - (state.message == nil ? 2 : 3)
         if let message = state.message {
             var line = [TermSpan(message.text, .fg)]
             if let command = message.command { line += [TermSpan("   > ", .mute), TermSpan(command, .go)] }
             canvas.segs(3, height - 2, line, limit: width - 6)
         }
-        if steps {
-            // What the agent did and what crossed the wall, as one timeline.
-            let tail = TermGlance.paneTail(run, state: state)
-            let room = bottom - top - (tail.isEmpty ? 0 : tail.count + 1)
-            var lines = stepColumn(run, state: state, width: width - 6, room: room)
-            if !tail.isEmpty { lines += [[]] + tail }
-            for (offset, line) in lines.enumerated() where top + offset < bottom {
-                canvas.segs(3, top + offset, line, limit: width - 6)
-            }
-        } else if width >= splitWidth {
+        if width >= splitWidth {
             split(&canvas, state, run, top: top, bottom: bottom)
         } else {
             stacked(&canvas, state, run, top: top, bottom: bottom)
@@ -55,61 +52,149 @@ extension TermRunScreen {
         footer(&canvas, state, run, row: height - 1)
     }
 
+    /// `in a micro-VM · 04:14 – 04:22 · 8m`; `in a micro-VM · turn 3 · 4m 10s` live.
+    static func facts(_ run: TermRun, state: TermState) -> [TermSpan] {
+        let wall = run.facts.wall == "box" ? "in a box" : "in a " + run.facts.wall
+        let took = duration(run.duration(now: state.now))
+        if run.isRunning { return [TermSpan("\(wall) · turn \(run.turnNumber) · \(took)", .mute)] }
+        let from = TermScreen.clock(run.facts.started, calendar: state.calendar, seconds: false)
+        let to = run.facts.ended.map { TermScreen.clock($0, calendar: state.calendar, seconds: false) } ?? "…"
+        return [TermSpan("\(wall) · \(from) – \(to) · \(took)", .mute)]
+    }
+
+    /// `22 commands · ✕ 1 stopped · 6 files landed · 1 key used`.
+    static func summary(_ run: TermRun) -> [TermSpan] {
+        let totals = run.stepTotals
+        var out = [TermSpan(totals.commands == 1 ? "1 command" : "\(totals.commands) commands", .mute)]
+        if totals.failed > 0 { out.append(TermSpan(" (\(totals.failed) failed)", .mute)) }
+        func dot() { out.append(TermSpan("  ·  ", .ghost)) }
+        dot()
+        out.append(TermSpan("✕ \(run.stops) stopped", run.stops > 0 ? .stop : .ghost))
+        let would = run.lines.filter { $0.verdict == .wouldStop }.count
+        if would > 0 {
+            dot()
+            out.append(TermSpan("◐ \(would) would stop", .watch))
+        }
+        dot()
+        if run.isRunning {
+            out.append(TermSpan(totals.files == 1 ? "1 file so far" : "\(totals.files) files so far", .mute))
+        } else {
+            out.append(TermSpan(TermGlance.outcome(run), run.endedOnError != nil ? .stop : .mute))
+        }
+        if run.keys > 0 {
+            dot()
+            out.append(TermSpan(run.keys == 1 ? "1 key used" : "\(run.keys) keys used", .mute))
+        }
+        return out
+    }
+
     // MARK: - Layouts
 
     static func split(_ canvas: inout TermCanvas, _ state: TermState, _ run: TermRun, top: Int, bottom: Int) {
-        let left = turnsColumn(run, state: state, width: turnsWidth, room: bottom - top)
+        let leftWidth = min(turnsWidth, (canvas.width - 6) * 3 / 5)
+        let left = turnsColumn(run, state: state, width: leftWidth, room: bottom - top)
         for (offset, line) in left.enumerated() where top + offset < bottom {
-            canvas.segs(3, top + offset, line, limit: turnsWidth)
+            canvas.segs(3, top + offset, line, limit: leftWidth)
         }
-        let rule = 3 + turnsWidth + 1
+        let rule = 3 + leftWidth + 1
         for row in top..<bottom { canvas.put(rule, row, "│", .hair) }
         let x = rule + 2
-        let wallWidth = canvas.width - x - 3
-        canvas.segs(x, top, wallHeader(run, state: state, width: wallWidth), limit: wallWidth)
-        let lines = wallLines(run, state: state)
-        let room = max(0, bottom - top - 1)
-        if lines.isEmpty {
-            canvas.put(x, top + 1, "Nothing crossed the box wall yet.", .mute)
+        let rightWidth = canvas.width - x - 3
+        let land = landedLines(run, state: state, width: rightWidth)
+        let edgeRoom = max(1, bottom - top - 1 - land.count - 1)
+        var y = top
+        canvas.segs(x, y, edgeHeader(run, width: rightWidth), limit: rightWidth)
+        y += 1
+        let edges = edgeRows(run, state: state, width: rightWidth)
+        for line in edges.suffix(edgeRoom) where y < bottom {
+            canvas.segs(x, y, line, limit: rightWidth)
+            y += 1
         }
-        for (offset, line) in lines.suffix(room).enumerated() {
-            canvas.segs(x, top + 1 + offset, wallLine(line, state: state, width: wallWidth, indent: false), limit: wallWidth)
+        y += 1
+        for line in land where y < bottom {
+            canvas.segs(x, y, line, limit: rightWidth)
+            y += 1
         }
     }
 
     static func stacked(_ canvas: inout TermCanvas, _ state: TermState, _ run: TermRun, top: Int, bottom: Int) {
         let width = canvas.width - 6
-        let wall = wallLines(run, state: state).suffix(stackedWall)
-        let wallRows = 2 + max(1, wall.count)
-        let turns = turnsColumn(run, state: state, width: width, room: bottom - top - wallRows)
+        let edges = edgeRows(run, state: state, width: width).suffix(stackedWall)
+        let land = landedLines(run, state: state, width: width)
+        let edgeRows = 2 + edges.count + (land.isEmpty ? 0 : land.count + 1)
+        let turns = turnsColumn(run, state: state, width: width, room: max(3, bottom - top - edgeRows))
         var y = top
-        for line in turns where y < bottom - wallRows {
+        for line in turns where y < bottom - edgeRows {
             canvas.segs(3, y, line, limit: width)
             y += 1
         }
-        y = max(y, bottom - wallRows) + 1
+        y = max(y, bottom - edgeRows) + 1
         guard y < bottom else { return }
-        canvas.segs(3, y, wallHeader(run, state: state, width: width), limit: width)
+        canvas.segs(3, y, edgeHeader(run, width: width), limit: width)
         y += 1
-        if wall.isEmpty { canvas.put(3, y, "Nothing crossed the box wall yet.", .mute) }
-        for line in wall where y < bottom {
-            canvas.segs(3, y, wallLine(line, state: state, width: width, indent: false), limit: width)
+        for line in edges where y < bottom {
+            canvas.segs(3, y, line, limit: width)
+            y += 1
+        }
+        y += 1
+        for line in land where y < bottom {
+            canvas.segs(3, y, line, limit: width)
             y += 1
         }
     }
 
-    /// `Turns`, the steps (newest kept when room runs out), then what it
-    /// is doing now and how its work comes home.
+    /// `Turns`, then each turn titled by its prompt with the newest open;
+    /// a box that kept no steps shows its turns from the box's own marks.
     static func turnsColumn(_ run: TermRun, state: TermState, width: Int, room: Int) -> [[TermSpan]] {
+        if run.steps.isEmpty == false {
+            return [[TermSpan("Turns", .fg, bold: true)]] + stepColumn(run, state: state, width: width, room: room - 1)
+        }
         let own = run.ownTurns.count
-        let header: [TermSpan] = [TermSpan("Turns", .fg, bold: true),
-                                  TermSpan(own == 0 ? "" : "  \(own) done", .mute)]
-        let tail = TermGlance.paneTail(run, state: state)
+        let header: [TermSpan] = [TermSpan("Turns", .fg, bold: true), TermSpan(own == 0 ? "" : "  \(own) done", .mute)]
         let steps = stepLines(run, state: state, width: width, inline: false)
-        let space = max(1, room - 1 - (tail.isEmpty ? 0 : tail.count + 1))
-        var out = [header] + steps.suffix(space)
-        if !tail.isEmpty { out += [[]] + tail }
-        return out
+        return [header] + steps.suffix(max(1, room - 1))
+    }
+
+    // MARK: - The box's edge and what landed
+
+    /// `Left the box` and how many lines, or `● live`.
+    static func edgeHeader(_ run: TermRun, width: Int) -> [TermSpan] {
+        let right: [TermSpan] = run.isRunning ? [TermSpan("●", .ok), TermSpan(" live", .mute)] : []
+        return aligned([TermSpan("Left the box", .fg, bold: true)], right: right, width: width)
+    }
+
+    /// Each thing that left the box, in plain words, oldest first.
+    static func edgeRows(_ run: TermRun, state: TermState, width: Int) -> [[TermSpan]] {
+        let lines = wallLines(run, state: state)
+        guard !lines.isEmpty else { return [[TermSpan(run.isRunning ? "Nothing yet." : "Nothing left the box.", .mute)]] }
+        return lines.map { TermGlance.edgeLine($0, width: width) }
+    }
+
+    /// What landed in the folder, or will: `Landed in ~/qa-b10-oc` and its
+    /// numbers, with how to take it back.
+    static func landedLines(_ run: TermRun, state: TermState, width: Int) -> [[TermSpan]] {
+        let place = home(run.facts.project)
+        if run.isRunning {
+            var lines: [[TermSpan]] = [[TermSpan("Lands in \(place)", .fg, bold: true), TermSpan("  when it ends", .mute)]]
+            let names = (run.facts.current?.names ?? []).prefix(4)
+            for name in names { lines.append([TermSpan("✎ ", .mute), TermSpan(TermScreen.fit(name, width - 2), .soft)]) }
+            return lines
+        }
+        if run.facts.stranded {
+            return [[TermSpan("Didn't finish", .fg, bold: true)],
+                    [TermSpan("Its files may still be in the box.", .mute)],
+                    [TermSpan("h", .soft, bold: true), TermSpan(" lands them in \(place)", .mute)]]
+        }
+        guard let landing = run.landing, landing.files > 0 else {
+            return [[TermSpan("Nothing landed", .fg, bold: true), TermSpan("  in \(place)", .mute)]]
+        }
+        let after = run.facts.ended.map { max(0, landing.landed.timeIntervalSince($0)) }
+        var head = [TermSpan("Landed in \(place)", .fg, bold: true)]
+        if let after { head.append(TermSpan("  \(duration(after)) after it ended", .mute)) }
+        return [head,
+                [TermSpan(landing.files == 1 ? "1 file" : "\(landing.files) files", .soft),
+                 TermSpan("  +\(landing.added) −\(landing.removed)", .mute)],
+                [TermSpan("↶ ", .back), TermSpan("rv undo", .go), TermSpan(" takes it all back", .mute)]]
     }
 
     // MARK: - The wall
@@ -122,7 +207,7 @@ extension TermRunScreen {
         let right: [TermSpan] = run.isRunning
             ? [TermSpan("●", .ok), TermSpan(" live", .mute)]
             : [TermSpan("\(run.lines.count) \(run.lines.count == 1 ? "line" : "lines")", .mute)]
-        return aligned([TermSpan("Wall", .fg, bold: true), TermSpan("  what crossed the box wall", .mute)]
+        return aligned([TermSpan("Left the box", .fg, bold: true)]
             + (state.stopsOnly ? [TermSpan(" · stops only", .watch)] : []), right: right, width: width)
     }
 
@@ -142,7 +227,7 @@ extension TermRunScreen {
         case .idle: return [TermSpan("○ ", .mute), agent, TermSpan(" is waiting for your prompt", .fg), place]
         case .finished:
             if run.facts.stranded {
-                return [TermSpan("◌ ", .watch), TermSpan("A box run", .fg), place, TermSpan(" never finished", .fg)]
+                return [TermSpan("◌ ", .watch), agent, TermSpan(" didn't finish", .fg), place]
             }
             if run.endedOnError != nil {
                 return [TermSpan("✕ ", .stop, bold: true), agent, TermSpan(" ended on an error", .fg), place]

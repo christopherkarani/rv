@@ -70,6 +70,9 @@ public struct TermRow: Equatable, Sendable {
     /// Whether this row is a box command from the agent's log, not a
     /// command rv checked.
     public var fromBox = false
+    /// A ◐ row rv ran after keeping a copy (`rv undo` brings it back): it
+    /// shows as ↶, not as a would-stop.
+    public var copied = false
     /// Its stop card, for a ◐ or ✕ row the command could describe.
     public var card: TermStopCard?
     /// The command has looked for `card` (it may have found none).
@@ -296,12 +299,18 @@ public struct TermState: Equatable, Sendable {
             guard let mark = TermMark(event) else { continue }
             switch mark.verdict {
             case .watched:
+                // Under guard, a would-ask ran after rv kept a copy (↶);
+                // watching, it is a would-stop like any other (◐).
+                let copied = mark.wouldAsk && mode == .guarding
                 if let index = pairableRow(for: mark, event: .ran) {
                     rows[index].event = .wouldStop
                     rows[index].rule = mark.rule
+                    rows[index].copied = copied
                 } else {
-                    insert(TermRow(time: mark.time, event: .wouldStop, agent: mark.agent ?? "terminal",
-                                   text: mark.path.map { "file \($0)" } ?? TermRow.notLogged, rule: mark.rule))
+                    var row = TermRow(time: mark.time, event: .wouldStop, agent: mark.agent ?? "terminal",
+                                      text: mark.path.map { "file \($0)" } ?? TermRow.notLogged, rule: mark.rule)
+                    row.copied = copied
+                    insert(row)
                 }
             case .stopped:
                 guard pairableRow(for: mark, event: .stopped) == nil else { continue }

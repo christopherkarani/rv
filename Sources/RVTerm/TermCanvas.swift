@@ -26,6 +26,8 @@ public enum TermInk: Equatable, Sendable {
     case go
     /// ⏺ and agent names.
     case agent
+    /// ↶: ran with a copy, rewound.
+    case back
 }
 
 /// A cell background: the current tab and row, a card, the mode pill.

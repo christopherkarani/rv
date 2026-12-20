@@ -1,18 +1,30 @@
 import Foundation
 
-/// Glance, as agreed in "rv term Glance, redesigned": one sentence, the
-/// live run in the only box on screen, box runs that never finished folded
-/// under one grey heading (`h` brings one home), earlier runs as rows,
-/// and at the bottom a two-row chart and the last stop. At
-/// `splitWidth` columns or more the selected run's wall streams on the
-/// right, so ⏎ is rarely needed.
+/// Glance, as agreed in "rv term direction" (20 Dec): what's happening
+/// now. One sentence, today's counts from the one tally (`TermCounts`), a
+/// live card for each working agent with its last three steps, then
+/// earlier runs one line each, numbered like `rv log` and named by their
+/// prompt. The picked finished run opens a short preview in place: there
+/// is no side pane. The 30-minute strip sits at the bottom.
+///
+///     2 agents are working.  Nothing needs you.
+///     Today   279 commands  ·  ✕ 2 stopped  ·  ◐ 9 would stop
+///
+///     Working
+///     1  ● claude   rv-app      turn 4  "make the settings sheet match"   12m · 45 cmds · ✕ 0
+///           ✓ swift build                                                   3.1s
+///           ✎ Sources/Settings/SheetView.swift                            +24 −6
+///           ⠋ thinking about the preview layout
+///
+///     Earlier
+///     3  opencode  qa-b10-oc  "add a dark mode toggle"    04:21 · 8m   22 cmds   ✕ 1   6 files landed
 enum TermGlance {
-    /// Wide enough to put the selected run beside the list.
-    static let splitWidth = 110
-    /// The list's width when split.
-    static let listWidth = 58
     /// Box runs that never finished, listed at most.
     static let strandedShown = 5
+    /// Steps a live card shows.
+    static let cardSteps = 3
+    /// Wide enough for the count columns on a run line.
+    static let wideWidth = 100
 
     static func draw(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int) {
         let width = canvas.width
@@ -23,239 +35,250 @@ enum TermGlance {
         canvas.segs(3, y + 1, sentence.sub, limit: width - 6)
         y += 3
         let groups = state.glanceGroups
-        let footerRows = TermActivity.height + 1
-        let listBottom = bottom - footerRows
-        // No runs: the headline and the pulse say it all.
-        if groups.all.isEmpty == false {
-            if width >= splitWidth {
-                split(&canvas, state, groups, y: y, bottom: listBottom)
-            } else {
-                stacked(&canvas, state, groups, y: y, bottom: listBottom)
-            }
-        }
-        TermActivity.draw(&canvas, state, y: bottom - TermActivity.height)
-    }
-
-    // MARK: - Wide: list on the left, the selected run on the right
-
-    static func split(_ canvas: inout TermCanvas, _ state: TermState, _ groups: TermGlanceGroups, y top: Int, bottom: Int) {
-        let width = canvas.width
-        var y = top
+        let stripTop = bottom - TermActivity.height
+        let listBottom = stripTop - 1
+        let numbers = state.runNumbers
         var index = 0
-        func row(_ spans: [TermSpan]) {
-            guard y < bottom else { return }
-            let mark = index == state.glanceRunIndex ? TermSpan("› ", .fg, bold: true) : TermSpan("  ")
-            canvas.segs(3, y, [mark] + spans, limit: listWidth - 4)
+        if !groups.live.isEmpty, y < listBottom {
+            canvas.put(3, y, "Working", .mute)
             y += 1
-            index += 1
-        }
-        if !groups.live.isEmpty {
-            canvas.put(3, y, "Live", .mute)
-            y += 1
-            for run in groups.live { row(liveRow(run, state: state, width: listWidth - 6)) }
-            y += 1
-        } else {
-            index = 0
-        }
-        if !groups.stranded.isEmpty, y + 1 < bottom {
-            canvas.segs(3, y, [TermSpan("Never finished", .mute), TermSpan("  \(groups.strandedTotal)", .mute)])
-            y += 1
-            for run in groups.stranded { row(pastRow(run, state: state, width: listWidth - 6)) }
-            y += 1
-        }
-        if !groups.earlier.isEmpty, y + 1 < bottom {
-            canvas.put(3, y, "Earlier", .mute)
-            y += 1
-            for run in groups.earlier { row(pastRow(run, state: state, width: listWidth - 6)) }
-        }
-        // The selected run, beside the list.
-        let x = listWidth + 2
-        let paneWidth = width - x - 3
-        for rule in top..<bottom { canvas.put(listWidth, rule, "│", .hair) }
-        guard let run = groups.all[safe: state.glanceRunIndex] ?? groups.all.first else { return }
-        var lines: [[TermSpan]] = [TermRunScreen.aligned(
-            [TermSpan("run \(run.id)", .fg, bold: true),
-             TermSpan("  \(run.facts.agent) · \(TermRunScreen.home(run.facts.project)) · "
-                 + (run.facts.stranded ? "never finished" : run.facts.wall), .mute)],
-            right: run.isRunning ? [TermSpan("⏎", .soft, bold: true), TermSpan(" open", .ghost)]
-                : [TermSpan("h", .soft, bold: true), TermSpan(" bring home", .ghost)],
-            width: paneWidth), []]
-        // Steps, then the run's wall filling the room under them (newest
-        // last), then how its work comes home.
-        let tail = paneTail(run, state: state)
-        let tailRows = tail.isEmpty ? 0 : tail.count + 1
-        if run.steps.isEmpty == false {
-            // What the agent did: its newest turn's timeline, wall lines in it.
-            lines += stepPane(run, state: state, width: paneWidth, room: bottom - top - lines.count - tailRows)
-            if !tail.isEmpty { lines += [[]] + tail }
-            for (offset, line) in lines.enumerated() where top + offset < bottom {
-                canvas.segs(x, top + offset, line, limit: paneWidth)
+            // Cards shrink to their top line when room runs short.
+            let others = groups.past.isEmpty ? 0 : min(groups.past.count, 3) + 2
+            let full = listBottom - y - others >= groups.live.count * (cardSteps + 3)
+            for run in groups.live where y < listBottom {
+                y = card(&canvas, run, state: state, number: numbers[run.id], y: y, bottom: listBottom,
+                         selected: index == state.glanceRunIndex, full: full)
+                index += 1
             }
-            return
         }
-        let steps = TermRunScreen.stepLines(run, state: state, width: paneWidth, inline: false)
-        lines += steps.suffix(max(1, min(steps.count, (bottom - top - lines.count - tailRows) / 2)))
-        let wall = TermRunScreen.wallLines(run, state: state)
-        let wallRoom = bottom - top - lines.count - tailRows - 2
-        if wallRoom >= 1 {
-            lines += [[], TermRunScreen.wallHeader(run, state: state, width: paneWidth)]
-            lines += wall.isEmpty ? [[TermSpan("Nothing crossed the box wall yet.", .mute)]]
-                : wall.suffix(wallRoom).map { TermRunScreen.wallLine($0, state: state, width: paneWidth, indent: false) }
-        }
-        if !tail.isEmpty { lines += [[]] + tail }
-        for (offset, line) in lines.enumerated() where top + offset < bottom {
-            canvas.segs(x, top + offset, line, limit: paneWidth)
-        }
-    }
-
-    /// `Now  pi · turn 3 "now wire it to the API"`, then that turn's newest
-    /// lines; `Last turn` once the run has finished.
-    static func stepPane(_ run: TermRun, state: TermState, width: Int, room: Int) -> [[TermSpan]] {
-        let turns = run.stepTurns
-        guard let last = turns.last else { return [] }
-        let live = run.isRunning && last.ended == nil
-        let prompt = last.prompt.map { " \"\($0)\"" } ?? ""
-        var out: [[TermSpan]] = [[TermSpan(live ? "Now" : "Last turn", .fg, bold: true),
-                                  TermSpan(TermScreen.fit("  \(run.facts.agent) · turn \(turns.count)" + prompt, width - 10), .mute)]]
-        let items = TermRunScreen.items(last, next: nil, run: run, state: state)
-            .map { TermRunScreen.itemLine($0, run: run, state: state, width: width, indent: 2) }
-        out += items.suffix(max(1, room - 1))
-        return out
-    }
-
-    /// Under the selected run's steps: what it is doing now and how its
-    /// work comes home.
-    static func paneTail(_ run: TermRun, state: TermState) -> [[TermSpan]] {
-        let home = [TermSpan("Home      ", .mute)]
-        if run.isRunning {
-            var lines: [[TermSpan]] = []
-            if let names = run.facts.current?.names, !names.isEmpty {
-                lines.append([TermSpan("Now       ", .mute), TermSpan("files so far  ", .mute),
-                              TermSpan(names.prefix(3).map { ($0 as NSString).lastPathComponent }.joined(separator: "  "), .fg)])
+        if !groups.past.isEmpty, y + 1 < listBottom {
+            canvas.put(3, y, groups.live.isEmpty ? "Earlier" : "Earlier today", .mute)
+            y += 1
+            for run in groups.past where y < listBottom {
+                let selected = index == state.glanceRunIndex
+                if selected { canvas.fill(1, y, width - 2, 1, .sel) }
+                canvas.segs(1, y, runLine(run, state: state, number: numbers[run.id], selected: selected, width: width - 2),
+                            limit: width - 2)
+                y += 1
+                if selected {
+                    for line in preview(run, state: state, number: numbers[run.id], width: width - 12) where y < listBottom {
+                        canvas.fill(1, y, width - 2, 1, .sel)
+                        canvas.segs(9, y, line, limit: width - 12)
+                        y += 1
+                    }
+                }
+                index += 1
             }
-            lines.append(home + [TermSpan("rv box done", .go), TermSpan("  when it finishes", .mute)])
-            return lines
         }
-        guard run.facts.stranded else {
-            return [home + [TermSpan("rv box done", .go), TermSpan("  in " + TermRunScreen.home(run.facts.project), .mute)]]
-        }
-        let ended = run.facts.ended.map { TermScreen.clock($0, calendar: state.calendar, seconds: false) } ?? "—"
-        return [
-            [TermSpan("The box stopped about \(ended) without coming home; its work may still wait inside it.", .mute)],
-            [TermSpan("Bringing it home shows the review: keep or drop each file.", .mute)],
-            [],
-            home + [TermSpan("cd \(TermRunScreen.home(run.facts.project)) && rv box done", .go)],
-        ]
+        TermActivity.draw(&canvas, state, y: stripTop)
     }
 
-    // MARK: - Narrow: stacked
+    // MARK: - A live card
 
-    static func stacked(_ canvas: inout TermCanvas, _ state: TermState, _ groups: TermGlanceGroups, y top: Int, bottom: Int) {
+    /// One working agent: who, where, the turn and its prompt, then its last
+    /// steps and what it is doing now. A thin red edge once rv stopped
+    /// something in it. Returns the next free row.
+    static func card(
+        _ canvas: inout TermCanvas, _ run: TermRun, state: TermState, number: Int?, y top: Int, bottom: Int,
+        selected: Bool, full: Bool
+    ) -> Int {
         let width = canvas.width
-        var y = top
-        let boxWidth = min(74, width - 6)
-        for (index, run) in groups.live.enumerated() where y + 5 <= bottom {
-            liveBox(&canvas, run, state: state, x: 3, y: y, width: boxWidth,
-                    selected: index == state.glanceRunIndex && groups.all.count > 1)
-            y += 6
+        var lines = [cardHead(run, state: state, number: number, width: width - 4)]
+        if full {
+            lines += cardSteps(run, state: state, width: width - 12).map { [TermSpan("      ")] + $0 }
+            lines.append([TermSpan("      ")] + nowLine(run, state: state, width: width - 12))
         }
-        if !groups.stranded.isEmpty, y < bottom {
-            let places = groups.stranded.prefix(3).map {
-                "\(TermRunScreen.home($0.facts.project)) \(TermScreen.ago($0.facts.started, state.now))"
-            }
-            let selected = groups.stranded.indices.contains(state.glanceRunIndex - groups.live.count)
-            canvas.segs(3, y, TermRunScreen.aligned(
-                [TermSpan(selected ? "› " : "", .fg, bold: true),
-                 TermSpan("Never finished \(groups.strandedTotal)  ", .mute), TermSpan(places.joined(separator: " · "), .mute)],
-                right: [TermSpan("h", .soft, bold: true), TermSpan(" bring home", .ghost)], width: width - 6), limit: width - 6)
+        var y = top
+        for line in lines where y < bottom {
+            if selected { canvas.fill(1, y, width - 2, 1, .sel) }
+            if run.stops > 0 { canvas.put(1, y, "▎", .stop) }
+            canvas.segs(3, y, line, limit: width - 4)
             y += 1
         }
-        if !groups.earlier.isEmpty, y < bottom {
-            var spans = [TermSpan("Earlier  ", .mute)]
-            for (offset, run) in groups.earlier.enumerated() {
-                if offset > 0 { spans.append(TermSpan(" · ", .ghost)) }
-                spans.append(run.stops > 0
-                    ? TermSpan("\(run.id) \(run.stops) stopped", .stop)
-                    : TermSpan("\(run.id) \(run.facts.agent) \(TermRunScreen.home(run.facts.project))", .mute))
+        return full ? y + 1 : y
+    }
+
+    /// `1  ● claude   rv-app   turn 4  "make the sheet match"      12m · 45 cmds · ✕ 0 · ◐ 2`
+    static func cardHead(_ run: TermRun, state: TermState, number: Int?, width: Int) -> [TermSpan] {
+        let mark: TermSpan = run.status == .idle ? TermSpan("○ ", .mute) : TermSpan("● ", .ok)
+        let prompt = run.stepTurns.last?.prompt
+        var right = [TermSpan(TermRunScreen.duration(run.duration(now: state.now)), .mute)]
+        if width >= wideWidth {
+            right += [TermSpan(" · \(run.stepTotals.commands) cmds", .mute), TermSpan("  ·  ", .ghost),
+                      TermSpan("✕ \(run.stops)", run.stops > 0 ? .stop : .ghost)]
+            let would = run.lines.filter { $0.verdict == .wouldStop }.count
+            if would > 0 { right += [TermSpan("  ◐ \(would)", .watch)] }
+        }
+        var left = [TermSpan(TermScreen.pad(number.map(String.init) ?? "", 3), .mute), mark,
+                    TermSpan(TermScreen.pad(run.facts.agent, 9), .fg, bold: true),
+                    TermSpan(TermScreen.pad(TermScreen.fit(place(run), 14), 15), .soft),
+                    TermSpan(TermScreen.pad("turn \(run.turnNumber)", 8), .mute)]
+        if let prompt {
+            let room = width - TermScreen.length(left) - TermScreen.length(right) - 3
+            if room > 8 { left.append(TermSpan(TermScreen.fit("\u{201C}\(prompt)\u{201D}", room), .fg)) }
+        }
+        return TermRunScreen.aligned(left, right: right, width: width)
+    }
+
+    /// The newest steps of the turn in progress (or the last turn), as
+    /// short lines: `✓ swift build   3.1s`, `✎ Sheet.swift  +24 −6`, a stop
+    /// at the box's edge in red. Commands, edits and stops; reads fold.
+    static func cardSteps(_ run: TermRun, state: TermState, width: Int) -> [[TermSpan]] {
+        var items: [[TermSpan]] = []
+        if let turn = run.stepTurns.last {
+            for item in TermRunScreen.items(turn, next: nil, run: run, state: state) {
+                if let line = stepLine(item, run: run, state: state, width: width) { items.append(line) }
             }
-            canvas.segs(3, y, spans, limit: width - 6)
-        }
-    }
-
-    /// The live run's box at 80 columns: who, where, the turn; what
-    /// crossed the wall last; the files so far.
-    static func liveBox(_ canvas: inout TermCanvas, _ run: TermRun, state: TermState, x: Int, y: Int, width: Int, selected: Bool) {
-        canvas.box(x, y, width, 5, selected ? .soft : .hair)
-        let inner = width - 4
-        canvas.segs(x + 2, y + 1, TermRunScreen.aligned(liveRow(run, state: state, width: nil),
-                                                         right: [TermSpan(TermRunScreen.duration(run.duration(now: state.now)), .mute)],
-                                                         width: inner), limit: inner)
-        let files = run.facts.current?.files ?? 0
-        var now: [TermSpan] = []
-        if let step = run.steps.last(where: { $0.kind != .said && $0.kind != .end && $0.kind != .prompt }) {
-            let age = state.now.timeIntervalSince(step.time)
-            now += [TermSpan(age < 180 ? "now  " : "last ", .mute), TermSpan(step.kind.rawValue + " ", .mute),
-                    TermSpan(TermScreen.fit(step.subject, inner - 30), .fg),
-                    TermSpan(" · " + (age < 180 ? TermScreen.clock(step.time, calendar: state.calendar, seconds: false)
-                        : TermScreen.ago(step.time, state.now)), .mute)]
-        } else if run.isRunning, let turn = run.stepTurns.last, turn.ended == nil, let prompt = turn.prompt {
-            // Its log has the prompt and nothing done yet: the agent is thinking.
-            now += [TermSpan("now  ", .mute), TermSpan("thinking about ", .mute),
-                    TermSpan(TermScreen.fit("\"" + prompt + "\"", inner - 30), .fg)]
-        } else if let last = run.lines.last {
-            // "now" only while it is fresh; an older line says how old.
-            let age = state.now.timeIntervalSince(last.time)
-            now += [TermSpan(age < 180 ? "now  " : "last ", .mute), TermSpan(last.kind.rawValue + " ", .mute),
-                    TermSpan(last.subject, .fg),
-                    TermSpan(" · " + (age < 180 ? TermScreen.clock(last.time, calendar: state.calendar, seconds: false)
-                        : TermScreen.ago(last.time, state.now)), .mute)]
         } else {
-            now.append(TermSpan("now  nothing has crossed the box wall yet", .mute))
+            // An older box keeps no steps: its edge is all rv saw.
+            for line in run.currentLines.isEmpty ? run.lines : run.currentLines {
+                items.append(edgeLine(line, width: width))
+            }
         }
-        canvas.segs(x + 2, y + 2, TermRunScreen.aligned(
-            now, right: files > 0 ? [TermSpan("\(files) \(files == 1 ? "file" : "files") so far", .mute)] : [], width: inner),
-                    limit: inner)
-        let names = (run.facts.current?.names ?? []).prefix(3).map { ($0 as NSString).lastPathComponent }
-        canvas.segs(x + 2, y + 3, TermRunScreen.aligned([TermSpan("     " + names.joined(separator: "  "), .mute)],
-                                                         right: [TermSpan("⏎", .soft, bold: true), TermSpan(" open", .ghost)],
-                                                         width: inner), limit: inner)
+        return Array(items.suffix(cardSteps))
     }
 
-    // MARK: - Rows
-
-    /// `⠋ claude  ~/rv_test   turn 3 · working   2m 50s`
-    static func liveRow(_ run: TermRun, state: TermState, width: Int?) -> [TermSpan] {
-        let mark: TermSpan = switch run.status {
-        case .idle: TermSpan("○ ", .mute)
-        default: TermSpan(TermRunScreen.spin(state.now) + " ", .watch)
+    /// One short step line, or nil for what a card leaves out (reads,
+    /// said, an edge line that went through).
+    static func stepLine(_ item: TermRunScreen.StepItem, run: TermRun, state: TermState, width: Int) -> [TermSpan]? {
+        switch item {
+        case .reads:
+            return nil
+        case .wall(let line):
+            return line.verdict == .ran ? nil : edgeLine(line, width: width)
+        case .step(let step):
+            switch step.kind {
+            case .run:
+                let (mark, right): (TermSpan, [TermSpan]) = if step.isOpen {
+                    run.isRunning ? (TermSpan(TermRunScreen.spin(state.now) + " ", .watch), []) : (TermSpan("· ", .ghost), [])
+                } else if step.ok == false {
+                    (TermSpan("✕ ", .stop), [TermSpan(step.exitCode.map { "exit \($0)" } ?? "failed", .stop)])
+                } else {
+                    (TermSpan("✓ ", .ok), [TermSpan(TermRunScreen.duration(step.took ?? 0), .mute)])
+                }
+                let room = width - 2 - TermScreen.length(right) - 2
+                return TermRunScreen.aligned([mark, TermSpan(TermScreen.fit(step.subject, room), .soft)], right: right, width: width)
+            case .edit, .write:
+                var right: [TermSpan] = []
+                if let added = step.added, added > 0 { right.append(TermSpan("+\(added)", .mute)) }
+                if let removed = step.removed, removed > 0 { right.append(TermSpan(" −\(removed)", .mute)) }
+                if step.kind == .write, step.added == nil { right = [TermSpan("new", .mute)] }
+                let room = width - 2 - TermScreen.length(right) - 2
+                return TermRunScreen.aligned([TermSpan("✎ ", .mute), TermSpan(TermScreen.fit(step.subject, room), .soft)],
+                                             right: right, width: width)
+            default:
+                return nil
+            }
         }
-        let doing = switch run.status {
-        case .idle: "waiting for you"
-        case .working: "working"
-        default: "running"
-        }
-        let left = [mark, TermSpan(run.facts.agent, .fg, bold: true),
-                    TermSpan("  " + TermScreen.pad(TermScreen.fit(TermRunScreen.home(run.facts.project), 14), 14), .soft),
-                    TermSpan("  turn \(run.turnNumber) · \(doing)", .mute)]
-        guard let width else { return left }
-        return TermRunScreen.aligned(left, right: [TermSpan(TermRunScreen.duration(run.duration(now: state.now)), .mute)],
-                                     width: width)
     }
 
-    /// `○ claude  ~/rv_test      4 files · 1 key   2h`, all grey but a stop.
-    static func pastRow(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
-        let left = [TermSpan(run.facts.stranded ? "○ " : "● ", .mute),
-                    TermSpan(TermScreen.pad(run.facts.agent, 7) + " ", .mute),
-                    TermSpan(TermScreen.pad(TermScreen.fit(TermRunScreen.home(run.facts.project), 18), 18) + "  ", .mute)]
-        let what: [TermSpan] = if run.endedOnError != nil {
-            [TermSpan("ended on an error", .stop)]
-        } else if run.stops > 0 {
-            [TermSpan("\(run.stops) stopped", .stop)]
+    /// A line from the box's edge, in plain words: `✕ asked for a key rv
+    /// doesn't hold`, `✓ used OPENAI_API_KEY → api.openai.com`.
+    static func edgeLine(_ line: TermWallLine, width: Int) -> [TermSpan] {
+        let words = TermRunScreen.edgeWords(line)
+        let mark: TermSpan = switch line.verdict {
+        case .ran: TermSpan("✓ ", .ok)
+        case .wouldStop: TermSpan("◐ ", .watch)
+        case .stopped: TermSpan("✕ ", .stop)
+        }
+        let right = [TermSpan(words.detail, line.verdict == .stopped ? .stop : .mute)]
+        let room = width - 2 - TermScreen.length(right) - 2
+        return TermRunScreen.aligned([mark, TermSpan(TermScreen.fit(words.text, room), line.verdict == .stopped ? .stop : .soft)],
+                                     right: right, width: width)
+    }
+
+    /// `⠋ running swift build`, `⠋ thinking about "…"`, `○ waiting for your prompt`.
+    static func nowLine(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
+        if run.status == .idle { return [TermSpan("○ ", .mute), TermSpan("waiting for your prompt", .mute)] }
+        let spin = TermSpan(TermRunScreen.spin(state.now) + " ", .mute)
+        if let doing = TermRunScreen.doing(run) { return [spin, TermSpan(TermScreen.fit(doing, width - 2), .mute)] }
+        if let turn = run.stepTurns.last, turn.ended == nil, let prompt = turn.prompt {
+            return [spin, TermSpan(TermScreen.fit("thinking about \u{201C}\(prompt)\u{201D}", width - 2), .mute)]
+        }
+        return [spin, TermSpan("working", .mute)]
+    }
+
+    // MARK: - A finished run
+
+    /// `3  opencode  qa-b10-oc  "add a dark mode toggle"   04:21 · 8m   22 cmds   ✕ 1   6 files landed`
+    static func runLine(_ run: TermRun, state: TermState, number: Int?, selected: Bool, width: Int) -> [TermSpan] {
+        let wide = width >= wideWidth
+        var right: [TermSpan] = [TermSpan(TermScreen.pad(when(run, state: state), 15), .mute)]
+        if wide {
+            right.append(TermSpan(TermScreen.pad("\(run.stepTotals.commands) cmds", 10), .mute))
+            right.append(TermSpan(TermScreen.pad("✕ \(run.stops)", 6), run.stops > 0 ? .stop : .ghost))
+        }
+        right.append(TermSpan(TermScreen.pad(outcome(run), 17), run.endedOnError != nil ? .stop : .mute))
+        var left = [TermSpan(selected ? "› " : "  ", .fg, bold: true), TermSpan(TermScreen.pad(number.map(String.init) ?? "", 5), .mute),
+                    TermSpan(TermScreen.pad(run.facts.agent, 10), selected ? .fg : .soft, bold: selected),
+                    TermSpan(TermScreen.pad(TermScreen.fit(place(run), 14), 15), .soft)]
+        let room = width - TermScreen.length(left) - TermScreen.length(right) - 2
+        if let prompt = run.stepTurns.first?.prompt, room > 8 {
+            left.append(TermSpan(TermScreen.fit("\u{201C}\(prompt)\u{201D}", room), selected ? .fg : .soft))
+        }
+        return TermRunScreen.aligned(left, right: right, width: width)
+    }
+
+    /// `04:21 · 8m`, or `2h ago` for one from an earlier day.
+    static func when(_ run: TermRun, state: TermState) -> String {
+        let took = run.duration(now: state.now)
+        let length = took < 60 ? "\(Int(took))s" : took < 3_600 ? "\(Int(took / 60))m" : "\(Int(took / 3_600))h"
+        if state.calendar.isDate(run.facts.started, inSameDayAs: state.now) {
+            return TermScreen.clock(run.facts.started, calendar: state.calendar, seconds: false) + " · " + length
+        }
+        return TermScreen.ago(run.facts.started, state.now)
+    }
+
+    /// What came of it: `6 files landed`, `nothing landed`, `didn't finish`,
+    /// `ended on an error`.
+    static func outcome(_ run: TermRun) -> String {
+        if run.facts.stranded { return "didn't finish" }
+        if run.endedOnError != nil { return "ended on an error" }
+        guard let landing = run.landing, landing.files > 0 else { return "nothing landed" }
+        return landing.files == 1 ? "1 file landed" : "\(landing.files) files landed"
+    }
+
+    /// The picked finished run, in a few lines under it: what rv stopped,
+    /// what left the box, what landed, and how to open it.
+    static func preview(_ run: TermRun, state: TermState, number: Int?, width: Int) -> [[TermSpan]] {
+        var lines: [[TermSpan]] = []
+        for line in run.lines where line.verdict == .stopped {
+            lines.append(TermRunScreen.aligned(
+                [TermSpan("✕ ", .stop), TermSpan(TermScreen.fit(TermRunScreen.edgeWords(line).text, width - 14), .stop)],
+                right: [TermSpan(TermScreen.clock(line.time, calendar: state.calendar, seconds: true), .mute)], width: width))
+        }
+        let keys = run.lines.filter { $0.kind == .key && $0.verdict == .ran }
+        for line in keys.prefix(1) { lines.append(edgeLine(line, width: width)) }
+        let sites = run.lines.filter { $0.kind == .net && $0.verdict == .ran }.map(\.subject)
+        if !sites.isEmpty {
+            let shown = sites.prefix(3).joined(separator: ", ") + (sites.count > 3 ? ", +\(sites.count - 3)" : "")
+            lines.append(TermRunScreen.aligned([TermSpan("✓ ", .ok), TermSpan(TermScreen.fit("reached " + shown, width - 16), .soft)],
+                                               right: [TermSpan("first time", .mute)], width: width))
+        }
+        if let said = run.stepTurns.last?.said {
+            let error = run.endedOnError != nil
+            lines.append([TermSpan(error ? "✕ " : "· ", error ? .stop : .ghost),
+                          TermSpan(TermScreen.fit((error ? "" : "said ") + "\u{201C}\(said)\u{201D}", width - 2), error ? .stop : .mute)])
+        }
+        if run.steps.isEmpty {
+            lines.append([TermSpan("· ", .ghost), TermSpan("rv kept no steps for this run.", .mute)])
+        }
+        lines = Array(lines.prefix(4))
+        var keysLine = [TermSpan("⏎", .soft, bold: true), TermSpan(" open " + (number.map { "run \($0)" } ?? "run"), .mute)]
+        if run.facts.stranded {
+            keysLine += [TermSpan("     h", .soft, bold: true), TermSpan(" land its files", .mute)]
         } else {
-            [TermSpan(run.totals.isEmpty ? "\(run.facts.turns.count) turns" : run.totals, .mute)]
+            keysLine += [TermSpan("     e", .soft, bold: true), TermSpan(" reopen in its box", .mute)]
         }
-        return TermRunScreen.aligned(left + what, right: [TermSpan(TermScreen.ago(run.facts.started, state.now), .mute)],
-                                     width: width)
+        lines.append(keysLine)
+        return lines
+    }
+
+    /// The run's folder, by its last name.
+    static func place(_ run: TermRun) -> String {
+        let home = TermRunScreen.home(run.facts.project)
+        let name = (home as NSString).lastPathComponent
+        return name.isEmpty ? home : name
     }
 }
 
@@ -269,5 +292,9 @@ public struct TermGlanceGroups: Equatable, Sendable {
     /// Finished runs from the last week, newest first, at most three.
     public var earlier: [TermRun]
 
-    public var all: [TermRun] { live + stranded + earlier }
+    /// Finished runs, stranded or not, newest first: Glance lists them as
+    /// one list.
+    public var past: [TermRun] { (stranded + earlier).sorted { $0.facts.started > $1.facts.started } }
+
+    public var all: [TermRun] { live + past }
 }
