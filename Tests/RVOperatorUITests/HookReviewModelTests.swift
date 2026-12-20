@@ -209,7 +209,7 @@ struct OperatorHookReviewModelTests {
         await model.allowOnce()
         let reasons = counter.seenReasons
         #expect(reasons.count == 1)
-        #expect(reasons[0].contains("coding-agent command"))
+        #expect(reasons[0] == "allow the selected command once")
         #expect(!reasons[0].contains("Launch"))
         #expect(!reasons[0].contains("agent action"))
     }

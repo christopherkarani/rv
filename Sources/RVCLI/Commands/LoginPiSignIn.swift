@@ -177,7 +177,7 @@ enum PiLines {
     /// `✓ Pi keys  Anthropic, OpenAI · from your environment  [0.2s]`
     static func stored(_ names: [String], origin: String, seconds: Double, palette: Palette) -> String {
         Ink(palette).done + " Pi \(names.count == 1 ? "key" : "keys")  "
-            + grey("\(names.joined(separator: ", ")) · from \(origin)  \(Ink.timing(seconds))", palette) + "\n"
+            + grey("\(names.joined(separator: ", ")) · from \(origin)" + (Ink.worthTiming(seconds).map { "  " + $0 } ?? ""), palette) + "\n"
     }
 
     /// `◐ Anthropic key not stored: why`

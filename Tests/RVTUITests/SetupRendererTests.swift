@@ -53,7 +53,7 @@ private func grokWiredFrame() -> SetupCeremonyFrame {
     let grok = lines.first { $0.contains("Grok") }!
     let pi = lines.first { $0.contains("Pi") }!
     #expect(grok.hasPrefix(SetupRenderer.leadingPad + palette.heading + "•" + palette.reset + "  Grok"))
-    #expect(pi.hasPrefix(SetupRenderer.leadingPad + palette.muted + "◦" + palette.reset + "  Pi"))
+    #expect(pi.hasPrefix(SetupRenderer.leadingPad + palette.silver + "◦" + palette.reset + "  Pi"))
     #expect(grok.contains(palette.heading + "Grok") == false)
 }
 

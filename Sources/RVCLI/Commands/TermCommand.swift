@@ -40,12 +40,12 @@ struct Term: AsyncParsableCommand {
         var start = TermView.glance
         if let view {
             guard let named = TermView(deepLinkName: view) else {
-                throw ValidationError("rv term: no view named \(view). Try glance or stream.")
+                throw CLIUsageError("No view named \(view).", examples: ["rv term --view glance", "rv term --view stream"])
             }
             start = named
         }
         guard let home = CLIProcess.home() else {
-            throw ValidationError("rv term: HOME is not set, so there is no rv folder to read.")
+            throw ValidationError("HOME is not set, so there is no rv folder to read.")
         }
         var sources = TermSources(home: home)
         var state = TermState(now: Date(), mode: sources.mode(), start: start)
@@ -63,7 +63,7 @@ struct Term: AsyncParsableCommand {
         if let run {
             let id = run.lowercased() == "box" ? (state.runs.first(where: \.isRunning) ?? state.runs.first)?.id : run
             guard let id, state.open(run: id) else {
-                throw ValidationError("rv term: no box run \(run). Running ones show on Glance.")
+                throw ValidationError("No box run \(run). Running ones show on Glance.")
             }
         }
         let depth = ColorDepth(environment: CLIProcess.environment(), stdoutIsTTY: isatty(STDOUT_FILENO) == 1)
@@ -74,6 +74,12 @@ struct Term: AsyncParsableCommand {
         state.canAnswer = Self.canAnswer(
             interactive: interactive, ownerTerminal: LoosenRoute.isOwnerTerminal(), environment: CLIProcess.environment())
         guard interactive else {
+            // A pipe or an agent asked for rv term: the status lines, not
+            // screen frames (the one look). `--once` still prints a frame.
+            if once == false, isatty(STDOUT_FILENO) != 1, run == nil {
+                await BareStatus.run()
+                return
+            }
             let size = TermTerminal.size() ?? (columns: 80, rows: 24)
             let frame = TermScreen.render(state, width: size.columns, height: size.rows)
             FileHandle.standardOutput.write(Data(TermPaint.frame(frame, palette: palette, raw: false).utf8))
@@ -206,7 +212,7 @@ enum TermLoop {
 
     static func run(state initial: TermState, sources initialSources: TermSources, palette: TermPaint.Palette) async throws {
         guard TermTerminal.engage() else {
-            throw ValidationError("rv term: could not take over this terminal.")
+            throw ValidationError("Could not take over this terminal.")
         }
         defer { TermTerminal.restore() }
         var sources = initialSources

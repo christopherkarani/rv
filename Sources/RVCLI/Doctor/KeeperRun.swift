@@ -49,6 +49,7 @@ struct KeeperActions {
     var stopHelpers: ([DoctorBoxHelper]) -> KeeperOutcome
     var restartJudge: () -> KeeperOutcome
     var detachVolume: (String) -> KeeperOutcome
+    var stopVMs: ([DoctorVMOn]) -> KeeperOutcome = { _ in .skipped }
 }
 
 /// `rv doctor --heal`: run doctor's checks, apply only the heals, write
@@ -83,6 +84,7 @@ enum KeeperRun {
             case .stopHelpers(let helpers): outcome = actions.stopHelpers(helpers)
             case .restartJudge: outcome = actions.restartJudge()
             case .detachVolume(let device): outcome = actions.detachVolume(device)
+            case .stopVMs(let vms): outcome = actions.stopVMs(vms)
             }
             results.append((item, outcome))
         }
@@ -93,7 +95,7 @@ enum KeeperRun {
     static func run(environment: [String: String] = CLIProcess.environment()) async -> Int32 {
         // Guardrail 8: an agent gets doctor's report, never its fixes.
         guard AgentHostMarkers.underAnAgent(in: environment) == false else {
-            CommandContext.writeStderr("rv: rv doctor --heal runs from rv's keeper, never inside an agent\n")
+            CommandContext.writeStderr(CLIErrorLine.text("rv doctor --heal runs from rv's keeper, never inside an agent"))
             return 2
         }
         alarm(hardStopSeconds)
@@ -172,6 +174,14 @@ enum KeeperRun {
             detachVolume: { device in
                 #if os(macOS)
                 return BoxTidyRun.detach(device) ? .healed : .failed("it is still in use")
+                #else
+                return .skipped
+                #endif
+            },
+            stopVMs: { vms in
+                #if os(macOS)
+                let left = vms.filter { BoxHelperProbe.stopHold(pid: $0.pid, workspace: $0.workspace) == false }
+                return left.isEmpty ? .healed : .failed("a box VM is still on")
                 #else
                 return .skipped
                 #endif

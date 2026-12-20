@@ -24,6 +24,14 @@ public struct StatusEvent: Equatable, Sendable {
     }
 }
 
+/// `rv auto` as bare `rv` shows it: the on-device judge's switch.
+public enum StatusAuto: Equatable, Sendable {
+    case on(stoppedToday: Int)
+    /// `judge.mode` shadow: it scores and logs, stops nothing.
+    case watching
+    case off
+}
+
 /// What bare `rv` knows about rvd.
 public enum StatusService: Equatable, Sendable {
     /// rvd answered and hooks can use it.
@@ -53,12 +61,22 @@ public struct StatusInputs: Equatable, Sendable {
     /// The owner opted into the Monday nudge (`week.recap`): on a Monday
     /// the next command is `rv week`.
     public var weekRecap: Bool
+    /// `rv observe on`: nothing stops; every agent is observed.
+    public var observingAll: Bool
+    /// `rv auto`; nil where the judge cannot run (Linux), so no row.
+    public var auto: StatusAuto?
+    /// The folder rv was asked in, as a person reads it (`~/code/app`);
+    /// the header's word. Nil leaves the badge alone.
+    public var folder: String?
 
     public init(
         version: String, service: StatusService, agents: [HookHost: GuardMode],
         commandsChecked: Int? = nil, events: [StatusEvent], eventsRecorded: Bool = true,
-        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false
+        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false, observingAll: Bool = false,
+        auto: StatusAuto? = nil, folder: String? = nil
     ) {
+        self.folder = folder
+        self.observingAll = observingAll
         self.version = version
         self.service = service
         self.agents = agents
@@ -68,24 +86,31 @@ public struct StatusInputs: Equatable, Sendable {
         self.secrets = secrets
         self.consoleConnected = consoleConnected
         self.weekRecap = weekRecap
+        self.auto = auto
     }
 }
 
-/// Bare `rv` on a terminal: "am I safe?" in four lines and the one next
-/// command (North Star v2, scene 02, in the v5c words).
+/// Bare `rv` on a terminal: "am I safe?" at a glance and the one next
+/// command (the one look, bolder, 2026-12-20).
 ///
-///     ◆ rv   ◐ watching 6 agents                         0.3.0
+///      rv   ~/code/app                   ● on · guarding 2 agents · 0.4.0
 ///
-///     today     3 would stop  ·  0 stopped
-///     last      2m  claude   core.git:push-force   ◐ would stop
-///     secrets   2 locked  ·  console ● connected
+///       Today       2 stopped
+///       This week   ▁▂▁▃▅▂▇  31 stopped  ·  most on Thursday
+///       Agents      claude ● guarding  ·  codex ◐ watching
+///       Keys        2 locked  ·  console ● connected
 ///
-///     → rv blocks   see what rv saw today
+///       ▌ ✕ rewrites history others pulled             claude · 4m ago
+///
+///     > See why: rv why
 public struct StatusViewModel: Equatable, Sendable {
     /// Who rv covers, the header's one idea.
     public enum Coverage: Equatable, Sendable {
         /// Agents rvd covers, by mode.
         case agents(guarding: Int, watching: Int)
+        /// `rv observe on`: every wired agent's commands run and rv logs
+        /// what it would stop.
+        case observing(agents: Int)
         /// rvd runs but no agent is wired to it.
         case noAgents
         /// rvd is installed and not answering: rv checks nothing.
@@ -123,6 +148,16 @@ public struct StatusViewModel: Equatable, Sendable {
         public var hint: String
     }
 
+    /// One wired agent and the mode rvd applies to it.
+    public struct Agent: Equatable, Sendable {
+        /// Host raw value (`claude`).
+        public var name: String
+        public var guarding: Bool
+    }
+
+    /// Days in the week row, oldest first, today last.
+    public static let weekDays = 7
+
     public var version: String
     public var coverage: Coverage
     public var commandsChecked: Int?
@@ -134,11 +169,51 @@ public struct StatusViewModel: Equatable, Sendable {
     public var last: Last?
     public var secrets: Int
     public var consoleConnected: Bool
+    public var auto: StatusAuto?
     public var next: Next
+    /// `rv observe on`, whatever rvd's state.
+    public var observingAll: Bool
+    /// Stops and would-stops on each of the last `weekDays` days, oldest
+    /// first, today last.
+    public var week: [Int]
+    /// Of `week`, the ones rv stopped.
+    public var stoppedThisWeek: Int
+    /// `Thursday`: the day with the most, when more than one day had any.
+    public var busiestDay: String?
+    /// Wired agents in setup order (empty when rvd is not running).
+    public var agents: [Agent]
+    /// `~/code/app`, or nil.
+    public var folder: String?
 
     public init(_ inputs: StatusInputs, now: Date, calendar: Calendar) {
+        self.observingAll = inputs.observingAll
+        self.folder = inputs.folder
         let events = inputs.events.filter { $0.isJudgeNote == false }
         let today = events.filter { calendar.isDate($0.time, inSameDayAs: now) }
+        let startOfToday = calendar.startOfDay(for: now)
+        var week = Array(repeating: 0, count: Self.weekDays)
+        var stoppedThisWeek = 0
+        var weekdays = Array(repeating: 1, count: Self.weekDays)
+        for offset in 0..<Self.weekDays {
+            guard let day = calendar.date(byAdding: .day, value: offset - (Self.weekDays - 1), to: startOfToday) else { continue }
+            weekdays[offset] = calendar.component(.weekday, from: day)
+            let inDay = events.filter { calendar.isDate($0.time, inSameDayAs: day) && $0.time <= now }
+            week[offset] = inDay.count
+            stoppedThisWeek += inDay.filter(\.stopped).count
+        }
+        self.week = week
+        self.stoppedThisWeek = stoppedThisWeek
+        if week.filter({ $0 > 0 }).count > 1, let top = week.max(),
+           let index = week.lastIndex(of: top) {
+            self.busiestDay = Self.weekdayNames[(weekdays[index] - 1 + 7) % 7]
+        } else {
+            self.busiestDay = nil
+        }
+        self.agents = inputs.service == .running
+            ? HookHost.setupSlotOrder.compactMap { host in
+                inputs.agents[host].map { Agent(name: host.rawValue, guarding: $0 == .enforce) }
+            }
+            : []
         self.version = inputs.version
         self.coverage = Self.coverage(inputs)
         self.commandsChecked = inputs.commandsChecked
@@ -155,9 +230,18 @@ public struct StatusViewModel: Equatable, Sendable {
         }
         self.secrets = inputs.secrets
         self.consoleConnected = inputs.consoleConnected
+        self.auto = inputs.auto
         let recapDay = inputs.weekRecap && calendar.component(.weekday, from: now) == Self.recapWeekday
-        self.next = Self.next(coverage: coverage, today: today.count, recapDay: recapDay)
+        self.next = Self.next(
+            coverage: coverage, today: today.count, recapDay: recapDay,
+            lastStopped: today.contains(where: \.stopped) && last?.verdict == .stopped)
     }
+
+    /// `Calendar`'s weekdays, Sunday first, in rv's words.
+    static let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+
+    /// Of `week`, the would-stops.
+    public var wouldStopThisWeek: Int { week.reduce(0, +) - stoppedThisWeek }
 
     private static func coverage(_ inputs: StatusInputs) -> Coverage {
         switch inputs.service {
@@ -167,6 +251,7 @@ public struct StatusViewModel: Equatable, Sendable {
             return .serviceDown
         case .running:
             guard inputs.agents.isEmpty == false else { return .noAgents }
+            if inputs.observingAll { return .observing(agents: inputs.agents.count) }
             let guarding = inputs.agents.values.filter { $0 == .enforce }.count
             return .agents(guarding: guarding, watching: inputs.agents.count - guarding)
         }
@@ -176,7 +261,7 @@ public struct StatusViewModel: Equatable, Sendable {
     /// Monday, in `Calendar`'s weekday numbering (Sunday is 1).
     public static let recapWeekday = 2
 
-    private static func next(coverage: Coverage, today: Int, recapDay: Bool) -> Next {
+    private static func next(coverage: Coverage, today: Int, recapDay: Bool, lastStopped: Bool = false) -> Next {
         switch coverage {
         case .notInstalled:
             Next(command: CommandVocabulary.Command.setup.invocation, hint: "cover your agents")
@@ -185,8 +270,15 @@ public struct StatusViewModel: Equatable, Sendable {
                  hint: "rv can't check commands until it runs")
         case .noAgents:
             Next(command: CommandVocabulary.Command.setup.invocation, hint: "connect your agents")
+        case .observing:
+            today > 0
+                ? Next(command: logCommand, hint: "see what rv would have stopped")
+                : Next(command: "rv observe off", hint: "stop when you're done observing")
         case .agents where recapDay:
             Next(command: CommandVocabulary.Alias.logWeek.invocation, hint: "your week with rv")
+        case .agents where lastStopped:
+            // `rv why` tells the newest stop's story.
+            Next(command: CommandVocabulary.Alias.why.invocation, hint: "see why")
         case .agents:
             today > 0
                 ? Next(command: logCommand, hint: "see what rv saw today")

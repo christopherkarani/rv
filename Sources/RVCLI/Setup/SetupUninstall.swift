@@ -334,8 +334,8 @@ extension SetupRun {
     /// to fetch again); say where they are and how to drop them.
     static func keptModelsNote(layout: OwnedPaths, files: FileOps) -> String {
         guard files.fileExists(layout.modelsDirectory) else { return "" }
-        return "rv uninstall: kept judge weights at \(layout.modelsDirectory); "
-            + "run rv uninstall --remove-models to delete them\n"
+        return "\(CommandVocabulary.Glyph.watched.rawValue) Kept judge weights at \(layout.modelsDirectory).\n"
+            + "> Delete them: rv uninstall --remove-models\n"
     }
 
     /// Removes rv-fingerprinted Cursor handlers only. Returns whether anything changed.

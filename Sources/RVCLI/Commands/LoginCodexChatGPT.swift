@@ -132,7 +132,10 @@ enum LoginCodexChatGPT {
         say: (String) -> Void
     ) -> CodexChatGPTLogin.Account? {
         if refused(configuration: configuration, environment: environment) {
-            if sayRefused { say("rv: \(refusedWords), so boxes start without it; sign in once more: rv auth codex login\n") }
+            if sayRefused {
+                say("\(CommandVocabulary.Glyph.watched.rawValue) \(refusedWords), so boxes start without it; "
+                    + "sign in once more: rv auth codex login\n")
+            }
             return nil
         }
         if let stored = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory) { return stored }
@@ -144,7 +147,7 @@ enum LoginCodexChatGPT {
         {
             return account
         }
-        say("rv: your ChatGPT sign-in has lost its account record, so boxes start without it; "
+        say("\(CommandVocabulary.Glyph.watched.rawValue) Your ChatGPT sign-in has lost its account record, so boxes start without it; "
             + "sign in once more: rv auth codex login\n")
         return nil
     }

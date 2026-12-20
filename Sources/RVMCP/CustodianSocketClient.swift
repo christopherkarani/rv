@@ -259,10 +259,10 @@ public final class MCPCustodianSocketClient: Sendable {
             if case .beginFreshAuth = request { asked = .status }
             var response = exchange(.key(scope: scope, request: asked))
             if case .presenceRequired? = response {
-                switch provePresence(reason: "rv: your login password is needed to sign this", terminal: terminal()) {
+                switch provePresence(reason: "rv needs your login password to sign this.", terminal: terminal()) {
                 case .proved: response = exchange(.key(scope: scope, request: asked))
                 case .refused(let why):
-                    FileHandle.standardError.write(Data("rv: nothing was signed: \(why)\n".utf8))
+                    FileHandle.standardError.write(Data("✕ Nothing was signed: \(why).\n".utf8))
                     return nil
                 }
             }

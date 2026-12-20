@@ -34,6 +34,9 @@ public enum BoxRunOnMac {
         case ".claude/settings.json", ".claude/settings.local.json": return "as Claude Code hooks"
         case ".mcp.json", ".cursor/mcp.json", ".codex/config.toml": return "when an agent starts"
         case ".pre-commit-config.yaml", "lefthook.yml", ".lefthook.yml": return "at every commit"
+        // What rv's review is told to look for (`rv review`): the agent it
+        // reviews must not rewrite it unseen.
+        case BoxCodeReview.rulesFile: return "as rv's review rules"
         default: return nil
         }
     }

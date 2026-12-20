@@ -137,12 +137,16 @@ public enum HookProofGate {
     }
 
     /// The effects a quiet call still writes: everything but its own rule
-    /// denial rows. Observed (watch mode) and indeterminate rows stay.
-    static func quieted(_ effects: [GatedEffect]) -> [GatedEffect] {
+    /// denial rows. Observed (watch mode) and indeterminate rows stay,
+    /// unless the call itself ended in a deny (`denied`): then the proof
+    /// worked, and an observed copy of its stop is dropped too (19 Dec:
+    /// 200 of 334 would-stop rows were doctor's proofs, crowding the
+    /// 200-row ledger). An indeterminate row always stays.
+    static func quieted(_ effects: [GatedEffect], denied: Bool = false) -> [GatedEffect] {
         guard quiet else { return effects }
         return effects.filter { effect in
-            if case .denialRow(let row) = effect, row.observed == false, row.indeterminate == nil { return false }
-            return true
+            guard case .denialRow(let row) = effect, row.indeterminate == nil else { return true }
+            return row.observed && denied == false
         }
     }
 

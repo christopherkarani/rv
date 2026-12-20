@@ -97,7 +97,7 @@ private func decisionItem(_ model: ExplainViewModel, palette: Palette) -> Outlin
     guard model.observeDecisionWords != nil, leadsWithGlyph(words) else {
         return .text("Decision: \(words)", emphasis: outlineEmphasis(model.decisionTone))
     }
-    return .painted("Decision: " + paintLeadingGlyph(words, rest: palette.fact, palette: palette))
+    return .painted("Decision: " + paintLeadingGlyph(words, rest: .name, palette: palette))
 }
 
 private func semanticItems(_ model: ExplainViewModel) -> [OutlineItem]? {
@@ -203,74 +203,89 @@ private func outlineEmphasis(_ tone: DecisionTone) -> OutlineEmphasis {
 
 // MARK: - rv why <code>
 
-/// `rv why <code>`: the anatomy of a stop (North Star v2): verdict and
-/// command on one line, the only colour on screen; then why, the rule, a
-/// safer command, who acts; the next command last.
+/// `rv why <code>` and bare `rv why`: the anatomy of a stop in the one look
+/// (bolder, 2026-12-20). The header carries the verdict pill and when, who
+/// and where; the command and its harm sit on a bar; then Title-case rows;
+/// the next command last.
+///
+///      rv   why   STOPPED            Sat 21 Nov 14:02 · claude · in ~/code/app
+///
+///       ▌ ✕ git push --force origin main
+///       ▌ Rewrites main on the remote.
+///
+///       Rule    core.git:push-force
+///       Safer   git push --force-with-lease
+///
+///     > Every decision this week: rv log
 public struct DecisionStoryRenderer: FrameRenderer {
-    static let pad = "  "
     static let labelWidth = 8
+    /// The widest the header stretches.
+    public static let maxWidth = 80
 
     public init() {}
 
     public func render(_ story: DecisionStory, palette: Palette) -> [String] {
-        let ink = story.outcome.glyph.ink(palette)
-        let verdict = story.outcome.label
-        let indent = String(repeating: " ", count: verdict.count + 3)
+        render(story, palette: palette, width: 80)
+    }
+
+    public func render(_ story: DecisionStory, palette: Palette, width: Int) -> [String] {
+        let ink = Ink(palette)
+        let stopped = story.outcome == .stopped
+        let word = CommandVocabulary.Alias.why.rawValue
         var lines = [
+            ink.header(word, pill: stopped ? .stopped : .watching, right: story.context,
+                       width: min(max(width, 40), Self.maxWidth)),
             "",
-            paint(verdict, slot: ink, reset: palette.reset) + "   " + paint(story.command, slot: palette.fact, reset: palette.reset),
-            indent + paint(story.context, slot: palette.silver, reset: palette.reset),
+            "  " + ink.bar(stopped ? .bad : .warn, ink.paint(story.outcome.glyph.rawValue, story.outcome.glyph.tone)
+                + " " + ink.name(story.command)),
+            "  " + ink.bar(stopped ? .bad : .warn, story.why),
             "",
-            row("why", story.why, palette: palette),
-            row("rule", story.rule, palette: palette),
+            row("Rule", ink.detail(story.rule), ink: ink),
         ]
         switch story.outcome {
         case .stopped:
             if story.holdsInEveryMode {
-                lines.append(row("holds", "in every mode, watching too", palette: palette))
+                lines.append(row("Holds", "in every mode, watching too", ink: ink))
             }
         case .wouldStop:
-            lines.append(row("ran", "watch mode let it run; guarding would stop it", palette: palette))
+            lines.append(row("Ran", "watch mode let it run; guarding would stop it", ink: ink))
         case .wouldAsk:
-            lines.append(row("ran", "watch mode let it run; guarding would ask you first", palette: palette))
+            lines.append(row("Ran", "watch mode let it run; guarding would ask you first", ink: ink))
         }
         if let safer = story.safer {
-            lines.append(row("safer", paint(safer, slot: palette.heading, reset: palette.reset), palette: palette))
+            lines.append(row("Safer", ink.command(safer), ink: ink))
         }
         if let who = story.who {
-            lines.append(row("who", who, palette: palette))
+            lines.append(row("Who", who, ink: ink))
         }
         if story.commandMissing {
-            lines.append(row("note", paint("rvd kept no command text for this one", slot: palette.silver, reset: palette.reset), palette: palette))
+            lines.append(row("Note", ink.detail("rvd kept no command text for this one"), ink: ink))
         }
         if story.othersSharingCode > 0 {
             let others = story.othersSharingCode == 1 ? "1 other call shares" : "\(story.othersSharingCode) other calls share"
-            lines.append(row("also", paint("\(others) this code; this is the newest", slot: palette.silver, reset: palette.reset), palette: palette))
+            lines.append(row("Also", ink.detail("\(others) this code; this is the newest"), ink: ink))
         }
         let next = story.othersSharingCode > 0
             ? (DecisionStory.nextCommand + " --all", "find the others with this code")
             : (DecisionStory.nextCommand, "every decision this week")
         lines += [
             "",
-            paint("\(CommandVocabulary.Glyph.next.rawValue) \(next.0)", slot: palette.heading, reset: palette.reset)
-                + "   " + paint(next.1, slot: palette.silver, reset: palette.reset),
+            ink.hint(HelpRenderer.nextWords(next.1), command: next.0),
         ]
-        return lines.map { $0.isEmpty ? $0 : Self.pad + $0 }
+        return lines
     }
 
     /// `rv why <code>` for a code no row has.
     public func renderNotFound(code: String, palette: Palette) -> [String] {
-        [
+        let ink = Ink(palette)
+        return [
+            "\(ink.stopped) \(ink.name("No decision \(DisplayedText.field(code)) in rv's log this week."))",
             "",
-            paint(CommandVocabulary.Glyph.stopped.rawValue, slot: palette.deny, reset: palette.reset)
-                + " No decision \(DisplayedText.field(code)) in rv's log this week.",
-            "",
-            paint("\(CommandVocabulary.Glyph.next.rawValue) \(DecisionStory.nextCommand)", slot: palette.heading, reset: palette.reset)
-                + "   " + paint("find its code", slot: palette.silver, reset: palette.reset),
-        ].map { $0.isEmpty ? $0 : Self.pad + $0 }
+            ink.hint("Find its code:", command: DecisionStory.nextCommand),
+        ]
     }
 
-    private func row(_ label: String, _ body: String, palette: Palette) -> String {
-        paint(padRight(label, to: Self.labelWidth), slot: palette.silver, reset: palette.reset) + body
+    private func row(_ label: String, _ body: String, ink: Ink) -> String {
+        "  " + ink.detail(padRight(label, to: Self.labelWidth)) + body
     }
 }

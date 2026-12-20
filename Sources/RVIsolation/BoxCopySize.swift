@@ -114,7 +114,7 @@ package enum BoxLargeCopy {
 
     package static func warningLine(_ size: BoxCopySize) -> String {
         let amount = BoxPreflight.bytes(size.bytes) + (size.complete ? "" : " or more")
-        return "rv: this project is \(amount) to copy into its box, even without node_modules, .build, target "
+        return "This project is \(amount) to copy into its box, even without node_modules, .build, target "
             + "and other build folders; each start copies it, which takes a while and as much disk"
     }
 

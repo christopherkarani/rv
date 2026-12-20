@@ -1134,11 +1134,11 @@ public enum MCPSandbox {
     /// 288 KiB such a profile is ~2050 rules with a ~1.9 MiB peak stack — over
     /// 4x inside the 8 MB stack `sandbox-exec -p` recompiles on in the child,
     /// ~8x inside `profileCompileStackBytes` — and compiles in about 0.7 s.
-    /// The cap is 304 KiB (~2160 such rules, still ~20% under the limit and
-    /// about 2 MiB of stack) so a letter-heavy home, which fills about 296 KB
-    /// now that both judge Core ML caches are denied (few, long filters, a
-    /// far smaller peak), still compiles; an everyday profile is about 24 KB.
-    static let maximumProfileBytes = 304 * 1024
+    /// The cap is 312 KiB (~2220 such rules, ~18% under the limit, ~2 MiB of
+    /// stack) so a letter-heavy home, ~306 KB on macOS with the judge Core ML
+    /// caches and `~/.local/share/opencode` denied (few, long filters, a far
+    /// smaller peak), still compiles; an everyday profile is about 24 KB.
+    static let maximumProfileBytes = 312 * 1024
 
     /// The compile's own stack. A 128 KB profile of distinct filters
     /// overflowed a 512 KiB thread (SIGBUS in `expand_logical_conditions`),

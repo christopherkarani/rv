@@ -237,11 +237,11 @@ struct AllowOnceCommandRunTests {
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, output: out) {
             var tty = try AllowOnceClear.parse([])
-            await #expect(throws: ExitCode(2)) {
+            await #expect(throws: ExitCode(77)) {
                 try await tty.run()
             }
         }
-        #expect(out.stderr == "rv allow-once clear: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(out.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true) {
             var ok = try AllowOnceClear.parse([])
             try await ok.run()
@@ -259,7 +259,7 @@ struct AllowOnceCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allow-once clear: store unavailable\n")
+        #expect(out.stderr == "✕ Store unavailable.\n")
     }
 
     @Test func interactiveTTY_ciIsForbid() throws {
@@ -474,7 +474,7 @@ struct AllowOnceCommandRunTests {
 
     @Test func redeemNoticeNamesTheOnlyPromptToApprove() {
         let notice = CLIOwnerAuth.redeemPromptNotice(code: "abc123")
-        #expect(notice.contains("approve only the Touch ID or password prompt for code abc123"))
+        #expect(notice.contains("Approve only the Touch ID or password prompt for code abc123"))
         #expect(notice.contains("decline any other"))
     }
 

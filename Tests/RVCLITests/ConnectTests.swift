@@ -206,7 +206,7 @@ struct ConnectTests {
               ✓ Connected to Acme as chris-mbp
               ● events flowing, every 5 min
 
-              → rv connect status   last sent, lag, errors
+              > rv connect status   last sent, lag, errors
 
             """)
 
@@ -304,7 +304,7 @@ struct ConnectTests {
               ✕ lag 2 events waiting, oldest 1 h ago
               ✕ last error 4 min ago: header secret RV_CONSOLE_TOKEN: not found
               ✕ not scheduled: the forward LaunchAgent is missing
-              → rv connect   sign this machine in again
+              > rv connect   sign this machine in again
 
             """)
         #expect(report.robot.destinations.first?.waiting == 2)
@@ -313,7 +313,7 @@ struct ConnectTests {
         defer { empty.tearDown() }
         #expect(ConnectStatusReport.read(configDirectory: empty.directory, scheduled: nil).text(now: now) == """
             ◆ Not connected to a console
-              → rv connect   link this machine with a code
+              > rv connect   link this machine with a code
 
             """)
     }

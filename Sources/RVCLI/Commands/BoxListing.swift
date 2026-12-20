@@ -76,17 +76,18 @@ enum BoxListRender {
 
     /// `platformNote` replaces the next step when boxes cannot start here.
     ///
-    ///     ◆ 4 boxes · 1 running · 3 didn't end · 2.2 GB in use
+    ///      rv   box list       4 boxes · 1 running · 3 didn't end · 2.2 GB in use
+    ///
     ///         ~/rv_test        claude · ttys004 · 41 min               1.0 GB
     ///       ◐ ~/qa-pi-4        pi · its window closed · Dec 19         1.2 GB
     ///       ◐ ~/qa-pi-3        didn't end · Dec 19 · work waiting
     ///       + 1 test box in a temp folder
     ///
-    ///       close: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
+    ///     > Close boxes: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
     ///
     /// With a resting box (``BoxRest``), the approved 19 Dec look:
     ///
-    ///     ◆ 3 boxes · 1 working · 2 resting · 3.4 GB
+    ///      rv   box list       3 boxes · 1 working · 2 resting · 3.4 GB
     ///         ~/api       claude · working · 12 min    1.2 GB
     ///       ☾ ~/qa-mcp    pi · resting 40 min          1.2 GB      (dim)
     ///
@@ -96,13 +97,9 @@ enum BoxListRender {
         stranded: [StrandedBoxMount] = [], now: Date = Date(), ink: Ink = Ink(colorOffPalette)
     ) -> String {
         guard boxes.isEmpty == false else {
-            let head: String
-            if let platformNote {
-                head = "\(Glyph.rv.rawValue) rv · no boxes · \(platformNote)\n"
-            } else if stranded.isEmpty {
-                head = "\(Glyph.rv.rawValue) rv · no boxes\n  \(Glyph.next.rawValue) rv box claude\n"
-            } else {
-                head = "\(Glyph.rv.rawValue) rv · no boxes\n"
+            var head = ink.header("box list", right: (["no boxes"] + [platformNote].compactMap { $0 }).joined(separator: " · ")) + "\n"
+            if platformNote == nil, stranded.isEmpty {
+                head += "\n" + ink.hint("Nothing here yet. Start one:", command: "rv box claude") + "\n"
             }
             return head + strandedLines(stranded, home: home)
         }
@@ -132,7 +129,7 @@ enum BoxListRender {
         let vmsOn = shown.filter { vmOn($0) && kind($0, now: now) != .working }.count
         if vmsOn > 0 { head.append(vmsOn == 1 ? "1 VM on" : "\(vmsOn) VMs on") }
         if memory > 0 { head.append(BoxEndRender.memory(memory) + " in use") }
-        var lines = [ink.name("\(Glyph.rv.rawValue) " + head[0]) + ink.detail(head.dropFirst().map { " · " + $0 }.joined())]
+        var lines = [ink.header("box list", right: head.joined(separator: " · ")), ""]
         for (box, place) in zip(shown, places) {
             let padded = place.count < width ? place + String(repeating: " ", count: width - place.count) : place
             if let since = restingSince(box, now: now) {
@@ -149,7 +146,7 @@ enum BoxListRender {
                 facts = workingFacts(box, ink: ink)
             }
             let memory = memoryMiB(box).map { "   " + ink.detail(BoxEndRender.memory($0)) } ?? ""
-            lines.append("  \(mark(kind(box, now: now))) \(padded)   \(facts[0])\(memory)")
+            lines.append("  \(paintedMark(kind(box, now: now), ink: ink)) \(padded)   \(facts[0])\(memory)")
             let indent = String(repeating: " ", count: width + 7)
             lines += facts.dropFirst().map { indent + $0 }
         }
@@ -163,12 +160,12 @@ enum BoxListRender {
             lines.append("  " + ink.detail(BoxRestLines.hint))
         } else {
             let example = shown.first { kind($0, now: now) != .working } ?? shown.first
-            var hint = ink.detail("close: ") + ink.command("rv box close")
+            var hint = ink.hint("Close boxes:", command: "rv box close")
             if let example {
                 hint += ink.detail(" · one: rv box close \(BoxPlan.shellPath(example.project, home: home))")
             }
             hint += ink.detail(" · all: rv box close --all")
-            lines.append("  " + hint)
+            lines.append(hint)
         }
         return lines.joined(separator: "\n") + "\n" + strandedLines(stranded, home: home)
     }
@@ -282,6 +279,15 @@ enum BoxListRender {
         case .vmOnly: return [ink.detail("ended · its VM is still on")]
         case .recovering: return [ink.detail("recovering · \(date)")]
         case .blocked: return [ink.detail("blocked · \(date) · ") + ink.command("rv doctor")]
+        }
+    }
+
+    /// `mark(kind)` in its colour: `◐` amber, `✕` red.
+    static func paintedMark(_ kind: Kind, ink: Ink) -> String {
+        switch kind {
+        case .working, .starting: ink.detail(mark(kind))
+        case .idle, .unfinished, .stuck, .recovering, .vmOnly: ink.mark(.watching)
+        case .blocked: ink.mark(.stopped)
         }
     }
 

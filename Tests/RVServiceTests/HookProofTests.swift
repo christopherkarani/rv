@@ -315,3 +315,35 @@ private final class Seen: @unchecked Sendable {
     func add(_ host: HookHost, _ stdin: String) { lock.withLock { stored[host] = stdin } }
     var values: [HookHost: String] { lock.withLock { stored } }
 }
+
+/// 19 Dec: doctor's proofs filled the would-stop ledger. A quiet call that
+/// ended in a deny writes none of its own denial rows, observed or not; an
+/// indeterminate row stays, and a proof that ran (an allow) is recorded.
+struct HookProofQuietRowsTests {
+    static func row(observed: Bool, indeterminate: IndeterminateReason? = nil) -> GatedEffect {
+        var row = GatedEffect.DenialRow(
+            at: Date(timeIntervalSince1970: 0), host: .hook(.claude), tool: .bash,
+            ruleID: RuleID(pack: .coreFilesystem, pattern: "rm-rf-root-home"),
+            category: .pack(.coreFilesystem), path: "")
+        row.observed = observed
+        row.indeterminate = indeterminate
+        return .denialRow(row)
+    }
+
+    @Test func aDeniedProofLeavesNoRow() {
+        let effects = [Self.row(observed: false), Self.row(observed: true)]
+        let kept = HookProofGate.$quiet.withValue(true) { HookProofGate.quieted(effects, denied: true) }
+        #expect(kept.isEmpty)
+    }
+
+    @Test func aProofThatRanKeepsItsObservedRow() {
+        let effects = [Self.row(observed: false), Self.row(observed: true)]
+        let kept = HookProofGate.$quiet.withValue(true) { HookProofGate.quieted(effects, denied: false) }
+        #expect(kept == [Self.row(observed: true)])
+    }
+
+    @Test func aNonProofCallKeepsEverything() {
+        let effects = [Self.row(observed: false), Self.row(observed: true)]
+        #expect(HookProofGate.quieted(effects, denied: true) == effects)
+    }
+}

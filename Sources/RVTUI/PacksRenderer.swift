@@ -47,7 +47,7 @@ public struct PacksRenderer: FrameRenderer {
         return model.rows.flatMap { row in
             let id = padRight(row.id.rawValue, to: width)
             let flag = row.isEnabled ? "on" : "off"
-            let painted = paint(flag, slot: row.isEnabled ? palette.allow : palette.muted, reset: palette.reset)
+            let painted = Ink(palette).paint(flag, row.isEnabled ? .good : .detail)
             return wrapLine("\(id)  \(painted)")
         }
     }
@@ -73,10 +73,10 @@ public struct PacksRenderer: FrameRenderer {
                 let disabledCount = group.packs.count - enabled.count
                 let heading = groupHeading(group)
                 if enabled.isEmpty && group.refused.isEmpty {
-                    lines.append(paint("  \(heading): \(disabledCount) off", slot: palette.muted, reset: palette.reset))
+                    lines.append(Ink(palette).detail("  \(heading): \(disabledCount) off"))
                     continue
                 }
-                lines.append(paint("  \(heading):", slot: palette.silver, reset: palette.reset))
+                lines.append(Ink(palette).detail("  \(heading):"))
                 for row in enabled {
                     lines.append(packLine(row, palette: palette, verbose: verbose))
                     if verbose {
@@ -84,10 +84,10 @@ public struct PacksRenderer: FrameRenderer {
                     }
                 }
                 if disabledCount > 0 {
-                    lines.append(paint("    ○ \(disabledCount) off", slot: palette.muted, reset: palette.reset))
+                    lines.append(Ink(palette).detail("    ○ \(disabledCount) off"))
                 }
                 for refused in group.refused {
-                    lines.append("    " + paint("✕", slot: palette.deny, reset: palette.reset) + " " + refusedText(refused))
+                    lines.append("    " + Ink(palette).bad("✕") + " " + refusedText(refused))
                 }
             }
             return lines
@@ -136,11 +136,15 @@ public struct PacksRenderer: FrameRenderer {
             categoryItems.append(.group(label: groupHeading(group), emphasis: .heading, children: packItems))
         }
 
-        var lines = renderTree(root: "Available Packs", emphasis: .plain, children: categoryItems, palette: palette)
+        let ink = Ink(palette)
+        let packs = model.groups.flatMap(\.packs)
+        let on = packs.filter(\.isEnabled).count
+        var lines = [ink.header(CommandVocabulary.Command.packs.rawValue, right: "\(on) of \(packs.count) on"), ""]
+        lines += renderTree(root: "Available Packs", emphasis: .plain, children: categoryItems, palette: palette)
         lines.append("")
-        lines.append(paint("Legend: ● = enabled, ○ = disabled", slot: palette.muted, reset: palette.reset))
+        lines.append(ink.detail("Legend: ● = enabled, ○ = disabled"))
         lines.append("")
-        lines.append(paint("Enable a pack: rv packs enable <id> (disable: rv packs disable <id>)", slot: palette.muted, reset: palette.reset))
+        lines.append(ink.hint("Protect a tool:", command: "rv protect <tool>") + ink.detail(" (turn it off: rv protect <tool> off)"))
         return lines
     }
 
@@ -156,8 +160,7 @@ public struct PacksRenderer: FrameRenderer {
 
     private func packLine(_ row: GroupedPackRow, palette: Palette, verbose: Bool) -> String {
         let mark = row.isEnabled ? "✓" : "○"
-        let markSlot = row.isEnabled ? palette.allow : palette.muted
-        let paintedMark = paint(mark, slot: markSlot, reset: palette.reset)
+        let paintedMark = Ink(palette).paint(mark, row.isEnabled ? .good : .detail)
         let idPart = row.id.rawValue
         if verbose {
             let desc = singleLine(row.description)
@@ -174,13 +177,13 @@ public struct PacksRenderer: FrameRenderer {
         let max = max(1, maxPatterns)
         // Safe
         if !row.safePatterns.isEmpty {
-            out.append(paint("      Safe patterns:", slot: palette.muted, reset: palette.reset))
+            out.append(Ink(palette).detail("      Safe patterns:"))
             let safeStrings = row.safePatterns.map { "\($0.name): \($0.pattern)" }
             out.append(contentsOf: truncatedPatternLines(safeStrings, expand: expand, max: max))
         }
         // Destructive
         if !row.destructivePatterns.isEmpty {
-            out.append(paint("      Destructive patterns:", slot: palette.muted, reset: palette.reset))
+            out.append(Ink(palette).detail("      Destructive patterns:"))
             let destrStrings = row.destructivePatterns.map {
                 let sev = $0.severity.rawValue
                 return "\($0.name) [\(sev)]: \($0.pattern)"
@@ -265,26 +268,26 @@ public struct PackTestRenderer: FrameRenderer {
         for rule in model.rules {
             let name = padRight(rule.name, to: width)
             guard rule.hasExamples else {
-                lines.append(paint("  – \(name)no examples", slot: palette.muted, reset: palette.reset))
+                lines.append(Ink(palette).detail("  – \(name)no examples"))
                 continue
             }
-            let counts = paint("stops \(rule.stops) · allows \(rule.allows)", slot: palette.muted, reset: palette.reset)
+            let counts = Ink(palette).detail("stops \(rule.stops) · allows \(rule.allows)")
             let mark = rule.failures.isEmpty
-                ? paint("✓", slot: palette.allow, reset: palette.reset)
-                : paint("✕", slot: palette.deny, reset: palette.reset)
+                ? Ink(palette).good("✓")
+                : Ink(palette).bad("✕")
             lines.append("  \(mark) \(name)\(counts)")
             for failure in rule.failures {
-                lines.append("      " + paint("✕", slot: palette.deny, reset: palette.reset) + " \(failure)")
+                lines.append("      " + Ink(palette).bad("✕") + " \(failure)")
             }
         }
         lines.append("")
         if model.passed {
-            var last = "  " + paint("✓ Ready.", slot: palette.allow, reset: palette.reset)
-            if let turnOn = model.turnOn { last += " " + paint(turnOn, slot: palette.mark, reset: palette.reset) }
+            var last = "  " + Ink(palette).good("✓ Ready.")
+            if let turnOn = model.turnOn { last += " " + Ink(palette).warn(turnOn) }
             lines.append(last)
         } else {
             let count = model.failedCount
-            lines.append("  " + paint("✕ \(count) \(count == 1 ? "rule" : "rules") failed.", slot: palette.deny, reset: palette.reset))
+            lines.append("  " + Ink(palette).bad("✕ \(count) \(count == 1 ? "rule" : "rules") failed."))
         }
         return lines
     }

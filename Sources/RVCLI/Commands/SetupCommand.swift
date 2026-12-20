@@ -84,7 +84,10 @@ struct Setup: AsyncParsableCommand {
             }
             let paths = OwnedPaths(home: env.home)
             let snapshot = try SetupRun.inspectInstallations(layout: paths, env: env)
-            CommandContext.writeStdout(SetupDryRun.text(snapshot: snapshot, paths: paths, force: force, observe: observe))
+            let palette = CeremonyCLI.appearance(json: false, robot: false, plain: plain, noColor: noColor).appearance.palette
+            CommandContext.writeStdout(SetupDryRun.text(
+                snapshot: snapshot, paths: paths, force: force, observe: observe,
+                ink: Ink(palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
             return
         }
         // Step 8B P9: one-click install. `rv setup` only writes rv-owned

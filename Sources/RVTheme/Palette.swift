@@ -26,6 +26,16 @@ public struct Palette: Equatable, Sendable {
     public var regex: RegexInk
     /// rv ink's blue for a command the person can type (`Ink.command`).
     public var command: String
+    /// The bold look (Chris, 2026-12-20): the white ` rv ` badge (reverse
+    /// video, so a light terminal gets a dark badge) and the verdict pills.
+    public var badge: String
+    public var pillBad: String
+    public var pillGood: String
+    public var pillWarn: String
+    public var pillOff: String
+    /// The terminal draws OSC 8 links (`Ink.link`). Off unless
+    /// `TerminalPowers` found a terminal that does.
+    public var hyperlinks: Bool
 
     public init(
         colorsEnabled: Bool,
@@ -39,7 +49,13 @@ public struct Palette: Equatable, Sendable {
         trace: String,
         silver: String,
         regex: RegexInk,
-        command: String = ""
+        command: String = "",
+        badge: String = "",
+        pillBad: String = "",
+        pillGood: String = "",
+        pillWarn: String = "",
+        pillOff: String = "",
+        hyperlinks: Bool = false
     ) {
         self.colorsEnabled = colorsEnabled
         self.reset = reset
@@ -53,14 +69,28 @@ public struct Palette: Equatable, Sendable {
         self.silver = silver
         self.regex = regex
         self.command = command
+        self.badge = badge
+        self.pillBad = pillBad
+        self.pillGood = pillGood
+        self.pillWarn = pillWarn
+        self.pillOff = pillOff
+        self.hyperlinks = hyperlinks
     }
 }
 
 extension Palette {
     /// Color-off palette is identity strings so renderers never emit CSI.
-    /// A light background swaps the inks that wash out on white (yellow,
-    /// cyan, bright cyan, light grey) for darker 256-color ones.
-    public init(for capability: ColorCapability, background: TerminalBackground = .dark) {
+    /// A light background swaps the inks that wash out on white for darker
+    /// ones. One look (2026-12-20): the old cyan `heading` and ANSI-blue
+    /// `trace` are retired; they now paint as bold and as the command blue,
+    /// so every screen uses the same six inks. Truecolor terminals get the
+    /// Vercel palette's exact hues; every other depth keeps the 256 set.
+    public init(
+        for capability: ColorCapability,
+        background: TerminalBackground = .dark,
+        depth: ColorDepth = .ansi256,
+        hyperlinks: Bool = false
+    ) {
         if !capability.colorsEnabled {
             self.init(
                 colorsEnabled: false,
@@ -77,45 +107,58 @@ extension Palette {
             )
             return
         }
-        if background == .light {
-            self.init(
-                colorsEnabled: true,
-                reset: "\u{001B}[0m",
-                fact: "\u{001B}[1m",
-                muted: "\u{001B}[2m",
-                deny: "\u{001B}[1;31m",
-                allow: "\u{001B}[1;38;5;28m",
-                heading: "\u{001B}[1;38;5;30m",
-                mark: "\u{001B}[1;38;5;130m",
-                trace: "\u{001B}[1;34m",
-                silver: "\u{001B}[38;5;240m",
-                regex: RegexInk(
-                    meta: "\u{001B}[1;38;5;130m",
-                    escape: "\u{001B}[38;5;31m",
-                    name: "\u{001B}[35m"
-                ),
-                command: "\u{001B}[38;5;25m"
-            )
-            return
-        }
+        let hues = Hues(background: background, truecolor: depth == .truecolor)
         self.init(
             colorsEnabled: true,
             reset: "\u{001B}[0m",
             fact: "\u{001B}[1m",
             muted: "\u{001B}[2m",
-            deny: "\u{001B}[1;31m",
-            allow: "\u{001B}[1;32m",
-            heading: "\u{001B}[1;36m",
-            mark: "\u{001B}[1;33m",
-            trace: "\u{001B}[1;34m",
-            silver: "\u{001B}[38;5;244m",
+            deny: "\u{001B}[1;" + hues.red + "m",
+            allow: "\u{001B}[1;" + hues.green + "m",
+            heading: "\u{001B}[1m",
+            mark: "\u{001B}[1;" + hues.amber + "m",
+            trace: "\u{001B}[" + hues.blue + "m",
+            silver: "\u{001B}[" + hues.grey + "m",
             regex: RegexInk(
-                meta: "\u{001B}[1;33m",
-                escape: "\u{001B}[96m",
+                meta: "\u{001B}[1;" + hues.amber + "m",
+                escape: "\u{001B}[" + hues.blue + "m",
                 name: "\u{001B}[35m"
             ),
-            command: "\u{001B}[38;5;75m"
+            command: "\u{001B}[" + hues.blue + "m",
+            badge: "\u{001B}[1;7m",
+            pillBad: "\u{001B}[1;" + hues.onPill + ";" + hues.redBack + "m",
+            pillGood: "\u{001B}[1;" + hues.onPill + ";" + hues.greenBack + "m",
+            pillWarn: "\u{001B}[1;" + hues.onPill + ";" + hues.amberBack + "m",
+            pillOff: "\u{001B}[1;7;2m",
+            hyperlinks: hyperlinks
         )
+    }
+
+    /// The SGR colour parameters for one background and depth.
+    struct Hues {
+        var red, green, amber, blue, grey: String
+        var redBack, greenBack, amberBack, onPill: String
+
+        init(background: TerminalBackground, truecolor: Bool) {
+            switch (background, truecolor) {
+            case (.light, true):
+                red = "38;2;217;45;54"; green = "38;2;26;138;74"; amber = "38;2;163;82;0"
+                blue = "38;2;0;104;214"; grey = "38;2;107;107;107"
+                redBack = "48;2;217;45;54"; greenBack = "48;2;26;138;74"; amberBack = "48;2;163;82;0"
+                onPill = "38;2;255;255;255"
+            case (.light, false):
+                red = "31"; green = "38;5;28"; amber = "38;5;130"; blue = "38;5;25"; grey = "38;5;240"
+                redBack = "48;5;160"; greenBack = "48;5;28"; amberBack = "48;5;130"; onPill = "38;5;231"
+            case (_, true):
+                red = "38;2;255;97;102"; green = "38;2;69;212;131"; amber = "38;2;245;176;65"
+                blue = "38;2;82;168;255"; grey = "38;2;143;143;143"
+                redBack = "48;2;255;97;102"; greenBack = "48;2;69;212;131"; amberBack = "48;2;245;176;65"
+                onPill = "38;2;0;0;0"
+            case (_, false):
+                red = "31"; green = "32"; amber = "33"; blue = "38;5;75"; grey = "38;5;244"
+                redBack = "48;5;203"; greenBack = "48;5;78"; amberBack = "48;5;215"; onPill = "38;5;16"
+            }
+        }
     }
 }
 

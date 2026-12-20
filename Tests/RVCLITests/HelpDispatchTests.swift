@@ -120,17 +120,17 @@ import RVPresentation
 }
 
 @Test func helpText_setup_namesTheJSONDocument() {
-    let text = HelpDispatch.text(.setup, palette: colorOffPalette)
+    let text = HelpDispatch.text(.setup, palette: colorOffPalette, all: true)
     #expect(text.contains("One rv.setup.v1 JSON document"))
     #expect(text.contains("Robot JSON") == false)
 }
 
 @Test func helpText_setup_examplesAreSetupOnly() {
-    let text = HelpDispatch.text(.setup, palette: colorOffPalette)
+    let text = HelpDispatch.text(.setup, palette: colorOffPalette, all: true)
     #expect(text.contains("Examples"))
-    #expect(text.contains("→ rv setup"))
-    #expect(text.contains("→ rv setup --force"))
-    #expect(text.contains("→ rv setup --robot"))
+    #expect(text.contains("  rv setup\n"))
+    #expect(text.contains("  rv setup --force\n"))
+    #expect(text.contains("  rv setup --robot\n"))
     #expect(text.contains("After setup"))
     #expect(text.contains("rv test 'git reset --hard'"))
     let examplesBlock = text.split(separator: "After setup")[0]
@@ -163,20 +163,37 @@ import RVPresentation
 }
 
 @Test func helpText_uninstall_hasNoPasteableTeardown() {
-    let text = HelpDispatch.text(.uninstall, palette: colorOffPalette)
+    let text = HelpDispatch.text(.uninstall, palette: colorOffPalette, all: true)
     #expect(text.contains("Examples") == false)
     #expect(text.contains("After uninstall"))
+    // The short page (the one look) has no examples either.
+    let short = HelpDispatch.text(.uninstall, palette: colorOffPalette)
+    #expect(short.contains("Examples") == false)
+    #expect(short.hasPrefix("◆ rv uninstall  "))
+}
+
+/// test, term, setup, uninstall and connect take the short page; the full
+/// one stays behind `--help --all`.
+@Test func helpText_leftoverPagesAreShort() {
+    for (topic, word) in [(HelpTopic.test, "test"), (.term, "term"), (.setup, "setup"), (.uninstall, "uninstall"), (.connect, "connect")] {
+        let text = HelpDispatch.text(topic, palette: colorOffPalette)
+        #expect(text.hasPrefix("◆ rv \(word)  "), "\(text)")
+        #expect(text.contains("Usage:"), "\(text)")
+        #expect(text.contains("Flags") == false, "\(text)")
+        #expect(text.contains("Exit codes") == false, "\(text)")
+        #expect(text.hasSuffix("> Every option and note: rv \(word) --help --all\n"), "\(text)")
+    }
 }
 
 @Test func helpText_service_defersFlagsToStatus() {
     let service = HelpDispatch.text(.service, palette: colorOffPalette)
-    #expect(service.contains("→ rv service"))
+    #expect(service.contains("  rv service\n"))
     #expect(service.contains("--json") == false)
     #expect(service.contains("Next") == false)
 
     let status = HelpDispatch.text(.serviceStatus, palette: colorOffPalette)
-    #expect(status.contains("→ rv service status"))
-    #expect(status.contains("→ rv service status --robot"))
+    #expect(status.contains("  rv service status\n"))
+    #expect(status.contains("  rv service status --robot\n"))
     #expect(status.contains("JSON document (same as --robot)"))
     #expect(status.contains("key=value lines"))
     #expect(status.contains("Robot JSON") == false)
@@ -197,11 +214,11 @@ import RVPresentation
 }
 
 @Test func helpText_setupAndUninstallKeepWorkflowNext() {
-    let setup = HelpDispatch.text(.setup, palette: colorOffPalette)
+    let setup = HelpDispatch.text(.setup, palette: colorOffPalette, all: true)
     #expect(setup.contains("After setup"))
     #expect(setup.contains("rv test 'git reset --hard'"))
 
-    let uninstall = HelpDispatch.text(.uninstall, palette: colorOffPalette)
+    let uninstall = HelpDispatch.text(.uninstall, palette: colorOffPalette, all: true)
     #expect(uninstall.contains("After uninstall"))
     #expect(uninstall.contains("rv setup"))
 }
@@ -290,7 +307,7 @@ import RVPresentation
 }
 
 @Test func helpText_test_documentsDenyExitCode() {
-    let text = HelpDispatch.text(.test, palette: colorOffPalette)
+    let text = HelpDispatch.text(.test, palette: colorOffPalette, all: true)
     #expect(text.contains("Exit codes"))
     #expect(text.contains("Deny"))
     #expect(text.contains("1"))

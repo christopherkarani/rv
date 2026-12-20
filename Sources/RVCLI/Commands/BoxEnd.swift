@@ -170,7 +170,7 @@ enum BoxEnd {
             steps.begin(BoxEndRender.stopping(found))
             let stopped = stopAgents(client, roster: roster, project: project, configDirectory: configDirectory)
             steps.finish { seconds in
-                stopped ? .done(BoxEndRender.stoppedStep(found, agent: nil), detail: Ink.timing(seconds)) : .none
+                stopped ? .done(BoxEndRender.stoppedStep(found, agent: nil), detail: Ink.worthTiming(seconds)) : .none
             }
             guard stopped else {
                 write(BoxEndRender.stillStarting(ink))
@@ -273,7 +273,7 @@ enum BoxEnd {
                 memory += held ?? 0
                 steps.finish { seconds in
                     .done("\(where_)  " + ink.detail("\(BoxDoneRender.count(record.files, "file")) landed"),
-                          detail: Ink.timing(seconds))
+                          detail: Ink.worthTiming(seconds))
                 }
             case let other:
                 steps.finish { _ in .stopped("\(where_) " + ink.detail("still open")) }
@@ -359,9 +359,9 @@ enum BoxEnd {
             case .closing:
                 if files > 0 {
                     let files = self.files, numbers = self.numbers
-                    steps.finish { .done(BoxEndRender.homeStep(files: files, lines: numbers), detail: Ink.timing($0)) }
+                    steps.finish { .done(BoxEndRender.homeStep(files: files, lines: numbers), detail: Ink.worthTiming($0)) }
                     steps.begin(BoxEndRender.reading)
-                    steps.finish { .done(BoxEndRender.receiptStep(tokens: tokens), detail: Ink.timing($0)) }
+                    steps.finish { .done(BoxEndRender.receiptStep(tokens: tokens), detail: Ink.worthTiming($0)) }
                     shown = 2
                 }
                 steps.begin(BoxEndRender.stoppingBox)
@@ -373,7 +373,7 @@ enum BoxEnd {
             guard show else { return false }
             if steps.stepOpen {
                 if landed {
-                    steps.finish { .done(BoxEndRender.stoppedBoxStep(memoryMiB: memoryMiB), detail: Ink.timing($0)) }
+                    steps.finish { .done(BoxEndRender.stoppedBoxStep(memoryMiB: memoryMiB), detail: Ink.worthTiming($0)) }
                     shown += 1
                 } else {
                     steps.abandon()

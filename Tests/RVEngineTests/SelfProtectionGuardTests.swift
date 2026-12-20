@@ -327,6 +327,14 @@ struct SelfProtectionGuardTests {
         "rv pause $D",
         "bash -c 'rv pause 10m'",
         "rv-cli pause 30m",
+        // `rv auto off` drops the judge's stops: the owner's, like pause.
+        "rv auto off",
+        "rv auto --json off",
+        "rv auto $S",
+        "rv auto on off",
+        "rv auto on $X",
+        "bash -c 'rv auto off'",
+        "rv-cli auto off",
     ]
 
     static let harmless: [String] = [
@@ -334,6 +342,11 @@ struct SelfProtectionGuardTests {
         "rv pause",
         "rv pause --end",
         "rv pause --json",
+        // `rv auto on` only adds the judge's stops; bare `rv auto` reads.
+        "rv auto",
+        "rv auto --json",
+        "rv auto on",
+        "rv auto on --json",
         "rv workspace status",
         "rv workspace leftovers",
         // A box only tightens; the setting itself only shows.

@@ -67,6 +67,7 @@ extension HelpCatalog {
             HelpSection(heading: "Run an agent", rows: [
                 HelpRow(name: "claude, codex, agy, pi, opencode", description: "An agent in its own box (macOS only)"),
                 HelpRow(name: "box, workspace, run", description: "The long spelling; the engine; placeholders"),
+                HelpRow(name: "review", description: "Opus 5.5 checks a box's finished code"),
             ]),
             HelpSection(heading: "See what happened", rows: [
                 HelpRow(name: "rv, term, status", description: "Live view (bare rv), full screen, four lines"),
@@ -78,6 +79,8 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "Answer or loosen", rows: [
                 HelpRow(name: "undo, pause", description: "Put back; an hour off"),
+                HelpRow(name: "observe", description: "Stop nothing for a while; log what rv would stop"),
+                HelpRow(name: "auto", description: "rv's on-device model also stops risky commands"),
                 HelpRow(name: "proposals, egress", description: "Agents' asks and network asks (bare rv lists both)"),
             ]),
             HelpSection(heading: "Set the rules", rows: [

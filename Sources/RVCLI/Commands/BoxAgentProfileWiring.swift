@@ -198,15 +198,15 @@ enum BoxAgentProfileWiring: Equatable {
         switch self {
         case .none: nil
         case .attach(let id, let secrets):
-            "rv: profile \(DisplayedText.field(id)) now stages \(secrets.joined(separator: ", ")) as placeholders"
+            "Profile \(DisplayedText.field(id)) now stages \(secrets.joined(separator: ", ")) as placeholders"
         case .replace(let profile):
             profile.secrets.isEmpty
-                ? "rv: profile \(DisplayedText.field(profile.id)) stages nothing now"
-                : "rv: profile \(DisplayedText.field(profile.id)) now stages \(profile.secrets.joined(separator: ", ")) as placeholders"
+                ? "Profile \(DisplayedText.field(profile.id)) stages nothing now"
+                : "Profile \(DisplayedText.field(profile.id)) now stages \(profile.secrets.joined(separator: ", ")) as placeholders"
         case .create(let profile):
-            "rv: added profile \(DisplayedText.field(profile.id)) for this project: \(profile.secrets.joined(separator: ", ")) as placeholders"
+            "Added profile \(DisplayedText.field(profile.id)) for this project: \(profile.secrets.joined(separator: ", ")) as placeholders"
         case .join(let id, _):
-            "rv: profile \(DisplayedText.field(id)) now serves this project too"
+            "Profile \(DisplayedText.field(id)) now serves this project too"
         case .leave(_, _, let then):
             then.line
         }

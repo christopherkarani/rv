@@ -21,6 +21,7 @@ enum HelpCatalog {
         case .status: status
         case .wait: wait
         case .undo: undo
+        case .review: review
         case .explain: explain
         case .check: check
         case .prompt: prompt
@@ -48,6 +49,8 @@ enum HelpCatalog {
         case .log: log
         case .host: host
         case .pause: pause
+        case .observe: observe
+        case .auto: auto
         case .audit: audit
         case .connect: connect
         case .keep: keep
@@ -662,6 +665,52 @@ enum HelpCatalog {
         ]
     )
 
+    static let observe = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv observe [--json]"),
+                HelpRow(name: "rv observe on"),
+                HelpRow(name: "rv observe off"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "owner", description: "Turning it on asks for Touch ID or your password at your terminal; agents can't"),
+                HelpRow(name: "runs", description: "Every command runs, rv's own files and secret files too, even when rvd is down or slow"),
+                HelpRow(name: "log", description: "rv still checks each one: rv log lists what it would have stopped, and why"),
+                HelpRow(name: "back", description: "It stays on until rv observe off"),
+            ]),
+        ],
+        examples: [
+            "rv observe on",
+            "rv observe",
+            "rv observe off",
+        ]
+    )
+
+    static let auto = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv auto [--json]"),
+                HelpRow(name: "rv auto on"),
+                HelpRow(name: "rv auto off"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "what", description: "rv's on-device model also checks what the rules let through, and stops risky ones"),
+                HelpRow(name: "model", description: "Runs on this Mac (macOS only); nothing leaves it. rv auto on gets it if it's missing"),
+                HelpRow(name: "owner", description: "Turning it off asks for Touch ID or your password at your terminal; agents can't"),
+                HelpRow(name: "config", description: "Same switch as judge.mode in config.json: on is live, off is off"),
+            ]),
+        ],
+        examples: [
+            "rv auto on",
+            "rv auto",
+            "rv auto off",
+        ]
+    )
+
     static let audit = HelpViewModel(
         title: "",
         blurb: "",
@@ -1148,14 +1197,17 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
-                HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
-                HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+                HelpRow(name: "rv protect", description: "What rv is protecting, and tools on this Mac it could"),
+                HelpRow(name: "rv protect --all", description: "Every tool rv can protect, by kind"),
+                HelpRow(name: "rv protect <tool>", description: "Protect a tool; asks nobody, then proves it with a test stop"),
+                HelpRow(name: "rv protect <tool> --details", description: "Every command a tool's protection stops"),
+                HelpRow(name: "rv protect <tool> off", description: "Stop protecting it; you only, with Touch ID or your password"),
                 HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
+                HelpRow(name: "rv protect \"<sentence>\" off", description: "Take your rule back; you only, with Touch ID"),
             ]),
         ],
         examples: [
-            "rv protect redis",
+            "rv protect",
             "rv protect terraform",
             "rv protect \"never force-push to main\"",
         ]

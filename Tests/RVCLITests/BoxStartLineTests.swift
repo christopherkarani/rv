@@ -45,7 +45,7 @@ struct BoxStartLineTests {
         let text = BoxStartLine.text(
             summary, wall: .linux, keys: 3, seconds: 0.62, firstStart: true, next: nil, palette: plain)
         #expect(text == """
-            ◆ rv claude ~/code/app
+            rv claude · ~/code/app
             ✓ Box       micro-VM [0.6s]
             ✓ Keys      OPENAI_API_KEY, 2 project keys as stand-ins
             ✓ MCP       wax, linear, gh through rv
@@ -62,7 +62,7 @@ struct BoxStartLineTests {
         let text = BoxStartLine.text(
             summary, wall: .cage, keys: 0, seconds: 14.2, firstStart: false, next: nil, palette: plain)
         #expect(text == """
-            ◆ rv codex ~/mono
+            rv codex · ~/mono
             ✓ Box       Mac cage [14s]
               Ready. rv undo rewinds a turn
 
@@ -81,7 +81,7 @@ struct BoxStartLineTests {
         #expect(text.contains("rv undo can't take back pushes, API calls or uploads"))
         #expect(BoxStartLine.text(summary, wall: .cage, keys: 1, seconds: 1, firstStart: false, next: nil, palette: plain)
             .contains("rv undo") == false)
-        #expect(text.hasSuffix("→ rv auth claude login\n"))
+        #expect(text.hasSuffix("> rv auth claude login\n"))
     }
 
     /// Started below the project, the line names the folder it boxed.

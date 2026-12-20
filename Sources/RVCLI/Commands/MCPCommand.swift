@@ -11,6 +11,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVTheme
 import Synchronization
 
 /// Seams for `rv mcp`: where rv and the hosts keep configuration.
@@ -53,6 +54,7 @@ struct MCPEnvironment: Sendable {
     var integrity: MCPIntegrityStatus {
         MCPIntegrity.status(configDirectory: configDirectory, signing: approvalSigning)
     }
+
 }
 
 /// What serve launches: the mcp.json `MCPRun.upstreamLaunches` verified,
@@ -275,51 +277,10 @@ enum MCPRun {
         return active + ignored
     }
 
-    static func listText(_ report: Report, home: URL) -> String {
-        var lines = [
-            "rv mcp.json: \(report.servers) gateway servers, \(report.direct) direct, \(report.blocked) blocked"
-        ]
-        if report.rows.isEmpty { lines.append("no MCP servers found in any host configuration") }
-        var currentFile: String?
-        let shownNames = report.rows.map { reviewField($0.name) }
-        let width = min(28, shownNames.map(\.count).max() ?? 0)
-        for row in report.rows {
-            let file = "\(reviewField(row.host)) (\(row.scope == "user" ? "user" : "project"), \(reviewField(abbreviate(row.configPath, home: home))))"
-            if file != currentFile {
-                lines.append("")
-                lines.append(file)
-                currentFile = file
-            }
-            let name = reviewField(row.name)
-            let padded = name.padding(toLength: max(width, name.count), withPad: " ", startingAt: 0)
-            let status = reviewField(row.status).padding(toLength: 10, withPad: " ", startingAt: 0)
-            lines.append("  \(padded)  \(status)  \(reviewField(row.command))")
-            if let reason = row.offReason {
-                lines.append("  " + String(repeating: " ", count: max(width, name.count)) + "  ✕ " + reviewField(reason))
-            }
-            var details: [String] = []
-            if row.environmentNames.isEmpty == false { details.append("env " + capped(row.environmentNames.map(reviewField))) }
-            if row.headerNames.isEmpty == false { details.append("headers " + row.headerNames.map(reviewField).joined(separator: ", ")) }
-            if row.plaintextCredentials.isEmpty == false {
-                details.append("plaintext credential: " + row.plaintextCredentials.map(reviewField).joined(separator: ", "))
-            }
-            if details.isEmpty == false {
-                lines.append("  " + String(repeating: " ", count: max(width, row.name.count)) + "  " + details.joined(separator: " · "))
-            }
-        }
-        lines.append("")
-        lines.append(summary(report))
-        lines += problemLines(report, home: home)
-        if let problem = report.integrityProblem { lines.append("warning: " + reviewField(problem)) }
-        lines += sandboxAuditLines(report)
-        lines += nextLines(report)
-        return lines.joined(separator: "\n") + "\n"
-    }
-
     /// The fix for every `off` row, once each, last so it is ready to copy.
     static func nextLines(_ report: Report) -> [String] {
         var seen = Set<String>()
-        return report.rows.compactMap(\.next).filter { seen.insert($0).inserted }.map { "→ " + reviewField($0) }
+        return report.rows.compactMap(\.next).filter { seen.insert($0).inserted }.map { "\(CommandVocabulary.Glyph.next.rawValue) " + reviewField($0) }
     }
 
     static func checkText(_ report: Report, home: URL) -> String {
@@ -804,17 +765,13 @@ enum MCPRun {
         }
         if let pinningSkipped { review += "\n" + pinningSkipped }
         show(review + "\n")
-        // The reason-bearing confirmation is the authentication: the
-        // custodian's key prompt carries no context about what is trusted.
-        let outcome = await environment.presence.confirm(prompt, .deviceOwner)
-        guard case .confirmed(let method) = outcome else {
-            let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }
+        // One sheet: the review stays in the terminal; the sheet names the change.
+        let approval = await environment.ownerApprovesSigning(
+            reason: prompt, sheet: configTrusted ? "trust new tools from your MCP servers" : "trust your MCP servers")
+        guard let method = approval.method else {
+            let refusal = if case .refused(let why) = approval { why } else { "not confirmed" }
             return .failure(CommandFailure("not trusted: \(refusal)"))
         }
-        // The integrity check above may already have authenticated the
-        // custodian's key context; end that window so signing prompts for
-        // itself, after this review rather than before it.
-        environment.approvalSigning.beginFreshAuth()
         var done: [String] = []
         if configTrusted == false {
             let sign = { MCPIntegrity.sign(data, configDirectory: environment.configDirectory, signing: environment.approvalSigning) }
@@ -835,7 +792,8 @@ enum MCPRun {
                 signed = sign()
             }
             guard signed else {
-                return .failure(CommandFailure(Self.signingFailureText(status: environment.approvalSigning.status())))
+                return .failure(CommandFailure(
+                    approval.signingFailure(Self.signingFailureText(status: environment.approvalSigning.status()))))
             }
             guard environment.integrity == .trusted else {
                 return .failure("mcp.json changed while you reviewed it; run `rv mcp trust` again")
@@ -862,7 +820,8 @@ enum MCPRun {
             case .failed:
                 return .failure(CommandFailure(
                     (done.isEmpty ? "" : done.joined(separator: "\n") + "\n")
-                        + "could not pin the reviewed MCP tool definitions in \(MCPToolPinStore.fileName)"))
+                        + approval.signingFailure(
+                            "could not pin the reviewed MCP tool definitions in \(MCPToolPinStore.fileName)")))
             }
             auditOrLog(
                 AuditEvent(
@@ -1201,7 +1160,7 @@ enum MCPRun {
     /// writer, which fails on a closed stderr where `FileHandle` raised.
     static func auditOrLog(_ event: AuditEvent, configDirectory: URL) {
         if AuditLog.append(event, configDirectory: configDirectory) == false {
-            MCPGatewayRuntime.writeStderrLine("rv mcp: could not append the audit log\n")
+            MCPGatewayRuntime.writeStderrLine("[rv mcp] could not append the audit log\n")
         }
     }
 
@@ -1774,7 +1733,7 @@ struct MCPList: AsyncParsableCommand {
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch MCPRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv mcp list: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = MCPRun.report(
                 environment, project: MCPRun.projectURL(project), configuration: configuration,
@@ -1782,7 +1741,9 @@ struct MCPList: AsyncParsableCommand {
             ctx.writeStdout(
                 ctx.explicitRobot
                     ? try RobotJSON.encode(report, options: .pretty)
-                    : MCPRun.listText(report, home: environment.home))
+                    : MCPRun.listText(
+                        report, home: environment.home, ink: Ink(ctx.appearance.palette),
+                        width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
 }
@@ -1800,7 +1761,7 @@ struct MCPCheck: AsyncParsableCommand {
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch MCPRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv mcp check: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = MCPRun.report(
                 environment, project: MCPRun.projectURL(project), configuration: configuration,
@@ -1917,7 +1878,7 @@ struct MCPServe: AsyncParsableCommand {
         // Upstreams are spawned later, by `run`, as before.
         signal(SIGPIPE, SIG_IGN)
         let log: @Sendable (String) -> Void = { message in
-            MCPGatewayRuntime.writeStderrLine("rv mcp: \(message)\n")
+            MCPGatewayRuntime.writeStderrLine("[rv mcp] \(message)\n")
         }
         // Read and verified once, beside the mcp.json check above. An
         // unreadable or unverifiable store pins nothing: every tool asks.
@@ -2009,7 +1970,7 @@ struct MCPApprove: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp approve", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch await MCPRun.approve(id: id, always: always, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv mcp approve: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2025,7 +1986,7 @@ struct MCPDeny: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp deny", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         guard let request = environment.approvals.remove(id: id) else {
-            try ctx.fail("rv mcp deny: \(MCPRun.denyMissingIDMessage(id))\n")
+            try ctx.failError("\(MCPRun.denyMissingIDMessage(id))")
         }
         ctx.writeStdout(MCPRun.deniedLine(server: request.server, tool: request.tool))
     }
@@ -2039,7 +2000,7 @@ struct MCPTrust: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp trust", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch await MCPRun.trust(environment: environment, show: { ctx.writeStdout($0) }) {
-        case .failure(let failure): try ctx.fail("rv mcp trust: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2062,14 +2023,14 @@ struct MCPConnect: AsyncParsableCommand {
         let name = server
         let openBrowser = noBrowser == false
         let flow = MCPOAuthFlow(present: { url in
-            FileHandle.standardError.write(Data("rv: open this URL to sign in to \(name):\n  \(url.absoluteString)\n".utf8))
+            FileHandle.standardError.write(Data("> Open this URL to sign in to \(name):\n  \(url.absoluteString)\n".utf8))
             if openBrowser { MCPConnect.open(url) }
         })
         switch MCPRun.connect(
             server: server, clientID: clientID, scope: scope, forget: forget, resolver: .live(home: home.rawValue), flow: flow,
             environment: environment)
         {
-        case .failure(let failure): try ctx.fail("rv mcp connect: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2109,7 +2070,7 @@ struct MCPImportCommand: AsyncParsableCommand {
             host: host, names: servers, project: MCPRun.projectURL(project), dryRun: dryRun,
             environment: environment, show: { ctx.writeStdout($0) })
         {
-        case .failure(let failure): try ctx.fail("rv mcp import: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2134,7 +2095,7 @@ struct MCPOnboard: AsyncParsableCommand {
             host: host, names: servers, project: MCPRun.projectURL(project),
             dryRun: dryRun, rvPath: path, environment: environment, show: { ctx.writeStdout($0) })
         {
-        case .failure(let failure): try ctx.fail("rv mcp onboard: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2159,7 +2120,7 @@ struct MCPSetupCommand: AsyncParsableCommand {
             host: host, names: servers, project: MCPRun.projectURL(project), undo: undo, rvPath: path,
             environment: environment)
         {
-        case .failure(let failure): try ctx.fail("rv mcp setup: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }

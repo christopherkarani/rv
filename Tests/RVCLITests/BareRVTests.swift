@@ -7,7 +7,7 @@ import RVTheme
 @testable import RVCLI
 
 /// Q3: bare `rv` opens rv term only on a terminal a person is at. Pipes,
-/// scripts, agents and CI keep what they got before, byte for byte.
+/// scripts, agents and CI get the status lines (the one look, 2026-12-20).
 @Suite("bare rv")
 struct BareRVTests {
     static let person = ["TERM": "xterm-256color", "HOME": "/Users/chris"]
@@ -16,12 +16,17 @@ struct BareRVTests {
         #expect(BareRV.route(stdinIsTTY: true, stdoutIsTTY: true, environment: Self.person) == .term)
     }
 
+    /// Off a terminal bare `rv` prints the status lines, the same words a
+    /// person sees (was the help page before the one look).
     @Test(arguments: [(false, false), (true, false), (false, true)])
-    func aPipeOrAScriptGetsHelp(stdin: Bool, stdout: Bool) {
-        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: Self.person) == .help)
+    func aPipeOrAScriptGetsTheStatusLines(stdin: Bool, stdout: Bool) {
+        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: Self.person) == .status)
         var agent = Self.person
         agent["CLAUDECODE"] = "1"
-        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: agent) == .help)
+        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: agent) == .status)
+        var ci = Self.person
+        ci["CI"] = "0"
+        #expect(BareRV.route(stdinIsTTY: stdin, stdoutIsTTY: stdout, environment: ci) == .status)
     }
 
     @Test(arguments: ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CODEX_THREAD_ID", "CURSOR_AGENT", "OPENCODE", "GROK_X", "GEMINI_CLI", "CLINE_TASK_ID", "COPILOT_CLI", "WINDSURF_SESSION", "CODEX_CLI"])

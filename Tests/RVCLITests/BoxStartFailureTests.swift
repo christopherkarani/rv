@@ -63,7 +63,7 @@ struct BoxStartFailureTests {
     ]
 
     /// Each known message has its own entry (never the fallback), and
-    /// every refusal is exactly two lines: `✕` or `◐` why, `→` fix.
+    /// every refusal is exactly two lines: `✕` or `◐` why, `>` fix.
     @Test(arguments: hostMessages)
     func eachKnownFailureIsOneLineAndOneFix(_ message: String) {
         let refusal = BoxStartFailure.refusal(message)
@@ -84,7 +84,7 @@ struct BoxStartFailureTests {
         let refusal = BoxStartFailure.refusal(Self.hostMessages[0])
         #expect(refusal.text == """
             ✕ Boxes can't open on this Mac: the box helper's trust pin doesn't match this rv.
-              → see the fix (it needs an administrator): rv doctor
+              > see the fix (it needs an administrator): rv doctor
 
             """)
     }
@@ -93,7 +93,7 @@ struct BoxStartFailureTests {
         let refusal = BoxStartFailure.refusal(Self.hostMessages[4])
         #expect(refusal.text == """
             ◐ The box is still starting in the background.
-              → run rv box again once it is ready: rv workspace status
+              > run rv box again once it is ready: rv workspace status
 
             """)
     }
@@ -138,7 +138,7 @@ struct BoxStartFailureTests {
     }
 
     @Test func anUnknownMessageNeverEchoesTheHost() {
-        let generic = "✕ The box could not start.\n  → rv doctor\n"
+        let generic = "✕ The box could not start.\n  > rv doctor\n"
         for message in ["the moon is in the way; run 'rv workspace abandon --workspace /Users/chris/secret'",
                         "weird — nothing else", "", "line one\nline two; 'rv x\ny'"] {
             let refusal = BoxStartFailure.refusal(message)
@@ -177,7 +177,7 @@ struct BoxStartFailureTests {
         let expected = BoxStartFailure.staleHost(pid: 4242)
         #expect(expected.text == """
             ✕ A box helper from before your last rv update is still running for this folder.
-              → stop it, then try again: kill 4242
+              > stop it, then try again: kill 4242
 
             """)
         Self.expectOneLineOneFix(expected)
@@ -240,7 +240,7 @@ struct BoxStartFailureTests {
         let lines = refusal.text.split(separator: "\n", omittingEmptySubsequences: false)
         #expect(lines.count == 3 && lines[2].isEmpty, "\(refusal.text)", sourceLocation: sourceLocation)
         #expect(lines.first.map { $0.hasPrefix("✕ ") || $0.hasPrefix("◐ ") } == true, sourceLocation: sourceLocation)
-        #expect(lines.dropFirst().first?.hasPrefix("  → ") == true, sourceLocation: sourceLocation)
+        #expect(lines.dropFirst().first?.hasPrefix("  > ") == true, sourceLocation: sourceLocation)
         #expect(refusal.why.contains(";") == false, "two ideas: \(refusal.why)", sourceLocation: sourceLocation)
         let fix = refusal.fix ?? ""
         let command = fix.components(separatedBy: ": ").last ?? fix

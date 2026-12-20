@@ -62,7 +62,7 @@ enum WorkspaceRunTimeout {
     /// end, a SIGKILL included, keeps the runtime's own status.
     static func outcome(status: Int32, timedOutAfter: UInt64?) -> (code: Int32, message: String?) {
         guard let timedOutAfter else { return (status, nil) }
-        return (timedOutExitCode, "rv: runtime stopped after its \(timedOutAfter)-second timeout\n")
+        return (timedOutExitCode, "\(CommandVocabulary.Glyph.stopped.rawValue) The runtime stopped after its \(timedOutAfter)-second timeout.\n")
     }
 
     #if os(macOS)

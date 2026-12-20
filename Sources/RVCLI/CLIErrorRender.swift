@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import RVDomain
+import RVPolicy
 import RVTheme
 
 /// A usage mistake a command finds itself (`rv why` with nothing to judge):
@@ -25,6 +26,7 @@ public enum CLIErrorRender {
     /// the same way. A clean exit (help, version) prints as ArgumentParser
     /// would; an `ExitCode` a command chose ends silently with that code.
     public static func main(_ arguments: [String], environment: [String: String], stderrIsTTY: Bool) async -> Int32 {
+        CLIErrorLine.useTerminalColor(stderrIsTTY)
         do {
             var command = try RV.parseAsRoot(arguments)
             if var asyncCommand = command as? AsyncParsableCommand {
@@ -40,6 +42,15 @@ public enum CLIErrorRender {
             if code == 0 {
                 if full.isEmpty == false { FileHandle.standardOutput.write(Data((full + "\n").utf8)) }
                 return 0
+            }
+            // Under an agent's markers with stderr off a terminal, every error
+            // is one JSON line it can act on (approved 11 Dec 2026; for every
+            // error since the one look, 20 Dec).
+            if stderrIsTTY == false, AgentHostMarkers.underAnAgent(in: environment) {
+                if let line = agentJSON(for: error, arguments: arguments, code: code) {
+                    FileHandle.standardError.write(Data(line.utf8))
+                }
+                return code
             }
             let palette = BoxInk.palette(isTerminal: stderrIsTTY, environment: environment)
             if let text = message(for: error, arguments: arguments, palette: palette) {
@@ -61,6 +72,48 @@ public enum CLIErrorRender {
         let what = RV.message(for: error)
         let help = helpCommand(arguments)
         return ink.error(sentence(what.isEmpty ? firstLine(full) : what), label: "How to use it:", commands: [help])
+    }
+
+    /// `{"status":"error","reason":"usage","message":"…","next":{…},"exit":64}`
+    /// and a newline: the words a person would see, as one line an agent
+    /// can parse. Nil when a command already said what went wrong.
+    static func agentJSON(for error: Error, arguments: [String], code: Int32) -> String? {
+        let what: String
+        let commands: [String]
+        let reason: String
+        if let usage = error as? CLIUsageError {
+            what = sentence(usage.what, capitalized: false)
+            commands = usage.examples
+            reason = "usage"
+        } else {
+            let full = RV.fullMessage(for: error)
+            guard full.isEmpty == false else { return nil }
+            let short = RV.message(for: error)
+            what = sentence(short.isEmpty ? firstLine(full) : short)
+            commands = [helpCommand(arguments)]
+            reason = code == ExitStatus.usage.rawValue ? "usage" : "failed"
+        }
+        var fields = [
+            "\"status\":\"error\"", "\"reason\":\(jsonString(reason))", "\"message\":\(jsonString(what))",
+        ]
+        if let first = commands.first {
+            fields.append("\"next\":{\"command\":\(jsonString(first)),\"needs_you\":false}")
+        }
+        fields.append("\"exit\":\(code)")
+        return "{" + fields.joined(separator: ",") + "}\n"
+    }
+
+    static func jsonString(_ text: String) -> String {
+        var out = "\""
+        for scalar in text.unicodeScalars {
+            switch scalar {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case _ where scalar.value < 0x20: out += String(format: "\\u%04x", scalar.value)
+            default: out.unicodeScalars.append(scalar)
+            }
+        }
+        return out + "\""
     }
 
     /// `rv <the subcommands typed> --help`: the deepest command words the

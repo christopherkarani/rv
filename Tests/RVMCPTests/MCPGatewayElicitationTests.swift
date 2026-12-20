@@ -69,7 +69,7 @@ struct MCPGatewayElicitationTests {
         #expect(message.contains(arguments.canonicalText))
         #expect(message.hasSuffix("…") == false)
         #expect(MCPGatewayCore.elicitationCovers(arguments, shown: message))
-        let clipped = "rv: allow MCP server github to run tool create_issue?\nArguments: "
+        let clipped = "Should rv allow MCP server github to run tool create_issue?\nArguments: "
             + String(arguments.canonicalText.prefix(600)) + "…"
         #expect(MCPGatewayCore.elicitationCovers(arguments, shown: clipped) == false)
 

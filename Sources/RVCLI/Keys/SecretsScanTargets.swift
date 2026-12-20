@@ -128,7 +128,7 @@ enum SecretsScanTargets {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let directory = FileManager.default.currentDirectoryPath
         let failed = { (detail: SecretsErrorEnvelope.Detail) throws -> Never in
-            try SecretsJSONError.fail(ctx, command: command, listKey: "findings", detail, exitCode: failedExitCode)
+            try SecretsJSONError.fail(ctx, listKey: "findings", detail, exitCode: failedExitCode)
         }
         let targets: [Target]
         switch resolve(paths, directory: directory) {
@@ -136,7 +136,7 @@ enum SecretsScanTargets {
         case .success(let resolved): targets = resolved
         }
         let configuration = try SecretsJSONError.configuration(
-            ctx, command: command, listKey: "findings", environment, exitCode: failedExitCode)
+            ctx, listKey: "findings", environment, exitCode: failedExitCode)
         let values: (values: [(name: String, value: SecretValue)], skipped: [String])
         switch SecretsRun.scannableValues(configuration, environment: environment, skippedPrefix: "") {
         case .failure(let failure): try failed(.init(code: .configUnreadable, message: failure.message))

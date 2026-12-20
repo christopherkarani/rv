@@ -86,7 +86,7 @@ func ownerPasteable(_ words: [String]) -> String? {
 /// `prompt`, `hook`, `term`), and the unlock verbs are left out.
 public let rvHelpPageVerbs: [CommandVocabulary.Command] = [
     .wait, .news, .week, .tune, .packs, .protect, .policy, .scan, .service, .setup, .initialize, .uninstall, .doctor,
-    .egress, .safety, .blocks, .log, .host, .pause, .audit, .secrets, .login, .managed, .report,
+    .egress, .safety, .blocks, .log, .host, .pause, .observe, .audit, .secrets, .login, .managed, .report,
 ]
 
 /// `rv <verb> [<sub>] --help` for a plain rv invocation: the verb (one of

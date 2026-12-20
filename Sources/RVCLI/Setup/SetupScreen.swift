@@ -298,7 +298,7 @@ struct SetupScreen: SetupPhases {
             // A check's spinner runs on through the agents.
             guard story.checksAll == false else { return }
             let answering = story.upgradeVersion(version).map { "rvd \($0) is answering" } ?? "rvd is answering"
-            steps.finish(minimum: minimum) { .done(answering, detail: Ink.timing($0)) }
+            steps.finish(minimum: minimum) { .done(answering, detail: Ink.worthTiming($0)) }
             return
         }
         guard failure.rvdDidNotAnswer else {
@@ -340,13 +340,13 @@ struct SetupScreen: SetupPhases {
         case .fresh:
             if findings.expected == 0 {
                 steps.finish(minimum: SetupScreenWords.agentsMinimumNs) {
-                    .done("No agents on \(SetupScreenWords.machine) yet", detail: Ink.timing($0))
+                    .done("No agents on \(SetupScreenWords.machine) yet", detail: Ink.worthTiming($0))
                 }
                 steps.detail(SetupScreenWords.guardsWhenInstalled)
             } else {
                 let count = findings.guarded.count
                 steps.finish(minimum: SetupScreenWords.agentsMinimumNs) {
-                    .done("Guarding \(SetupScreenWords.agents(count))", detail: Ink.timing($0))
+                    .done("Guarding \(SetupScreenWords.agents(count))", detail: Ink.worthTiming($0))
                 }
                 if findings.guarded.isEmpty == false {
                     steps.detail(SetupScreenWords.names(findings.guarded))
@@ -354,7 +354,7 @@ struct SetupScreen: SetupPhases {
             }
         case .upgrade:
             steps.finish(minimum: SetupScreenWords.carriedOverMinimumNs) {
-                .done("Everything carried over", detail: Ink.timing($0))
+                .done("Everything carried over", detail: Ink.worthTiming($0))
             }
             if let summary { steps.detail(summary) }
         case .repair, .check:
@@ -366,13 +366,13 @@ struct SetupScreen: SetupPhases {
                 let words = findings.expected == 0
                     ? "Nothing to change. rv is ready, with no agents on \(SetupScreenWords.machine) yet"
                     : "Nothing to change. rv is guarding \(SetupScreenWords.agents(findings.guarded.count))"
-                steps.verdict("\(ink.done) \(words) \(ink.detail(Ink.timing(seconds)))")
+                steps.verdict("\(ink.done) \(words)\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
                 return true
             }
             let checked = findings.expected == 0
                 ? "Checked rvd, no agents yet"
                 : "Checked rvd and \(SetupScreenWords.agents(findings.expected))"
-            steps.finish(minimum: SetupScreenWords.checkMinimumNs) { .done(checked, detail: Ink.timing($0)) }
+            steps.finish(minimum: SetupScreenWords.checkMinimumNs) { .done(checked, detail: Ink.worthTiming($0)) }
         }
         for change in findings.changes {
             steps.line(ink.doneLine(change.words))
@@ -396,7 +396,7 @@ struct SetupScreen: SetupPhases {
             let words = observing
                 ? "rv would stop a test \(SetupProof.command) (observe mode logs it instead)"
                 : "Stopped a test \(SetupProof.command) before it ran"
-            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { .done(words, detail: Ink.timing($0)) }
+            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { .done(words, detail: Ink.worthTiming($0)) }
             return true
         case .letThrough:
             steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in
@@ -424,7 +424,7 @@ struct SetupScreen: SetupPhases {
             what = "is guarding \(SetupScreenWords.machine)"
         }
         if story != .check || findings.changes.isEmpty == false || findings.partial { steps.line() }
-        steps.verdict("\(ink.name(who)) \(what) \(ink.detail(Ink.timing(seconds)))")
+        steps.verdict("\(ink.name(who)) \(what)\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
     }
 
     /// `◐ Watch mode is gone. …` with its grey line: a stored watch mode

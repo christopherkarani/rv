@@ -94,9 +94,9 @@ enum BoxStartLine {
             let place = summary.place.map { DisplayedText.field($0) + " · " } ?? ""
             let detail = place + ["boxed", wallWord(wall), readiness(servers: servers, github: summary.github, keys: keys)]
                 .joined(separator: " · ")
-            text = ink.rv(summary.agent) + ink.detail(" · " + detail) + " " + ink.detail(Ink.timing(elapsed)) + "\n"
+            text = ink.rv(summary.agent) + ink.detail(" · " + detail) + (ink.timingIfWorthIt(elapsed).map { " " + $0 } ?? "") + "\n"
         }
-        if let next { text += "  \(palette.trace)\(Glyph.next.rawValue)\(palette.reset) \(next)\n" }
+        if let next { text += "  " + ink.hint(next) + "\n" }
         return text
     }
 
@@ -129,8 +129,7 @@ enum BoxStartLine {
     /// `◆ rv claude ~/code/app`: the steps' header. Said before the image
     /// download's ✓ when there is one, so the steps stay under it.
     static func header(_ summary: BoxStartSummary, ink: Ink) -> String {
-        let folder = summary.folder.map { " " + ink.detail(DisplayedText.field($0)) } ?? ""
-        return ink.rv(summary.agent) + folder
+        ink.header(summary.agent, right: summary.folder.map { DisplayedText.field($0) })
     }
 
     /// `Box       `: a step's name, padded so the details line up.

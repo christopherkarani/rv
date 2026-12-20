@@ -60,8 +60,8 @@ struct Uninstall: AsyncParsableCommand {
         do {
             checkedBy = try await CLIOwnerAuth.requireAuthenticatedOrLocalWhenDaemonDown(
                 reason: purge
-                    ? "Authenticate to uninstall rv and delete its data and the secret values it stored."
-                    : "Authenticate to uninstall rv (removes its hooks, config and background service).",
+                    ? "uninstall rv and delete its data and kept keys"
+                    : "uninstall rv",
                 action: .uninstall)
         } catch {
             let output = setupFailureOutput(.ownerAuthenticationRequired, command: .uninstall)
@@ -93,7 +93,7 @@ struct Uninstall: AsyncParsableCommand {
                 var steps = InkSteps.stdout(palette: palette ?? colorOffPalette)
                 let words = boxes.count == 1 ? "1 box" : "\(boxes.count) boxes"
                 let closed = steps.step("Stopping \(words)", { UninstallBoxes.close(boxes) }, end: { closed, seconds in
-                    closed ? .done("Stopped \(words)", detail: Ink.timing(seconds)) : .stopped("Couldn't stop it, so nothing was removed")
+                    closed ? .done("Stopped \(words)", detail: Ink.worthTiming(seconds)) : .stopped("Couldn't stop it, so nothing was removed")
                 })
                 guard closed else {
                     CommandContext.writeStdout(ink.hint("Bring it home, then try again:", command: "rv box done") + "\n")

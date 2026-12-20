@@ -250,16 +250,20 @@ enum MCPAdoptRun {
                 "\(CommandVocabulary.Glyph.stopped.rawValue) \(problem); nothing changed\n"
                     + "\(CommandVocabulary.Glyph.next.rawValue) \(CommandVocabulary.Command.mcp.invocation) trust"))
         }
-        if case .failure(let failure) = await confirm("route", rewrites, environment: environment) { return .failure(failure) }
+        if case .failure(let failure) = await confirm(
+            "route", rewrites, sheet: "point your apps' MCP servers at rv", environment: environment) { return .failure(failure) }
         keepReview?(rewrites.joined(separator: "\n") + "\n")
         return unchanged().map { .failure($0) } ?? .success(())
     }
 
-    /// Asks the device owner to confirm `lines`; the reason carries their digest.
-    static func confirm(_ action: String, _ lines: [String], environment: MCPEnvironment) async -> Result<Void, CommandFailure> {
+    /// Asks the device owner to confirm `lines`; the reason carries their
+    /// digest, and the sheet says `sheet` (the lines stay in the terminal).
+    static func confirm(
+        _ action: String, _ lines: [String], sheet: String, environment: MCPEnvironment
+    ) async -> Result<Void, CommandFailure> {
         let body = lines.joined(separator: "\n")
         let reason = "rv: \(action) sha256 \(RVDigest.sha256Hex(Array(body.utf8)))\n\(body)"
-        switch await environment.presence.confirm(reason, .deviceOwner) {
+        switch await environment.presence.confirm(reason, .deviceOwner(sheet: sheet)) {
         case .confirmed: return .success(())
         case .refused(let why):
             return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) not confirmed: \(why); nothing changed"))
@@ -343,7 +347,8 @@ enum MCPAdoptRun {
             return .success(lines.joined(separator: "\n") + "\n")
         }
         show(lines.joined(separator: "\n") + "\n")
-        if case .failure(let failure) = await confirm("remove", Array(lines.dropFirst()), environment: environment) {
+        if case .failure(let failure) = await confirm(
+            "remove", Array(lines.dropFirst()), sheet: "give your apps their MCP servers back", environment: environment) {
             return .failure(failure)
         }
         var result = Applied()

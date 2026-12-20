@@ -82,26 +82,26 @@ struct DaemonDownOwnerConfirmation: Sendable {
     }
 
     static let daemonDownNotice =
-        "rv: rvd is not running, so your password cannot be checked by rvd. Confirming locally instead."
+        "rvd is not running, so your password cannot be checked by rvd. Confirming locally instead."
 
     static func notATerminalMessage(_ action: Action) -> String {
-        "rv: \(action.summary) needs you at an interactive terminal while rvd is down "
+        "To \(action.summary), rv needs you at an interactive terminal while rvd is down "
             + "(stdin and stdout must both be a terminal). Run it yourself in a terminal, "
             + "or repair rvd with `rv setup`."
     }
 
     static func rejectedMessage(_ action: Action) -> String {
-        "rv: owner check failed or was cancelled; \(action.summary) was not done."
+        "Owner check failed or was cancelled; \(action.summary) was not done."
     }
 
     static func notConfirmedDownMessage(_ action: Action) -> String {
-        "rv: rvd did not answer but is not confirmed stopped (busy, slow, or failing its identity check), "
+        "rvd did not answer but is not confirmed stopped (busy, slow, or failing its identity check), "
             + "so \(action.summary) cannot be confirmed without it and was not done. "
             + "Retry; if it persists run `rv doctor` or `rv service restart`."
     }
 
     static func noLocalVerifierMessage(_ action: Action) -> String {
-        "rv: this account has no owner check that works without rvd (no login password or passcode, "
+        "This account has no owner check that works without rvd (no login password or passcode, "
             + "or no unix_chkpwd), so \(action.summary) was not done. Start rvd with `rv setup` and retry, "
             + "or remove rv by hand: its hooks, `~/.config/rv`, its service, and the rv files in ~/.local/bin."
     }
@@ -186,7 +186,7 @@ extension DaemonDownOwnerConfirmation {
         // answer fails `unix_chkpwd` and is refused; one `passwd -S` shows
         // locked is told so instead of being prompted.
         if let locked = OwnerAccountPassword.refusalIfLocked() {
-            FileHandle.standardError.write(Data("rv: \(locked)\n".utf8))
+            FileHandle.standardError.write(Data(CLIErrorLine.text(locked).utf8))
             return .unavailable
         }
         guard let password = OwnerConfirmation.readOwnerPassword(

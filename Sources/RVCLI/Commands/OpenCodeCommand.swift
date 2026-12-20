@@ -8,13 +8,13 @@ enum OpenCodeRun {
     /// persistent workspace host for the project, and streams one
     /// host-owned terminal until the runtime exits.
     static let isolationNotice =
-        "rv opencode: runs on the persistent workspace host. Writes stay in the workspace. Reads include that workspace and the system locations needed to start programs. Public HTTPS goes through the RV proxy; direct public and LAN connections are denied. Signals to processes outside the sandbox are denied. On Linux this launch is refused until the kernel backend enforces those limits. Limits: \(AcceptedRuntimeLimits.line)\n"
+        "OpenCode runs on the persistent workspace host. Writes stay in the workspace. Reads include that workspace and the system locations needed to start programs. Public HTTPS goes through the RV proxy; direct public and LAN connections are denied. Signals to processes outside the sandbox are denied. On Linux this launch is refused until the kernel backend enforces those limits. Limits: \(AcceptedRuntimeLimits.line)\n"
 
     /// No profile is implicit: without one the host stages no credentials
     /// and provider auth fails inside the cage. Warn instead of failing so
     /// keyless runs (local models, `--help`) keep working.
     static let missingProfileWarning =
-        "rv opencode: no --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
+        "No --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
 
     static func resolveExecutable(
         _ explicit: String?,

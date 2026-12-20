@@ -204,7 +204,7 @@ struct GlanceFixRow: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(reason).font(.system(size: 13, weight: .medium))
                 HStack(spacing: 4) {
-                    Text(CommandVocabulary.Glyph.next.rawValue).foregroundStyle(GlanceTheme.rv)
+                    Text("→").foregroundStyle(GlanceTheme.rv)
                     Text(GlanceHeadline.downFix).textSelection(.enabled)
                 }
                 .font(.system(size: 11.5, design: .monospaced))

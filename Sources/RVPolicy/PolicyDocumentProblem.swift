@@ -25,7 +25,7 @@ public struct PolicyDocumentProblem: Error, Sendable, Equatable {
     /// the caller's to escape.
     public func lines(file: String) -> [String] {
         let location = line.map { "\(file):\($0)" } ?? file
-        return ["✕ \(location)  \(problem)", "→ \(fix)"]
+        return ["✕ \(location)  \(problem)", "> \(fix)"]
     }
 }
 
