@@ -16,8 +16,11 @@ enum PresenceChallenge: Sendable {
     /// cannot complete this: the caller could read and write the same pty.
     case printedCode(@Sendable (String) -> Bool)
     /// Touch ID or the login password on macOS; on Linux the login password,
-    /// checked by rvd (`OwnerConfirmation`). A code on this terminal is not accepted.
-    case deviceOwner
+    /// checked by rvd (`OwnerConfirmation`). A code on this terminal is not
+    /// accepted. `sheet` finishes the macOS sheet's sentence ("rv-cli is
+    /// trying to <sheet>."); without it the reason's first line does. The
+    /// full review stays in the terminal.
+    case deviceOwner(sheet: String? = nil)
 }
 
 enum PresenceOutcome: Sendable, Equatable {
@@ -75,11 +78,12 @@ struct UserPresence: Sendable {
             return finishPrintedCode(
                 ttyPath: prompt.ttyPath, codeVerified: true, deviceOwner: nil, deviceOwnerCanRun: false)
             #endif
-        case .deviceOwner:
+        case .deviceOwner(let sheet):
             #if canImport(LocalAuthentication)
-            if let outcome = await deviceOwner(reason) { return outcome }
+            if let outcome = await deviceOwner(sheet ?? ownerSummary(reason)) { return outcome }
             return terminal(reason, challenge)
             #else
+            _ = sheet  // Linux asks on the terminal, where the review already is.
             #if os(Linux)
             if let owner = custodianOwner(reason) { return owner }
             #endif

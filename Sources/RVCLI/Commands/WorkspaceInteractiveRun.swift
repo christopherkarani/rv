@@ -8,6 +8,20 @@ import Darwin
 
 /// The one interactive launch path, apart from the rest of `rv workspace`.
 extension WorkspaceCommandRun {
+    /// Whether a start whose launch failed closes the box it opened (the
+    /// caller asks only then). Stopped or unanswered: always, so it can't
+    /// start later with nobody at it. Refused (a key that could not be
+    /// staged, a profile, a limit): only while no agent runs there, so a
+    /// box another start joined meanwhile stays; a box nobody ever worked
+    /// in has nothing to land, and must not stay up (2026-12-20). An
+    /// unreadable runtime list counts as someone there.
+    static func closesAfterFailedLaunch(
+        timedOut: Bool, interrupted: Bool, othersRunning: () -> Bool
+    ) -> Bool {
+        if interrupted || timedOut { return true }
+        return othersRunning() == false
+    }
+
     enum InteractiveSelection {
         case legacy(executable: String, hook: HookHost?)
         case named(definitionID: String)
@@ -55,6 +69,7 @@ extension WorkspaceCommandRun {
         closesOnInterrupt: Bool = false,
         onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false,
         onLaunched: () -> Void = {}
     ) throws {
         try runInteractiveSelection(
@@ -63,7 +78,8 @@ extension WorkspaceCommandRun {
             arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
             microVM: microVM, timeoutSeconds: timeoutSeconds, resumeHint: &resumeHint,
             agentGetsInterrupts: agentGetsInterrupts, interrupted: interrupted, closesOnInterrupt: closesOnInterrupt,
-            onFirstOutput: onFirstOutput, onStartNote: onStartNote, onLaunched: onLaunched
+            onFirstOutput: onFirstOutput, onStartNote: onStartNote, readyAtAgentStart: readyAtAgentStart,
+            onLaunched: onLaunched
         )
     }
 
@@ -82,6 +98,7 @@ extension WorkspaceCommandRun {
         closesOnInterrupt: Bool = false,
         onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false,
         onLaunched: () -> Void = {}
     ) throws {
         // Identity launch requires a scoped operator permit, which the
@@ -153,15 +170,22 @@ extension WorkspaceCommandRun {
                 interrupted: interrupted,
                 closesOnInterrupt: closesOnInterrupt,
                 onFirstOutput: onFirstOutput,
-                onStartNote: onStartNote
+                onStartNote: onStartNote,
+                readyAtAgentStart: readyAtAgentStart
             )
         } catch {
             // A launch the person stopped, or one the host never answered,
             // must not start later with nobody at it (the host can be held
-            // up by a Keychain window): a box this start opened is closed
-            // again, over a fresh connection.
-            if case .launch(let failure)? = (error as Any) as? WorkspaceTerminalSessionFailure, closesOnInterrupt, interrupted() || failure == .timedOut {
-                _ = connected(endpoint)?.closeWorkspace()
+            // up by a Keychain window); one the host refused left a box
+            // nobody works in. A box this start opened is closed again,
+            // over a fresh connection.
+            if case .launch(let failure)? = (error as Any) as? WorkspaceTerminalSessionFailure,
+                let fresh = closesOnInterrupt ? connected(endpoint) : nil,
+                closesAfterFailedLaunch(
+                    timedOut: failure == .timedOut, interrupted: interrupted(),
+                    othersRunning: { (try? fresh.listRuntimes().get())?.contains(where: \.running) ?? true })
+            {
+                _ = fresh.closeWorkspace()
             }
             if interrupted() { throw ExitCode(130) }
             throw ValidationError(text(error, resourceProfileID: resourceProfileID))

@@ -98,7 +98,7 @@ struct MCPAddTests {
               1  app gets rv  Cursor · one entry serves every server
               1  stay out     linear · url must be given without credentials (send them as headers with ${secret:NAME})
               nothing changed yet
-            → rv mcp add cursor
+            > rv mcp add cursor
 
             """)
         // --details: one row per server, and the exact rewrite.
@@ -116,7 +116,7 @@ struct MCPAddTests {
         #expect(lines.contains(#"  - "wax": {"url":"https://wax.example.com/…","headers":{"Authorization":"<redacted>"}}"#))
         #expect(lines.contains(#"  + "wax": (none)"#))
         #expect(lines.contains(#"  + "rv": {"command":"\#(try Self.rv(fixture))","args":["mcp","serve"]}"#))
-        #expect(lines.suffix(2) == ["  nothing changed yet", "→ rv mcp add cursor"])
+        #expect(lines.suffix(2) == ["  nothing changed yet", "> rv mcp add cursor"])
         #expect(detailed.contains(Self.token) == false && detailed.contains(Self.waxToken) == false)
         #expect(text.contains(Self.token) == false && text.contains(Self.waxToken) == false && text.contains("hunter2") == false)
         #expect(fixture.text(".cursor/mcp.json") == Self.cursor)
@@ -137,7 +137,7 @@ struct MCPAddTests {
         print("=== rv mcp add cursor (no terminal)\n" + failure.message)
         #expect(failure.message == """
             ✕ needs you at your own terminal, and this process has no terminal; nothing changed
-            → rv mcp add cursor
+            > rv mcp add cursor
             """)
         #expect(presence.count == 0)
         #expect(fixture.text(".cursor/mcp.json") == Self.cursor)
@@ -250,7 +250,7 @@ struct MCPAddTests {
 
             """))
         #expect(text.contains("codex mcp") == false)
-        #expect(text.hasSuffix("  nothing changed yet\n→ rv mcp add\n"))
+        #expect(text.hasSuffix("  nothing changed yet\n> rv mcp add\n"))
     }
 
     /// `--keep-lists`: each app keeps its own list, one rv entry per server.
@@ -326,7 +326,7 @@ struct MCPAddTests {
         try fixture.write(".cursor/mcp.json", Self.cursor)
         let hint = MCPAdoptRun.setupHint(environment: fixture.environment(), project: nil, rvExecutable: rv)
         print("=== rv setup (MCP hint)\n" + (hint ?? ""))
-        #expect(hint == "◆ rv found 3 MCP servers in Cursor, 3 not governed\n→ rv mcp add")
+        #expect(hint == "◆ rv found 3 MCP servers in Cursor, 3 not governed\n> rv mcp add")
     }
 
     @Test func hostWordsParse() throws {

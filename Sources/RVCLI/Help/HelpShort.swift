@@ -1,5 +1,7 @@
 import RVDomain
+import RVPolicy
 import RVPresentation
+import RVService
 import Foundation
 
 /// rv help, round two (Chris, 2026-12-11): each front-door word's own page
@@ -45,7 +47,8 @@ enum HelpShort {
                 ("Ask about a command", "rv why 'git reset --hard'"),
             ])
         case .protect:
-            Spec(word: "protect", blurb: "Rules for a tool, or one in your own words", jobs: [
+            Spec(word: "protect", blurb: "What rv guards: tools, and rules in your own words", jobs: [
+                ("See what's protected", "rv protect"),
                 ("Never let terraform destroy", "rv protect terraform"),
                 ("A rule in your words", "rv protect \"never force-push to main\""),
                 ("Turn a tool's rules off", "rv protect redis off"),
@@ -71,9 +74,46 @@ enum HelpShort {
                 ("Pause for ten minutes", "rv pause 10m"),
                 ("End the pause", "rv pause --end"),
             ])
+        case .observe:
+            Spec(word: "observe", blurb: "Let everything run, and log what rv would stop", jobs: [
+                ("Start observing", "rv observe on"),
+                ("See the would-stops", "rv observe"),
+                ("Guard again", "rv observe off"),
+            ])
+        case .auto:
+            Spec(word: "auto", blurb: "Let rv's on-device model also stop risky commands", jobs: [
+                ("Turn it on", "rv auto on"),
+                ("See what it stopped", "rv auto"),
+                ("Turn it off", "rv auto off"),
+            ])
+        case .budget:
+            Spec(word: "budget", blurb: "See what your agents spent today, and draw a daily line", jobs: [
+                ("Draw a line", "rv budget 20 a day"),
+                ("See today", "rv budget"),
+                ("Raise it once", "rv budget +10 today"),
+            ])
         case .try:
             Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])
-        // uninstall keeps its full page: no pasteable teardown.
+        case .test:
+            Spec(word: "test", blurb: "The verdict and the rule for a command, in one screen", jobs: [
+                ("Would rv stop this?", "rv test 'git reset --hard'"),
+                ("Every step rv took", "rv test --explain 'rm -rf /tmp/x'"),
+            ])
+        case .term:
+            Spec(word: "term", blurb: "Your agents live: what needs you, what ran, what rv stopped", jobs: [
+                ("Open the glance", "rv term"),
+                ("The newest box run", "rv term box"),
+                ("One frame, then exit", "rv term --once"),
+            ])
+        case .setup:
+            Spec(word: "setup", blurb: "Wire your agents to rv", jobs: [
+                ("Set up this machine", "rv setup"),
+                ("See what it would write first", "rv setup --dry-run"),
+                ("Keep the keys your agents can read", "rv setup keys"),
+            ])
+        // No jobs: uninstall's page shows no pasteable teardown.
+        case .uninstall:
+            Spec(word: "uninstall", blurb: "Remove rv from this machine", jobs: [])
         default:
             nil
         }
@@ -113,10 +153,14 @@ enum HelpStandingProbe {
         let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let agents = StatusRun.wiredAgents(
             home: home, paths: OwnedPaths(home: home), pathEntries: pathEntries, fileManager: .default)
-        return standing(agents: agents.count)
+        // `wiredAgents` shows every agent watched while `rv observe on` holds.
+        let observing = agents.isEmpty == false && ManagedGate.pinsEnforce(home: home) == false
+            && ObserveAllSwitch.isOn(home: home)
+        return standing(agents: agents.count, observing: observing)
     }
 
-    static func standing(agents: Int) -> HelpStanding {
-        agents > 0 ? .covered(agents: agents) : .notSetUp(start: "\(CommandVocabulary.program) claude")
+    static func standing(agents: Int, observing: Bool = false) -> HelpStanding {
+        guard agents > 0 else { return .notSetUp(start: "\(CommandVocabulary.program) claude") }
+        return observing ? .observing(agents: agents) : .covered(agents: agents)
     }
 }

@@ -54,6 +54,7 @@ struct EgressDenialResponseTests {
             (.headerTooLarge, "header-too-large", "http_request_error", nil),
             (.malformed, "malformed", "http_request_error", nil),
             (.deniedCredential, "denied-credential", "http_request_denied", "rv egress denials"),
+            (.budgetSpent, "budget-spent", "http_request_denied", "rv budget +10 today"),
         ]
         #expect(expectations.count == EgressDenialReason.allCases.count)
         for (recorded, wire, proxyError, next) in expectations {
@@ -67,7 +68,9 @@ struct EgressDenialResponseTests {
 
     @Test func credentialDenialIs407WithChallenge() {
         let wire = text(EgressDenialResponse(reason: .deniedCredential, host: "a.example", port: 443))
-        #expect(wire.hasPrefix("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Bearer\r\n"))
+        // git answers only a Basic proxy challenge; curl and others Bearer.
+        #expect(wire.hasPrefix(
+            "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"rv\"\r\nProxy-Authenticate: Bearer\r\n"))
         #expect(wire.contains("\"reason\":\"denied-credential\""))
     }
 

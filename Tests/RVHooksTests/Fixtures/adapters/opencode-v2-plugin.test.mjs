@@ -36,7 +36,7 @@ let counter = 0;
 
 // Renders the template the way HostAdapterResources.rendered(rvPath:) does
 // (the path as JSON string contents) into its own plugin directory.
-async function load({ rv, context, timeoutMs, askTimeoutMs, openCodeCLI } = {}) {
+async function load({ rv, context, timeoutMs, askTimeoutMs, openCodeCLI, observe } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "rv-oc2-"));
   const dir = path.join(root, "plugins");
   mkdirSync(dir);
@@ -49,6 +49,16 @@ async function load({ rv, context, timeoutMs, askTimeoutMs, openCodeCLI } = {}) 
     chmodSync(rvPath, 0o755);
   }
   let source = template.replace("__RV_BINARY__", JSON.stringify(rvPath).slice(1, -1));
+  // The owner's config is read from the passwd home; tests point it at
+  // their own file (absent: guarding), never the real one.
+  const ownerConfig = path.join(root, "owner-config.json");
+  if (observe !== undefined) {
+    writeFileSync(ownerConfig, observe, { mode: 0o600 });
+  }
+  source = source.replace(
+    "const RV_OBSERVE_CONFIG_PATH = undefined;",
+    `const RV_OBSERVE_CONFIG_PATH = ${JSON.stringify(ownerConfig)};`,
+  );
   if (timeoutMs) {
     source = source.replace(
       "const RV_HOOK_TIMEOUT_MS = 15000;",
@@ -339,6 +349,68 @@ test("V2 host: a shell refused when rv is missing", async () => {
   await hooks.shell["create.before"](invocation);
   assert.match(invocation.command, /rv is not installed at/);
   assert.match(invocation.command, /exit 126$/);
+});
+
+// ---- `rv observe on`: nothing stops -----------------------------------------
+
+const observing = JSON.stringify({ guard: { observe: "all", observe_since: "2026-12-18T20:40:00Z" } });
+
+test("observing: missing rv, timeout, garbage, a stop and no command all run (V1 and V2)", async () => {
+  const cases = [
+    { rv: undefined },
+    { rv: { sleep: 2, exit: 0 }, timeoutMs: 50 },
+    { rv: { stdout: "not-json", exit: 99 } },
+    { rv: deny("stopped") },
+  ];
+  for (const { rv, timeoutMs } of cases) {
+    const v2 = await load({ rv, timeoutMs, observe: observing });
+    const { ctx, hooks } = fakeContext();
+    await v2.mod.default.setup(ctx);
+    await hooks.tool["execute.before"](shellCall({ command: "git reset --hard" }));
+    await hooks.tool["execute.before"](shellCall({}));
+    const invocation = { command: "git reset --hard", cwd: "/tmp/ws", timeout: 0, shell: "/bin/sh", env: {} };
+    await hooks.shell["create.before"](invocation);
+    assert.equal(invocation.command, "git reset --hard");
+
+    const v1 = await load({ rv, timeoutMs, observe: observing });
+    const hooksV1 = await applyV1(v1.mod, { client: { tui: { showToast: async () => undefined } } });
+    await hooksV1["tool.execute.before"]({ tool: "bash", callID: "c1" }, { args: { command: "rm -rf ~" } });
+    await hooksV1["tool.execute.before"]({ tool: "bash", callID: "c2" }, { args: {} });
+  }
+});
+
+test("observing: a call that never reached rv leaves a miss note", async () => {
+  const { mod, root } = await load({ observe: observing });
+  const { ctx, hooks } = fakeContext();
+  await mod.default.setup(ctx);
+  await hooks.tool["execute.before"](shellCall({ command: "git status" }));
+  const notes = readFileSync(path.join(root, "hook-misses.jsonl"), "utf8");
+  assert.match(notes, /^\{"at":\d+,"agent":"opencode","reason":"rv.hook\/rv-missing"\}\n$/);
+});
+
+test("observing needs a clean owner config: a doubtful one still stops", async () => {
+  const doubtful = [
+    '{"guard":{"observe":"all"},"guard":{"observe":"all"}}',
+    "\ufeff" + observing,
+    '{"guard":{"observe":"all"},"n":1e999}',
+    '{"guard":{"observe":"al"}}',
+    '{"guard":{"observe":true}}',
+    "not json",
+  ];
+  for (const observe of doubtful) {
+    const { mod } = await load({ rv: deny("stopped"), observe });
+    const { ctx, hooks } = fakeContext();
+    await mod.default.setup(ctx);
+    await assert.rejects(hooks.tool["execute.before"](shellCall({ command: "rm -rf ~" })), /stopped/, observe);
+  }
+});
+
+test("observing needs a file others cannot write", async () => {
+  const { mod, root } = await load({ rv: deny("stopped"), observe: observing });
+  chmodSync(path.join(root, "owner-config.json"), 0o664);
+  const { ctx, hooks } = fakeContext();
+  await mod.default.setup(ctx);
+  await assert.rejects(hooks.tool["execute.before"](shellCall({ command: "rm -rf ~" })), /stopped/);
 });
 
 // ---- host mode: file tools -------------------------------------------------

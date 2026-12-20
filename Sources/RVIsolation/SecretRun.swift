@@ -86,7 +86,7 @@ package enum SecretRun {
         }
         for skip in selection.skipped {
             context.notice(
-                "rv run: not staging \(skip.name) (\(skip.reason.text)); "
+                "rv is not staging \(skip.name) (\(skip.reason.text)); "
                     + "its variables are removed from the command's environment")
         }
 
@@ -117,11 +117,11 @@ package enum SecretRun {
         let copies = SecretRunEnvironment.copies(parent: context.environment, realValues: lease.realValues)
             .filter { name in lease.environment.contains { $0.name == name } == false }
         if copies.isEmpty == false {
-            context.notice("rv run: removed \(copies.joined(separator: ", ")) from the command's environment: "
+            context.notice("rv removed \(copies.joined(separator: ", ")) from the command's environment: "
                 + "each held or contained a selected secret's real value")
         }
         context.notice(
-            "rv run: \(selection.names.joined(separator: ", ")) staged as placeholders for this command only. "
+            "rv staged \(selection.names.joined(separator: ", ")) as placeholders for this command only. "
                 + "Not a sandbox: see `rv help run`.")
         let launched = SecretRunProcess.launch(
             executable: executable, arguments: request.command, environment: SecretRunEnvironment.entries(environment),

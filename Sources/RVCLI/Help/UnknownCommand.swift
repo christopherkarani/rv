@@ -25,10 +25,18 @@ public enum UnknownCommand {
     /// stay known, so they are never refused, but a typo never suggests one.
     static let internalCommands: Set<CommandVocabulary.Command> = [.hook, .operator]
 
+    /// Words retired with the plain stop (18 Dec): rv stops print no codes,
+    /// so `rv unlock` and `rv wait` print one line (`NoCodes`). Still known,
+    /// never listed on `rv help all`, never offered for a typo.
+    static let retiredCommands: Set<String> = [
+        CommandVocabulary.Command.wait.rawValue, CommandVocabulary.Command.allowOnce.rawValue,
+        CommandVocabulary.Alias.unlock.rawValue,
+    ]
+
     /// What a typo may be corrected to: every known spelling but the
-    /// internal commands.
+    /// internal and retired commands.
     static var candidates: [String] {
-        let hidden = Set(internalCommands.map(\.rawValue))
+        let hidden = Set(internalCommands.map(\.rawValue)).union(retiredCommands)
         return known.filter { hidden.contains($0) == false }
     }
 

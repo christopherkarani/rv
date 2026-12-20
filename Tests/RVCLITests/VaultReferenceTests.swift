@@ -101,7 +101,7 @@ struct SecretsFromTests {
         #expect(outcome == KeepRun.Outcome(text: """
             ✓ STRIPE_KEY stays in 1Password · checked live (200)
               sends to api.stripe.com · read-only
-            → rv run --secret STRIPE_KEY -- <command>
+            > Use it: rv run --secret STRIPE_KEY -- <command>
 
             """, code: 0))
         let secret = try #require(try SecretsRun.configuration(fixture.environment()).get().secret(named: "STRIPE_KEY"))
@@ -167,7 +167,7 @@ struct SecretsFromTests {
         #expect(outcome.text == """
             ✓ ACME_KEY stays in 1Password · read it
               sends to api.acme.example · any method and path
-            → rv run --secret ACME_KEY -- <command>
+            > Use it: rv run --secret ACME_KEY -- <command>
 
             """)
         let again = await SecretsFromRun.run(

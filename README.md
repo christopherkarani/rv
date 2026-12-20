@@ -294,7 +294,7 @@ What's coming next, in the open:
 | ◐ would stop | rv logged it and let it run. |
 | ✓ ran | It ran. rv had no objection. |
 | ⏺ asks | It waits for a person to say yes. |
-| → next | The one command to type next. |
+| > next | The one command to type next. |
 | ◆ rv | rv speaking. |
 | guarding | rv's one posture: it stops what can't be taken back. |
 | rule | One pattern rv checks a command against. |

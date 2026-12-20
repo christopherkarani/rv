@@ -106,7 +106,7 @@ struct AgentFrontDoorTests {
     @Test func theFirstRunReadsLikeOneHeaderAndCheckLines() {
         let plain = BoxInk.palette(isTerminal: false, environment: [:])
         #expect(BoxFrontDoorLines.header(agent: "claude", project: "/Users/a/rv_test", home: "/Users/a", palette: plain)
-            == "◆ rv claude  ~/rv_test\n")
+            == "rv claude · ~/rv_test\n")
         #expect(BoxFrontDoorLines.readyLines(wall: .linux, seconds: 2.14, firstStart: false, next: nil, palette: plain)
             == "✓ Box ready  Linux micro-VM  [2.1s]\n")
         let first = BoxFrontDoorLines.readyLines(wall: .linux, seconds: 3, firstStart: true, next: nil, palette: plain)
@@ -235,6 +235,32 @@ struct LoginCodexChatGPTTests {
         _ = unlink(CodexChatGPTLogin.accountFile(configDirectory: fixture.directory).path)
         #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
         #expect(notes.isEmpty)
+        // A sign-in ChatGPT refused (rv's recorded block): the box starts
+        // without it, with one line naming the fix.
+        let block = OAuthRefreshBlock.stateFile(item, configDirectory: fixture.directory)
+        try FileManager.default.createDirectory(at: block.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"recovery":"reauthorize","token":"old"}"#.utf8).write(to: block)
+        #expect(LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1 && notes.first?.contains("sign in once more: rv auth codex login") == true)
+        #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1)
+        // Codex says it itself, as a stop before the box (`codexRefusal`).
+        #expect(LoginCodexChatGPT.account(
+            configuration: configuration, environment: environment, sayRefused: false, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1)
+        #expect(LoginCodexChatGPT.refused(configuration: configuration, environment: environment))
+        #expect(LoginCodexChatGPT.refused(configuration: empty, environment: environment) == false)
+        // A refused sign-in is offered again in place, at a terminal.
+        #expect(LoginFirstRun.offer(
+            agentName: "codex", executable: "codex", configuration: configuration, atTerminal: true,
+            codexAccount: CodexChatGPTLogin.Account(accountID: "acct_42", planType: "plus"), codexSignInRefused: true) == .codex)
+        #expect(LoginFirstRun.offer(
+            agentName: "codex", executable: "codex", configuration: configuration, atTerminal: false,
+            codexSignInRefused: true) == nil)
+        let stop = try #require(LoginCodexChatGPT.codexRefusal(held: ["RV_GIT_GITHUB"], refused: true))
+        #expect(stop.fix == "sign in once more: rv auth codex login")
+        #expect(LoginCodexChatGPT.codexRefusal(held: ["RV_GIT_GITHUB", "OPENAI_API_KEY"], refused: true) == nil)
+        #expect(LoginCodexChatGPT.codexRefusal(held: [], refused: false) == nil)
 
         // Logout takes the definition, the refresh token and the record.
         #expect(try LoginCodexChatGPT.logout(environment: environment).get() != nil)

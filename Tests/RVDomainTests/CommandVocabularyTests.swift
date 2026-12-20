@@ -21,7 +21,7 @@ struct CommandVocabularyTests {
 
     @Test func sixGlyphsWithTheirWords() {
         let pairs = CommandVocabulary.Glyph.allCases.map { "\($0.rawValue) \($0.word)" }
-        #expect(pairs == ["◆ rv", "✕ Stopped", "◐ Watched", "✓ Done", "→ Next", "⏺ Asks"])
+        #expect(pairs == ["◆ rv", "✕ Stopped", "◐ Watched", "✓ Done", "> Next", "⏺ Asks"])
         let events = CommandVocabulary.Glyph.allCases.compactMap { glyph in glyph.eventWord.map { "\(glyph.rawValue) \($0)" } }
         #expect(events == ["✕ stopped", "◐ would stop", "✓ ran", "⏺ asks"])
     }

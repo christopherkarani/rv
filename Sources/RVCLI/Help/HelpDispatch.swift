@@ -22,6 +22,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case status
     case wait
     case undo
+    case review
     case explain
     case check
     case prompt
@@ -49,6 +50,9 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case log
     case host
     case pause
+    case observe
+    case auto
+    case budget
     case audit
     case connect
     case keep
@@ -221,6 +225,7 @@ extension HelpTopic {
         case .status: [StatusSummary.self]
         case .wait: [Wait.self]
         case .undo: [Undo.self]
+        case .review: [ReviewCommand.self]
         case .explain: [Explain.self]
         case .check: [CheckCommand.self]
         case .prompt: [PromptCommand.self]
@@ -248,6 +253,9 @@ extension HelpTopic {
         case .log: [Log.self]
         case .host: [HostCommand.self]
         case .pause: [PauseCommand.self]
+        case .observe: [ObserveCommand.self]
+        case .auto: [AutoCommand.self]
+        case .budget: [BudgetCommand.self]
         case .audit: [Audit.self]
         case .connect: [Connect.self]
         case .keep: [Keep.self]

@@ -1077,7 +1077,7 @@ public struct MCPGatewayCore {
         let shownTool = MCPDisplayedText.field(tool)
         let shownArguments = MCPDisplayedText.field(arguments.canonicalText)
         let warning = note.map { "\n" + $0 } ?? ""
-        return "rv: allow MCP server \(shownServer) to run tool \(shownTool)?\(warning)\nArguments: \(shownArguments)"
+        return "Should rv allow MCP server \(shownServer) to run tool \(shownTool)?\(warning)\nArguments: \(shownArguments)"
     }
 
     /// Why a tool the policy allows still asks, or nil when it is pinned.

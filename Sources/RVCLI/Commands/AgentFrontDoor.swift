@@ -294,8 +294,25 @@ enum BoxAgentFrontDoor {
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             firstStart = wired.signedIn
             signedIn = true
+            if BoxAgentLogin(agentName: word) == .codex {
+                let environment = SecretsEnvironment.live(home: home)
+                var refused = false
+                if case .success(let configuration) = SecretsRun.configuration(environment) {
+                    refused = LoginCodexChatGPT.refused(configuration: configuration, environment: environment)
+                }
+                if let refusal = LoginCodexChatGPT.codexRefusal(held: wired.held, refused: refused) {
+                    live.stop()
+                    try BoxRun.refuse(refusal)
+                }
+            }
             let agent = BoxAgentLogin(agentName: word)
             if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
+                FileHandle.standardError.write(Data(text.utf8))
+            }
+            if choice.wall == .linux, let agent, let text = BoxSkillsLine.once(
+                agent: agent, hostHome: home.rawValue,
+                configDirectory: SecretsEnvironment.live(home: home).configDirectory, palette: palette)
+            {
                 FileHandle.standardError.write(Data(text.utf8))
             }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
@@ -376,12 +393,12 @@ extension BoxAgentFrontDoor {
         switch BoxClaudeLoginHost.forgetHeldToken(environment: SecretsEnvironment.live(home: home)) {
         case .success(true):
             let detail = "Claude now signs in inside the box"
-            say("\(palette.allow)\(CommandVocabulary.Glyph.done.rawValue)\(palette.reset) Removed the Claude token rv kept  "
-                + (palette.colorsEnabled ? "\(palette.muted)\(detail)\(palette.reset)" : detail) + "\n")
+            let ink = Ink(palette)
+            say("\(ink.done) Removed the Claude token rv kept  " + ink.detail(detail) + "\n")
         case .success(false):
             break
         case .failure(let failure):
-            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth claude logout\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) rv could not remove the Claude token an earlier rv kept: \(failure.message). Remove it: rv auth claude logout\n")
         }
     }
 
@@ -399,15 +416,18 @@ extension BoxAgentFrontDoor {
         case .success(let ensured):
             configuration = ensured
         case .failure(let failure):
-            say("rv: git in the box has no token: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) Git in the box has no token: \(failure.message)\n")
             guard case .success(let loaded) = SecretsRun.configuration(environment) else { return [] }
             configuration = loaded
         }
         guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else {
             return []
         }
+        // Codex itself stops at a refused sign-in (`codexRefusal`): no
+        // "starts without it" line first.
         let account = agent == .codex || agent == .opencode
-            ? LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: say)
+            ? LoginCodexChatGPT.account(
+                configuration: configuration, environment: environment, sayRefused: agent != .codex, say: say)
             : nil
         // Pi: every key rv holds that Pi can use, each its own secret.
         let piKeys = agent == .pi
@@ -422,7 +442,7 @@ extension BoxAgentFrontDoor {
             if verbose, let line = wiring.line { say("  " + line + "\n") }
             return held
         case .failure(let failure):
-            say("rv: the box starts without your logins: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) The box starts without your logins: \(failure.message)\n")
             return []
         }
     }

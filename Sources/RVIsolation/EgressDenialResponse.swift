@@ -63,6 +63,8 @@ struct EgressDenialResponse: Sendable, Equatable {
             return .malformed
         case .deniedCredential:
             return .deniedCredential
+        case .budgetSpent:
+            return .budgetSpent
         }
     }
 
@@ -107,6 +109,8 @@ struct EgressDenialResponse: Sendable, Equatable {
             return "rv's egress proxy accepts only CONNECT host:port or an absolute http:// request."
         case .deniedCredential:
             return "rv's egress proxy requires this runtime's proxy credential; use the proxy URL rv provided unchanged."
+        case .budgetSpent:
+            return "rv refused this model call: today's budget is spent. Only the user can raise it, in their own terminal."
         }
     }
 
@@ -121,6 +125,8 @@ struct EgressDenialResponse: Sendable, Equatable {
             return "rv egress denials"
         case .headerTooLarge, .malformed:
             return nil
+        case .budgetSpent:
+            return "rv budget +10 today"
         }
     }
 
@@ -131,7 +137,7 @@ struct EgressDenialResponse: Sendable, Equatable {
             return "destination_unavailable"
         case .headerTooLarge, .malformed:
             return "http_request_error"
-        case .deniedPolicy, .binaryMismatch, .unattributedPeer, .sniMismatch, .deniedCredential:
+        case .deniedPolicy, .binaryMismatch, .unattributedPeer, .sniMismatch, .deniedCredential, .budgetSpent:
             return "http_request_denied"
         }
     }
@@ -158,6 +164,12 @@ struct EgressDenialResponse: Sendable, Equatable {
         let body = body
         var head = statusLine + "\r\n"
         if reason == .deniedCredential {
+            // Basic first: git (libcurl) sends its proxy userinfo only
+            // after a challenge in a scheme it uses for proxies, and it
+            // never answers Bearer, so every git fetch over HTTPS in a box
+            // stopped at this 407 (20 Dec: Claude's plugin marketplaces).
+            // The proxy already reads both schemes.
+            head += "Proxy-Authenticate: Basic realm=\"rv\"\r\n"
             head += "Proxy-Authenticate: Bearer\r\n"
         }
         head += "Proxy-Status: \(proxyStatus)\r\n"

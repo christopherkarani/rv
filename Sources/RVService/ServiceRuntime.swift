@@ -42,6 +42,8 @@ public actor ServiceRuntime {
     let clock: @Sendable () -> Date
     /// Every hook decision, for `rv term` (`DecisionLog`). Nil outside rvd.
     private let decisionLog: DecisionLogRecorder?
+    /// The budget stop (`rv budget`), over every hook call but rv's own proofs.
+    private let spendGate: SpendGate?
     private let pendingApprovals: (any PendingApprovalCoordinating)?
     private let approvals: ApprovalRuntime
     /// Operator launch ceremonies (proposal → review → permit). Shared with
@@ -172,6 +174,7 @@ public actor ServiceRuntime {
         // rvd only (`RVDProcess`): tests and in-process runtimes never
         // write the decision log.
         self.decisionLog = recordsDecisions ? DecisionLogRecorder.live(home: resolvedHome, clock: clock) : nil
+        self.spendGate = SpendGate.live(home: resolvedHome)
         self.pendingApprovals = Self.resolvePendingApprovals(
             pendingApprovals,
             home: resolvedHome
@@ -374,7 +377,8 @@ public actor ServiceRuntime {
         case .evaluate(let params):
             result = .evaluate(await evaluate(params.request, cwd: params.cwd))
         case .hookEvaluate(let params):
-            let deadline = HookDeadline(receivedAt: receivedAt ?? .now, budget: hookBudget)
+            let deadline = HookDeadline(
+                receivedAt: receivedAt ?? .now, budget: ObserveAll.hookBudget(hookBudget, home: configHome))
             switch await makeHookEvaluateResult(params, deadline: deadline) {
             case .success(let reply): result = .hookEvaluate(reply)
             case .failure(let error): result = .error(error)
@@ -528,8 +532,6 @@ public actor ServiceRuntime {
     /// checks a password (Linux, where socket peers carry no role), the
     /// owner's password in the request is the authority, for a decline too
     /// (`LoosenProposalService.decide`).
-    /// What rvd's prompt puts before a `confirmOwnerAction` summary.
-    package static let ownerActionPromptPrefix = "an rv command asks: "
 
     package static func raisesOwnerPrompt(
         context: AuthenticatedRequestContext, rvdPromptsItself: Bool, callers: OwnerPromptCallers
@@ -582,10 +584,14 @@ public actor ServiceRuntime {
         guard summary.isEmpty == false,
               summary.unicodeScalars.count <= ConfirmOwnerActionParams.maxSummaryBytes
         else { return .error(.authorizationDenied) }
-        // The caller wrote these words, so rvd's prompt says so: the owner
-        // reads them as a request, never as rvd's own statement.
-        let verdict = await ownerPresence.confirm(
-            Self.ownerActionPromptPrefix + summary, proof: params.proof, context: context)
+        // macOS writes "rvd is trying to …" before the reason, so the sheet
+        // gets the CLI's short phrase for this action (it names the target;
+        // the CLI printed the whole summary above it). Only rv's own CLI
+        // can raise this prompt (`raisesOwnerPrompt`). A phrase that is
+        // empty or too long falls back to the whole summary, never a cut.
+        let sheet = params.sheet.map(DisplayedText.approvalField)
+            .flatMap { $0.isEmpty || $0.count > ConfirmOwnerActionParams.maxSheetCharacters ? nil : $0 }
+        let verdict = await ownerPresence.confirm(sheet ?? summary, proof: params.proof, context: context)
         let reply: ConfirmOwnerActionReply
         switch verdict {
         case .approved:
@@ -867,11 +873,11 @@ public actor ServiceRuntime {
             let call = DecisionCall()
             // rv's own proof call (`HookProofGate`): the same decision, out of the records.
             let quiet = HookProofGate.isQuiet(host: params.host, stdin: params.stdin, home: configHome, now: clock())
-            let world = HookProofGate.quieting(HookEvaluateWorld.live(
+            let world = HookEvaluateWorld.spendGated(HookProofGate.quieting(HookEvaluateWorld.live(
                 world: await hookReadyWorld(),
                 host: params.host, pending: pendingApprovals, clock: clock,
                 recordDecision: HookProofGate.recording(analyticsRecorder(), quiet: quiet), stdin: params.stdin
-            ), quiet: quiet)
+            ), quiet: quiet), gate: quiet ? nil : spendGate)
             let reply = try await HookProofGate.$quiet.withValue(quiet) {
                 try await DecisionCall.$current.withValue(call) { try await HookDoor.run(
                     host: params.host, stdin: params.stdin,

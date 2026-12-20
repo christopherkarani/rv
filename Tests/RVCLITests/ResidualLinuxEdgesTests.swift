@@ -467,7 +467,7 @@ struct ResidualLinuxEdgesTests {
             )
             let outcome = SetupRun.uninstall(failing)
             #expect(outcome.exitCode == EX_UNAVAILABLE)
-            #expect(outcome.stderr.contains("unable to disable systemd unit"))
+            #expect(outcome.stderr.contains("Unable to disable systemd unit"))
         }
     }
 
@@ -483,7 +483,7 @@ struct ResidualLinuxEdgesTests {
             let outcome = SetupRun.uninstall(
                 env(home: home, launchctl: launchctl, touchLaunchd: false)
             )
-            #expect(outcome.stderr.contains("owned path still exists"))
+            #expect(outcome.stderr.contains("Owned path still exists"))
             #expect(outcome.exitCode == EX_SOFTWARE)
         }
     }

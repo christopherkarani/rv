@@ -31,11 +31,11 @@ struct OpenCodeV2PluginTests {
         #expect(tui.contains("setup:"))
     }
 
-    /// The plugin's `prompt: "ui"` is the only way rv answers OpenCode
-    /// with an ask; without it (OpenCode 1, no prompt to show) rv stops.
-    @Test func promptUIIsTheOnlyWayToAnAsk() throws {
+    /// The plugin may still send `prompt: "ui"`, but rv never answers
+    /// OpenCode with an ask: no prompt on any spelling.
+    @Test func promptUINeverAsks() throws {
         #expect(AgentPrompt.opencodePromptUI == "ui")
-        #expect(AgentPrompt.of(host: .opencode, permissionMode: "ui") == .native)
+        #expect(AgentPrompt.of(host: .opencode, permissionMode: "ui") == AgentPrompt.none)
         #expect(AgentPrompt.of(host: .opencode, permissionMode: nil) == AgentPrompt.none)
         #expect(AgentPrompt.of(host: .opencode, permissionMode: "yes") == AgentPrompt.none)
         let codec = OpenCodeHostCodec()
@@ -44,7 +44,7 @@ struct OpenCodeV2PluginTests {
             Issue.record("not a request")
             return
         }
-        #expect(request.prompt == .native)
+        #expect(request.prompt == AgentPrompt.none)
         guard case .request(let plain) = codec.decode(#"{"tool":"bash","args":{"command":"ls"}}"#) else {
             Issue.record("not a request")
             return

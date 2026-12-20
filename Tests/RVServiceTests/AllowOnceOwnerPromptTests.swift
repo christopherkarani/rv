@@ -125,11 +125,10 @@ struct AllowOnceOwnerPromptTests {
         #expect(isAllow(await evaluate("git push --force origin main", rig)) == false)
     }
 
-    @Test func theHookDenyCodeRedeemsEndToEndThroughRvdsPrompt() async throws {
-        // Production path: the hook denies through rvd, the code in the
-        // deny text is read back from the pending file the way the CLI
-        // does, and rvd's own prompt (the injected fake) shows the exact
-        // command the hook saw.
+    @Test func theHookDenyCarriesNoCodeAndFilesNothingToRedeem() async throws {
+        // Production path: the hook denies through rvd with the plain stop
+        // card. No asks in the free product (Chris, 18 Dec): no code in the
+        // text, no pending row, no owner prompt; it stays stopped.
         let prompt = FakeAuthenticator(approve: true)
         let rig = try rig(prompt)
         defer { try? FileManager.default.removeItem(at: rig.homeURL) }
@@ -137,31 +136,17 @@ struct AllowOnceOwnerPromptTests {
         {"toolName":"bash","cwd":"/tmp/ws","sessionId":"s","input":{"command":"sudo -u root git reset --hard"}}
         """
         let hook = IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: stdin)))
-        guard case .hookEvaluate(let denied) = await rig.runtime.dispatch(hook, context: peerHookContext()).result
-        else {
-            Issue.record("the hook must answer")
-            return
+        for _ in 0..<2 {
+            guard case .hookEvaluate(let denied) = await rig.runtime.dispatch(hook, context: peerHookContext()).result
+            else {
+                Issue.record("the hook must answer")
+                return
+            }
+            #expect(denied.stdout.contains("✕ Stopped · "), "\(denied.stdout)")
+            #expect(denied.stdout.firstMatch(of: /rv (?:allow-once|unlock|wait)/) == nil, "\(denied.stdout)")
         }
-        let match = try #require(denied.stdout.firstMatch(of: /rv unlock ([0-9a-f]{6})/))
-        let code = String(match.1)
-        let pending = try #require(await rig.store.validatePending(code: code, now: now))
-        let params = AttestTTYRedemptionParams(
-            fingerprint: GrantFingerprint(rawValue: pending.fingerprint), cwd: pending.row.cwd,
-            codeHash: CodeHash(rawValue: sha256Hex(code)), clientSemver: ProtocolVersion.serviceSemver,
-            payloadDigest: pending.payloadDigest.map(ContentPayloadDigest.init(rawValue:)))
-        guard case .attestTTYRedemption(let reply) = await attest(params, rig) else {
-            Issue.record("the owner's approval must plant")
-            return
-        }
-        #expect(reply.planted)
-        #expect(prompt.reasons.withLock { $0 }
-            == ["allow once \"sudo -u root git reset --hard\" in /tmp/ws (rule core.git:reset-hard, code \(code))"])
-        guard case .hookEvaluate(let allowed) = await rig.runtime.dispatch(hook, context: peerHookContext()).result
-        else {
-            Issue.record("the hook must answer")
-            return
-        }
-        #expect((allowed.stdout.contains("rv allow-once") || allowed.stdout.contains("rv unlock")) == false)
+        #expect(await rig.store.list(now: now).isEmpty)
+        #expect(prompt.promptCount == 0)
     }
 
     @Test func aCommandTooLongToShowIsRefusedWithoutAPrompt() async throws {

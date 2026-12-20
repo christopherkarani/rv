@@ -41,9 +41,20 @@ public struct HookMissNote: Codable, Equatable, Sendable {
         case untrusted
     }
 
+    /// The C hook's and `HookObserveAll`'s note for a call rvd stopped
+    /// that `rv observe on` let run.
+    public static let observeRan = "rv.observe/ran"
+
+    /// The agent wrappers' notes for a call that ran while observing
+    /// without reaching rv at all (`rv-guard-*.py`: rv missing, not
+    /// started, or the wrapper failed). A slow rv is `rv.hook/timeout`.
+    public static let wrapperRan: Set<String> = ["rv.hook/rv-missing", "rv.hook/rv-failed", "rv.hook/wrapper"]
+
     public var kind: Kind {
         switch reason {
-        case "rv.hook/timeout": .slow
+        // `rv observe on` let a stop rvd still sent run (`rv.c`): an rvd
+        // past its own deadline or queue, or one older than the switch.
+        case "rv.hook/timeout", HookMissNote.observeRan: .slow
         case "rv.hook/untrusted", "rv.hook/protocol": .untrusted
         default: .down
         }

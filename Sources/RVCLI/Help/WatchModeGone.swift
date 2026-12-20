@@ -13,10 +13,10 @@ import RVDomain
 public enum WatchModeGone {
     /// `rv watch …`: no watch mode to set.
     public static let watchLine =
-        "rv: watch mode is gone, so nothing changed. To loosen rv for a while: rv pause 10m, 30m or 1h\n"
+        "Watch mode is gone, so nothing changed.\n> Loosen rv for a while: rv pause 10m, 30m or 1h\n"
     /// Bare `rv guard`: every agent rv wired is guarded.
     public static let guardLine =
-        "rv: every agent rv wired is already guarded. rv host lists them.\n"
+        "Every agent rv wired is already guarded.\n> See them: rv host\n"
 
     /// The line and exit code for the words typed after `rv`, or nil when
     /// they are not a retired spelling.

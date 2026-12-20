@@ -29,11 +29,15 @@ enum BoxEndRender {
         var stoppedAgents: Int = 0
         /// The agent's own exit status.
         var exitStatus: Int32 = 0
+        /// What the run cost (`≈ $0.42` on a plan sign-in), from the box's
+        /// usage rows; nil when rv counted nothing.
+        var spend: String? = nil
     }
 
-    /// An agent that ends with an error this soon, having changed nothing,
-    /// failed to start: its receipt says so instead of a ✓.
-    static let failedStartSeconds: Double = 30
+    /// An agent that ends with an error, having changed nothing, gets ✕
+    /// instead of a ✓ (build 19: Codex exited 1 after 41 s on a 401). A
+    /// Ctrl-C (130) is the person's own stop, never an error.
+    static func endedWithError(_ exitStatus: Int32) -> Bool { exitStatus != 0 && exitStatus != 130 }
 
     static func receipt(_ receipt: Receipt, ink: Ink) -> String {
         let record = receipt.record
@@ -42,8 +46,7 @@ enum BoxEndRender {
         let stopped = "box stopped" + (receipt.memoryMiB.map { ", \(memory($0)) back" } ?? "")
         let picksUp = receipt.resume.map { ink.command($0) + ink.detail(" picks up the chat") }
         guard record.files > 0 || record.held.isEmpty == false || record.yours.isEmpty == false else {
-            let seconds = record.landedAt.timeIntervalSince(record.startedAt)
-            if receipt.exitStatus != 0, receipt.agent != nil, seconds < failedStartSeconds {
+            if endedWithError(receipt.exitStatus), receipt.agent != nil {
                 return "\(ink.stopped) \(ink.name(who))" + ink.detail(" · ended with an error after \(time) · its words are above")
                     + "\n  " + ink.detail("nothing changed · \(stopped)") + "\n"
             }
@@ -55,6 +58,7 @@ enum BoxEndRender {
             + BoxDoneRender.painted(lineNumbers(record), ink) + ink.detail(" · \(time)")]
         var facts = ["landed in \(receipt.place)", stopped]
         if let tokens = receipt.tokens { facts.append(self.tokens(tokens)) }
+        if let spend = receipt.spend { facts.append(spend) }
         lines.append("  " + ink.detail(facts.joined(separator: " · ")))
         let agentName = receipt.agent.map(DisplayedText.field) ?? "the box"
         for path in record.yours {
@@ -63,7 +67,7 @@ enum BoxEndRender {
         }
         for path in record.held {
             lines.append("  \(ink.watched) \(DisplayedText.field(path)) "
-                + ink.detail("would run on your Mac · held in rv's trash"))
+                + ink.detail("\(heldWhat(path)) · held in rv's trash"))
         }
         var next = [ink.command("rv undo") + ink.detail(" takes it back")]
         if let picksUp { next.append(picksUp) }
@@ -301,8 +305,15 @@ enum BoxEndRender {
 
     /// `◐ .git/hooks/pre-commit would run on your Mac at every commit`.
     static func heldQuestion(_ hold: BoxRunOnMac.Hold, ink: Ink) -> String {
-        "\(ink.watched) \(DisplayedText.field(hold.relative)) " + ink.detail("would run on your Mac \(hold.when)") + "\n"
+        let what = hold.relative == BoxCodeReview.rulesFile ? heldWhat(hold.relative) : "would run on your Mac \(hold.when)"
+        return "\(ink.watched) \(DisplayedText.field(hold.relative)) " + ink.detail(what) + "\n"
             + "  Let it in? " + ink.detail("[y/N]") + " "
+    }
+
+    /// Why a held file was held, short: rv's review rules are not run,
+    /// they steer the review.
+    static func heldWhat(_ relative: String) -> String {
+        relative == BoxCodeReview.rulesFile ? "would change what rv review checks" : "would run on your Mac"
     }
 
     // MARK: Steps

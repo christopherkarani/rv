@@ -8,6 +8,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVTheme
 
 /// One third-party app `rv login` can hold a credential for. The value
 /// itself is an ordinary rv secret (Keychain-backed, gateway delivery);
@@ -157,22 +158,32 @@ enum LoginRun {
         return Report(logins: rows)
     }
 
-    static func listText(_ report: Report) -> String {
-        guard report.logins.isEmpty == false else { return "No logins supported.\n" }
-        let width = report.logins.map(\.displayName.count).max() ?? 0
-        return report.logins.map { row -> String in
-            let name = row.displayName.padding(toLength: width, withPad: " ", startingAt: 0)
+    /// `rv auth`: the header, one row per app (`●` connected, `◐` its
+    /// check failed, `○` not connected), then the one login to add.
+    static func listText(_ report: Report, ink: Ink = Ink(colorOffPalette), width: Int = 80) -> String {
+        guard report.logins.isEmpty == false else {
+            return Screen([.header("auth"), .gap, .empty("No logins supported.")]).render(ink, width: width)
+        }
+        let connected = report.logins.filter(\.connected).count
+        var screen = Screen([.header("auth", right: "\(connected) of \(report.logins.count) connected"), .gap])
+        screen.blocks.append(.rows(report.logins.map { row -> Screen.Row in
             guard row.connected else {
-                return "\(name)  not connected  run: rv auth \(row.provider) login"
+                return Screen.Row(row.displayName, [
+                    Screen.Span("not connected  ", .detail), Screen.Span("rv auth \(row.provider) login", .command),
+                ], mark: .off)
             }
-            var line = "\(name)  connected  \(row.delivery ?? "")"
-            if let checkOK = row.checkOK {
-                line += checkOK ? "  ok" : "  check failed"
-            }
-            if let fingerprint = row.fingerprint { line += "  fingerprint \(fingerprint)" }
-            line += "  profiles: \(row.profiles.isEmpty ? "-" : row.profiles.joined(separator: ","))"
-            return line
-        }.joined(separator: "\n") + "\n"
+            var parts = ["connected", row.delivery ?? ""].filter { $0.isEmpty == false }
+            if let checkOK = row.checkOK { parts.append(checkOK ? "ok" : "check failed") }
+            if let fingerprint = row.fingerprint { parts.append("fingerprint \(fingerprint)") }
+            parts.append("profiles: \(row.profiles.isEmpty ? "-" : row.profiles.joined(separator: ","))")
+            return Screen.Row(row.displayName, parts.joined(separator: " · "), tone: .detail,
+                              mark: row.checkOK == false ? .watching : .live)
+        }))
+        if let first = report.logins.first(where: { $0.connected == false }) {
+            screen.blocks += [.gap, .next(connected == 0 ? "Connect one" : "Connect another",
+                                          command: "rv auth \(first.provider) login")]
+        }
+        return screen.render(ink, width: width)
     }
 
     /// Stores `value` as the provider's secret with gateway delivery.
@@ -316,12 +327,25 @@ enum LoginAcquire {
     /// API key in rv's own environment is taken, and only if it looks like one.
     static func agentValue(_ recipe: AgentLoginRecipe, variables: [String: String]) -> (value: Data, origin: String)? {
         guard case .apiKey(let names) = recipe.signIn else { return nil }
-        for name in names {
+        for name in names where pointsElsewhere(name, variables: variables) == false {
             if let raw = variables[name], let value = recipe.acceptedValue(raw) {
                 return (Data(value.utf8), "imported from $\(name)")
             }
         }
         return nil
+    }
+
+    /// Whether the shell sends `name`'s key to another host than the one rv
+    /// pins it to (`OPENAI_BASE_URL` at OpenRouter or a proxy): that key
+    /// belongs to that host, and rv would send it to OpenAI or Anthropic.
+    /// It is asked for instead of imported.
+    static func pointsElsewhere(_ name: String, variables: [String: String]) -> Bool {
+        let pinned = ["OPENAI_API_KEY": ("OPENAI_BASE_URL", "api.openai.com"),
+                      "ANTHROPIC_API_KEY": ("ANTHROPIC_BASE_URL", "api.anthropic.com")]
+        guard let (variable, host) = pinned[name],
+            let base = variables[variable]?.trimmingCharacters(in: .whitespaces), base.isEmpty == false
+        else { return false }
+        return URL(string: base)?.host?.lowercased() != host
     }
 
     /// Non-empty and not an rv gateway placeholder. Inside an rv-launched
@@ -376,11 +400,12 @@ struct LoginList: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv auth: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = LoginRun.list(
                 configuration, profiles: SecretsRun.profiles(environment), environment: environment)
-            ctx.writeStdout(ctx.explicitRobot ? SecretsRun.robotJSON(report) : LoginRun.listText(report))
+            ctx.writeStdout(ctx.explicitRobot ? SecretsRun.robotJSON(report) : LoginRun.listText(
+                report, ink: Ink(ctx.appearance.palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
 }
@@ -398,7 +423,7 @@ struct LoginCheck: AsyncParsableCommand {
         var names: [String] = []
         for raw in providers {
             guard let provider = LoginProvider.named(raw) else {
-                try ctx.fail("rv auth status: \(LoginRun.unknownProvider(raw))\n")
+                try ctx.failError("\(LoginRun.unknownProvider(raw))")
                 return
             }
             names.append(provider.secretName)
@@ -407,7 +432,7 @@ struct LoginCheck: AsyncParsableCommand {
         switch SecretsRun.configuration(environment).flatMap({
             LoginRun.check($0, providers: names, environment: environment)
         }) {
-        case .failure(let failure): try ctx.fail("rv auth status: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let checked): rows = checked
         }
         let text = ctx.explicitRobot

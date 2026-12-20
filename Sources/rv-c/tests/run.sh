@@ -310,15 +310,13 @@ if status != expect_status:
     raise SystemExit("%s: deny exit %d, want %d" % (host, status, expect_status))
 if not reason or want not in reason:
     raise SystemExit("%s: reason %r missing %r" % (host, reason, want))
-# One shape for every stop (B1): verdict with the rule id, why, who acts;
-# the owner runs the fix, never the agent.
+# One plain card for every stop: headline with the why, then one
+# sentence naming the owner's fix. No rule id in the text.
 lines = reason.split("\n")
-if not lines[0].startswith("\u2715 Stopped   (rv.hook/") or not lines[0].endswith(")"):
-    raise SystemExit("%s: stop must name its rule id, got %r" % (host, lines[0]))
-# A down or slow rvd adds one `again` line: the stop is temporary, retry.
-if len(lines) == 4 and lines[2] == "again   rv is restarting itself. Run the same command again in about 5 seconds.":
-    lines = lines[:2] + lines[3:]
-if len(lines) != 3 or not lines[1].startswith("why     ") or not lines[2].startswith("who     ask "):
+if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "rv.hook/" in reason:
+    raise SystemExit("%s: stop must open with the plain headline, got %r" % (host, lines[0]))
+again = "rv is restarting itself. Run the same command again in about 5 seconds. If it stops again, ask "
+if len(lines) != 2 or not (lines[1].startswith("Don't retry it yet. Ask ") or lines[1].startswith(again)):
     raise SystemExit("%s: stop shape mismatch %r" % (host, reason))
 if "allow-once" in reason or "unlock" in reason or "\x1b" in reason:
     raise SystemExit("%s: stop must not offer an unlock or colour %r" % (host, reason))
@@ -326,13 +324,13 @@ PY
 }
 
 # Substrings of the hook_fallback.c messages (classified, not a generic sentence).
-REASON_INPUT="rv could not read this hook request"
-REASON_OVERSIZE="rv could not read this hook request"
-REASON_UNREACHABLE="rv's daemon was down, so this command was stopped."
-REASON_CONNECTION='rv lost its daemon before a verdict'
-REASON_REJECTED="rv's daemon failed its identity check"
-REASON_TIMEOUT="rv's daemon was slow, so this command was stopped."
-REASON_STOPPED='rvd stopped or crashed after it last ran'
+REASON_INPUT="rv couldn't read this request, so nothing ran"
+REASON_OVERSIZE="rv couldn't read this request, so nothing ran"
+REASON_UNREACHABLE="rv wasn't running, so nothing ran"
+REASON_CONNECTION='rv lost its connection before it answered'
+REASON_REJECTED="rv's background service failed its identity check"
+REASON_TIMEOUT="rv was too slow to answer, so nothing ran"
+REASON_STOPPED="rv's background service stopped or crashed"
 
 # Every host denies malformed input directly; an executable CLI sibling must
 # never receive authority-bearing fallback input.
@@ -512,7 +510,7 @@ if [[ "$down_ready" -eq 1 ]]; then
   st=$?
   set -e
   if [[ "$st" -ne 0 ]] || ! grep -q '"permissionDecision":"deny"' "$OUT/input-allow.json" \
-    || ! grep -q 'could not read this hook request' "$OUT/input-allow.json"; then
+    || ! grep -q "couldn't read this request" "$OUT/input-allow.json"; then
     printf 'rv-c tests: malformed input must deny regardless of RV_HOOK_WHEN_DOWN\n' >&2
     exit 1
   fi
@@ -622,6 +620,62 @@ if [[ "$down_ready" -eq 1 ]]; then
   printf '{"guard":{"mode":"observe"}}' > "$OBSERVE_CONFIG"
   expect_observe state-absent claude ''
   printf 'rv-c daemon-down fallback: rvd state marker passed\n'
+
+  # rv observe on (guard.observe = "all"): nothing ever stops. Every class
+  # of failure, malformed input included, renders the host's allow wire
+  # with a stderr notice and leaves a miss note; a reply that stops is
+  # overruled. RV_HOOK_WHEN_DOWN=deny and a stopped-rvd marker change
+  # nothing; an organization policy directory turns it off.
+  expect_observe_all() {
+    local name="$1" host="$2" want_out="$3" notice="$4" input="${5:-}"
+    local st started took
+    [[ -n "$input" ]] || input='{"tool_name":"Bash","tool_input":{"command":"ls"}}'
+    started=$(date +%s%N)
+    set +e
+    printf '%s' "$input" \
+      | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} RV_HOOK_WHEN_DOWN=deny \
+        RV_C_ARGV_LOG="$OUT/all-$name.argv" "$PROBE/rv" hook --host "$host" \
+        >"$OUT/all-$name.json" 2>"$OUT/all-$name.err"
+    st=$?
+    set -e
+    took=$(( ($(date +%s%N) - started) / 1000000 ))
+    if [[ "$st" -ne 0 || -e "$OUT/all-$name.argv" ]] \
+      || [[ "$(cat "$OUT/all-$name.json")" != "$want_out" ]] \
+      || ! grep -q "$notice" "$OUT/all-$name.err"; then
+      printf 'rv-c tests: observe-all %s expected allow wire %s, got exit %s\n' "$name" "$want_out" "$st" >&2
+      cat "$OUT/all-$name.json" "$OUT/all-$name.err" >&2
+      exit 1
+    fi
+    if [[ "$took" -gt 6000 ]]; then
+      printf 'rv-c tests: observe-all %s took %s ms; it must answer within 6 s\n' "$name" "$took" >&2
+      exit 1
+    fi
+  }
+  NOTICE_UNCHECKED='rv is observing: rvd did not answer'
+  NOTICE_RAN='rv is observing: rv would have stopped this'
+  printf '{"guard":{"observe":"all"}}' > "$OBSERVE_CONFIG"
+  write_rvd_state $'armed\n'
+  expect_observe_all down-claude claude '' "$NOTICE_UNCHECKED"
+  expect_observe_all down-codex codex '' "$NOTICE_UNCHECKED"
+  expect_observe_all down-cursor cursor '{"permission":"allow"}' "$NOTICE_UNCHECKED"
+  expect_observe_all down-antigravity antigravity '{"decision":"allow"}' "$NOTICE_UNCHECKED"
+  expect_observe_all input-nul claude '' "$NOTICE_UNCHECKED" $'a\x01b'
+  rm -f "$RVD_STATE"
+  # Only exactly "all" under guard, read before rvd is asked.
+  for config in '{"guard":{"observe":"ALL"}}' '{"guard":{"observe":"all","observe":"all"}}' \
+    '{"guard.observe":"all"}' '{"guard":{"observe":true}}' '{"guard":{"observe":"all"},"guard":{}}'; do
+    printf '%s' "$config" > "$OBSERVE_CONFIG"
+    expect_down observe-all-not claude "" 0 '"permissionDecision":"deny"'
+  done
+  printf '{"guard":{"observe":"all"}}' > "$OBSERVE_CONFIG"
+  mkdir -p "$OBSERVE_MANAGED"
+  expect_down observe-all-managed claude "" 0 '"permissionDecision":"deny"'
+  rmdir "$OBSERVE_MANAGED"
+  chmod 666 "$OBSERVE_CONFIG"
+  expect_down observe-all-writable claude "" 0 '"permissionDecision":"deny"'
+  chmod 600 "$OBSERVE_CONFIG"
+  printf '{"guard":{"mode":"observe"}}' > "$OBSERVE_CONFIG"
+  printf 'rv-c observe-all: down, malformed input and config checks passed\n'
   if [[ "$OS" == "Linux" ]]; then
     # Only a miss on the uid-derived socket may step aside. An agent can set
     # XDG_RUNTIME_DIR through project-scoped host config, so a miss anywhere
@@ -712,6 +766,62 @@ if [[ "$down_ready" -eq 1 ]]; then
       printf 'rv-c tests: hook sent request bytes to an unverified daemon\n' >&2
       exit 1
     fi
+    # rv observe on with a live rvd: a stop it sends is overruled, an allow
+    # passes untouched, and a hung or dropping rvd runs the call within the
+    # short observe budget.
+    printf '{"guard":{"observe":"all"}}' > "$OBSERVE_CONFIG"
+    DOWN_ENV=("${LINUX_DOWN_ENV[@]}")
+    start_fake() {
+      rm -f "$OWNER_RUNTIME/rv/evaluate.sock"
+      "$PROBE/rvd" "$@" &
+      fake_pid=$!
+      for _try in $(seq 1 50); do
+        [[ -S "$OWNER_RUNTIME/rv/evaluate.sock" ]] && break
+        sleep 0.1
+      done
+    }
+    start_fake deny "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/all-deny.record"
+    expect_observe_all rvd-deny claude '' "$NOTICE_RAN"
+    wait "$fake_pid" || true
+    # rv doctor's proof call (top-level rv_proof) is checked as guarding:
+    # the stop rvd sends comes back as a stop, so doctor still proves hooks.
+    start_fake deny "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/all-proof.record"
+    set +e
+    printf '{"rv_proof":"%064d","tool_name":"Bash","tool_input":{"command":"rm -rf ~"}}' 0 \
+      | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} "$PROBE/rv" hook --host claude >"$OUT/all-proof.json" 2>/dev/null
+    set -e
+    wait "$fake_pid" || true
+    if ! grep -q 'RVD-DENY-MARKER' "$OUT/all-proof.json"; then
+      printf 'rv-c tests: observe-all must leave a doctor proof stop as a stop\n' >&2
+      cat "$OUT/all-proof.json" >&2
+      exit 1
+    fi
+    start_fake answer "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/all-answer.record"
+    set +e
+    printf '{"tool_name":"Bash","tool_input":{"command":"ls"}}' \
+      | env ${DOWN_ENV[@]+"${DOWN_ENV[@]}"} "$PROBE/rv" hook --host claude >"$OUT/all-answer.json" 2>/dev/null
+    set -e
+    wait "$fake_pid" || true
+    if [[ "$(cat "$OUT/all-answer.json")" != "RVD-ANSWER-MARKER" ]]; then
+      printf 'rv-c tests: observe-all must pass an allow reply through untouched\n' >&2
+      cat "$OUT/all-answer.json" >&2
+      exit 1
+    fi
+    start_fake hold "$OWNER_RUNTIME/rv/evaluate.sock" 20
+    expect_observe_all rvd-hung claude '' "$NOTICE_UNCHECKED"
+    kill "$fake_pid" 2>/dev/null || true
+    wait "$fake_pid" 2>/dev/null || true
+    start_fake drop "$OWNER_RUNTIME/rv/evaluate.sock" "$OUT/all-drop.record"
+    expect_observe_all rvd-drop codex '' "$NOTICE_UNCHECKED"
+    wait "$fake_pid" || true
+    rm -f "$OWNER_RUNTIME/rv/evaluate.sock"
+    if ! grep -q '"reason":"rv.observe/ran"' "$MISS_NOTES" 2>/dev/null; then
+      printf 'rv-c tests: observe-all must note an overruled stop\n' >&2
+      exit 1
+    fi
+    printf '{"guard":{"mode":"observe"}}' > "$OBSERVE_CONFIG"
+    printf 'rv-c observe-all: live rvd deny, allow, hang and drop passed\n'
+
     rm -f "$PROBE/rvd" "$OUT/not-the-sibling"
     DOWN_ENV=("${LINUX_DOWN_ENV[@]}")
     printf 'rv-c daemon-down fallback: Linux socket classification passed\n'

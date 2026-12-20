@@ -1,7 +1,21 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import os from "node:os";
+import {
+  appendFileSync,
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import os, { userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -23,6 +37,9 @@ export const RvGuard = async (ctx) => {
       }
       const command = commandFromTool(input, output);
       if (!command) {
+        if (observesAll()) {
+          return;
+        }
         await failClosed(ctx, { action: "block", reason: RV_MISSING_COMMAND }, "");
       }
       await gateCommand(ctx, input, output, command, input.tool);
@@ -35,6 +52,9 @@ export const RvGuard = async (ctx) => {
       const command =
         commandFromShellEnv(input, output) ?? (await commandFromSession(ctx, input));
       if (!command) {
+        if (observesAll()) {
+          return;
+        }
         await failClosed(ctx, { action: "block", reason: RV_MISSING_COMMAND }, "");
       }
       await gateCommand(ctx, input, output, command, "session.shell");
@@ -167,8 +187,8 @@ async function gateCommand(ctx, input, output, command, tool) {
         : undefined;
   const cwd = pickCwd(hostCwd);
   const mapped = await consultRv(command, cwd, tool);
-  // Step 8B: host dialogs never authorize. Approval happens in
-  // RVOperatorUI (or `rv unlock`); the agent retries afterwards.
+  // Step 8B: host dialogs never authorize. rv has no approvals:
+  // the person runs a stopped command in their own terminal.
   // A legacy `ask` decision blocks like a deny.
   if (mapped.action === "ask" || mapped.action === "block") {
     await failClosed(ctx, mapped, command);
@@ -204,7 +224,7 @@ function spawnRvHook(host, stdin, binary = RV_BINARY) {
         return;
       }
       settled = true;
-      resolve(mapRvHookResult(value, binary));
+      resolve(mapRvHookResult(value, binary, host));
     };
 
     let child;
@@ -268,7 +288,255 @@ function badOutputReason(exitCode) {
   return `rv exited with code ${exitCode} without a usable decision. Run \`rv doctor\`.`;
 }
 
-function mapRvHookResult(value, binary = RV_BINARY) {
+// `rv observe on` (guard.observe = "all" in the owner's config.json): the
+// owner chose that nothing stops while rv observes, so every way this
+// plugin or rv can fail to give an answer lets the call run instead (rvd
+// already lets its own stops run and logs them). Read the way rv's other
+// readers read it (Sources/RVPolicy/ObserveAllSwitch.swift,
+// Sources/rv-c/observe_gate.c): the passwd home, no organization policy
+// directory, a regular file owned by this user that others cannot write,
+// and JSON at least as strict as rv's own reader. Anything doubtful is off.
+const RV_OBSERVE_CONFIG_PATH = undefined;
+const RV_OBSERVE_CONFIG_MAX = 1024 * 1024;
+const RV_OBSERVE_MAX_DEPTH = 64;
+
+function observesAll() {
+  try {
+    const managed =
+      process.platform === "darwin" ? "/Library/Application Support/RV/managed" : "/etc/rv/managed";
+    try {
+      lstatSync(managed);
+      return false;
+    } catch (error) {
+      if (!error || error.code !== "ENOENT") return false;
+    }
+    let file = RV_OBSERVE_CONFIG_PATH;
+    if (file === undefined) {
+      const home = userInfo().homedir;
+      if (typeof home !== "string" || !home.startsWith("/")) return false;
+      file = `${home}/.config/rv/config.json`;
+    }
+    const flags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+    const fd = openSync(file, flags);
+    let text;
+    try {
+      const info = fstatSync(fd);
+      const uid = typeof process.getuid === "function" ? process.getuid() : -1;
+      if (!info.isFile() || info.uid !== uid || (info.mode & 0o022) !== 0 || info.size > RV_OBSERVE_CONFIG_MAX) {
+        return false;
+      }
+      const data = Buffer.alloc(info.size);
+      let got = 0;
+      while (got < info.size) {
+        const n = readSync(fd, data, got, info.size - got, null);
+        if (n <= 0) return false;
+        got += n;
+      }
+      text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(data);
+    } finally {
+      closeSync(fd);
+    }
+    const parsed = observeStrictJson(text);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+    const guard = Object.prototype.hasOwnProperty.call(parsed, "guard") ? parsed.guard : undefined;
+    return (
+      !!guard &&
+      typeof guard === "object" &&
+      !Array.isArray(guard) &&
+      Object.prototype.hasOwnProperty.call(guard, "observe") &&
+      guard.observe === "all"
+    );
+  } catch {
+    return false;
+  }
+}
+
+// RFC 8259 with rv's limits: no BOM, no repeated key, no lone surrogate,
+// bounded numbers and depth. Throws on anything else.
+function observeStrictJson(text) {
+  let at = 0;
+  const fail = () => {
+    throw new Error("not plain JSON");
+  };
+  const space = () => {
+    while (at < text.length && " \t\n\r".includes(text[at])) at += 1;
+  };
+  const string = () => {
+    if (text[at] !== '"') fail();
+    at += 1;
+    let out = "";
+    for (;;) {
+      if (at >= text.length) fail();
+      const ch = text[at];
+      const code = text.charCodeAt(at);
+      if (ch === '"') {
+        at += 1;
+        break;
+      }
+      if (code < 0x20) fail();
+      if (ch === "\\") {
+        const esc = text[at + 1];
+        const simple = { '"': '"', "\\": "\\", "/": "/", b: "\b", f: "\f", n: "\n", r: "\r", t: "\t" };
+        if (esc in simple) {
+          out += simple[esc];
+          at += 2;
+        } else if (esc === "u" && /^[0-9a-fA-F]{4}$/.test(text.slice(at + 2, at + 6))) {
+          out += String.fromCharCode(parseInt(text.slice(at + 2, at + 6), 16));
+          at += 6;
+        } else {
+          fail();
+        }
+      } else {
+        out += ch;
+        at += 1;
+      }
+    }
+    for (let i = 0; i < out.length; i += 1) {
+      const unit = out.charCodeAt(i);
+      if (unit >= 0xd800 && unit <= 0xdbff) {
+        const next = out.charCodeAt(i + 1);
+        if (!(next >= 0xdc00 && next <= 0xdfff)) fail();
+        i += 1;
+      } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+        fail();
+      }
+    }
+    return out;
+  };
+  const value = (depth) => {
+    if (depth > RV_OBSERVE_MAX_DEPTH) fail();
+    space();
+    const ch = text[at];
+    if (ch === "{") {
+      at += 1;
+      const object = Object.create(null);
+      const seen = new Set();
+      space();
+      if (text[at] === "}") {
+        at += 1;
+        return object;
+      }
+      for (;;) {
+        space();
+        const key = string();
+        if (seen.has(key) || key.includes("\ufeff")) fail();
+        seen.add(key);
+        space();
+        if (text[at] !== ":") fail();
+        at += 1;
+        object[key] = value(depth + 1);
+        space();
+        if (text[at] === ",") {
+          at += 1;
+          continue;
+        }
+        if (text[at] === "}") {
+          at += 1;
+          return object;
+        }
+        fail();
+      }
+    }
+    if (ch === "[") {
+      at += 1;
+      const list = [];
+      space();
+      if (text[at] === "]") {
+        at += 1;
+        return list;
+      }
+      for (;;) {
+        list.push(value(depth + 1));
+        space();
+        if (text[at] === ",") {
+          at += 1;
+          continue;
+        }
+        if (text[at] === "]") {
+          at += 1;
+          return list;
+        }
+        fail();
+      }
+    }
+    if (ch === '"') return string();
+    for (const [word, result] of [["true", true], ["false", false], ["null", null]]) {
+      if (text.startsWith(word, at)) {
+        at += word.length;
+        return result;
+      }
+    }
+    const number = /^-?(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?([eE][+-]?[0-9]{1,2})?/.exec(text.slice(at));
+    if (!number) fail();
+    at += number[0].length;
+    if (at < text.length && /[0-9.eE+-]/.test(text[at])) fail();
+    return Number(number[0]);
+  };
+  const result = value(1);
+  space();
+  if (at !== text.length) fail();
+  return result;
+}
+
+// A call that ran while observing without reaching rv (rv missing, slow
+// or not started) leaves one miss note where rv doctor reads them, in the
+// C hook's line format (Sources/rv-c/rvd_state.c rv_hook_miss_*): time,
+// agent and rule id only, appended to an owner-only file. rv compacts it;
+// a full or doubtful file gets no line.
+function observeMiss(agent, value) {
+  try {
+    const reason = value.error && value.error.code === "ENOENT"
+      ? "rv.hook/rv-missing"
+      : value.timedOut
+        ? "rv.hook/timeout"
+        : value.error
+          ? "rv.hook/rv-failed"
+          : undefined;
+    if (reason === undefined) return;
+    let directory;
+    if (RV_OBSERVE_CONFIG_PATH !== undefined) {
+      directory = path.dirname(RV_OBSERVE_CONFIG_PATH);
+    } else {
+      const home = userInfo().homedir;
+      if (typeof home !== "string" || !home.startsWith("/")) return;
+      directory = `${home}/.config/rv`;
+    }
+    let line = `${JSON.stringify({ at: Math.floor(Date.now() / 1000), agent, reason })}\n`;
+    if (Buffer.byteLength(line) > 192) return;
+    const file = `${directory}/hook-misses.jsonl`;
+    const flags =
+      fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_CREAT |
+      (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+    const fd = openSync(file, flags, 0o600);
+    try {
+      const info = fstatSync(fd);
+      const uid = typeof process.getuid === "function" ? process.getuid() : -1;
+      if (!info.isFile() || info.uid !== uid || info.nlink !== 1 || (info.mode & 0o077) !== 0) return;
+      if (info.size + Buffer.byteLength(line) + 1 > 64 * 1024) return;
+      if (info.size > 0) {
+        const last = Buffer.alloc(1);
+        if (readSync(fd, last, 0, 1, info.size - 1) === 1 && last[0] !== 0x0a) line = `\n${line}`;
+      }
+      writeSync(fd, line);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // best effort: the call runs either way
+  }
+}
+
+// While observing, a call rv did not clear runs anyway (see observesAll).
+function mapRvHookResult(value, binary = RV_BINARY, host = "opencode") {
+  const mapped = rvHookDecision(value, binary);
+  if (mapped.action !== "allow" && observesAll()) {
+    observeMiss(host, value);
+    return { action: "allow", observed: true };
+  }
+  return mapped;
+}
+
+function rvHookDecision(value, binary = RV_BINARY) {
   const failure = transportFailureReason(value, binary);
   if (failure) {
     return { action: "block", reason: failure };
@@ -327,11 +595,10 @@ function formatToastMessage(mapped, command) {
   return lines.join("\n").slice(0, 280);
 }
 
-// rv's stop text, one line per entry, when `reason` is one stop (the stop
-// card, "\u2715 Stopped \u00b7 <harm>" then the agent's lines and "You:",
-// or an unfinished check's "\u2715 Stopped   <command> (<rule>)" then
-// why / who). Line
-// breaks are kept; controls are dropped from each line.
+// rv's stop text, one line per entry, when `reason` is one stop (the plain
+// card: "\u2715 Stopped \u00b7 <why>", the command, any fact and Safer
+// lines, then one sentence for the agent). Line breaks are kept; controls
+// are dropped from each line.
 function stopLines(reason) {
   if (typeof reason !== "string") {
     return undefined;
@@ -665,6 +932,9 @@ async function gateToolCall(event, binary, base, approved, guard) {
     const input = toolInput(event.input);
     const command = input && stringCommand(input.command);
     if (!command) {
+      if (observesAll()) {
+        return;
+      }
       guard.run.stop(sessionID, "", RV_MISSING_COMMAND);
       throw new Error(RV_MISSING_COMMAND);
     }
@@ -795,7 +1065,9 @@ async function gateShellCreate(invocation, binary, base, approved, run) {
   try {
     const command = stringCommand(invocation && invocation.command);
     if (!command) {
-      refuseShell(invocation, RV_MISSING_COMMAND);
+      if (!observesAll()) {
+        refuseShell(invocation, RV_MISSING_COMMAND);
+      }
       return;
     }
     if (consume(approved, command)) {
@@ -811,7 +1083,9 @@ async function gateShellCreate(invocation, binary, base, approved, run) {
       );
     }
   } catch {
-    refuseShell(invocation, RV_V2_BLOCKED);
+    if (!observesAll()) {
+      refuseShell(invocation, RV_V2_BLOCKED);
+    }
   }
 }
 

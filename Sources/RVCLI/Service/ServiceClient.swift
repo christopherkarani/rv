@@ -399,6 +399,9 @@ public struct ServiceClient: Sendable {
     /// a launchd cold spawn) plus hookEvaluate (8000 ms; rvd enforces its
     /// own shorter deadline). Mirrors the C client's per-exchange budgets.
     static let hookEvaluateTimeoutMs = 14_000
+    /// Under `rv observe on` a call rvd cannot answer runs anyway, so the
+    /// hook waits less (the C client: 1000 ms hellos, 2500 ms evaluate).
+    static let observeAllTimeoutMs = 4_500
     /// macOS: a person answers rvd's Touch ID prompt, which rvd closes after
     /// `OwnerPresence.defaultPromptTimeout` (60 s); this waits past that so
     /// rvd's answer arrives first. Linux: a wrong password costs pam_unix's
@@ -413,7 +416,8 @@ public struct ServiceClient: Sendable {
             stdin: stdin,
             whenDown: HookWhenDown(environmentValue: CLIProcess.environment()[HookWhenDown.environmentKey]),
             ownerObserves: HookObserveFallback.live,
-            rvdStateAllowsObserve: HookObserveFallback.rvdStateAllowsObserve
+            rvdStateAllowsObserve: HookObserveFallback.rvdStateAllowsObserve,
+            observesAll: HookObserveAll.live() && HookProofWire.marker(in: stdin) == nil
         )
     }
 
@@ -431,11 +435,28 @@ public struct ServiceClient: Sendable {
         stdin: String,
         whenDown: HookWhenDown,
         ownerObserves: @Sendable (HookHost) -> Bool = { _ in false },
-        rvdStateAllowsObserve: @Sendable () -> Bool = { true }
+        rvdStateAllowsObserve: @Sendable () -> Bool = { true },
+        observesAll: Bool = false
     ) async -> HookWire {
         let started = ContinuousClock.now
         let missNotes = self.missNotes
+        func note(_ reason: String) {
+            let waited = started.duration(to: .now).components
+            missNotes?(HookMissNote(
+                at: Int64(Date().timeIntervalSince1970), agent: host.rawValue, reason: reason,
+                waitedMs: waited.seconds * 1000 + waited.attoseconds / 1_000_000_000_000_000))
+        }
+        // `rv observe on` (`HookObserveAll`): nothing stops, every miss is noted.
+        func delivered(_ wire: HookWire) -> HookWire {
+            guard observesAll, HookObserveAll.stops(wire) else { return wire }
+            note(HookMissNote.observeRan)
+            return HookObserveAll.allow(host: host, rvdAnswered: true)
+        }
         func unavailable(_ failure: HookDaemonFailure) -> HookWire {
+            if observesAll {
+                note(HookDaemonFallback.rule(for: failure))
+                return HookObserveAll.allow(host: host, rvdAnswered: false)
+            }
             // Only an absent daemon; an explicit RV_HOOK_WHEN_DOWN=deny wins.
             guard whenDown != .deny, failure == .unreachable, ownerObserves(host) else {
                 return noted(failure, observes: false)
@@ -472,7 +493,7 @@ public struct ServiceClient: Sendable {
                     )
                 ),
                 using: transport,
-                timeoutMs: Self.hookEvaluateTimeoutMs,
+                timeoutMs: observesAll ? Self.observeAllTimeoutMs : Self.hookEvaluateTimeoutMs,
                 hookConsult: true
             )
             switch EvaluationRoute.path(for: .reply(
@@ -480,7 +501,7 @@ public struct ServiceClient: Sendable {
                 advertisedServiceSemver: reply.serviceSemver
             )) {
             case .service:
-                return HookWire(stdout: reply.stdout, exitCode: reply.exitCode, stderr: reply.stderr)
+                return delivered(HookWire(stdout: reply.stdout, exitCode: reply.exitCode, stderr: reply.stderr))
             case .inProcess:
                 transport.invalidate()
                 return unavailable(.protocol)

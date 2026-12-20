@@ -89,28 +89,38 @@ public enum BoxVMMemory {
     /// the receipt can say what stopping it gave back: once the VM stops,
     /// there is nothing left to read.
     public final class Sampler: Sendable {
-        private let state = Mutex<(last: Int?, stopped: Bool)>((nil, false))
+        private let project: String
+        private let state = Mutex<(most: Int?, stopped: Bool)>((nil, false))
 
-        public init(project: String, every seconds: Double = 15) {
+        /// Reads every second for the first `quickSeconds` (a short run
+        /// still gets readings once the VM is up, not only while it boots),
+        /// then every `seconds`.
+        public init(project: String, every seconds: Double = 15, quickSeconds: Double = 30) {
+            self.project = project
+            let began = Date()
             let thread = Thread { [self] in
                 while state.withLock({ $0.stopped }) == false {
-                    let now = BoxVMMemory.inUse(project: project)
-                    if let now { state.withLock { $0.last = now } }
-                    // Every second until the VM is up, so a short run still
-                    // gets a reading; then every `seconds`.
-                    let read = state.withLock { $0.last != nil }
-                    Thread.sleep(forTimeInterval: read ? seconds : 1)
+                    note(BoxVMMemory.inUse(project: project))
+                    Thread.sleep(forTimeInterval: Date().timeIntervalSince(began) < quickSeconds ? 1 : seconds)
                 }
             }
             thread.name = "rv-box-memory"
             thread.start()
         }
 
-        /// The last reading; the sampling stops.
+        private func note(_ reading: Int?) {
+            guard let reading else { return }
+            state.withLock { $0.most = max($0.most ?? 0, reading) }
+        }
+
+        /// The most the VM held: one last reading if it still runs, then
+        /// the sampling stops. A VM's memory never goes back to macOS while
+        /// it runs, so its largest reading is what stopping it gives back.
         public func finish() -> Int? {
-            state.withLock { state in
+            note(BoxVMMemory.inUse(project: project))
+            return state.withLock { state in
                 state.stopped = true
-                return state.last
+                return state.most
             }
         }
     }

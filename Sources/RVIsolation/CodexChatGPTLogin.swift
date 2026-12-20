@@ -255,7 +255,7 @@ public enum CodexChatGPTLogin {
     }
 
     /// `rv-stand-in`, base64url: a signature segment that is not a signature.
-    static let placeholderSignature = "cnYtc3RhbmQtaW4"
+    static let placeholderSignature = BoxHomeStage.codexStandInSignature
 
     static func base64URL(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
@@ -272,5 +272,15 @@ public enum CodexChatGPTLogin {
     static func safeClaim(_ text: String) -> Bool {
         (1...128).contains(text.utf8.count)
             && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95 }
+    }
+}
+
+extension OAuthSource {
+    /// rv's own ChatGPT sign-in (`rv auth codex login`): Codex's client, its
+    /// token endpoint and rv's own refresh-token item. rv ran that sign-in in
+    /// its own folder, so no other app holds this grant.
+    var isRvsOwnGrant: Bool {
+        refreshToken == CodexChatGPTLogin.refreshItem && clientID == CodexChatGPTLogin.clientID
+            && tokenURL == CodexChatGPTLogin.tokenURL
     }
 }

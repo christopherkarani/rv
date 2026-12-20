@@ -14,6 +14,8 @@ import RVTerm
 enum TermBox {
     /// How often a running box is asked, at most.
     static let askEvery: TimeInterval = 3
+    /// How often boxes are asked when no agent in them is working.
+    static let askQuiet: TimeInterval = 20
 
     /// The box a run's project belongs to, when its holder answers.
     static func target(project: String) -> (project: String, id: BoxProjectID)? {

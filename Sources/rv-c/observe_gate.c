@@ -37,33 +37,60 @@ static char *read_exact(int fd, size_t size) {
     return buf;
 }
 
-int rv_observe_gate_applies(const char *config_path, const char *managed_dir, const char *host) {
+/* The owner's config.json bytes (caller frees), or NULL unless every
+ * check in observe_gate.h holds. *size is set on success. */
+static char *read_owner_config(const char *config_path, const char *managed_dir, size_t *size) {
     struct stat st;
     int fd;
     char *json;
-    int observes;
-    if (config_path == NULL || managed_dir == NULL || host == NULL) {
-        return 0;
+    if (config_path == NULL || managed_dir == NULL) {
+        return NULL;
     }
     if (lstat(managed_dir, &st) == 0 || errno != ENOENT) {
-        return 0;
+        return NULL;
     }
     fd = open(config_path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
     if (fd < 0) {
-        return 0;
+        return NULL;
     }
     if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != getuid()
         || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0
         || st.st_size < 0 || st.st_size > RV_OBSERVE_CONFIG_MAX) {
         close(fd);
-        return 0;
+        return NULL;
     }
     json = read_exact(fd, (size_t)st.st_size);
     close(fd);
+    if (json != NULL) {
+        *size = (size_t)st.st_size;
+    }
+    return json;
+}
+
+int rv_observe_gate_applies(const char *config_path, const char *managed_dir, const char *host) {
+    size_t size = 0;
+    char *json;
+    int observes;
+    if (host == NULL) {
+        return 0;
+    }
+    json = read_owner_config(config_path, managed_dir, &size);
     if (json == NULL) {
         return 0;
     }
-    observes = rv_guard_config_observes(json, (size_t)st.st_size, host);
+    observes = rv_guard_config_observes(json, size, host);
     free(json);
     return observes;
+}
+
+int rv_observe_all_gate_applies(const char *config_path, const char *managed_dir) {
+    size_t size = 0;
+    char *json = read_owner_config(config_path, managed_dir, &size);
+    int all;
+    if (json == NULL) {
+        return 0;
+    }
+    all = rv_guard_config_observes_all(json, size);
+    free(json);
+    return all;
 }

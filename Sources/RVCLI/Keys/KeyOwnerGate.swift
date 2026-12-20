@@ -47,7 +47,7 @@ struct KeyOwnerSteps {
         do {
             authorization = try await confirmOwner(UserPresence.ownerSummary(summary))
         } catch {
-            CommandContext.writeStderr("\(error)\n")
+            CommandContext.writeStderr(OwnerConfirmation.refusalText(error))
             return .declined
         }
         if let approved = style.approvedLine { CommandContext.writeStdout(approved) }

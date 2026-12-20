@@ -3,6 +3,7 @@ import Foundation
 import RVDomain
 import RVIsolation
 import RVPolicy
+import RVPresentation
 import RVTheme
 import RVUndo
 
@@ -32,7 +33,7 @@ struct Undo: AsyncParsableCommand {
 
     func run() async throws {
         let probe = ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)
-        let palette = Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
+        let palette = probe.palette(mode: .pretty)
         guard let home = CLIProcess.home() else { try CommandContext.failHomeMissing(command: "undo") }
         // An agent works in a box here: undo rewinds its turns, in the box.
         let chosenSeat: String?
@@ -77,13 +78,19 @@ struct Undo: AsyncParsableCommand {
         let screen = UndoScreen(palette: palette, home: home.rawValue)
         if list {
             screen.list(copies).forEach { print($0) }
-            if copies.isEmpty { throw ExitCode(2) }
+            return
+        }
+        // Several moments, a person at a terminal: they pick one (the
+        // picker's Enter replaces the y/N question; Esc changes nothing).
+        if id == nil, copies.count > 1, InkPicker.available(environment: CLIProcess.environment()) {
+            try pickAndRestore(copies, store: store, screen: screen, repository: repository, now: now, palette: palette)
             return
         }
         let picked = id.map { wanted in copies.first { $0.id == wanted } } ?? copies.first
         guard let manifest = picked else {
+            // Nothing to do is not a failure (ExitStatus.ok).
             screen.none(repository: repository).forEach { print($0) }
-            throw ExitCode(2)
+            return
         }
         let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
         if manifest.kind == .outside {
@@ -95,7 +102,7 @@ struct Undo: AsyncParsableCommand {
         screen.summary(manifest).forEach { print($0) }
         guard manifest.kind != .skipped else { throw ExitCode(1) }
         guard allowsInteractiveAllowOnce(tty), let repository else {
-            screen.needsTerminal().forEach { print($0) }
+            screen.needsTerminal(others: id == nil ? copies : []).forEach { print($0) }
             throw ExitCode(1)
         }
         print(screen.question(repository: repository), terminator: "")
@@ -105,6 +112,11 @@ struct Undo: AsyncParsableCommand {
             print("  Nothing changed.")
             return
         }
+        try Self.restore(manifest, store: store, repository: repository, screen: screen)
+    }
+
+    /// Puts `manifest` back into `repository` and says so.
+    static func restore(_ manifest: UndoManifest, store: UndoStore, repository: String, screen: UndoScreen) throws {
         let restoring = ContinuousClock.now
         do throws(UndoRestoreRefusal) {
             let outcome = try UndoRestore.restore(manifest, from: store, into: repository, now: manifest.createdAt)
@@ -115,6 +127,33 @@ struct Undo: AsyncParsableCommand {
             print("\(screen.ink.stopped) \(UndoText.plain(error.note))")
             throw ExitCode(1)
         }
+    }
+
+    /// `rv undo` with several moments kept, at a terminal with a person:
+    /// the picker, the files that come back under it, Enter rewinds.
+    private func pickAndRestore(
+        _ copies: [UndoManifest], store: UndoStore, screen: UndoScreen, repository: String?, now: Date, palette: Palette
+    ) throws {
+        let ink = screen.ink
+        let width = min(80, terminalColumns(isTerminal: true))
+        print(screen.pickerHeader(width: width))
+        print("")
+        guard let index = InkPicker(ink: ink).run(screen.pickerItems(copies, now: now)) else {
+            print("  Nothing changed.")
+            return
+        }
+        let manifest = copies[index]
+        if manifest.kind == .outside {
+            try UndoOutsideFlow.run(manifest, store: store, screen: screen, palette: palette, now: now, terminal: true)
+            return
+        }
+        guard manifest.kind != .skipped, let repository else {
+            screen.summary(manifest).forEach { print($0) }
+            throw ExitCode(1)
+        }
+        try Self.restore(manifest, store: store, repository: repository, screen: screen)
+        print("")
+        print(ink.hint("See what came back:", command: "git status"))
     }
 }
 
@@ -130,10 +169,6 @@ struct UndoScreen {
     var timeZone: TimeZone = .current
 
     var ink: Ink { Ink(palette) }
-
-    func paint(_ text: String, _ ink: String) -> String {
-        palette.colorsEnabled ? ink + text + palette.reset : text
-    }
 
     /// `~/code/app` for a path under home.
     func shown(_ path: String) -> String {
@@ -155,7 +190,7 @@ struct UndoScreen {
     /// lines are unknown (git copies, clones).
     static func amount(_ tally: UndoTally) -> String {
         let files = tally.files == 1 ? "1 file" : "\(TryScreen.grouped(tally.files)) files"
-        if let lines = tally.lines, lines > 0 { return "\(files) · \(TryScreen.grouped(lines)) lines" }
+        if let lines = tally.lines, lines > 0 { return "\(files) · \(lines == 1 ? "1 line" : "\(TryScreen.grouped(lines)) lines")" }
         if tally.bytes > 0 { return "\(files) · \(UndoSize.words(tally.bytes))" }
         return files
     }
@@ -166,26 +201,26 @@ struct UndoScreen {
     private func plain(_ text: String) -> String { UndoText.plain(text) }
 
     func summary(_ manifest: UndoManifest) -> [String] {
-        let head = "  \(paint(clock(manifest.createdAt), palette.muted))  \(plain(manifest.host))  \(plain(manifest.command))   "
-            + paint(manifest.reason.rawValue, palette.muted)
+        let head = "  \(ink.detail(clock(manifest.createdAt)))  \(plain(manifest.host))  \(plain(manifest.command))   "
+            + ink.detail(manifest.reason.rawValue)
         var lines = ["", head]
         let indent = "         "
         switch manifest.kind {
         case .skipped:
-            lines.append(indent + "\(paint(Glyph.rv.rawValue, palette.heading)) rv kept no copy.")
+            lines.append(indent + "\(ink.name(Glyph.rv.rawValue)) rv kept no copy.")
         case .git where manifest.tally.files == 0:
             let head = manifest.git.map { plain(String($0.head.prefix(7))) } ?? ""
-            lines.append(indent + "\(paint(Glyph.rv.rawValue, palette.heading)) rv kept a copy first: HEAD at \(head)")
+            lines.append(indent + "\(ink.name(Glyph.rv.rawValue)) rv kept a copy first: HEAD at \(head)")
         case .git, .files, .outside:
-            lines.append(indent + "\(paint(Glyph.rv.rawValue, palette.heading)) rv kept a copy first: \(Self.amount(manifest.tally))")
+            lines.append(indent + "\(ink.name(Glyph.rv.rawValue)) rv kept a copy first: \(Self.amount(manifest.tally))")
         }
-        lines += manifest.notes.map { indent + paint(plain($0), palette.muted) }
+        lines += manifest.notes.map { indent + ink.detail(plain($0)) }
         lines.append("")
         return lines
     }
 
     func question(repository: String) -> String {
-        "  Restore into \(shown(repository))?  \(paint("[y/N]", palette.muted)) "
+        "  Restore into \(shown(repository))?  \(ink.detail("[y/N]")) "
     }
 
     /// `✓ Back, 14 files. Nothing was overwritten. [0.3s]`
@@ -211,8 +246,8 @@ struct UndoScreen {
     func list(_ copies: [UndoManifest]) -> [String] {
         guard copies.isEmpty == false else { return none(repository: nil) }
         return copies.map { manifest in
-            "  \(paint(clock(manifest.createdAt), palette.muted))  \(plain(manifest.host))  \(plain(manifest.command))   "
-                + paint(manifest.kind == .skipped ? "no copy" : Self.amount(manifest.tally), palette.muted)
+            "  \(ink.detail(clock(manifest.createdAt)))  \(plain(manifest.host))  \(plain(manifest.command))   "
+                + ink.detail(manifest.kind == .skipped ? "no copy" : Self.amount(manifest.tally))
                 + "   \(plain(manifest.id))"
         }
     }
@@ -223,10 +258,61 @@ struct UndoScreen {
         return [ink.rv("undo") + ink.detail(" nothing kept \(place) in the last 7 days")]
     }
 
-    func needsTerminal() -> [String] {
-        [
-            "Restoring is the person's call, at a terminal.",
-            ink.hint("", command: CommandVocabulary.Command.undo.invocation),
+    /// Off a terminal: never a question. With `others` (several moments
+    /// kept) the list, then the exact command that restores one.
+    func needsTerminal(others: [UndoManifest] = []) -> [String] {
+        let undo = CommandVocabulary.Command.undo.invocation
+        guard others.count > 1, let newest = others.first else {
+            return ["Restoring is the person's call, at a terminal.", ink.hint("", command: undo)]
+        }
+        return ["Restoring is the person's call, at a terminal.", ""] + list(others) + [
+            "",
+            ink.hint("Restore one, in your terminal:", command: "\(undo) \(plain(newest.id))"),
         ]
+    }
+
+    /// ` rv  undo  pick a moment            ↑↓ move  ⏎ rewind  esc`.
+    func pickerHeader(width: Int) -> String {
+        ink.header(CommandVocabulary.Command.undo.rawValue, note: "pick a moment", right: "↑↓ move  ⏎ rewind  esc", width: width)
+    }
+
+    /// `4m   claude   rm -rf src/legacy   12 files`, and under the list the
+    /// files that come back.
+    func pickerItems(_ copies: [UndoManifest], now: Date) -> [InkPicker.Item] {
+        let ages = copies.map { StatusViewModel.age(from: $0.createdAt, to: now) }
+        let hosts = copies.map { plain($0.host) }
+        let commands = copies.map { TuneScreen.clipped(plain($0.command), to: 40) }
+        let ageWidth = (ages.map(\.count).max() ?? 0) + 3
+        let hostWidth = (hosts.map(\.count).max() ?? 0) + 3
+        let commandWidth = (commands.map(\.count).max() ?? 0) + 3
+        return copies.indices.map { index in
+            let manifest = copies[index]
+            let amount = manifest.kind == .skipped ? "no copy" : Self.amount(manifest.tally)
+            let row = ink.detail(pad(ages[index], ageWidth)) + pad(hosts[index], hostWidth)
+                + pad(commands[index], commandWidth) + ink.detail(amount)
+            return InkPicker.Item(
+                row: row, search: "\(manifest.host) \(manifest.command)", preview: preview(manifest))
+        }
+    }
+
+    /// The files that come back, a few at most.
+    func preview(_ manifest: UndoManifest) -> [String] {
+        switch manifest.kind {
+        case .skipped:
+            return manifest.notes.prefix(2).map { "  " + ink.detail(plain($0)) }
+        case .git where manifest.paths.isEmpty:
+            let head = manifest.git.map { plain(String($0.head.prefix(7))) } ?? ""
+            return ["  \(ink.mark(.kept)) " + ink.detail("HEAD at \(head), on a new branch")]
+        case .git, .files, .outside:
+            let shown = manifest.paths.prefix(Self.previewFiles).map { "  \(ink.mark(.kept)) \(shown(plain($0)))" }
+            let more = manifest.paths.count - shown.count
+            return shown + (more > 0 ? ["  " + ink.detail("+ \(more) more")] : [])
+        }
+    }
+
+    static let previewFiles = 6
+
+    private func pad(_ text: String, _ width: Int) -> String {
+        text.count >= width ? text + " " : text + String(repeating: " ", count: width - text.count)
     }
 }

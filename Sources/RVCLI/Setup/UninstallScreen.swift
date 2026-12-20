@@ -156,7 +156,7 @@ struct UninstallScreen: UninstallPhases {
         let words = removed.isEmpty
             ? "No agent had rv's hook"
             : "Took rv off \(SetupScreenWords.commaNames(Array(removed)))"
-        steps.finish(minimum: Self.minimumNs) { .done(words, detail: Ink.timing($0)) }
+        steps.finish(minimum: Self.minimumNs) { .done(words, detail: Ink.worthTiming($0)) }
     }
 
     mutating func serviceStarting() {
@@ -169,7 +169,7 @@ struct UninstallScreen: UninstallPhases {
             return
         }
         let words = judge ? "Stopped rvd and the judge" : "Stopped rvd"
-        steps.finish(minimum: Self.minimumNs) { .done(words, detail: Ink.timing($0)) }
+        steps.finish(minimum: Self.minimumNs) { .done(words, detail: Ink.worthTiming($0)) }
     }
 
     mutating func removingStarting() {
@@ -178,7 +178,7 @@ struct UninstallScreen: UninstallPhases {
 
     mutating func removed(bin: String, pathLines: [String], keptPathLines: [String], home: String) {
         let shown = SetupScreenWords.tilde(bin, home: home)
-        steps.finish(minimum: Self.minimumNs) { .done("Removed rv from \(shown)", detail: Ink.timing($0)) }
+        steps.finish(minimum: Self.minimumNs) { .done("Removed rv from \(shown)", detail: Ink.worthTiming($0)) }
         for file in pathLines {
             steps.detail("and its PATH line in \(SetupScreenWords.tilde(file, home: home))")
         }
@@ -204,10 +204,10 @@ struct UninstallScreen: UninstallPhases {
     mutating func goodbye(purged: Bool, seconds: Double, hadKept: Bool) {
         steps.line()
         if purged {
-            steps.line("\(ink.done) rv is gone, with everything it kept. \(ink.detail(Ink.timing(seconds)))")
+            steps.line("\(ink.done) rv is gone, with everything it kept.\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
             steps.detail("Your agents run unguarded now.")
         } else {
-            steps.line("\(ink.done) rv is gone. Your agents run unguarded now. \(ink.detail(Ink.timing(seconds)))")
+            steps.line("\(ink.done) rv is gone. Your agents run unguarded now.\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
         }
         steps.line()
         if purged == false || hadKept == false {

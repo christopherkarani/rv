@@ -406,7 +406,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             mint: BoxMaskMint.forProject(directory.rawValue, configDirectory: reviewConfigDirectory))
         {
         case .failure(let refusal):
-            StderrWriter.write(Data(("rv: " + refusal.message + "\n").utf8))
+            StderrWriter.write(Data(("rv stopped the box from starting: " + refusal.message + "\n").utf8))
             // The refusal is the answer, whatever closing the unused box says.
             _ = supervisor.finish(publish: false)
             return .failure(.apply(.resourceStagingFailed(refusal.message)))
@@ -1574,6 +1574,10 @@ final class WorkspaceSessionSupervisor: Sendable {
             upload: uploadMeter,
             allowed: EgressAllowedAudit(workspace: id.rawValue.uuidString, runtime: session.rawValue.uuidString)
         )
+        // At today's budget line (`rv budget`), the box's next model call is refused.
+        if let line = SpendLine.live() {
+            proxy.refuseModelCalls(when: line.isSpent)
+        }
         switch proxy.start(preferring: port) {
         case .success(let port):
             return RuntimeEgress(proxy: proxy, credential: credential, port: port)
@@ -1581,7 +1585,7 @@ final class WorkspaceSessionSupervisor: Sendable {
             // Fail closed (no proxy, no route out), but say so: without
             // this line a bind failure is indistinguishable from any
             // other "contained agent has no network" cause.
-            complain("rv: egress proxy unavailable: \(error)")
+            complain("rv's egress proxy is unavailable, so the box has no network: \(error)")
             return RuntimeEgress(proxy: proxy, credential: credential, port: nil)
         }
     }

@@ -231,20 +231,27 @@ package struct BoxSeatRoster: Codable, Equatable, Sendable {
     package var schema: Int = 1
     package var holderPID: Int32
     package var seats: [Seat]
+    /// When the box's VM began resting (``BoxRest``), seconds since 1970;
+    /// nil while it is awake. Older holders never write it.
+    package var restingSince: Double? = nil
 
-    package init(holderPID: Int32, seats: [Seat]) {
+    package init(holderPID: Int32, seats: [Seat], restingSince: Double? = nil) {
         self.holderPID = holderPID
         self.seats = seats
+        self.restingSince = restingSince
     }
 
     /// The holder's sessions as seats, by ordinal. `branches` maps a
     /// session id to the branch its worktree is on.
-    package static func of(_ holder: BoxWarmHolder, branches: [Int: String], holderPID: Int32) -> BoxSeatRoster {
+    package static func of(
+        _ holder: BoxWarmHolder, branches: [Int: String], holderPID: Int32, restingSince: Double? = nil
+    ) -> BoxSeatRoster {
         BoxSeatRoster(
             holderPID: holderPID,
             seats: holder.sessions.sorted { $0.ordinal < $1.ordinal }.map {
                 Seat(agent: $0.agent, ordinal: $0.ordinal, branch: branches[$0.id], detached: $0.detached)
-            })
+            },
+            restingSince: restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil })
     }
 
     /// Only the seats whose names rv would have made; nil for another schema.
@@ -257,7 +264,8 @@ package struct BoxSeatRoster: Codable, Equatable, Sendable {
             guard let branch = seat.branch else { return true }
             return BoxAgentSeat.isSeatBranch(branch)
         }
-        return BoxSeatRoster(holderPID: holderPID, seats: kept)
+        let since = restingSince.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        return BoxSeatRoster(holderPID: holderPID, seats: kept, restingSince: kept.isEmpty ? nil : since)
     }
 }
 
@@ -275,6 +283,11 @@ package enum BoxSeatLines {
         while let last = branch.last, last.isWhitespace { branch = branch.dropLast() }
         return BoxAgentSeat.isSeatBranch(String(branch)) ? String(branch) : nil
     }
+
+    /// The run's note as the guest command starts (terminal runs only).
+    /// A run that prints nothing until it is done (`pi -p`) is Ready at
+    /// this note rather than at its first output.
+    package static let agentStarting = "agent starting"
 
     /// Lines the run prints as they are, without its own prefix.
     package static func isStartLine(_ line: String) -> Bool { line.hasPrefix("joined · ") }

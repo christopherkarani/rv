@@ -94,6 +94,10 @@ public enum BoxAgentLaunchStaging {
             projectPathInBox: projectPathInBox, now: now, githubAPISocket: githubAPISocket)
         input.mcpBridge = mcpBridge
         input.wall = wall
+        // Only the micro-VM shares rv's tools folder, where the review runs from.
+        if agent == .claude, wall == "linux", BoxCodeReview.isOn(configDirectory: configDirectory) {
+            input.review = BoxCodeReview.installScript(stateRoot: MicroVMHelper.stateRoot(home: hostHome))
+        }
         if agent == .opencode {
             input.claudeAgent = BoxOpenCodeClaudeAgent.hasSharedLogin(stateRoot: MicroVMHelper.stateRoot(home: hostHome))
         }

@@ -173,6 +173,8 @@ public enum BoxHomecomingScan {
                 return .failure(.unreadable(directory))
             }
             let listed = Set(names)
+            // Another checkout inside the project reads as an empty folder.
+            if relative.isEmpty == false, isLinkedWorktree(directory, listed: listed) { continue }
             for name in names.sorted() {
                 if relative.isEmpty, skipAtRoot(name) { continue }
                 let child = relative.isEmpty ? name : relative + "/" + name
@@ -213,6 +215,8 @@ public enum BoxHomecomingScan {
                 return .failure(.unreadable(directory))
             }
             let listed = Set(names)
+            // Another checkout inside the project reads as an empty folder.
+            if relative.isEmpty == false, isLinkedWorktree(directory, listed: listed) { continue }
             for name in names {
                 let child = relative.isEmpty ? name : relative + "/" + name
                 if BoxGuestPlan.skipsInCopy(
@@ -231,6 +235,17 @@ public enum BoxHomecomingScan {
             }
         }
         return .success(stamps)
+    }
+
+    /// Whether `directory`, a folder below a walk's root, is another
+    /// checkout (``BoxGuestPlan/isLinkedWorktreeMarker(_:)``): no box copy
+    /// holds what is inside it, so every walk reads it as empty.
+    static func isLinkedWorktree(_ directory: String, listed: Set<String>) -> Bool {
+        guard listed.contains(BoxGuestPlan.gitMarkerName),
+            let marker = BoxFileRead.contents(
+                directory + "/" + BoxGuestPlan.gitMarkerName, limit: BoxGuestPlan.maximumGitMarkerBytes)
+        else { return false }
+        return BoxGuestPlan.isLinkedWorktreeMarker(marker)
     }
 
     /// Whether `path` is a folder itself, not a link to one.
