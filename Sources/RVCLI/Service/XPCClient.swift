@@ -146,17 +146,6 @@ public struct XPCServiceTransport: ServiceTransport {
         hookSession.invalidate()
     }
 
-    #if DEBUG
-    /// `HOME` names another folder than this account's home directory.
-    static func homeIsNotTheAccountHome() -> Bool {
-        guard let home = ProcessInfo.processInfo.environment["HOME"], home.isEmpty == false,
-            let directory = FileManager.default.homeDirectory(forUser: NSUserName())
-        else { return false }
-        let account = directory.resolvingSymlinksInPath().path
-        return URL(fileURLWithPath: home).resolvingSymlinksInPath().path != account
-    }
-    #endif
-
     /// A transport with XPC sessions of its own.
     public func longPollChannel() -> any ServiceTransport {
         XPCServiceTransport(connectTimeoutMs: connectTimeoutMs, requestTimeoutMs: requestTimeoutMs)
@@ -174,9 +163,7 @@ public struct XPCServiceTransport: ServiceTransport {
         // scratch home handed in through `CLIProcess`, never reaches the
         // owner's running rvd: it would judge and log the test's commands in
         // the owner's real log. It reads as rvd being down.
-        if CLIProcess.context?.home != nil || Self.homeIsNotTheAccountHome() {
-            throw ServiceTransportError.connectFailed
-        }
+        if OwnerHomeIsolation.onScratchHome() { throw ServiceTransportError.connectFailed }
         #endif
         return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {

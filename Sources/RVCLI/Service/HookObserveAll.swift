@@ -18,7 +18,10 @@ enum HookObserveAll {
         "rv is observing: rv would have stopped this; it ran. rv log shows why."
 
     @Sendable static func live() -> Bool {
-        HookObserveFallback.ownerConfig().flatMap { GuardConfig(validatingJSON: $0) }?.observesAll ?? false
+        #if DEBUG
+        if OwnerHomeIsolation.onScratchHome() { return false }
+        #endif
+        return HookObserveFallback.ownerConfig().flatMap { GuardConfig(validatingJSON: $0) }?.observesAll ?? false
     }
 
     /// Twin of `rv_hook_reply_stops`.
