@@ -122,6 +122,28 @@ struct LoginCommandTests {
         #expect(ghEnv?.value == Data("gh-env-token".utf8))
     }
 
+    /// A key the shell sends to OpenRouter or a proxy is that host's key:
+    /// rv would send it to OpenAI or Anthropic, so it asks instead.
+    @Test func anAgentKeyAimedAtAnotherHostIsNotImported() {
+        let key = "sk-" + String(repeating: "k", count: 48)
+        let recipe = BoxAgentLogin.opencode.recipe
+        #expect(LoginAcquire.agentValue(recipe, variables: ["OPENAI_API_KEY": key])?.value == Data(key.utf8))
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "OPENAI_API_KEY": key, "OPENAI_BASE_URL": "https://api.openai.com/v1",
+        ])?.value == Data(key.utf8))
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "OPENAI_API_KEY": key, "OPENAI_BASE_URL": "https://openrouter.ai/api/v1",
+        ]) == nil)
+        let anthropic = "sk-ant-" + String(repeating: "a", count: 40)
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "OPENAI_API_KEY": key, "OPENAI_BASE_URL": "http://localhost:4000",
+            "ANTHROPIC_API_KEY": anthropic,
+        ])?.value == Data(anthropic.utf8))
+        #expect(LoginAcquire.agentValue(recipe, variables: [
+            "ANTHROPIC_API_KEY": anthropic, "ANTHROPIC_BASE_URL": "https://gateway.example/anthropic",
+        ]) == nil)
+    }
+
     @Test func acquireSkipsGatewayPlaceholders() throws {
         let fixture = try SecretsCLIFixture()
         defer { fixture.tearDown() }

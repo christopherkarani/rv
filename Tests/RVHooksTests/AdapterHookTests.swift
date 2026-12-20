@@ -161,7 +161,7 @@ private func runOpenCodePluginContract(_ source: String) async throws -> OpenCod
     #expect(source.contains("RV_ASK_CONFIRM") == false)
     #expect(source.contains("plugin.approval.request") == false)
     #expect(source.contains("plugin.approval.waitDecision") == false)
-    #expect(source.contains("rv unlock"))
+    #expect(source.contains("rv unlock") == false)
     #expect(source.contains("requireApproval") == false)
     #expect(source.contains("allow-always") == false)
     #expect(source.contains("permission.ask") == false)

@@ -1,8 +1,8 @@
 """RV destructive-command guard for Claude Bash.
 
 Claude PreToolUse command hook. Step 8B: host dialogs never authorize an
-rv review. Approval happens in RVOperatorUI (or `rv unlock`); the
-agent retries afterwards, so rv's policy `ask` blocks (leftover-ask-as-
+rv stop. rv has no approvals: the person runs a stopped command in
+their own terminal, so rv's policy `ask` blocks (leftover-ask-as-
 permit: host Allow would run the tool with no RV approval).
 
 Two host asks reach Claude Code's permission prompt.
@@ -72,23 +72,23 @@ _TOO_LONG_TO_ASK = (
     "blocked it instead of asking."
 )
 
-# rv's own native ask, exactly as Sources/rv-c/hook_fallback.c (and its
-# Swift twin HookDaemonFallback) words each down class: the stop shape
-# with the class's rule id, why and fix, and the owner's first name or
-# "your user". Each maps to the layer the prompt names. A native ask with
-# any other text blocks.
-# A down or slow rvd adds the again line between why and who.
+# rv's own native ask (the owner's opt-in `hookAskWhenDown`), exactly as
+# Sources/rv-c/hook_fallback.c (and its Swift twin HookDaemonFallback)
+# words each down class: the plain stop card, its why, then one sentence
+# naming the fix and the owner's first name or "your user". Each maps to
+# the layer the prompt names. A native ask with any other text blocks.
+# A down or slow rvd asks for one retry first.
 _RETRY_AGAIN = "rv is restarting itself. Run the same command again in about 5 seconds."
 _DOWN_LAYERS = {
     "rv.hook/unreachable": (
-        "rv's daemon was down, so this command was stopped.", "rv doctor", "rvd is not reachable", _RETRY_AGAIN),
+        "rv wasn't running, so nothing ran", "rv doctor", "rvd is not reachable", _RETRY_AGAIN),
     "rv.hook/timeout": (
-        "rv's daemon was slow, so this command was stopped.", "rv doctor", "rvd did not answer in time", _RETRY_AGAIN),
+        "rv was too slow to answer, so nothing ran", "rv doctor", "rvd did not answer in time", _RETRY_AGAIN),
     "rv.hook/connection": (
-        "rv lost its daemon before a verdict", "rv doctor", "the connection to rvd dropped", None),
+        "rv lost its connection before it answered", "rv doctor", "the connection to rvd dropped", None),
     # Observe mode, but the rvd state marker says rvd ran and was stopped.
     "rv.hook/stopped": (
-        "rvd stopped or crashed after it last ran", "rv service restart", "rvd was stopped or crashed", None),
+        "rv's background service stopped or crashed", "rv service restart", "rvd was stopped or crashed", None),
 }
 _OWNER_NAME_MAX = 32
 _OWNER_FALLBACK = "your user"
@@ -119,18 +119,20 @@ def _is_owner_name(name):
 def _down_layer(reason):
     """The layer a C hook down ask names, or None for any other text."""
     lines = reason.split("\n")
-    if len(lines) not in (3, 4):
+    if len(lines) != 2:
         return None
-    for rule, (why, fix, layer, again) in _DOWN_LAYERS.items():
-        if lines[0] != "\u2715 Stopped   (%s)" % rule or lines[1] != "why     " + why:
+    for _rule, (why, fix, layer, again) in _DOWN_LAYERS.items():
+        if lines[0] != "\u2715 Stopped \u00b7 " + why:
             continue
-        if len(lines) != (4 if again else 3) or (again and lines[2] != "again   " + again):
+        if again:
+            prefix = again + " If it stops again, ask "
+        else:
+            prefix = "Don't retry it yet. Ask "
+        suffix = " to run  " + fix + "."
+        step = lines[1]
+        if not step.startswith(prefix) or not step.endswith(suffix):
             return None
-        prefix, suffix = "who     ask ", " to run  " + fix
-        who = lines[-1]
-        if not who.startswith(prefix) or not who.endswith(suffix):
-            return None
-        name = who[len(prefix):len(who) - len(suffix)]
+        name = step[len(prefix):len(step) - len(suffix)]
         return layer if name == _OWNER_FALLBACK or _is_owner_name(name) else None
     return None
 

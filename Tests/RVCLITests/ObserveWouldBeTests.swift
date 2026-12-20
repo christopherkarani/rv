@@ -13,15 +13,16 @@ import RVTheme
 /// in pretty output and `mode` / `effective` in robot JSON.
 @Suite("rv test / rv explain under observe")
 struct ObserveWouldBeTests {
-    /// `rv test` runs with cwd `/tmp/ws`: an unlockable deny, so enforce
-    /// would ask (the observed denial row's `would_be` is `ask`).
-    private static let observeNote =
-        "Watch mode: Guard mode would ask first. It logs it and lets it run."
+    /// The card's second line under watch mode: the command ran.
+    private static let loggedLine = "  rv lets this run and logs it"
 
-    /// Enforce's frame with its result line led by what observe did.
-    private static func observed(_ enforce: String, result: String) -> String {
-        enforce.replacingOccurrences(of: "Result: BLOCKED\n", with: "Result: \(result)\n")
-            .replacingOccurrences(of: "Result: INCOMPLETE\n", with: "Result: \(result)\n")
+    /// The card's lines, with the `[2ms]` timing taken off the first.
+    private static func cardLines(_ text: String) -> [String] {
+        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if let first = lines.first, let open = first.range(of: " [", options: .backwards), first.hasSuffix("]") {
+            lines[0] = String(first[..<open.lowerBound])
+        }
+        return lines
     }
 
     /// Allowed at the door, flagged by `InlineProgramGuard`; an isolated
@@ -45,8 +46,11 @@ struct ObserveWouldBeTests {
     ) async throws -> CLIResult {
         let home = try home(observe: observe)
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        // `rv explain` pins the full frame (`rv why … --all`), where the
+        // observe note lives; `rv test` pins the card it shows.
+        let frame: CLIKind = kind == .explain ? .explainAll : kind
         return try await CommandRun.run(
-            kind: kind,
+            kind: frame,
             command: command,
             probe: probe ?? (robot ? robotProbe : plainProbe(columns: columns)),
             requested: requested ?? (robot ? .robot : .automatic),
@@ -89,31 +93,25 @@ struct ObserveWouldBeTests {
         try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
     }
 
-    /// The result line leads with the would-be verdict, never BLOCKED for
-    /// a command that ran; the exit code stays enforce's (1), as rv test
-    /// documents for a would-be.
-    @Test("rv test leads with ◐ Would stop (rule), then the observe note on one line")
-    func testFrameShowsWouldBe() async throws {
-        let enforce = try await Self.run(.test, "git reset --hard", observe: false, columns: 120)
+    /// The card leads with what watch mode did (it ran, and rv logged
+    /// it), never a stop for a command that ran; the exit code stays
+    /// enforce's (1), as rv test documents for a would-be.
+    @Test("rv test under watch mode: ◐ Runs, logged, with the rule kept to the grey line")
+    func testCardShowsLogged() async throws {
         let observe = try await Self.run(.test, "git reset --hard", observe: true, columns: 120)
         #expect(observe.exitCode == 1)
-        #expect(!observe.stdout.contains("BLOCKED"))
-        #expect(observe.stdout
-            == Self.observed(enforce.stdout, result: "◐ Would stop (core.git:reset-hard)") + Self.observeNote + "\n")
+        let lines = Self.cardLines(observe.stdout)
+        #expect(lines.first == "◐ Runs · throws away changes you haven't committed", "\(observe.stdout)")
+        #expect(lines.dropFirst().first == Self.loggedLine)
+        #expect(lines.contains("  Rule   core.git/reset-hard · part of rv protect git"), "\(observe.stdout)")
+        #expect(!observe.stdout.contains("Stops"))
+        #expect(!observe.stdout.contains("Safer"))
     }
 
-    @Test("the observe note wraps like the other frame fields at 80 columns")
-    func testFrameWrapsNote() async throws {
-        let enforce = try await Self.run(.test, "git reset --hard", observe: false)
+    @Test("the watch-mode card fits 80 columns")
+    func testCardFitsEighty() async throws {
         let observe = try await Self.run(.test, "git reset --hard", observe: true)
-        let frame = Self.observed(enforce.stdout, result: "◐ Would stop (core.git:reset-hard)")
-        #expect(observe.stdout.hasPrefix(frame))
-        let tail = String(observe.stdout.dropFirst(frame.count))
-        let lines = tail.split(separator: "\n").map(String.init)
-        #expect(lines.count == 1)
-        #expect(lines.allSatisfy { $0.count <= 80 })
-        let joined = lines.map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: " ")
-        #expect(joined == Self.observeNote)
+        #expect(Self.cardLines(observe.stdout).allSatisfy { $0.count <= 80 }, "\(observe.stdout)")
     }
 
     @Test("rv explain shows the would-be trace and the observe note")
@@ -122,7 +120,7 @@ struct ObserveWouldBeTests {
         #expect(observe.exitCode == 0)
         #expect(observe.stdout.contains("Decision: ◐ Would stop"))
         #expect(!observe.stdout.contains("Decision: DENY"))
-        // It ran: no "run it in Terminal, or rv unlock" advice.
+        // It ran: no "run it yourself, in your terminal" advice.
         #expect(!observe.stdout.contains("allow-once"))
         #expect(observe.stdout.contains("Rule         core.git/reset-hard"))
         #expect(observe.stdout.contains("destructive  core.git/reset-hard"))
@@ -212,9 +210,9 @@ struct ObserveWouldBeTests {
         let observeOnly = try await Self.run(.explain, "pkill rvd", observe: true, probe: tty)
         #expect(observeOnly.stdout.contains("Decision: \(red)✕\(reset) \(bold)Stopped\(reset)"))
         let test = try await Self.run(.test, "touch /etc/rv-watch-test", observe: true, probe: tty)
-        #expect(test.stdout.contains("\(amber)◐\(reset) \(bold)Would stop (builtin.action:unresolved-path)\(reset)"))
+        #expect(test.stdout.hasPrefix("\(amber)◐\(reset) \(bold)Runs\(reset) · "), "\(test.stdout)")
         let testStop = try await Self.run(.test, "rm -rf ~", observe: true, probe: tty)
-        #expect(testStop.stdout.contains("\(red)✕\(reset) \(bold)Stopped (core.filesystem:rm-rf-root-home)\(reset)"))
+        #expect(testStop.stdout.hasPrefix("\(red)✕\(reset) \(bold)Stops\(reset) · "), "\(testStop.stdout)")
     }
 
     /// Piped (pretty forced), `NO_COLOR` and `TERM=dumb` print the same
@@ -230,7 +228,8 @@ struct ObserveWouldBeTests {
         #expect(explain.stdout.contains("Decision: ✕ Stopped, in every mode"), "\(name)")
         #expect(!explain.stdout.contains("\u{1B}"), "\(name)")
         let test = try await Self.run(.test, "touch /etc/rv-watch-test", observe: true, probe: probe, requested: .pretty)
-        #expect(test.stdout.contains("Result: ◐ Would stop (builtin.action:unresolved-path)"), "\(name)")
+        #expect(test.stdout.hasPrefix("◐ Runs · "), "\(name): \(test.stdout)")
+        #expect(test.stdout.contains(Self.loggedLine), "\(name)")
         #expect(!test.stdout.contains("\u{1B}"), "\(name)")
     }
 
@@ -373,7 +372,9 @@ struct ObserveWouldBeTests {
         for robot in [false, true] {
             let enforce = try await Self.run(.test, "git status", observe: false, robot: robot)
             let observe = try await Self.run(.test, "git status", observe: true, robot: robot)
-            #expect(observe == enforce)
+            // Pretty output carries a timing; the words are the same.
+            #expect(observe.exitCode == enforce.exitCode)
+            #expect(Self.cardLines(observe.stdout) == Self.cardLines(enforce.stdout))
             #expect(!observe.stdout.contains("observe"))
             #expect(!observe.stdout.contains("Observe"))
         }
@@ -408,12 +409,9 @@ struct ObserveWouldBeTests {
         #expect(object["mode"] as? String == "observe")
         #expect(object["effective"] as? String == "deny")
         let pretty = try await Self.run(.test, command, observe: true, columns: 200)
-        #expect(pretty.stdout.contains("Result: ✕ Stopped"))
-        let note = decision == "deny"
-            ? "Watch mode: Guard mode stops it too. Watch mode always stops a disk wipe, rm -rf ~ or /, and rv's own"
-            : "Watch mode: Guard mode stops it too."
-        #expect(pretty.stdout.contains(note), "\(pretty.stdout)")
-        #expect(!pretty.stdout.contains("Would"))
+        #expect(pretty.stdout.hasPrefix("✕ Stops · "), "\(pretty.stdout)")
+        #expect(!pretty.stdout.contains("Runs"))
+        #expect(!pretty.stdout.contains("logs it"))
         #expect(!pretty.stdout.contains("in every mode"), "only explain's decision line says it")
         let explain = try await Self.run(.explain, command, observe: true, columns: 200)
         #expect(explain.stdout.contains("Decision: ✕ Stopped, in every mode"))
@@ -440,7 +438,7 @@ struct ObserveWouldBeTests {
         #expect(robot["effective"] as? String == "deny")
         let test = try await Self.run(.test, "pkill rvd", observe: true, columns: 200)
         #expect(test.exitCode == 1)
-        #expect(test.stdout.contains("Result: ✕ Stopped"))
+        #expect(test.stdout.hasPrefix("✕ Stops · "), "\(test.stdout)")
         let enforce = try await Self.run(.explain, "pkill rvd", observe: false, robot: true)
         #expect(try Self.json(enforce.stdout)["decision"] as? String == "allow")
     }
@@ -478,14 +476,16 @@ struct ObserveWouldBeTests {
         #expect(enforce.stdout.contains("Decision: DENY"))
     }
 
-    @Test("a would-be indeterminate leads with ◐ Would stop, says why, exits 1")
+    @Test("a would-be indeterminate: enforce stops it, watch mode runs and logs it, exits 1")
     func wouldBeIndeterminate() async throws {
         let enforce = try await Self.run(.test, Self.inlineProgram, observe: false, columns: 120)
         let observe = try await Self.run(.test, Self.inlineProgram, observe: true, columns: 120)
-        #expect(enforce.stdout.contains("Result: INCOMPLETE"))
+        #expect(enforce.stdout.hasPrefix("✕ Stops · "), "\(enforce.stdout)")
         #expect(observe.exitCode == 1)
-        #expect(observe.stdout == Self.observed(enforce.stdout, result: "◐ Would stop")
-            + "Watch mode: rv could not finish evaluating it. It logs it and lets it run.\n")
+        let enforceHeadline = Self.cardLines(enforce.stdout).first?.dropFirst("✕ Stops · ".count)
+        let lines = Self.cardLines(observe.stdout)
+        #expect(lines.first == "◐ Runs · " + String(enforceHeadline ?? ""), "\(observe.stdout)")
+        #expect(lines.dropFirst().first == Self.loggedLine)
         let robot = try await Self.run(.test, Self.inlineProgram, observe: true, robot: true)
         let object = try Self.json(robot.stdout)
         #expect(object["decision"] as? String == "indeterminate")
@@ -496,15 +496,12 @@ struct ObserveWouldBeTests {
     @Test(
         "the observe note agrees with the observed denial row's would_be",
         arguments: [
-            ("git reset --hard", LedgerWouldBe?.some(.ask),
-             "◐ Would stop (core.git:reset-hard)", "Guard mode would ask first."),
-            ("env env env env env env env env env env ls", LedgerWouldBe?.some(.deny),
-             "◐ Would stop (builtin.action:unwrap-limited)", "Guard mode would stop it."),
-            (ObserveWouldBeTests.inlineProgram, LedgerWouldBe?.none,
-             "◐ Would stop", "rv could not finish evaluating it."),
+            ("git reset --hard", LedgerWouldBe?.some(.ask), "Guard mode would ask first."),
+            ("env env env env env env env env env env ls", LedgerWouldBe?.some(.deny), "Guard mode would stop it."),
+            (ObserveWouldBeTests.inlineProgram, LedgerWouldBe?.none, "rv could not finish evaluating it."),
         ]
     )
-    func noteAgreesWithLedger(command: String, ledger: LedgerWouldBe?, note: String, detail: String) async throws {
+    func noteAgreesWithLedger(command: String, ledger: LedgerWouldBe?, detail: String) async throws {
         let home = try Self.home(observe: true)
         defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
         let now = Date()
@@ -518,13 +515,12 @@ struct ObserveWouldBeTests {
         let unobserved = rows.filter { !$0.observed }
         #expect(unobserved.isEmpty)
         let rendered = try await CommandRun.run(
-            kind: .test, command: command, probe: Self.plainProbe(columns: 200), requested: .automatic,
+            kind: .testExplain, command: command, probe: Self.plainProbe(columns: 200), requested: .automatic,
             cwd: "/tmp/ws", allowOnceDirectory: try isolatedAllowOnceDirectory(), home: home
         )
-        #expect(rendered.stdout.contains("Result: \(note)\n"), "\(rendered.stdout)")
+        #expect(rendered.stdout.contains("Decision: ◐ Would stop"), "\(rendered.stdout)")
         // Every logged verdict reads "would stop"; the note keeps whether
         // guard mode would ask first or stop it.
-        #expect(rendered.stdout.contains("Watch mode: \(detail)"), "\(rendered.stdout)")
-        #expect(rendered.stdout.hasSuffix("It logs it and lets it run.\n"))
+        #expect(rendered.stdout.contains(detail.dropLast()), "\(rendered.stdout)")
     }
 }

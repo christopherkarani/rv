@@ -30,6 +30,12 @@ struct Explain: AsyncParsableCommand {
             try ctx.emit(stdout: outcome.stdout, exitCode: outcome.exitCode)
             return
         }
+        // `rv why '<command>' --all`: the full frame (pack text, regex,
+        // pipeline). Only a trailing `--all` after a quoted command counts.
+        if commandParts.count >= 2, commandParts.last == "--all" {
+            try await CommandInvocation.emit(kind: .explainAll, commandParts: commandParts.dropLast(), format: format)
+            return
+        }
         try await CommandInvocation.emit(kind: .explain, commandParts: commandParts, format: format)
     }
 }

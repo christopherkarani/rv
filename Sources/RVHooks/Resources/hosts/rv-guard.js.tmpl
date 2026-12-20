@@ -167,8 +167,8 @@ async function gateCommand(ctx, input, output, command, tool) {
         : undefined;
   const cwd = pickCwd(hostCwd);
   const mapped = await consultRv(command, cwd, tool);
-  // Step 8B: host dialogs never authorize. Approval happens in
-  // RVOperatorUI (or `rv unlock`); the agent retries afterwards.
+  // Step 8B: host dialogs never authorize. rv has no approvals:
+  // the person runs a stopped command in their own terminal.
   // A legacy `ask` decision blocks like a deny.
   if (mapped.action === "ask" || mapped.action === "block") {
     await failClosed(ctx, mapped, command);
@@ -327,11 +327,10 @@ function formatToastMessage(mapped, command) {
   return lines.join("\n").slice(0, 280);
 }
 
-// rv's stop text, one line per entry, when `reason` is one stop (the stop
-// card, "\u2715 Stopped \u00b7 <harm>" then the agent's lines and "You:",
-// or an unfinished check's "\u2715 Stopped   <command> (<rule>)" then
-// why / who). Line
-// breaks are kept; controls are dropped from each line.
+// rv's stop text, one line per entry, when `reason` is one stop (the plain
+// card: "\u2715 Stopped \u00b7 <why>", the command, any fact and Safer
+// lines, then one sentence for the agent). Line breaks are kept; controls
+// are dropped from each line.
 function stopLines(reason) {
   if (typeof reason !== "string") {
     return undefined;

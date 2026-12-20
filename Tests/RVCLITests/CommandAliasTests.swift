@@ -50,7 +50,9 @@ struct CommandAliasTests {
         for word in ["why", "unlock", "guard", "watch"] {
             #expect(UnknownCommand.known.contains(word))
         }
-        #expect(UnknownCommand.message(arguments: ["unlcok"])?.contains("Did you mean rv unlock?") == true)
+        #expect(UnknownCommand.message(arguments: ["wyh"])?.contains("Did you mean rv why?") == true)
+        // `rv unlock` is retired (plain stop): known, never offered for a typo.
+        #expect(UnknownCommand.message(arguments: ["unlcok"])?.contains("rv unlock") == false)
     }
 
     @Test("guard and watch set HostMode's own words")

@@ -82,22 +82,18 @@ import RVDomain
         intent: .firstCall(verdict: .deny, unlockCode: nil)
     )
     let leftover = codec.encodeDeny(cardPresentation(
-        stopCard(command: command, deny: deny, kind: .deny, unlock: nil, voice: .plain, host: codec.host),
-        deny: deny, next: .none))
+        stopCard(command: command, deny: deny, voice: .plain, host: codec.host), deny: deny))
     #expect(evaluated == leftover)
     #expect(evaluated.stdout.contains(jsonQuoted(hostDenyLine(command: command, deny: deny))))
 
-    let code = try mintedUnlock()
-    let mintedEvaluated = hookWire(
+    // An ask-tier verdict is the same plain stop.
+    let askEvaluated = hookWire(
         from: result,
         command: command,
         using: codec,
-        intent: .firstCall(verdict: .deny, unlockCode: .code(code))
+        intent: .firstCall(verdict: .ask, unlockCode: nil)
     )
-    let mintedLeftover = codec.encodeDeny(cardPresentation(
-        stopCard(command: command, deny: deny, kind: .deny, unlock: .code(code), voice: .plain, host: codec.host),
-        deny: deny, next: .minted(code)))
-    #expect(mintedEvaluated == mintedLeftover)
+    #expect(askEvaluated == leftover)
 }
 
 @Test func hookFileWire_deny_leftoverCodecIsEncodeDeny() {
@@ -107,8 +103,7 @@ import RVDomain
     let ruleID = RuleID(pack: .coreSecrets, pattern: "env")
     let deny = Deny(ruleID: ruleID, reason: "Access to a sensitive path is not allowed.")
     let leftover = codec.encodeDeny(cardPresentation(
-        stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: .plain, host: codec.host),
-        deny: deny, next: .none))
+        stopCard(command: nil, deny: deny, voice: .plain, host: codec.host), deny: deny))
     #expect(file == leftover)
     #expect(file.stdout.contains(jsonQuoted(hostFileDenyLine(deny: deny))))
 }
@@ -122,11 +117,10 @@ import RVDomain
         using: codec,
         intent: .firstCall(verdict: .deny, unlockCode: nil)
     )
-    let incomplete = codec.encodeDeny(
-        reason: indeterminateStopNotice(nil, command: command).text, rule: nil, next: .ttyHint)
+    let incomplete = codec.encodeDeny(noticePresentation(indeterminateStopNotice(nil, command: command)))
     #expect(allow == incomplete)
     #expect(allow != codec.encodeAllow())
-    #expect(allow.stdout.contains("rv.indeterminate/incomplete"))
+    #expect(allow.stdout.contains("rv couldn't finish checking it"))
 
     let oversize = hookWire(
         from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)),
@@ -136,8 +130,7 @@ import RVDomain
     )
     #expect(
         oversize
-            == codec.encodeDeny(
-                reason: indeterminateStopNotice(.commandTooLarge, command: command).text, rule: nil, next: .ttyHint))
+            == codec.encodeDeny(noticePresentation(indeterminateStopNotice(.commandTooLarge, command: command))))
 
     let live = hookWire(
         from: EvaluationResult(outcome: .plain),
@@ -167,16 +160,14 @@ import RVDomain
     #expect(
         hookFileWire(from: unmatched, using: codec)
             == codec.encodeDeny(cardPresentation(
-                stopCard(command: nil, deny: deny, kind: .deny, unlock: nil, voice: .plain, host: .claude),
-                deny: deny, next: .none))
+                stopCard(command: nil, deny: deny, voice: .plain, host: .claude), deny: deny))
     )
     #expect(
         hookFileWire(
             from: EvaluationResult(outcome: .indeterminate(.commandTooLarge)),
             using: codec
         )
-            == codec.encodeDeny(
-                reason: indeterminateStopNotice(.commandTooLarge, command: nil).text, rule: nil, next: .ttyHint)
+            == codec.encodeDeny(noticePresentation(indeterminateStopNotice(.commandTooLarge, command: nil)))
     )
     #expect(
         hookFileWire(from: EvaluationResult(outcome: .plain), using: codec)
@@ -186,8 +177,9 @@ import RVDomain
 
 /// REQ-T4 at the presentation seam: evaluated allow composes the
 /// incomplete deny, file allow composes no deny; the matched rule and
-/// the ask agent text cross the seam as data.
-@Test func presentation_carriesMatchedRuleAndAskAgentText() {
+/// both voices cross the seam as data. An ask-tier verdict is the same
+/// plain stop.
+@Test func presentation_carriesMatchedRuleAndBothVoices() {
     let command = ShellCommand(rawValue: "git reset --hard")
     let match = RuleMatch(
         ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"),
@@ -201,35 +193,15 @@ import RVDomain
     let deny = denyPresentation(from: denied, command: command, unlockCode: nil)
     #expect(deny.matched == match)
     #expect(deny.rule == match.ruleID)
-    #expect(deny.next == .none)
     #expect(deny.agentText == resetHardAgentText)
     #expect(deny.personText == resetHardPersonText)
     #expect(deny.reason == resetHardHostDeny)
     #expect(deny.nextText == resetHardNext)
 
-    let ask = askDenyPresentation(
-        from: denied,
-        command: command,
-        unlockCode: nil,
-        askRecorded: true
-    )
-    #expect(ask.matched == match)
-    #expect(ask.agentText != ask.reason)
-    #expect(ask.reason.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
-    #if os(macOS)
-    #expect(ask.reason.hasSuffix("\nYou:     approve it in RV"))
-    #else
-    #expect(ask.reason.hasSuffix("\nYou:     run it yourself, in your terminal"))
-    #endif
-
-    let askUnrecorded = askDenyPresentation(
-        from: denied,
-        command: command,
-        unlockCode: nil,
-        askRecorded: false
-    )
-    #expect(askUnrecorded.agentText.hasPrefix("rv stopped this. "))
-    #expect(askUnrecorded.reason.hasSuffix("\nYou:     run it yourself, in your terminal"))
+    let ask = askDenyPresentation(from: denied, command: command, unlockCode: nil, askRecorded: true)
+    #expect(ask == deny)
+    let askUnrecorded = askDenyPresentation(from: denied, command: command, unlockCode: nil, askRecorded: false)
+    #expect(askUnrecorded == deny)
 
     let evaluatedAllow = denyPresentation(
         from: EvaluationResult(outcome: .plain),

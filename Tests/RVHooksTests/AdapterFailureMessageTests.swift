@@ -129,17 +129,19 @@ struct AdapterFailureMessageTests {
 /// The C hook's unreachable stop (`rv_hook_stop_text` in
 /// Sources/rv-c/hook_fallback.c) for an account with no usable first name.
 let daemonUnreachableMessage = cDownStop(
-    "rv.hook/unreachable", why: "rv's daemon was down, so this command was stopped.", fix: "rv doctor",
+    "rv.hook/unreachable", why: "rv wasn't running, so nothing ran", fix: "rv doctor",
     again: cRetryAgain)
 
 /// The C hook's `kRetryAgain`: a down or slow rvd's stop is temporary.
 let cRetryAgain = "rv is restarting itself. Run the same command again in about 5 seconds."
 
-/// The C hook's stop for a down class: the B1 shape, no command; a down
-/// or slow rvd adds the `again` line.
+/// The C hook's stop for a down class: the plain card, no command and no
+/// rule id (`rule` stays for the caller's records); a down or slow rvd
+/// asks for one retry first.
 func cDownStop(_ rule: String, why: String, fix: String, owner: String = "your user", again: String? = nil) -> String {
-    "✕ Stopped   (\(rule))\nwhy     \(why)\n" + (again.map { "again   \($0)\n" } ?? "")
-        + "who     ask \(owner) to run  \(fix)"
+    "✕ Stopped · \(why)\n"
+        + (again.map { "\($0) If it stops again, ask \(owner) to run  \(fix)." }
+            ?? "Don't retry it yet. Ask \(owner) to run  \(fix).")
 }
 
 /// `text` as it appears between the quotes of a JSON string.

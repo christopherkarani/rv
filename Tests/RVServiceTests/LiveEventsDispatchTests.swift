@@ -86,7 +86,9 @@ struct LiveEventsDispatchTests {
 
     // MARK: - Asks and resolutions
 
-    @Test func pendingRowsPublishAsksAndResolutions() async throws {
+    /// A stop is a plain stop on every host: the hook publishes its
+    /// decision and never files an ask for anyone to answer.
+    @Test func aHostStopPublishesItsDecisionAndNoAsk() async throws {
         let store = PendingApprovalStore(
             baseDirectory: try isolatedHomeDirectory().appendingPathComponent("pending", isDirectory: true))
         let runtime = hookTestRuntime(
@@ -95,32 +97,16 @@ struct LiveEventsDispatchTests {
             pendingApprovals: .coordinator(store))
         let start = try await poll(runtime, EventsParams())
         _ = try await hook(runtime, command: "git reset --hard", cwd: "/tmp/rv-hook-fixture")
-        // The ask is recorded while the hook runs; its decision publishes
-        // after the reply, so either may come first.
         var kinds: [String] = []
-        var askID: ApprovalID?
         var cursor = start.cursor
-        for _ in 0..<10 where askID == nil || kinds.contains("decision") == false {
+        for _ in 0..<10 where kinds.contains("decision") == false {
             let reply = try await poll(runtime, EventsParams(stream: start.stream, after: cursor, waitMs: 2_000))
             cursor = reply.cursor
-            for event in reply.events {
-                kinds.append(event.payload.kind)
-                if case .ask(let ask) = event.payload { askID = ask.item.id }
-            }
+            kinds += reply.events.map(\.payload.kind)
         }
-        let id = try #require(askID, "a host ask must publish an ask event; saw \(kinds)")
         #expect(kinds.contains("decision"))
-        _ = try await store.cancel(id: id, now: Date())
-        var resolution: LiveResolution?
-        for _ in 0..<10 where resolution == nil {
-            let reply = try await poll(runtime, EventsParams(stream: start.stream, after: cursor, waitMs: 2_000))
-            cursor = reply.cursor
-            resolution = reply.events.lazy.compactMap { event -> LiveResolution? in
-                if case .resolution(let resolution) = event.payload { return resolution }
-                return nil
-            }.first
-        }
-        #expect(resolution == LiveResolution(id: id, host: .claude, outcome: .canceled))
+        #expect(kinds.contains("ask") == false, "saw \(kinds)")
+        #expect(try await store.list(now: Date()).isEmpty)
     }
 
     // MARK: - Who may subscribe

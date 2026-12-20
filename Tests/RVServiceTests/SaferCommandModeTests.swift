@@ -144,7 +144,7 @@ struct SaferCommandModeTests {
         let reset = try await stop("git reset --hard")
         #expect(reset.contains("\"ruleId\":\"core.git:reset-hard\""), "\(reset)")
         #expect(reset.contains("\\n  Safer  git stash\\n"), "\(reset)")
-        #expect(reset.contains("Do now:  git stash  ("), "\(reset)")
+        #expect(reset.contains("Do now:") == false, "\(reset)")
     }
 
     @Test func liveVoiceReadsTheBundledAdvice() throws {
@@ -177,13 +177,15 @@ struct SaferCommandModeTests {
     @Test func everyBundledSaferCommandPrintsAsOneLine() throws {
         for (rule, command) in try Self.saferCommands() {
             let id = try #require(RuleID(rawValue: rule))
-            let notice = stopNotice(
+            let card = stopCard(
                 command: ShellCommand(rawValue: "x"),
                 deny: Deny(ruleID: id, reason: "x"),
                 voice: StopVoice(owner: .unknown, advice: { _ in StopAdvice(saferCommand: command) })
             )
-            #expect(notice.safer == command, "\(rule)")
-            #expect(notice.text.split(separator: "\n").count == 4, "\(rule)")
+            #expect(card.safer == command, "\(rule)")
+            let saferLines = card.agentText.split(separator: "\n").filter { $0.contains("Safer") }
+            #expect(saferLines.count == 1, "\(rule)")
+            #expect(saferLines.first?.contains(command) == true, "\(rule)")
         }
     }
 }

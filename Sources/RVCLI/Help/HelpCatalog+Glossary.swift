@@ -17,7 +17,6 @@ extension HelpCatalog {
         HelpRow(name: CommandVocabulary.PlannedWord.guarding, description: "rv's one posture: it stops what can't be taken back"),
         HelpRow(name: "rule", description: "One pattern rv checks a command against"),
         HelpRow(name: "pack", description: "A named set of rules, such as core.git"),
-        HelpRow(name: "code", description: "Six characters on a stop; a person runs it once with rv unlock"),
         HelpRow(name: CommandVocabulary.Verdict.incomplete, description: "rv could not finish checking, so it stops the command"),
     ])
 }

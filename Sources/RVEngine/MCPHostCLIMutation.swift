@@ -608,6 +608,8 @@ private let hostPackages: [(String, String)] = [
     ("@openai/codex", "codex"),
     ("@google/gemini-cli", "gemini"),
     ("opencode-ai", "opencode"),
+    // OpenCode 2's package.
+    ("@opencode/cli", "opencode"),
 ]
 
 /// `packageNames` of an agent CLI's package in any spec shape (`github:
@@ -616,7 +618,7 @@ private let hostPackageNames: [String: String] = [
     "@anthropic-ai/claude-code": "claude", "anthropic-ai-claude-code": "claude", "claude-code": "claude",
     "@openai/codex": "codex", "openai-codex": "codex", "codex": "codex",
     "@google/gemini-cli": "gemini", "google-gemini-cli": "gemini", "gemini-cli": "gemini",
-    "opencode-ai": "opencode",
+    "opencode-ai": "opencode", "@opencode/cli": "opencode", "opencode-cli": "opencode",
 ]
 
 /// Packages and programs whose job is writing a server into host configs.

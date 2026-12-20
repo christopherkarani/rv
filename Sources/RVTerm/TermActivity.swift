@@ -1,22 +1,30 @@
 import Foundation
 
-/// Glance's bottom strip, as agreed (option A): one pulse row with a dot
-/// per minute over the last 30 minutes and its counts on the same row,
-/// then what rv would have stopped (or stopped), grouped by reason in
-/// rv's words, with the latest example and `w why`.
+/// Glance's bottom strip, as agreed in "rv term direction": a bar per
+/// minute over the last 30 minutes (how many commands agents ran), the
+/// marks of what happened above the minute they happened in, the same
+/// window's counts on the right, and an axis under it.
 ///
-///     Last 30 min   ● ◐ · · • ● · ●   28 ran · ◐ 10 would stop · ✕ 0 stopped
-///                   00:35        00:50        now
+///                     ◐               ✕       ↶
+///     Last 30 minutes ▁ ▁ ▂ ▃ ▂ ▁ ▅ ▃ ▂ ▃ ▆ ▅ ▇    64 commands · ✕ 1 · ◐ 2 · ↶ 1
+///                     04:08         04:23     now
 ///
-///     Would stop    ◐ 6× writing outside ~/rv_test   ◐ 3× the judge called it risky
-///                   latest 01:01  ln -sf ~/.local/bin/rv …   w why
+/// Under `wideWidth` columns it is one line: a minute with a mark shows
+/// the mark in place of its bar.
 public enum TermActivity {
-    /// Rows the strip takes.
-    public static let height = 5
+    /// Rows the strip takes at full width.
+    public static let height = 3
+    /// Narrower than this, the strip is one line.
+    static let wideWidth = 100
+
+    /// Rows the strip takes in a `width`-column window.
+    public static func height(width: Int) -> Int { width < wideWidth ? 1 : height }
     /// How long a new row's dot and reason stay lit.
     public static let lit: TimeInterval = 2
     static let minutes = 30
-    static let label = 14
+    static let label = 17
+    /// The bar heights, lowest first.
+    static let bars = Array("▁▂▃▄▅▆▇")
 
     /// One reason and the risky rows that share it, newest last.
     public struct Reason: Equatable, Sendable {
@@ -33,6 +41,15 @@ public enum TermActivity {
         return state.rows.filter {
             let age = state.now.timeIntervalSince($0.time)
             return age >= 0 && age < window && ($0.run == nil || $0.event != .ran)
+        }
+    }
+
+    /// Box commands from the agents' own logs in the window, oldest first.
+    static func boxCommands(_ state: TermState) -> [TermRow] {
+        let window = TimeInterval(minutes * 60)
+        return state.boxRows.filter {
+            let age = state.now.timeIntervalSince($0.time)
+            return age >= 0 && age < window
         }
     }
 
@@ -75,86 +92,77 @@ public enum TermActivity {
     static func draw(_ canvas: inout TermCanvas, _ state: TermState, y: Int) {
         let width = canvas.width - 6
         let window = rows(state)
-        let wide = width >= 118
+        let box = boxCommands(state)
+        let counts = state.lastHalfHour
+        let right = counts.spans(short: true)
+        let wide = width - label - TermScreen.length(right) - 4 >= minutes * 2
         let cell = wide ? 2 : 1
         // One cell per minute, oldest left.
-        var buckets = Array(repeating: [TermRow](), count: minutes)
+        var buckets = Array(repeating: (commands: 0, mark: nil as TermSpan?), count: minutes)
+        func bucket(_ time: Date) -> Int? {
+            let age = state.now.timeIntervalSince(time)
+            guard age >= 0 else { return nil }
+            return minutes - 1 - min(minutes - 1, Int(age / 60))
+        }
+        for row in box { if let index = bucket(row.time) { buckets[index].commands += 1 } }
         for row in window {
-            let age = state.now.timeIntervalSince(row.time)
-            buckets[minutes - 1 - min(minutes - 1, Int(age / 60))].append(row)
-        }
-        var pulse = [TermSpan(TermScreen.pad("Last 30 min", label), .mute)]
-        for (index, bucket) in buckets.enumerated() {
-            let lit = bucket.contains { isLit($0, state.now) }
-            let span: TermSpan
-            if bucket.contains(where: { $0.event == .stopped }) {
-                span = TermSpan("✕", .stop, bold: lit)
-            } else if bucket.contains(where: { $0.event == .wouldStop }) {
-                // Two or more in one minute fill the dot, so the marks add
-                // up to the count beside them.
-                let many = bucket.filter { $0.event == .wouldStop }.count > 1
-                span = TermSpan(many ? "●" : "◐", .watch, bold: lit)
-            } else if bucket.count >= 4 {
-                span = TermSpan("●", lit ? .fg : .soft, bold: lit)
-            } else if !bucket.isEmpty {
-                span = TermSpan("•", lit ? .fg : .mute, bold: lit)
-            } else {
-                span = TermSpan("·", .ghost)
+            guard let index = bucket(row.time) else { continue }
+            if row.run == nil { buckets[index].commands += 1 }
+            let lit = isLit(row, state.now)
+            let mark: TermSpan? = switch row.event {
+            case .ran: nil
+            case .stopped: TermSpan("✕", .stop, bold: lit)
+            case .wouldStop: row.copied ? TermSpan("↶", .back, bold: lit) : TermSpan("◐", .watch, bold: lit)
             }
-            pulse.append(span)
-            if cell == 2, index < minutes - 1 { pulse.append(TermSpan(" ")) }
+            // A stop wins the minute, then ◐, then ↶.
+            func rank(_ span: TermSpan?) -> Int { span?.text == "✕" ? 3 : span?.text == "◐" ? 2 : span == nil ? 0 : 1 }
+            if rank(mark) > rank(buckets[index].mark) { buckets[index].mark = mark }
         }
-        let ran = window.filter { $0.event == .ran }.count
-        let would = window.filter { $0.event == .wouldStop }.count
-        let stopped = window.filter { $0.event == .stopped }.count
-        pulse.append(TermSpan(wide ? "   " : "  "))
-        pulse.append(TermSpan("\(TermScreen.format(ran)) ran", .mute))
-        pulse.append(TermSpan(" · ", .ghost))
-        pulse.append(TermSpan(wide ? "◐ \(would) would stop" : "\(would) ◐", would > 0 ? .watch : .ghost))
-        pulse.append(TermSpan(" · ", .ghost))
-        pulse.append(TermSpan(wide ? "✕ \(stopped) stopped" : "\(stopped) ✕", stopped > 0 ? .stop : .ghost))
-        canvas.segs(3, y, pulse, limit: width)
+        let most = max(1, buckets.map(\.commands).max() ?? 1)
+        if canvas.width < wideWidth {
+            // One line: the mark stands in for its minute's bar.
+            let start = TermScreen.clock(state.now.addingTimeInterval(-Double(minutes * 60)), calendar: state.calendar, seconds: false)
+            var pulse = [TermSpan(TermScreen.pad("Last 30 minutes", label), .mute), TermSpan(start + " ", .ghost)]
+            for (index, bucket) in buckets.enumerated() {
+                if let mark = bucket.mark {
+                    pulse.append(mark)
+                } else if bucket.commands == 0 {
+                    pulse.append(TermSpan("·", .ghost))
+                } else {
+                    let level = min(bars.count - 1, (bucket.commands * (bars.count - 1) + most - 1) / most)
+                    pulse.append(TermSpan(String(bars[level]), index >= minutes - 3 ? .soft : .mute))
+                }
+            }
+            pulse.append(TermSpan(" now", .ghost))
+            canvas.segs(3, y, TermRunScreen.aligned(pulse, right: right, width: width), limit: width)
+            return
+        }
+        var marks = [TermSpan(String(repeating: " ", count: label))]
+        var pulse = [TermSpan(TermScreen.pad("Last 30 minutes", label), .mute)]
+        for (index, bucket) in buckets.enumerated() {
+            let gap = cell == 2 && index < minutes - 1 ? " " : ""
+            marks.append(bucket.mark.map { TermSpan($0.text + gap, $0.ink, bold: $0.bold) } ?? TermSpan(" " + gap))
+            if bucket.commands == 0 {
+                pulse.append(TermSpan("·" + gap, .ghost))
+            } else {
+                let level = min(bars.count - 1, (bucket.commands * (bars.count - 1) + most - 1) / most)
+                // The newest minutes read a shade brighter.
+                pulse.append(TermSpan(String(bars[level]) + gap, index >= minutes - 3 ? .soft : .mute))
+            }
+        }
+        canvas.segs(3, y, marks, limit: width)
+        let line = TermRunScreen.aligned(pulse, right: right, width: width)
+        canvas.segs(3, y + 1, line, limit: width)
 
-        // The axis under the dots: start, middle, now.
+        // The axis under the bars: start, middle, now.
         let span = minutes * cell - (cell - 1)
         let start = TermScreen.clock(state.now.addingTimeInterval(-Double(minutes * 60)), calendar: state.calendar, seconds: false)
         let mid = TermScreen.clock(state.now.addingTimeInterval(-Double(minutes * 30)), calendar: state.calendar, seconds: false)
         var axis = Array(repeating: Character(" "), count: span)
         for (at, text) in [(0, start), (span / 2 - 2, mid), (span - 3, "now")] {
-            for (offset, char) in text.enumerated() where at + offset < axis.count { axis[at + offset] = char }
+            for (offset, char) in text.enumerated() where at + offset < axis.count && at + offset >= 0 { axis[at + offset] = char }
         }
-        canvas.put(3 + label, y + 1, String(axis), .ghost)
-
-        let groups = reasons(state)
-        guard let first = groups.first else {
-            canvas.segs(3, y + 3, [TermSpan(TermScreen.pad(window.isEmpty ? "Quiet" : "Would stop", label), .mute),
-                                   TermSpan("✓ ", .ok), TermSpan("Nothing risky in 30 minutes.", .soft)], limit: width)
-            return
-        }
-        var line = [TermSpan(TermScreen.pad(first.stopped ? "Stopped" : "Would stop", label), .mute)]
-        var used = label
-        for (index, reason) in groups.enumerated() {
-            let lit = reason.rows.contains { isLit($0, state.now) }
-            let text = (reason.rows.count > 1 ? "\(reason.rows.count)× " : "") + reason.words
-            let more = groups.count - index
-            let room = width - used - (index == 0 ? 0 : 3) - (more > 1 ? 9 : 0)
-            if index > 0, text.count + 2 > room || !wide {
-                line.append(TermSpan("   +\(more) more", .ghost))
-                break
-            }
-            if index > 0 { line.append(TermSpan("   ")) }
-            line.append(TermSpan(reason.stopped ? "✕ " : "◐ ", reason.stopped ? .stop : .watch, bold: lit))
-            line.append(TermSpan(TermScreen.fit(text, max(10, room - 2)), lit ? .fg : .soft, bold: lit))
-            used += min(text.count, max(10, room - 2)) + 2 + (index == 0 ? 0 : 3)
-        }
-        canvas.segs(3, y + 3, line, limit: width)
-        let example = first.latest
-        let head = "latest " + TermScreen.clock(example.time, calendar: state.calendar, seconds: false) + "  "
-        let room = width - label - head.count - 8
-        canvas.segs(3 + label, y + 4, [
-            TermSpan(head, .ghost), TermSpan(TermScreen.fit(example.display, max(8, min(room, 70))), .mute),
-            TermSpan("   w", .soft, bold: true), TermSpan(" why", .ghost),
-        ], limit: width - label)
+        canvas.put(3 + label, y + 2, String(axis), .ghost)
     }
 }
 
@@ -162,22 +170,36 @@ public enum TermActivity {
 /// rule's id or the agent's shell.
 public enum TermReasons {
     public static func words(for row: TermRow) -> String {
-        if row.run != nil { return "crossing the box wall" }
+        if row.run != nil { return "at the edge of the box" }
         let rule = row.rule ?? ""
         let parts = rule.split(separator: ":", maxSplits: 1).map(String.init)
-        let pattern = parts.last ?? rule
-        let pack = parts.count == 2 ? parts[0] : ""
-        let place = row.cwd.map { TermRunScreen.home($0) }
+        var pattern = parts.last ?? rule
+        // `rv.indeterminate/selfProtection`: the reason after the slash.
+        if let slash = pattern.lastIndex(of: "/") { pattern = String(pattern[pattern.index(after: slash)...]) }
         switch pattern {
-        case "out-of-repo-write": return "writing outside " + (place ?? "the project")
-        case "out-of-repo-read": return "reading outside " + (place ?? "the project")
-        case "working-tree-discard": return "throwing away uncommitted work"
+        case "selfProtection": return "changing rv itself"
+        case "unresolvedInvocation": return "a command rv can't trace"
+        case "inlineProgramNeedsJudge": return "a program rv can't read"
+        case "packageScriptUnresolved": return "a script rv can't follow"
+        case "budgetExhausted": return "too slow to check"
+        case "commandTooLarge": return "too large to check"
+        case "corePacksUnavailable": return "rv's rules didn't load"
+        case "unanalyzable": return "a command rv can't see into"
+        default: break
+        }
+        if pattern.contains("rv-config") || pattern.contains("rv-settings") { return "reading rv's own settings" }
+        if pattern.contains("mcp") { return "changing MCP settings" }
+        let pack = parts.count == 2 ? parts[0] : ""
+        switch pattern {
+        case "out-of-repo-write": return "outside this project"
+        case "out-of-repo-read": return "reads outside this project"
+        case "working-tree-discard": return "losing uncommitted work"
         case "remote-shared-branch-mutation": return "rewriting a shared branch"
         case "remote-branch-mutation": return "changing a remote branch"
         case "protected-path-mutation": return "changing a protected file"
-        case "unresolved-path": return "a path rv could not resolve"
+        case "unresolved-path": return "a path rv can't resolve"
         case "forbidden-http-destination": return "reaching a blocked address"
-        case "nested-agent-bypass": return "starting an agent with its prompts off"
+        case "nested-agent-bypass": return "an agent with prompts off"
         case "secret-request-approval": return "asking for a secret"
         case "laya-block", "laya-review": return "the judge called it risky"
         case "reset-hard": return "rewriting git history"
@@ -187,6 +209,32 @@ public enum TermReasons {
         if pack.contains("secret") { return "touching a secret" }
         if pattern.hasPrefix("rm") { return "deleting files" }
         if pattern.isEmpty { return "a risky command" }
-        return pattern.replacingOccurrences(of: "-", with: " ")
+        return plain(pattern)
+    }
+
+    /// The short words for `row` when rv has them, nil when they would
+    /// only be its rule id spelled out.
+    public static func known(for row: TermRow) -> String? {
+        let words = words(for: row)
+        let rule = row.rule ?? ""
+        let id = String(rule.split(whereSeparator: { $0 == ":" || $0 == "/" }).last ?? "")
+        return row.run == nil && !id.isEmpty && words == plain(id) ? nil : words
+    }
+
+    /// A rule id as words: `cloud-cli-delete` and `cloudCliDelete` both
+    /// read "cloud cli delete", never as an id.
+    static func plain(_ id: String) -> String {
+        var out = ""
+        for char in id {
+            if char == "-" || char == "_" || char == "." {
+                out.append(" ")
+            } else if char.isUppercase, !out.isEmpty, out.last != " " {
+                out.append(" ")
+                out.append(contentsOf: char.lowercased())
+            } else {
+                out.append(contentsOf: char.lowercased())
+            }
+        }
+        return out
     }
 }

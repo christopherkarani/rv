@@ -107,8 +107,9 @@ const char *rv_hook_failure_again(enum RvHookFailure failure);
 int rv_owner_first_name(const char *gecos, char *out, size_t cap);
 
 /* The plain stop text for `failure` (B1 shape, real newlines):
- * `✕ Stopped   (<rule>)`, `why     <why>`, for a down or slow rvd
- * `again   <again>`, then `who     ask <owner> to run  <fix>`.
+ * `✕ Stopped · <why>`, then for a down or slow rvd `<again> If it stops
+ * again, ask <owner> to run  <fix>.`, else `Don't retry it yet. Ask
+ * <owner> to run  <fix>.`
  * `owner` must already be a first name the rule accepts; NULL or anything
  * else says "your user". 0 on success, -1 when `cap` is too small. */
 int rv_hook_stop_text(enum RvHookFailure failure, const char *owner, char *out, size_t cap);
