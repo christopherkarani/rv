@@ -163,19 +163,26 @@ struct TermProxyFailureTests {
                    subject: "github.com:443", reason: reason, source: "egress-denials.jsonl")
     }
 
-    @Test func aFailedSignInIsNotAStop() throws {
+    /// git's first, login-less request on every fetch: not shown at all.
+    @Test func gitsLoginHandshakeIsNotShown() {
         var state = TermRunTests.busyRun()
         state.absorb(audit: [Self.denial("denied-credential")], now: TermRunTests.now, calendar: TermRunTests.calendar)
+        #expect(state.today.stopped == 0)
+        #expect(!state.streamRows.contains { $0.text.contains("github.com") })
+    }
+
+    @Test func aFailedConnectionIsNotAStop() throws {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [Self.denial("dial-failed")], now: TermRunTests.now, calendar: TermRunTests.calendar)
         #expect(state.today.stopped == 0)
         // No box id: no run page claims it.
         #expect(!(state.runs.first?.lines.contains { $0.subject == "github.com:443" } ?? true))
         let row = try #require(state.streamRows.first { $0.text.contains("github.com") })
-        #expect(row.text == "couldn't sign in to github.com")
+        #expect(row.text == "couldn't connect to github.com")
         #expect(row.event == .ran && row.failed && row.agent == "a box")
         state.navigation.open(.stream)
         let lines = TermRunTests.text(state, width: 132, height: 30)
-        #expect(lines.contains { $0.contains("couldn't sign in to github.com") && $0.contains("failed, not stopped") })
-        #expect(!lines.contains { $0.contains("github.com") && $0.contains("stopped") && !$0.contains("not stopped") })
+        #expect(lines.contains { $0.contains("couldn't connect to github.com") && $0.contains("failed, not stopped") })
     }
 
     @Test func aPolicyDenialIsStillAStop() {

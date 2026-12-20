@@ -70,7 +70,6 @@ public enum TermWall {
     /// rv's (`egress-denials.jsonl` reasons); nil for a stop.
     static func failure(_ reason: String?) -> String? {
         switch reason {
-        case "denied-credential": "couldn't sign in to"
         case "dns-failed": "couldn't find"
         case "dial-failed": "couldn't connect to"
         case "malformed", "header-too-large": "sent a request rv's proxy couldn't read, to"
@@ -93,7 +92,12 @@ public enum TermWall {
             return TermWallLine(owner: runtime, time: event.time, kind: .net, subject: subject,
                                 detail: "first call", foldKey: "net:\(subject)")
         case .egressDenied:
-            // A failed sign-in or connection is not rv stopping anything.
+            // git sends its first request with no login and its login only
+            // after the 407, so every working fetch leaves one
+            // denied-credential row. A box holds only rv's own login: it is
+            // the handshake, never news for the person.
+            if event.reason == "denied-credential" { return nil }
+            // A failed connection is not rv stopping anything.
             if let failure = failure(event.reason) {
                 return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .failed, subject: subject,
                                     note: failure, foldKey: "failed:\(subject)")
