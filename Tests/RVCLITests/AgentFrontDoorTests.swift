@@ -106,7 +106,7 @@ struct AgentFrontDoorTests {
     @Test func theFirstRunReadsLikeOneHeaderAndCheckLines() {
         let plain = BoxInk.palette(isTerminal: false, environment: [:])
         #expect(BoxFrontDoorLines.header(agent: "claude", project: "/Users/a/rv_test", home: "/Users/a", palette: plain)
-            == "◆ rv claude  ~/rv_test\n")
+            == "rv claude · ~/rv_test\n")
         #expect(BoxFrontDoorLines.readyLines(wall: .linux, seconds: 2.14, firstStart: false, next: nil, palette: plain)
             == "✓ Box ready  Linux micro-VM  [2.1s]\n")
         let first = BoxFrontDoorLines.readyLines(wall: .linux, seconds: 3, firstStart: true, next: nil, palette: plain)
