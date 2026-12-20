@@ -7,6 +7,7 @@ import Dispatch
 import Foundation
 import RVDomain
 import Testing
+import Synchronization
 @testable import RVIsolation
 
 @Test func egressProxyParsesStrictCONNECTOnly() {
@@ -712,6 +713,7 @@ func egressDenialCrossProcessWritersLoseNoLines() throws {
         EgressDenialReason.allCases.map(\.rawValue).sorted() == [
             "address-filtered",
             "binary-mismatch",
+            "budget-spent",
             "denied-credential",
             "denied-policy",
             "dial-failed",
@@ -1474,4 +1476,27 @@ private func egressAllowlistGrantProxy(
         collector.all.map(\.reason)
             == [.deniedCredential, .unattributedPeer, .deniedCredential, .unattributedPeer]
     )
+}
+
+/// `rv budget`: at the line, the box's next model call is refused with
+/// `budget-spent`; other hosts, and model calls under the line, go on.
+@Test func egressProxyRefusesModelCallsOnceTheBudgetIsSpent() throws {
+    let collector = EgressDenialCollector()
+    let spent = Mutex(true)
+    let proxy = EgressProxy(
+        policy: EgressHostPolicy(allowedHosts: ["api.anthropic.com"], relaysLoopback: false), record: { collector.record($0) })
+    proxy.refuseModelCalls(when: { spent.withLock { $0 } })
+    let port = try proxy.start().get()
+    defer { proxy.stop() }
+    let client = try #require(egressConnect(port: port))
+    defer { close(client) }
+    #expect(egressSend(client, text: "CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n"))
+    let response = egressReadUntil403(client)
+    #expect(response.contains("HTTP/1.1 403"))
+    #expect(response.contains("budget-spent"))
+    #expect(response.contains("rv budget +10 today"))
+    egressAwaitDenials(collector, count: 1)
+    #expect(collector.all.first?.reason == .budgetSpent)
+    #expect(SpendLine.isModelHost("API.Anthropic.com"))
+    #expect(SpendLine.isModelHost("auth.openai.com") == false)
 }

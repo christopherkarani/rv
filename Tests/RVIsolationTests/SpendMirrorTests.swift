@@ -100,3 +100,53 @@ struct SpendMirrorTests {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+/// The box proxy's line (`SpendLine`): spent only with a budget it can
+/// trust and a counted sum at or past it.
+@Suite("Spend line for the box proxy")
+struct SpendLineTests {
+    @Test func spentOnlyPastATrustedLine() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-spend-line-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let box = root.appendingPathComponent("steps/0123abcd")
+        let config = root.appendingPathComponent("config")
+        try FileManager.default.createDirectory(at: box, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let now = 1_797_760_800.0
+        // $4.00 of Opus 5.5 input today.
+        try (#"{"t":1797760700.0,"k":"use","id":"m1","m":"claude-opus-5-5","i":1000000}"# + "\n")
+            .write(to: box.appendingPathComponent(".claude~projects~x~a.jsonl"), atomically: true, encoding: .utf8)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let file = SpendBudgetFile(configDirectory: config)
+        func line() -> SpendLine {
+            SpendLine(mirror: SpendMirror(stateRoot: root.path), budgetFile: file,
+                      calendar: SpendCalendar(calendar: calendar), refresh: 0, now: { now })
+        }
+        #expect(line().isSpent() == false)
+        #expect(file.save(SpendBudget(daily: .dollars(5))))
+        #expect(line().isSpent() == false)
+        #expect(file.save(SpendBudget(daily: .dollars(4))))
+        #expect(line().isSpent())
+        try Data("not json".utf8).write(to: file.url)
+        #expect(line().isSpent() == false)
+    }
+
+    @Test func eachNoticeOncePerDay() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("rv-spend-notice-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let day = SpendDay(year: 2026, month: 12, day: 20)
+        let warned = SpendBudgetVerdict.warned(spent: .dollars(16, cents: 20), limit: .dollars(20))
+        #expect(SpendNotice.text(warned, estimate: true) == "Your agents have used 81% of today's budget (≈ $16.20 of $20).")
+        #expect(SpendNotice.claim(warned, day: day, configDirectory: root))
+        #expect(SpendNotice.claim(warned, day: day, configDirectory: root) == false)
+        let spent = SpendBudgetVerdict.spent(spent: .dollars(20), limit: .dollars(20))
+        #expect(SpendNotice.claim(spent, day: day, configDirectory: root))
+        #expect(SpendNotice.text(spent, estimate: false)?.contains("rv budget +10 today") == true)
+        // Tomorrow starts over, and yesterday's claims go.
+        #expect(SpendNotice.claim(warned, day: SpendDay(year: 2026, month: 12, day: 21), configDirectory: root))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["budget-notice-2026-12-21-warned"])
+        #expect(SpendNotice.claim(.under(spent: .zero, limit: .dollars(20)), day: day, configDirectory: root) == false)
+    }
+}
