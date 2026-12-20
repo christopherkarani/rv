@@ -118,6 +118,28 @@ enum LoginCodexChatGPT {
         return .success("Connected Codex (ChatGPT sign-in\(plan)). rv refreshes it; boxes get a stand-in.\n")
     }
 
+    /// The account record of the held sign-in, made again from a freshly
+    /// minted access token when it is gone (a sign-in from an rv that kept
+    /// none, or a file removed since). Nil when rv holds no sign-in, or the
+    /// record cannot be made: then `say` gets one line, because both Codex
+    /// and OpenCode boxes start without the sign-in.
+    static func account(
+        configuration: SecretsConfiguration, environment: SecretsEnvironment, say: (String) -> Void
+    ) -> CodexChatGPTLogin.Account? {
+        if let stored = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory) { return stored }
+        guard let definition = configuration.secret(named: CodexChatGPTLogin.secretName) else { return nil }
+        let release = SecretRelease(resolver: environment.resolver, managed: environment.managed, now: environment.now)
+        if case .success(let released) = release.release([definition], to: .cage),
+            let value = released.first?.value, let account = CodexChatGPTLogin.account(fromReleased: value),
+            OwnerOnlyFile.write(account.encoded, to: CodexChatGPTLogin.accountFile(configDirectory: environment.configDirectory))
+        {
+            return account
+        }
+        say("rv: your ChatGPT sign-in has lost its account record, so boxes start without it; "
+            + "sign in once more: rv auth login codex\n")
+        return nil
+    }
+
     /// Removes the held sign-in: its definition, refresh token and account record.
     static func logout(environment: SecretsEnvironment) -> Result<String?, CommandFailure> {
         let current: SecretsConfiguration
