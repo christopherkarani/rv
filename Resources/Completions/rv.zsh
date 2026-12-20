@@ -40,6 +40,7 @@ _rv() {
     'setup:Install hooks'
     'init:Generate a runtime resource profile'
     'uninstall:Remove rv-owned files'
+    'upgrade:Get the newest rv, rehearsed on your last 7 days'
     'doctor:Read-only health'
     'safety:Show or set normal or strict'
     'proposals:Approve or decline loosen proposals'
