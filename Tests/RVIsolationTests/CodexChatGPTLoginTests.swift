@@ -105,4 +105,18 @@ struct CodexChatGPTLoginTests {
         #expect(CodexChatGPTLogin.signInHome(configDirectory: URL(fileURLWithPath: "/Users/ada/.config/rv")).path
             == "/Users/ada/.config/rv/logins/codex")
     }
+    /// A sign-in whose account record is gone (build 14b, 20 Dec 2026:
+    /// Codex and OpenCode boxes both started without it, silently): the
+    /// account comes back from an access token rv minted, bare or in the
+    /// `{"access_token": …}` shape an oauth source resolves to.
+    @Test func theAccountComesBackFromAMintedAccessToken() throws {
+        let token = Self.idToken(account: "acct_7", plan: "pro")
+        let expected = CodexChatGPTLogin.Account(accountID: "acct_7", planType: "pro")
+        #expect(CodexChatGPTLogin.account(fromReleased: try #require(SecretValue(token))) == expected)
+        let wrapped = try #require(OAuthAccessToken.encode(token: token, expires: Date(timeIntervalSince1970: 2_000_000_000)))
+        #expect(CodexChatGPTLogin.account(fromReleased: wrapped) == expected)
+        #expect(CodexChatGPTLogin.account(fromReleased: try #require(SecretValue("sk-not-a-jwt"))) == nil)
+        let unsafe = Self.idToken(account: "acct 7; rm", plan: "pro")
+        #expect(CodexChatGPTLogin.account(fromReleased: try #require(SecretValue(unsafe))) == nil)
+    }
 }

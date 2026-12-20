@@ -156,13 +156,28 @@ public enum CodexChatGPTLogin {
         guard let refresh = tokens["refresh_token"] as? String, OAuthTokenMinter.usableToken(refresh) else {
             return .failure(.missing("tokens.refresh_token"))
         }
-        let claims = (tokens["id_token"] as? String).flatMap(jwtClaims)
-        let auth = claims?["https://api.openai.com/auth"] as? [String: Any]
-        guard let account = (tokens["account_id"] as? String) ?? (auth?["chatgpt_account_id"] as? String),
-            safeClaim(account)
+        let claims = (tokens["id_token"] as? String).map(authClaims)
+        guard let account = (tokens["account_id"] as? String) ?? claims?.account, safeClaim(account)
         else { return .failure(.missing("account id")) }
+        return .success(Session(refreshToken: refresh, accountID: account, planType: claims?.plan))
+    }
+
+    /// The account an access token rv minted names: OpenAI's access tokens
+    /// carry the same `https://api.openai.com/auth` claims as the id token.
+    /// For a sign-in whose account record is gone (``accountFile``), so
+    /// boxes do not lose the login without a word. Host-side only.
+    public static func account(fromReleased value: SecretValue) -> Account? {
+        let token = OAuthAccessToken(value)?.token ?? value
+        let claims = authClaims(String(decoding: token.bytes, as: UTF8.self))
+        return claims.account.flatMap { Account(accountID: $0, planType: claims.plan) }
+    }
+
+    /// The account id and plan (a safe one, else none) in a token's
+    /// `https://api.openai.com/auth` claims.
+    static func authClaims(_ token: String) -> (account: String?, plan: String?) {
+        let auth = jwtClaims(token)?["https://api.openai.com/auth"] as? [String: Any]
         let plan = (auth?["chatgpt_plan_type"] as? String).flatMap { safeClaim($0) ? $0 : nil }
-        return .success(Session(refreshToken: refresh, accountID: account, planType: plan))
+        return (auth?["chatgpt_account_id"] as? String, plan)
     }
 
     /// The `oauth` source the gateway refreshes from, host-side. Nil only

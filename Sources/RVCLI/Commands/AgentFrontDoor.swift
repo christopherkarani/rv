@@ -406,7 +406,9 @@ extension BoxAgentFrontDoor {
         guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else {
             return []
         }
-        let account = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory)
+        let account = agent == .codex || agent == .opencode
+            ? LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: say)
+            : nil
         // Pi: every key rv holds that Pi can use, each its own secret.
         let piKeys = agent == .pi
             ? ((try? ProviderCatalog.shipped.get()).map { PiProviders.heldSecrets(configuration: configuration, catalog: $0) } ?? [])

@@ -227,6 +227,14 @@ struct LoginCodexChatGPTTests {
             #expect(String(decoding: data, as: UTF8.self).contains("rt_REAL_refresh") == false, "\(file)")
         }
         #expect(LoginFirstRun.offer(agentName: "codex", executable: "codex", configuration: configuration, atTerminal: true) == nil)
+        // A launch reads the record rv kept, with nothing to say.
+        var notes: [String] = []
+        #expect(LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: { notes.append($0) })
+            == CodexChatGPTLogin.Account(accountID: "acct_42", planType: "plus"))
+        let empty = try SecretsConfiguration.decode(Data(#"{"version":1,"secrets":[]}"#.utf8)).get()
+        _ = unlink(CodexChatGPTLogin.accountFile(configDirectory: fixture.directory).path)
+        #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.isEmpty)
 
         // Logout takes the definition, the refresh token and the record.
         #expect(try LoginCodexChatGPT.logout(environment: environment).get() != nil)
