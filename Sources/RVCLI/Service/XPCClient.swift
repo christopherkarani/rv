@@ -146,6 +146,17 @@ public struct XPCServiceTransport: ServiceTransport {
         hookSession.invalidate()
     }
 
+    #if DEBUG
+    /// `HOME` names another folder than this account's home directory.
+    static func homeIsNotTheAccountHome() -> Bool {
+        guard let home = ProcessInfo.processInfo.environment["HOME"], home.isEmpty == false,
+            let directory = FileManager.default.homeDirectory(forUser: NSUserName())
+        else { return false }
+        let account = directory.resolvingSymlinksInPath().path
+        return URL(fileURLWithPath: home).resolvingSymlinksInPath().path != account
+    }
+    #endif
+
     /// A transport with XPC sessions of its own.
     public func longPollChannel() -> any ServiceTransport {
         XPCServiceTransport(connectTimeoutMs: connectTimeoutMs, requestTimeoutMs: requestTimeoutMs)
@@ -158,7 +169,13 @@ public struct XPCServiceTransport: ServiceTransport {
     }
 
     private func perform(_ body: Data, timeoutMs: Int, on client: XPCEvaluateClient) async throws -> Data {
-        try await withThrowingTaskGroup(of: Data.self) { group in
+        #if DEBUG
+        // A debug build run under a scratch HOME (the test suites) never
+        // reaches the owner's running rvd: it would judge and log the test's
+        // commands in the owner's real log. It reads as rvd being down.
+        if Self.homeIsNotTheAccountHome() { throw ServiceTransportError.connectFailed }
+        #endif
+        return try await withThrowingTaskGroup(of: Data.self) { group in
             group.addTask {
                 try await client.perform(body)
             }
