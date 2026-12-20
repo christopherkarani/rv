@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RVTheme
 
 /// `rv pause 10m`: watch instead of block for a while, with Touch ID, and
 /// come back on its own. `PauseRun` holds the logic.
@@ -35,7 +36,11 @@ struct PauseCommand: AsyncParsableCommand {
             try CeremonyCLI.emit(PauseRun.end(env, json: format.json || format.robot))
         }
         guard let duration, let seconds = PauseRun.duration(duration) else {
-            try CeremonyCLI.emit(PauseRun.status(env, json: format.json || format.robot))
+            let json = format.json || format.robot
+            let palette = CeremonyCLI.appearance(
+                json: json, robot: format.robot, plain: format.plain, noColor: format.noColor).appearance.palette
+            try CeremonyCLI.emit(PauseRun.status(
+                env, json: json, ink: Ink(palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
         // The owner check is the gate: an agent has no finger and does not
         // know the password, and without a terminal it is never prompted.

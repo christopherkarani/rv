@@ -102,15 +102,17 @@ struct PauseCommandTests {
                 ◐ Paused until 14:22.
                   still stopped   rm -rf ~ and /, secret files (.env, keys), rv's own files
                   rv comes back on its own. To come back now:
-                → rv pause --end
+                > rv pause --end
 
                 """)
 
             let during = PauseRun.status(environment, json: false, now: Self.t0.addingTimeInterval(121), timeZone: Self.utc)
             #expect(during.stdout == """
-                ◐ Paused until 14:22 · 8 min left
-                  rv comes back on its own. To come back now:
-                → rv pause --end
+                rv pause · watching · until 14:22 · 8 min left
+
+                ◐ Paused until 14:22. rv comes back on its own.
+
+                > Come back now: rv pause --end
 
                 """)
             let json = PauseRun.status(environment, json: true, now: Self.t0.addingTimeInterval(121))
@@ -130,7 +132,7 @@ struct PauseCommandTests {
             let back = Self.t0.addingTimeInterval(600)
             #expect(GuardModeResolution.resolve(config, host: .claude, environment: [:], now: back) == .enforce)
             #expect(PauseRun.status(environment, json: false, now: back, timeZone: Self.utc).stdout
-                == "◆ rv is back. It was paused until 14:22.\n")
+                == "rv pause · off · rv is guarding\n\n✓ rv is back. It was paused until 14:22.\n")
             #expect(PauseRun.status(environment, json: true, now: back).stdout
                 == #"{"paused":false,"schema":"rv.pause.v1"}"# + "\n")
         }
@@ -204,7 +206,8 @@ struct PauseCommandTests {
             #expect(endJSON.stdout == #"{"paused":false,"schema":"rv.pause.v1"}"# + "\n")
             #expect(store(home).readGuardConfig()?.pause == nil)
             #expect(PauseRun.status(environment, json: false, now: Self.t0).stdout == """
-                ◆ rv is guarding.
+                rv pause · off · rv is guarding
+
                 > Pause it for ten minutes: rv pause 10m · you, with Touch ID
 
                 """)

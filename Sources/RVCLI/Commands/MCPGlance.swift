@@ -229,20 +229,20 @@ enum MCPGlance {
 
     // MARK: Render
 
-    /// The frame: `◆` heading, a blank line, then one row per server.
-    /// A fix that would run past `width` goes on its own line under the
-    /// row, so the command stays whole and ready to copy.
+    /// The frame: the ` rv  mcp ` header with the count on the right, a
+    /// blank line, then one row per server. A fix that would run past
+    /// `width` goes on its own line under the row, so the command stays
+    /// whole and ready to copy.
     static func text(_ glance: Glance, palette: Palette = colorOffPalette, width: Int = 80) -> String {
-        var lines: [String] = [""]
+        let painter = Ink(palette)
         guard glance.rows.isEmpty == false else {
-            lines.append("  \(ink(Glyph.rv.rawValue, palette.heading, palette)) no MCP servers yet")
+            var lines = [painter.header(CommandVocabulary.Command.mcp.rawValue, width: width), ""]
             lines += unreadableLines(glance, palette: palette)
-            lines.append("")
-            lines.append("  \(ink(Glyph.next.rawValue, palette.trace, palette)) \(MCPAdoptText.command("add", typed: nil))")
+            if glance.unreadable.isEmpty == false { lines.append("") }
+            lines.append(painter.hintMark + " Nothing here yet. Add one: " + painter.command(MCPAdoptText.command("add", typed: nil)))
             return lines.joined(separator: "\n") + "\n"
         }
-        lines.append("  \(ink(Glyph.rv.rawValue, palette.heading, palette)) \(heading(glance))")
-        lines.append("")
+        var lines = [painter.header(CommandVocabulary.Command.mcp.rawValue, right: heading(glance), width: width), ""]
         let nameWidth = min(24, glance.rows.map(\.name.count).max() ?? 0)
         let digits = glance.rows.compactMap { toolDigits($0.state) }.max() ?? 0
         let stateWidth = glance.rows.map { alignTools($0.state, digits: digits).count }.max() ?? 0
@@ -253,14 +253,14 @@ enum MCPGlance {
             let plainLead = "  \(row.health.rawValue) \(name)  \(state)"
             let detail = row.detail.map { " " + $0 } ?? ""
             let fix = row.next.map { " \(Glyph.next.rawValue) \($0)" } ?? ""
-            let fixInk = row.next.map { " \(ink(Glyph.next.rawValue, palette.trace, palette)) \($0)" } ?? ""
+            let fixInk = row.next.map { " \(painter.hintMark) \(painter.command($0))" } ?? ""
             if (plainLead + detail + fix).count <= width {
                 lines.append(trimmed(lead + detail + fixInk))
             } else {
                 lines.append(trimmed(lead + detail))
                 if let next = row.next {
                     let indent = String(repeating: " ", count: 4 + nameWidth + 2)
-                    lines.append(indent + "\(ink(Glyph.next.rawValue, palette.trace, palette)) \(next)")
+                    lines.append(indent + "\(painter.hintMark) \(painter.command(next))")
                 }
             }
         }

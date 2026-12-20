@@ -11,6 +11,7 @@ import RVHistory
 import RVIsolation
 import RVMCP
 import RVPolicy
+import RVTheme
 import Synchronization
 
 /// Seams for `rv mcp`: where rv and the hosts keep configuration.
@@ -276,51 +277,10 @@ enum MCPRun {
         return active + ignored
     }
 
-    static func listText(_ report: Report, home: URL) -> String {
-        var lines = [
-            "rv mcp.json: \(report.servers) gateway servers, \(report.direct) direct, \(report.blocked) blocked"
-        ]
-        if report.rows.isEmpty { lines.append("no MCP servers found in any host configuration") }
-        var currentFile: String?
-        let shownNames = report.rows.map { reviewField($0.name) }
-        let width = min(28, shownNames.map(\.count).max() ?? 0)
-        for row in report.rows {
-            let file = "\(reviewField(row.host)) (\(row.scope == "user" ? "user" : "project"), \(reviewField(abbreviate(row.configPath, home: home))))"
-            if file != currentFile {
-                lines.append("")
-                lines.append(file)
-                currentFile = file
-            }
-            let name = reviewField(row.name)
-            let padded = name.padding(toLength: max(width, name.count), withPad: " ", startingAt: 0)
-            let status = reviewField(row.status).padding(toLength: 10, withPad: " ", startingAt: 0)
-            lines.append("  \(padded)  \(status)  \(reviewField(row.command))")
-            if let reason = row.offReason {
-                lines.append("  " + String(repeating: " ", count: max(width, name.count)) + "  ✕ " + reviewField(reason))
-            }
-            var details: [String] = []
-            if row.environmentNames.isEmpty == false { details.append("env " + capped(row.environmentNames.map(reviewField))) }
-            if row.headerNames.isEmpty == false { details.append("headers " + row.headerNames.map(reviewField).joined(separator: ", ")) }
-            if row.plaintextCredentials.isEmpty == false {
-                details.append("plaintext credential: " + row.plaintextCredentials.map(reviewField).joined(separator: ", "))
-            }
-            if details.isEmpty == false {
-                lines.append("  " + String(repeating: " ", count: max(width, row.name.count)) + "  " + details.joined(separator: " · "))
-            }
-        }
-        lines.append("")
-        lines.append(summary(report))
-        lines += problemLines(report, home: home)
-        if let problem = report.integrityProblem { lines.append("warning: " + reviewField(problem)) }
-        lines += sandboxAuditLines(report)
-        lines += nextLines(report)
-        return lines.joined(separator: "\n") + "\n"
-    }
-
     /// The fix for every `off` row, once each, last so it is ready to copy.
     static func nextLines(_ report: Report) -> [String] {
         var seen = Set<String>()
-        return report.rows.compactMap(\.next).filter { seen.insert($0).inserted }.map { "→ " + reviewField($0) }
+        return report.rows.compactMap(\.next).filter { seen.insert($0).inserted }.map { "\(CommandVocabulary.Glyph.next.rawValue) " + reviewField($0) }
     }
 
     static func checkText(_ report: Report, home: URL) -> String {
@@ -1781,7 +1741,9 @@ struct MCPList: AsyncParsableCommand {
             ctx.writeStdout(
                 ctx.explicitRobot
                     ? try RobotJSON.encode(report, options: .pretty)
-                    : MCPRun.listText(report, home: environment.home))
+                    : MCPRun.listText(
+                        report, home: environment.home, ink: Ink(ctx.appearance.palette),
+                        width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
 }

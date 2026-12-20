@@ -8,6 +8,7 @@ import RVDomain
 import RVHistory
 import RVPolicy
 import RVPresentation
+import RVTheme
 
 /// `rv observe on|off` (18 Dec 2026, for working on rv itself): rv decides
 /// every hook call as it would guarding, lets it run, and logs a
@@ -96,33 +97,46 @@ enum ObserveRun {
     }
 
     /// Bare `rv observe`: a question, not a change.
-    static func status(_ env: SetupEnvironment, json: Bool, now: Date = Date(), timeZone: TimeZone = .current) -> SetupOutcome {
+    static func status(
+        _ env: SetupEnvironment, json: Bool, now: Date = Date(), timeZone: TimeZone = .current,
+        ink: Ink = Ink(colorOffPalette), width: Int = 80
+    ) -> SetupOutcome {
         guard observing(env), let config = ObserveAllSwitch.config(
             configFile: ObserveAllSwitch.configFile(home: env.home),
             managedDirectory: ManagedPolicyLocation.installedDirectory)
         else {
             if json { return document(StatusDocument(observing: false)) }
-            return SetupOutcome(
-                stdout: "\(rvGlyph) rv is guarding.\n"
-                    + OwnerNext.line("Let every command run and log what rv would stop", command: onCommand),
-                exitCode: 0)
+            let screen = Screen([
+                .header(CommandVocabulary.Command.observe.rawValue, pill: .off, right: "rv is guarding"), .gap,
+                .next("Let every command run and log what rv would stop", command: onCommand, owner: true),
+            ])
+            return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         }
         let stops = wouldStops(env, since: config.observeSince, now: now)
         if json {
             return document(StatusDocument(
                 observing: true, since: config.observeSince.map(ClockText.iso), wouldStops: stops.count))
         }
-        var lines = [headline(since: config.observeSince, count: stops.count, now: now, timeZone: timeZone)]
+        let since = config.observeSince.map {
+            "since \(day($0, now: now, timeZone: timeZone))\(ClockText.hourMinute($0, timeZone: timeZone))"
+        }
+        var screen = Screen([
+            .header(CommandVocabulary.Command.observe.rawValue, pill: .watching,
+                    right: ([since].compactMap { $0 } + [count(stops.count)]).joined(separator: " · ")),
+            .gap,
+            .result(.watching, "Observing. rv stops nothing."),
+        ])
+        if stops.isEmpty == false { screen.blocks.append(.gap) }
         for record in stops.suffix(shownStops).reversed() {
-            lines.append("  " + row(record, timeZone: timeZone))
+            screen.blocks.append(.text(row(record, timeZone: timeZone)))
         }
         if stops.count > shownStops {
-            lines.append("  \(stops.count - shownStops) more: \(logCommand)")
+            screen.blocks.append(.raw("  " + ink.detail("\(stops.count - shownStops) more:") + " " + ink.command(logCommand)))
         } else if stops.isEmpty == false {
-            lines.append("  Why each one: \(logCommand)")
+            screen.blocks.append(.raw("  " + ink.detail("Why each one:") + " " + ink.command(logCommand)))
         }
-        lines.append("\(next) \(offCommand)")
-        return SetupOutcome(stdout: lines.joined(separator: "\n") + "\n", exitCode: 0)
+        screen.blocks += [.gap, .next("Guard again", command: offCommand)]
+        return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
     }
 
     /// `rv observe off`: guarding again, with what observing saw.

@@ -60,7 +60,7 @@ struct ObserveCommandTests {
         #expect(ObserveRun.notAtTerminal(claude) == """
             rv observe on won't ask for Touch ID here: CLAUDECODE shows this shell was started by Claude Code.
               An agent can't turn observing on. Open a new Terminal window yourself and run:
-            → rv observe on
+            > rv observe on
 
             """)
         let piped = HostModeRequester(atTerminal: false, callingHosts: [], hasTerminal: false)
@@ -132,7 +132,7 @@ struct ObserveCommandTests {
                   every command   checked as usual, then run
                   would-stops     rv log, with the rule and why
                   rvd down        commands run unchecked, noted in rv doctor
-                → rv observe off
+                > rv observe off
 
                 """)
             #expect(probe.summaries == ["let every command run while rv observes"])
@@ -144,8 +144,14 @@ struct ObserveCommandTests {
             #expect(GuardConfig(jsonData: bytes).observesAll)
 
             let status = ObserveRun.status(environment, json: false, now: Self.t0.addingTimeInterval(60), timeZone: Self.utc)
-            #expect(status.stdout.hasPrefix("◐ Observing since 18:40 · 0 would-stops. rv stops nothing.\n"))
-            #expect(status.stdout.hasSuffix("→ rv observe off\n"))
+            #expect(status.stdout == """
+                rv observe · watching · since 18:40 · 0 would-stops
+
+                ◐ Observing. rv stops nothing.
+
+                > Guard again: rv observe off
+
+                """)
 
             // A second on changes nothing and asks nobody.
             _ = await ObserveRun.on(
@@ -159,7 +165,7 @@ struct ObserveCommandTests {
             let after = try #require(store(home).readGuardConfig())
             #expect(after.observesAll == false)
             #expect(after.observeSince == nil)
-            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv is guarding."))
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("rv observe · off · rv is guarding\n"))
         }
     }
 
@@ -187,7 +193,7 @@ struct ObserveCommandTests {
                 ✓ ◆ rv is guarding again.
                   While observing: 2 would-stops · 1 touched rv itself
                   Check rv is whole:
-                → rv doctor
+                > rv doctor
 
                 """)
         }
@@ -207,7 +213,7 @@ struct ObserveCommandTests {
                 authenticate: OwnerProbe(allow: true).check)
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o664], ofItemAtPath: store(home).configFile.path)
-            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv is guarding."))
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("rv observe · off · rv is guarding\n"))
         }
     }
 

@@ -68,14 +68,15 @@ enum AutoRun {
 
     // MARK: Status
 
-    /// Bare `rv auto`: a question, never a change.
-    static func status(_ world: World, ink: Ink, json: Bool) -> SetupOutcome {
+    /// Bare `rv auto`: a question, never a change. Prose fits `width`.
+    static func status(_ world: World, ink: Ink, json: Bool, width: Int = 80) -> SetupOutcome {
         let config = GuardConfig.read(home: world.home)
         let state = state(config)
         let now = world.now()
         guard world.supported else {
             if json { return document(StatusDocument(state: state, supported: false)) }
-            return SetupOutcome(stdout: unsupported(ink), exitCode: 0)
+            let screen = Screen([.header("auto", pill: .off), .gap, .raw(unsupported(ink).trimmingCharacters(in: .newlines))])
+            return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         }
         switch state {
         case .off:
@@ -86,20 +87,21 @@ enum AutoRun {
             } else {
                 model = "\(JudgeModelPins.displayName) · not on this Mac yet · \(onCommand) gets it (\(megabytes(JudgeModelPins.totalBytes)))"
             }
-            return SetupOutcome(stdout: [
-                "\(ink.detail("◆")) \(ink.name("Auto is off.")) rv's rules decide alone.",
-                "  " + ink.detail("With auto on, rv's on-device model also checks"),
-                "  " + ink.detail("what the rules let through, and stops risky ones."),
-                "  \(ink.detail("model"))   \(model)",
-                next(ink, onCommand),
-            ].joined(separator: "\n") + "\n", exitCode: 0)
+            let about = "Auto is off: rv's rules decide alone. With auto on, rv's on-device model also checks"
+                + " what the rules let through, and stops risky ones."
+            var screen = Screen([.header("auto", pill: .off), .gap])
+            screen.blocks += TryScreen.wrap(about, indent: "", width: width - 2).map { .text($0) }
+            screen.blocks += [.gap, .rows([Screen.Row("Model", model, tone: .detail)]), .gap, .next("Turn it on", command: onCommand)]
+            return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         case .watching:
             if json { return document(StatusDocument(state: .watching)) }
-            return SetupOutcome(stdout: [
-                "\(ink.detail("◆")) \(ink.name("Auto is watching only.")) It scores and logs; it stops nothing.",
-                "  \(ink.detail("set by"))  judge.mode \"shadow\" in config.json",
-                next(ink, onCommand) + "   " + ink.detail("let it stop risky commands"),
-            ].joined(separator: "\n") + "\n", exitCode: 0)
+            let screen = Screen([
+                .header("auto", pill: .watching), .gap,
+                .text("Auto is watching only. It scores and logs; it stops nothing."), .gap,
+                .rows([Screen.Row("Set by", "judge.mode \"shadow\" in config.json", tone: .detail)]), .gap,
+                .next("Let it stop risky commands", command: onCommand),
+            ])
+            return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         case .on:
             let activity = activity(home: world.home, since: config.judgeSince, now: now, timeZone: world.timeZone)
             if json {
@@ -108,22 +110,27 @@ enum AutoRun {
                     checked: activity.checked, stopped: activity.stops.count))
             }
             let when = config.judgeSince.map {
-                " since \(ObserveRun.day($0, now: now, timeZone: world.timeZone))\(ClockText.hourMinute($0, timeZone: world.timeZone))"
-            } ?? ""
-            var lines = ["\(ink.detail("◆")) \(ink.name("Auto is on"))\(when) · \(activity.checked) checked · \(activity.stops.count) stopped"]
+                "since \(ObserveRun.day($0, now: now, timeZone: world.timeZone))\(ClockText.hourMinute($0, timeZone: world.timeZone))"
+            }
+            let right = ([when].compactMap { $0 } + ["\(activity.checked) checked", "\(activity.stops.count) stopped"])
+                .joined(separator: " · ")
+            var screen = Screen([.header("auto", pill: .on, right: right), .gap])
             for record in activity.stops.suffix(shownStops).reversed() {
-                lines.append("  " + row(record, ink: ink, timeZone: world.timeZone))
+                screen.blocks.append(.raw("  " + row(record, ink: ink, timeZone: world.timeZone)))
             }
             if activity.stops.count > shownStops {
-                lines.append("  " + ink.detail("\(activity.stops.count - shownStops) more:") + " " + ink.command("rv log"))
+                screen.blocks.append(.raw("  " + ink.detail("\(activity.stops.count - shownStops) more:") + " " + ink.command("rv log")))
             } else if activity.stops.isEmpty == false {
-                lines.append("  " + ink.detail("Why each one:") + " " + ink.command("rv log"))
+                screen.blocks.append(.raw("  " + ink.detail("Why each one:") + " " + ink.command("rv log")))
+            } else {
+                screen.blocks.append(.text("Nothing stopped yet. rv's model checks what the rules let through."))
             }
             if world.observing {
-                lines.append("  " + ink.detail("observing   nothing stops while rv observes; auto's stops log as would-stops"))
+                screen.blocks += [.gap, .rows([Screen.Row(
+                    "Observing", "nothing stops while rv observes; auto's stops log as would-stops", tone: .detail, mark: .watching)])]
             }
-            lines.append(next(ink, offCommand) + "  " + ink.detail("(Touch ID)"))
-            return SetupOutcome(stdout: lines.joined(separator: "\n") + "\n", exitCode: 0)
+            screen.blocks += [.gap, .next("Turn it off", command: offCommand, owner: true)]
+            return SetupOutcome(stdout: screen.render(ink, width: width), exitCode: 0)
         }
     }
 
@@ -157,8 +164,8 @@ enum AutoRun {
         switch world.health(liveConfig(config)) {
         case .ok(_, let bundle):
             steps.finish { _ in
-                .done("Model found", detail: "\(JudgeModelPins.displayName) · \(megabytes(directoryBytes(bundle))) "
-                    + Ink.timing(world.now().timeIntervalSince(started)))
+                .done("Model found", detail: "\(JudgeModelPins.displayName) · \(megabytes(directoryBytes(bundle)))"
+                    + (Ink.worthTiming(world.now().timeIntervalSince(started)).map { " " + $0 } ?? ""))
             }
         case .missing(.ft, _), .invalid(.ft, _, _):
             guard await fetch(world, steps: &steps, json: json) else {
@@ -193,28 +200,29 @@ enum AutoRun {
             case .judgeNotAnswering(let reason): judgeWhy(reason)
             case .answered: ""
             }
-            steps.finish { _ in .stopped("Judge didn't answer  \(ink.detail(why)) \(ink.detail(Ink.timing(waited)))") }
+            steps.finish { _ in .stopped("Judge didn't answer  \(ink.detail(why))\(ink.timingIfWorthIt(waited).map { " " + $0 } ?? "")") }
             steps.detail("Auto stays off. rv's rules still guard.")
-            steps.line(next(ink, "rv doctor") + "  " + ink.detail("finds and fixes it"))
+            steps.line(ink.hint("Find and fix it:", command: "rv doctor"))
             return EX_UNAVAILABLE
         }
         if json {
             return emit(document(StatusDocument(state: .on, since: ClockText.iso(world.now()), checked: 0, stopped: 0)))
         }
-        steps.finish { _ in .done("Judge ready", detail: "dev.rv.judge answered " + Ink.timing(waited)) }
+        steps.finish { _ in .done("Judge ready", detail: "dev.rv.judge answered" + (Ink.worthTiming(waited).map { " " + $0 } ?? "")) }
         if stopped {
-            steps.finish { _ in .watched("Checked a command  \(ink.detail("\(AutoProbe.command) → stopped, a false stop"))") }
+            steps.finish { _ in .watched("Checked a command  \(ink.detail("\(AutoProbe.command) · stopped, a false stop"))") }
         } else {
-            steps.finish { _ in .done("Checked a command", detail: "\(AutoProbe.command) → allowed") }
+            steps.finish { _ in .done("Checked a command", detail: "\(AutoProbe.command) · allowed") }
         }
         steps.line()
-        steps.verdict("\(ink.detail("◆")) \(ink.name("Auto is on.")) rv's model checks what the rules let through.")
-        steps.line("  \(ink.detail("stops"))   risky ones, with the usual stop card")
-        steps.line("  \(ink.detail("see"))     \(ink.command("rv auto"))  \(ink.detail("what it stopped today"))")
+        steps.verdict("\(ink.done) \(ink.name("Auto is on.")) rv's model checks what the rules let through.")
+        steps.line("  Stops     \(ink.detail("risky ones, with the usual stop card"))")
+        steps.line("  See       \(ink.command("rv auto"))  \(ink.detail("what it stopped today"))")
         if world.observing {
-            steps.line("  \(ink.detail("observing"))  nothing stops while rv observes; auto's stops log as would-stops")
+            steps.line("  Observing \(ink.detail("nothing stops while rv observes; auto's stops log as would-stops"))")
         }
-        steps.line(next(ink, offCommand) + "  " + ink.detail("(Touch ID)"))
+        steps.line()
+        steps.line(next(ink, "Turn it off", offCommand, owner: true))
         return 0
     }
 
@@ -226,12 +234,12 @@ enum AutoRun {
         let started = ContinuousClock.now
         let outcome = await world.fetch.run { bar.update($0) }
         bar.clear()
-        let took = Ink.timing(seconds(ContinuousClock.now - started))
+        let took = Ink.worthTiming(seconds(ContinuousClock.now - started)).map { " " + $0 } ?? ""
         if json { return outcome == .installed(bytes: JudgeModelPins.totalBytes) }
         switch outcome {
         case .installed:
             steps.finish { _ in
-                .done("Model checked", detail: "\(JudgeModelPins.displayName) · \(JudgeModelPins.files.count) files, hashes match \(took)")
+                .done("Model checked", detail: "\(JudgeModelPins.displayName) · \(JudgeModelPins.files.count) files, hashes match\(took)")
             }
             return true
         case .downloadFailed(let path):
@@ -258,7 +266,7 @@ enum AutoRun {
         }
         guard state(config) != .off else {
             if json { return document(StatusDocument(state: .off, supported: world.supported)) }
-            return SetupOutcome(stdout: "\(ink.detail("◆")) \(ink.name("Auto is off.")) rv's rules decide alone.\n", exitCode: 0)
+            return SetupOutcome(stdout: "\(ink.mark(.off)) \(ink.name("Auto is off.")) rv's rules decide alone.\n", exitCode: 0)
         }
         guard requester.atTerminal else {
             return failure(notAtTerminal(requester, ink: ink), EX_NOPERM)
@@ -281,13 +289,13 @@ enum AutoRun {
         if json {
             return document(StatusDocument(state: .off, checked: activity.checked, stopped: activity.stops.count))
         }
-        var lines = ["\(ink.done) \(ink.detail("◆")) \(ink.name("Auto is off.")) rv's rules decide alone."]
+        var lines = ["\(ink.done) \(ink.name("Auto is off.")) rv's rules decide alone."]
         if state(config) == .on {
             var parts = ["\(activity.checked) checked", "\(activity.stops.count) stopped"]
             if let since = config.judgeSince { parts.append(duration(now.timeIntervalSince(since))) }
-            lines.append("  \(ink.detail("While on:")) " + parts.joined(separator: " · "))
+            lines.append("  While on  " + ink.detail(parts.joined(separator: " · ")))
         }
-        lines.append(next(ink, onCommand))
+        lines += ["", next(ink, "Turn it on", onCommand)]
         return SetupOutcome(stdout: lines.joined(separator: "\n") + "\n", exitCode: 0)
     }
 
@@ -295,14 +303,14 @@ enum AutoRun {
     static func notAtTerminal(_ requester: HostModeRequester, ink: Ink) -> String {
         guard requester.hasTerminal else {
             return "\(ink.stopped) rv auto off needs a terminal to ask for Touch ID or your password, and this has none.\n"
-                + "  Run it yourself in a Terminal window:\n" + next(ink, offCommand) + "\n"
+                + "\n  " + ink.detail("Run it yourself in a Terminal window:") + "\n    " + ink.command(offCommand) + "\n"
         }
         let names = requester.markerNames.map { DisplayedText.field($0) }
         let shown = names.isEmpty ? "an agent's variable" : names.joined(separator: ", ")
         let hosts = requester.callingHosts.map(\.agentName).sorted().joined(separator: ", ")
         return "\(ink.stopped) rv auto off won't ask for Touch ID here: \(shown)\n"
             + "  shows this shell was started by \(hosts.isEmpty ? "an agent" : hosts).\n"
-            + "  Open a new Terminal window yourself and run:\n" + next(ink, offCommand) + "\n"
+            + "\n  " + ink.detail("Open a new Terminal window yourself and run:") + "\n    " + ink.command(offCommand) + "\n"
     }
 
     // MARK: Activity
@@ -359,11 +367,13 @@ enum AutoRun {
     }
 
     static func unsupported(_ ink: Ink) -> String {
-        "\(ink.detail("◆")) Auto isn't on this system yet: rv's model runs on\n  macOS only. rv's rules still guard everything.\n"
+        "\(ink.mark(.off)) Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n"
     }
 
-    static func next(_ ink: Ink, _ command: String) -> String {
-        ink.command("→ \(command)")
+    /// `> Turn it on: rv auto on`, with the owner's tail when only the
+    /// owner can type it.
+    static func next(_ ink: Ink, _ words: String, _ command: String, owner: Bool = false) -> String {
+        ink.hint(words + ":", command: command) + (owner ? ink.detail(Screen.ownerTail) : "")
     }
 
     /// The judge's own failure reason, in a few words.

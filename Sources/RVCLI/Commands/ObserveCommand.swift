@@ -1,5 +1,6 @@
 import ArgumentParser
 import Foundation
+import RVTheme
 
 /// `rv observe on|off`: rv checks everything and stops nothing, and logs
 /// what it would have stopped. `ObserveRun` holds the logic.
@@ -41,7 +42,10 @@ struct ObserveCommand: AsyncParsableCommand {
                     return try await CLIOwnerAuth.requireAuthenticated(reason: "Authenticate to \(summary).")
                 }))
         default:
-            try CeremonyCLI.emit(ObserveRun.status(env, json: json))
+            let palette = CeremonyCLI.appearance(
+                json: json, robot: format.robot, plain: format.plain, noColor: format.noColor).appearance.palette
+            try CeremonyCLI.emit(ObserveRun.status(
+                env, json: json, ink: Ink(palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
 }

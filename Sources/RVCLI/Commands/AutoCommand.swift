@@ -49,7 +49,8 @@ struct AutoCommand: AsyncParsableCommand {
                     return try await CLIOwnerAuth.requireAuthenticated(reason: "Authenticate to \(summary).")
                 }))
         default:
-            try CeremonyCLI.emit(AutoRun.status(world, ink: ink, json: json))
+            try CeremonyCLI.emit(AutoRun.status(
+                world, ink: ink, json: json, width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         }
     }
 }

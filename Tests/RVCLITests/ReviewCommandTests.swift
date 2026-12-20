@@ -21,7 +21,7 @@ struct ReviewCommandTests {
         let lines = out.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         #expect(lines[0].hasPrefix("✓ Review on  Opus 5.5, high · from the next box"))
         #expect(out.text.contains("Uses your Claude plan."))
-        #expect(out.text.contains("  rv review off           turn it off"))
+        #expect(out.text.hasSuffix("\n\n> Turn it off: rv review off\n"))
     }
 
     @Test func turningOffSaysWhen() {
@@ -32,7 +32,21 @@ struct ReviewCommandTests {
 
     @Test func statusNamesTheNextWord() {
         let ink = Ink(colorOffPalette)
-        #expect(ReviewText.status(on: false, ink: ink).contains("rv review on"))
-        #expect(ReviewText.status(on: true, ink: ink).hasPrefix("✓ Review on"))
+        #expect(ReviewText.status(on: false, ink: ink) == """
+            rv review · off
+
+            ○ Review off.
+
+            > Have Opus 5.5 review a box's finished code: rv review on
+
+            """)
+        #expect(ReviewText.status(on: true, ink: ink) == """
+            rv review · on · Opus 5.5, high · Claude boxes
+
+            ✓ Review on. Opus 5.5 reviews a box's finished code before Claude stops.
+
+            > Turn it off: rv review off
+
+            """)
     }
 }
