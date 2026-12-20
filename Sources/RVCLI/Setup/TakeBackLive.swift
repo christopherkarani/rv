@@ -13,7 +13,7 @@ extension TakeBackInputs {
         let home = layout.home.rawValue
         var inputs = TakeBackInputs()
         if includeBoxes {
-            inputs.parked = UninstallParked.live(home: env.home).filter { $0.kind != .unknown }.map(\.folder)
+            inputs.parked = env.parked().filter { $0.kind != .unknown }.map(\.folder)
         }
         let config = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
         inputs.mcp = MCPHostSetup.adoptedRecords(configDirectory: config).map { record in

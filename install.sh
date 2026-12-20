@@ -1934,6 +1934,34 @@ keep_aside() {
   fi
 }
 
+# Once the new version proved itself, the one it replaced goes onto the
+# shelf ($bin/.rv-versions/<version>), flat like a local stage, so
+# `rv upgrade --undo` can put it back (bold pass B8). The two newest stay.
+# Best effort: a shelf that can't be written only loses the way back.
+versions="$bin/.rv-versions"
+shelve_previous() {
+  [ -d "$aside" ] || return 0
+  case "$old_version" in ''|.*|*[!0-9A-Za-z.+-]*) return 1 ;; esac
+  shelving="$versions/.$old_version.installing"
+  mkdir -p "$versions" || return 1
+  rm -rf "$shelving" || return 1
+  mv "$aside" "$shelving" || return 1
+  for kept in "$shelving/lib"/* "$shelving/bundles"/*; do
+    [ -e "$kept" ] || continue
+    mv "$kept" "$shelving/" || return 1
+  done
+  rm -rf "$shelving/lib" "$shelving/bundles" "$shelving/.added" "$shelving/.no-app" || return 1
+  touch "$shelving" || :
+  rm -rf "${versions:?}/$old_version" || return 1
+  mv "$shelving" "$versions/$old_version" || return 1
+  # The newest two by when they were shelved; ls leaves out dot names.
+  ls -1t "$versions" 2>/dev/null | tail -n +3 | while read -r stale; do
+    case "$stale" in ''|.*|*/*) continue ;; esac
+    rm -rf "${versions:?}/$stale"
+  done
+  return 0
+}
+
 # Puts the kept files back with the install's own care: renames into place,
 # packs and helpers first, rvd last. Called in an `if`, so every step
 # checks its own status.
@@ -1981,6 +2009,25 @@ restore_previous() {
   fi
   rm -rf "$aside" || :
   return 0
+}
+
+# Upgrades on macOS: the new version answers this Mac's last 7 days of
+# commands before it guards anything (bold pass B10, B11), run from where
+# it was downloaded, so nothing is placed yet. 70: a core stop would get
+# through, and nothing switches (rv printed why). Any other failure: the
+# rehearsal couldn't run, and the test stop after the swap decides.
+# RV_INSTALL_REHEARSE=0 skips it.
+rehearse_upgrade() {
+  [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ] || return 0
+  [ "${RV_INSTALL_REHEARSE:-1}" != "0" ] || return 0
+  rehearse_status=0
+  RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_LEAD="$lead" \
+    "$src/rv" upgrade --rehearse || rehearse_status=$?
+  case "$rehearse_status" in
+    0) ;;
+    70) exit 70 ;;
+    *) step_watch "Couldn't rehearse $new_version; the test stop decides" ;;
+  esac
 }
 
 # Step 4.
@@ -2413,7 +2460,8 @@ finish_install() {
   esac
   if [ "$setup_status" = 0 ]; then
     if [ "$install_kind" = "upgrade" ]; then
-      rm -rf "$aside" 2>/dev/null || :
+      shelve_previous 2>/dev/null || :
+      rm -rf "$aside" "$versions/.$old_version.installing" 2>/dev/null || :
     fi
     exit 0
   fi
@@ -2486,6 +2534,7 @@ if [ "$install_kind" != "repair" ]; then
       [ ! -f "$guard_part" ] || guard_bytes=$((guard_bytes + $(bytes_of "$guard_part")))
     done
   fi
+  rehearse_upgrade
   if [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ]; then
     stop_idle_box_helpers
   fi

@@ -258,17 +258,31 @@ struct InkSteps {
     /// current: `⠋ Getting box parts   ▇▇▇▇░░░░░░░░  38 of 115 MB`. With
     /// motion off nothing shows until `finish`.
     mutating func beginProgress(_ spinning: String, progress: @escaping @Sendable () -> (done: Int64, total: Int64)?) {
+        beginProgress(spinning, column: 20, cells: 12, progress: progress) { done, total in
+            "\(Self.megabytes(done)) of \(Self.megabytes(total)) MB"
+        }
+    }
+
+    /// The same bar with its own column, width and words after it
+    /// (`⠋ Rehearsing    ▇▇▇░░░░░░░  812 of 1,284 from your last 7 days`).
+    mutating func beginProgress(
+        _ spinning: String,
+        column: Int,
+        cells: Int,
+        progress: @escaping @Sendable () -> (done: Int64, total: Int64)?,
+        tail: @escaping @Sendable (_ done: Int64, _ total: Int64) -> String
+    ) {
         if open != nil { abandon() }
         let started = clock.nowNs()
         var spinner: DispatchSourceTimer?
         if animate {
             let ink = self.ink
-            let padded = spinning.count >= 20 ? spinning + " " : spinning.padding(toLength: 20, withPad: " ", startingAt: 0)
+            let padded = spinning.count >= column ? spinning + " " : spinning.padding(toLength: column, withPad: " ", startingAt: 0)
             spinner = startSpinner(spinning, began: started) { frame in
                 guard let now = progress(), now.total > 0 else { return nil }
                 let done = min(now.done, now.total)
-                return "\(ink.command(frame)) \(padded)\(ink.meter(Double(done) / Double(now.total)))"
-                    + ink.detail("  \(Self.megabytes(done)) of \(Self.megabytes(now.total)) MB")
+                return "\(ink.command(frame)) \(padded)\(ink.meter(Double(done) / Double(now.total), width: cells))"
+                    + ink.detail("  " + tail(done, now.total))
             }
         }
         open = OpenStep(started: started, spinner: spinner)

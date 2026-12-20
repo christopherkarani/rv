@@ -52,14 +52,19 @@ private func processArguments() -> [String] {
 
         /// A local stage whose `rv --version` prints `version` and whose
         /// `rv setup` logs its contract and exits `setupExit` (or `rollbackExit`
-        /// when RV_FROM_INSTALL=rollback). `extra` names more helpers to ship.
-        func stage(_ version: String, setupExit: Int = 0, rollbackExit: Int = 0, extra: [String] = []) throws -> URL {
+        /// when RV_FROM_INSTALL=rollback). `rv upgrade --rehearse` logs and
+        /// exits `rehearseExit`. `extra` names more helpers to ship.
+        func stage(_ version: String, setupExit: Int = 0, rollbackExit: Int = 0, rehearseExit: Int = 0, extra: [String] = []) throws -> URL {
             let src = root.appendingPathComponent("stage-\(version)-\(UUID().uuidString)")
             try writeExecutableScript(
                 at: src.appendingPathComponent("rv"),
                 source: """
                 #!/bin/sh
                 if [ "$1" = --version ]; then echo "\(version)"; exit 0; fi
+                if [ "$1" = upgrade ]; then
+                  printf 'v=\(version) from=%s lead=[%s] argv=%s\\n' "${RV_INSTALL_FROM_VERSION-}" "${RV_INSTALL_LEAD-}" "$*" >> "$HOME/rehearse.log"
+                  exit \(rehearseExit)
+                fi
                 printf 'v=\(version) from=%s fromver=%s started=%s argv=%s\\n' "${RV_FROM_INSTALL-}" "${RV_INSTALL_FROM_VERSION-}" "${RV_INSTALL_STARTED_AT-}" "$*" >> "$HOME/setup.log"
                 env | grep -E '^RV_INSTALL_(PAINTED|NEW_VERSION|PLATFORM|PATH_ADDED|BOX_PARTS)=' | sort > "$HOME/setup.env"
                 if [ -n "${RV_INSTALL_BOX_PARTS-}" ]; then
@@ -271,6 +276,50 @@ private func processArguments() -> [String] {
         }
         #expect(run.stdout.contains("◆ rv 0.3.0 is still guarding this Mac. Nothing was lost."), "\(run.stdout)")
         #expect(box.setupLog.contains("v=0.3.0 from=rollback"), "\(box.setupLog)")
+    }
+
+    /// A Mac upgrade rehearses with the new version before anything is
+    /// placed: 70 (a core stop would get through) switches nothing.
+    @Test func upgradeNeverSwitchesWhenTheRehearsalLosesACoreStop() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let run = try box.run(try box.stage("0.4.0", rehearseExit: 70))
+        #expect(run.status == 70, "\(run.stderr)")
+        for name in ["rv-cli", "rvd", "rv-workspace-host"] {
+            #expect(box.body(name).contains("\(name) 0.3.0"), "\(name): \(box.body(name))")
+        }
+        let rehearsed = (try? String(contentsOf: box.home.appendingPathComponent("rehearse.log"), encoding: .utf8)) ?? ""
+        #expect(rehearsed == "v=0.4.0 from=0.3.0 lead=[] argv=upgrade --rehearse\n", "\(rehearsed)")
+        #expect(box.setupLog.contains("v=0.4.0") == false, "\(box.setupLog)")
+    }
+
+    /// The version an upgrade replaced stays on the shelf, flat like a
+    /// stage, and only the two newest stay (bold pass B8).
+    @Test func upgradeKeepsTheVersionItReplaced() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        for version in ["0.3.0", "0.4.0", "0.5.0", "0.6.0"] {
+            let run = try box.run(try box.stage(version))
+            #expect(run.status == 0, "\(version): \(run.stderr)")
+        }
+        let shelf = box.bin.appendingPathComponent(".rv-versions")
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: shelf.path))?.sorted() ?? []
+        #expect(kept == ["0.4.0", "0.5.0"], "\(kept)")
+        let cli = (try? String(contentsOf: shelf.appendingPathComponent("0.5.0/rv-cli"), encoding: .utf8)) ?? ""
+        #expect(cli.contains("rv-cli 0.5.0"), "\(cli)")
+        #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(".rv-previous").path) == false)
+    }
+
+    /// A rehearsal that can't run leaves the decision to the test stop.
+    @Test func upgradeGoesOnWhenTheRehearsalCannotRun() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        #expect(try box.run(try box.stage("0.3.0")).status == 0)
+        let run = try box.run(try box.stage("0.4.0", rehearseExit: 64))
+        #expect(run.status == 0, "\(run.stderr)")
+        #expect(box.body("rvd").contains("rvd 0.4.0"))
+        #expect((run.stdout + run.stderr).contains("Couldn't rehearse 0.4.0; the test stop decides"), "\(run.stdout)")
     }
 
     /// The hook-local door ships beside the hook on both systems, is

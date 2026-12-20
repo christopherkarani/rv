@@ -22,6 +22,13 @@ struct UninstallKept: Equatable, Sendable {
         return labels.dropLast().joined(separator: ", ") + " and " + (labels.last ?? "")
     }
 
+    /// `12 keys · undo · boxes · rules and log`: what a reinstall finds.
+    var summary: String {
+        rows.map { row in
+            row.label == "keys" ? (row.detail.split(separator: " ").first.map { "\($0) keys" } ?? "keys") : row.label
+        }.joined(separator: " · ")
+    }
+
     var totalBytes: Int64? {
         var total: Int64 = 0
         for row in rows where row.label != "keys" {

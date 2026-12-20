@@ -78,6 +78,14 @@ struct SetupEnvironment {
     /// How many things rv put on this Mac (`TakeBackPlan`), for the
     /// promise a fresh install ends with. Default nil: no line (tests).
     var takeBackCount: () -> Int? = { nil }
+    /// Boxes that never ended and folders rv set aside for them, which
+    /// uninstall brings home first (`UninstallParked.live`). Default none
+    /// (tests): a test must never see or move the owner's real folders.
+    var parked: () -> [UninstallParked] = { [] }
+    /// Uninstall's second look: an rvd process still running after rv let
+    /// go of it (it gets two seconds). Default false (tests): a test must
+    /// never read the owner's real rvd.
+    var rvdStillRunning: () -> Bool = { false }
     /// `ZDOTDIR` and `XDG_CONFIG_HOME`, where install.sh put its PATH line
     /// (`InstallerPathLine`). Default none: `~/.zshrc`, `~/.config`.
     var shellEnvironment: [String: String] = [:]

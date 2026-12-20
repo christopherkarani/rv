@@ -368,6 +368,8 @@ struct LeftNote: Codable, Equatable, Sendable {
     var version: String
     var mcpServers: Int
     var mcpApps: Int
+    /// What stayed, in a few words: `12 keys · undo · boxes · rules and log`.
+    var kept: String? = nil
 
     static func write(_ note: LeftNote, configDirectory: String) {
         let encoder = JSONEncoder()

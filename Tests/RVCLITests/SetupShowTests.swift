@@ -449,6 +449,41 @@ private func untimed(_ text: String) -> String {
     }
 }
 
+/// Coming back after a plain uninstall (bold pass B12): what was kept is
+/// found first, the test stop is one line, the verdict says welcome back,
+/// and the note is gone once the install worked.
+@Test func setup_pretty_freshInstall_afterAPlainUninstall_welcomesBack() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: layout.configDirectory, withIntermediateDirectories: true)
+        LeftNote.write(
+            LeftNote(leftAt: Date().addingTimeInterval(-9 * 86_400), version: "0.4.0", mcpServers: 0, mcpApps: 0,
+                     kept: "12 keys · undo · rules and log"),
+            configDirectory: layout.configDirectory)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.proof = { .stopped(ms: 3) }
+        let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
+        #expect(outcome.exitCode == 0)
+        let shown = lines(untimed(outcome.stdout))
+        #expect(shown.contains { $0.hasPrefix("✓ Found what you kept") && $0.hasSuffix("you left 9 days ago") }, "\(shown)")
+        #expect(shown.contains("    12 keys · undo · rules and log"), "\(shown)")
+        #expect(shown.contains { $0.hasPrefix("✓ Test stop") && $0.hasSuffix("rm -rf ~ stopped in 3 ms") }, "\(shown)")
+        #expect(shown.contains("✓ Welcome back. rv is guarding \(SetupScreenWords.machine)  4 steps"), "\(shown)")
+        #expect(shown.contains("  12 keys · undo · rules and log, as you left them"), "\(shown)")
+        #expect(shown.contains { $0.contains("Proving it") } == false, "\(shown)")
+        #expect(LeftNote.read(configDirectory: layout.configDirectory) == nil)
+    }
+}
+
+@Test func uninstall_pretty_keptNoteSaysWhatStayed() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.configDirectory + "/undo", withIntermediateDirectories: true)
+        try "x".write(toFile: layout.configDirectory + "/undo/snap", atomically: true, encoding: .utf8)
+        _ = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette), askDelete: { false })
+        #expect(LeftNote.read(configDirectory: layout.configDirectory)?.kept?.hasPrefix("undo") == true)
+    }
+}
+
 @Test func uninstall_pretty_yesDeletesWhatTheTableListed() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(atPath: layout.configDirectory + "/undo", withIntermediateDirectories: true)

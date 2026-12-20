@@ -96,7 +96,7 @@ extension HelpCatalog {
             HelpSection(heading: "Install and team", rows: [
                 HelpRow(name: "setup, doctor, service, init", description: "Wire agents; check; rvd; a sandbox profile"),
                 HelpRow(name: "connect, audit, managed, report", description: "Console, audit trail, org policy, posture"),
-                HelpRow(name: "scan, uninstall", description: "Past agent sessions; remove rv"),
+                HelpRow(name: "scan, upgrade, uninstall", description: "Past agent sessions; the newest rv; remove rv"),
             ]),
         ],
         nextHeading: "",

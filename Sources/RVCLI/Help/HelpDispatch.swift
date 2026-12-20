@@ -36,6 +36,7 @@ public enum HelpTopic: Equatable, Sendable, CaseIterable {
     case setup
     case initialize
     case uninstall
+    case upgrade
     case doctor
     case allowOnce
     case packs
@@ -239,6 +240,7 @@ extension HelpTopic {
         case .setup: [Setup.self]
         case .initialize: [Init.self]
         case .uninstall: [Uninstall.self]
+        case .upgrade: [Upgrade.self]
         case .doctor: [Doctor.self]
         case .allowOnce: [AllowOnceCommand.self]
         case .packs: [Packs.self]

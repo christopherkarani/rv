@@ -35,6 +35,7 @@ enum HelpCatalog {
         case .setup: setup
         case .initialize: initialize
         case .uninstall: uninstall
+        case .upgrade: upgrade
         case .doctor: doctor
         case .allowOnce: allowOnce
         case .packs: packs
@@ -446,6 +447,25 @@ enum HelpCatalog {
         examples: [
             "rv init --dry-run",
             "rv init --secret OPENAI_API_KEY",
+        ]
+    )
+
+    /// The new version rehearses on this Mac's last week before it switches.
+    static let upgrade = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv upgrade"),
+            ]),
+            HelpSection(heading: "What happens", rows: [
+                HelpRow(name: "Rehearsal", description: "The new version answers your last 7 days of commands first"),
+                HelpRow(name: "Never weaker", description: "If a core stop would get through, nothing switches"),
+            ]),
+        ],
+        nextHeading: "",
+        next: [
+            HelpNextItem(command: Upgrade.installCommand, description: "Get the newest version"),
         ]
     )
 

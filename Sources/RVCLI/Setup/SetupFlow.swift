@@ -196,6 +196,8 @@ extension SetupEnvironment {
         setup.currentRvdAnswers = ServiceReadiness.liveCurrent(home: home, rvdPath: setup.rvdPath)
         let captured = environment
         setup.found = { SetupFound.live(home: home, environment: captured) }
+        setup.parked = { UninstallParked.live(home: home) }
+        setup.rvdStillRunning = SetupRun.rvdStillRunning
         if setup.managesService {
             setup.proof = SetupProof.live(home: home)
             setup.watchesAgents = true

@@ -53,6 +53,7 @@ public enum CommandVocabulary {
         case setup
         case initialize = "init"
         case uninstall
+        case upgrade
         case doctor
         case allowOnce = "allow-once"
         case allowlist

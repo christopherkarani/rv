@@ -63,6 +63,8 @@ extension SetupRun {
         if installPainted != nil { steps.margin = "  " }
         var screen = SetupScreen(steps: steps, story: story, version: ProductVersion.semver)
         screen.fromInstaller = installPainted != nil
+        // A plain uninstall kept the data and left a note: coming back (B12).
+        if story == .fresh { screen.returning = LeftNote.read(configDirectory: layout.configDirectory) }
         if moves { screen.painted = installPainted }
         let tail = env.rvdLogTail
         screen.rvdSaid = tail
@@ -110,6 +112,7 @@ extension SetupRun {
                 }
                 let painted = screen.painted ?? InstallPainted.fromEnvironment(CLIProcess.environment(), columns: 0)
                 InstallRecord.add(nil, configDirectory: layout.configDirectory)
+                if screen.returning != nil { LeftNote.remove(configDirectory: layout.configDirectory) }
                 screen.freshEnd(
                     found: env.found(), things: env.takeBackCount(), newTab: painted?.pathAdded ?? false,
                     findings: findings)

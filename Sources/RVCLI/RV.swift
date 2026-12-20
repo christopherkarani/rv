@@ -38,6 +38,7 @@ public struct RV: AsyncParsableCommand {
             Setup.self,
             Init.self,
             Uninstall.self,
+            Upgrade.self,
             Doctor.self,
             AllowOnceCommand.self,
             AllowlistCommand.self,

@@ -61,6 +61,17 @@ enum SetupScreenWords {
     static let cardHoldNs: UInt64 = 2_000_000_000
     static let gettingBoxParts = "Getting box parts"
     static let proving = "Proving it"
+    static let lookingForKept = "Looking for what you kept"
+
+    /// `you left 9 days ago`, `you left yesterday`, `you left today`.
+    static func left(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        switch days {
+        case ...0: return "you left today"
+        case 1: return "you left yesterday"
+        default: return "you left \(days) days ago"
+        }
+    }
     static let provingLead = "Proving it. The installer asks, the way an agent would:"
 
     /// `this Mac` on macOS, `this machine` elsewhere.
@@ -281,6 +292,9 @@ struct SetupScreen: SetupPhases {
     var fromInstaller = false
     /// The test stop's card facts, for the folded verdict's grey line.
     var proven: (harm: String?, ms: Int?)? = nil
+    /// A plain uninstall left a note and kept the data: this install is a
+    /// coming back (bold pass B12).
+    var returning: LeftNote? = nil
     /// rv's version, for an upgrade's lines.
     let version: String
     /// The test stop rvd runs, or nil when this run has no rvd to ask.
@@ -299,8 +313,16 @@ struct SetupScreen: SetupPhases {
             // rvd, the agents, the proof (bold pass B1, B2). Without the
             // installer, three.
             steps.beginGroup(
-                steps: fromInstaller ? 4 : 3, extraRows: painted?.stepRows ?? 0,
+                steps: (fromInstaller ? 4 : 3) + (returning == nil ? 0 : 1), extraRows: painted?.stepRows ?? 0,
                 secondsAgo: painted?.startedAt.map { Date().timeIntervalSince($0) } ?? 0)
+            if let returning {
+                steps.begin(SetupScreenWords.lookingForKept)
+                let left = SetupScreenWords.left(returning.leftAt, now: Date())
+                steps.finish(minimum: SetupScreenWords.rvdMinimumNs) { _ in .done(Self.column("Found what you kept"), detail: left) }
+                if let kept = returning.kept, kept.isEmpty == false {
+                    steps.line(steps.margin + "    " + ink.detail(kept), pause: 400_000_000)
+                }
+            }
             steps.begin(SetupScreenWords.startingRvd)
         case .upgrade: steps.begin(SetupScreenWords.restartingRvd)
         case .repair, .check: steps.begin(SetupScreenWords.checking)
@@ -406,12 +428,18 @@ struct SetupScreen: SetupPhases {
     /// `observing`: guard.mode is observe, so rv logs what it would stop
     /// instead of stopping it; the line says so rather than claim a stop.
     mutating func testStop(observing: Bool = false, _ proof: () -> SetupProofOutcome) -> Bool {
-        if story == .fresh, observing == false {
+        if story == .fresh, observing == false, returning == nil {
             return provingIt(proof)
         }
         steps.begin(SetupScreenWords.testingStop)
         let outcome = proof()
         switch outcome {
+        case .stopped(let harm, let ms) where story == .fresh && returning != nil && observing == false:
+            // Coming back keeps the one-line test stop (B1, B12).
+            proven = (harm, ms)
+            let took = "\(SetupProof.command) stopped" + (ms.map { " in \($0) ms" } ?? " before it ran")
+            steps.finish(minimum: SetupScreenWords.testStopMinimumNs) { _ in .done(Self.column("Test stop"), detail: took) }
+            return true
         case .stopped:
             let words = observing
                 ? "rv would stop a test \(SetupProof.command) (observe mode logs it instead)"
@@ -472,7 +500,7 @@ struct SetupScreen: SetupPhases {
     /// card and all, fold into one line that shimmers once, with what was
     /// proven in grey under it; the header takes its ON pill.
     mutating func freshVerdict(_ findings: SetupFindings) {
-        let what: String
+        var what: String
         if findings.expected == 0 {
             what = "rv is ready"
         } else if findings.partial {
@@ -481,9 +509,14 @@ struct SetupScreen: SetupPhases {
             what = "rv is guarding \(SetupScreenWords.machine)"
         }
         var detail: [String] = []
-        if findings.guarded.isEmpty == false { detail.append(SetupScreenWords.agents(findings.guarded.count)) }
-        if let proven {
-            detail.append("stopped a test \(SetupProof.command)" + (proven.ms.map { " in \($0) ms" } ?? "") + ", before it ran")
+        if let returning {
+            if findings.expected > 0, findings.partial == false { what = "Welcome back. " + what }
+            if let kept = returning.kept, kept.isEmpty == false { detail.append(kept + ", as you left them") }
+        } else {
+            if findings.guarded.isEmpty == false { detail.append(SetupScreenWords.agents(findings.guarded.count)) }
+            if let proven {
+                detail.append("stopped a test \(SetupProof.command)" + (proven.ms.map { " in \($0) ms" } ?? "") + ", before it ran")
+            }
         }
         let notify = "Guarding \(SetupScreenWords.machine)"
             + (findings.guarded.isEmpty ? "" : " · " + SetupScreenWords.agents(findings.guarded.count))
@@ -534,7 +567,7 @@ struct SetupScreen: SetupPhases {
             steps.line()
             for step in manual { steps.line("\(ink.watched) \(step.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
         }
-        let lines = found.lines(ink: ink)
+        let lines = found.lines(ink: ink, returning: returning != nil)
         if lines.isEmpty == false {
             steps.line()
             for line in lines { steps.line(steps.margin + line) }
