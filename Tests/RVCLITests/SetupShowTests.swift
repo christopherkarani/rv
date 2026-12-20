@@ -74,6 +74,22 @@ private func untimed(_ text: String) -> String {
     }
 }
 
+/// Build 25 over an install already wired: "Codex asks once" showed though
+/// the hook on disk had not changed. An agent asks again only for a hook
+/// that is new or changed.
+@Test func setup_pretty_freshInstallOverAWiredHook_asksNothingAgain() throws {
+    try withTempHome { home, layout, launchctl in
+        try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
+        var environment = env(home: home, launchctl: launchctl)
+        environment.proof = { .stopped() }
+        let first = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
+        #expect(first.stdout.contains("Grok asks once"))
+        let again = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
+        #expect(again.exitCode == 0)
+        #expect(again.stdout.contains("Grok asks once") == false, "\(again.stdout)")
+    }
+}
+
 @Test func setup_pretty_rvdNeverAnswers_exits75AndWritesNoHook() throws {
     try withTempHome { home, layout, launchctl in
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)

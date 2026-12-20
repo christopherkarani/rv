@@ -95,9 +95,17 @@ enum SetupScreenWords {
         count == 1 ? "1 agent" : "\(count) agents"
     }
 
-    /// `Claude · Codex · Cursor · OpenCode`, by name.
-    static func names(_ hosts: [HookHost]) -> String {
-        sorted(hosts).map(\.displayName).joined(separator: " · ")
+    /// `Claude · Codex · Cursor · OpenCode`, by name; within `width`
+    /// characters (0: any) the tail becomes `+3 more`.
+    static func names(_ hosts: [HookHost], width: Int = 0) -> String {
+        let all = sorted(hosts).map(\.displayName)
+        let full = all.joined(separator: " · ")
+        guard width > 0, full.count > width else { return full }
+        for shown in stride(from: all.count - 1, through: 1, by: -1) {
+            let text = all.prefix(shown).joined(separator: " · ") + " +\(all.count - shown) more"
+            if text.count <= width { return text }
+        }
+        return agents(all.count)
     }
 
     static func sorted(_ hosts: [HookHost]) -> [HookHost] {
@@ -195,6 +203,10 @@ struct SetupFindings: Equatable, Sendable {
     var unrunnable: [HookHost]
     /// rv wrote these agents' hooks this run.
     var wrote: Set<HookHost>
+    /// Of those, the ones whose hook is new or changed on disk: an agent
+    /// that trusts hooks by content asks again only for these. nil: not
+    /// known, so every written one.
+    var changedOnDisk: Set<HookHost>? = nil
     var changes: [SetupChange]
 
     /// Agents rv should be guarding: the ones the person did not turn off.
@@ -386,7 +398,9 @@ struct SetupScreen: SetupPhases {
                 steps.detail(SetupScreenWords.guardsWhenInstalled)
             } else {
                 let count = findings.guarded.count
-                let names = findings.guarded.isEmpty ? nil : SetupScreenWords.names(findings.guarded)
+                // The names fit beside the column on one row (margin, glyph, column).
+                let room = steps.columns > 0 ? steps.columns - steps.margin.count - 2 - 24 - 1 : 0
+                let names = findings.guarded.isEmpty ? nil : SetupScreenWords.names(findings.guarded, width: room > 0 ? max(room, 12) : 0)
                 steps.finish(minimum: SetupScreenWords.agentsMinimumNs) { _ in
                     .done(SetupScreen.column("Guarding \(SetupScreenWords.agents(count))"), detail: names)
                 }
@@ -562,7 +576,8 @@ struct SetupScreen: SetupPhases {
     /// The end of a fresh install (B2, B3, B14): what was found, each with
     /// its command, the take-back promise, and exactly one next step.
     mutating func freshEnd(found: SetupFound, things: Int?, newTab: Bool, findings: SetupFindings) {
-        let manual = SetupScreenWords.sorted(Array(findings.wrote)).compactMap(SetupScreenWords.manualStep)
+        let asking = findings.changedOnDisk ?? findings.wrote
+        let manual = SetupScreenWords.sorted(Array(asking)).compactMap(SetupScreenWords.manualStep)
         if manual.isEmpty == false {
             steps.line()
             for step in manual { steps.line("\(ink.watched) \(step.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
