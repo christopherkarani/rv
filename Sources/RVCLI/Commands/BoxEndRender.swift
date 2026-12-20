@@ -50,7 +50,8 @@ enum BoxEndRender {
                 return "\(ink.stopped) \(ink.name(who))" + ink.detail(" · ended with an error after \(time) · its words are above")
                     + "\n  " + ink.detail("nothing changed · \(stopped)") + "\n"
             }
-            var text = "\(ink.done) \(ink.name(who))" + ink.detail(" · nothing changed · \(time) · \(stopped)") + "\n"
+            let used = receipt.spend.map { " · " + $0 } ?? ""
+            var text = "\(ink.done) \(ink.name(who))" + ink.detail(" · nothing changed · \(time) · \(stopped)\(used)") + "\n"
             if let picksUp { text += "  " + picksUp + "\n" }
             return text
         }
