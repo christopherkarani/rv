@@ -15,7 +15,10 @@ public enum OutputMode: Equatable, Sendable {
         case .pretty:
             self = .pretty
         case .automatic:
-            self = probe.terminal.stdoutIsTTY ? .pretty : .robot
+            // The one look (2026-12-20): a pipe, a script and an agent get
+            // the same words a person sees, without colour. JSON only with
+            // --json / --robot.
+            self = .pretty
         }
     }
 }

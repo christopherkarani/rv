@@ -74,6 +74,12 @@ struct Term: AsyncParsableCommand {
         state.canAnswer = Self.canAnswer(
             interactive: interactive, ownerTerminal: LoosenRoute.isOwnerTerminal(), environment: CLIProcess.environment())
         guard interactive else {
+            // A pipe or an agent asked for rv term: the status lines, not
+            // screen frames (the one look). `--once` still prints a frame.
+            if once == false, isatty(STDOUT_FILENO) != 1, run == nil {
+                await BareStatus.run()
+                return
+            }
             let size = TermTerminal.size() ?? (columns: 80, rows: 24)
             let frame = TermScreen.render(state, width: size.columns, height: size.rows)
             FileHandle.standardOutput.write(Data(TermPaint.frame(frame, palette: palette, raw: false).utf8))

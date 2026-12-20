@@ -32,7 +32,7 @@ struct Undo: AsyncParsableCommand {
 
     func run() async throws {
         let probe = ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)
-        let palette = Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
+        let palette = probe.palette(mode: .pretty)
         guard let home = CLIProcess.home() else { try CommandContext.failHomeMissing(command: "undo") }
         // An agent works in a box here: undo rewinds its turns, in the box.
         let chosenSeat: String?
@@ -77,13 +77,13 @@ struct Undo: AsyncParsableCommand {
         let screen = UndoScreen(palette: palette, home: home.rawValue)
         if list {
             screen.list(copies).forEach { print($0) }
-            if copies.isEmpty { throw ExitCode(2) }
             return
         }
         let picked = id.map { wanted in copies.first { $0.id == wanted } } ?? copies.first
         guard let manifest = picked else {
+            // Nothing to do is not a failure (ExitStatus.ok).
             screen.none(repository: repository).forEach { print($0) }
-            throw ExitCode(2)
+            return
         }
         let tty = TTYCapability(stdinIsTTY: CLIProcess.stdinIsTTY(), stdoutIsTTY: probe.stdoutIsTTY, ci: false)
         if manifest.kind == .outside {

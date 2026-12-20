@@ -22,7 +22,7 @@ enum BoxInk {
         let probe = ThemeProbeFactory.make(
             jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false,
             stdinIsTTY: isTerminal, stdoutIsTTY: isTerminal, environment: environment)
-        return Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
+        return probe.palette(mode: .pretty)
     }
 
     private static func paintLine(_ line: String, palette: Palette) -> String {

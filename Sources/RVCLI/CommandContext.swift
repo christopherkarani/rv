@@ -135,13 +135,12 @@ struct CommandContext: Sendable {
     /// output, but an explicit human request (`--plain` -> `.pretty`)
     /// still wins. `CLIAppearance.resolve` delegates here.
     static func resolveAppearance(probe: ThemeProbe, requested: RequestedMode) -> CLIAppearance {
-        if probe.ci, requested != .pretty { return .robot }
         let mode = OutputMode(probe: probe, requested: requested)
         switch mode {
         case .robot:
             return .robot
         case .pretty:
-            return .pretty(Palette(for: ColorCapability(probe: probe, mode: mode), background: probe.background))
+            return .pretty(probe.palette(mode: mode))
         }
     }
 

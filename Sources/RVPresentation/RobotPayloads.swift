@@ -24,6 +24,9 @@ public struct TestRobotPayload: Equatable, Sendable, Encodable {
     /// Consumers read this field, never `mode` alone, to know whether the
     /// command ran.
     package var effective: String? = nil
+    /// What the stop would do, in the stop card's plain words (the one
+    /// look: never a pack file's shouting). Absent for an allow.
+    package var harm: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case schema
@@ -33,6 +36,7 @@ public struct TestRobotPayload: Equatable, Sendable, Encodable {
         case reason
         case mode
         case effective
+        case harm
     }
 }
 
@@ -57,6 +61,8 @@ public struct ExplainRobotPayload: Equatable, Sendable, Encodable {
     package var typedRules: [ExplainAlsoMatch]? = nil
     /// Packs that are off but would stop the command; omitted when none.
     package var offPacks: [ExplainOffPack]? = nil
+    /// What the stop would do, in the stop card's plain words.
+    package var harm: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case schema
@@ -68,6 +74,7 @@ public struct ExplainRobotPayload: Equatable, Sendable, Encodable {
         case nextAction = "next_action"
         case mode
         case effective
+        case harm
         case typedRules = "typed_rules"
         case offPacks = "off_packs"
     }

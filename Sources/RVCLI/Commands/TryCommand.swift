@@ -42,7 +42,7 @@ struct Try: AsyncParsableCommand {
             tempRoot: TryDemo.tempRoot(environment: environment),
             environment: environment,
             guardMode: guardMode,
-            palette: Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background),
+            palette: probe.palette(mode: .pretty),
             columns: probe.columns,
             paced: probe.stdoutIsTTY,
             catchesSignals: true

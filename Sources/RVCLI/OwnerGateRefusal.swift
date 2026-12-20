@@ -43,14 +43,15 @@ enum OwnerGateRefusal: Sendable, Equatable {
     /// (TTY, format, store, a row that changed under review).
     static let exitCode: Int32 = 2
 
-    /// The owner check refused or could not confirm the owner: EX_NOPERM,
-    /// like every other owner-gated command (`OwnerConfirmation`). Other
-    /// gate refusals keep `exitCode`.
+    /// The owner check refused or could not confirm the owner, or it needs
+    /// a person at their own terminal: EX_NOPERM (77, "needs you"), like
+    /// every other owner-gated command (`OwnerConfirmation`). Other gate
+    /// refusals keep `exitCode`.
     var exitCode: Int32 {
         switch self {
-        case .authRequired, .throttled, .notApproved, .ownerCheckUnconfirmed:
+        case .authRequired, .throttled, .notApproved, .ownerCheckUnconfirmed, .ttyRequired:
             OwnerConfirmation.refusalExitCode
-        case .ttyRequired, .robotRefused, .changedDuringReview, .storeUnavailable,
+        case .robotRefused, .changedDuringReview, .storeUnavailable,
             .notShowable, .notIssuedByService:
             Self.exitCode
         case .unrecorded:

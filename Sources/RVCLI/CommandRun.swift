@@ -241,7 +241,7 @@ public enum CommandRun {
             authorization = nil
         }
         let mode = OutputMode(probe: probe, requested: requested)
-        let palette = Palette(for: ColorCapability(probe: probe, mode: mode), background: probe.background)
+        let palette = probe.palette(mode: mode)
         let exitCode: Int32 = kind.exitsZeroOnDeny || result.decision == .allow ? 0 : 1
 
         if mode == .robot {
@@ -292,11 +292,22 @@ public enum CommandRun {
             )
             model.alsoMatches = alsoMatches
             model.offPacks = offPacks
-            let payload = explainRobotPayload(from: model)
+            var payload = explainRobotPayload(from: model)
+            payload.harm = Self.plainHarm(payload.ruleID, decision: payload.decision)
             text = try RobotDocument.explain(payload).render()
         case .test, .testExplain:
-            text = try RobotDocument.test(testRobotPayload(from: result, observed: observed)).render()
+            var payload = testRobotPayload(from: result, observed: observed)
+            payload.harm = Self.plainHarm(payload.ruleID, decision: payload.decision)
+            text = try RobotDocument.test(payload).render()
         }
         return CLIResult(stdout: text + "\n", exitCode: exitCode)
+    }
+}
+
+extension CommandRun {
+    /// The stop card's harm words for `rule` (nil for an allow).
+    static func plainHarm(_ rule: String?, decision: String) -> String? {
+        guard decision != "allow", let rule, let id = RuleID(rawValue: rule) else { return nil }
+        return StatusRun.statusHarm(id)
     }
 }

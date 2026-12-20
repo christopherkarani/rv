@@ -17,8 +17,8 @@ import RVTUI
 public enum BareStatus {
     /// Prints the status to stdout. Exits 0 whatever it finds: it answers a
     /// question, it is not a check (`rv doctor` is the check).
-    public static func run() async {
-        let ctx = CommandContext.current(command: "rv", json: false, robot: false, plain: false, noColor: false)
+    public static func run(json: Bool = false) async {
+        let ctx = CommandContext.current(command: "rv", json: json, robot: false, plain: false, noColor: false)
         guard let home = ctx.home else {
             _ = HelpDispatch.tryEmit(arguments: [])
             return
@@ -28,6 +28,11 @@ public enum BareStatus {
             client: ServiceClient.probing(home: home),
             environment: CLIProcess.environment()
         )
+        if json {
+            let model = StatusViewModel(inputs, now: Date(), calendar: .current)
+            ctx.writeStdout(((try? RobotJSON.encode(StatusRobotPayload(model, inputs: inputs))) ?? "{}") + "\n")
+            return
+        }
         ctx.writeStdout(StatusRun.text(inputs, palette: ctx.appearance.palette))
         // What rv's keeper healed, or found waiting, since the person last looked.
         let since = DoctorHistoryRun.sinceBlock(
@@ -225,5 +230,60 @@ enum StatusRun {
         let state = AuditForwardRun.stateDirectory(configDirectory)
         let files = (try? fileManager.contentsOfDirectory(atPath: state.path)) ?? []
         return files.contains { $0.hasSuffix(".json") }
+    }
+}
+
+/// `rv status --json` (the one look's agent contract): the status lines'
+/// facts, and the next step with whether it needs the person.
+struct StatusRobotPayload: Encodable {
+    var schema = "rv.status.v1"
+    var version: String
+    var service: String
+    var agents: [String: String]
+    var observingAll: Bool
+    var today: Today
+    var last: Last?
+    var keys: Int
+    var consoleConnected: Bool
+    var next: Next
+
+    struct Today: Encodable {
+        var recorded: Bool
+        var checked: Int?
+        var stopped: Int
+        var wouldStop: Int
+    }
+
+    struct Last: Encodable {
+        var age: String
+        var agent: String
+        var what: String
+        var verdict: String
+    }
+
+    struct Next: Encodable {
+        var say: String
+        var command: String
+        var needsYou: Bool
+    }
+
+    init(_ model: StatusViewModel, inputs: StatusInputs) {
+        version = model.version
+        switch inputs.service {
+        case .running: service = "running"
+        case .down: service = "down"
+        case .notInstalled: service = "not_installed"
+        }
+        agents = Dictionary(uniqueKeysWithValues: inputs.agents.map { ($0.key.rawValue, "\($0.value)") })
+        observingAll = model.observingAll
+        today = Today(
+            recorded: model.eventsRecorded, checked: model.commandsChecked,
+            stopped: model.stoppedToday, wouldStop: model.wouldStopToday)
+        last = model.last.map {
+            Last(age: $0.age, agent: $0.agent, what: $0.what, verdict: $0.verdict == .stopped ? "stopped" : "would_stop")
+        }
+        keys = model.secrets
+        consoleConnected = model.consoleConnected
+        next = Next(say: model.next.hint, command: model.next.command, needsYou: model.next.command.hasPrefix("rv setup"))
     }
 }

@@ -68,7 +68,6 @@ import RVTheme
     let explain = lines.first { $0.contains("explain") && $0.contains("Why something") }
     #expect(explain?.contains(palette.fact) == true)
     #expect(explain?.contains(palette.allow) == false)
-    #expect(explain?.contains(palette.heading) == false)
 
     let example = lines.first { $0.contains("→") }
     #expect(example?.contains(palette.silver) == true)

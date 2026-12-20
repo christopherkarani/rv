@@ -281,7 +281,7 @@ def check_corpus_landmines(_: bool) -> list[str]:
 
 # ─── agent-text-refs: agent-facing text may not point at things that don't exist
 
-AGENT_TEXT = ["CLAUDE.md", "AGENTS.md", "CONTEXT.md", "VERIFY.md", "docs/swift.md"]
+AGENT_TEXT = ["CLAUDE.md", "AGENTS.md", "CONTEXT.md", "VERIFY.md", "docs/swift.md", "docs/cli-style.md"]
 PATH_LIKE = re.compile(r"`((?:Sources|Tests|Scripts|docs|spec|verify|\.github|\.claude|Fuzz|sdk|Resources|Packages)/[A-Za-z0-9_./*-]+|[A-Za-z0-9_-]+\.(?:md|swift|py|sh))`")
 SKILL_REF = re.compile(r"`/?((?:swift|principle|codebase)-[a-z0-9-]+)`")
 MD_LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
@@ -1122,6 +1122,43 @@ def check_comparable_law(_: bool) -> list[str]:
         errors.append(COMPARABLE_LAW_HELP)
     return errors
 
+# ─── cli-style: the one look (docs/cli-style.md) ─────────────────────────────
+#
+# Per file and kind; a file not in the baseline must have none. Counts only go
+# down: when a screen moves onto Ink, run `--rebaseline` in the same change.
+
+CLI_STYLE_MODULES = ["RVCLI", "RVTUI", "RVPresentation", "RVIsolation", "RVMCP"]
+CLI_STYLE_KINDS = {
+    # "rv: …" / "rv connect: …" at the start of a string a person reads.
+    "errors": re.compile(r'"rv(?: [a-z][a-z-]*){0,2}: '),
+    "next-mark": re.compile(r"→"),
+    "escapes": re.compile(r"\\u\{0*1[Bb]\}\["),
+    "palette": re.compile(r"\bpalette\.(?:heading|trace|deny|allow|mark|silver|fact|command|muted)\b"),
+}
+# Where escapes and palette slots belong: the theme and the motion writers.
+CLI_STYLE_HOMES = ("Sources/RVTheme/", "Sources/RVCLI/Ink/")
+
+
+def check_cli_style(rebaseline: bool) -> list[str]:
+    counts: dict[str, int] = {}
+    for p in swift_files(*(SOURCES / m for m in CLI_STYLE_MODULES)):
+        path = rel(p)
+        home = path.startswith(CLI_STYLE_HOMES)
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            code = code_part(line)
+            if code.lstrip().startswith("///"):
+                continue
+            for kind, pattern in CLI_STYLE_KINDS.items():
+                if home and kind in ("escapes", "palette"):
+                    continue
+                n = len(pattern.findall(code))
+                if n:
+                    counts[f"{kind} {path}"] = counts.get(f"{kind} {path}", 0) + n
+    errs = ratchet("cli-style", "the one look: rv: prefixes, → marks, raw escapes, palette slots (docs/cli-style.md)",
+                   counts, 0, rebaseline, admit_new=False)
+    return [e + " — see docs/cli-style.md#" + e.split(" ", 1)[0] for e in errs]
+
+
 CHECKS = {
     "file-lines": check_file_lines,
     "unsafe-concurrency": check_unsafe_concurrency,
@@ -1145,6 +1182,7 @@ CHECKS = {
     "modern-idioms": check_modern_idioms,
     "memory-safety": check_memory_safety,
     "comparable-law": check_comparable_law,
+    "cli-style": check_cli_style,
 }
 
 
