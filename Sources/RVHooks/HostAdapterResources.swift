@@ -231,3 +231,10 @@ package enum HostAdapterResources {
         return text
     }
 }
+
+/// rv's code review script for boxes (`rv review`): the bytes rv installs
+/// into the micro-VM's read-only tools share, where box Claude's Stop and
+/// SessionStart hooks run it. Not a template: it names no rv binary.
+package enum BoxReviewScript {
+    package static var bytes: [UInt8] { PackageResources.rv_review_py }
+}
