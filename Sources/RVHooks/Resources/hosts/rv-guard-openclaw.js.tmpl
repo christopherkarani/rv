@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync, writeSync } from "node:fs";
+import path from "node:path";
 import { userInfo } from "node:os";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 
@@ -354,10 +355,59 @@ function observeStrictJson(text) {
   return result;
 }
 
+// A call that ran while observing without reaching rv (rv missing, slow
+// or not started) leaves one miss note where rv doctor reads them, in the
+// C hook's line format (Sources/rv-c/rvd_state.c rv_hook_miss_*): time,
+// agent and rule id only, appended to an owner-only file. rv compacts it;
+// a full or doubtful file gets no line.
+function observeMiss(agent, value) {
+  try {
+    const reason = value.error && value.error.code === "ENOENT"
+      ? "rv.hook/rv-missing"
+      : value.timedOut
+        ? "rv.hook/timeout"
+        : value.error
+          ? "rv.hook/rv-failed"
+          : undefined;
+    if (reason === undefined) return;
+    let directory;
+    if (RV_OBSERVE_CONFIG_PATH !== undefined) {
+      directory = path.dirname(RV_OBSERVE_CONFIG_PATH);
+    } else {
+      const home = userInfo().homedir;
+      if (typeof home !== "string" || !home.startsWith("/")) return;
+      directory = `${home}/.config/rv`;
+    }
+    let line = `${JSON.stringify({ at: Math.floor(Date.now() / 1000), agent, reason })}\n`;
+    if (Buffer.byteLength(line) > 192) return;
+    const file = `${directory}/hook-misses.jsonl`;
+    const flags =
+      fsConstants.O_RDWR | fsConstants.O_APPEND | fsConstants.O_CREAT |
+      (fsConstants.O_NOFOLLOW ?? 0) | (fsConstants.O_NONBLOCK ?? 0);
+    const fd = openSync(file, flags, 0o600);
+    try {
+      const info = fstatSync(fd);
+      const uid = typeof process.getuid === "function" ? process.getuid() : -1;
+      if (!info.isFile() || info.uid !== uid || info.nlink !== 1 || (info.mode & 0o077) !== 0) return;
+      if (info.size + Buffer.byteLength(line) + 1 > 64 * 1024) return;
+      if (info.size > 0) {
+        const last = Buffer.alloc(1);
+        if (readSync(fd, last, 0, 1, info.size - 1) === 1 && last[0] !== 0x0a) line = `\n${line}`;
+      }
+      writeSync(fd, line);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // best effort: the call runs either way
+  }
+}
+
 // While observing, a call rv did not clear runs anyway (see observesAll).
 function mapRvHookResult(value) {
   const mapped = rvHookDecision(value);
   if (mapped.action !== "allow" && observesAll()) {
+    observeMiss("openclaw", value);
     return { action: "allow", observed: true };
   }
   return mapped;

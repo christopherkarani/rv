@@ -79,14 +79,18 @@ struct DoctorSpeedCheckTests {
             HookMissNote(at: 1_800_000_000 - 1_200, agent: "claude", reason: "rv.hook/unreachable"),
             HookMissNote(at: 1_800_000_000 - 600, agent: "codex", reason: HookMissNote.observeRan),
             HookMissNote(at: 1_800_000_000 - 300, agent: "codex", reason: HookMissNote.observeRan),
+            HookMissNote(at: 1_800_000_000 - 200, agent: "claude", reason: "rv.hook/rv-missing"),
         ]
         let view = DoctorSpeedCheck.view(
             timing: nil, notes: notes, instances: nil, now: now, calendar: calendar, observingSince: since)
         #expect(view.missesToday.map(\.kind) == [.slow, .down, .unchecked, .unchecked])
         #expect(view.missesToday.map(\.ran) == [false, true, true, true])
         let lines = view.findings.map(\.what)
-        #expect(lines == ["rvd missed 4 agent commands today, so they were stopped"], "\(lines)")
-        #expect(view.findings.first?.body == ["1 too slow, 1 not running, 2 not fully checked · last at 07:55"])
+        #expect(lines == [
+            "rvd was too slow once today, so 1 agent command was stopped",
+            "rvd wasn't running once today, so 1 agent command ran unchecked",
+            "rvd couldn't finish checking 3 agent commands today; rv is observing, so they ran",
+        ], "\(lines)")
     }
 
     // MARK: Two rvds or a stale socket

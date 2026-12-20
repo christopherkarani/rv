@@ -185,6 +185,8 @@ struct PythonAdapterRun {
     var rvPath: String
     /// Every path the adapter opened, recorded only under `.passwdHome`.
     var openedPaths: [String] = []
+    /// The miss notes the adapter wrote beside its observe file, if any.
+    var missNotes: String? = nil
 }
 
 /// Where the Claude adapter looks for the owner config.
@@ -439,7 +441,8 @@ func runPythonAdapter(
         stderr: errLines.filter { !$0.hasPrefix(openedPathMarker) }.joined(separator: "\n"),
         exitCode: process.terminationStatus,
         rvPath: rvPath,
-        openedPaths: opened.map { String($0.dropFirst(openedPathMarker.count)) }
+        openedPaths: opened.map { String($0.dropFirst(openedPathMarker.count)) },
+        missNotes: try? String(contentsOf: root.appendingPathComponent("hook-misses.jsonl"), encoding: .utf8)
     )
 }
 
