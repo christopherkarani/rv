@@ -36,7 +36,8 @@ struct KeysList: AsyncParsableCommand {
             } else if case .pretty(let palette) = ctx.appearance {
                 ctx.writeStdout(KeysGlance.text(
                     report, now: Date(), palette: palette,
-                    seconds: palette.colorsEnabled ? Date().timeIntervalSince(started) : nil))
+                    seconds: palette.colorsEnabled ? Date().timeIntervalSince(started) : nil,
+                    width: min(80, terminalColumns(isTerminal: CLIProcess.stdoutIsTTY()))))
             } else {
                 ctx.writeStdout(KeysGlance.text(report, now: Date()))
             }

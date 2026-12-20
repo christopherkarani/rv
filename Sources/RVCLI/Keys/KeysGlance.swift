@@ -199,28 +199,32 @@ enum KeysGlance {
 
     // MARK: Text
 
-    /// rv ink (2026-12-11), `vercel env ls` shaped:
+    /// The one look (bolder, 2026-12-20), `vercel env ls` shaped:
     ///
-    ///     > 4 keys kept by rv · 1 needs you [12ms]
+    ///      rv   keys                          4 keys kept by rv · 1 needs you
     ///
-    ///       name               provider   last used
+    ///         Name               Provider   Last used
     ///       ✓ OPENAI_API_KEY   openai     claude · 2m ago · 41 calls
     ///       ✕ STRIPE_KEY       stripe     rejected (401) · rotated?
     ///
     ///     > Fix it: rv keys add STRIPE_KEY
-    static func text(_ report: Report, now: Date, palette: Palette = colorOffPalette, seconds: Double? = nil) -> String {
+    static func text(
+        _ report: Report, now: Date, palette: Palette = colorOffPalette, seconds: Double? = nil, width: Int = 80
+    ) -> String {
         let ink = Ink(palette)
-        let took = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
+        let took = Ink.worthTiming(seconds).map { " " + $0 } ?? ""
+        let word = CommandVocabulary.Command.keys.rawValue
         guard report.keys.isEmpty == false else {
-            return ink.hint("No keys yet. Copy one, then:", command: report.next) + took + "\n"
+            return [ink.header(word, right: "no keys" + took, width: width), "",
+                    ink.hint("No keys yet. Copy one, then:", command: report.next)].joined(separator: "\n") + "\n"
         }
         var header = "\(KeysScreen.count(report.keys.count, "key")) kept by rv"
         if report.needsYou > 0 { header += " · \(report.needsYou) \(report.needsYou == 1 ? "needs" : "need") you" }
         let nameWidth = max(4, report.keys.map { DisplayedText.field($0.name).count }.max() ?? 0)
         let providerWidth = max(8, report.keys.map { DisplayedText.field($0.provider).count }.max() ?? 0)
         let titles = "  " + ink.detail(
-            "  " + "name".padding(toLength: nameWidth + 2, withPad: " ", startingAt: 0)
-                + "provider".padding(toLength: providerWidth + 2, withPad: " ", startingAt: 0) + "last used")
+            "  " + "Name".padding(toLength: nameWidth + 2, withPad: " ", startingAt: 0)
+                + "Provider".padding(toLength: providerWidth + 2, withPad: " ", startingAt: 0) + "Last used")
         let lines = report.keys.map { row in
             "  \(glyph(row.state.glyph, ink)) "
                 + DisplayedText.field(row.name).padding(toLength: nameWidth + 2, withPad: " ", startingAt: 0)
@@ -228,7 +232,8 @@ enum KeysGlance {
                 + paintDetail(row, now: now, ink: ink)
         }
         let lead = report.needsYou > 0 ? "Fix it:" : "Next:"
-        return ([ink.hintMark + " " + header + took, "", titles] + lines + ["", ink.hint(lead, command: report.next)])
+        return ([ink.header(word, right: header + took, width: width), "", titles] + lines
+            + ["", ink.hint(lead, command: report.next)])
             .joined(separator: "\n") + "\n"
     }
 

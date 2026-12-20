@@ -1,3 +1,4 @@
+import ArgumentParser
 import Foundation
 import RVHistory
 import RVIsolation
@@ -112,6 +113,16 @@ struct KeysForgetTests {
         let capture = CLIOutputCapture()
         #expect(try await forget(fixture, "NOPE", capture: capture) == 2)
         #expect(capture.stderr == "✕ No key called NOPE.\n> rv keys\n")
+    }
+
+    /// `rv keys forget` with no name and no picker (a pipe, an agent): the
+    /// usage error names each key's exact command; no question is asked.
+    @Test func noName_offATerminal_listsTheCommands() throws {
+        let error = KeysForgetRun.nameMissing(["GITHUB_TOKEN", "OPEN_KEY"])
+        #expect(error.what == "Name the key to forget.")
+        #expect(error.examples == ["rv keys forget GITHUB_TOKEN", "rv keys forget OPEN_KEY"])
+        #expect(KeysForgetRun.nameMissing([]).examples == ["rv keys"])
+        #expect(try KeysForget.parse([]).name == nil)
     }
 
     @Test func anAgentOrARefusalForgetsNothing() async throws {

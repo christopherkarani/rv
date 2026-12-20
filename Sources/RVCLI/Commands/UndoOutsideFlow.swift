@@ -60,7 +60,7 @@ enum UndoOutsideFlow {
     static func question(_ paths: [String], screen: UndoScreen) -> String {
         let first = paths.first.map { screen.shown(UndoText.plain($0)) } ?? ""
         let more = paths.count > 1 ? " and \(paths.count - 1) more" : ""
-        return "  Put the old \(first)\(more) back?  \(screen.paint("[y/N]", screen.palette.muted)) "
+        return "  Put the old \(first)\(more) back?  \(screen.ink.detail("[y/N]")) "
     }
 
     /// `Put back report.pdf`, or `Put back 3 files`.
