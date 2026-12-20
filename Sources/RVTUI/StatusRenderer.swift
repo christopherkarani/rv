@@ -69,8 +69,9 @@ public struct StatusRenderer: FrameRenderer {
             return (nil, "\(watched) \(watching) \(agents(w))")
         case .agents(let g, let w):
             return (nil, "● \(guarding) \(agents(g)) · \(watched) \(watching) \(w)")
-        case .observing(let count):
-            return (.watching, "\(watched) observing \(agents(count)) · stop with rv observe off")
+        case .observing:
+            // The pill says watching and the Agents row names them.
+            return (.watching, "nothing stops · end it: rv observe off")
         case .noAgents:
             return (nil, "● running, no agents connected")
         case .serviceDown:
@@ -143,11 +144,17 @@ public struct StatusRenderer: FrameRenderer {
 
     /// `claude ● guarding  ·  codex ◐ watching`.
     private func agents(_ agents: [StatusViewModel.Agent], ink: Ink) -> [Screen.Span] {
-        joined(agents.map { agent in
-            agent.guarding
-                ? Screen.Span("\(agent.name) \(ink.mark(.live)) \(CommandVocabulary.PlannedWord.guarding)")
-                : Screen.Span("\(agent.name) \(ink.mark(.watching)) \(CommandVocabulary.PlannedWord.watching)")
-        })
+        // Up to three agents in a state are named one by one; more share
+        // one entry (`claude, codex, cursor +7 ◐ watching`), so ten agents
+        // fit one line.
+        func group(_ names: [String], _ mark: String, _ word: String) -> [Screen.Span] {
+            guard names.count > 3 else { return names.map { Screen.Span("\($0) \(mark) \(word)") } }
+            let named = names.sorted().prefix(3).joined(separator: ", ")
+            return [Screen.Span("\(named) +\(names.count - 3) \(mark) \(word)")]
+        }
+        return joined(
+            group(agents.filter(\.guarding).map(\.name), ink.mark(.live), CommandVocabulary.PlannedWord.guarding)
+                + group(agents.filter { !$0.guarding }.map(\.name), ink.mark(.watching), CommandVocabulary.PlannedWord.watching))
     }
 
     private func keys(_ model: StatusViewModel, ink: Ink) -> [Screen.Span] {
