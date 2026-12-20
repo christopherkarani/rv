@@ -165,6 +165,12 @@ public struct StopCard: Sendable, Equatable {
     }
 }
 
+/// A budget stop's headline, also the prompt refusal's words.
+public let budgetSpentHeadline = "today's budget is spent"
+
+/// What the owner types to raise today's budget.
+public let budgetRaiseCommand = "rv budget +$10 today"
+
 /// The person's step when they meant it.
 public let meantItLine = "meant it? run it yourself, in your terminal"
 
@@ -193,7 +199,9 @@ public func stopCard(
 ) -> StopCard {
     let advice = voice.advice(deny.ruleID)
     let preview = command.map(hookDenyCommandPreview)
-    let facts = preview.flatMap { StopFacts.read(rule: deny.ruleID, preview: $0, host: host) } ?? StopFacts()
+    let facts = BuiltinRule(deny.ruleID) == .budgetSpent
+        ? StopFacts.budget(reason: deny.reason)
+        : preview.flatMap { StopFacts.read(rule: deny.ruleID, preview: $0, host: host) } ?? StopFacts()
     let reach = StopReach(rule: deny.ruleID)
     let harm = facts.harm ?? advice?.harm.map(singleLine)
     let saferRaw = voice.saferCommand(for: deny.ruleID, command: command, host: host)
@@ -274,6 +282,19 @@ struct StopFacts: Sendable, Equatable {
     var pinnedAgentLine: String?
     /// Non-nil: nothing to do; true when setup proved this exact stop.
     var nothingToDo: Bool?
+
+    /// Today's budget is spent (`rv budget`). The reason carries the
+    /// amounts rvd read: `today's budget is spent · $20.03 of $20 today`.
+    /// Only the owner raises it, in their own terminal.
+    static func budget(reason: String) -> StopFacts {
+        let parts = singleLine(reason).components(separatedBy: " · ")
+        let amounts = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : nil
+        return StopFacts(
+            harm: budgetSpentHeadline,
+            fact: amounts,
+            pinnedPersonLine: "raise it yourself, in your terminal: \(budgetRaiseCommand)",
+            pinnedAgentLine: "tell OWNER today's budget is spent and where you got to, then stop. Only OWNER can raise it.")
+    }
 
     static func read(rule: RuleID, preview: String, host: HookHost?) -> StopFacts? {
         if let download = DownloadPipe(preview), rule == BuiltinRule.unwrapLimited.ruleID {

@@ -42,6 +42,8 @@ public actor ServiceRuntime {
     let clock: @Sendable () -> Date
     /// Every hook decision, for `rv term` (`DecisionLog`). Nil outside rvd.
     private let decisionLog: DecisionLogRecorder?
+    /// The budget stop (`rv budget`), over every hook call but rv's own proofs.
+    private let spendGate: SpendGate?
     private let pendingApprovals: (any PendingApprovalCoordinating)?
     private let approvals: ApprovalRuntime
     /// Operator launch ceremonies (proposal → review → permit). Shared with
@@ -172,6 +174,7 @@ public actor ServiceRuntime {
         // rvd only (`RVDProcess`): tests and in-process runtimes never
         // write the decision log.
         self.decisionLog = recordsDecisions ? DecisionLogRecorder.live(home: resolvedHome, clock: clock) : nil
+        self.spendGate = SpendGate.live(home: resolvedHome)
         self.pendingApprovals = Self.resolvePendingApprovals(
             pendingApprovals,
             home: resolvedHome
@@ -867,11 +870,11 @@ public actor ServiceRuntime {
             let call = DecisionCall()
             // rv's own proof call (`HookProofGate`): the same decision, out of the records.
             let quiet = HookProofGate.isQuiet(host: params.host, stdin: params.stdin, home: configHome, now: clock())
-            let world = HookProofGate.quieting(HookEvaluateWorld.live(
+            let world = HookEvaluateWorld.spendGated(HookProofGate.quieting(HookEvaluateWorld.live(
                 world: await hookReadyWorld(),
                 host: params.host, pending: pendingApprovals, clock: clock,
                 recordDecision: HookProofGate.recording(analyticsRecorder(), quiet: quiet), stdin: params.stdin
-            ), quiet: quiet)
+            ), quiet: quiet), gate: quiet ? nil : spendGate)
             let reply = try await HookProofGate.$quiet.withValue(quiet) {
                 try await DecisionCall.$current.withValue(call) { try await HookDoor.run(
                     host: params.host, stdin: params.stdin,
