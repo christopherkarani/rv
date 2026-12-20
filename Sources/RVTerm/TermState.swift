@@ -483,7 +483,8 @@ public struct TermState: Equatable, Sendable {
                 openRun = run.id
             } else if view == .glance, let risk = recentRisk(within: Self.recentRiskWindow) {
                 sheet = .why(rowID: risk.id)
-            } else if view == .stream, let row = streamRows[safe: selectedIndex] {
+            } else if view == .stream, let row = streamRows[safe: selectedIndex], row.event == .ran {
+                // A ✕ or ◐ row's card is already open in place under it.
                 sheet = .why(rowID: row.id)
             }
         case .up where view == .glance, .down where view == .glance:

@@ -128,10 +128,13 @@ struct TermSources: Sendable {
         try? Data(lines.utf8).write(to: closedRunsFile, options: .atomic)
     }
 
-    /// Watching while paused, else the stored machine-wide mode.
+    /// Watching while paused or observing, else guarding.
     func mode(now: Date = Date()) -> TermMode {
         let config = GuardConfig.read(home: home)
-        return config.activePause(at: now) != nil || config.machineMode == .observe ? .watching : .guarding
+        // Observe set for the machine or for any agent (`rv setup --observe`
+        // sets it per host): the header must not say rv is guarding.
+        let observing = config.machineMode == .observe || config.hosts.values.contains(.observe)
+        return config.activePause(at: now) != nil || observing ? .watching : .guarding
     }
 
     /// When the owner's `rv pause` ends, while one is open.

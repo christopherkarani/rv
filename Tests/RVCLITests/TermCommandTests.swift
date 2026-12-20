@@ -64,6 +64,15 @@ struct TermCommandTests {
         #expect(lines.contains { $0.hasPrefix("   Last 30 minutes") && $0.hasSuffix("5  ✕ 1  ◐ 1") })
     }
 
+    /// Observe set per agent (as `rv setup --observe` does) is observe:
+    /// the header must not say rv is guarding.
+    @Test func observeForAnAgentIsObserve() throws {
+        let home = try Self.fixture(now: Self.noon())
+        let config = RVPolicyPaths.configDirectory(home: home)
+        try Data(#"{"guard":{"hosts":{"claude":"observe"}}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        #expect(TermSources(home: home).mode() == .watching)
+    }
+
     @Test func streamPairsTheWouldStopWithItsCommand() throws {
         let now = Self.noon()
         let home = try Self.fixture(now: now)

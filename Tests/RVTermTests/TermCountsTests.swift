@@ -28,6 +28,37 @@ struct TermCountsTests {
         #expect(page.contains { $0.contains("·  ✕ 1 stopped  ·") })
     }
 
+    /// rv status counts only this Mac's commands; the tally says which of
+    /// its stops were at a box's edge so the two can be squared.
+    @Test func stopsAtABoxsEdgeAreSaidSo() {
+        let state = TermStepsTests.liveRun()
+        #expect(state.today.atEdge == 1)
+        let glance = TermRunTests.text(state, width: 132, height: 34)
+        #expect(glance.contains { $0.contains("✕ 1 stopped (at a box's edge)") })
+    }
+
+    /// At 80 columns the tally takes shorter words, never a cut one.
+    @Test func theTallyFitsAt80Columns() {
+        let counts = TermCounts(commands: 1_204, stopped: 26, wouldStop: 9, copied: 21, atEdge: 26)
+        let full = TermScreen.length(counts.spans(fitting: 200))
+        #expect(full > 70)
+        let fitted = counts.spans(fitting: 80 - 6 - TermScreen.todayLabel.count)
+        let text = fitted.map(\.text).joined()
+        #expect(text == "1,204 cmds  ·  ✕ 26 stopped  ·  ◐ 9  ·  ↶ 21")
+        #expect(!text.contains("…"))
+    }
+
+    /// A key refused at the box's edge has nothing to "run yourself".
+    @Test func aRefusedKeysCardSaysItStoppedAtTheEdge() throws {
+        var state = TermStepsTests.liveRun()
+        state.navigation.open(.stream)
+        let row = try #require(state.streamRows.first { $0.event == .stopped && $0.run != nil })
+        state.selectedRowID = row.id
+        let lines = TermRunTests.text(state, width: 132, height: 34)
+        #expect(lines.contains { $0.contains("rv stopped it at the edge of the box") })
+        #expect(!lines.contains { $0.contains("run it yourself") })
+    }
+
     @Test func underGuardAWouldAskRanWithACopy() {
         var state = TermState(now: Self.now, mode: .guarding, calendar: Self.calendar)
         state.absorb(decisions: [TermScreenTests.decision(-3, "rm -rf build")], now: Self.now, calendar: Self.calendar)

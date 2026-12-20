@@ -17,32 +17,55 @@ public struct TermCounts: Equatable, Sendable {
     public var wouldStop = 0
     /// ↶ rv kept a copy, then let it run (`rv undo` brings it back).
     public var copied = 0
+    /// Of `stopped`, the ones at a box's edge (a key, an upload, a site),
+    /// which `rv status` doesn't count: said, so the two can be squared.
+    public var atEdge = 0
 
-    public init(commands: Int? = nil, stopped: Int = 0, wouldStop: Int = 0, copied: Int = 0) {
+    public init(commands: Int? = nil, stopped: Int = 0, wouldStop: Int = 0, copied: Int = 0, atEdge: Int = 0) {
         self.commands = commands
         self.stopped = stopped
         self.wouldStop = wouldStop
         self.copied = copied
+        self.atEdge = atEdge
     }
+
+    /// The longest form that fits `width`: every word, then shorter words,
+    /// then the marks alone. Never cut mid-word.
+    public func spans(fitting width: Int) -> [TermSpan] {
+        for form in [Form.full, .medium, .short] {
+            let spans = spans(form)
+            if TermScreen.length(spans) <= width { return spans }
+        }
+        return spans(.short)
+    }
+
+    enum Form { case full, medium, short }
 
     /// `279 commands · ✕ 2 stopped · ◐ 9 would stop · ↶ 14 ran with a copy`.
     /// ◐ and ↶ show only when there are some; ✕ always shows, so "0
     /// stopped" can reassure. `short` drops the words after the marks.
-    public func spans(short: Bool = false) -> [TermSpan] {
+    public func spans(short: Bool = false) -> [TermSpan] { spans(short ? .short : .full) }
+
+    func spans(_ form: Form) -> [TermSpan] {
+        let short = form == .short
+        let medium = form == .medium
         var out: [TermSpan] = []
         func dot() { if !out.isEmpty { out.append(TermSpan(short ? "  " : "  ·  ", .ghost)) } }
         if let commands {
-            out.append(TermSpan(TermScreen.format(commands) + (short ? "" : commands == 1 ? " command" : " commands"), .soft))
+            out.append(TermSpan(TermScreen.format(commands) + (short ? "" : medium ? " cmds" : commands == 1 ? " command" : " commands"), .soft))
         }
         dot()
         out.append(TermSpan("✕ \(TermScreen.format(stopped))" + (short ? "" : " stopped"), stopped > 0 ? .stop : .ghost))
+        if form == .full, atEdge > 0 {
+            out.append(TermSpan(atEdge == stopped ? " (at a box's edge)" : " (\(TermScreen.format(atEdge)) at a box's edge)", .mute))
+        }
         if wouldStop > 0 {
             dot()
-            out.append(TermSpan("◐ \(TermScreen.format(wouldStop))" + (short ? "" : " would stop"), .watch))
+            out.append(TermSpan("◐ \(TermScreen.format(wouldStop))" + (short || medium ? "" : " would stop"), .watch))
         }
         if copied > 0 {
             dot()
-            out.append(TermSpan("↶ \(TermScreen.format(copied))" + (short ? "" : " ran with a copy"), .back))
+            out.append(TermSpan("↶ \(TermScreen.format(copied))" + (short || medium ? "" : " ran with a copy"), .back))
         }
         return out
     }
@@ -61,7 +84,8 @@ extension TermState {
             commands: checkedToday.map { $0 + boxCommands },
             stopped: tally.stoppedToday + boxStops,
             wouldStop: max(0, tally.watchedToday - copied),
-            copied: copied)
+            copied: copied,
+            atEdge: boxStops)
     }
 
     /// The last 30 minutes, from the same rows the strip draws, so the

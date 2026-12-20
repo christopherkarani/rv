@@ -139,8 +139,11 @@ public enum TermScreen {
             keys.append(("?", "keys"))
         case .stream:
             // The agreed stop mockup's keys, exactly: no allow, no deny.
-            keys = [("↑↓", "pick"), ("⏎", "why"), ("f", state.stopsOnly ? "everything" : "stops only"), ("b", state.boxOnly ? "everything" : "boxes only"),
-                    ("ctrl-k", "everything"), ("?", "keys")]
+            let cardOpen = state.streamRows[safe: state.selectedIndex].map { $0.event != .ran } ?? false
+            keys = [("↑↓", "pick")] + (cardOpen ? [] : [("⏎", "why")]) + [
+                ("f", state.stopsOnly ? "everything" : "stops only"), ("b", state.boxOnly ? "everything" : "boxes only"),
+                ("ctrl-k", "everything"), ("?", "keys"),
+            ]
         }
         // Narrow: ctrl-k gives way first (? lists it), then the view's
         // own keys; ? stays.
@@ -176,7 +179,7 @@ public enum TermScreen {
                 : [TermSpan("◐ ", .watch, bold: true), TermSpan("rv would have stopped \(risk.agent).", .fg, bold: true)]
             return (head, [TermSpan(fit(risk.display, width - 24), .soft), TermSpan("   ⏎ why", .go)])
         }
-        let sub = [TermSpan(todayLabel, .mute)] + state.today.spans()
+        let sub = [TermSpan(todayLabel, .mute)] + state.today.spans(fitting: width - 6 - todayLabel.count)
         let groups = state.glanceGroups
         let running = groups.live
         if let first = running.first {
@@ -214,7 +217,7 @@ public enum TermScreen {
     static func stream(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int, calendar: Calendar) {
         let width = canvas.width
         let showing = state.stopsOnly ? "showing stops only" : state.boxOnly ? "showing boxes only" : "showing everything"
-        canvas.segs(3, top, TermRunScreen.aligned([TermSpan(todayLabel, .mute)] + state.today.spans(),
+        canvas.segs(3, top, TermRunScreen.aligned([TermSpan(todayLabel, .mute)] + state.today.spans(fitting: width - 6 - todayLabel.count - showing.count - 2),
                                                    right: [TermSpan(showing, .ghost)], width: width - 6), limit: width - 6)
         let list = state.streamRows
         guard !list.isEmpty else {
@@ -322,6 +325,11 @@ public enum TermScreen {
                 if let note = card?.saferNote {
                     lines.append([TermSpan("  " + label("") + fit(note, width - 9), .mute)])
                 }
+            }
+            if row.run != nil, card == nil {
+                // Stopped at a box's edge: nothing to run yourself.
+                lines.append([TermSpan("  " + fit("rv stopped it at the edge of the box; nothing left the box", width - 2), .mute)])
+                return lines
             }
             lines.append([TermSpan("  " + label("You"), .mute),
                           TermSpan(fit(card?.you ?? "meant it? run it yourself, in your terminal", width - 9), .fg)])

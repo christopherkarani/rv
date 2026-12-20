@@ -39,7 +39,8 @@ enum TermGlance {
         // The tally stays on Glance when the line under the headline is
         // the command it names: one set of numbers, always in view.
         if sentence.sub.first?.text != TermScreen.todayLabel {
-            canvas.segs(3, y - 1, [TermSpan(TermScreen.todayLabel, .mute)] + state.today.spans(), limit: width - 6)
+            canvas.segs(3, y - 1, [TermSpan(TermScreen.todayLabel, .mute)] + state.today.spans(fitting: width - 6 - TermScreen.todayLabel.count),
+                        limit: width - 6)
             y += 1
         }
         let groups = state.glanceGroups

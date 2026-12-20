@@ -182,7 +182,10 @@ struct TermScreenTests {
         }
         // A would-stop says why in plain words, never a rule id.
         #expect(lines.contains { $0.contains("◐  claude        git reset --hard HEAD~3") && $0.hasSuffix("rewriting git history") })
-        #expect(lines[23].hasPrefix(" ↑↓ pick   ⏎ why   f stops only"))
+        // Its card is open in place: ⏎ opens nothing more, and isn't offered.
+        #expect(lines[23].hasPrefix(" ↑↓ pick   f stops only"))
+        _ = state.press(.enter, width: 110)
+        #expect(state.sheet == nil)
         #expect(!lines.contains { $0.contains("core.git") })
         state.press(.filter, width: 110)
         #expect(state.streamRows.map(\.text) == ["git reset --hard origin/main"])
