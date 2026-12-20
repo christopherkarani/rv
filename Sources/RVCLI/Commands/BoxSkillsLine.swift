@@ -10,21 +10,22 @@ import RVTheme
 enum BoxSkillsLine {
     static let shownFileName = "box-skills-left-out.json"
 
-    static func text(_ names: [String], palette: Palette) -> String? {
-        guard names.isEmpty == false else { return nil }
-        let shown = names.prefix(3).map { DisplayedText.field($0) }.joined(separator: ", ")
-            + (names.count > 3 ? " and \(names.count - 3) more" : "")
-        let words = names.count == 1 ? "skill stays" : "skills stay"
+    static func text(_ kept: [BoxSkillStaging.Kept], palette: Palette) -> String? {
+        guard kept.isEmpty == false else { return nil }
+        let names = kept.map { $0.users > 0 ? "\(DisplayedText.field($0.name)) (and \($0.users) using it)" : DisplayedText.field($0.name) }
+        let shown = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
+        let words = kept.count == 1 && kept[0].users == 0 ? "skill stays" : "skills stay"
         let line = "  \(shown) \(words) on your Mac · too large for a box"
         return (palette.colorsEnabled ? "\(palette.muted)\(line)\(palette.reset)" : line) + "\n"
     }
 
     /// The line for this start, or nil when it was said for this same set.
     static func once(agent: BoxAgentLogin, hostHome: String, configDirectory: URL, palette: Palette) -> String? {
-        let names = BoxSkillStaging.tooLarge(agent, hostHome: hostHome)
+        let kept = BoxSkillStaging.tooLarge(agent, hostHome: hostHome)
+        let names = Set(kept.map { "\($0.name):\($0.users)" })
         let shownURL = configDirectory.appendingPathComponent(shownFileName, isDirectory: false)
-        guard Set(names) != BoxMCPPickup.readDeclined(shownURL) else { return nil }
+        guard names != BoxMCPPickup.readDeclined(shownURL) else { return nil }
         if let data = try? JSONEncoder().encode(names.sorted()) { _ = OwnerOnlyFile.write(data, to: shownURL) }
-        return text(names, palette: palette)
+        return text(kept, palette: palette)
     }
 }

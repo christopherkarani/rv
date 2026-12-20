@@ -127,9 +127,15 @@ struct BoxHomeStagingTests {
         try fixture.put(".agents/skills/tdd/SKILL.md", "# TDD\n")
         try fixture.put(".agents/skills/tdd/refs/one.md", "one\n")
         try fixture.link(".claude/skills/tdd", to: "\(fixture.host)/.agents/skills/tdd")
+        try fixture.put(".claude/skills/huge/SKILL.md", "# Huge\n")
         for index in 0...BoxSkillStaging.maximumSkillFiles {
             try fixture.put(".claude/skills/huge/part\(index).md", "x\n")
         }
+        // A skill whose SKILL.md lives in the huge one stays with it; a
+        // folder with no SKILL.md is not a skill.
+        try fixture.put(".claude/skills/ship/notes.md", "n\n")
+        try fixture.link(".claude/skills/ship/SKILL.md", to: "\(fixture.host)/.claude/skills/huge/part1.md")
+        try fixture.put(".claude/skills/synced/a/SKILL.md", "# nested\n")
         // Links that must never pull anything in: rv's never-places, a
         // folder outside the home, the home itself, a file.
         try fixture.put(".ssh/config", "Host x\n")
@@ -145,6 +151,8 @@ struct BoxHomeStagingTests {
             ".claude/skills/review/SKILL.md", ".claude/skills/tdd/SKILL.md", ".claude/skills/tdd/refs/one.md",
         ])
         #expect(plan.leftOut.contains { $0.path == ".claude/skills/huge" && $0.reason.contains("too large") })
+        #expect(plan.leftOut.contains { $0.path == ".claude/skills/ship" && $0.reason.contains("belongs to") })
+        #expect(BoxSkillStaging.tooLarge(.claude, hostHome: fixture.host) == [.init(name: "huge", users: 1)])
     }
 
     @Test func codexAndAgyGetTheirRouting() throws {

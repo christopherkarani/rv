@@ -16,12 +16,29 @@ public struct BoxSkillFolder: Sendable, Equatable {
     public let bytes: Int
     /// More files than ``BoxSkillStaging/maximumSkillFiles``: `files` stops there.
     public let tooMany: Bool
+    /// The real folder the files are read from ("" when unknown).
+    public let folder: String
+    /// Where `SKILL.md` really is, when it is a link (gstack's skills link
+    /// theirs into the gstack skill); nil when it is a file or missing.
+    public let linkedSkillFile: String?
 
-    public init(name: String, files: [String], bytes: Int, tooMany: Bool = false) {
+    public init(
+        name: String, files: [String], bytes: Int, tooMany: Bool = false, folder: String = "",
+        linkedSkillFile: String? = nil
+    ) {
         self.name = name
         self.files = files
         self.bytes = bytes
         self.tooMany = tooMany
+        self.folder = folder
+        self.linkedSkillFile = linkedSkillFile
+    }
+
+    /// A skill an agent would load: it has a `SKILL.md`, as a file or a link.
+    var isSkill: Bool { files.contains(BoxSkillStaging.skillFile) || linkedSkillFile != nil }
+
+    var isTooLarge: Bool {
+        tooMany || files.count > BoxSkillStaging.maximumSkillFiles || bytes > BoxSkillStaging.maximumSkillBytes
     }
 }
 
@@ -39,16 +56,56 @@ public enum BoxSkillStaging {
     /// Folders inside a skill that are never part of it.
     static let skippedFolders: Set<String> = [".git", "node_modules", "__pycache__", ".venv"]
 
+    static let skillFile = "SKILL.md"
+
+    /// A skill left on the Mac, and how many skills stay with it because
+    /// their `SKILL.md` is a link into it.
+    public struct Kept: Sendable, Equatable {
+        public let name: String
+        public let users: Int
+
+        public init(name: String, users: Int) {
+            self.name = name
+            self.users = users
+        }
+    }
+
+    /// Which skills stay on the Mac: those too large, and those whose
+    /// `SKILL.md` links into one of them (in the box they would load with
+    /// their files missing: gstack's 57). A folder with no `SKILL.md` is not
+    /// a skill (agents read only `<skills>/<name>/SKILL.md`) and is skipped
+    /// without a word. Returns the large ones with their users, and every
+    /// name that stays.
+    static func kept(_ skills: [BoxSkillFolder]) -> (kept: [Kept], names: Set<String>) {
+        let large = skills.filter { $0.isSkill && $0.isTooLarge }
+        var users: [String: Int] = [:]
+        var names = Set(large.map(\.name))
+        for skill in skills where skill.isSkill && skill.isTooLarge == false {
+            guard let target = skill.linkedSkillFile,
+                let owner = large.first(where: { $0.folder.isEmpty == false && target.hasPrefix($0.folder + "/") })
+            else { continue }
+            users[owner.name, default: 0] += 1
+            names.insert(skill.name)
+        }
+        return (large.map { Kept(name: $0.name, users: users[$0.name] ?? 0) }, names)
+    }
+
     /// Stages `root`'s skills through `stage` (which applies the per-file,
-    /// total, credential and secret rules); returns the skills left out.
+    /// total, credential and secret rules); returns what stayed out.
     static func stage(root: String, source: BoxHomeSource, stage: (String, Data) -> Void) -> [BoxHomeLeftOut] {
         var leftOut: [BoxHomeLeftOut] = []
         var taken = 0
-        for skill in source.listSkills(root) {
+        let skills = source.listSkills(root)
+        let staying = kept(skills).names
+        for skill in skills where skill.isSkill {
             let path = "\(root)/\(skill.name)"
-            if skill.tooMany || skill.files.count > maximumSkillFiles || skill.bytes > maximumSkillBytes {
+            if skill.isTooLarge {
                 let size = skill.tooMany ? "over \(maximumSkillFiles) files" : "\(skill.files.count) files, \(skill.bytes >> 20) MB"
                 leftOut.append(BoxHomeLeftOut(path: path, reason: "skill too large for a box (\(size))"))
+                continue
+            }
+            if staying.contains(skill.name) {
+                leftOut.append(BoxHomeLeftOut(path: path, reason: "its SKILL.md belongs to a skill too large for a box"))
                 continue
             }
             guard taken + skill.files.count <= maximumAllSkillFiles else {
@@ -57,7 +114,11 @@ public enum BoxSkillStaging {
             }
             taken += skill.files.count
             for file in skill.files {
-                if let data = source.readSkillFile(root, skill.name, file) { stage("\(path)/\(file)", data) }
+                guard let data = source.readSkillFile(root, skill.name, file) else {
+                    leftOut.append(BoxHomeLeftOut(path: "\(path)/\(file)", reason: "over 1 MB or unreadable"))
+                    continue
+                }
+                stage("\(path)/\(file)", data)
             }
         }
         return leftOut
@@ -71,13 +132,11 @@ public enum BoxSkillStaging {
         }.first
     }
 
-    /// The names of `agent`'s skills on the Mac too large for a box, from
-    /// a listing only (no file is read).
-    public static func tooLarge(_ agent: BoxAgentLogin, hostHome: String) -> [String] {
+    /// `agent`'s skills that stay on the Mac, from a listing only (no file
+    /// is read).
+    public static func tooLarge(_ agent: BoxAgentLogin, hostHome: String) -> [Kept] {
         guard let root = root(agent) else { return [] }
-        return listSkills(hostHome: hostHome, root: root).filter {
-            $0.tooMany || $0.files.count > maximumSkillFiles || $0.bytes > maximumSkillBytes
-        }.map(\.name)
+        return kept(listSkills(hostHome: hostHome, root: root)).kept
     }
 
     // MARK: Live I/O
@@ -134,7 +193,14 @@ public enum BoxSkillStaging {
         else { return [] }
         return names.sorted().compactMap { name in
             guard let folder = skillFolder(hostHome: hostHome, root: root, name: name) else { return nil }
-            return list(folder: folder, name: name)
+            let listed = list(folder: folder, name: name)
+            var info = stat()
+            guard lstat("\(folder)/\(skillFile)", &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK,
+                let target = realPath("\(folder)/\(skillFile)")
+            else { return listed }
+            return BoxSkillFolder(
+                name: listed.name, files: listed.files, bytes: listed.bytes, tooMany: listed.tooMany,
+                folder: folder, linkedSkillFile: target)
         }
     }
 
@@ -157,14 +223,14 @@ public enum BoxSkillStaging {
                     files.append(relative)
                     bytes += Int(info.st_size)
                     if files.count > maximumSkillFiles {
-                        return BoxSkillFolder(name: name, files: files, bytes: bytes, tooMany: true)
+                        return BoxSkillFolder(name: name, files: files, bytes: bytes, tooMany: true, folder: folder)
                     }
                 default:
                     continue
                 }
             }
         }
-        return BoxSkillFolder(name: name, files: files.sorted(), bytes: bytes)
+        return BoxSkillFolder(name: name, files: files.sorted(), bytes: bytes, folder: folder)
     }
 
     static func readSkillFile(hostHome: String, root: String, name: String, file: String) -> Data? {
