@@ -197,8 +197,12 @@ public enum TermRunScreen {
         let stopped = line.verdict == .stopped
         switch line.kind {
         case .key:
-            if line.subject == "a key rv doesn't hold" { return ("asked for a key rv doesn't hold", "refused") }
-            if stopped { return ("tried to use \(line.subject)", "stopped") }
+            if line.verdict == .failed { return ("sent " + (line.note ?? "a request rv couldn't read"), line.detail ?? "failed, not stopped") }
+            if stopped {
+                let site = line.note.map { " for \($0)" } ?? ""
+                if line.subject == TermWall.unknownKey { return ("asked for a key rv doesn't hold" + site, line.detail ?? "refused") }
+                return ("tried to use \(line.subject)" + site, line.detail ?? "stopped")
+            }
             return ("used \(line.subject)" + (line.note.map { " " + $0 } ?? ""), times)
         case .net:
             if line.verdict == .failed {

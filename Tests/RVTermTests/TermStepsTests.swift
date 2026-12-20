@@ -140,7 +140,7 @@ extension TermStepsTests {
         // The key the box was refused, in the turn and under Left the box.
         #expect(page.contains { $0.contains("key") && $0.contains("OPENROUTER_API_KEY") && $0.contains("✕ refused") })
         #expect(page.contains { $0.contains("Left the box") })
-        #expect(page.contains { $0.contains("✕ tried to use OPENROUTER_API_KEY") && $0.hasSuffix("stopped") })
+        #expect(page.contains { $0.contains("✕ tried to use OPENROUTER_API_KEY") && $0.hasSuffix("refused") })
         #expect(page.contains { $0.contains("pi is running npm run build") })
     }
 
@@ -193,7 +193,7 @@ extension TermStepsTests {
                                workspace: TermRunTests.workspace, runtime: TermRunTests.runtime, source: "test", detail: [:])
         let line = TermWall.line(event)
         #expect(line?.subject == "a key rv doesn't hold")
-        #expect(line?.note == "refused")
+        #expect(line?.detail == "refused")
     }
 }
 

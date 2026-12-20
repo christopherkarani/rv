@@ -229,3 +229,51 @@ struct TermProxyFailureTests {
         #expect(TermScreenTests.text(TermRunTests.busyRun())[0].hasSuffix("● rv on   08:00"))
     }
 }
+
+/// 21 Dec, Chris: "what does 'asked for a key rv doesn't hold' mean?" The
+/// line says where the request was going and why rv's key relay said no.
+@Suite("rv term refused keys")
+struct TermRefusedKeyTests {
+    static func refused(_ subject: String, _ detail: [String: String]) -> AuditEvent {
+        TermRunTests.event(-5, .secretUse, subject, decision: .denied, source: "secret-gateway", detail: detail)
+    }
+
+    @Test func anUnknownStandInNamesTheSiteAndWhy() throws {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [Self.refused("unknown", ["refusal": "unknownPlaceholder", "method": "POST",
+                                                      "path": "/v1/messages", "upstream": "api.anthropic.com"])],
+                     now: TermRunTests.now, calendar: TermRunTests.calendar)
+        let line = try #require(state.runs.first?.lines.first { $0.verdict == .stopped })
+        let words = TermRunScreen.edgeWords(line)
+        #expect(words.text == "asked for a key rv doesn't hold for api.anthropic.com")
+        #expect(words.detail == "not one of your keys")
+    }
+
+    /// Chris's row: an unreadable connection on the relay's port as keys
+    /// were staged (refusal malformed, method and path "?"). No key was
+    /// asked for: it isn't shown or counted.
+    @Test func aConnectionCheckIsNotAKeyRequest() {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [Self.refused("unknown", ["refusal": "malformed", "method": "?", "path": "?", "status": "400"])],
+                     now: TermRunTests.now, calendar: TermRunTests.calendar)
+        #expect(state.runs.first?.stops == 0)
+        #expect(state.today.stopped == 0)
+        #expect(!(state.runs.first?.lines.contains { $0.subject == TermWall.unknownKey } ?? true))
+    }
+
+    @Test func withoutASiteItNamesTheCall() throws {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [Self.refused("unknown", ["refusal": "noPlaceholder", "method": "POST", "path": "/v1/messages"])],
+                     now: TermRunTests.now, calendar: TermRunTests.calendar)
+        let line = try #require(state.runs.first?.lines.first { $0.verdict == .stopped })
+        #expect(TermRunScreen.edgeWords(line) == ("asked for a key rv doesn't hold for POST /v1/messages", "no key in the request"))
+    }
+
+    @Test func aKnownKeyNamesItself() throws {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [Self.refused("OPENROUTER_API_KEY", ["refusal": "outsideAllowRules", "upstream": "openrouter.ai"])],
+                     now: TermRunTests.now, calendar: TermRunTests.calendar)
+        let line = try #require(state.runs.first?.lines.first { $0.verdict == .stopped })
+        #expect(TermRunScreen.edgeWords(line) == ("tried to use OPENROUTER_API_KEY for openrouter.ai", "outside what the key may call"))
+    }
+}
