@@ -11,7 +11,9 @@ struct HelpSearchTests {
         #expect(HelpSearch.find("add a key").count == 1)
         // One answer, not every job that shares a word.
         #expect(HelpSearch.find("undo a delete").map(\.command) == ["rv undo"])
-        #expect(HelpSearch.text("undo a delete", palette: colorOffPalette).hasPrefix("✓ rv undo  "))
+        #expect(HelpSearch.text("undo a delete", palette: colorOffPalette).hasPrefix("> Take back the agent's last turn, or a delete: rv undo\n"))
+        // A found job is a next step, not something done.
+        #expect(HelpSearch.text("undo a delete", palette: colorOffPalette).contains("✓") == false)
     }
 
     @Test func nothingFoundPointsAtEveryCommand() {
@@ -51,8 +53,10 @@ struct HelpShortTests {
         }
     }
 
-    @Test func uninstallKeepsItsFullPage() {
-        #expect(HelpShort.spec(.uninstall) == nil)
+    /// Uninstall takes the short page, still with no pasteable teardown:
+    /// no jobs, so no examples.
+    @Test func uninstallHasAShortPageWithNoJobs() {
+        #expect(HelpShort.spec(.uninstall)?.jobs.isEmpty == true)
     }
 
     @Test func theTopLineSaysWhereYouStand() {

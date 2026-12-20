@@ -88,7 +88,26 @@ enum HelpShort {
             ])
         case .try:
             Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])
-        // uninstall keeps its full page: no pasteable teardown.
+        case .test:
+            Spec(word: "test", blurb: "The verdict and the rule for a command, in one screen", jobs: [
+                ("Would rv stop this?", "rv test 'git reset --hard'"),
+                ("Every step rv took", "rv test --explain 'rm -rf /tmp/x'"),
+            ])
+        case .term:
+            Spec(word: "term", blurb: "Your agents live: what needs you, what ran, what rv stopped", jobs: [
+                ("Open the glance", "rv term"),
+                ("The newest box run", "rv term box"),
+                ("One frame, then exit", "rv term --once"),
+            ])
+        case .setup:
+            Spec(word: "setup", blurb: "Wire your agents to rv", jobs: [
+                ("Set up this machine", "rv setup"),
+                ("See what it would write first", "rv setup --dry-run"),
+                ("Keep the keys your agents can read", "rv setup keys"),
+            ])
+        // No jobs: uninstall's page shows no pasteable teardown.
+        case .uninstall:
+            Spec(word: "uninstall", blurb: "Remove rv from this machine", jobs: [])
         default:
             nil
         }
