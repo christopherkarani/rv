@@ -94,7 +94,7 @@ struct AllowlistAdd: AsyncParsableCommand {
         let route = try await LoosenRoute.ownerOrProposal(
             .allowRule(rule: ruleID.rawValue, reason: trimmed),
             summary: "add allowlist exception for rule \(rule)", sheet: "let \(rule) run (allowlist)",
-            command: "allowlist add", propose: propose)
+            propose: propose)
         guard case .owner(let authorization) = route else { return }
         let entry = AllowlistEntry(
             selector: .rule(ruleID),
@@ -147,7 +147,6 @@ struct AllowlistAddCommand: AsyncParsableCommand {
         let route = try await LoosenRoute.ownerOrProposal(
             .allowCommand(command: command, reason: trimmed),
             summary: "add allowlist exception for an exact command", sheet: "let one exact command run (allowlist)",
-            command: "allowlist add-command",
             propose: propose)
         guard case .owner(let authorization) = route else { return }
         let shell = ShellCommand(rawValue: command)

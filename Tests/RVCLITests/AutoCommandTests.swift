@@ -182,7 +182,7 @@ struct AutoCommandTests {
                 #expect(config.judgeSince == nil)
                 #expect(sink.value.contains("✕ Judge didn't answer"))
                 #expect(sink.value.contains("Auto stays off. rv's rules still guard."))
-                #expect(sink.value.contains("> rv doctor  finds and fixes it"))
+                #expect(sink.value.contains("> Find and fix it: rv doctor"))
             }
         }
     }

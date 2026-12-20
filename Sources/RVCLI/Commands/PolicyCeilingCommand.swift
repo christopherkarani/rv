@@ -47,7 +47,7 @@ struct PolicyCheck: AsyncParsableCommand, CommandUsage {
         } catch {
             let text = path.map { PolicyDocumentRun.failureText(error, path: $0) }
                 ?? PolicyFileErrorText.layers(
-                    PolicyWorkspace(home: home, workspace: workspace).documentFailures(), command: "policy check")
+                    PolicyWorkspace(home: home, workspace: workspace).documentFailures())
             try ctx.fail(text, exitCode: Self.invalidExitCode)
         }
         if ctx.explicitRobot {
@@ -90,7 +90,7 @@ struct PolicyCeilingCommand: AsyncParsableCommand, CommandUsage {
                 let ceiling = try PolicyWorkspace(home: home).loadCeiling()
                 CommandContext.writeStdout(ceiling.map(PolicyCeilingTOML.render) ?? "(none)\n")
             } catch {
-                try CommandContext.fail("rv policy ceiling show: the policy ceiling (ceiling.toml) is invalid\n", exitCode: 2)
+                try CommandContext.failError("the policy ceiling (ceiling.toml) is invalid", exitCode: 2)
             }
         }
     }
@@ -273,6 +273,9 @@ enum PolicyCeilingRun {
     /// layer is reported, never refused: an invalid repo file does not
     /// block the owner, and evaluation overlays the ceiling on every repo.
     /// Loosening is reported, never refused: it is the owner's call.
+    /// The mark a refused set leads with (docs/cli-style.md, results).
+    static let stopped = CommandVocabulary.Glyph.stopped.rawValue
+
     static func set(
         home: HomeDirectory,
         workspace: URL,
@@ -282,18 +285,18 @@ enum PolicyCeilingRun {
         let ceiling: PolicyCeiling
         do {
             guard let text = try PolicyCeilingStore.readText(at: file, followSymlinks: true) else {
-                return SetOutcome(lines: ["rv policy ceiling set: invalid ceiling file"], saved: false)
+                return SetOutcome(lines: ["\(Self.stopped) Invalid ceiling file."], saved: false)
             }
             ceiling = try PolicyCeilingTOML.parse(text)
         } catch {
-            return SetOutcome(lines: ["rv policy ceiling set: invalid ceiling file"], saved: false)
+            return SetOutcome(lines: ["\(Self.stopped) Invalid ceiling file."], saved: false)
         }
         let session = PolicyWorkspace(home: home, workspace: workspace)
         let machine: PolicyDocument
         do {
             machine = try session.loadMachineDocument()
         } catch {
-            return SetOutcome(lines: ["rv policy ceiling set: invalid machine policy file"], saved: false)
+            return SetOutcome(lines: ["\(Self.stopped) Invalid machine policy file."], saved: false)
         }
         let machineResult = PolicyCeilingLayerResult(layer: "machine", ceiling: ceiling, document: machine)
         let repoResult: PolicyCeilingLayerResult
@@ -303,7 +306,7 @@ enum PolicyCeilingRun {
             repoResult = .unchecked(layer: "repo")
         }
         var lines = machineResult.pretty + repoResult.pretty
-        let refused = "rv policy ceiling set: refused: the machine layer exceeds this ceiling"
+        let refused = "\(Self.stopped) Refused: the machine layer exceeds this ceiling."
         guard machineResult.status == "within" else {
             return SetOutcome(lines: lines + [refused], saved: false)
         }
@@ -319,15 +322,16 @@ enum PolicyCeilingRun {
         } catch let error as PolicyCeilingError {
             switch error {
             case .writeFailed:
-                return SetOutcome(lines: ["rv policy ceiling set: write failed: \(error.refusal)"], saved: false)
+                let line = "\(Self.stopped) " + CLIErrorLine.sentence("write failed: \(error.refusal)")
+                return SetOutcome(lines: [line], saved: false)
             case .exceeds, .indeterminate:
                 // The machine layer changed between the prompt and the lock.
                 return SetOutcome(lines: [refused, "  \(error.refusal)"], saved: false)
             case .invalidFile, .egressExceeds:
-                return SetOutcome(lines: ["rv policy ceiling set: \(error.refusal)"], saved: false)
+                return SetOutcome(lines: ["\(Self.stopped) \(CLIErrorLine.sentence(error.refusal))"], saved: false)
             }
         } catch {
-            return SetOutcome(lines: ["rv policy ceiling set: invalid machine policy file"], saved: false)
+            return SetOutcome(lines: ["\(Self.stopped) Invalid machine policy file."], saved: false)
         }
         return SetOutcome(lines: ["saved ceiling.toml"], saved: true)
     }

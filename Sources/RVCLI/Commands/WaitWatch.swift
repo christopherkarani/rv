@@ -160,34 +160,35 @@ enum WaitScreen {
         _ ending: WaitEnding, code: WaitCode, owner: String, waited: Duration, palette: Palette
     ) -> [String] {
         let again = "\(CommandVocabulary.Command.wait.invocation) \(code.shown)"
+        let ink = Ink(palette)
         switch ending {
         case .finished(.unlocked):
-            return ["\(paint("\(Glyph.done.rawValue) \(owner) unlocked it", palette.allow, palette)) "
-                + "\(paint("(\(clock(waited)))", palette.muted, palette)). Retry the exact command."]
+            return ["\(ink.good("\(Glyph.done.rawValue) \(owner) unlocked it")) "
+                + "\(ink.detail("(\(clock(waited)))")). Retry the exact command."]
         case .finished(.alreadyUsed):
             return [
-                "\(paint("\(Glyph.done.rawValue) \(owner) unlocked it", palette.allow, palette)), and it already ran once.",
+                "\(ink.good("\(Glyph.done.rawValue) \(owner) unlocked it")), and it already ran once.",
                 "Running it again needs a new unlock.",
             ]
         case .finished(.expired):
             return [
-                "\(paint("\(Glyph.stopped.rawValue) Code \(code.shown) expired", palette.deny, palette)) before \(owner) answered.",
+                "\(ink.bad("\(Glyph.stopped.rawValue) Code \(code.shown) expired")) before \(owner) answered.",
                 "Retry the exact command for a new code.",
             ]
         case .finished(.rvdRestarted):
             return [
-                "\(paint("\(Glyph.stopped.rawValue) rv restarted", palette.deny, palette)), so code \(code.shown) no longer works.",
+                "\(ink.bad("\(Glyph.stopped.rawValue) rv restarted")), so code \(code.shown) no longer works.",
                 "Retry the exact command for a new code.",
             ]
         case .finished(.waiting), .stillWaiting:
             return [
-                "\(paint("\(Glyph.ask.rawValue) Still waiting on \(owner)", palette.mark, palette)) "
-                    + "\(paint("(\(clock(waited)))", palette.muted, palette)).",
-                paint("\(Glyph.next.rawValue) \(again)", palette.heading, palette),
+                "\(ink.warn("\(Glyph.ask.rawValue) Still waiting on \(owner)")) "
+                    + "\(ink.detail("(\(clock(waited)))")).",
+                ink.hint("Check again:", command: again),
             ]
         case .unknownCode:
             return [
-                "\(paint("\(Glyph.stopped.rawValue) rv has no stop with code \(code.shown)", palette.deny, palette)).",
+                "\(ink.bad("\(Glyph.stopped.rawValue) rv has no stop with code \(code.shown)")).",
                 "Use the code from rv's stop message.",
             ]
         }
@@ -197,8 +198,9 @@ enum WaitScreen {
     /// three check words the menu bar's approval sheet shows for this code
     /// (K2), so the person can tell the sheet is about this stop.
     static func startLine(code: WaitCode, owner: String, palette: Palette) -> String {
-        "\(paint("\(Glyph.ask.rawValue) Waiting on \(owner)", palette.mark, palette)) "
-            + paint("· check words: \(CheckWords.line(for: code.code))", palette.muted, palette)
+        let ink = Ink(palette)
+        return "\(ink.warn("\(Glyph.ask.rawValue) Waiting on \(owner)")) "
+            + ink.detail("· check words: \(CheckWords.line(for: code.code))")
     }
 
     /// `1m 12s`, `40s`, `1h 5m`.
@@ -207,11 +209,6 @@ enum WaitScreen {
         if seconds < 60 { return "\(seconds)s" }
         if seconds < 3600 { return "\(seconds / 60)m \(seconds % 60)s" }
         return "\(seconds / 3600)h \(seconds % 3600 / 60)m"
-    }
-
-    private static func paint(_ text: String, _ ink: String, _ palette: Palette) -> String {
-        guard palette.colorsEnabled else { return text }
-        return ink + text + palette.reset
     }
 }
 

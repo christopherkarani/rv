@@ -228,7 +228,7 @@ enum BoxMCPPickup {
     }
 
     private static func dim(_ palette: Palette, _ text: String) -> String {
-        palette.colorsEnabled ? "\(palette.muted)\(text)\(palette.reset)" : text
+        Ink(palette).detail(text)
     }
 
     static func readDeclined(_ url: URL) -> Set<String> {

@@ -144,7 +144,7 @@ struct RuleCommandTests {
         _ = try await Self.add(home, ["never force-push main"])
         let agent = try await Self.keep(home, "typed.git:force-push-main", terminal: false, owner: .authenticated)
         #expect(agent.exit == OwnerConfirmation.refusalExitCode)
-        #expect(agent.stderr.hasPrefix("rv rule keep: keeping a rule for good can stop every agent"))
+        #expect(agent.stderr.hasPrefix("✕ Keeping a rule for good can stop every agent"))
         #expect(try Self.machineRules(home).first?.expiresAt != nil)
         let declined = try await Self.keep(home, "typed.git:force-push-main", terminal: true, owner: .cancelled)
         #expect(declined.exit == OwnerConfirmation.refusalExitCode)
@@ -155,7 +155,7 @@ struct RuleCommandTests {
         #expect(try Self.machineRules(home).map(\.expiresAt) == [nil])
         let again = try await Self.keep(home, "typed.git:force-push-main", terminal: true, owner: .authenticated)
         #expect(again.exit == 1)
-        #expect(again.stderr == "rv rule keep: no rule typed.git:force-push-main is waiting to end. Nothing changed.\n")
+        #expect(again.stderr == "✕ No rule typed.git:force-push-main is waiting to end.\n\n  Nothing changed.\n")
     }
 
     @Test func theDefaultSubcommandTakesTheSentence() throws {
@@ -186,8 +186,8 @@ struct RuleCommandTests {
         let home = try isolatedHome()
         let result = try await Self.add(home, ["let me reset"], compiler: Self.preview(.allow, .gitReset(mode: .hard)))
         #expect(result.exit == OwnerConfirmation.refusalExitCode)
-        #expect(result.stderr == "rv rule: an allow rule is looser, so the owner saves it at a terminal: "
-            + "rv policy draft \"let me reset\" --save. Nothing changed.\n")
+        #expect(result.stderr == "✕ An allow rule is looser, so the owner saves it at a terminal.\n\n"
+            + "  Nothing changed.\n\n  The owner saves it:\n    rv policy draft \"let me reset\" --save\n")
         #expect(try Self.machineRules(home).isEmpty)
     }
 
@@ -195,8 +195,8 @@ struct RuleCommandTests {
         let home = try isolatedHome()
         let result = try await Self.add(home, ["npm publish"])
         #expect(result.exit == 1)
-        #expect(result.stderr.hasPrefix("rv rule: "))
-        #expect(result.stderr.hasSuffix(". Nothing changed.\n"))
+        #expect(result.stderr.hasPrefix("✕ "))
+        #expect(result.stderr.hasSuffix(".\n\n  Nothing changed.\n"))
         #expect(try Self.machineRules(home).isEmpty)
     }
 
@@ -235,7 +235,7 @@ struct RuleCommandTests {
         _ = try await Self.add(home, ["never force-push main"])
         let result = try await Self.undo(home, terminal: false, owner: .authenticated)
         #expect(result.exit == OwnerConfirmation.refusalExitCode)
-        #expect(result.stderr.hasPrefix("rv rule undo: taking a rule away makes rv less strict"))
+        #expect(result.stderr.hasPrefix("✕ Taking a rule away makes rv less strict"))
         #expect(try Self.machineRules(home).count == 1)
     }
 
@@ -248,7 +248,7 @@ struct RuleCommandTests {
         #expect(try Self.machineRules(home).isEmpty)
         let again = try await Self.undo(home, terminal: true, owner: .authenticated)
         #expect(again.exit == 1)
-        #expect(again.stderr == "rv rule undo: no rule to take back. Nothing changed.\n")
+        #expect(again.stderr == "✕ No rule to take back.\n\n  Nothing changed.\n")
     }
 
     @Test func undoRestoresTheSofterRuleItReplaced() async throws {
@@ -285,7 +285,7 @@ struct RuleCommandTests {
         #expect(last.save(home: home))
         let result = try await Self.undo(home, terminal: true, owner: .authenticated)
         #expect(result.exit == 1)
-        #expect(result.stderr.hasPrefix("rv rule undo: the policy changed since rv rule saved"))
+        #expect(result.stderr.hasPrefix("✕ The policy changed since rv rule saved"))
         #expect(try Self.machineRules(home).count == 2)
         // An older revision is not the head either.
         last = try #require(LastRule.load(home: home))
@@ -328,7 +328,7 @@ struct RuleCommandTests {
         let result = try await Self.add(
             home, ["x"], compiler: Self.preview(.deny, .gitReset(mode: .hard), allowedToSave: false))
         #expect(result.exit == 1)
-        #expect(result.stderr.hasPrefix("rv rule: rv cannot save that rule as it reads. Nothing changed."))
+        #expect(result.stderr.hasPrefix("✕ rv cannot save that rule as it reads.\n\n  Nothing changed.\n\n  See the draft:\n"))
         #expect(try Self.machineRules(home).isEmpty)
     }
 }

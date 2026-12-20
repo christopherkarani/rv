@@ -92,22 +92,23 @@ enum TryScreen {
         let width = min(columns, maxWidth)
         let intro = [""]
             + wrap("A throwaway repo with \(work.files) unsaved \(work.files == 1 ? "file" : "files"). Nothing real.", indent: "  ", width: width)
-            + ["", "  \(paint("agent ›", palette.trace, palette)) \(command)"]
+            + ["", "  \(Ink(palette).detail("agent ›")) \(Ink(palette).name(command))"]
         return (intro, verdict(outcome, work: work, palette: palette, width: width))
     }
 
     private static func verdict(_ outcome: TryOutcome, work: TryUnsavedWork, palette: Palette, width: Int) -> [String] {
         let discard = "would discard \(files(work.files)) · \(grouped(work.lines)) lines"
+        let ink = Ink(palette)
         switch outcome {
         case .stopped:
-            return stop(stoppedLabel, ink: palette.deny, detail: discard, palette: palette, width: width)
+            return stop(stoppedLabel, tone: .bad, detail: discard, ink: ink, width: width)
                 + ["", "  That's rv. Quiet until it matters."]
         case .wouldStop:
-            return stop(wouldStopLabel, ink: palette.mark, detail: discard, palette: palette, width: width)
-                + ["", next(guardClaude, "stop it for real", palette: palette, width: width)]
+            return stop(wouldStopLabel, tone: .warn, detail: discard, ink: ink, width: width)
+                + ["", "  " + ink.hint("Stop it for real:", command: guardClaude)]
         case .letThrough:
             return wrap("rv let \(command) through. It did not run here.", indent: "  ", width: width)
-                + ["", next(doctor, "find out why", palette: palette, width: width)]
+                + ["", "  " + ink.hint("Find out why:", command: doctor)]
         }
     }
 
@@ -115,20 +116,12 @@ enum TryScreen {
     /// command. The command starts at column 14, as in the frame, or two
     /// spaces after a longer label.
     private static func stop(
-        _ label: String, ink: String, detail: String, palette: Palette, width: Int
+        _ label: String, tone: Tone, detail: String, ink: Ink, width: Int
     ) -> [String] {
         let gap = String(repeating: " ", count: max(2, 12 - label.count))
         let hang = String(repeating: " ", count: 2 + label.count + gap.count)
-        return ["  \(paint(label, ink, palette))\(gap)\(command)"]
-            + wrap(detail, indent: hang, width: width).map { paint($0, palette.muted, palette, keeping: hang) }
-    }
-
-    /// `  → <command>    <words>`; the words go when the line would not fit,
-    /// so the command is never broken.
-    private static func next(_ command: String, _ words: String, palette: Palette, width: Int) -> String {
-        let head = "  \(paint("\(Glyph.next.rawValue) \(command)", palette.heading, palette))"
-        let full = 2 + 2 + command.count + 4 + words.count
-        return full <= width ? "\(head)    \(words)" : head
+        return ["  \(ink.paint(label, tone))\(gap)\(command)"]
+            + wrap(detail, indent: hang, width: width).map { hang + ink.detail(String($0.dropFirst(hang.count))) }
     }
 
     static func files(_ count: Int) -> String {
@@ -164,11 +157,6 @@ enum TryScreen {
         }
         if !line.isEmpty { lines.append(indent + line) }
         return lines
-    }
-
-    private static func paint(_ text: String, _ ink: String, _ palette: Palette, keeping indent: String = "") -> String {
-        guard palette.colorsEnabled else { return text }
-        return indent + ink + text.dropFirst(indent.count) + palette.reset
     }
 }
 

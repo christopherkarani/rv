@@ -61,7 +61,7 @@ enum ObserveRun {
         }
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         guard let config = store.readGuardConfig() else {
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv observe failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         }
         if config.observesAll, observing(env) {
             return status(env, json: json, now: now(), timeZone: timeZone)
@@ -143,7 +143,7 @@ enum ObserveRun {
     static func off(_ env: SetupEnvironment, json: Bool = false, now: Date = Date()) -> SetupOutcome {
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         guard let config = store.readGuardConfig() else {
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv observe failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         }
         guard config.observesAll || config.observeSince != nil else {
             if json { return document(StatusDocument(observing: false)) }
@@ -264,7 +264,7 @@ enum ObserveRun {
     private static func writeFailure(_ error: ObserveConfigWriteError) -> SetupOutcome {
         switch error {
         case .unreadable:
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv observe failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         case .unrecorded(let unrecorded):
             return failure(ConfigChangeRefusal.message(command: "observe", unrecorded), exitCode: ConfigChangeRefusal.exitCode)
         case .unwritable:

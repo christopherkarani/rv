@@ -278,20 +278,16 @@ enum MCPGlance {
     }
 
     static func unreadableLines(_ glance: Glance, palette: Palette) -> [String] {
-        glance.unreadable.map { "  \(ink(Health.needsYou.rawValue, palette.mark, palette)) rv could not read \($0)" }
+        glance.unreadable.map { "  \(Ink(palette).warn(Health.needsYou.rawValue)) rv could not read \($0)" }
     }
 
     static func dot(_ health: Health, _ palette: Palette) -> String {
-        switch health {
-        case .ready: ink(health.rawValue, palette.allow, palette)
-        case .needsYou: ink(health.rawValue, palette.mark, palette)
-        case .notRouted: ink(health.rawValue, palette.muted, palette)
+        let ink = Ink(palette)
+        return switch health {
+        case .ready: ink.good(health.rawValue)
+        case .needsYou: ink.warn(health.rawValue)
+        case .notRouted: ink.detail(health.rawValue)
         }
-    }
-
-    static func ink(_ text: String, _ color: String, _ palette: Palette) -> String {
-        guard palette.colorsEnabled, color.isEmpty == false else { return text }
-        return color + text + palette.reset
     }
 
     /// Digits in a `12 tools` state, so counts line up on the right.

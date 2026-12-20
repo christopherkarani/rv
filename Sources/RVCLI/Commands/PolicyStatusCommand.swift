@@ -326,7 +326,6 @@ enum PolicyLoadWait {
     /// Runs the wait after a save and reports it: one stdout line when rvd
     /// loads it (none in robot mode), else exit 1. The save stands either way.
     static func confirm(
-        command: String,
         layer: PolicyDocumentLayer,
         hash: String,
         flags: PolicyWaitFlags,
@@ -348,9 +347,8 @@ enum PolicyLoadWait {
             }
         case .failed(let status):
             let reason = PolicyStatusRun.reason(status) ?? "load failed"
-            try CommandContext.fail(
-                "rv \(command): saved, but rvd cannot load policy: \(reason);"
-                    + " every evaluation denies until it is fixed\n")
+            try CommandContext.failError(
+                "saved, but rvd cannot load policy: \(reason)", detail: ["every evaluation denies until it is fixed"])
         case .timedOut(let last):
             let detail: String = switch last {
             case .unavailable(let why)?: why
@@ -358,8 +356,7 @@ enum PolicyLoadWait {
             case nil: "no answer"
             }
             let seconds = flags.waitTimeout ?? PolicyWaitFlags.defaultTimeoutSeconds
-            try CommandContext.fail(
-                "rv \(command): saved, but rvd did not confirm it within \(seconds)s (\(detail))\n")
+            try CommandContext.failError("saved, but rvd did not confirm it within \(seconds)s (\(detail))")
         }
     }
 }

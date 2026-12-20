@@ -28,9 +28,9 @@ enum PolicyFileErrorText {
 
     /// The layer failures, or the old line when the file changed between
     /// the load and this read (nothing left to point at).
-    static func layers(_ failures: [PolicyFileFailure], command: String) -> String {
+    static func layers(_ failures: [PolicyFileFailure]) -> String {
         guard failures.isEmpty == false else {
-            return "rv \(command): invalid policy file\n"
+            return CLIErrorLine.text("invalid policy file")
         }
         return failures.map(text).joined()
     }

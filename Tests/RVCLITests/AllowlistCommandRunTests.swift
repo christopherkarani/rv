@@ -72,7 +72,8 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add: this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal (rvd is not reachable to save it as a proposal). Nothing changed\n")
+        #expect(out.stderr == "✕ This makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal.\n\n"
+            + "  rvd is not reachable to save it as a proposal. Nothing changed.\n")
         #expect(AllowlistCLI.store(home: home).loadForValidate(workspacePath: nil) == .missing)
     }
 
@@ -163,7 +164,8 @@ struct AllowlistCommandRunTests {
                 try await tty.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add-command: this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal (rvd is not reachable to save it as a proposal). Nothing changed\n")
+        #expect(out.stderr == "✕ This makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal.\n\n"
+            + "  rvd is not reachable to save it as a proposal. Nothing changed.\n")
     }
 
     @Test func addCommand_lockAndParseErrors() async throws {
