@@ -1,14 +1,14 @@
-/// The owner's daily spend budget across all agents (`rv budget 20 a day`),
-/// kept in rv's config dir. Only the owner changes it: an agent's `rv budget`
+/// The owner's daily spend budget across all agents (`rv usage 20 a day`),
+/// kept in rv's config dir. Only the owner changes it: an agent's `rv usage`
 /// change is stopped by self-protection, and a raise asks for Touch ID.
 public struct SpendBudget: Sendable, Equatable, Codable {
     /// The daily line, or nil when no budget is set (counting still runs).
     public var daily: SpendMoney?
-    /// A one-day raise (`rv budget +10 today`), for `day` only.
+    /// A one-day raise (`rv usage +10 today`), for `day` only.
     public var raise: SpendRaise?
     /// Where rv tells you, in percent of the line.
     public var warnPercent: Int
-    /// Set by the team in the console: `rv budget` shows it, the local
+    /// Set by the team in the console: `rv usage` shows it, the local
     /// change and raise are off.
     public var setByTeam: Bool
 

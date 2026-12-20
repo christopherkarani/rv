@@ -262,7 +262,7 @@ writer) gets its area's `*-other` code rather than none.
 | `rv.egress.binary-mismatch` | `egress.denied` | The runtime binary is not admitted or its pin changed |
 | `rv.egress.unattributed-peer` | `egress.denied` | Binary-scoped policy with no runtime to attribute the peer to |
 | `rv.egress.sni-mismatch` | `egress.denied` | The TLS ClientHello named another server than the CONNECT target |
-| `rv.egress.budget-spent` | `egress.denied` | Today's budget is spent (`rv budget`): a model call from the box was refused |
+| `rv.egress.budget-spent` | `egress.denied` | Today's budget is spent (`rv usage`): a model call from the box was refused |
 | `rv.egress.denied-other` | `egress.denied` | Any other recorded reason |
 | `rv.egress.observed-denied-policy` | `egress.observed` | Audit mode let it past the allowlist |
 | `rv.egress.observed-other` | `egress.observed` | Any other would-be reason |

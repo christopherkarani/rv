@@ -5,7 +5,7 @@ import Testing
 
 /// What box agents spent: the guest script writes each model call's usage
 /// as a `use` row (numbers and a model name only), the holder mirrors it to
-/// the Mac, and `SpendMirror` reads it for `rv budget` and the budget stop.
+/// the Mac, and `SpendMirror` reads it for `rv usage` and the budget stop.
 @Suite("Spend from the box steps mirror")
 struct SpendMirrorTests {
     @Test(.enabled(if: BoxStepsWireTests.python != nil)) func eachAgentsUsageBecomesUseRows() throws {
@@ -143,7 +143,7 @@ struct SpendLineTests {
         #expect(SpendNotice.claim(warned, day: day, configDirectory: root) == false)
         let spent = SpendBudgetVerdict.spent(spent: .dollars(20), limit: .dollars(20))
         #expect(SpendNotice.claim(spent, day: day, configDirectory: root))
-        #expect(SpendNotice.text(spent, estimate: false)?.contains("rv budget +10 today") == true)
+        #expect(SpendNotice.text(spent, estimate: false)?.contains("rv usage +10 today") == true)
         // Tomorrow starts over, and yesterday's claims go.
         #expect(SpendNotice.claim(warned, day: SpendDay(year: 2026, month: 12, day: 21), configDirectory: root))
         #expect(try FileManager.default.contentsOfDirectory(atPath: root.path) == ["budget-notice-2026-12-21-warned"])

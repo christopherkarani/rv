@@ -4,7 +4,7 @@ import RVPolicy
 import Synchronization
 
 /// Whether today's budget is spent, for the box's egress proxy
-/// (`rv budget`, choice 4: at the line the gateway refuses model calls).
+/// (`rv usage`, choice 4: at the line the gateway refuses model calls).
 /// Box agents run no rv hook per command; their next model call is where
 /// the line holds. Read at most every `refresh` seconds.
 ///
@@ -81,7 +81,7 @@ extension EgressProxy {
         modelCallsRefused.withLock { $0 = spent }
     }
 
-    /// The box's proxy, refusing model calls past today's line (`rv budget`).
+    /// The box's proxy, refusing model calls past today's line (`rv usage`).
     func budgeted(_ line: SpendLine? = SpendLine.live()) -> EgressProxy {
         if let line { refuseModelCalls(when: line.isSpent) }
         return self

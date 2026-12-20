@@ -28,7 +28,7 @@ struct TermStepsReader: Sendable {
     private var landingsSeen: (size: Int, modified: Int)?
     private var logs: [String: Log] = [:]
     private var boxes: [String: BoxProjectID] = [:]
-    /// Today's spend (`rv budget`), read from the same mirrors.
+    /// Today's spend (`rv usage`), read from the same mirrors.
     private let spendMirror: SpendMirror
     private let budgetFile: SpendBudgetFile?
 

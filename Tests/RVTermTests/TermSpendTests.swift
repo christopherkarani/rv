@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import RVTerm
 
-/// Spend in rv term (`rv budget`, mockup "rv term, near the line"): a
+/// Spend in rv term (`rv usage`, mockup "rv term, near the line"): a
 /// Spent row under Today, $ on each run, the headline past 80%, and b.
 @Suite("rv term spend")
 struct TermSpendTests {
@@ -28,7 +28,7 @@ struct TermSpendTests {
         #expect(!lines.contains { $0.contains("Nothing needs you.") })
         #expect(lines.contains { $0.contains("● claude") && $0.trimmingCharacters(in: .whitespaces).hasSuffix("·  ≈ $5.10") })
         #expect(lines.contains { $0.contains("   3    claude    app") && $0.contains("≈ $0.70") })
-        #expect(lines.contains { $0.contains("b budget") })
+        #expect(lines.contains { $0.contains("b usage") })
         #expect(lines.allSatisfy { $0.count <= 132 })
     }
 
@@ -36,7 +36,7 @@ struct TermSpendTests {
         var state = Self.state(TermSpend(money: "$21.00", limit: "$20", percent: 105, line: .spent))
         _ = state.press(.boxOnly, width: 132)
         #expect(state.navigation.current == .glance)
-        #expect(state.message?.command == "rv budget +10 today")
+        #expect(state.message?.command == "rv usage +10 today")
         let lines = TermRunTests.text(state, width: 132, height: 30)
         #expect(lines.contains { $0.contains("Today's budget is spent: $21.00 of $20.") })
     }

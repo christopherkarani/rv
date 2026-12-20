@@ -1,5 +1,5 @@
 /// Sums samples into what rv shows: today by agent and folder, the week by
-/// day. The same sums feed bare `rv`, `rv budget`, `rv log week`, rv term
+/// day. The same sums feed bare `rv`, `rv usage`, `rv log week`, rv term
 /// and the budget stop, so every screen agrees.
 public struct SpendLedger: Sendable {
     public private(set) var samples: [SpendSample]

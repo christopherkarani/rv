@@ -20,7 +20,7 @@ public enum SpendNotice {
             return "Your agents have used \(spent.percent(of: limit) ?? 80)% of today's budget (\(approx)\(spent.display) of \(limit.displayShort))."
         case .spent(let spent, let limit):
             return "Today's budget is spent (\(approx)\(spent.display) of \(limit.displayShort)). Agents' next model calls stop. "
-                + "Raise it in your terminal: rv budget +10 today"
+                + "Raise it in your terminal: rv usage +10 today"
         }
     }
 

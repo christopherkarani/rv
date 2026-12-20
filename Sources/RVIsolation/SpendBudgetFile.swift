@@ -4,7 +4,7 @@ import RVFileStore
 
 /// The owner's budget (`budget.json` in rv's config dir): owner-only, like
 /// the rest of rv's config, so an agent can't write it (rv's config dir is
-/// a guarded path, and `rv budget` changes are owner-only).
+/// a guarded path, and `rv usage` changes are owner-only).
 public struct SpendBudgetFile: Sendable {
     public static let fileName = "budget.json"
     static let maximumBytes = 16 << 10

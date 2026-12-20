@@ -52,7 +52,7 @@ enum HelpCatalog {
         case .pause: pause
         case .observe: observe
         case .auto: auto
-        case .budget: budget
+        case .usage: usage
         case .audit: audit
         case .connect: connect
         case .keep: keep
@@ -693,15 +693,15 @@ enum HelpCatalog {
         ]
     )
 
-    static let budget = HelpViewModel(
+    static let usage = HelpViewModel(
         title: "",
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv budget [--json]"),
-                HelpRow(name: "rv budget 20 a day"),
-                HelpRow(name: "rv budget +10 today"),
-                HelpRow(name: "rv budget off"),
+                HelpRow(name: "rv usage [--json]"),
+                HelpRow(name: "rv usage 20 a day"),
+                HelpRow(name: "rv usage +10 today"),
+                HelpRow(name: "rv usage off"),
             ]),
             HelpSection(heading: "Notes", rows: [
                 HelpRow(name: "counts", description: "What agents in the box use, from each agent's own usage report"),
@@ -712,9 +712,9 @@ enum HelpCatalog {
             ]),
         ],
         examples: [
-            "rv budget 20 a day",
-            "rv budget",
-            "rv budget +10 today",
+            "rv usage 20 a day",
+            "rv usage",
+            "rv usage +10 today",
         ]
     )
 

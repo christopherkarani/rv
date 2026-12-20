@@ -264,7 +264,7 @@ public struct TermState: Equatable, Sendable {
     public var selectedRowID: Int?
     public var sheet: TermSheet?
     public var message: TermMessage?
-    /// What agents spent today (`rv budget`); nil until rv counted any.
+    /// What agents spent today (`rv usage`); nil until rv counted any.
     public var spend: TermSpend?
     /// Decision-log rows read today (the "commands checked" count). Nil
     /// until the log has been seen, so an rvd that writes no log shows no

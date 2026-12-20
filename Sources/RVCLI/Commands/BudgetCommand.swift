@@ -4,10 +4,10 @@ import RVDomain
 import RVService
 import RVTheme
 
-/// `rv budget`: today's spend, and one daily line. `BudgetRun` holds the logic.
+/// `rv usage`: today's spend, and one daily line. `BudgetRun` holds the logic.
 struct BudgetCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "budget",
+        commandName: "usage",
         abstract: "See what your agents spent today, and draw a daily line (raises need Touch ID)."
     )
 
@@ -19,7 +19,7 @@ struct BudgetCommand: AsyncParsableCommand {
 
     func run() async throws {
         guard let env = SetupEnvironment.live() else {
-            try CommandContext.failHomeMissing(command: "budget")
+            try CommandContext.failHomeMissing(command: "usage")
         }
         let change: BudgetRun.Change?
         switch BudgetRun.parse(words) {
