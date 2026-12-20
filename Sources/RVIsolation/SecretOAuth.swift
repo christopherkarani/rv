@@ -133,9 +133,13 @@ struct OAuthTokenMinter: Sendable {
         guard OAuthRefreshState(recovery: .investigate, token: fingerprint).save(stateURL) else {
             return .failure(.failed("rv could not record the refresh in \(Self.directoryName), so it did not send it"))
         }
+        var exchange = send(request(source, refreshToken: refreshToken, clientSecret: clientSecret))
+        // rv's own sign-in: a dropped answer is sent once more at once (see `ownGrant`).
+        if exchange == .noAnswer, source.isRvsOwnGrant {
+            exchange = send(request(source, refreshToken: refreshToken, clientSecret: clientSecret))
+        }
         let outcome = Self.classify(
-            send(request(source, refreshToken: refreshToken, clientSecret: clientSecret)), grant: .refreshToken,
-            requireTokenType: source.requireTokenType)
+            exchange, grant: .refreshToken, requireTokenType: source.requireTokenType, ownGrant: source.isRvsOwnGrant)
         switch outcome {
         case .minted(let token, let expires, let rotated):
             if let rotated, let next = SecretValue(rotated), next != refreshToken, write(item, next) == false {
@@ -189,13 +193,21 @@ struct OAuthTokenMinter: Sendable {
     /// issued nothing (§5.2), so only a missing or unusable success is ambiguous.
     /// `requireTokenType` false accepts a success with no `token_type`
     /// (`OAuthSource.requireTokenType`); a type other than bearer is refused either way.
-    static func classify(_ exchange: Exchange, grant: Grant, requireTokenType: Bool = true) -> Outcome {
+    ///
+    /// `ownGrant`: a refresh token only rv holds (``OAuthSource/isRvsOwnGrant``).
+    /// An unanswered refresh of it is not blocked: if the issuer did rotate,
+    /// the new token never reached rv and the old one is spent whatever rv
+    /// does, so sending it again can only cost what is already lost, and no
+    /// other app shares the grant. If it did not rotate, rv keeps working
+    /// instead of asking for a new sign-in after one dropped connection
+    /// (Chris's Mac, 20 Dec 2026: Wi-Fi dropped one refresh mid-answer).
+    static func classify(_ exchange: Exchange, grant: Grant, requireTokenType: Bool = true, ownGrant: Bool = false) -> Outcome {
         let rotating = grant == .refreshToken
         switch exchange {
         case .notSent:
             return .failed(.retry, detail: "the token endpoint could not be reached")
         case .noAnswer:
-            return .failed(rotating ? .reauthorize : .retry, detail: "the token endpoint did not answer")
+            return .failed(rotating && ownGrant == false ? .reauthorize : .retry, detail: "the token endpoint did not answer")
         case .response(let status, let body):
             let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
             // Only the `error` code, filtered: issuers put anything in descriptions.
@@ -232,7 +244,7 @@ struct OAuthTokenMinter: Sendable {
             default:
                 // A proxy can answer 5xx after the issuer already rotated the token; resending a spent
                 // refresh token can make the issuer revoke the grant, so only an RFC 6749 error retries.
-                if rotating, code.isEmpty, (500..<600).contains(status) {
+                if rotating, ownGrant == false, code.isEmpty, (500..<600).contains(status) {
                     return .failed(.reauthorize, detail: "the token endpoint failed (\(shown)) without an OAuth error, so the refresh may have been spent")
                 }
                 return .failed(.retry, detail: "the token endpoint failed (\(shown))")
