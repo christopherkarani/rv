@@ -303,7 +303,11 @@ final class BoxMachine: Sendable {
             throw SetupError("guest relay did not start\(detail.isEmpty ? "" : ": \(detail)")")
         }
         // Live folder: what the refresh brought in, and what the box kept.
-        for line in try await runGuestInit(container: container, plan: plan) { note(line) }
+        // After a landing the Mac is the truth: the box's tree is first
+        // recorded as what the Mac gave (BoxLandedSettle).
+        let settles = BoxLandedSettle.claim(layout: options.boxLayout)
+        for line in try await runGuestInit(container: container, plan: plan, settles: settles) { note(line) }
+        if settles { BoxLandedSettle.finish(layout: options.boxLayout) }
         if !record.seeded || record.image != options.image {
             var updated = record
             updated.seeded = true
@@ -324,10 +328,12 @@ final class BoxMachine: Sendable {
 
     /// `rv-box-init` as root, with the capabilities its mounts and chowns
     /// need. Nothing else ever runs with them.
-    private static func runGuestInit(container: LinuxContainer, plan: BoxVMBootPlan) async throws -> [String] {
+    private static func runGuestInit(
+        container: LinuxContainer, plan: BoxVMBootPlan, settles: Bool
+    ) async throws -> [String] {
         let output = CapturedOutput()
         var process = LinuxProcessConfiguration()
-        process.arguments = plan.initArguments
+        process.arguments = settles ? BoxLandedSettle.initArguments(plan.initArguments) : plan.initArguments
         process.environmentVariables = ["PATH=\(MicroVMGuest.defaultPath)", "RV_BOX_USER=\(plan.user)"]
         process.workingDirectory = "/"
         process.user = User()
