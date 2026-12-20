@@ -225,7 +225,10 @@ package struct LocalHookDecider: Sendable {
         HookLocalSpool.write(
             HookLocalSpool.Batch(decision: decision, drops: recorded.drops, audits: recorded.audits),
             home: home, lockTimeout: min(HookLocalSpool.lockTimeout, left))
-        if let row = live.decisionRow, hidden == false { logDecision(row, deadline: deadline) }
+        // In observe mode the proof runs, and its would-stop row would read
+        // as an agent's in `rv log` (20 Dec: 219 such rows); it stays out.
+        let observedProof = HookProofGate.quiet && live.decisionRow?.wouldBe?.verdict == .denied
+        if let row = live.decisionRow, hidden == false, observedProof == false { logDecision(row, deadline: deadline) }
         return live.outcome
     }
 

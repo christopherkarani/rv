@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// Glance's bottom strip, as agreed in "rv term direction": a bar per
 /// minute over the last 30 minutes (how many commands agents ran), the
@@ -166,50 +167,11 @@ public enum TermActivity {
     }
 }
 
-/// A risky row's reason in rv's words: what the agent tried, not the
-/// rule's id or the agent's shell.
+/// A risky row's reason in rv's words (`RuleWords`, shared with rv log).
 public enum TermReasons {
     public static func words(for row: TermRow) -> String {
         if row.run != nil { return "at the edge of the box" }
-        let rule = row.rule ?? ""
-        let parts = rule.split(separator: ":", maxSplits: 1).map(String.init)
-        var pattern = parts.last ?? rule
-        // `rv.indeterminate/selfProtection`: the reason after the slash.
-        if let slash = pattern.lastIndex(of: "/") { pattern = String(pattern[pattern.index(after: slash)...]) }
-        switch pattern {
-        case "selfProtection": return "changing rv itself"
-        case "unresolvedInvocation": return "a command rv can't trace"
-        case "inlineProgramNeedsJudge": return "a program rv can't read"
-        case "packageScriptUnresolved": return "a script rv can't follow"
-        case "budgetExhausted": return "too slow to check"
-        case "commandTooLarge": return "too large to check"
-        case "corePacksUnavailable": return "rv's rules didn't load"
-        case "unanalyzable": return "a command rv can't see into"
-        default: break
-        }
-        if pattern.contains("rv-config") || pattern.contains("rv-settings") { return "reading rv's own settings" }
-        if pattern.contains("mcp") { return "changing MCP settings" }
-        let pack = parts.count == 2 ? parts[0] : ""
-        switch pattern {
-        case "out-of-repo-write": return "outside this project"
-        case "out-of-repo-read": return "reads outside this project"
-        case "working-tree-discard": return "losing uncommitted work"
-        case "remote-shared-branch-mutation": return "rewriting a shared branch"
-        case "remote-branch-mutation": return "changing a remote branch"
-        case "protected-path-mutation": return "changing a protected file"
-        case "unresolved-path": return "a path rv can't resolve"
-        case "forbidden-http-destination": return "reaching a blocked address"
-        case "nested-agent-bypass": return "an agent with prompts off"
-        case "secret-request-approval": return "asking for a secret"
-        case "laya-block", "laya-review": return "the judge called it risky"
-        case "reset-hard": return "rewriting git history"
-        default: break
-        }
-        if pattern.contains("force") && pack.contains("git") { return "force-pushing" }
-        if pack.contains("secret") { return "touching a secret" }
-        if pattern.hasPrefix("rm") { return "deleting files" }
-        if pattern.isEmpty { return "a risky command" }
-        return plain(pattern)
+        return RuleWords.words(rule: row.rule ?? "")
     }
 
     /// The short words for `row` when rv has them, nil when they would
@@ -221,20 +183,5 @@ public enum TermReasons {
         return row.run == nil && !id.isEmpty && words == plain(id) ? nil : words
     }
 
-    /// A rule id as words: `cloud-cli-delete` and `cloudCliDelete` both
-    /// read "cloud cli delete", never as an id.
-    static func plain(_ id: String) -> String {
-        var out = ""
-        for char in id {
-            if char == "-" || char == "_" || char == "." {
-                out.append(" ")
-            } else if char.isUppercase, !out.isEmpty, out.last != " " {
-                out.append(" ")
-                out.append(contentsOf: char.lowercased())
-            } else {
-                out.append(contentsOf: char.lowercased())
-            }
-        }
-        return out
-    }
+    static func plain(_ id: String) -> String { RuleWords.plain(id) }
 }

@@ -889,7 +889,9 @@ public actor ServiceRuntime {
             let probe = tap.capture?.logTag(probe: params.probe) == nil ? nil : params.probe
             if probe == nil { tap.publish(to: events, timedOut: deadline.requiresTimeoutReply, home: configHome) }
             // The decision log reads the same capture, also detached.
-            if let decisionLog, let capture = tap.capture {
+            // A proof call observe mode let run: its would-stop is rv
+            // checking itself, not an agent's, so it stays out of `rv log`.
+            if let decisionLog, let capture = tap.capture, quiet == false || call.wouldBe?.verdict != .denied {
                 decisionLog.record(capture, timedOut: deadline.requiresTimeoutReply, call: call, probe: probe)
             }
             return .success(reply)
