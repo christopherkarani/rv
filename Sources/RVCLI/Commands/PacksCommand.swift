@@ -424,7 +424,9 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
         return
     }
     guard let authorization = try await packsOffAuthorization(
-        "disable packs \(ids.joined(separator: ", "))", packs: ids, command: "packs disable", propose: propose)
+        "disable packs \(ids.joined(separator: ", "))",
+        sheet: ids.count == 1 ? "turn off the \(ids[0]) protection" : "turn off \(ids.count) protections",
+        packs: ids, command: "packs disable", propose: propose)
     else {
         return
     }
@@ -444,10 +446,10 @@ private func mutate(ids: [String], enabling: Bool, propose: Bool = false) async 
 /// check; nothing changes
 /// here and no prompt is raised.
 func packsOffAuthorization(
-    _ summary: String, packs: [String], command: String, propose: Bool = false
+    _ summary: String, sheet: String? = nil, packs: [String], command: String, propose: Bool = false
 ) async throws -> String? {
     if propose == false, LoosenRoute.isOwnerTerminal() {
-        return try await OwnerConfirmation.require(summary)
+        return try await OwnerConfirmation.require(summary, sheet: sheet)
     }
     // A category or preset is expanded now and filed as one proposal that
     // names every pack in it by exact id: the owner approves exactly those

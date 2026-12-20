@@ -59,9 +59,12 @@ enum OwnerConfirmation {
     /// `ExitCode(EX_NOPERM)`, so every command it gates exits the same way.
     /// Returns how the owner was checked, for the change's audit event.
     @discardableResult
-    static func require(_ summary: String, client: ServiceClient? = nil, announce: Bool = true) async throws -> String {
+    /// `sheet`: the few words macOS shows after "rvd is trying to", naming
+    /// the action and its target (lowercase verb, no hashes or paths). Nil
+    /// shows `summary`.
+    static func require(_ summary: String, sheet: String? = nil, client: ServiceClient? = nil) async throws -> String {
         do {
-            return try await check(summary, client: client, announce: announce)
+            return try await check(summary, sheet: sheet, client: client)
         } catch let refused as Refused {
             CommandContext.writeStderr(refused.message + "\n")
             throw ExitCode(refusalExitCode)
@@ -73,7 +76,7 @@ enum OwnerConfirmation {
     /// false leaves out the "approve … with Touch ID" line for a screen
     /// that shows the wait as its own step (`rv protect … off`).
     @discardableResult
-    static func check(_ summary: String, client: ServiceClient? = nil, announce: Bool = true) async throws -> String {
+    static func check(_ summary: String, sheet: String? = nil, client: ServiceClient? = nil) async throws -> String {
         if let context = CLIProcess.context {
             // Tests: an explicit `.authenticated` seam stands in for the
             // human; anything else fails closed and never prompts.
@@ -83,10 +86,8 @@ enum OwnerConfirmation {
             return testAuthorization
         }
         #if canImport(LocalAuthentication)
-        if announce {
-            CommandContext.writeStderr("rv: approve \"\(summary)\" with Touch ID or your password\n")
-        }
-        try await confirm(summary, proof: nil, client: client)
+        CommandContext.writeStderr("rv: approve \"\(summary)\" with Touch ID or your password\n")
+        try await confirm(summary, sheet: sheet, proof: nil, client: client)
         return authorization
         #else
         // A locked or empty password can never match: say so instead of
@@ -102,10 +103,12 @@ enum OwnerConfirmation {
         #endif
     }
 
-    private static func confirm(_ summary: String, proof: OwnerProof?, client: ServiceClient?) async throws {
+    private static func confirm(
+        _ summary: String, sheet: String? = nil, proof: OwnerProof?, client: ServiceClient?
+    ) async throws {
         let service = client ?? OwnerConfirmation.defaultClient()
         let reply = await service.confirmOwnerAction(ConfirmOwnerActionParams(
-            summary: summary, proof: proof, clientSemver: ProtocolVersion.serviceSemver))
+            summary: summary, sheet: sheet, proof: proof, clientSemver: ProtocolVersion.serviceSemver))
         try accept(reply, summary: summary)
     }
 

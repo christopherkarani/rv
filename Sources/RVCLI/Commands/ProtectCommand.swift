@@ -305,18 +305,11 @@ enum ProtectFlow {
             CommandContext.writeStdout("\n\(ink.detail("○")) \(name) isn't protected. Nothing to do.\n")
             return
         }
-        let summary = "turn off \(name) protection"
-        guard propose || LoosenRoute.isOwnerTerminal() else {
-            try CommandContext.fail(ProtectText.onlyYou(ProtectText.protect(target, off: true), ink: ink),
-                                    exitCode: OwnerConfirmation.refusalExitCode)
-        }
-        if propose {
-            guard let authorization = try await packsOffAuthorization(
-                summary, packs: [target.packID.rawValue], command: "protect", propose: true)
-            else { return }
-            try ConfigChangeAudit.$authorization.withValue(authorization) {
-                try applyLoosening(ids: [target.packID.rawValue], home: home)
-            }
+        guard let authorization = try await packsOffAuthorization(
+            "turn off \(target.name) protection (\(target.packID.rawValue))",
+            sheet: "turn off protection for \(target.name)",
+            packs: [target.packID.rawValue], command: "protect", propose: propose)
+        else {
             return
         }
         let began = Date()

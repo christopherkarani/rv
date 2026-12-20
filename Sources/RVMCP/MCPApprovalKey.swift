@@ -109,6 +109,10 @@ public struct MCPApprovalSigning: Sendable {
     /// this operation prompts exactly once. No-op where key use does not
     /// authenticate (file store) or cannot reuse (in-process test fakes).
     public var beginFreshAuth: @Sendable () -> Void
+    /// `beginFreshAuth`, and the next key use's Touch ID sheet says
+    /// `reason` ("RVApprovals is trying to <reason>."). Where key use shows
+    /// no sheet of its own, the same as `beginFreshAuth`.
+    public var beginFreshAuthSaying: @Sendable (_ reason: String) -> Void
 
     public init(
         honorsGrants: Bool = true,
@@ -116,7 +120,8 @@ public struct MCPApprovalSigning: Sendable {
         status: @escaping @Sendable () -> MCPApprovalKeyStatus,
         mac: @escaping @Sendable (MCPMACPurpose, [String], Bool) -> String?,
         verify: @escaping @Sendable (String?, MCPMACPurpose, [String]) -> MCPMACVerdict,
-        beginFreshAuth: @escaping @Sendable () -> Void = {}
+        beginFreshAuth: @escaping @Sendable () -> Void = {},
+        beginFreshAuthSaying: (@Sendable (String) -> Void)? = nil
     ) {
         self.honorsGrants = honorsGrants
         self.presenceAtSigning = presenceAtSigning
@@ -124,6 +129,7 @@ public struct MCPApprovalSigning: Sendable {
         self.mac = mac
         self.verify = verify
         self.beginFreshAuth = beginFreshAuth
+        self.beginFreshAuthSaying = beginFreshAuthSaying ?? { _ in beginFreshAuth() }
     }
 
     public static let unavailable = MCPApprovalSigning(

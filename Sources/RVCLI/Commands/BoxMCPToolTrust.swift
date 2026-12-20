@@ -38,15 +38,18 @@ enum BoxMCPToolTrust {
         _ names: [String], base: MCPRun.MCPStoredConfiguration, environment: MCPEnvironment
     ) async -> Result<Void, CommandFailure> {
         let lines = names.map { "allow every tool of \($0) in rv boxes (from your own Claude config)" }
-        if case .failure(let failure) = await MCPAdoptRun.confirm("box tools", lines, environment: environment) {
-            return .failure(failure)
+        let body = lines.joined(separator: "\n")
+        let reason = "rv: box tools sha256 \(RVDigest.sha256Hex(Array(body.utf8)))\n\(body)"
+        let sheet = names.count == 1 ? "let boxes use \(names[0])'s tools" : "let boxes use \(names.count) MCP servers' tools"
+        let approval = await environment.ownerApprovesSigning(reason: reason, sheet: sheet)
+        if case .refused(let why) = approval {
+            return .failure(CommandFailure("\(CommandVocabulary.Glyph.stopped.rawValue) not confirmed: \(why); nothing changed"))
         }
         let updated = allowing(names, in: base.configuration)
-        environment.approvalSigning.beginFreshAuth()
         if case .failure(let error) = updated.write(
             configDirectory: environment.configDirectory, signing: environment.approvalSigning)
         {
-            return .failure(CommandFailure(error.message))
+            return .failure(CommandFailure(approval.signingFailure(error.message)))
         }
         guard MCPRun.fileMatches(updated, configDirectory: environment.configDirectory) else {
             return .failure(CommandFailure("mcp.json changed while it was being signed"))

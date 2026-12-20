@@ -359,11 +359,11 @@ enum EgressReviewRun {
     /// approving ordinary HTTPS.
     static func approveReason(host: String, port: Int) -> String {
         let marker = (port == 80 || port == 443) ? "" : " (non-web port)"
-        return "Allow network egress to \(host):\(port)\(marker)."
+        return "let boxes reach \(host)\(port == 443 ? "" : ":\(port)")\(marker)"
     }
 
     static func denyReason(host: String, port: Int) -> String {
-        "Deny network egress to \(host):\(port)."
+        "block boxes from reaching \(host)\(port == 443 ? "" : ":\(port)")"
     }
 
     /// TOCTOU bind: the re-read row must equal the reviewed row in full
