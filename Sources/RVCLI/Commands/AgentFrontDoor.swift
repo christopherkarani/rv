@@ -294,6 +294,17 @@ enum BoxAgentFrontDoor {
                 agent: word, wall: choice.wall, project: project, profile: profile, home: home, verbose: verbose)
             firstStart = wired.signedIn
             signedIn = true
+            if BoxAgentLogin(agentName: word) == .codex {
+                let environment = SecretsEnvironment.live(home: home)
+                var refused = false
+                if case .success(let configuration) = SecretsRun.configuration(environment) {
+                    refused = LoginCodexChatGPT.refused(configuration: configuration, environment: environment)
+                }
+                if let refusal = LoginCodexChatGPT.codexRefusal(held: wired.held, refused: refused) {
+                    live.stop()
+                    try BoxRun.refuse(refusal)
+                }
+            }
             let agent = BoxAgentLogin(agentName: word)
             if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
                 FileHandle.standardError.write(Data(text.utf8))
@@ -406,8 +417,11 @@ extension BoxAgentFrontDoor {
         guard case .success(let policy) = RuntimeResourcePolicyStore.load(from: environment.configDirectory) else {
             return []
         }
+        // Codex itself stops at a refused sign-in (`codexRefusal`): no
+        // "starts without it" line first.
         let account = agent == .codex || agent == .opencode
-            ? LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: say)
+            ? LoginCodexChatGPT.account(
+                configuration: configuration, environment: environment, sayRefused: agent != .codex, say: say)
             : nil
         // Pi: every key rv holds that Pi can use, each its own secret.
         let piKeys = agent == .pi

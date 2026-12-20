@@ -244,6 +244,23 @@ struct LoginCodexChatGPTTests {
         #expect(notes.count == 1 && notes.first?.contains("sign in once more: rv auth codex login") == true)
         #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
         #expect(notes.count == 1)
+        // Codex says it itself, as a stop before the box (`codexRefusal`).
+        #expect(LoginCodexChatGPT.account(
+            configuration: configuration, environment: environment, sayRefused: false, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1)
+        #expect(LoginCodexChatGPT.refused(configuration: configuration, environment: environment))
+        #expect(LoginCodexChatGPT.refused(configuration: empty, environment: environment) == false)
+        // A refused sign-in is offered again in place, at a terminal.
+        #expect(LoginFirstRun.offer(
+            agentName: "codex", executable: "codex", configuration: configuration, atTerminal: true,
+            codexAccount: CodexChatGPTLogin.Account(accountID: "acct_42", planType: "plus"), codexSignInRefused: true) == .codex)
+        #expect(LoginFirstRun.offer(
+            agentName: "codex", executable: "codex", configuration: configuration, atTerminal: false,
+            codexSignInRefused: true) == nil)
+        let stop = try #require(LoginCodexChatGPT.codexRefusal(held: ["RV_GIT_GITHUB"], refused: true))
+        #expect(stop.fix == "sign in once more: rv auth codex login")
+        #expect(LoginCodexChatGPT.codexRefusal(held: ["RV_GIT_GITHUB", "OPENAI_API_KEY"], refused: true) == nil)
+        #expect(LoginCodexChatGPT.codexRefusal(held: [], refused: false) == nil)
 
         // Logout takes the definition, the refresh token and the record.
         #expect(try LoginCodexChatGPT.logout(environment: environment).get() != nil)
