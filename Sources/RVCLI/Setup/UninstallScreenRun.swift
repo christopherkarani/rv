@@ -56,7 +56,7 @@ extension SetupRun {
         let files = FileOps(fileManager: env.fileManager)
         let home = layout.home.rawValue
         let config = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
-        let parked = UninstallParked.live(home: env.home)
+        let parked = env.parked()
         let plan = TakeBackPlan.make(.live(env: env))
         let found = opened?.since ?? InstallRecord.read(configDirectory: layout.configDirectory).since
         var screen = UninstallScreen(
@@ -229,18 +229,23 @@ extension SetupRun {
                         layout.custodianLaunchAgent, keeperLaunchAgent(layout), AgentWatch.plistPath(layout: layout)]
         if services.contains(where: { files.fileExists($0) }) { left.append("a service file") }
         if files.fileExists(layout.localRv) || files.fileExists(layout.localRvd) { left.append("rv's binaries") }
-#if os(macOS)
-        if let pids = runningRVDaemonPIDs(), pids.contains(where: { $0 != getpid() }) {
-            // rvd exits once launchd lets go of it; give it a moment.
-            var still = true
-            for _ in 0..<20 where still {
-                usleep(100_000)
-                still = runningRVDaemonPIDs()?.contains(where: { $0 != getpid() }) ?? false
-            }
-            if still { left.append("rvd") }
-        }
-#endif
+        if env.rvdStillRunning() { left.append("rvd") }
         return left
+    }
+
+    /// Live `SetupEnvironment.rvdStillRunning`: rvd exits once launchd lets
+    /// go of it, so it gets a moment before it counts as still here.
+    static func rvdStillRunning() -> Bool {
+#if os(macOS)
+        guard let pids = runningRVDaemonPIDs(), pids.contains(where: { $0 != getpid() }) else { return false }
+        for _ in 0..<20 {
+            usleep(100_000)
+            if runningRVDaemonPIDs()?.contains(where: { $0 != getpid() }) != true { return false }
+        }
+        return true
+#else
+        return false
+#endif
     }
 
     /// Sends the digit only, and only when analytics is on.
