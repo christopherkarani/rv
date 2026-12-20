@@ -66,6 +66,21 @@ public enum TermWall {
     /// The secret rv's GitHub relay uses for `gh` in the box.
     public static let githubSecret = "RV_GH_GITHUB"
 
+    /// A key line's subject when the gateway couldn't tell which key.
+    static let unknownKey = "a key rv doesn't hold"
+
+    /// Why rv's key relay refused, in words (`GatewayRefusal` codes).
+    static func refusal(_ code: String?) -> String {
+        switch code {
+        case "unknownPlaceholder", "foreignPlaceholder": "not one of your keys"
+        case "noPlaceholder": "no key in the request"
+        case "unknownRoute": "a site rv doesn't relay"
+        case "outsideAllowRules": "outside what the key may call"
+        case "surfaceNotAllowed", "repeatedPlaceholder", "encodedPlaceholder", "unsafeValue": "key in the wrong place"
+        default: "refused"
+        }
+    }
+
     /// What went wrong, in words, for a proxy denial that is no rule of
     /// rv's (`egress-denials.jsonl` reasons); nil for a stop.
     static func failure(_ reason: String?) -> String? {
@@ -125,13 +140,27 @@ public enum TermWall {
             }
             let upstream = event.detail["upstream"].map { "→ \(TermText.clean($0))" }
             // The gateway names a placeholder it couldn't match "unknown".
-            let key = event.subject == "unknown" ? "a key rv doesn't hold" : subject
-            return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: denied ? .stopped : .ran,
-                                subject: key, note: denied ? "refused" : upstream,
-                                detail: denied ? nil : status, foldKey: denied ? nil : "key:\(subject)")
+            let key = event.subject == "unknown" ? unknownKey : subject
+            if denied, event.detail["refusal"] == "malformed" || event.detail["refusal"] == "tooLarge" {
+                // Not a request rv could read (21 Dec: a connection check on
+                // the relay's port as keys were staged, method and path "?"):
+                // no key was asked for. Nothing to show unless it was a call.
+                guard let method = event.detail["method"], method != "?" else { return nil }
+                return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: .failed, subject: key,
+                                    note: "a request rv's key relay couldn't read", detail: "failed, not stopped")
+            }
+            if denied {
+                // Where it was going: the site, else the call itself.
+                let call = [event.detail["method"], event.detail["path"]].compactMap { $0 }.joined(separator: " ")
+                let site = event.detail["upstream"].map(TermText.clean) ?? (call.isEmpty ? nil : TermText.clean(call))
+                return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: .stopped, subject: key,
+                                    note: site, detail: refusal(event.detail["refusal"]))
+            }
+            return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: .ran,
+                                subject: key, note: upstream, detail: status, foldKey: "key:\(subject)")
         case .secretMisuse:
             return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: .stopped, subject: subject,
-                                note: "misuse stopped")
+                                detail: refusal(event.detail["refusal"]))
         default:
             return nil
         }

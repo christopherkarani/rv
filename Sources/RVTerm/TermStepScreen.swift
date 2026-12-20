@@ -88,11 +88,19 @@ extension TermRunScreen {
             let word = steps.allSatisfy { $0.kind == .search } ? "find" : "read"
             return [pad, clock(steps[0].time), kind(word, .mute), TermSpan(TermScreen.fit(count + shown, width - indent - 18), .mute)]
         case .wall(let line):
-            var note = line.verdict == .stopped ? "✕ " + (line.note ?? "stopped") : line.verdict == .wouldStop ? "◐ would stop" : "left the box"
+            let stopNote = line.kind == .key ? (line.detail ?? "refused") : (line.note ?? "stopped")
+            var note = switch line.verdict {
+            case .stopped: "✕ " + stopNote
+            case .failed: "✕ failed, not stopped"
+            case .wouldStop: "◐ would stop"
+            case .ran: "left the box"
+            }
             if line.count > 1 { note += "   ×\(line.count)" }
             let noteInk: TermInk = line.verdict == .stopped ? .stop : line.verdict == .wouldStop ? .watch : .mute
             let left = [pad, clock(line.time), kind(line.kind.rawValue, .mute),
-                        TermSpan(TermScreen.fit(line.subject, max(8, width - indent - 18 - note.count - 2)),
+                        TermSpan(TermScreen.fit(line.subject + (line.kind == .key && line.verdict == .stopped
+                                                    ? line.note.map { " · \($0)" } ?? "" : ""),
+                                                max(8, width - indent - 18 - note.count - 2)),
                                  line.verdict == .stopped ? .stop : .soft)]
             return aligned(left, right: [TermSpan(note, noteInk)], width: width)
         case .step(let step):
