@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Synchronous send-one-request seam. Nil means the custodian could not be
 /// reached or did not answer; clients fail closed on it.
@@ -10,7 +11,12 @@ extension MCPApprovalSigning {
     public static func custodian(
         honorsGrants: Bool = true, transport: @escaping MCPCustodianTransport
     ) -> MCPApprovalSigning {
-        MCPApprovalSigning(
+        // Words for the next signature's sheet. They travel inside that
+        // `mac` request, so the custodian ends its window and asks in one
+        // step: a reset sent on its own could be followed, before the
+        // signature, by a sheet the person answered for something else.
+        let fresh = Mutex<String?>(nil)
+        return MCPApprovalSigning(
             honorsGrants: honorsGrants,
             presenceAtSigning: true,
             status: {
@@ -18,7 +24,17 @@ extension MCPApprovalSigning {
                 return status
             },
             mac: { purpose, fields, createIfMissing in
-                let request = MCPCustodianRequest.mac(purpose: purpose, fields: fields, createIfMissing: createIfMissing)
+                var request = MCPCustodianRequest.mac(
+                    purpose: purpose, fields: fields, createIfMissing: createIfMissing,
+                    freshReason: fresh.withLock { reason in defer { reason = nil }; return reason })
+                // Words the custodian would refuse: still fresh, in its own words.
+                if MCPCustodianWire.isValid(request) == false, case .mac(_, _, _, let reason?) = request,
+                    MCPCustodianWire.isValid(reason: reason) == false
+                {
+                    request = .mac(
+                        purpose: purpose, fields: fields, createIfMissing: createIfMissing,
+                        freshReason: MCPCustodianWire.defaultFreshReason)
+                }
                 guard MCPCustodianWire.isValid(request), case .mac(let value)? = transport(request) else { return nil }
                 return value
             },
@@ -28,7 +44,11 @@ extension MCPApprovalSigning {
                 guard MCPCustodianWire.isValid(request), case .verify(let valid)? = transport(request) else { return .noKey }
                 return MCPMACVerdict(wire: valid)
             },
-            beginFreshAuth: { _ = transport(.beginFreshAuth) })
+            beginFreshAuth: { _ = transport(.beginFreshAuth()) },
+            beginFreshAuthSaying: { reason in
+                _ = transport(.beginFreshAuth())
+                fresh.withLock { $0 = reason }
+            })
     }
 }
 
@@ -46,10 +66,12 @@ public struct MCPCustodianKeyService: Sendable {
         guard MCPCustodianWire.isValid(request) else { return .error(.badRequest) }
         switch request {
         case .status: return .status(signing.status())
-        case .beginFreshAuth:
-            signing.beginFreshAuth()
+        case .beginFreshAuth(let reason):
+            if let reason { signing.beginFreshAuthSaying(reason) } else { signing.beginFreshAuth() }
             return .status(signing.status())
-        case .mac(let purpose, let fields, let createIfMissing):
+        case .mac(let purpose, let fields, let createIfMissing, let freshReason):
+            // One request, so nothing runs between ending the window and the read.
+            if let freshReason { signing.beginFreshAuthSaying(freshReason) }
             return .mac(signing.mac(purpose, fields, createIfMissing))
         case .verify(let candidate, let purpose, let fields):
             return .verify(signing.verify(candidate, purpose, fields).wire)

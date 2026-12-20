@@ -528,8 +528,6 @@ public actor ServiceRuntime {
     /// checks a password (Linux, where socket peers carry no role), the
     /// owner's password in the request is the authority, for a decline too
     /// (`LoosenProposalService.decide`).
-    /// What rvd's prompt puts before a `confirmOwnerAction` summary.
-    package static let ownerActionPromptPrefix = "an rv command asks: "
 
     package static func raisesOwnerPrompt(
         context: AuthenticatedRequestContext, rvdPromptsItself: Bool, callers: OwnerPromptCallers
@@ -582,10 +580,14 @@ public actor ServiceRuntime {
         guard summary.isEmpty == false,
               summary.unicodeScalars.count <= ConfirmOwnerActionParams.maxSummaryBytes
         else { return .error(.authorizationDenied) }
-        // The caller wrote these words, so rvd's prompt says so: the owner
-        // reads them as a request, never as rvd's own statement.
-        let verdict = await ownerPresence.confirm(
-            Self.ownerActionPromptPrefix + summary, proof: params.proof, context: context)
+        // macOS writes "rvd is trying to …" before the reason, so the sheet
+        // gets the CLI's short phrase for this action (it names the target;
+        // the CLI printed the whole summary above it). Only rv's own CLI
+        // can raise this prompt (`raisesOwnerPrompt`). A phrase that is
+        // empty or too long falls back to the whole summary, never a cut.
+        let sheet = params.sheet.map(DisplayedText.approvalField)
+            .flatMap { $0.isEmpty || $0.count > ConfirmOwnerActionParams.maxSheetCharacters ? nil : $0 }
+        let verdict = await ownerPresence.confirm(sheet ?? summary, proof: params.proof, context: context)
         let reply: ConfirmOwnerActionReply
         switch verdict {
         case .approved:

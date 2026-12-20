@@ -93,7 +93,8 @@ struct AllowlistAdd: AsyncParsableCommand {
         // proposal the owner approves later; nothing changes here.
         let route = try await LoosenRoute.ownerOrProposal(
             .allowRule(rule: ruleID.rawValue, reason: trimmed),
-            summary: "add allowlist exception for rule \(rule)", command: "allowlist add", propose: propose)
+            summary: "add allowlist exception for rule \(rule)", sheet: "let \(rule) run (allowlist)",
+            command: "allowlist add", propose: propose)
         guard case .owner(let authorization) = route else { return }
         let entry = AllowlistEntry(
             selector: .rule(ruleID),
@@ -145,7 +146,8 @@ struct AllowlistAddCommand: AsyncParsableCommand {
         }
         let route = try await LoosenRoute.ownerOrProposal(
             .allowCommand(command: command, reason: trimmed),
-            summary: "add allowlist exception for an exact command", command: "allowlist add-command",
+            summary: "add allowlist exception for an exact command", sheet: "let one exact command run (allowlist)",
+            command: "allowlist add-command",
             propose: propose)
         guard case .owner(let authorization) = route else { return }
         let shell = ShellCommand(rawValue: command)
@@ -189,7 +191,9 @@ struct AllowlistRemove: AsyncParsableCommand {
 
     func run() async throws {
         try layer.refuseUnsupported()
-        let authorization = try await OwnerConfirmation.require("remove allowlist exception \(target)")
+        // Removing an exception only makes rv stricter: no owner check
+        // (Chris, 19 Dec: no Touch ID unless it protects something).
+        let authorization = "owner not asked (tightening: allowlist exception removed)"
         let ctx = CommandContext.current(command: "allowlist", format: format)
         do {
             let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)

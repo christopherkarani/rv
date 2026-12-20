@@ -37,10 +37,10 @@ enum LoosenRoute {
     /// `propose` (`--propose`): always a proposal, even on a terminal. The
     /// self-protection guard lets an agent run only this form.
     static func ownerOrProposal(
-        _ change: PolicyLoosen, summary: String, command: String, propose: Bool = false
+        _ change: PolicyLoosen, summary: String, sheet: String? = nil, command: String, propose: Bool = false
     ) async throws -> Outcome {
         if propose == false, isOwnerTerminal() {
-            return .owner(authorization: try await OwnerConfirmation.require(summary))
+            return .owner(authorization: try await OwnerConfirmation.require(summary, sheet: sheet))
         }
         return .proposed(try await Self.propose(change, command: command))
     }

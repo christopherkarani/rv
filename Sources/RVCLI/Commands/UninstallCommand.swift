@@ -60,8 +60,8 @@ struct Uninstall: AsyncParsableCommand {
         do {
             checkedBy = try await CLIOwnerAuth.requireAuthenticatedOrLocalWhenDaemonDown(
                 reason: purge
-                    ? "Authenticate to uninstall rv and delete its data and the secret values it stored."
-                    : "Authenticate to uninstall rv (removes its hooks, config and background service).",
+                    ? "uninstall rv and delete its data and kept keys"
+                    : "uninstall rv",
                 action: .uninstall)
         } catch {
             let output = setupFailureOutput(.ownerAuthenticationRequired, command: .uninstall)

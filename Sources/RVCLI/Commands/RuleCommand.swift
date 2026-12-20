@@ -88,7 +88,8 @@ struct RuleAdd: AsyncParsableCommand {
         let confirmed = LoosenRoute.isOwnerTerminal()
         var authorization: String?
         if confirmed {
-            authorization = try await OwnerConfirmation.require("save the policy rule \(formatDocumentRule(rule))")
+            authorization = try await OwnerConfirmation.require(
+                "save the policy rule \(formatDocumentRule(rule))", sheet: ruleSheet("save", rule))
         }
         let result: RuleSaveResult
         do {
@@ -207,7 +208,8 @@ struct RuleUndo: AsyncParsableCommand {
                 "rv \(command): the policy changed since rv rule saved, so there is nothing to take back. "
                     + "Nothing changed.\n  \(CommandVocabulary.Glyph.next.rawValue) See the history: rv policy list\n")
         }
-        let authorization = try await OwnerConfirmation.require(RuleText.undoSummary(plan, last: last))
+        let authorization = try await OwnerConfirmation.require(
+            RuleText.undoSummary(plan, last: last), sheet: ruleSheet("take back", plan.rule))
         do {
             try ConfigChangeAudit.$authorization.withValue(authorization) {
                 try session.applyRuleUndo(plan, layer: layer)

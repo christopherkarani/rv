@@ -44,12 +44,30 @@ extension MCPRun {
         // `rv mcp add` keeps the whole review (it is in --details, and saved
         // once confirmed) instead of printing it; the owner confirms its digest.
         if let keepReview { keepReview(review.shown) } else { show(review.shown) }
-        let outcome = await environment.presence.confirm(review.reason, .deviceOwner)
-        guard case .confirmed = outcome else {
-            let refusal = if case .refused(let why) = outcome { why } else { "not confirmed" }
+        let count = plan.servers.count
+        let approval = await environment.ownerApprovesSigning(
+            reason: review.reason, sheet: "add \(count) MCP server\(count == 1 ? "" : "s") to rv")
+        if case .refused(let refusal) = approval {
             return .failure(CommandFailure("not imported: \(refusal); nothing imported"))
         }
         if let failure = stillConfirmed() { return .failure(failure) }
+        var updated = configuration
+        updated.servers += plan.servers
+        // A first import chooses the compact tool listing: clients see only
+        // rv_search_tools and rv_call_tool instead of every upstream schema.
+        // Existing configs keep whatever mode the operator already chose.
+        if let toolModeForFreshConfig, configuration.servers.isEmpty {
+            updated.toolMode = toolModeForFreshConfig
+        }
+        // Signed first: the key's sheet (on macOS the only one) is answered
+        // before any secret is stored, so a killed or cancelled import
+        // leaves nothing behind.
+        let signature: String
+        switch updated.signature(signing: environment.approvalSigning) {
+        case .success(let mac): signature = mac
+        case .failure(let error):
+            return .failure(CommandFailure("not imported: \(approval.signingFailure(error.message)); nothing imported"))
+        }
         var stored: [String] = []
         func rollback() -> Bool {
             stored.allSatisfy { environment.keychain.delete(SecretKeychain.service, $0) }
@@ -76,19 +94,7 @@ extension MCPRun {
                 return .failure(CommandFailure(message))
             }
         }
-        var updated = configuration
-        updated.servers += plan.servers
-        // A first import chooses the compact tool listing: clients see only
-        // rv_search_tools and rv_call_tool instead of every upstream schema.
-        // Existing configs keep whatever mode the operator already chose.
-        if let toolModeForFreshConfig, configuration.servers.isEmpty {
-            updated.toolMode = toolModeForFreshConfig
-        }
-        // End any custodian auth window an earlier key use opened (the
-        // integrity check) so signing authenticates for itself, after the
-        // confirmed review.
-        environment.approvalSigning.beginFreshAuth()
-        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signing: environment.approvalSigning) {
+        if case .failure(let error) = updated.write(configDirectory: environment.configDirectory, signature: signature) {
             let restoredSecrets: Bool
             if plan.secrets.isEmpty {
                 restoredSecrets = true
