@@ -241,7 +241,7 @@ struct LoginCodexChatGPTTests {
         try FileManager.default.createDirectory(at: block.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(#"{"recovery":"reauthorize","token":"old"}"#.utf8).write(to: block)
         #expect(LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: { notes.append($0) }) == nil)
-        #expect(notes.count == 1 && notes.first?.contains("sign in once more: rv auth login codex") == true)
+        #expect(notes.count == 1 && notes.first?.contains("sign in once more: rv auth codex login") == true)
         #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
         #expect(notes.count == 1)
 

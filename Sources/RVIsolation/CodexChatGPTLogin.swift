@@ -276,7 +276,7 @@ public enum CodexChatGPTLogin {
 }
 
 extension OAuthSource {
-    /// rv's own ChatGPT sign-in (`rv auth login codex`): Codex's client, its
+    /// rv's own ChatGPT sign-in (`rv auth codex login`): Codex's client, its
     /// token endpoint and rv's own refresh-token item. rv ran that sign-in in
     /// its own folder, so no other app holds this grant.
     var isRvsOwnGrant: Bool {

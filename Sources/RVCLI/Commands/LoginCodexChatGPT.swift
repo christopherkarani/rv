@@ -134,7 +134,7 @@ enum LoginCodexChatGPT {
             OAuthRefreshBlock.needsSignIn(CodexChatGPTLogin.refreshItem, configDirectory: environment.configDirectory)
         {
             say("rv: ChatGPT no longer accepts the sign-in rv holds, so boxes start without it; "
-                + "sign in once more: rv auth login codex\n")
+                + "sign in once more: rv auth codex login\n")
             return nil
         }
         if let stored = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory) { return stored }

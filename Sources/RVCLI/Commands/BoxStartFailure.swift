@@ -185,7 +185,7 @@ enum BoxStartFailure {
 
     /// A start that failed on one key (`… staging failed: secret NAME: …`,
     /// the lease's words): that key and its own fix, never the profile.
-    /// rv's ChatGPT sign-in names `rv auth login codex`; a key whose
+    /// rv's ChatGPT sign-in names `rv auth codex login`; a key whose
     /// provider didn't answer is a connection to try again; any other key
     /// is named so the person can find it in `rv keys`.
     static func secretRefusal(_ message: String) -> BoxRefusal? {
@@ -203,7 +203,7 @@ enum BoxStartFailure {
                     fix: "check your connection, then run rv box again")
                 : BoxRefusal(
                     why: "ChatGPT no longer accepts the sign-in rv holds, so this box can't use it.",
-                    fix: "sign in once more: rv auth login codex")
+                    fix: "sign in once more: rv auth codex login")
         }
         let shown = DisplayedText.field(name)
         return unreachable

@@ -107,7 +107,7 @@ struct BoxStartFailureTests {
         let blocked = BoxStartFailure.refusal(
             "runtime resource profile 'box-opencode-5' staging failed: secret RV_CODEX_ACCESS_TOKEN: provider failed: "
                 + "rv will not send that refresh token again (reauthorize) is unusable")
-        #expect(blocked.fix == "sign in once more: rv auth login codex")
+        #expect(blocked.fix == "sign in once more: rv auth codex login")
         #expect(blocked.why.contains("ChatGPT"))
         let offline = BoxStartFailure.refusal(
             "runtime resource staging failed: secret RV_CODEX_ACCESS_TOKEN: provider unavailable: offline; "
