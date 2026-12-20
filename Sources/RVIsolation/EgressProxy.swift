@@ -34,8 +34,7 @@ public enum EgressDenialReason: String, Sendable, Equatable, CaseIterable {
     /// authority (or was not TLS with an SNI at all) on a credentialed
     /// proxy, which binds each tunnel to the origin it dials.
     case sniMismatch = "sni-mismatch"
-    /// Today's budget is spent (`rv budget`): a new tunnel to a model API
-    /// is refused until midnight or until the owner raises the line.
+    /// Today's budget is spent (`rv budget`): a new tunnel to a model API is refused.
     case budgetSpent = "budget-spent"
 }
 
@@ -261,8 +260,7 @@ public final class EgressProxy: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var running = false
     private let acceptQueue = DispatchQueue(label: "rv.egress.accept", qos: .userInitiated)
-    /// `refuseModelCalls(when:)`: today's budget check, or nil.
-    private let modelCallsRefused = Mutex<(@Sendable () -> Bool)?>(nil)
+    let modelCallsRefused = Mutex<(@Sendable () -> Bool)?>(nil)
     private let relayQueue = DispatchQueue(
         label: "rv.egress.relay", qos: .userInitiated, attributes: .concurrent
     )
@@ -356,12 +354,6 @@ public final class EgressProxy: @unchecked Sendable {
         self.resolve = resolve ?? EgressProxy.boundedResolver(budget: resolverBudget)
         self.connector = connect ?? EgressProxy.connectCandidate
         admitAttributionPin()
-    }
-
-    /// While `spent` says so, new tunnels to model APIs are refused
-    /// (`budget-spent`). Set once, when the box's proxy starts.
-    public func refuseModelCalls(when spent: @escaping @Sendable () -> Bool) {
-        modelCallsRefused.withLock { $0 = spent }
     }
 
     /// Single-credential spelling for the per-server MCP sandbox proxy:
@@ -642,11 +634,8 @@ public final class EgressProxy: @unchecked Sendable {
             supplementAllows: supplementAdmits(host: target.host, port: target.port),
             auditsAllowlist: audit != nil
         )
-        // At today's budget line, a new model call is refused; a refusal
-        // the ladder already made stays as it was.
         if verdict.refuses == false, SpendLine.isModelHost(target.host), modelCallsRefused.withLock({ $0 })?() == true {
-            deny(client: client, host: target.host, port: target.port, reason: .budgetSpent)
-            return
+            return deny(client: client, host: target.host, port: target.port, reason: .budgetSpent) // rv budget (SpendLine)
         }
         execute(verdict, client: client, header: header, target: target, leftover: leftover)
     }

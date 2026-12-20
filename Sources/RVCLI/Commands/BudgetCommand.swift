@@ -11,7 +11,7 @@ struct BudgetCommand: AsyncParsableCommand {
         abstract: "See what your agents spent today, and draw a daily line (raises need Touch ID)."
     )
 
-    @Argument(parsing: .allUnrecognized, help: "20 a day, +10 today, or off. Without it, shows today.")
+    @Argument(help: "20 a day, +10 today, or off. Without it, shows today.")
     var words: [String] = []
 
     @OptionGroup

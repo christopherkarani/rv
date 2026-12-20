@@ -21,6 +21,7 @@ _rv() {
     'pause:Pause rv for a while (owner only)'
     'observe:Let everything run, log would-stops (owner only)'
     'auto:On-device model also stops risky commands'
+    'budget:What agents spent today; a daily line'
     'explain:Explain a decision'
     'check:Check a plan before an agent runs it'
     'prompt:One glyph for your shell prompt'
