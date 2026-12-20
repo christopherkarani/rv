@@ -32,11 +32,12 @@ struct CLIErrorRenderTests {
 
     @Test("a missing argument names the deepest command typed")
     func missingArgument() throws {
-        let arguments = ["keys", "forget"]
+        // `rv keys forget` opens a picker since the one look, so its name is optional.
+        let arguments = ["secrets", "remove"]
         let error = try #require(Self.parseError(arguments))
         let text = try #require(CLIErrorRender.message(for: error, arguments: arguments, palette: colorOffPalette))
         #expect(text.hasPrefix("✕ "))
-        #expect(text.contains("rv keys forget --help"))
+        #expect(text.contains("rv secrets remove --help"))
     }
 
     @Test("a command's own usage mistake shows an example, not the root usage")

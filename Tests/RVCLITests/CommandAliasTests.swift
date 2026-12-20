@@ -84,6 +84,12 @@ struct CommandAliasTests {
         #expect(logout.text.contains("    rv auth github logout"))
         // Parses: nothing to say. No alias: nothing to say.
         #expect(CommandAlias.parseRefusal(typed: ["auth", "login", "github"], expanded: ["login", "connect", "github"]) == nil)
+        // A mistake under `rv guard` ends in rv ink and points to `rv guard --help`.
+        let guardRefusal = try #require(
+            CommandAlias.parseRefusal(typed: ["guard", "nope"], expanded: CommandAlias.expanded(["guard", "nope"])))
+        #expect(guardRefusal.text.hasPrefix("✕ "))
+        #expect(guardRefusal.text.contains("rv guard --help"))
+        #expect(guardRefusal.text.contains("rv host mode --help") == false)
         #expect(CommandAlias.parseRefusal(typed: ["login", "connect"], expanded: ["login", "connect"]) == nil)
     }
 
@@ -134,7 +140,15 @@ struct CommandAliasTests {
             let expanded = CommandAlias.expanded(row.new)
             let parserSpoke = HelpDispatch.topic(arguments: expanded) == nil
                 && CommandAlias.parseRefusal(typed: row.new, expanded: expanded) != nil
-            let expected = { (text: String) in parserSpoke ? CommandAlias.inTypedWords(text, typed: row.new) : text }
+            // `rv guard nope` points to `rv guard --help`, not the `rv host mode --help` it runs.
+            let ownHelp = CommandVocabulary.Alias.leading(row.new)
+                .flatMap { $0.runs.contains(CommandVocabulary.Alias.hostSlot) ? $0 : nil }
+                .map { (CLIErrorRender.helpCommand(expanded), $0.invocation + " --help") }
+            let expected = { (text: String) in
+                guard parserSpoke else { return text }
+                let typed = CommandAlias.inTypedWords(text, typed: row.new)
+                return ownHelp.map { typed.replacingOccurrences(of: $0.0, with: $0.1) } ?? typed
+            }
             // A pipe gets the words a person sees (the one look), and a
             // check that took 100 ms or more shows its time: times differ.
             #expect(Self.untimed(new.stdout) == Self.untimed(expected(old.stdout)), "rv \(row.new.joined(separator: " ")): stdout differs")

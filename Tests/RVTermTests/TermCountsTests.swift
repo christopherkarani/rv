@@ -102,6 +102,21 @@ struct TermCountsTests {
         #expect(page[4].contains("\u{201C}now wire it to the API\u{201D}"))
     }
 
+    /// Stream's reason and the opened card say the same words when the
+    /// card's fit the column.
+    @Test func listAndCardAgree() {
+        var state = TermState(now: Self.now, mode: .watching, calendar: Self.calendar)
+        state.absorb(decisions: [TermScreenTests.decision(-3, "cp a ~/elsewhere", rule: "builtin.action:out-of-repo-write")],
+                     now: Self.now, calendar: Self.calendar)
+        state.absorb(audit: [TermScreenTests.observed(-3, "builtin.action:out-of-repo-write")], now: Self.now, calendar: Self.calendar)
+        state.describeStops { _ in TermStopCard(headline: "writes outside this project", you: "x") }
+        state.navigation.open(.stream)
+        for width in [80, 132] {
+            let lines = TermScreenTests.text(state, width: width, height: 24)
+            #expect(lines.filter { $0.contains("writes outside this project") }.count == 2)
+        }
+    }
+
     /// A long reason ends at a word, never mid-word.
     @Test func reasonsAreCutAtAWord() {
         #expect(TermScreen.fitWords("a path rv could not resolve", 22) == "a path rv could not…")
@@ -171,24 +186,20 @@ struct TermProxyFailureTests {
         #expect(!state.streamRows.contains { $0.text.contains("github.com") })
     }
 
-    /// Two refusals for one host within seconds: a login was offered and
-    /// refused. That shows, as a failure, not a stop.
-    @Test func aRefusedLoginShows() throws {
+    /// Claude's box start fetches several plugin repos at once: five
+    /// login-less refusals in one second, then the fetches work. Nothing
+    /// shows, nothing counts.
+    @Test func parallelFetchesAtBoxStartShowNothing() {
         var state = TermRunTests.busyRun()
         let first = Self.denial("denied-credential")
-        var second = first
-        second.time = first.time.addingTimeInterval(1)
-        state.absorb(audit: [first, second], now: TermRunTests.now, calendar: TermRunTests.calendar)
+        let burst = (0..<5).map { index -> AuditEvent in
+            var event = first
+            event.time = first.time.addingTimeInterval(Double(index) * 0.2)
+            return event
+        }
+        state.absorb(audit: burst, now: TermRunTests.now, calendar: TermRunTests.calendar)
         #expect(state.today.stopped == 0)
-        let row = try #require(state.streamRows.first { $0.text.contains("github.com") })
-        #expect(row.text == "couldn't sign in to github.com")
-        #expect(row.failed && row.event == .ran)
-        // Two git fetches a minute apart are two handshakes: nothing shows.
-        var calm = TermRunTests.busyRun()
-        var later = first
-        later.time = first.time.addingTimeInterval(-60)
-        calm.absorb(audit: [later, first], now: TermRunTests.now, calendar: TermRunTests.calendar)
-        #expect(!calm.streamRows.contains { $0.text.contains("github.com") })
+        #expect(!state.streamRows.contains { $0.text.contains("github.com") })
     }
 
     @Test func aFailedConnectionIsNotAStop() throws {
@@ -198,11 +209,11 @@ struct TermProxyFailureTests {
         // No box id: no run page claims it.
         #expect(!(state.runs.first?.lines.contains { $0.subject == "github.com:443" } ?? true))
         let row = try #require(state.streamRows.first { $0.text.contains("github.com") })
-        #expect(row.text == "couldn't connect to github.com")
+        #expect(row.text == "can't reach github.com")
         #expect(row.event == .ran && row.failed && row.agent == "a box")
         state.navigation.open(.stream)
         let lines = TermRunTests.text(state, width: 132, height: 30)
-        #expect(lines.contains { $0.contains("couldn't connect to github.com") && $0.contains("failed, not stopped") })
+        #expect(lines.contains { $0.contains("can't reach github.com") && $0.contains("failed, not stopped") })
     }
 
     @Test func aPolicyDenialIsStillAStop() {

@@ -70,9 +70,9 @@ public enum TermWall {
     /// rv's (`egress-denials.jsonl` reasons); nil for a stop.
     static func failure(_ reason: String?) -> String? {
         switch reason {
-        case "dns-failed": "couldn't find"
-        case "dial-failed": "couldn't connect to"
-        case "malformed", "header-too-large": "sent a request rv's proxy couldn't read, to"
+        case "dns-failed": "no address for"
+        case "dial-failed": "can't reach"
+        case "malformed", "header-too-large": "bad request to"
         default: nil
         }
     }
@@ -92,8 +92,10 @@ public enum TermWall {
             return TermWallLine(owner: runtime, time: event.time, kind: .net, subject: subject,
                                 detail: "first call", foldKey: "net:\(subject)")
         case .egressDenied:
-            // A refused login is read by `TermRunLedger`, which tells git's
-            // login-less first request apart from a login refused.
+            // git's first request carries no login, and parallel fetches
+            // send several at once; rv's proxy logs no request id or later
+            // success to tell a refused login apart. A box holds only rv's
+            // own login, so these stay in rv log, not here.
             if event.reason == "denied-credential" { return nil }
             // A failed connection is not rv stopping anything.
             if let failure = failure(event.reason) {

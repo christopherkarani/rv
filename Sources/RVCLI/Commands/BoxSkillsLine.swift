@@ -16,7 +16,7 @@ enum BoxSkillsLine {
         let shown = names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "")
         let words = kept.count == 1 && kept[0].users == 0 ? "skill stays" : "skills stay"
         let line = "  \(shown) \(words) on your Mac · too large for a box"
-        return (palette.colorsEnabled ? "\(palette.muted)\(line)\(palette.reset)" : line) + "\n"
+        return Ink(palette).detail(line) + "\n"
     }
 
     /// The line for this start, or nil when it was said for this same set.

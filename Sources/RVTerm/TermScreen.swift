@@ -288,8 +288,11 @@ public enum TermScreen {
         // The column takes rv's own short words first ("rewriting git
         // history"): a card's sentence cut short loses its point, and the
         // whole sentence is on the card when the row is picked.
-        let short: String? = if row.event == .ran || row.copied || row.failed { why?.0 } else { TermReasons.known(for: row) ?? why?.0 }
-        let reason = fitWords(short ?? "", 26)
+        // The card's own words when they fit, so list and card agree.
+        let reasonRoom = wide ? 32 : 28
+        let short: String? = if row.event == .ran || row.copied || row.failed { why?.0 } else if let headline = row.card?.headline,
+            headline.count <= reasonRoom { headline } else { TermReasons.known(for: row) ?? why?.0 }
+        let reason = fitWords(short ?? "", 28)
         var right = [!wide && why != nil ? TermSpan(pad(reason, max(15, reason.count + 1)), why?.1 ?? .ghost)
                                          : TermSpan(pad(fit(place, 14), 15), .ghost)]
         if wide { right.append(TermSpan(pad(fitWords(short ?? "", 32), 32), why?.1 ?? .ghost)) }

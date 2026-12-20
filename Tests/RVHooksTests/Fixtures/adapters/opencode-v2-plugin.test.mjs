@@ -36,7 +36,7 @@ let counter = 0;
 
 // Renders the template the way HostAdapterResources.rendered(rvPath:) does
 // (the path as JSON string contents) into its own plugin directory.
-async function load({ rv, context, timeoutMs, askTimeoutMs, observe } = {}) {
+async function load({ rv, context, timeoutMs, askTimeoutMs, openCodeCLI, observe } = {}) {
   const root = mkdtempSync(path.join(os.tmpdir(), "rv-oc2-"));
   const dir = path.join(root, "plugins");
   mkdirSync(dir);

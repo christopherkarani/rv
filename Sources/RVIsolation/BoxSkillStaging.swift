@@ -50,7 +50,8 @@ public struct BoxSkillFolder: Sendable, Equatable {
 /// one. A git checkout's `.git` and `node_modules` are not skill content
 /// and never come along.
 public enum BoxSkillStaging {
-    static let maximumSkillFiles = 256
+    /// 512: cloudflare-deploy (about 300 files, 1 MB) is an ordinary skill.
+    static let maximumSkillFiles = 512
     static let maximumSkillBytes = 8 << 20
     static let maximumAllSkillFiles = 4_096
     /// Folders inside a skill that are never part of it.

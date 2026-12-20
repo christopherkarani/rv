@@ -191,8 +191,8 @@ public enum TermReasons {
         if pattern.contains("mcp") { return "changing MCP settings" }
         let pack = parts.count == 2 ? parts[0] : ""
         switch pattern {
-        case "out-of-repo-write": return "writing outside the repo"
-        case "out-of-repo-read": return "reading outside the repo"
+        case "out-of-repo-write": return "outside this project"
+        case "out-of-repo-read": return "reads outside this project"
         case "working-tree-discard": return "losing uncommitted work"
         case "remote-shared-branch-mutation": return "rewriting a shared branch"
         case "remote-branch-mutation": return "changing a remote branch"

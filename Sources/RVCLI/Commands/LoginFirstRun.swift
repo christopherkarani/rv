@@ -65,7 +65,7 @@ enum LoginFirstRun {
         case .pi: "Pi"
         }
         if agent == .codex {
-            if refused { say("rv: \(LoginCodexChatGPT.refusedWords); sign in once more\n") }
+            if refused { say("\(CommandVocabulary.Glyph.watched.rawValue) \(LoginCodexChatGPT.refusedWords); sign in once more\n") }
             // Codex signs in with ChatGPT; an API key stays one command away.
             // rv ink: a spinner while the browser sign-in waits, then one ✓.
             switch LoginCodexChatGPT.connect(

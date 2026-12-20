@@ -59,10 +59,11 @@ struct OneLookContractTests {
             secrets: 2, consoleConnected: true)
         let json = try Self.statusJSON(inputs)
         #expect(Set(json.keys) == [
-            "schema", "version", "service", "agents", "observing_all", "today", "last", "keys",
+            "schema", "version", "service", "agents", "observing_all", "today", "week", "last", "keys",
             "console_connected", "next",
         ])
         #expect(json["schema"] as? String == "rv.status.v1")
+        #expect((json["week"] as? [Int])?.count == 7)
         #expect(json["version"] as? String == "0.3.0")
         #expect(json["service"] as? String == "running")
         #expect(json["agents"] as? [String: String] == ["claude": "enforce", "codex": "observe"])
@@ -77,8 +78,9 @@ struct OneLookContractTests {
         #expect(json["keys"] as? Int == 2)
         #expect(json["console_connected"] as? Bool == true)
         let next = try #require(json["next"] as? [String: Any])
-        #expect(next["command"] as? String == "rv log")
-        #expect(next["say"] as? String == "see what rv saw today")
+        // A stop today points at it.
+        #expect(next["command"] as? String == "rv why")
+        #expect(next["say"] as? String == "see why")
         #expect(next["needs_you"] as? Bool == false)
     }
 
