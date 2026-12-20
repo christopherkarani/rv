@@ -232,13 +232,18 @@ public struct DecisionStoryRenderer: FrameRenderer {
         let ink = Ink(palette)
         let stopped = story.outcome == .stopped
         let word = CommandVocabulary.Alias.why.rawValue
+        let tone: Tone = stopped ? .bad : .warn
+        // A long command wraps on the bar, three lines at most.
+        let commandLines = Ink.wrapped(story.command, width: max(width, 40) - 6).enumerated().map { index, text in
+            "  " + ink.bar(tone, (index == 0
+                ? ink.paint(story.outcome.glyph.rawValue, story.outcome.glyph.tone) + " " : "  ") + ink.name(text))
+        }
         var lines = [
             ink.header(word, pill: stopped ? .stopped : .watching, right: story.context,
                        width: min(max(width, 40), Self.maxWidth)),
             "",
-            "  " + ink.bar(stopped ? .bad : .warn, ink.paint(story.outcome.glyph.rawValue, story.outcome.glyph.tone)
-                + " " + ink.name(story.command)),
-            "  " + ink.bar(stopped ? .bad : .warn, story.why),
+        ] + commandLines + [
+            "  " + ink.bar(tone, story.why),
             "",
             row("Rule", ink.detail(story.rule), ink: ink),
         ]

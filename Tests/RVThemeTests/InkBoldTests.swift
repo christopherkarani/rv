@@ -175,3 +175,21 @@ struct ScreenRenderTests {
         #expect(Screen().render(ink) == "")
     }
 }
+
+struct InkWrappedTests {
+    @Test func aShortLineStaysWhole() {
+        #expect(Ink.wrapped("git status", width: 20) == ["git status"])
+    }
+
+    @Test func aLongLineBreaksAtSpacesAndEndsInAnEllipsis() {
+        let text = String(repeating: "word ", count: 30)
+        let lines = Ink.wrapped(text, width: 20, maxLines: 3)
+        #expect(lines.count == 3)
+        #expect(lines.allSatisfy { $0.count <= 20 })
+        #expect(lines.last?.hasSuffix("…") == true)
+    }
+
+    @Test func aWordLongerThanTheLineIsCut() {
+        #expect(Ink.wrapped(String(repeating: "x", count: 25), width: 10, maxLines: 5).first?.count == 10)
+    }
+}

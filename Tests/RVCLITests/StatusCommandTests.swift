@@ -52,7 +52,8 @@ struct StatusCommandTests {
         #expect(lines[1] == "")
         #expect(lines[2] == "  Today       3 would stop  ·  0 stopped")
         #expect(lines[3] == "  This week   0 stopped  ·  3 would stop")
-        #expect(lines[4].hasPrefix("  Agents      ") && lines[4].contains("claude ◐ watching"))
+        // Six agents in one state share one entry: three named, then the rest.
+        #expect(lines[4].hasPrefix("  Agents      ") && lines[4].contains(" +3 ◐ watching"), "\(lines[4])")
         #expect(lines[5] == "  Keys        2 locked  ·  console ● connected")
         #expect(lines[7].hasPrefix("    ◐ core.git:push-force  would stop "))
         #expect(lines[7].hasSuffix("claude · 2m ago"))
@@ -64,8 +65,8 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .observe, .codex: .observe],
             events: [Self.watchedPush], secrets: 0, consoleConnected: false, observingAll: true
         ))
-        #expect(text.contains("◐ observing 2 agents · stop with rv observe off"), "\(text)")
-        #expect(text.hasPrefix("rv · watching · ◐ observing 2 agents"), "\(text)")
+        #expect(text.contains("nothing stops · end it: rv observe off"), "\(text)")
+        #expect(text.hasPrefix("rv · watching · nothing stops"), "\(text)")
         #expect(text.contains("rv log"), "\(text)")
     }
 
