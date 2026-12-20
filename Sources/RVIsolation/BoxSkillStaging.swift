@@ -194,13 +194,16 @@ public enum BoxSkillStaging {
         return names.sorted().compactMap { name in
             guard let folder = skillFolder(hostHome: hostHome, root: root, name: name) else { return nil }
             let listed = list(folder: folder, name: name)
+            // `folder` is compared with resolved link targets in `kept`, so
+            // it is resolved too: a home under a link (`/var` → `/private/var`)
+            // must still match.
+            let real = realPath(folder) ?? folder
             var info = stat()
-            guard lstat("\(folder)/\(skillFile)", &info) == 0, (info.st_mode & S_IFMT) == S_IFLNK,
-                let target = realPath("\(folder)/\(skillFile)")
-            else { return listed }
+            let target = lstat("\(folder)/\(skillFile)", &info) == 0 && (info.st_mode & S_IFMT) == S_IFLNK
+                ? realPath("\(folder)/\(skillFile)") : nil
             return BoxSkillFolder(
                 name: listed.name, files: listed.files, bytes: listed.bytes, tooMany: listed.tooMany,
-                folder: folder, linkedSkillFile: target)
+                folder: real, linkedSkillFile: target)
         }
     }
 
