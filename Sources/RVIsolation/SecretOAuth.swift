@@ -127,7 +127,12 @@ struct OAuthTokenMinter: Sendable {
         let stateURL = stateFile(item)
         if let state = OAuthRefreshState.load(stateURL) {
             // A different token means the item was replaced since: the block is lifted.
-            if state.token == fingerprint { return .failure(Self.failure(state.recovery, item: item, detail: nil)) }
+            // rv's own sign-in: a refresh cut off mid-way (rv killed, crashed) is tried again,
+            // for the reason an unanswered one is (``classify(_:grant:requireTokenType:ownGrant:)``).
+            let cutOff = state.recovery == .investigate && source.isRvsOwnGrant
+            if state.token == fingerprint, cutOff == false {
+                return .failure(Self.failure(state.recovery, item: item, detail: nil))
+            }
             try? FileManager.default.removeItem(at: stateURL)
         }
         guard OAuthRefreshState(recovery: .investigate, token: fingerprint).save(stateURL) else {

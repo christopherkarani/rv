@@ -217,6 +217,17 @@ struct SecretOAuthTests {
             #expect(issuer.stateFiles.isEmpty, "not blocked")
             #expect(token(issuer.minter.mint(own))?.token != nil, "the next request tries again")
         }
+        // A refresh cut off mid-way (rv killed) is tried again too.
+        let killed = try Issuer()
+        defer { killed.tearDown() }
+        killed.keychain.withLock { $0[CodexChatGPTLogin.refreshItem] = "rt-1" }
+        let fingerprintKey = try #require(SecretFingerprinter.load(configDirectory: killed.directory))
+        let rt1 = try #require(SecretValue("rt-1"))
+        #expect(OAuthRefreshState(recovery: .investigate, token: fingerprintKey.fingerprint(rt1))
+            .save(killed.minter.stateFile(CodexChatGPTLogin.refreshItem)))
+        #expect(killed.stateFiles.count == 1)
+        #expect(token(killed.minter.mint(own))?.token != nil, "the cut-off refresh is sent again")
+        // Any other source stays blocked (aCrashMidExchangeBlocksThatRefreshTokenUntilItIsReplaced).
         // A spent token still ends in a new sign-in.
         let spent = try Issuer([.noAnswer, .response(status: 400, body: Self.json(["error": "invalid_grant"]))])
         defer { spent.tearDown() }
