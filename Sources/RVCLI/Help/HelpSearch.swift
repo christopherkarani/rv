@@ -20,7 +20,7 @@ enum HelpSearch {
         Job(words: ["key", "keys", "secret", "token", "api", "add", "keep", "store"], job: "Keep the key on your clipboard", command: "rv keys add"),
         Job(words: ["keys", "list", "secrets", "which", "rejected"], job: "Every key and who used it last", command: "rv keys"),
         Job(words: ["forget", "remove", "delete", "key", "secret"], job: "Forget a key", command: "rv keys forget NAME"),
-        Job(words: ["sign", "login", "log", "in", "auth", "github", "vercel", "account"], job: "Sign in to an app once", command: "rv auth login github"),
+        Job(words: ["sign", "login", "log", "in", "auth", "github", "vercel", "account"], job: "Sign in to an app once", command: "rv auth github login"),
         Job(words: ["history", "log", "runs", "stopped", "happened", "blocked"], job: "Every run and what rv stopped", command: "rv log"),
         Job(words: ["week", "recap", "summary"], job: "Your week with rv", command: "rv log week"),
         Job(words: ["why", "blocked", "stopped", "stop", "explain"], job: "Why rv would stop a command", command: "rv why \"git push --force\""),

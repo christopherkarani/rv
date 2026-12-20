@@ -265,8 +265,11 @@ import RVPresentation
         #expect(HelpDispatch.topic(arguments: ["help", "login", name]) == .login, "`rv help login \(name)` is not the login page")
         // The page shows each subcommand by its `rv auth` name (Chris,
         // 2026-12-11); the alias table says which.
-        let shown = CommandVocabulary.Alias.allCases
-            .first { $0.runs == ["login", name] }?.invocation ?? "rv auth [\(name)]"
+        // Sign-in and sign-out name the app first: `rv auth <provider> login`.
+        let alias = CommandVocabulary.Alias.allCases.first { $0.runs == ["login", name] }
+        let shown = [CommandVocabulary.Alias.authLogin, .authLogout].contains(alias)
+            ? "rv auth <provider> \(alias?.words.last ?? name)"
+            : alias?.invocation ?? "rv auth [\(name)]"
         #expect(text.contains(shown), "login help missing `\(shown)` for rv login \(name)")
     }
     #expect(HelpDispatch.topic(arguments: CommandAlias.expanded(["help", "auth"])) == .login)

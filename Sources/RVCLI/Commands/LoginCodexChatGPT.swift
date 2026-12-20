@@ -9,7 +9,7 @@ import RVFileStore
 import RVIsolation
 import RVPolicy
 
-/// `rv auth login codex`: Codex's own ChatGPT sign-in, held by rv
+/// `rv auth codex login`: Codex's own ChatGPT sign-in, held by rv
 /// (pieces 3.2, 3.3). rv runs the official `codex login` with `CODEX_HOME`
 /// set to an rv-owned folder, takes the refresh token from the file it
 /// writes there, keeps it in the key store and deletes the file. The
@@ -23,7 +23,7 @@ enum LoginCodexChatGPT {
 
     /// Runs the sign-in and stores it. `run` runs `codex` with these
     /// arguments and extra environment in this terminal. `intro` is the
-    /// explaining line `rv auth login codex` starts with; the first
+    /// explaining line `rv auth codex login` starts with; the first
     /// `rv codex` goes straight to its spinner.
     static func connect(
         environment: SecretsEnvironment, deviceCode: Bool, atTerminal: Bool, intro showsIntro: Bool = true,
@@ -32,8 +32,8 @@ enum LoginCodexChatGPT {
     ) -> Result<String, CommandFailure> {
         guard atTerminal else {
             return .failure(CommandFailure(
-                "the ChatGPT sign-in needs a terminal; run rv auth login codex at one, "
-                    + "or use an API key: rv auth login codex --api-key --stdin"))
+                "the ChatGPT sign-in needs a terminal; run rv auth codex login at one, "
+                    + "or use an API key: rv auth codex login --api-key --stdin"))
         }
         let home = CodexChatGPTLogin.signInHome(configDirectory: environment.configDirectory)
         guard prepare(home) else {
@@ -136,7 +136,7 @@ enum LoginCodexChatGPT {
             return account
         }
         say("rv: your ChatGPT sign-in has lost its account record, so boxes start without it; "
-            + "sign in once more: rv auth login codex\n")
+            + "sign in once more: rv auth codex login\n")
         return nil
     }
 

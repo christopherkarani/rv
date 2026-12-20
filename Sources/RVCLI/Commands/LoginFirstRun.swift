@@ -67,7 +67,7 @@ enum LoginFirstRun {
             {
             case .failure(let failure):
                 say(BoxFrontDoorLines.notSignedInLines(
-                    "Codex", why: failure.message, later: "rv auth login codex (or --api-key)", palette: palette))
+                    "Codex", why: failure.message, later: "rv auth codex login (or --api-key)", palette: palette))
                 return false
             case .success:
                 say(BoxFrontDoorLines.signedInLine("ChatGPT", seconds: seconds(), palette: palette))
@@ -92,7 +92,7 @@ enum LoginFirstRun {
         }) {
         case .failure(let failure):
             say(BoxFrontDoorLines.notSignedInLines(
-                shownName, why: failure.message, later: "rv auth login \(agent.rawValue)", palette: palette))
+                shownName, why: failure.message, later: "rv auth \(agent.rawValue) login", palette: palette))
             return false
         case .success:
             say(BoxFrontDoorLines.signedInLine(shownName, seconds: seconds(), palette: palette))

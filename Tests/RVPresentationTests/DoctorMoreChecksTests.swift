@@ -60,13 +60,13 @@ struct DoctorMoreChecksPresentationTests {
         var model = DoctorRepairTests.model()
         model.checks = [DoctorMoreCheck(
             id: "login-expired-codex", row: .boxes, severity: .warn, what: "Codex's sign-in expired",
-            detail: "Codex's sign-in: rejected", fix: "rv auth login codex", fixIsCommand: true, tier: .you)]
+            detail: "Codex's sign-in: rejected", fix: "rv auth codex login", fixIsCommand: true, tier: .you)]
         let payload = doctorRobotPayload(from: model)
         let row = try #require(payload.problems?.first { $0.id == "login-expired-codex" })
         #expect(row.row == "boxes")
         #expect(row.tier == "you")
         #expect(row.detail == "Codex's sign-in: rejected")
-        #expect(row.fix == "rv auth login codex")
+        #expect(row.fix == "rv auth codex login")
         #expect(row.summary == "Codex's sign-in expired")
     }
 }

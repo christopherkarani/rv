@@ -164,7 +164,7 @@ struct AgentFrontDoorTests {
     }
 }
 
-@Suite("rv auth login codex (ChatGPT)")
+@Suite("rv auth codex login (ChatGPT)")
 struct LoginCodexChatGPTTests {
     static let idToken: String = {
         let claims: [String: Any] = ["https://api.openai.com/auth": ["chatgpt_account_id": "acct_42", "chatgpt_plan_type": "plus"]]

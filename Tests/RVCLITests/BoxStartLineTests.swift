@@ -74,14 +74,14 @@ struct BoxStartLineTests {
     @Test func onlyWhatNeedsYouFollowsTheLine() {
         let summary = BoxStartSummary(agent: "claude")
         let text = BoxStartLine.text(
-            summary, wall: .linux, keys: 0, seconds: 1, firstStart: true, next: "rv auth login claude", palette: plain)
+            summary, wall: .linux, keys: 0, seconds: 1, firstStart: true, next: "rv auth claude login", palette: plain)
         #expect(text.split(separator: "\n").count == 5)
         #expect(text.contains("Ctrl-] d steps away"))
         // The first start says once what rv undo can't take back.
         #expect(text.contains("rv undo can't take back pushes, API calls or uploads"))
         #expect(BoxStartLine.text(summary, wall: .cage, keys: 1, seconds: 1, firstStart: false, next: nil, palette: plain)
             .contains("rv undo") == false)
-        #expect(text.hasSuffix("→ rv auth login claude\n"))
+        #expect(text.hasSuffix("→ rv auth claude login\n"))
     }
 
     /// Started below the project, the line names the folder it boxed.

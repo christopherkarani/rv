@@ -282,10 +282,10 @@ struct DoctorGlanceMoreChecksTests {
         var model = DoctorGlanceRendererTests.healthy
         model.checks = [DoctorMoreCheck(
             id: "login-expired-codex", row: .boxes, severity: .warn, what: "Codex's sign-in expired",
-            detail: "x", rowNote: "a login expired", fix: "rv auth login codex", fixIsCommand: true, tier: .you)]
+            detail: "x", rowNote: "a login expired", fix: "rv auth codex login", fixIsCommand: true, tier: .you)]
         let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
         #expect(lines.contains("  Boxes     a login expired"))
-        #expect(lines.contains("    rv auth login codex"))
+        #expect(lines.contains("    rv auth codex login"))
     }
 
     @Test func detailsListEachCheck() {
