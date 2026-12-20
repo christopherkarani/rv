@@ -108,6 +108,10 @@ public struct GuardConfig: Sendable, Equatable {
     /// `guard.observe_since`: when `rv observe on` ran (ISO 8601), for
     /// `rv observe`'s status. Nil when unset or unreadable; never decides.
     public var observeSince: Date?
+    /// `judge.since`: when `rv auto on` last turned the judge on (ISO
+    /// 8601), for `rv auto`'s status. Nil when unset or unreadable; never
+    /// decides.
+    public var judgeSince: Date?
 
     public static let empty = GuardConfig()
 
@@ -186,7 +190,11 @@ public struct GuardConfig: Sendable, Equatable {
             observesAll: root["guard"]?["observe"]?.string == Self.observeAllValue
         )
         observeSince = root["guard"]?[Self.observeSinceKey]?.string.flatMap { ISO8601DateFormatter().date(from: $0) }
+        judgeSince = root["judge"]?[Self.judgeSinceKey]?.string.flatMap { ISO8601DateFormatter().date(from: $0) }
     }
+
+    /// The key beside `judge.mode` that dates `rv auto on`.
+    public static let judgeSinceKey = "since"
 
     /// `guard.observe`'s one value. Exact and nested only, the form the C
     /// hook reads too (`rv_guard_config_observes_all`).

@@ -20,6 +20,7 @@ _rv() {
     'review:Have Opus 5.5 review a box finished code'
     'pause:Pause rv for a while (owner only)'
     'observe:Let everything run, log would-stops (owner only)'
+    'auto:On-device model also stops risky commands'
     'explain:Explain a decision'
     'check:Check a plan before an agent runs it'
     'prompt:One glyph for your shell prompt'

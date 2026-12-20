@@ -13,16 +13,37 @@ public struct StatusRenderer: FrameRenderer {
     public init() {}
 
     public func render(_ model: StatusViewModel, palette: Palette) -> [String] {
-        [
+        var lines = [
             "",
             header(model, palette: palette),
             "",
             row("today", today(model, palette: palette), palette: palette),
             row("last", last(model, palette: palette), palette: palette),
+        ]
+        if let auto = model.auto {
+            lines.append(row("auto", self.auto(auto, palette: palette), palette: palette))
+        }
+        lines += [
             row("secrets", secrets(model, palette: palette), palette: palette),
             "",
             next(model.next, palette: palette),
-        ].map { $0.isEmpty ? $0 : Self.pad + $0 }
+        ]
+        return lines.map { $0.isEmpty ? $0 : Self.pad + $0 }
+    }
+
+    /// `on · 3 stopped today`, `off  rv auto on`: rv's on-device model.
+    private func auto(_ auto: StatusAuto, palette: Palette) -> String {
+        let command = CommandVocabulary.Command.auto.invocation
+        switch auto {
+        case .on(let stopped):
+            let count = "\(stopped) stopped today"
+            return "on" + dot(palette) + (stopped > 0 ? paint(count, slot: palette.deny, reset: palette.reset) : count)
+                + "   " + paint(command, slot: palette.silver, reset: palette.reset)
+        case .watching:
+            return "watching only" + "   " + paint(command, slot: palette.silver, reset: palette.reset)
+        case .off:
+            return "off" + "   " + paint("\(command) on", slot: palette.silver, reset: palette.reset)
+        }
     }
 
     // MARK: - Lines
