@@ -208,7 +208,7 @@ import Testing
                     home: home, launchctl: launchctl, systemctl: RecordingSystemctl(reachable: false),
                     direct: running, answersNow: true),
                 onlyIfStopped: true)
-            #expect(up == SetupOutcome(stdout: "rv service start: rvd is already running\n", exitCode: 0))
+            #expect(up == SetupOutcome(stdout: "✓ rvd is already running\n", exitCode: 0))
             #expect(running.events.isEmpty)
 
             let stopped = RecordingDirectRvd()
@@ -236,7 +236,7 @@ import Testing
                     home: home, launchctl: launchctl, systemctl: RecordingSystemctl(reachable: userManager),
                     direct: RecordingDirectRvd(), answersNow: true),
                 onlyIfStopped: true)
-            #expect(up.stdout == "rv service start: rvd is already running\n")
+            #expect(up.stdout == "✓ rvd is already running\n")
             #expect(store.load() == looping)
 
             let down = ServiceRestart.run(

@@ -81,7 +81,7 @@ struct PolicyShareExpiryTests {
         }
         #expect(out.stdout.contains("expires_at") == false, "\(out.stdout)")
         #expect(try PolicyDocumentTOML.parseShare(out.stdout).rules == [kept])
-        #expect(out.stderr.contains("left out 1 rule that ends on its own"), "\(out.stderr)")
+        #expect(out.stderr.contains("Left out 1 rule that ends on its own"), "\(out.stderr)")
         #expect(out.stderr.contains("rv rule keep <id>"), "\(out.stderr)")
     }
 }

@@ -369,7 +369,7 @@ struct ManagedVerify: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "managed verify", format: format)
         switch ManagedRun.verifyReport(directory: URL(fileURLWithPath: directory, isDirectory: true)) {
-        case .failure(let failure): try ctx.fail("rv managed verify: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let report):
             ctx.writeStdout(
                 ctx.explicitRobot
@@ -388,7 +388,7 @@ struct ManagedKeygen: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "managed keygen", json: false, robot: false, plain: true, noColor: true)
         switch ManagedRun.keygen(directory: URL(fileURLWithPath: out, isDirectory: true)) {
-        case .failure(let failure): try ctx.fail("rv managed keygen: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -407,7 +407,7 @@ struct ManagedSign: AsyncParsableCommand {
         switch ManagedRun.sign(
             policy: URL(fileURLWithPath: policy), key: URL(fileURLWithPath: key), output: out.map { URL(fileURLWithPath: $0) })
         {
-        case .failure(let failure): try ctx.fail("rv managed sign: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }

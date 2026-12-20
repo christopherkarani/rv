@@ -193,8 +193,10 @@ struct SecretsEditTests {
             name: "GITHUB_TOKEN", allow: ["POST /graphql"], configuration: configuration, definition: nil, agents: [],
             description: nil)
         #expect(text == """
-            rv secrets set: GITHUB_TOKEN is already defined. Change its rules with:
-            → rv secrets edit GITHUB_TOKEN --allow "POST /graphql"
+            ✕ GITHUB_TOKEN is already defined.
+
+              Change its rules with:
+                rv secrets edit GITHUB_TOKEN --allow "POST /graphql"
 
             """)
         // A new key, or no --allow, goes on as before.

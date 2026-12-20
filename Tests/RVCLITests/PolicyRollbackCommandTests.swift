@@ -137,7 +137,7 @@ struct PolicyRollbackCommandTests {
             #expect(preview.stdout.contains("[blocking] verdict-relaxed"))
             #expect(preview.stdout.contains("preview only: --save would be refused"))
             #expect(saved.stdout.contains("refused: nothing was written"))
-            #expect(saved.stderr == "rv policy rollback: blocked by policy risk findings\n")
+            #expect(saved.stderr == "✕ Blocked by policy risk findings.\n")
             #expect(try fixture.snapshot() == before)
         }
     }
@@ -331,7 +331,7 @@ struct PolicyRollbackCommandTests {
             #expect(output.stdout.contains("risk: none"))
             #expect(output.stdout.contains("[blocking]"))
             #expect(output.stdout.hasSuffix("refused: nothing was written\n"))
-            #expect(output.stderr == "rv policy rollback: blocked by policy risk findings\n")
+            #expect(output.stderr == "✕ Blocked by policy risk findings.\n")
             #expect(try String(contentsOf: fixture.store.machineFileURL, encoding: .utf8) == edited)
             #expect(try fixture.session.listRevisions(layer: .machine).count == 2)
         }
@@ -482,8 +482,8 @@ struct PolicyRollbackCommandTests {
             #expect(json["outcome"] as? String == "preview")
             #expect((json["ceiling_refusal"] as? String)?.hasPrefix("git reset --soft exceeds the policy ceiling") == true)
             #expect(saved.stdout.hasSuffix("refused: nothing was written\n"))
-            #expect(saved.stderr.hasPrefix("rv policy rollback: refused: git reset --soft exceeds the policy ceiling"), "\(saved.stderr)")
-            #expect(saved.stderr.hasSuffix("; nothing was changed\n"))
+            #expect(saved.stderr.hasPrefix("✕ Refused: git reset --soft exceeds the policy ceiling"), "\(saved.stderr)")
+            #expect(saved.stderr.hasSuffix("; nothing was changed.\n"))
             #expect(try fixture.snapshot() == before)
         }
     }

@@ -44,7 +44,7 @@ struct PolicyStatusCommand: AsyncParsableCommand, CommandUsage {
             do {
                 ctx.writeStdout(try RobotJSON.encode(report) + "\n")
             } catch {
-                try ctx.fail("rv policy status: encode failed\n")
+                try ctx.failError("encode failed")
             }
         } else {
             ctx.writeStdout(PolicyStatusRun.pretty(report))

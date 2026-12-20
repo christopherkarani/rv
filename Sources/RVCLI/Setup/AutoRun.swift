@@ -418,7 +418,7 @@ enum AutoRun {
         case .unrecorded(let unrecorded):
             failure(ConfigChangeRefusal.message(command: "auto", unrecorded), ConfigChangeRefusal.exitCode)
         case .unwritable:
-            failure("rv auto failed: unable to write config.json\n", EX_CANTCREAT)
+            failure(CLIErrorLine.text("rv could not write config.json, so auto did not change"), EX_CANTCREAT)
         }
     }
 }

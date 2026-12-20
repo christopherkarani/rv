@@ -95,7 +95,7 @@ enum KeeperRun {
     static func run(environment: [String: String] = CLIProcess.environment()) async -> Int32 {
         // Guardrail 8: an agent gets doctor's report, never its fixes.
         guard AgentHostMarkers.underAnAgent(in: environment) == false else {
-            CommandContext.writeStderr("rv: rv doctor --heal runs from rv's keeper, never inside an agent\n")
+            CommandContext.writeStderr(CLIErrorLine.text("rv doctor --heal runs from rv's keeper, never inside an agent"))
             return 2
         }
         alarm(hardStopSeconds)

@@ -140,8 +140,8 @@ struct AllowlistCommandRunTests {
             }
         }
         #expect(out.stderr == """
-            rv allowlist add: could not write allowlist.toml
-            rv allowlist remove: could not write allowlist.toml
+            ✕ Could not write allowlist.toml.
+            ✕ Could not write allowlist.toml.
 
             """)
     }

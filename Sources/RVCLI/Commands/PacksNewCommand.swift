@@ -24,16 +24,15 @@ extension Packs {
             do {
                 created = try CustomPacksFacade.scaffold(name: name, home: home)
             } catch CustomPacksFacade.NewPackError.invalidName {
-                try CommandContext.fail(
-                    "rv: a pack name is lowercase letters, digits and _, starting with a letter.\n"
-                        + "→ \(CommandVocabulary.Command.packs.invocation) new acme_deploy\n")
+                try CommandContext.failError(
+                    "A pack name is lowercase letters, digits and _, starting with a letter",
+                    label: "For example:", commands: ["\(CommandVocabulary.Command.packs.invocation) new acme_deploy"])
             } catch CustomPacksFacade.NewPackError.exists(let path) {
-                try CommandContext.fail(
-                    "rv: \(DisplayedText.field(path)) already exists; nothing changed.\n"
-                        + "→ \(CustomPackText.test(name))\n")
+                try CommandContext.failError(
+                    "\(DisplayedText.field(path)) already exists; nothing changed",
+                    label: "Test it:", commands: [CustomPackText.test(name)])
             } catch {
-                try CommandContext.fail(
-                    "rv: \(DisplayedText.field(CustomPackText.folderShown)) could not be written; nothing changed.\n")
+                try CommandContext.failError("\(DisplayedText.field(CustomPackText.folderShown)) could not be written; nothing changed.")
             }
             CommandContext.writeStdout(CustomPackText.created(path: created.path, id: created.id))
         }
@@ -77,8 +76,9 @@ enum CustomPackText {
 
     /// `rv protect` / `rv packs enable` for a pack that did not load.
     static func refusedChange(_ problem: CustomPackProblem) -> String {
-        "rv: \(problem.label) did not load, so nothing changed: \(DisplayedText.field(problem.why))\n"
-            + "→ \(CommandVocabulary.Command.packs.invocation) test \(problem.label)\n"
+        CLIErrorLine.text(
+            "Pack \(problem.label) did not load, so nothing changed: \(DisplayedText.field(problem.why))",
+            label: "See why:", commands: ["\(CommandVocabulary.Command.packs.invocation) test \(problem.label)"])
     }
 
     /// The copy that installs a tried file: the owner's to make.

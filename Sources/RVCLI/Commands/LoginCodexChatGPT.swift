@@ -133,7 +133,7 @@ enum LoginCodexChatGPT {
         if configuration.secret(named: CodexChatGPTLogin.secretName) != nil,
             OAuthRefreshBlock.needsSignIn(CodexChatGPTLogin.refreshItem, configDirectory: environment.configDirectory)
         {
-            say("rv: ChatGPT no longer accepts the sign-in rv holds, so boxes start without it; "
+            say("\(CommandVocabulary.Glyph.watched.rawValue) ChatGPT no longer accepts the sign-in rv holds, so boxes start without it; "
                 + "sign in once more: rv auth codex login\n")
             return nil
         }
@@ -146,7 +146,7 @@ enum LoginCodexChatGPT {
         {
             return account
         }
-        say("rv: your ChatGPT sign-in has lost its account record, so boxes start without it; "
+        say("\(CommandVocabulary.Glyph.watched.rawValue) Your ChatGPT sign-in has lost its account record, so boxes start without it; "
             + "sign in once more: rv auth codex login\n")
         return nil
     }

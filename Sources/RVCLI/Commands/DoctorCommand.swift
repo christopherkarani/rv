@@ -253,7 +253,7 @@ struct Doctor: AsyncParsableCommand {
             }
         } catch is ExitCode {
         } catch {
-            CommandContext.writeStderr("rv: \(repair.command) failed: \(error)\n")
+            CommandContext.writeStderr(CLIErrorLine.text("\(repair.command) failed: \(error)"))
         }
     }
 }

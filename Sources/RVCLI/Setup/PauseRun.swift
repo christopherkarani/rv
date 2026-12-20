@@ -73,10 +73,10 @@ enum PauseRun {
         do {
             try SetupRun.requireInstalledCopy(env)
         } catch {
-            return failure("rv pause failed: run the installed rv (\(env.rvPath)), not this copy\n", exitCode: EX_USAGE)
+            return failure(CLIErrorLine.text("rv was not paused: run the installed rv (\(env.rvPath)), not this copy"), exitCode: EX_USAGE)
         }
         if env.managedEnforce(env.home) {
-            return failure("rv pause failed: organization policy keeps rv guarding this Mac\n", exitCode: EX_NOPERM)
+            return failure(CLIErrorLine.text("Organization policy keeps rv guarding this Mac, so it was not paused"), exitCode: EX_NOPERM)
         }
         guard requester.atTerminal else {
             return failure(
@@ -92,7 +92,7 @@ enum PauseRun {
         do {
             authorization = try await authenticate("pause rv for \(spoken(seconds))")
         } catch {
-            return failure("rv pause failed: device-owner authentication required; rv was not paused\n", exitCode: EX_NOPERM)
+            return failure(CLIErrorLine.text("Device-owner authentication required; rv was not paused"), exitCode: EX_NOPERM)
         }
         // The window starts after the owner answered, so a slow prompt
         // never eats into the pause.
@@ -169,7 +169,7 @@ enum PauseRun {
         case let unrecorded as ConfigChangeUnrecorded:
             return failure(ConfigChangeRefusal.message(command: "pause", unrecorded), exitCode: ConfigChangeRefusal.exitCode)
         default:
-            return failure("rv pause failed: unable to write config.json\n", exitCode: EX_CANTCREAT)
+            return failure(CLIErrorLine.text("rv could not write config.json, so it was not paused"), exitCode: EX_CANTCREAT)
         }
     }
 

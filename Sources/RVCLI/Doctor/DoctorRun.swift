@@ -282,7 +282,7 @@ enum DoctorRun {
         } catch {
             return DoctorOutcome(
                 stdout: "",
-                stderr: "rv doctor failed: unable to inspect Host adapters\n",
+                stderr: CLIErrorLine.text("rv doctor could not inspect the host adapters"),
                 exitCode: 1
             )
         }
@@ -298,7 +298,7 @@ enum DoctorRun {
                 // failure stays diagnosable from stderr.
                 return DoctorOutcome(
                     stdout: "",
-                    stderr: "rv doctor failed: unable to render robot JSON (\(error))\n",
+                    stderr: CLIErrorLine.text("rv doctor could not render its JSON (\(error))"),
                     exitCode: 1
                 )
             }

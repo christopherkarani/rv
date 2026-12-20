@@ -97,7 +97,7 @@ enum SetupKeysRun {
     static func keptNames(_ secrets: SecretsEnvironment, explicit: Bool) -> Set<String>? {
         switch SecretsRun.configuration(secrets) {
         case .failure(let failure):
-            if explicit { CommandContext.writeStderr("rv setup keys: \(failure.message)\n") }
+            if explicit { CommandContext.writeStderr(CLIErrorLine.text(failure.message)) }
             return nil
         case .success(let configuration):
             return Set(configuration.secrets.map(\.name))

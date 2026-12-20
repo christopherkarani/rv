@@ -19,7 +19,7 @@ struct PacksPreflightTests {
                 try await enable.run()
             }
         }
-        #expect(capture.stderr == "rv: no pack, category or preset is named databse.redis. Did you mean database.redis? rv packs --all lists every pack.\n")
+        #expect(capture.stderr == "✕ No pack, category or preset is named databse.redis. Did you mean database.redis?\n\n  Every pack:\n    rv packs --all\n")
         #expect(capture.stderr.contains("owner authentication") == false)
         #expect(PacksConfigStore.isAbsent(home: home))
     }
@@ -54,7 +54,7 @@ struct PacksPreflightTests {
         }
         let path = PacksConfigStore.configURL(home: home).path
         #expect(capture.stderr == """
-        rv: [packs] has lines rv does not read, so nothing was changed:
+        ✕ [packs] has lines rv does not read, so nothing was changed:
         ✕ \(path):2  unknown key enable in [packs]
         → did you mean enabled?
         ✕ \(path):3  no pack, category or preset is named containers.dockr

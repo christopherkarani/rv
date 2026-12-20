@@ -84,7 +84,7 @@ struct PauseCommandTests {
                     authenticate: { try await CLIOwnerAuth.requireAuthenticated(reason: $0) })
             }
             #expect(outcome.exitCode == 77)
-            #expect(outcome.stderr == "rv pause failed: device-owner authentication required; rv was not paused\n")
+            #expect(outcome.stderr == "✕ Device-owner authentication required; rv was not paused.\n")
             #expect(store(home).readGuardConfig()?.pause == nil)
         }
     }
@@ -219,7 +219,7 @@ struct PauseCommandTests {
             let outcome = await PauseRun.pause(
                 for: 600, env: environment, requester: Self.owner, now: { Self.t0 }, authenticate: probe.check)
             #expect(outcome.exitCode == 77)
-            #expect(outcome.stderr == "rv pause failed: organization policy keeps rv guarding this Mac\n")
+            #expect(outcome.stderr == "✕ Organization policy keeps rv guarding this Mac, so it was not paused.\n")
             #expect(probe.summaries.isEmpty)
             #expect(store(home).readGuardConfig()?.pause == nil)
         }

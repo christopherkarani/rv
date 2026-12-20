@@ -83,8 +83,8 @@ struct CustomPacksCommandTests {
             let command = try Protect.parse(["acme"])
             await #expect(throws: ExitCode(1)) { try await command.run() }
         }
-        #expect(protect.stderr.hasPrefix("rv: custom.acme did not load, so nothing changed: rule prod-rollback: severity"))
-        #expect(protect.stderr.hasSuffix("→ rv packs test custom.acme\n"))
+        #expect(protect.stderr.hasPrefix("✕ Pack custom.acme did not load, so nothing changed: rule prod-rollback: severity"))
+        #expect(protect.stderr.hasSuffix("\n\n  See why:\n    rv packs test custom.acme\n"))
         #expect(PacksConfigStore.isAbsent(home: home))
     }
 

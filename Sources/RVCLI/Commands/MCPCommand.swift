@@ -1200,7 +1200,7 @@ enum MCPRun {
     /// writer, which fails on a closed stderr where `FileHandle` raised.
     static func auditOrLog(_ event: AuditEvent, configDirectory: URL) {
         if AuditLog.append(event, configDirectory: configDirectory) == false {
-            MCPGatewayRuntime.writeStderrLine("rv mcp: could not append the audit log\n")
+            MCPGatewayRuntime.writeStderrLine("[rv mcp] could not append the audit log\n")
         }
     }
 
@@ -1773,7 +1773,7 @@ struct MCPList: AsyncParsableCommand {
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch MCPRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv mcp list: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = MCPRun.report(
                 environment, project: MCPRun.projectURL(project), configuration: configuration,
@@ -1799,7 +1799,7 @@ struct MCPCheck: AsyncParsableCommand {
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch MCPRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv mcp check: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = MCPRun.report(
                 environment, project: MCPRun.projectURL(project), configuration: configuration,
@@ -1916,7 +1916,7 @@ struct MCPServe: AsyncParsableCommand {
         // Upstreams are spawned later, by `run`, as before.
         signal(SIGPIPE, SIG_IGN)
         let log: @Sendable (String) -> Void = { message in
-            MCPGatewayRuntime.writeStderrLine("rv mcp: \(message)\n")
+            MCPGatewayRuntime.writeStderrLine("[rv mcp] \(message)\n")
         }
         // Read and verified once, beside the mcp.json check above. An
         // unreadable or unverifiable store pins nothing: every tool asks.
@@ -2008,7 +2008,7 @@ struct MCPApprove: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp approve", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch await MCPRun.approve(id: id, always: always, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv mcp approve: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2024,7 +2024,7 @@ struct MCPDeny: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp deny", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         guard let request = environment.approvals.remove(id: id) else {
-            try ctx.fail("rv mcp deny: \(MCPRun.denyMissingIDMessage(id))\n")
+            try ctx.failError("\(MCPRun.denyMissingIDMessage(id))")
         }
         ctx.writeStdout(MCPRun.deniedLine(server: request.server, tool: request.tool))
     }
@@ -2038,7 +2038,7 @@ struct MCPTrust: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "mcp trust", json: false, robot: false, plain: true, noColor: true)
         let environment = MCPEnvironment.live(home: try ctx.requireHome())
         switch await MCPRun.trust(environment: environment, show: { ctx.writeStdout($0) }) {
-        case .failure(let failure): try ctx.fail("rv mcp trust: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2061,14 +2061,14 @@ struct MCPConnect: AsyncParsableCommand {
         let name = server
         let openBrowser = noBrowser == false
         let flow = MCPOAuthFlow(present: { url in
-            FileHandle.standardError.write(Data("rv: open this URL to sign in to \(name):\n  \(url.absoluteString)\n".utf8))
+            FileHandle.standardError.write(Data("> Open this URL to sign in to \(name):\n  \(url.absoluteString)\n".utf8))
             if openBrowser { MCPConnect.open(url) }
         })
         switch MCPRun.connect(
             server: server, clientID: clientID, scope: scope, forget: forget, resolver: .live(home: home.rawValue), flow: flow,
             environment: environment)
         {
-        case .failure(let failure): try ctx.fail("rv mcp connect: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2108,7 +2108,7 @@ struct MCPImportCommand: AsyncParsableCommand {
             host: host, names: servers, project: MCPRun.projectURL(project), dryRun: dryRun,
             environment: environment, show: { ctx.writeStdout($0) })
         {
-        case .failure(let failure): try ctx.fail("rv mcp import: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2133,7 +2133,7 @@ struct MCPOnboard: AsyncParsableCommand {
             host: host, names: servers, project: MCPRun.projectURL(project),
             dryRun: dryRun, rvPath: path, environment: environment, show: { ctx.writeStdout($0) })
         {
-        case .failure(let failure): try ctx.fail("rv mcp onboard: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -2158,7 +2158,7 @@ struct MCPSetupCommand: AsyncParsableCommand {
             host: host, names: servers, project: MCPRun.projectURL(project), undo: undo, rvPath: path,
             environment: environment)
         {
-        case .failure(let failure): try ctx.fail("rv mcp setup: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }

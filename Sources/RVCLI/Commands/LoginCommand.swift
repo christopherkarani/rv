@@ -389,7 +389,7 @@ struct LoginList: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv auth: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = LoginRun.list(
                 configuration, profiles: SecretsRun.profiles(environment), environment: environment)
@@ -411,7 +411,7 @@ struct LoginCheck: AsyncParsableCommand {
         var names: [String] = []
         for raw in providers {
             guard let provider = LoginProvider.named(raw) else {
-                try ctx.fail("rv auth status: \(LoginRun.unknownProvider(raw))\n")
+                try ctx.failError("\(LoginRun.unknownProvider(raw))")
                 return
             }
             names.append(provider.secretName)
@@ -420,7 +420,7 @@ struct LoginCheck: AsyncParsableCommand {
         switch SecretsRun.configuration(environment).flatMap({
             LoginRun.check($0, providers: names, environment: environment)
         }) {
-        case .failure(let failure): try ctx.fail("rv auth status: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let checked): rows = checked
         }
         let text = ctx.explicitRobot

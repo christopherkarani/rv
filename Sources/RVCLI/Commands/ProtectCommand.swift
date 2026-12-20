@@ -62,7 +62,7 @@ struct Protect: AsyncParsableCommand {
         do {
             tools = try ProtectTools.current(home: CLIProcess.home())
         } catch {
-            try CommandContext.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+            try CommandContext.failError("the bundled packs cannot be read. Run rv doctor.")
         }
         // A sentence is a rule: read, tested and saved, only ever stricter;
         // with off, the owner takes it back. A known tool name always wins.
@@ -173,7 +173,9 @@ struct ProtectRequest: Equatable {
         guard names.isEmpty == false else {
             let program = CommandVocabulary.Command.protect.invocation
             throw Refusal(
-                message: "rv: name a tool to protect, such as redis or terraform, or say a rule.\n→ \(program) TOOL\n")
+                message: CLIErrorLine.text(
+                    "Name a tool to protect, such as redis or terraform, or say a rule",
+                    label: "For example:", commands: ["\(program) terraform"]))
         }
     }
 }
@@ -372,7 +374,7 @@ enum ProtectFlow {
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: "protect", unrecorded)
         } catch {
-            try CommandContext.fail("rv: \(PacksConfigStore.configURL(home: home).path) could not be written; nothing changed.\n")
+            try CommandContext.failError("\(PacksConfigStore.configURL(home: home).path) could not be written; nothing changed.")
         }
     }
 }
@@ -387,7 +389,7 @@ func applyTightening(ids: [String], home: HomeDirectory) throws {
     } catch let unrecorded as ConfigChangeUnrecorded {
         try ConfigChangeRefusal.fail(command: "protect", unrecorded)
     } catch {
-        try CommandContext.fail("rv: \(PacksConfigStore.configURL(home: home).path) could not be written; nothing changed.\n")
+        try CommandContext.failError("\(PacksConfigStore.configURL(home: home).path) could not be written; nothing changed.")
     }
 }
 

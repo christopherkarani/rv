@@ -242,11 +242,11 @@ enum TryDemo {
         case .success(let value):
             found = value
         case .failure(let error):
-            options.writeError("rv try: could not build the throwaway repo: \(error)\n")
+            options.writeError("\(CommandVocabulary.Glyph.stopped.rawValue) Could not build the throwaway repo: \(error)\n")
             return 1
         }
         guard found.intact else {
-            options.writeError("rv try: the throwaway repo changed while rv looked at it\n")
+            options.writeError("\(CommandVocabulary.Glyph.stopped.rawValue) The throwaway repo changed while rv looked at it.\n")
             return 1
         }
 

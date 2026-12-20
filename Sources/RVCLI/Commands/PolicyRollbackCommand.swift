@@ -171,14 +171,14 @@ enum PolicyRollbackRun {
 
     private static func refuseBlocked(_ preview: PolicyWorkspace.RollbackPreview, robot: Bool) throws -> Never {
         CommandContext.writeStdout(try render(preview, outcome: .blocked, robot: robot))
-        try CommandContext.fail("rv policy rollback: blocked by policy risk findings\n", exitCode: 2)
+        try CommandContext.failError("blocked by policy risk findings", exitCode: 2)
     }
 
     private static func refuseCeiling(
         _ refusal: PolicyCeilingError, _ preview: PolicyWorkspace.RollbackPreview, robot: Bool
     ) throws -> Never {
         CommandContext.writeStdout(try render(preview, outcome: .blocked, robot: robot))
-        try CommandContext.fail("rv policy rollback: refused: \(refusal.refusal); nothing was changed\n")
+        try CommandContext.failError("refused: \(refusal.refusal); nothing was changed")
     }
 
     struct EffectiveDiff: Equatable, Sendable, Codable {
@@ -236,7 +236,7 @@ enum PolicyRollbackRun {
         do {
             return try RobotJSON.encode(robotDocument(preview, outcome: outcome), options: .compactISO8601) + "\n"
         } catch {
-            try CommandContext.fail("rv policy rollback: encode failed\n")
+            try CommandContext.failError("encode failed")
         }
     }
 

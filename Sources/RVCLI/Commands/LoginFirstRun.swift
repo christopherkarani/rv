@@ -74,7 +74,7 @@ enum LoginFirstRun {
                 if let profileID, case .failure(let failure) = InitRun.attachSecret(
                     CodexChatGPTLogin.secretName, profileID: profileID, configDirectory: environment.configDirectory)
                 {
-                    say("rv: stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
+                    say("\(CommandVocabulary.Glyph.watched.rawValue) Stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
                 }
             }
             return true
@@ -99,7 +99,7 @@ enum LoginFirstRun {
             if let profileID, let stored, case .failure(let failure) = InitRun.attachSecret(
                 stored, profileID: profileID, configDirectory: environment.configDirectory)
             {
-                say("rv: stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
+                say("\(CommandVocabulary.Glyph.watched.rawValue) Stored, but not added to profile \(DisplayedText.field(profileID)): \(failure.message)\n")
             }
             return true
         }

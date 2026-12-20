@@ -79,7 +79,7 @@ struct Policy: AsyncParsableCommand {
                     ? try PolicyShowRun.loadEffective(home: home, workspace: workspace)
                     : nil
             } catch let error as PolicyCeilingError {
-                try ctx.fail("rv policy show: refused: \(error.refusal)\n")
+                try ctx.failError("refused: \(error.refusal)")
             } catch {
                 try ctx.fail(PolicyFileErrorText.layers(
                     PolicyWorkspace(home: home, workspace: workspace).documentFailures(), command: "policy show"))
@@ -100,10 +100,10 @@ struct Policy: AsyncParsableCommand {
                         // Unreachable (`showBase` covers `!effective`): a
                         // logic error must fail loudly, never emit a
                         // fake-empty success document.
-                        try ctx.fail("rv policy show: encode failed\n")
+                        try ctx.failError("encode failed")
                     }
                 } catch {
-                    try ctx.fail("rv policy show: encode failed\n")
+                    try ctx.failError("encode failed")
                 }
             } else {
                 var sections: [String] = []
@@ -146,14 +146,14 @@ struct Policy: AsyncParsableCommand {
             do {
                 revisions = try PolicyListRun.load(home: home, workspace: workspace, repo: repo)
             } catch {
-                try ctx.fail("rv policy list: invalid policy file\n")
+                try ctx.failError("invalid policy file")
             }
             let text: String
             if ctx.explicitRobot {
                 do {
                     text = try PolicyListRun.robot(revisions)
                 } catch {
-                    try ctx.fail("rv policy list: encode failed\n")
+                    try ctx.failError("encode failed")
                 }
             } else {
                 text = PolicyListRun.pretty(revisions)
@@ -200,10 +200,7 @@ struct Policy: AsyncParsableCommand {
                 CommandContext.writeStdout(line + "\n")
             }
             if report.hasBlockingFindings {
-                try CommandContext.fail(
-                    "rv policy validate: blocked by policy risk findings\n",
-                    exitCode: 2
-                )
+                try CommandContext.failError("Blocked by policy risk findings", exitCode: 2)
             }
         }
     }
@@ -246,7 +243,7 @@ struct Policy: AsyncParsableCommand {
             let left = document.rules.count - shared.rules.count
             if left > 0 {
                 CommandContext.writeStderr(
-                    "rv policy export: left out \(left) rule\(left == 1 ? "" : "s") that end\(left == 1 ? "s" : "") on \(left == 1 ? "its" : "their") own\n"
+                    "\(CommandVocabulary.Glyph.watched.rawValue) Left out \(left) rule\(left == 1 ? "" : "s") that end\(left == 1 ? "s" : "") on \(left == 1 ? "its" : "their") own\n"
                         + "  \(CommandVocabulary.Glyph.next.rawValue) To share one, keep it first: rv rule keep <id>\n")
             }
             let text = PolicyDocumentTOML.render(shared)
@@ -256,7 +253,7 @@ struct Policy: AsyncParsableCommand {
                 do {
                     try text.write(to: url, atomically: true, encoding: .utf8)
                 } catch {
-                    try CommandContext.fail("rv policy export: write failed\n")
+                    try CommandContext.failError("write failed")
                 }
             } else {
                 CommandContext.writeStdout(text)
@@ -328,7 +325,7 @@ struct Policy: AsyncParsableCommand {
             CommandContext.writeStdout("apply\n\(body)\n\(riskText)")
             if save {
                 if risk.hasBlockingFindings {
-                    try CommandContext.fail("rv policy apply: blocked by policy risk findings\n")
+                    try CommandContext.failError("blocked by policy risk findings")
                 }
                 let authorization = try await OwnerConfirmation.require(
                     "apply policy from \(path) to the \(repo ? "repo" : "machine") layer")
@@ -340,11 +337,11 @@ struct Policy: AsyncParsableCommand {
                 } catch let unrecorded as ConfigChangeUnrecorded {
                     try ConfigChangeRefusal.fail(command: "policy apply", unrecorded)
                 } catch let error as PolicyCeilingError {
-                    try CommandContext.fail("rv policy apply: refused: \(error.refusal)\n")
+                    try CommandContext.failError("refused: \(error.refusal)")
                 } catch TypedRuleStoreError.documentTooLarge {
-                    try CommandContext.fail("rv policy apply: refused: \(PolicySaveRefusal.tooLarge)\n")
+                    try CommandContext.failError("refused: \(PolicySaveRefusal.tooLarge)")
                 } catch {
-                    try CommandContext.fail("rv policy apply: write failed\n")
+                    try CommandContext.failError("write failed")
                 }
                 try await PolicyLoadWait.confirm(
                     command: "policy apply", layer: layer, hash: PolicyRevisionIdentity.hash(saved),
@@ -522,7 +519,7 @@ enum PolicyShowRun {
         do {
             return try RobotJSON.encode(entry) + "\n"
         } catch {
-            try ctx.fail("rv policy show: encode failed\n")
+            try ctx.failError("encode failed")
         }
     }
 
@@ -674,12 +671,12 @@ enum PolicyValidateRun {
             let detailed = SecretAllowPaths.loadEffectiveDetailed(
                 home: home, workspace: workspace)
             var notes = detailed.droppedRepoLiterals.map {
-                "rv policy validate: dropped unblessed repo literal '\($0)'"
+                "\(CommandVocabulary.Glyph.watched.rawValue) Dropped unblessed repo literal '\($0)'"
                     + " (add to secret.bless_paths to allow)"
             }
             if detailed.documentLoadFailed {
                 notes.insert(
-                    "rv policy validate: a policy file could not be parsed; "
+                    "\(CommandVocabulary.Glyph.watched.rawValue) A policy file could not be parsed; "
                         + "its secret.allow_paths were not evaluated",
                     at: 0
                 )
@@ -696,7 +693,7 @@ enum PolicyValidateRun {
                 return []
             }
             return [
-                "rv policy validate: \(document.allowPaths.count) secret.allow_paths"
+                "\(CommandVocabulary.Glyph.watched.rawValue) \(document.allowPaths.count) secret.allow_paths"
                     + " literal(s) take effect at the repo layer only when named"
                     + " in secret.bless_paths",
             ]

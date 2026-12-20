@@ -381,7 +381,7 @@ extension BoxAgentFrontDoor {
         case .success(false):
             break
         case .failure(let failure):
-            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth claude logout\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) rv could not remove the Claude token an earlier rv kept: \(failure.message). Remove it: rv auth claude logout\n")
         }
     }
 
@@ -399,7 +399,7 @@ extension BoxAgentFrontDoor {
         case .success(let ensured):
             configuration = ensured
         case .failure(let failure):
-            say("rv: git in the box has no token: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) Git in the box has no token: \(failure.message)\n")
             guard case .success(let loaded) = SecretsRun.configuration(environment) else { return [] }
             configuration = loaded
         }
@@ -422,7 +422,7 @@ extension BoxAgentFrontDoor {
             if verbose, let line = wiring.line { say("  " + line + "\n") }
             return held
         case .failure(let failure):
-            say("rv: the box starts without your logins: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) The box starts without your logins: \(failure.message)\n")
             return []
         }
     }

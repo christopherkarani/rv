@@ -34,7 +34,7 @@ struct PolicyCheck: AsyncParsableCommand, CommandUsage {
     func run() async throws {
         let ctx = CommandContext.current(command: "policy check", format: format)
         guard ceiling else {
-            try ctx.fail("rv policy check: pass --ceiling\n", exitCode: ExitStatus.usage.rawValue)
+            try ctx.failError("pass --ceiling", exitCode: ExitStatus.usage.rawValue)
         }
         let home = try ctx.requireHome()
         let workspace = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
@@ -43,7 +43,7 @@ struct PolicyCheck: AsyncParsableCommand, CommandUsage {
             report = try PolicyCeilingRun.check(
                 home: home, workspace: workspace, file: path.map { URL(fileURLWithPath: $0) })
         } catch PolicyCeilingError.invalidFile {
-            try ctx.fail("rv policy check: the policy ceiling (ceiling.toml) is invalid\n", exitCode: Self.invalidExitCode)
+            try ctx.failError("the policy ceiling (ceiling.toml) is invalid", exitCode: Self.invalidExitCode)
         } catch {
             let text = path.map { PolicyDocumentRun.failureText(error, path: $0) }
                 ?? PolicyFileErrorText.layers(
@@ -54,7 +54,7 @@ struct PolicyCheck: AsyncParsableCommand, CommandUsage {
             do {
                 ctx.writeStdout(try RobotJSON.encode(report) + "\n")
             } catch {
-                try ctx.fail("rv policy check: encode failed\n")
+                try ctx.failError("encode failed")
             }
         } else {
             ctx.writeStdout(report.pretty + "\n")

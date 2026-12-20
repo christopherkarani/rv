@@ -158,7 +158,7 @@ enum DoctorCheckFix {
             _ = try WorkspaceMicroVM.prepare(options, project: FileManager.default.currentDirectoryPath)
             return true
         } catch {
-            write("rv: \(error.message)")
+            write("\(CommandVocabulary.Glyph.stopped.rawValue) \(CLIErrorLine.sentence(error.message))")
             return false
         }
         #else

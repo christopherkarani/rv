@@ -6,6 +6,7 @@ import Glibc
 #endif
 import Foundation
 import RVTheme
+import Synchronization
 
 /// The one look's error for a command that keeps its own exit code
 /// (docs/cli-style.md#errors): `✕ What happened.` in bold, a blank line, a
@@ -18,19 +19,31 @@ enum CLIErrorLine {
         Screen([.error(sentence(what), label: label, commands: commands)]).render(ink)
     }
 
-    /// Colour only when stderr is a person's terminal; a captured run
-    /// (tests) and a pipe get the same words with no escapes.
+    /// Colour only when `rv` itself started on a terminal's stderr
+    /// (`CLIErrorRender.main` says so once): a pipe, a captured run and a
+    /// test that calls a command's code directly get the same words with no
+    /// escapes.
     static var stderrInk: Ink {
-        if CLIProcess.context?.output != nil { return Ink(Palette(for: ColorCapability(colorsEnabled: false))) }
+        guard CLIProcess.context?.output == nil, terminalColor.withLock({ $0 }) else {
+            return Ink(Palette(for: ColorCapability(colorsEnabled: false)))
+        }
         return Ink(BoxInk.palette(isTerminal: isatty(STDERR_FILENO) == 1, environment: CLIProcess.environment()))
     }
 
-    /// A capital first letter and one closing stop; the rest unchanged.
+    private static let terminalColor = Mutex(false)
+
+    /// Called once by `CLIErrorRender.main`, before the command runs.
+    static func useTerminalColor(_ on: Bool) {
+        terminalColor.withLock { $0 = on }
+    }
+
+    /// A capital first letter and, on a one-line text, one closing stop;
+    /// the rest unchanged.
     static func sentence(_ text: String) -> String {
         var line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = line.first else { return line }
         line = first.uppercased() + line.dropFirst()
-        if let last = line.last, ".?!".contains(last) == false { line += "." }
+        if line.contains("\n") == false, let last = line.last, ".?!".contains(last) == false { line += "." }
         return line
     }
 }

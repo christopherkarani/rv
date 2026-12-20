@@ -50,10 +50,10 @@ enum ObserveRun {
         do {
             try SetupRun.requireInstalledCopy(env)
         } catch {
-            return failure("rv observe failed: run the installed rv (\(env.rvPath)), not this copy\n", exitCode: EX_USAGE)
+            return failure(CLIErrorLine.text("rv is still guarding: run the installed rv (\(env.rvPath)), not this copy"), exitCode: EX_USAGE)
         }
         if env.managedEnforce(env.home) {
-            return failure("rv observe failed: organization policy keeps rv guarding this Mac\n", exitCode: EX_NOPERM)
+            return failure(CLIErrorLine.text("Organization policy keeps rv guarding this Mac"), exitCode: EX_NOPERM)
         }
         guard requester.atTerminal else {
             return failure(notAtTerminal(requester), exitCode: EX_NOPERM)
@@ -69,7 +69,7 @@ enum ObserveRun {
         do {
             authorization = try await authenticate("let every command run while rv observes")
         } catch {
-            return failure("rv observe failed: device-owner authentication required; rv is still guarding\n", exitCode: EX_NOPERM)
+            return failure(CLIErrorLine.text("Device-owner authentication required; rv is still guarding"), exitCode: EX_NOPERM)
         }
         let since = now()
         do {
@@ -254,7 +254,7 @@ enum ObserveRun {
         case .unrecorded(let unrecorded):
             return failure(ConfigChangeRefusal.message(command: "observe", unrecorded), exitCode: ConfigChangeRefusal.exitCode)
         case .unwritable:
-            return failure("rv observe failed: unable to write config.json\n", exitCode: EX_CANTCREAT)
+            return failure(CLIErrorLine.text("rv could not write config.json, so it is still guarding"), exitCode: EX_CANTCREAT)
         }
     }
 

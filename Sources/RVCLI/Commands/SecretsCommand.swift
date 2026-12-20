@@ -1016,7 +1016,7 @@ struct SecretsList: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
         case .failure(let failure):
-            try ctx.fail("rv secrets list: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         case .success(let configuration):
             let report = SecretsRun.list(configuration, profiles: SecretsRun.profiles(environment))
             ctx.writeStdout(
@@ -1042,7 +1042,7 @@ struct SecretsCheck: AsyncParsableCommand {
         switch SecretsRun.configuration(environment).flatMap({
             SecretsRun.check($0, names: names, environment: environment)
         }) {
-        case .failure(let failure): try ctx.fail("rv secrets check: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let checked): rows = checked
         }
         let text = ctx.explicitRobot
@@ -1132,7 +1132,7 @@ struct SecretsSet: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let configuration: SecretsConfiguration
         switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let loaded): configuration = loaded
         }
         let isNew = configuration.secret(named: name) == nil
@@ -1147,7 +1147,7 @@ struct SecretsSet: AsyncParsableCommand {
                 provider, name: name, baseURLEnv: baseURLEnv, placeholderPrefix: placeholderPrefix,
                 surfaces: try SecretsRun.surfaces(surfaces).get(), allow: try SecretsRun.allowances(allow).get())
             {
-            case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n")
+            case .failure(let failure): try ctx.failError("\(failure.message)")
             case .success(let expanded): resolved = (expanded.definition, expanded.note)
             }
         } else {
@@ -1160,7 +1160,7 @@ struct SecretsSet: AsyncParsableCommand {
         let definition = resolved.definition
         if let from { try await SecretsFromRun.finish(ctx, name: name, from: from, definition: definition, description: description, environment: environment) }
         if let failure = SecretsRun.brokenCatalogFailure(name: name, isNew: isNew, definition: definition) {
-            try ctx.fail("rv secrets set: \(failure.message)\n")
+            try ctx.failError("\(failure.message)")
         }
         if let redirect = SecretsEditRun.setRedirect(
             name: name, allow: allow, configuration: configuration, definition: definition, agents: agents,
@@ -1169,32 +1169,31 @@ struct SecretsSet: AsyncParsableCommand {
             try ctx.fail(redirect)
         }
         if surfaces.isEmpty == false || allow.isEmpty == false, definition == nil, isNew == false {
-            try ctx.fail(
-                "rv secrets set: \(DisplayedText.field(name)) is already defined; `\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` "
+            try ctx.failError(
+                "\(DisplayedText.field(name)) is already defined; `\(CommandVocabulary.Alias.secretsAdd.invocation) \(DisplayedText.field(name))` "
                     + "with no flags other than --expires, --refresh or --resource-profile replaces its value; "
-                    + "edit secrets.json to change its surfaces or allow rules\n")
+                    + "edit secrets.json to change its surfaces or allow rules")
         }
         let inferredNote = resolved.note
         if let profile {
             switch RuntimeResourcePolicyStore.load(from: environment.configDirectory) {
             case .failure(let error):
-                try ctx.fail("rv secrets set: \(RuntimeResourcePolicyFile.message(error))\n")
+                try ctx.failError("\(RuntimeResourcePolicyFile.message(error))")
             case .success(let policy):
                 if policy.profiles.contains(where: { $0.id == profile }) == false {
-                    try ctx.fail(
-                        "rv secrets set: profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it\n")
+                    try ctx.failError("profile \(DisplayedText.field(profile)) does not exist; run `rv init` to create it")
                 }
             }
         }
         guard let value = SecretsRun.readValue(name: name, stdinIsTTY: isatty(STDIN_FILENO) == 1) else {
-            try ctx.fail("rv secrets set: no value read\n")
+            try ctx.failError("no value read")
         }
         switch SecretsRun.set(
             name: name, value: value, definition: definition, agents: agents, description: description,
             environment: environment, expires: try? SecretsRun.expiry(expires).get(),
             refresh: try? SecretsRun.refresh(refresh).get())
         {
-        case .failure(let failure): try ctx.fail("rv secrets set: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(var text):
             // Only a new secret's definition is written; a re-run applies no defaults.
             if isNew, let inferredNote { text = inferredNote + text }
@@ -1229,7 +1228,7 @@ struct SecretsRemove: AsyncParsableCommand {
             try ctx.fail(typo, exitCode: KeyNames.notFoundExitCode)
         }
         switch SecretsRun.remove(name: name, environment: .live(home: try ctx.requireHome())) {
-        case .failure(let failure): try ctx.fail("rv secrets remove: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1245,7 +1244,7 @@ struct SecretsOAuthReset: AsyncParsableCommand {
     func run() throws {
         let ctx = CommandContext.current(command: "secrets oauth-reset", json: false, robot: false, plain: true, noColor: true)
         switch SecretsRun.oauthReset(name: name, environment: .live(home: try ctx.requireHome())) {
-        case .failure(let failure): try ctx.fail("rv secrets oauth-reset: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1273,7 +1272,7 @@ struct SecretsDescribe: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets describe", format: format)
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         switch SecretsRun.configuration(environment) {
-        case .failure(let failure): try ctx.fail("rv secrets describe: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError("\(failure.message)")
         case .success(let configuration):
             ctx.writeStdout(SecretsRun.describeOutput(SecretsRun.describe(configuration), robot: ctx.explicitRobot))
         }
@@ -1295,7 +1294,7 @@ struct SecretsImport: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try ctx.requireHome())
         let path = URL(fileURLWithPath: varlock).standardizedFileURL
         switch SecretsRun.importVarlock(path: path, dryRun: dryRun, profile: profile, environment: environment) {
-        case .failure(let failure): try ctx.fail("rv secrets import: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let text): ctx.writeStdout(text)
         }
     }

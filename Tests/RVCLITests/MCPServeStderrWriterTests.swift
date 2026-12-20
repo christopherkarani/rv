@@ -59,7 +59,7 @@ struct MCPServeStderrWriterTests {
         #expect(run.contains("try Self.refuse(refusal, ctx: ctx)"), "run does not hand refusals to refuse")
         let code = try slice(
             "Sources/RVCLI/Commands/MCPServeRefusal+CLI.swift",
-            from: "let line = \"rv mcp serve: \\(refusal.log)\\n\"", to: "throw ExitCode(1)")
+            from: "let line = \"\\(CommandVocabulary.Glyph.stopped.rawValue) \\(CLIErrorLine.sentence(refusal.log))\\n\"", to: "throw ExitCode(1)")
         expectSafeWriter(code, "serve's refuse")
         // The reason is written before the protocol answer is served.
         let written = try #require(code.range(of: "MCPGatewayRuntime.writeStderrLine(line)"))

@@ -30,7 +30,7 @@ enum ServiceRestart {
             break
         }
         if onlyIfStopped, env.serviceAnswersNow() {
-            return SetupOutcome(stdout: "rv service start: rvd is already running\n", exitCode: 0)
+            return SetupOutcome(stdout: "\(CommandVocabulary.Glyph.done.rawValue) rvd is already running\n", exitCode: 0)
         }
         guard env.touchLaunchd else {
             return SetupOutcome(
@@ -187,7 +187,7 @@ enum ServiceRestart {
             )
         }
         if onlyIfStopped, env.serviceAnswersNow() {
-            return SetupOutcome(stdout: "rv service start: rvd is already running\n", exitCode: 0)
+            return SetupOutcome(stdout: "\(CommandVocabulary.Glyph.done.rawValue) rvd is already running\n", exitCode: 0)
         }
         // Only now does a start or restart happen: an operator's own start
         // must not wait out rvd's crash-loop backoff.

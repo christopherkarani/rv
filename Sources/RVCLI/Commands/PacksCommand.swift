@@ -245,7 +245,7 @@ extension Packs {
             do {
                 probe = try PackProbe.current(home: ctx.home)
             } catch {
-                try ctx.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+                try ctx.failError("the bundled packs cannot be read. Run rv doctor.")
             }
             if let refused = CustomPacksFacade.refusal(for: id, home: ctx.home) {
                 try emitRefused(refused, ctx: ctx)
@@ -253,9 +253,9 @@ extension Packs {
             }
             guard let packID = PackID(validating: id), let runs = probe.runExamples(of: packID) else {
                 let ids = probe.packIDs.map(\.rawValue)
-                var text = "rv: no pack is named \(DisplayedText.field(id))."
+                var text = "No pack is named \(DisplayedText.field(id))."
                 if let near = PacksConfigStore.nearestSelection(to: id, in: ids) { text += " Did you mean \(near)?" }
-                try ctx.fail(text + " rv packs --all lists every pack.\n")
+                try ctx.failError(text, label: "Every pack:", commands: ["rv packs --all"])
             }
             let enabled = ctx.home.map { EvaluationWorld.walkedPackIDs(home: $0).ids } ?? dayOnePackIDs
             let turnOn = enabled.contains(packID) ? nil : ProtectTurnOn.command(packID, home: ctx.home)
@@ -271,7 +271,7 @@ extension Packs {
             do {
                 trial = try CustomPacksFacade.tryFile(path: id, home: ctx.home)
             } catch {
-                try ctx.fail("rv: the bundled packs cannot be read. Run rv doctor.\n")
+                try ctx.failError("the bundled packs cannot be read. Run rv doctor.")
             }
             switch trial {
             case .failure(let problem):
@@ -489,12 +489,12 @@ func preflightPackMutation(ids: [String], enabling: Bool = true) throws {
 func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws -> Never {
     switch error {
     case .unknownSelection(let name, let suggestion):
-        var text = "rv: no pack, category or preset is named \(DisplayedText.field(name))."
+        var text = "No pack, category or preset is named \(DisplayedText.field(name))."
         if let suggestion { text += " Did you mean \(suggestion)?" }
-        try CommandContext.fail(text + " rv packs --all lists every pack.\n")
+        try CommandContext.failError(text, label: "Every pack:", commands: ["rv packs --all"])
     case .configInvalid(let problems):
         let file = DisplayedText.field(PacksConfigStore.configURL(home: home).path)
-        let lines = ["rv: [packs] has lines rv does not read, so nothing was changed:"]
+        let lines = ["\(CommandVocabulary.Glyph.stopped.rawValue) [packs] has lines rv does not read, so nothing was changed:"]
             + problems.flatMap { $0.lines(file: file) }
         try CommandContext.fail(lines.joined(separator: "\n") + "\n")
     case .unknownID(let token):
@@ -505,7 +505,7 @@ func failPackMutation(_ error: PacksCommandError, home: HomeDirectory) throws ->
         try CommandContext.fail(
             "\(PacksConfigStore.configURL(home: home).path) cannot be read; every bundled pack is enforced until you fix or remove it\n")
     case .wouldLoosen:
-        try CommandContext.fail("rv: that change would turn a pack off, which needs the owner; nothing changed.\n")
+        try CommandContext.failError("that change would turn a pack off, which needs the owner; nothing changed.")
     case .customPackRefused(let problem):
         try CommandContext.fail(CustomPackText.refusedChange(problem))
     case .packNotFound, .configUnwritable:

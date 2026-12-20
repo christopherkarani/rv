@@ -387,15 +387,15 @@ enum BoxVMHomecoming {
         guard rename(layout.homecomingArchive, claimed) == 0 else { return nil }
         defer { unlink(claimed) }
         let fd = open(claimed, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else { return "rv: " + Failure.unreadable.message + "; its changes stay in the box" }
+        guard fd >= 0 else { return "rv could not bring the box's changes home (" + Failure.unreadable.message + "); they stay in the box" }
         defer { close(fd) }
         switch apply(archive: fd, boxRoot: boxRoot, baseline: readBaseline(layout.homecomingBaseline)) {
         case .failure(let failure):
-            return "rv: " + failure.message + "; the box's changes did not all come home"
+            return "rv could not bring all the box's changes home (" + failure.message + ")"
         case .success(let result):
             _ = writeBaseline(result.baseline, to: layout.homecomingBaseline)
             let count = result.plan.writes.count + result.plan.removals.count
-            return count == 0 ? nil : "rv: brought the box's changes home for review (rv review)"
+            return count == 0 ? nil : "rv brought the box's changes home for review (rv review)"
         }
     }
 

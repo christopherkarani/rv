@@ -26,6 +26,7 @@ public enum CLIErrorRender {
     /// the same way. A clean exit (help, version) prints as ArgumentParser
     /// would; an `ExitCode` a command chose ends silently with that code.
     public static func main(_ arguments: [String], environment: [String: String], stderrIsTTY: Bool) async -> Int32 {
+        CLIErrorLine.useTerminalColor(stderrIsTTY)
         do {
             var command = try RV.parseAsRoot(arguments)
             if var asyncCommand = command as? AsyncParsableCommand {

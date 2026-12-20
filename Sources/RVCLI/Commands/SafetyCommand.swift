@@ -50,7 +50,7 @@ struct Safety: AsyncParsableCommand {
         let home = try CommandContext.requireHome(command: "safety")
         if let raw = level {
             guard let parsed = SafetyLevel(rawValue: raw) else {
-                try CommandContext.fail("rv safety: expected normal or strict\n")
+                try CommandContext.failError("expected normal or strict")
             }
             do {
                 guard try await SafetyRun.set(parsed, home: home, propose: propose) else { return }
@@ -64,7 +64,7 @@ struct Safety: AsyncParsableCommand {
                 try CommandContext.fail(
                     ConfigUnreadableRefusal.message(prefix: "rv safety"), exitCode: ConfigUnreadableRefusal.exitCode)
             } catch {
-                try CommandContext.fail("rv safety: could not write config\n")
+                try CommandContext.failError("could not write config")
             }
             CommandContext.writeStdout(parsed.rawValue + "\n")
             return

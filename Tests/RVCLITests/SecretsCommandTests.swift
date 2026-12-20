@@ -1154,7 +1154,7 @@ struct SecretsCommandTests {
         try git(work, ["config", "rv.secretsScan", "false"])
         let skipped = try runHook()
         #expect(skipped.status == 0)
-        #expect(skipped.stderr.contains("scan skipped"))
+        #expect(skipped.stderr.contains("skipped its staged-content scan"))
     }
 
     @Test func scanAndHookRunRefuseWhatOrganizationPolicyForbidsWithoutResolvingIt() throws {

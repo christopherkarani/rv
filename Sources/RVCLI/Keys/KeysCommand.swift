@@ -29,7 +29,7 @@ struct KeysList: AsyncParsableCommand {
         let secrets = SecretsEnvironment.live(home: try ctx.requireHome())
         let started = Date()
         switch KeysListRun.report(secrets, now: started) {
-        case .failure(let failure): try ctx.fail("rv keys: \(failure.message)\n", exitCode: failure.exitCode)
+        case .failure(let failure): try ctx.failError("\(failure.message)", exitCode: failure.exitCode)
         case .success(let report):
             if ctx.explicitRobot {
                 ctx.writeStdout(try RobotJSON.encode(report, options: .pretty))
