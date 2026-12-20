@@ -51,9 +51,9 @@ struct StatusCommandTests {
 
               ◆ rv  ◐ watching 6 agents · 0.3.0
 
-              today     3 would stop  ·  0 stopped
-              last      2m  claude   core.git:push-force   ◐ would stop
-              secrets   2 locked  ·  console ● connected
+              Today     3 would stop  ·  0 stopped
+              Last      2m  claude   core.git:push-force   ◐ would stop
+              Secrets   2 locked  ·  console ● connected
 
               > See what rv saw today: rv log
 
@@ -91,9 +91,9 @@ struct StatusCommandTests {
 
               ◆ rv  ● guarding 1 agent · 0.3.0
 
-              today     412 commands checked  ·  0 would stop  ·  1 stopped
-              last      2h  claude   core.git:reset-hard   ✕ stopped
-              secrets   0 locked  ·  console not connected
+              Today     412 commands checked  ·  0 would stop  ·  1 stopped
+              Last      2h  claude   core.git:reset-hard   ✕ stopped
+              Secrets   0 locked  ·  console not connected
 
               > See what rv saw today: rv log
 
@@ -106,7 +106,7 @@ struct StatusCommandTests {
             events: [], secrets: 1, consoleConnected: false
         ))
         #expect(text.contains("◆ rv  ● guarding 2 agents  ·  ◐ watching 1 · 0.3.0"))
-        #expect(text.contains("last      nothing stopped this week"))
+        #expect(text.contains("Last      nothing stopped this week"))
         #expect(text.hasSuffix("  > Check every part of rv: rv doctor\n"))
     }
 
@@ -140,8 +140,8 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .observe],
             events: [], eventsRecorded: false, secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("today     not counted, rv keeps no log"))
-        #expect(text.contains("last      not kept"))
+        #expect(text.contains("Today     not counted, rv keeps no log"))
+        #expect(text.contains("Last      not kept"))
     }
 
     @Test func statusIsFourLinesAndTheNextCommandLast() {
@@ -228,9 +228,9 @@ struct StatusCommandTests {
         #expect(inputs.secrets == 1)
         #expect(inputs.events.count == 2)
         let text = StatusRun.text(inputs, now: Self.now, calendar: Self.utc, palette: colorOffPalette)
-        #expect(text.contains("today     1 would stop  ·  0 stopped"))
-        #expect(text.contains("last      5m  claude   Read ~/.ssh/id_ed25519   ◐ would stop"))
-        #expect(text.contains("secrets   1 locked"))
+        #expect(text.contains("Today     1 would stop  ·  0 stopped"))
+        #expect(text.contains("Last      5m  claude   Read ~/.ssh/id_ed25519   ◐ would stop"))
+        #expect(text.contains("Secrets   1 locked"))
         #expect(text.contains("sk-live-do-not-print") == false)
         #expect(text.contains("OPENAI_API_KEY") == false)
     }

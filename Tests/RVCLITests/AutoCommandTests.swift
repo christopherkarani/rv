@@ -66,20 +66,27 @@ struct AutoCommandTests {
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
             #expect(out.exitCode == 0)
             #expect(out.stdout == """
-                ◆ Auto is off. rv's rules decide alone.
-                  With auto on, rv's on-device model also checks
-                  what the rules let through, and stops risky ones.
-                  model   laya-ft-v2 · on this Mac · nothing leaves it
-                → rv auto on
+                rv auto · off
+
+                  Auto is off: rv's rules decide alone. With auto on, rv's on-device model also
+                  checks what the rules let through, and stops risky ones.
+
+                  Model   laya-ft-v2 · on this Mac · nothing leaves it
+
+                > Turn it on: rv auto on
 
                 """)
+            // 80 columns is first class; a narrow terminal wraps the words, not the table.
+            let narrow = AutoRun.status(world(home), ink: Self.ink, json: false, width: 50)
+            #expect(narrow.stdout.split(separator: "\n").allSatisfy { $0.count <= 60 }, "\(narrow.stdout)")
+            #expect(narrow.stdout.contains("  Auto is off: rv's rules decide alone. With auto\n"))
         }
     }
 
     @Test func status_off_withoutTheModel_saysOnGetsIt() throws {
         try withHome { home in
             let out = AutoRun.status(world(home, model: false), ink: Self.ink, json: false)
-            #expect(out.stdout.contains("model   laya-ft-v2 · not on this Mac yet · rv auto on gets it (649 MB)"))
+            #expect(out.stdout.contains("  Model   laya-ft-v2 · not on this Mac yet · rv auto on gets it (649 MB)"))
         }
     }
 
@@ -87,8 +94,8 @@ struct AutoCommandTests {
         try withHome { home in
             try writeConfig(home, #"{"judge": {"mode": "shadow"}}"#)
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
-            #expect(out.stdout.hasPrefix("◆ Auto is watching only. It scores and logs; it stops nothing.\n"))
-            #expect(out.stdout.contains("→ rv auto on   let it stop risky commands"))
+            #expect(out.stdout.hasPrefix("rv auto · watching\n\n  Auto is watching only. It scores and logs; it stops nothing.\n"))
+            #expect(out.stdout.hasSuffix("> Let it stop risky commands: rv auto on\n"))
         }
     }
 
@@ -97,8 +104,11 @@ struct AutoCommandTests {
             try writeConfig(home, #"{"judge": {"mode": "live", "since": "2026-12-18T18:10:00Z"}}"#)
             let out = AutoRun.status(world(home), ink: Self.ink, json: false)
             #expect(out.stdout == """
-                ◆ Auto is on since 18:10 · 0 checked · 0 stopped
-                → rv auto off  (Touch ID)
+                rv auto · on · since 18:10 · 0 checked · 0 stopped
+
+                  Nothing stopped yet. rv's model checks what the rules let through.
+
+                > Turn it off: rv auto off · you, with Touch ID
 
                 """)
         }
@@ -107,7 +117,7 @@ struct AutoCommandTests {
     @Test func status_unsupported_saysMacOSOnly() throws {
         try withHome { home in
             let out = AutoRun.status(world(home, supported: false), ink: Self.ink, json: false)
-            #expect(out.stdout.contains("Auto isn't on this system yet: rv's model runs on\n  macOS only."))
+            #expect(out.stdout == "rv auto · off\n\n○ Auto isn't on this system yet: rv's model runs on macOS only. rv's rules still guard everything.\n")
             #expect(out.exitCode == 0)
         }
     }
@@ -133,10 +143,11 @@ struct AutoCommandTests {
             #expect(config.judgeMode == .live)
             #expect(config.judgeSince == Self.t0)
             #expect(sink.value.contains("✓ Model found laya-ft-v2 · "))
-            #expect(sink.value.contains("✓ Judge ready dev.rv.judge answered ["))
-            #expect(sink.value.contains("✓ Checked a command git remote -v → allowed"))
-            #expect(sink.value.contains("◆ Auto is on. rv's model checks what the rules let through."))
-            #expect(sink.value.hasSuffix("→ rv auto off  (Touch ID)\n"))
+            #expect(sink.value.contains("✓ Judge ready dev.rv.judge answered"))
+            #expect(sink.value.contains("[0ms]") == false)
+            #expect(sink.value.contains("✓ Checked a command git remote -v · allowed"))
+            #expect(sink.value.contains("✓ Auto is on. rv's model checks what the rules let through."))
+            #expect(sink.value.hasSuffix("\n\n> Turn it off: rv auto off · you, with Touch ID\n"))
         }
     }
 
@@ -147,7 +158,7 @@ struct AutoCommandTests {
             var steps = InkSteps(palette: colorOffPalette, animate: false, write: sink.write)
             let code = await AutoRun.on(world(home, answer: .judgeBlock), steps: &steps, json: false, write: { _ in })
             #expect(code == 0)
-            #expect(sink.value.contains("◐ Checked a command  git remote -v → stopped, a false stop"))
+            #expect(sink.value.contains("◐ Checked a command  git remote -v · stopped, a false stop"))
         }
     }
 
@@ -171,7 +182,7 @@ struct AutoCommandTests {
                 #expect(config.judgeSince == nil)
                 #expect(sink.value.contains("✕ Judge didn't answer"))
                 #expect(sink.value.contains("Auto stays off. rv's rules still guard."))
-                #expect(sink.value.contains("→ rv doctor  finds and fixes it"))
+                #expect(sink.value.contains("> rv doctor  finds and fixes it"))
             }
         }
     }
@@ -259,8 +270,9 @@ struct AutoCommandTests {
             #expect(AutoRun.notAtTerminal(claude, ink: Self.ink) == """
                 ✕ rv auto off won't ask for Touch ID here: CLAUDECODE
                   shows this shell was started by Claude Code.
+
                   Open a new Terminal window yourself and run:
-                → rv auto off
+                    rv auto off
 
                 """)
         }
@@ -277,9 +289,10 @@ struct AutoCommandTests {
             #expect(config.judgeMode == .off)
             #expect(config.judgeSince == nil)
             #expect(out.stdout == """
-                ✓ ◆ Auto is off. rv's rules decide alone.
-                  While on: 0 checked · 0 stopped · 2h 05m
-                → rv auto on
+                ✓ Auto is off. rv's rules decide alone.
+                  While on  0 checked · 0 stopped · 2h 05m
+
+                > Turn it on: rv auto on
 
                 """)
         }
@@ -301,7 +314,7 @@ struct AutoCommandTests {
             let out = await AutoRun.off(world(home), requester: .unattended, ink: Self.ink, json: false, authenticate: probe.check)
             #expect(out.exitCode == 0)
             #expect(probe.summaries.isEmpty)
-            #expect(out.stdout == "◆ Auto is off. rv's rules decide alone.\n")
+            #expect(out.stdout == "○ Auto is off. rv's rules decide alone.\n")
         }
     }
 
@@ -327,7 +340,7 @@ struct AutoCommandTests {
             version: "0.4.0", service: .running, agents: [.claude: .enforce], events: [],
             secrets: 0, consoleConnected: false, auto: .on(stoppedToday: 3))
         let lines = StatusRenderer().render(StatusViewModel(inputs, now: Self.t0, calendar: .current), palette: colorOffPalette)
-        #expect(lines.contains("  auto      on  ·  3 stopped today   rv auto"))
+        #expect(lines.contains("  Auto      on  ·  3 stopped today   rv auto"))
         let none = StatusInputs(
             version: "0.4.0", service: .running, agents: [.claude: .enforce], events: [],
             secrets: 0, consoleConnected: false)

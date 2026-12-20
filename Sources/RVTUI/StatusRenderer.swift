@@ -7,7 +7,7 @@ import RVTheme
 /// last.
 public struct StatusRenderer: FrameRenderer {
     static let pad = "  "
-    /// Label column (`secrets` and three spaces).
+    /// Label column (`Secrets` and three spaces).
     static let labelWidth = 10
 
     public init() {}
@@ -17,14 +17,14 @@ public struct StatusRenderer: FrameRenderer {
             "",
             header(model, palette: palette),
             "",
-            row("today", today(model, palette: palette), palette: palette),
-            row("last", last(model, palette: palette), palette: palette),
+            row("Today", today(model, palette: palette), palette: palette),
+            row("Last", last(model, palette: palette), palette: palette),
         ]
         if let auto = model.auto {
-            lines.append(row("auto", self.auto(auto, palette: palette), palette: palette))
+            lines.append(row("Auto", self.auto(auto, palette: palette), palette: palette))
         }
         lines += [
-            row("secrets", secrets(model, palette: palette), palette: palette),
+            row("Secrets", secrets(model, palette: palette), palette: palette),
             "",
             next(model.next, palette: palette),
         ]
