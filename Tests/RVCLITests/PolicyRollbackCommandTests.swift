@@ -83,8 +83,8 @@ struct PolicyRollbackCommandTests {
                 }
             }
 
-            #expect(rollbackOutput.stderr == "rv: roll the machine policy back to r1 needs owner authentication, which was not given\n")
-            #expect(applyOutput.stderr.hasSuffix("needs owner authentication, which was not given\n"))
+            #expect(rollbackOutput.stderr == "✕ Roll the machine policy back to r1 needs owner authentication, which was not given.\n")
+            #expect(applyOutput.stderr.hasSuffix("needs owner authentication, which was not given.\n"))
             #expect(try fixture.snapshot() == before)
         }
     }

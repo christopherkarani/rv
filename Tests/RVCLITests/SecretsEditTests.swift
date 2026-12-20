@@ -40,7 +40,7 @@ struct SecretsEditTests {
             terminal: KeysTerminal(isInteractive: { tty }, readAnswer: { answer }),
             style: .questionThenPassword, environment: environment,
             confirmOwner: { summary in
-                guard approves else { throw OwnerConfirmation.Refused("rv: \(summary) was not approved") }
+                guard approves else { throw OwnerConfirmation.Refused("\(summary) was not approved") }
                 return OwnerConfirmation.testAuthorization
             })
     }

@@ -2,7 +2,6 @@
 # path count  (may shrink, never grow; regenerate with --rebaseline)
 errors Sources/RVCLI/AllowlistCommand.swift 13
 errors Sources/RVCLI/AlwaysAllowCLI.swift 4
-errors Sources/RVCLI/CLIOwnerAuth.swift 3
 errors Sources/RVCLI/Commands/AgentFrontDoor.swift 3
 errors Sources/RVCLI/Commands/AuditCommand.swift 1
 errors Sources/RVCLI/Commands/AuditForward.swift 13
@@ -31,20 +30,17 @@ errors Sources/RVCLI/Commands/PolicyCommand.swift 16
 errors Sources/RVCLI/Commands/PolicyDraftCommand.swift 3
 errors Sources/RVCLI/Commands/PolicyRollbackCommand.swift 3
 errors Sources/RVCLI/Commands/PolicyStatusCommand.swift 1
-errors Sources/RVCLI/Commands/ProposalsCommand.swift 5
 errors Sources/RVCLI/Commands/ProtectCommand.swift 4
 errors Sources/RVCLI/Commands/RunCommand.swift 1
 errors Sources/RVCLI/Commands/SafetyCommand.swift 2
 errors Sources/RVCLI/Commands/ScanCommand.swift 5
 errors Sources/RVCLI/Commands/SecretsCommand.swift 14
 errors Sources/RVCLI/Commands/SecretsProviders.swift 1
-errors Sources/RVCLI/Commands/TermCommand.swift 4
 errors Sources/RVCLI/Commands/TryCommand.swift 2
 errors Sources/RVCLI/Commands/TuneScreen.swift 1
 errors Sources/RVCLI/Commands/UserPresence.swift 3
 errors Sources/RVCLI/Commands/WorkspaceCommand.swift 1
 errors Sources/RVCLI/Commands/WorkspaceRunTimeout.swift 1
-errors Sources/RVCLI/DaemonDownOwnerConfirmation.swift 6
 errors Sources/RVCLI/Doctor/AdminScript.swift 1
 errors Sources/RVCLI/Doctor/DoctorCheckFix.swift 2
 errors Sources/RVCLI/Doctor/DoctorRun.swift 2
@@ -53,7 +49,6 @@ errors Sources/RVCLI/ExitStatus.swift 2
 errors Sources/RVCLI/Help/WatchModeGone.swift 2
 errors Sources/RVCLI/Keys/KeysCommand.swift 1
 errors Sources/RVCLI/Keys/SecretsEdit.swift 5
-errors Sources/RVCLI/OwnerConfirmation.swift 16
 errors Sources/RVCLI/Service/HookObserveAll.swift 2
 errors Sources/RVCLI/Setup/AdapterRuntime.swift 1
 errors Sources/RVCLI/Setup/AutoRun.swift 1

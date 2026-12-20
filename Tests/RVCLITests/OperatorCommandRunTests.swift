@@ -57,7 +57,7 @@ struct OperatorCommandRunTests {
                 try await Safety.parse([]).run()
             }
         }
-        #expect(missingHomeOutput.stderr == "rv safety: HOME is not set\n")
+        #expect(missingHomeOutput.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
         #expect(missingHomeOutput.stdout.isEmpty)
         let home = try isolatedHome()
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {

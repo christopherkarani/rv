@@ -3,6 +3,7 @@ import Foundation
 import RVHistory
 import RVIPC
 import RVPolicy
+import RVTheme
 
 /// The one table of owner-gate refusals shared by `rv allow-once`, `rv egress
 /// approve/deny`, `rv allowlist` mutations, and the workspace review queue.
@@ -134,8 +135,21 @@ enum OwnerGateRefusal: Sendable, Equatable {
         }
     }
 
-    func message(command: String, subject: Subject) -> String {
-        "rv \(command): \(text(subject: subject))\n"
+    /// The refusal as the one look's error (docs/cli-style.md#errors):
+    /// `✕ What happened.` with no `rv <command>:` lead.
+    func message(command: String, subject: Subject, ink: Ink = CLIErrorLine.stderrInk) -> String {
+        CLIErrorLine.text(headline(subject: subject), ink: ink)
+    }
+
+    /// `text(subject:)` as a sentence that stands on its own.
+    func headline(subject: Subject) -> String {
+        switch self {
+        case .ttyRequired:
+            "Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. "
+                + "Run it in your own Terminal"
+        default:
+            text(subject: subject)
+        }
     }
 }
 

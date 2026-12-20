@@ -101,7 +101,7 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add: store unavailable\n")
+        #expect(out.stderr == "✕ Store unavailable.\n")
     }
 
     @Test func add_invalidExistingTOML() async throws {
@@ -177,7 +177,7 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist add-command: store unavailable\n")
+        #expect(out.stderr == "✕ Store unavailable.\n")
         try FileManager.default.removeItem(at: lock)
         let file = RVPolicyPaths.allowlistFile(inConfigDir: RVPolicyPaths.configDirectory(home: home))
         try "broken".write(to: file, atomically: true, encoding: .utf8)
@@ -205,11 +205,11 @@ struct AllowlistCommandRunTests {
         let out = CLIOutputCapture()
         try await withCLIProcess(home: home, stdinIsTTY: false, stdoutIsTTY: false, ownerAuthOutcome: .authenticated, output: out) {
             var tty = try AllowlistRemove.parse(["core.git:reset-hard"])
-            await #expect(throws: ExitCode(2)) {
+            await #expect(throws: ExitCode(77)) {
                 try await tty.run()
             }
         }
-        #expect(out.stderr == "rv allowlist remove: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(out.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
         try await withCLIProcess(home: home, stdinIsTTY: true, stdoutIsTTY: true, ownerAuthOutcome: .authenticated) {
             var ok = try AllowlistRemove.parse(["core.git:reset-hard"])
             try await ok.run()
@@ -247,7 +247,7 @@ struct AllowlistCommandRunTests {
                 try await command.run()
             }
         }
-        #expect(out.stderr == "rv allowlist remove: store unavailable\n")
+        #expect(out.stderr == "✕ Store unavailable.\n")
         try FileManager.default.removeItem(at: lock)
         let file = RVPolicyPaths.allowlistFile(inConfigDir: RVPolicyPaths.configDirectory(home: home))
         try FileManager.default.createDirectory(

@@ -185,13 +185,13 @@ struct ProposalsCommandTests {
             let command = try ProposalsApprove.parse(["p-1"])
             try await command.run()
         }
-        #expect(approve.exit == 2)
-        #expect(approve.stderr == "rv proposals approve: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(approve.exit == 77)
+        #expect(approve.stderr == "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
         let reject = try await Self.run(fixture, terminal: false) {
             let command = try ProposalsReject.parse(["p-1"])
             try await command.run()
         }
-        #expect(reject.exit == 2)
+        #expect(reject.exit == 77)
         #expect(fixture.prompt.shown.isEmpty)
         #expect(Self.allowlist(fixture) == .missing)
     }
@@ -354,7 +354,7 @@ struct ProposalsCommandTests {
         }
         #expect(refused.exit == OwnerConfirmation.refusalExitCode)
         #expect(refused.stderr.hasSuffix(
-            "rv: approving p-1 was not approved (the prompt was cancelled, failed or timed out)\n"))
+            "✕ Approving p-1 was not approved (the prompt was cancelled, failed or timed out).\n"))
         #expect(Self.allowlist(fixture) == .missing)
     }
 
@@ -393,7 +393,7 @@ struct ProposalsCommandTests {
             try await command.run()
         }
         #expect(late.exit == 1)
-        #expect(late.stderr == "rv proposals approve: p-1 is already declined; nothing changed\n")
+        #expect(late.stderr == "✕ Proposal p-1 is already declined; nothing changed.\n")
         #expect(fixture.prompt.shown.isEmpty)
     }
 
@@ -404,7 +404,7 @@ struct ProposalsCommandTests {
             try await command.run()
         }
         #expect(result.exit == 2)
-        #expect(result.stderr == "rv proposals approve: 21 is not a proposal id (like p-21)\n")
+        #expect(result.stderr == "✕ 21 is not a proposal id (they look like p-21).\n\n  See them:\n    rv proposals\n")
     }
 
     @Test func noProposalsSaysSo() async throws {

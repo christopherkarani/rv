@@ -336,7 +336,7 @@ enum ProtectFlow {
             authorization = try await OwnerConfirmation.check(summary, sheet: sheet, announce: false)
         } catch let refused as OwnerConfirmation.Refused {
             steps.finish { _ in .stopped("Not approved. \(name) is still protected.") }
-            CommandContext.writeStderr(refused.message + "\n")
+            CommandContext.writeStderr(refused.text)
             throw ExitCode(OwnerConfirmation.refusalExitCode)
         }
         steps.finish { .done("Approved with Touch ID", detail: Ink.timing($0)) }

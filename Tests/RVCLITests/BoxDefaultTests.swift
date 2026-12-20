@@ -56,7 +56,7 @@ struct BoxDefaultTests {
                 try await BoxDefaultFlow.run(.turn(on: true), supportsBoxes: true)
             }
         }
-        #expect(capture.stderr.contains("turn boxed by default on needs owner authentication"))
+        #expect(capture.stderr.contains("Turn boxed by default on needs owner authentication"))
         #expect(BoxDefaultSetting.isOn(home: home) == false)
     }
 

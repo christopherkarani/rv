@@ -154,7 +154,7 @@ enum ProtectRuleFlow {
                 authorization = try await OwnerConfirmation.check("save the rule: \(sentence)", announce: false)
             } catch let refused as OwnerConfirmation.Refused {
                 steps.finish { _ in .stopped("Not approved. Nothing changed.") }
-                CommandContext.writeStderr(refused.message + "\n")
+                CommandContext.writeStderr(refused.text)
                 throw ExitCode(OwnerConfirmation.refusalExitCode)
             }
         }
@@ -246,7 +246,7 @@ enum ProtectRuleFlow {
             authorization = try await OwnerConfirmation.check("take back the rule: \(sentence)", announce: false)
         } catch let refused as OwnerConfirmation.Refused {
             steps.finish { _ in .stopped("Not approved. Your rule is still on.") }
-            CommandContext.writeStderr(refused.message + "\n")
+            CommandContext.writeStderr(refused.text)
             throw ExitCode(OwnerConfirmation.refusalExitCode)
         }
         steps.finish { .done("Approved", detail: Ink.timing($0)) }

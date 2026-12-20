@@ -1578,13 +1578,13 @@ final class DomainRecordingLaunchctl: LaunchctlApplying {
     let outcome = flow.run(SetupIntent(kind: .install))
     #expect(consultations == 1)
     #expect(outcome.stdout.isEmpty)
-    #expect(outcome.stderr == "rv setup: HOME is not set\n")
+    #expect(outcome.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
     #expect(outcome.exitCode == 1)
 }
 
 @Test func setupFlow_uninstallMissingHOME_prefixesUninstall() {
     let outcome = SetupFlow(makeEnvironment: { nil }).run(SetupIntent(kind: .uninstall))
-    #expect(outcome.stderr == "rv uninstall: HOME is not set\n")
+    #expect(outcome.stderr == "✕ HOME is not set, so rv cannot find its folder.\n")
     #expect(outcome.exitCode == 1)
 }
 

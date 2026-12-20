@@ -12,11 +12,11 @@ struct CommandContextTests {
         #expect(CommandContext.requested(json: true, robot: true) == .robot)
     }
 
-    @Test func homeMissingText_matchesHistoricalStanza() {
-        #expect(CommandContext.homeMissingText(command: "blocks") == "rv blocks: HOME is not set\n")
-        #expect(CommandContext.homeMissingText(command: "policy show") == "rv policy show: HOME is not set\n")
-        #expect(CommandContext.homeMissingText(command: "setup") == "rv setup: HOME is not set\n")
-        #expect(CommandContext.homeMissingText(command: "uninstall") == "rv uninstall: HOME is not set\n")
+    @Test func homeMissingText_isOneLookErrorForEveryCommand() {
+        #expect(CommandContext.homeMissingText(command: "blocks").contains("HOME is not set, so rv cannot find its folder."))
+        #expect(CommandContext.homeMissingText(command: "policy show").contains("HOME is not set, so rv cannot find its folder."))
+        #expect(CommandContext.homeMissingText(command: "setup").contains("HOME is not set, so rv cannot find its folder."))
+        #expect(CommandContext.homeMissingText(command: "uninstall").contains("HOME is not set, so rv cannot find its folder."))
     }
 
     @Test func requireHome_throwsExit1WhenMissing() throws {
