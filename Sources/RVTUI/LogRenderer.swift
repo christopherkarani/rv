@@ -53,7 +53,7 @@ public struct LogRenderer: FrameRenderer {
         let ink = Ink(palette)
         let model = frame.model
         let proseWidth = frame.columns.map { max(1, $0 - Self.indent.count) }
-        let timing = frame.seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+        let timing = ink.timingIfWorthIt(frame.seconds).map { " " + $0 } ?? ""
         var lines: [String] = []
         if case .one(_, let shortID, let agent)? = model.runMatch {
             let words = "log " + DisplayedText.field(shortID) + " · " + DisplayedText.field(agent)

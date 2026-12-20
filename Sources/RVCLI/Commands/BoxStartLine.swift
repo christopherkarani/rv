@@ -94,7 +94,7 @@ enum BoxStartLine {
             let place = summary.place.map { DisplayedText.field($0) + " · " } ?? ""
             let detail = place + ["boxed", wallWord(wall), readiness(servers: servers, github: summary.github, keys: keys)]
                 .joined(separator: " · ")
-            text = ink.rv(summary.agent) + ink.detail(" · " + detail) + " " + ink.detail(Ink.timing(elapsed)) + "\n"
+            text = ink.rv(summary.agent) + ink.detail(" · " + detail) + (ink.timingIfWorthIt(elapsed).map { " " + $0 } ?? "") + "\n"
         }
         if let next { text += "  \(palette.trace)\(Glyph.next.rawValue)\(palette.reset) \(next)\n" }
         return text

@@ -240,7 +240,7 @@ enum ProtectFlow {
             throw error
         }
         let checks = target.ruleCount == 1 ? "1 check" : "\(target.ruleCount) checks"
-        steps.finish { .done("Turned on \(name)", detail: "\(checks) \(Ink.timing($0))") }
+        steps.finish { .done("Turned on \(name)", detail: [checks, Ink.worthTiming($0)].compactMap { $0 }.joined(separator: " ")) }
         if let also = PackDisplay.alsoCovers[target.packID.rawValue] { steps.detail(also) }
         let undo = ProtectText.protect(target, off: true)
         guard let test = ProtectView.testCommand(home: home, packID: target.packID) else {
@@ -251,7 +251,7 @@ enum ProtectFlow {
         let waited = ProtectProof.waitForRvd(test, pack: target.packID, home: home)
         switch waited {
         case .using:
-            steps.finish { .done("rvd is using it", detail: Ink.timing($0)) }
+            steps.finish { .done("rvd is using it", detail: Ink.worthTiming($0)) }
         case .noAnswer:
             steps.finish { _ in .watched("rvd isn't answering, so nothing is checked yet") }
             steps.detail("\(name) is saved and starts the moment rvd is back.")
@@ -273,7 +273,7 @@ enum ProtectFlow {
             let words = observing
                 ? "rv would stop a test \(ink.name(test)) (observe mode logs it instead)"
                 : "Stopped a test \(ink.name(test)) before it ran"
-            steps.finish { .done(words, detail: Ink.timing($0)) }
+            steps.finish { .done(words, detail: Ink.worthTiming($0)) }
         case .stopped, .runs:
             steps.finish { _ in .stopped("rvd let a test \(test) through") }
             steps.line()
@@ -288,7 +288,7 @@ enum ProtectFlow {
     private static func verdict(_ steps: inout InkSteps, name: String, began: Date, undo: String) {
         let ink = steps.ink
         steps.line()
-        steps.verdict("\(ink.name("◆ \(name) is protected")) \(ink.detail(Ink.timing(Date().timeIntervalSince(began))))")
+        steps.verdict("\(ink.name("◆ \(name) is protected"))\(ink.timingIfWorthIt(Date().timeIntervalSince(began)).map { " " + $0 } ?? "")")
         steps.line()
         steps.line(ink.hint("Undo:", command: undo))
     }
@@ -341,7 +341,7 @@ enum ProtectFlow {
             CommandContext.writeStderr(refused.text)
             throw ExitCode(OwnerConfirmation.refusalExitCode)
         }
-        steps.finish { .done("Approved with Touch ID", detail: Ink.timing($0)) }
+        steps.finish { .done("Approved with Touch ID", detail: Ink.worthTiming($0)) }
 #else
         // The password is typed at this terminal: no spinner over it.
         authorization = try await OwnerConfirmation.require(summary, sheet: sheet)
@@ -350,9 +350,9 @@ enum ProtectFlow {
         try ConfigChangeAudit.$authorization.withValue(authorization) {
             try applyLoosening(ids: [target.packID.rawValue], home: home)
         }
-        steps.finish { .done("rv stopped checking \(name)", detail: Ink.timing($0)) }
+        steps.finish { .done("rv stopped checking \(name)", detail: Ink.worthTiming($0)) }
         steps.line()
-        steps.verdict("\(ink.name("◆ \(name) is not protected")) \(ink.detail(Ink.timing(Date().timeIntervalSince(began))))",
+        steps.verdict("\(ink.name("◆ \(name) is not protected"))\(ink.timingIfWorthIt(Date().timeIntervalSince(began)).map { " " + $0 } ?? "")",
                       shimmer: false)
         steps.line()
         steps.line(ink.hint("Turn it back on:", command: ProtectText.protect(target)))

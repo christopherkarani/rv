@@ -51,7 +51,7 @@ public struct DoctorGlanceRenderer: Sendable {
         let findings = Self.findings(model)
         var lines: [String] = []
         if let version { lines.append(ink.detail(version)) }
-        let time = seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+        let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
         lines.append(verdict(model, findings: findings, ink: ink) + time)
         lines.append("")
         lines += rows(model, ink: ink)
@@ -102,7 +102,7 @@ public struct DoctorGlanceRenderer: Sendable {
         let findings = Self.findings(model)
         var lines: [String] = []
         if verdictShown == false {
-            let time = seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+            let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
             lines.append(verdict(model, findings: findings, ink: ink) + time)
         }
         // Only what the fix changed prints in full; what was already on

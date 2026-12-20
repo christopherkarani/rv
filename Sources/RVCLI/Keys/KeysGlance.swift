@@ -210,7 +210,7 @@ enum KeysGlance {
     ///     > Fix it: rv keys add STRIPE_KEY
     static func text(_ report: Report, now: Date, palette: Palette = colorOffPalette, seconds: Double? = nil) -> String {
         let ink = Ink(palette)
-        let took = seconds.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+        let took = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
         guard report.keys.isEmpty == false else {
             return ink.hint("No keys yet. Copy one, then:", command: report.next) + took + "\n"
         }

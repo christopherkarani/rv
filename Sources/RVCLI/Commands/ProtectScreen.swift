@@ -126,7 +126,7 @@ enum ProtectRuleFlow {
             steps.line(ink.hint("See the draft:", command: "rv policy draft \"\(DisplayedText.field(sentence))\""))
             throw ExitCode(1)
         }
-        steps.finish { .done("Understood: \(ink.name(DisplayedText.field(RuleText.covers(rule))))", detail: Ink.timing($0)) }
+        steps.finish { .done("Understood: \(ink.name(DisplayedText.field(RuleText.covers(rule))))", detail: Ink.worthTiming($0)) }
 
         let proof = RuleProof.run(rule)
         let count = proof.examples.count
@@ -136,7 +136,7 @@ enum ProtectRuleFlow {
             for line in RuleText.unproven(proof).split(separator: "\n") { steps.detail(String(line).trimmingCharacters(in: .whitespaces)) }
             throw ExitCode(1)
         }
-        steps.finish { .done("Tested on \(proof.examples.count) commands", detail: Ink.timing($0)) }
+        steps.finish { .done("Tested on \(proof.examples.count) commands", detail: Ink.worthTiming($0)) }
         let width = (proof.examples.map(\.command.count).max() ?? 0) + 3
         for example in proof.examples {
             let glyph = example.shouldMatch ? ink.stopped : ink.done
@@ -196,13 +196,13 @@ enum ProtectRuleFlow {
         let waited = test.map { ProtectProof.waitForRvd($0, pack: nil, home: home) } ?? .noAnswer
         switch waited {
         case .using:
-            steps.finish { .done("Saved, rvd is using it", detail: Ink.timing($0)) }
+            steps.finish { .done("Saved, rvd is using it", detail: Ink.worthTiming($0)) }
         case .noAnswer, .notUsing:
-            steps.finish { .done("Saved", detail: Ink.timing($0)) }
+            steps.finish { .done("Saved", detail: Ink.worthTiming($0)) }
             steps.line("\(ink.watched) rvd isn't answering, so it starts the moment rvd is back")
         }
         steps.line()
-        steps.verdict("\(ink.name("◆ Your rule is on")) \(ink.detail(Ink.timing(Date().timeIntervalSince(began))))")
+        steps.verdict("\(ink.name("◆ Your rule is on"))\(ink.timingIfWorthIt(Date().timeIntervalSince(began)).map { " " + $0 } ?? "")")
         steps.line()
         if saved.expiresAt != nil {
             steps.line(ink.hint("It ends on its own in an hour. To keep it:",
@@ -250,7 +250,7 @@ enum ProtectRuleFlow {
             CommandContext.writeStderr(refused.text)
             throw ExitCode(OwnerConfirmation.refusalExitCode)
         }
-        steps.finish { .done("Approved", detail: Ink.timing($0)) }
+        steps.finish { .done("Approved", detail: Ink.worthTiming($0)) }
         steps.begin("Taking it back")
         let removed: PolicyDocumentRule?
         do {
@@ -268,9 +268,9 @@ enum ProtectRuleFlow {
             steps.finish { _ in .watched("It was already gone. Nothing changed.") }
             return
         }
-        steps.finish { .done("rv stopped using your rule", detail: Ink.timing($0)) }
+        steps.finish { .done("rv stopped using your rule", detail: Ink.worthTiming($0)) }
         steps.line()
-        steps.verdict("\(ink.name("◆ Your rule is off")) \(ink.detail(Ink.timing(Date().timeIntervalSince(began))))", shimmer: false)
+        steps.verdict("\(ink.name("◆ Your rule is off"))\(ink.timingIfWorthIt(Date().timeIntervalSince(began)).map { " " + $0 } ?? "")", shimmer: false)
         steps.line()
         steps.line(ink.hint("Put it back:", command: "rv protect \"\(DisplayedText.field(sentence))\""))
     }

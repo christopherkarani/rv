@@ -276,9 +276,9 @@ struct InkSteps {
         if animate { clock.sleep(ns: InkMotion.afterDoneNs) }
     }
 
-    /// `[0.4s]` in grey, for a step's detail.
-    func timing(_ seconds: Double) -> String {
-        Ink.timing(seconds)
+    /// `[0.4s]` for a step's detail, or nil under 100 ms.
+    func timing(_ seconds: Double) -> String? {
+        Ink.worthTiming(seconds)
     }
 
     // MARK: Painting
@@ -403,5 +403,15 @@ struct InkSteps {
             out.append(character)
         }
         return out
+    }
+}
+
+extension Ink {
+    /// `[0.4s]`, unpainted, only for work of 100 ms or more; nil for a
+    /// quicker step (the one look: never `[0ms]`). The grey comes from
+    /// whoever draws the detail; `timingIfWorthIt` paints it itself.
+    static func worthTiming(_ seconds: Double?) -> String? {
+        guard let seconds, seconds >= 0.1 else { return nil }
+        return Ink.timing(seconds)
     }
 }

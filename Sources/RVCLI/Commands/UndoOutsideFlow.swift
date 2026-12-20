@@ -46,9 +46,9 @@ enum UndoOutsideFlow {
                 switch result {
                 case .success(.putBack(let files)):
                     let beside = besideWords(files)
-                    return .done(putBackWords(files), detail: [beside, Ink.timing(seconds)].compactMap { $0 }.joined(separator: " "))
+                    return .done(putBackWords(files), detail: [beside, Ink.worthTiming(seconds)].compactMap { $0 }.joined(separator: " "))
                 case .success:
-                    return .done("Put back", detail: Ink.timing(seconds))
+                    return .done("Put back", detail: Ink.worthTiming(seconds))
                 case .failure(let refusal):
                     return .stopped(UndoText.plain(refusal.note))
                 }

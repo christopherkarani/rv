@@ -17,9 +17,11 @@ struct ProtectCommandTests {
         { _ in .stopped(rule: RuleID(pack: PackID(rawValue: pack), pattern: "test")) }
     }
 
-    /// The screen's words with every `[0.4s]` timing as `[t]`.
+    /// The screen's words with every `[0.4s]` timing dropped.
     static func untimed(_ text: String) -> String {
-        plain(text).replacingOccurrences(of: #"\[[0-9]+(\.[0-9])?m?s\]"#, with: "[t]", options: .regularExpression)
+        // A time shows only for work of 100 ms or more, so a test cannot
+        // count on one: drop it, with the space before it.
+        plain(text).replacingOccurrences(of: #" ?\[[0-9]+(\.[0-9])?m?s\]"#, with: "", options: .regularExpression)
     }
 
     /// Without colour: a terminal context paints in rv ink.
@@ -29,12 +31,12 @@ struct ProtectCommandTests {
 
     static let redisOn = """
 
-    ✓ Turned on Redis 13 checks [t]
+    ✓ Turned on Redis 13 checks
       covers Valkey too
-    ✓ rvd is using it [t]
-    ✓ Stopped a test redis-cli FLUSHALL before it ran [t]
+    ✓ rvd is using it
+    ✓ Stopped a test redis-cli FLUSHALL before it ran
 
-    ◆ Redis is protected [t]
+    ◆ Redis is protected
 
     > Undo: rv protect redis off
 
@@ -60,7 +62,7 @@ struct ProtectCommandTests {
         }
         #expect(Self.untimed(capture.stdout) == """
 
-        ✓ Turned on Redis 13 checks [t]
+        ✓ Turned on Redis 13 checks
           covers Valkey too
         ◐ rvd isn't answering, so nothing is checked yet
           Redis is saved and starts the moment rvd is back.
@@ -137,7 +139,7 @@ struct ProtectCommandTests {
             try await Protect.parse(["redis", "off"]).run()
         }
         #if canImport(LocalAuthentication)
-        let approved = "✓ Approved with Touch ID [t]\n"
+        let approved = "✓ Approved with Touch ID\n"
         #else
         let approved = ""
         #endif
@@ -145,9 +147,9 @@ struct ProtectCommandTests {
 
           Agents will be able to run redis-cli FLUSHALL, redis-cli DEBUG SEGFAULT and 11 more.
 
-        \(approved)✓ rv stopped checking Redis [t]
+        \(approved)✓ rv stopped checking Redis
 
-        ◆ Redis is not protected [t]
+        ◆ Redis is not protected
 
         > Turn it back on: rv protect redis
 
@@ -445,15 +447,15 @@ struct ProtectRuleTests {
         #expect(result.exit == 0)
         #expect(result.stdout == """
 
-        ✓ Understood: stop git push --force → main [t]
-        ✓ Tested on 4 commands [t]
+        ✓ Understood: stop git push --force → main
+        ✓ Tested on 4 commands
             ✕ git push --force origin main            stops
             ✕ git push -f origin HEAD:main            stops
             ✓ git push --force origin feature/login   runs
             ✓ git push origin main                    runs
-        ✓ Saved, rvd is using it [t]
+        ✓ Saved, rvd is using it
 
-        ◆ Your rule is on [t]
+        ◆ Your rule is on
 
         > It ends on its own in an hour. To keep it: rv rule keep typed.git:force-push-main · you, with Touch ID
         > Undo: rv protect "never force-push main" off
@@ -481,8 +483,8 @@ struct ProtectRuleTests {
         _ = try await Self.run(home, ["never force-push main"])
         let result = try await Self.run(home, ["never force-push main", "off"], terminal: true, owner: .authenticated)
         #expect(result.exit == 0, "\(result.stderr)")
-        #expect(result.stdout.contains("✓ rv stopped using your rule [t]"))
-        #expect(result.stdout.contains("◆ Your rule is off [t]"))
+        #expect(result.stdout.contains("✓ rv stopped using your rule"))
+        #expect(result.stdout.contains("◆ Your rule is off"))
         #expect(try RuleCommandTests.machineRules(home).isEmpty)
         let again = try await Self.run(home, ["never force-push main", "off"], terminal: true, owner: .authenticated)
         #expect(again.stdout.contains("○ No rule of yours says that. Nothing to do."))

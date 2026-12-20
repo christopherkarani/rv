@@ -58,7 +58,7 @@ enum WhyCard {
         protectTool: (PackID) -> String? = WhyCard.liveProtectTool
     ) -> [String] {
         let ink = Ink(palette)
-        let time = elapsed.map { " " + ink.detail(Ink.timing($0)) } ?? ""
+        let time = ink.timingIfWorthIt(elapsed).map { " " + $0 } ?? ""
         let verdict = verdict(result: result, observed: observed, command: command, cwd: cwd)
         let card = Card(result: result, command: command, voice: voice)
         switch verdict {

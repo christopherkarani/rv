@@ -81,7 +81,7 @@ struct DoctorSpeedFix {
             if let median = timing.medianMs, let slowest = timing.slowestMs {
                 detail += ", middle \(DoctorSpeedWords.duration(ms: median)), slowest \(DoctorSpeedWords.duration(ms: slowest))"
             }
-            return ["\(ink.stopped) Still slow after a restart \(ink.detail("· " + detail + " " + Ink.timing(seconds)))"]
+            return ["\(ink.stopped) Still slow after a restart \(ink.detail("· " + detail + (Ink.worthTiming(seconds).map { " " + $0 } ?? "")))"]
         }
         return [ink.doneLine("Restarted rvd \(ink.detail("· " + timing.answeredLine))", seconds: seconds)]
     }

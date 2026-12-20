@@ -81,7 +81,7 @@ extension SetupRun {
                 let freed = kept.totalBytes.map { UninstallKept.size($0) + " freed " } ?? ""
                 let words = kept.rows.isEmpty ? "Deleted rv's data" : "Deleted \(kept.names)"
                 screen.steps.finish(minimum: UninstallScreen.minimumNs) {
-                    .done(words, detail: freed + Ink.timing($0))
+                    .done(words, detail: freed + (Ink.worthTiming($0) ?? ""))
                 }
             } else {
                 screen.steps.finish(minimum: UninstallScreen.minimumNs) { _ in .watched("Couldn't delete all of it") }

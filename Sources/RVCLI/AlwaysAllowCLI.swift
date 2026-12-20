@@ -122,7 +122,7 @@ enum AlwaysAllowRun {
             steps.abandon()
             try failRedeem(error, ctx: ctx)
         }
-        steps.finish { .done(OwnerAuthWording.short, detail: Ink.timing($0)) }
+        steps.finish { .done(OwnerAuthWording.short, detail: Ink.worthTiming($0)) }
         if redeemed.epochChanged {
             ctx.writeStderr("\(ink.watched) rvd restarted, so approvals from before the restart no longer count.\n")
         }
@@ -134,7 +134,7 @@ enum AlwaysAllowRun {
         steps.finish { _ in
             .done(
                 AlwaysAllowCLI.savedWords(repo: repo, command: command, home: home),
-                detail: Ink.timing(redeemed.alwaysSeconds ?? 0))
+                detail: Ink.worthTiming(redeemed.alwaysSeconds ?? 0))
         }
         steps.line("  \(ink.detail("take it back:")) \(ink.command(AlwaysAllowCLI.takeBack(command: redeemed.alwaysCommand)))")
     }
