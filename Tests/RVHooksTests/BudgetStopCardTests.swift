@@ -15,7 +15,7 @@ struct BudgetStopCardTests {
               swift test --filter Settings
               ≈ $20.03 of $20 today
 
-              You    raise it yourself, in your terminal: rv budget +$10 today
+              You    raise it yourself, in your terminal: rv budget +10 today
             """)
         #expect(card.agentText == """
             ✕ Stopped · today's budget is spent

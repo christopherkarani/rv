@@ -43,6 +43,11 @@ enum TermGlance {
                         limit: width - 6)
             y += 1
         }
+        // What agents spent today, under the tally (`rv budget`).
+        if let spend = state.spend {
+            canvas.segs(3, y - 1, spend.row(width: width - 6), limit: width - 6)
+            y += 1
+        }
         let groups = state.glanceGroups
         let stripTop = bottom - TermActivity.height(width: width)
         let listBottom = stripTop - 1
@@ -122,6 +127,7 @@ enum TermGlance {
                       TermSpan("✕ \(run.stops)", run.stops > 0 ? .stop : .ghost)]
             let would = run.lines.filter { $0.verdict == .wouldStop }.count
             if would > 0 { right += [TermSpan("  ◐ \(would)", .watch)] }
+            if let money = state.spend?.runs[run.id] { right += [TermSpan("  ·  ", .ghost), TermSpan(money, .fg)] }
         }
         var left = [TermSpan(TermScreen.pad(number.map(String.init) ?? "", 3), .mute), mark,
                     TermSpan(TermScreen.pad(run.facts.agent, 9), .fg, bold: true),
@@ -222,6 +228,11 @@ enum TermGlance {
             let commands = run.stepTotals.commands
             right.append(TermSpan(TermScreen.pad(commands > 0 ? "\(commands) cmds" : "", 10), .mute))
             right.append(TermSpan(TermScreen.pad("✕ \(run.stops)", 6), run.stops > 0 ? .stop : .ghost))
+            // What each run cost, once rv counted any.
+            if let runs = state.spend?.runs, !runs.isEmpty {
+                let money = runs[run.id] ?? ""
+                right.append(TermSpan(String(repeating: " ", count: max(0, 9 - money.count)) + money + " ", .fg))
+            }
         }
         // Right-aligned, so the list ends on the same edge as the cards.
         let words = outcome(run)

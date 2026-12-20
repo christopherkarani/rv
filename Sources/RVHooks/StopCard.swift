@@ -169,7 +169,7 @@ public struct StopCard: Sendable, Equatable {
 public let budgetSpentHeadline = "today's budget is spent"
 
 /// What the owner types to raise today's budget.
-public let budgetRaiseCommand = "rv budget +$10 today"
+public let budgetRaiseCommand = "rv budget +10 today"
 
 /// The person's step when they meant it.
 public let meantItLine = "meant it? run it yourself, in your terminal"

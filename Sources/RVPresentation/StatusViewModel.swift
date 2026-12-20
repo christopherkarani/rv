@@ -32,6 +32,37 @@ public enum StatusAuto: Equatable, Sendable {
     case off
 }
 
+/// Today's spend as bare `rv`'s Spent row shows it (`rv budget`): words
+/// already formatted, so the renderer adds only tone and the meter.
+public struct StatusSpent: Equatable, Sendable {
+    public enum Line: Equatable, Sendable {
+        /// No budget: rv counts, nothing stops.
+        case none
+        case under
+        /// Past 80%: told, nothing stops.
+        case warned
+        /// At or past the line: new commands stop.
+        case spent
+    }
+
+    /// `$12.40`, `≈ $12.40` for plan sign-ins.
+    public var money: String
+    /// `$20`: today's line, or nil with no budget.
+    public var limit: String?
+    public var percent: Int?
+    /// `≈ 3.1M tokens`.
+    public var tokens: String?
+    public var line: Line
+
+    public init(money: String, limit: String? = nil, percent: Int? = nil, tokens: String? = nil, line: Line = .none) {
+        self.money = money
+        self.limit = limit
+        self.percent = percent
+        self.tokens = tokens
+        self.line = line
+    }
+}
+
 /// What bare `rv` knows about rvd.
 public enum StatusService: Equatable, Sendable {
     /// rvd answered and hooks can use it.
@@ -65,6 +96,8 @@ public struct StatusInputs: Equatable, Sendable {
     public var observingAll: Bool
     /// `rv auto`; nil where the judge cannot run (Linux), so no row.
     public var auto: StatusAuto?
+    /// Today's spend; nil when nothing was counted and no budget is set.
+    public var spent: StatusSpent?
     /// The folder rv was asked in, as a person reads it (`~/code/app`);
     /// the header's word. Nil leaves the badge alone.
     public var folder: String?
@@ -73,9 +106,10 @@ public struct StatusInputs: Equatable, Sendable {
         version: String, service: StatusService, agents: [HookHost: GuardMode],
         commandsChecked: Int? = nil, events: [StatusEvent], eventsRecorded: Bool = true,
         secrets: Int, consoleConnected: Bool, weekRecap: Bool = false, observingAll: Bool = false,
-        auto: StatusAuto? = nil, folder: String? = nil
+        auto: StatusAuto? = nil, folder: String? = nil, spent: StatusSpent? = nil
     ) {
         self.folder = folder
+        self.spent = spent
         self.observingAll = observingAll
         self.version = version
         self.service = service
@@ -170,6 +204,7 @@ public struct StatusViewModel: Equatable, Sendable {
     public var secrets: Int
     public var consoleConnected: Bool
     public var auto: StatusAuto?
+    public var spent: StatusSpent?
     public var next: Next
     /// `rv observe on`, whatever rvd's state.
     public var observingAll: Bool
@@ -231,6 +266,7 @@ public struct StatusViewModel: Equatable, Sendable {
         self.secrets = inputs.secrets
         self.consoleConnected = inputs.consoleConnected
         self.auto = inputs.auto
+        self.spent = inputs.spent
         let recapDay = inputs.weekRecap && calendar.component(.weekday, from: now) == Self.recapWeekday
         self.next = Self.next(
             coverage: coverage, today: today.count, recapDay: recapDay,

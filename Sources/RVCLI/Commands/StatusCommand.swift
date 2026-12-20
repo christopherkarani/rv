@@ -108,7 +108,8 @@ enum StatusRun {
             consoleConnected: console,
             weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory),
             observingAll: ManagedGate.pinsEnforce(home: home) == false && ObserveAllSwitch.isOn(home: home),
-            auto: auto(home: home, paths: paths, fileManager: fileManager, now: now)
+            auto: auto(home: home, paths: paths, fileManager: fileManager, now: now),
+            spent: BudgetRun.statusSpent(BudgetRun.read(.live(home: home)).spend)
         )
     }
 

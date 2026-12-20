@@ -237,6 +237,8 @@ struct SelfProtectionGuardTests {
         "rv keys $SUB STRIPE_KEY",
         "bash -c 'rv keys forget STRIPE_KEY'",
         "rv budget +$10 today",
+        "rv budget +10 today",
+        "rv budget 20 a day",
         "rv budget '$30' a day",
         "rv budget off",
         "rv budget --json off",

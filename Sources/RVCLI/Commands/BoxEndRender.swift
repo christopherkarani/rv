@@ -29,6 +29,9 @@ enum BoxEndRender {
         var stoppedAgents: Int = 0
         /// The agent's own exit status.
         var exitStatus: Int32 = 0
+        /// What the run cost (`≈ $0.42` on a plan sign-in), from the box's
+        /// usage rows; nil when rv counted nothing.
+        var spend: String? = nil
     }
 
     /// An agent that ends with an error, having changed nothing, gets ✕
@@ -55,6 +58,7 @@ enum BoxEndRender {
             + BoxDoneRender.painted(lineNumbers(record), ink) + ink.detail(" · \(time)")]
         var facts = ["landed in \(receipt.place)", stopped]
         if let tokens = receipt.tokens { facts.append(self.tokens(tokens)) }
+        if let spend = receipt.spend { facts.append(spend) }
         lines.append("  " + ink.detail(facts.joined(separator: " · ")))
         let agentName = receipt.agent.map(DisplayedText.field) ?? "the box"
         for path in record.yours {

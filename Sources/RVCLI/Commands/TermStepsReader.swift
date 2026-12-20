@@ -28,15 +28,19 @@ struct TermStepsReader: Sendable {
     private var landingsSeen: (size: Int, modified: Int)?
     private var logs: [String: Log] = [:]
     private var boxes: [String: BoxProjectID] = [:]
+    /// Today's spend (`rv budget`), read from the same mirrors.
+    private let spendMirror: SpendMirror
+    private let budgetFile: SpendBudgetFile?
 
     init(home: String, configDirectory: URL? = nil) {
-        stateRoot = MicroVMHelper.stateRoot(home: home)
-        landings = configDirectory.map { BoxLandingLog(configDirectory: $0) }
+        self.init(stateRoot: MicroVMHelper.stateRoot(home: home), configDirectory: configDirectory)
     }
 
     init(stateRoot: String, configDirectory: URL? = nil) {
         self.stateRoot = stateRoot
         landings = configDirectory.map { BoxLandingLog(configDirectory: $0) }
+        spendMirror = SpendMirror(stateRoot: stateRoot)
+        budgetFile = configDirectory.map { SpendBudgetFile(configDirectory: $0) }
     }
 
     /// New rows of every project's logs into `state`; a project whose
@@ -62,6 +66,11 @@ struct TermStepsReader: Sendable {
                     rows: logs[path]?.rows ?? [], agent: log.agent.rawValue, seat: log.seat, project: project)
             }
             state.setSteps(project: project, steps: steps)
+        }
+        if let budgetFile {
+            state.spend = BudgetRun.termSpend(
+                samples: spendMirror.samples(), budgetFile: budgetFile,
+                runs: state.runs.map(\.facts), now: state.now.timeIntervalSince1970)
         }
     }
 

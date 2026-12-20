@@ -137,7 +137,8 @@ public enum TermScreen {
             } else {
                 keys = [("space", "stream")]
             }
-            keys.append(("ctrl-k", "everything"))
+            // b takes ctrl-k's place once rv counts spend: six keys at most (? lists ctrl-k).
+            keys.append(state.spend == nil ? ("ctrl-k", "everything") : ("b", "budget"))
             keys.append(("?", "keys"))
         case .stream:
             // The agreed stop mockup's keys, exactly: no allow, no deny.
@@ -182,6 +183,8 @@ public enum TermScreen {
             return (head, [TermSpan(fit(risk.display, width - 24), .soft), TermSpan("   ⏎ why", .go)])
         }
         let sub = [TermSpan(todayLabel, .mute)] + state.today.spans(fitting: width - 6 - todayLabel.count)
+        // Past 80% of today's budget the headline says so, once, instead of "Nothing needs you."
+        let calm = state.spend?.calm ?? TermSpan("Nothing needs you.", .fg)
         let groups = state.glanceGroups
         let running = groups.live
         if let first = running.first {
@@ -190,12 +193,12 @@ public enum TermScreen {
             let head = running.count == 1
                 ? "\(first.facts.agent) is \(doing) in \(TermGlance.place(first))."
                 : "\(running.count) agents are \(busy ? "working" : "waiting for you")."
-            return ([TermSpan(head + "  ", .fg, bold: true), TermSpan("Nothing needs you.", .fg)], sub)
+            return ([TermSpan(head + "  ", .fg, bold: true), calm], sub)
         }
         if !groups.all.isEmpty {
-            return ([TermSpan("Nothing is running.  ", .fg, bold: true), TermSpan("Nothing needs you.", .fg)], sub)
+            return ([TermSpan("Nothing is running.  ", .fg, bold: true), calm], sub)
         }
-        return ([TermSpan("Nothing needs you.", .fg, bold: true)], sub)
+        return ([state.spend?.calm.map { TermSpan($0.text, $0.ink, bold: true) } ?? TermSpan("Nothing needs you.", .fg, bold: true)], sub)
     }
 
     /// The line under a message: the command to type, or "back to work".
@@ -368,7 +371,7 @@ public enum TermScreen {
         ("space", "Glance ⇄ Stream"),
         ("↑↓  ⏎", "pick, open"),
         ("f", "stops only"),
-        ("b", "boxes only"),
+        ("b", "today's budget (Glance), boxes only (Stream)"),
         ("w", "why the latest stop"),
         ("e", "reopen a finished run in its box"),
         ("c", "a live run's changes"),

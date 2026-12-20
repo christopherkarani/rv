@@ -60,8 +60,11 @@ struct WeekCommand: AsyncParsableCommand {
             saved = report.cardFileName
         }
         let palette = BoxInk.palette(isTerminal: CLIProcess.stdoutIsTTY(), environment: CLIProcess.environment())
-        ctx.writeStdout(report.text(
-            saved: saved, ink: Ink(palette), width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
+        let width = terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())
+        ctx.writeStdout(report.text(saved: saved, ink: Ink(palette), width: width))
+        // What agents spent, by day (`rv budget`); nothing when rv counted nothing.
+        let spend = BudgetRun.weekText(BudgetRun.read(.live(home: home)), ink: Ink(palette), width: width)
+        if spend.isEmpty == false { ctx.writeStdout("\n" + spend) }
     }
 }
 

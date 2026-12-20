@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import RVTestLaws
 @testable import RVDomain
 
 @Suite("Spend: money, prices, budget, ledger")
@@ -88,5 +89,22 @@ struct SpendTests {
         #expect(spendTokensDisplay(1_940_000) == "1.9M tokens")
         #expect(spendTokensDisplay(840_400) == "840K tokens")
         #expect(spendTokensDisplay(312) == "312 tokens")
+    }
+}
+
+/// Hand-written `<` on spend values keep the strict-total-order laws.
+@Suite struct SpendComparableLawTests {
+    @Test func spendMoney() {
+        let samples = [SpendMoney(micros: -1), .zero, SpendMoney(micros: 1), .dollars(20), .dollars(20, cents: 1)]
+        #expect(strictTotalOrderViolations(samples) == [])
+    }
+
+    @Test func spendDay() {
+        let samples = [
+            SpendDay(year: 2026, month: 12, day: 20), SpendDay(year: 2026, month: 12, day: 21),
+            SpendDay(year: 2026, month: 11, day: 21), SpendDay(year: 2027, month: 1, day: 1),
+            SpendDay(year: 2025, month: 12, day: 20),
+        ]
+        #expect(strictTotalOrderViolations(samples) == [])
     }
 }

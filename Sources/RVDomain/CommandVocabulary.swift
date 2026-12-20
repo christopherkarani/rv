@@ -70,6 +70,8 @@ public enum CommandVocabulary {
         case observe
         /// `rv auto on|off`: the on-device judge (Laya) also stops risky commands.
         case auto
+        /// `rv budget`: today's spend across agents, and a daily line.
+        case budget
         case audit
         /// `rv connect`: link this machine to an rv Console with a code (N1).
         case connect

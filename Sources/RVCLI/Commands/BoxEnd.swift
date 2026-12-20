@@ -93,7 +93,7 @@ enum BoxEnd {
             write(BoxEndRender.receipt(.init(
                 agent: session.agent, record: record, place: place(session.project, home: session.home),
                 tokens: session.resume?.tokens, memoryMiB: session.memoryMiB, resume: resume,
-                exitStatus: session.exitStatus), ink: ink))
+                exitStatus: session.exitStatus, spend: spend(session, record)), ink: ink))
         case .stillRunning:
             let roster = BoxSharedBox.roster(configDirectory: configDirectory, project: session.project)
             write(BoxEndRender.stillHere(
@@ -119,7 +119,16 @@ enum BoxEnd {
         }
         return BoxEndRender.receipt(.init(
             agent: session.agent, record: record, place: place(session.project, home: session.home),
-            tokens: session.resume?.tokens, memoryMiB: session.memoryMiB, resume: resume), ink: ink)
+            tokens: session.resume?.tokens, memoryMiB: session.memoryMiB, resume: resume,
+            spend: spend(session, record)), ink: ink)
+    }
+
+    /// What this run cost, from the box's usage rows (`rv budget`).
+    private static func spend(_ session: Session, _ record: BoxLandingRecord) -> String? {
+        guard let home = session.home else { return nil }
+        return BudgetRun.runSpend(
+            samples: SpendMirror(home: home).samples(), project: session.project, agent: session.agent,
+            from: session.startedAt.timeIntervalSince1970, to: record.landedAt.timeIntervalSince1970)
     }
 
     // MARK: rv box done

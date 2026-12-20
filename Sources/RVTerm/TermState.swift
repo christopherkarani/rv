@@ -264,6 +264,8 @@ public struct TermState: Equatable, Sendable {
     public var selectedRowID: Int?
     public var sheet: TermSheet?
     public var message: TermMessage?
+    /// What agents spent today (`rv budget`); nil until rv counted any.
+    public var spend: TermSpend?
     /// Decision-log rows read today (the "commands checked" count). Nil
     /// until the log has been seen, so an rvd that writes no log shows no
     /// count instead of a wrong zero.
@@ -471,6 +473,9 @@ public struct TermState: Equatable, Sendable {
             break
         case .bringHome:
             if view == .glance, let run = glanceRuns[safe: glanceRunIndex] { bringHome(run) }
+        case .boxOnly where view == .glance && spend != nil:
+            // On Glance, b is today's budget (mockup "rv term, near the line").
+            message = spend?.message(at: now)
         case .boxOnly:
             navigation.open(.stream)
             boxOnly.toggle()

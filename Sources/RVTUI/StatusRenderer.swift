@@ -21,6 +21,9 @@ public struct StatusRenderer: FrameRenderer {
         let ink = Ink(palette)
         let width = min(max(width, 40), Self.maxWidth)
         var rows: [Screen.Row] = [Screen.Row("Today", today(model, ink: ink))]
+        if let spent = model.spent {
+            rows.append(Screen.Row("Spent", self.spent(spent, ink: ink)))
+        }
         if model.eventsRecorded {
             rows.append(Screen.Row("This week", week(model, ink: ink)))
         }
@@ -94,6 +97,29 @@ public struct StatusRenderer: FrameRenderer {
         let stopped = "\(grouped(model.stoppedToday)) \(CommandVocabulary.Glyph.stopped.eventWord ?? "")"
         parts.append(Screen.Span(stopped, model.stoppedToday > 0 ? .bad : .plain))
         return joined(parts)
+    }
+
+    /// `$12.40 of $20  ▇▇▇▇▇░░░  62%  ·  ≈ 3.1M tokens`, or `$12.40 today`
+    /// with no budget. Amber past 80%, red at the line.
+    private func spent(_ spent: StatusSpent, ink: Ink) -> [Screen.Span] {
+        let tone: Tone = switch spent.line {
+        case .spent: .bad
+        case .warned: .warn
+        case .none, .under: .plain
+        }
+        var spans = [Screen.Span(spent.money, tone)]
+        if let limit = spent.limit {
+            spans.append(Screen.Span(" of \(limit)"))
+            let meter = ink.meter(Double(spent.percent ?? 0) / 100, width: 24)
+            if meter.isEmpty == false { spans += [Screen.Span("  "), Screen.Span(meter)] }
+            if let percent = spent.percent { spans.append(Screen.Span("  \(percent)%", .detail)) }
+        } else {
+            spans.append(Screen.Span(" today", .detail))
+        }
+        if let tokens = spent.tokens {
+            spans += [Screen.Span("  "), Screen.Span("·", .detail), Screen.Span("  "), Screen.Span(tokens, .detail)]
+        }
+        return spans
     }
 
     /// `▁▂▁▃▅▂▇  31 stopped  ·  most on Thursday`; colour off the sparkline
