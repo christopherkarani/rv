@@ -78,7 +78,7 @@ actor BoxHolder {
     init(options: BoxHoldOptions, done: OneShot) {
         self.options = options
         self.done = done
-        steps = BoxStepsMirror(layout: options.boxLayout)
+        steps = BoxStepsMirror(layout: options.boxLayout, folder: options.project)
     }
 
     private var now: Double {

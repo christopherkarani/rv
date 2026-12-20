@@ -18,12 +18,16 @@ actor BoxStepsMirror {
     static let pullLimit: Duration = .seconds(10)
 
     private let directory: String
+    /// The project folder, written once beside the mirrors so `rv budget`
+    /// names the folder a box's spend came from.
+    private let folder: String
     private var offsets: [String: Int]?
     private var pulling = false
     private var pruned = false
 
-    init(layout: BoxProjectVMLayout) {
+    init(layout: BoxProjectVMLayout, folder: String) {
         directory = BoxStepsRecord.directory(stateRoot: layout.stateRoot, project: layout.project)
+        self.folder = folder
     }
 
     /// Reads what is new from every log. `final`: a session ended; wait for
@@ -72,6 +76,10 @@ actor BoxStepsMirror {
                 atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
             return false
+        }
+        let folderFile = "\(directory)/\(BoxStepsRecord.folderName)"
+        if (try? String(contentsOfFile: folderFile, encoding: .utf8)) != folder {
+            try? writeAtomically(folder, to: folderFile)
         }
         if offsets == nil {
             let text = (try? String(contentsOfFile: "\(directory)/\(BoxStepsRecord.offsetsName)", encoding: .utf8)) ?? ""

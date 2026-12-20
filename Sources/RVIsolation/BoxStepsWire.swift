@@ -46,6 +46,11 @@ package enum BoxStepsWire {
 # 240 characters, secret-shaped words masked), id (pairs a call with its
 # done row), ok, x (exit code), ms, a and r (lines added and removed). No
 # command output and no file contents leave the box.
+#
+# A "use" row is one model call's usage, for rv budget: m (model), i, o, cr,
+# cw (input, output, cache read and cache write tokens), c (the cost in
+# millionths of a dollar, when the agent wrote one) and id (the call: the
+# last row of an id counts, once). Numbers and a model name only.
 import difflib, json, os, pwd, re, sys, time
 
 
@@ -159,6 +164,18 @@ def exit_of(text):
     return int(m.group(1)) if m else None
 
 
+def count(value):
+    return int(value) if isinstance(value, (int, float)) and value > 0 else 0
+
+
+def use_row(rows, t, call_id, model, i, o, cr, cw, cost=None):
+    if not (i or o or cr or cw):
+        return
+    c = int(round(cost * 1000000)) if isinstance(cost, (int, float)) and cost >= 0 else None
+    rows.add(t=t, k="use", id=call_id, m=model if isinstance(model, str) else None,
+             i=i or None, o=o or None, cr=cr or None, cw=cw or None, c=c)
+
+
 class Rows:
     def __init__(self):
         self.out = []
@@ -212,10 +229,18 @@ def tool_row(rows, t, call_id, name, args):
 
 def claude(rows, entry, pending):
     t = stamp(entry.get("timestamp"))
-    if entry.get("isSidechain"):
-        return
     kind = entry.get("type")
     message = entry.get("message") or {}
+    usage = message.get("usage") if kind == "assistant" and isinstance(message, dict) else None
+    # One reply is written once per content block, the last line with the
+    # final usage: rv keeps the last row of a message id. A helper agent's
+    # calls cost too.
+    if isinstance(usage, dict) and message.get("model") != "<synthetic>":
+        use_row(rows, t, message.get("id"), message.get("model"), count(usage.get("input_tokens")),
+                count(usage.get("output_tokens")), count(usage.get("cache_read_input_tokens")),
+                count(usage.get("cache_creation_input_tokens")))
+    if entry.get("isSidechain"):
+        return
     content = message.get("content")
     if kind == "user":
         if isinstance(content, str) or (isinstance(content, list) and not any(
@@ -266,6 +291,18 @@ def codex(rows, entry, pending):
     kind = entry.get("type")
     p = entry.get("payload") or {}
     ptype = p.get("type")
+    if kind == "turn_context" and isinstance(p.get("model"), str):
+        pending["model"] = p.get("model")
+        return
+    if kind == "event_msg" and ptype == "token_count":
+        info = p.get("info") or {}
+        last = info.get("last_token_usage") or {}
+        total = (info.get("total_token_usage") or {}).get("total_tokens")
+        if isinstance(last, dict):
+            cached = count(last.get("cached_input_tokens"))
+            use_row(rows, t, "tt%d" % count(total) if count(total) else None, pending.get("model"),
+                    max(0, count(last.get("input_tokens")) - cached), count(last.get("output_tokens")), cached, 0)
+        return
     if kind == "event_msg":
         if ptype == "user_message" and not is_noise_prompt(p.get("message")):
             rows.add(t=t, k="prompt", s=first_line(p.get("message")))
@@ -359,6 +396,10 @@ def pi(rows, entry, pending):
         if not is_noise_prompt(text):
             rows.add(t=t, k="prompt", s=first_line(text))
     elif role == "assistant" and isinstance(content, list):
+        usage = m.get("usage") if isinstance(m.get("usage"), dict) else {}
+        cost = usage.get("cost") if isinstance(usage.get("cost"), dict) else {}
+        use_row(rows, t, entry.get("id"), m.get("model"), count(usage.get("input")), count(usage.get("output")),
+                count(usage.get("cacheRead")), count(usage.get("cacheWrite")), cost.get("total"))
         for block in content:
             if not isinstance(block, dict):
                 continue
@@ -616,6 +657,8 @@ package enum BoxStepsRecord {
     /// A mirror that grows past this stops growing (a runaway log).
     package static let maximumFileBytes = 20 << 20
     package static let offsetsName = "offsets.tsv"
+    /// The project folder the box runs on, one line (`rv budget` rows).
+    package static let folderName = "folder"
     /// Reads of one log per pull, at most 1 MiB of log each.
     package static let readsPerPull = 16
 
