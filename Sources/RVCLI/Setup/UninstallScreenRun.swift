@@ -174,7 +174,7 @@ extension SetupRun {
             LeftNote.write(
                 LeftNote(
                     leftAt: Date(), version: ProductVersion.semver, mcpServers: adopted.count,
-                    mcpApps: Set(adopted.map(\.label)).count),
+                    mcpApps: Set(adopted.map(\.label)).count, kept: kept.summary.isEmpty ? nil : kept.summary),
                 configDirectory: layout.configDirectory)
         }
 
