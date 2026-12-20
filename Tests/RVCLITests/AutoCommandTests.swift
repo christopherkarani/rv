@@ -340,7 +340,7 @@ struct AutoCommandTests {
             version: "0.4.0", service: .running, agents: [.claude: .enforce], events: [],
             secrets: 0, consoleConnected: false, auto: .on(stoppedToday: 3))
         let lines = StatusRenderer().render(StatusViewModel(inputs, now: Self.t0, calendar: .current), palette: colorOffPalette)
-        #expect(lines.contains("  Auto      on  ·  3 stopped today   rv auto"))
+        #expect(lines.contains("  Auto        on  ·  3 stopped today   rv auto"))
         let none = StatusInputs(
             version: "0.4.0", service: .running, agents: [.claude: .enforce], events: [],
             secrets: 0, consoleConnected: false)

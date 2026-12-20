@@ -47,17 +47,16 @@ struct StatusCommandTests {
             ],
             secrets: 2, consoleConnected: true
         ))
-        #expect(text == """
-
-              ◆ rv  ◐ watching 6 agents · 0.3.0
-
-              Today     3 would stop  ·  0 stopped
-              Last      2m  claude   core.git:push-force   ◐ would stop
-              Secrets   2 locked  ·  console ● connected
-
-              > See what rv saw today: rv log
-
-            """)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines[0] == "rv · ◐ watching 6 agents · 0.3.0")
+        #expect(lines[1] == "")
+        #expect(lines[2] == "  Today       3 would stop  ·  0 stopped")
+        #expect(lines[3] == "  This week   0 stopped  ·  3 would stop")
+        #expect(lines[4].hasPrefix("  Agents      ") && lines[4].contains("claude ◐ watching"))
+        #expect(lines[5] == "  Keys        2 locked  ·  console ● connected")
+        #expect(lines[7].hasPrefix("    ◐ core.git:push-force  would stop "))
+        #expect(lines[7].hasSuffix("claude · 2m ago"))
+        #expect(text.hasSuffix("\n> See what rv saw today: rv log\n"))
     }
 
     @Test func observingAllSaysObservingAndHowToStop() {
@@ -66,7 +65,7 @@ struct StatusCommandTests {
             events: [Self.watchedPush], secrets: 0, consoleConnected: false, observingAll: true
         ))
         #expect(text.contains("◐ observing 2 agents · stop with rv observe off"), "\(text)")
-        #expect(text.contains("watching") == false, "\(text)")
+        #expect(text.hasPrefix("rv · watching · ◐ observing 2 agents"), "\(text)")
         #expect(text.contains("rv log"), "\(text)")
     }
 
@@ -87,15 +86,19 @@ struct StatusCommandTests {
                                  what: "core.git:reset-hard")],
             secrets: 0, consoleConnected: false
         ))
+        // The one look, colour off: the header reads as one line, the
+        // bar is two spaces, and a stop today points at its story.
         #expect(text == """
+            rv · ● on · guarding 1 agent · 0.3.0
 
-              ◆ rv  ● guarding 1 agent · 0.3.0
+              Today       412 checked  ·  1 stopped
+              This week   1 stopped
+              Agents      claude ● guarding
+              Keys        0 locked  ·  console not connected
 
-              Today     412 commands checked  ·  0 would stop  ·  1 stopped
-              Last      2h  claude   core.git:reset-hard   ✕ stopped
-              Secrets   0 locked  ·  console not connected
+                ✕ core.git:reset-hard                                        claude · 2h ago
 
-              > See what rv saw today: rv log
+            > See why: rv why
 
             """)
     }
@@ -105,9 +108,9 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .enforce, .codex: .enforce, .cursor: .observe],
             events: [], secrets: 1, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv  ● guarding 2 agents  ·  ◐ watching 1 · 0.3.0"))
-        #expect(text.contains("Last      nothing stopped this week"))
-        #expect(text.hasSuffix("  > Check every part of rv: rv doctor\n"))
+        #expect(text.hasPrefix("rv · ● guarding 2 agents · ◐ watching 1 · 0.3.0\n"))
+        #expect(text.contains("  This week   nothing stopped this week"))
+        #expect(text.hasSuffix("\n> Check every part of rv: rv doctor\n"))
     }
 
     @Test func rvdDownSaysSoAndNamesTheRestart() {
@@ -115,16 +118,17 @@ struct StatusCommandTests {
             version: "0.3.0", service: .down, agents: [.claude: .observe],
             events: [Self.watchedPush], secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv  ✕ rvd is not running"))
-        #expect(text.hasSuffix("  > rv can't check commands until it runs: rv service restart\n"))
+        #expect(text.hasPrefix("rv · off · ✕ rvd is not running"))
+        #expect(text.contains("Agents") == false)
+        #expect(text.hasSuffix("\n> rv can't check commands until it runs: rv service restart\n"))
     }
 
     @Test func notSetUpPointsAtSetup() {
         let text = Self.render(StatusInputs(
             version: "0.3.0", service: .notInstalled, agents: [:], events: [], secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("◆ rv  ○ not set up"))
-        #expect(text.hasSuffix("  > Cover your agents: rv setup\n"))
+        #expect(text.hasPrefix("rv · off · ○ not set up"))
+        #expect(text.hasSuffix("\n> Cover your agents: rv setup\n"))
     }
 
     @Test func runningWithNoAgentsPointsAtSetup() {
@@ -132,7 +136,7 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [:], events: [], secrets: 0, consoleConnected: false
         ))
         #expect(text.contains("● running, no agents connected"))
-        #expect(text.hasSuffix("  > Connect your agents: rv setup\n"))
+        #expect(text.hasSuffix("\n> Connect your agents: rv setup\n"))
     }
 
     @Test func ledgerOffSaysNothingIsCounted() {
@@ -140,8 +144,8 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .observe],
             events: [], eventsRecorded: false, secrets: 0, consoleConnected: false
         ))
-        #expect(text.contains("Today     not counted, rv keeps no log"))
-        #expect(text.contains("Last      not kept"))
+        #expect(text.contains("  Today    not counted, rv keeps no log"))
+        #expect(text.contains("This week") == false)
     }
 
     @Test func statusIsFourLinesAndTheNextCommandLast() {
@@ -150,8 +154,63 @@ struct StatusCommandTests {
             events: [Self.watchedPush], secrets: 2, consoleConnected: true
         ))
         let lines = text.split(separator: "\n").filter { $0.trimmingCharacters(in: .whitespaces).isEmpty == false }
-        #expect(lines.count == 5)
+        // Header, four rows, the card, the next command.
+        #expect(lines.count == 7)
         #expect(lines.last?.hasSuffix(": rv log") == true)
+    }
+
+    /// The bold look in colour: the white badge and the folder bold, the
+    /// stop on a red bar, the week as a sparkline beside its number.
+    @Test func colourDrawsTheBadgeTheBarAndTheWeek() {
+        let colour = Palette(for: ColorCapability(colorsEnabled: true))
+        var events = [StatusEvent(time: Self.now.addingTimeInterval(-240), agent: "claude", stopped: true,
+                                  what: "rewrites history others pulled")]
+        events.append(StatusEvent(time: Self.now.addingTimeInterval(-3 * 86_400), agent: "codex", stopped: true,
+                                  what: "core.git:reset-hard"))
+        let text = StatusRun.text(StatusInputs(
+            version: "0.4.0", service: .running, agents: [.claude: .enforce, .codex: .enforce],
+            events: events, secrets: 4, consoleConnected: false, folder: "~/code/app"
+        ), now: Self.now, calendar: Self.utc, palette: colour, width: 96)
+        let ink = Ink(colour)
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        #expect(lines[0].hasPrefix(ink.badge + "  " + ink.name("~/code/app")))
+        #expect(Ink.visibleWidth(lines[0]) == 96)
+        #expect(lines.contains { $0.hasPrefix("  " + ink.bad("▌") + " " + ink.bad("✕")) })
+        #expect(text.contains(ink.spark([0, 0, 0, 1, 0, 0, 1])))
+        #expect(text.contains("2 stopped"))
+        #expect(text.contains("\u{1B}[") && lines.last == "")
+    }
+
+    /// The week row counts the last seven days and names the busiest one.
+    @Test func theWeekCountsSevenDaysAndNamesTheBusiest() {
+        let day: TimeInterval = 86_400
+        let events = [
+            StatusEvent(time: Self.now.addingTimeInterval(-60), agent: "claude", stopped: true, what: "a"),
+            StatusEvent(time: Self.now.addingTimeInterval(-2 * day), agent: "claude", stopped: true, what: "b"),
+            StatusEvent(time: Self.now.addingTimeInterval(-2 * day - 60), agent: "claude", stopped: false, what: "c"),
+            StatusEvent(time: Self.now.addingTimeInterval(-9 * day), agent: "claude", stopped: true, what: "old"),
+        ]
+        let model = StatusViewModel(StatusInputs(
+            version: "0.4.0", service: .running, agents: [.claude: .enforce], events: events,
+            secrets: 0, consoleConnected: false
+        ), now: Self.now, calendar: Self.utc)
+        #expect(model.week == [0, 0, 0, 0, 2, 0, 1])
+        #expect(model.stoppedThisWeek == 2)
+        #expect(model.wouldStopThisWeek == 1)
+        // 1_764_252_000 is a Thursday; two days back is a Tuesday.
+        #expect(model.busiestDay == "Tuesday")
+        let text = StatusRun.text(StatusInputs(
+            version: "0.4.0", service: .running, agents: [.claude: .enforce], events: events,
+            secrets: 0, consoleConnected: false
+        ), now: Self.now, calendar: Self.utc, palette: colorOffPalette)
+        #expect(text.contains("  This week   2 stopped  ·  1 would stop  ·  most on Tuesday\n"))
+    }
+
+    @Test func aFolderUnderHomeReadsWithATilde() throws {
+        let home = try #require(HomeDirectory(validating: "/Users/chris"))
+        #expect(StatusRun.folder("/Users/chris/code/app", home: home) == "~/code/app")
+        #expect(StatusRun.folder("/Users/chris", home: home) == "~")
+        #expect(StatusRun.folder("/opt/app", home: home) == "/opt/app")
     }
 
     // MARK: - Counting
@@ -228,9 +287,10 @@ struct StatusCommandTests {
         #expect(inputs.secrets == 1)
         #expect(inputs.events.count == 2)
         let text = StatusRun.text(inputs, now: Self.now, calendar: Self.utc, palette: colorOffPalette)
-        #expect(text.contains("Today     1 would stop  ·  0 stopped"))
-        #expect(text.contains("Last      5m  claude   Read ~/.ssh/id_ed25519   ◐ would stop"))
-        #expect(text.contains("Secrets   1 locked"))
+        #expect(text.contains("  Today       1 would stop  ·  0 stopped"))
+        #expect(text.contains("    ◐ Read ~/.ssh/id_ed25519  would stop"))
+        #expect(text.contains("claude · 5m ago"))
+        #expect(text.contains("  Keys        1 locked"))
         #expect(text.contains("sk-live-do-not-print") == false)
         #expect(text.contains("OPENAI_API_KEY") == false)
     }

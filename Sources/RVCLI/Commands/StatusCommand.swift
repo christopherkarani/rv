@@ -33,7 +33,10 @@ public enum BareStatus {
             ctx.writeStdout(((try? RobotJSON.encode(StatusRobotPayload(model, inputs: inputs))) ?? "{}") + "\n")
             return
         }
-        ctx.writeStdout(StatusRun.text(inputs, palette: ctx.appearance.palette))
+        var shown = inputs
+        shown.folder = StatusRun.folder(FileManager.default.currentDirectoryPath, home: home)
+        ctx.writeStdout(StatusRun.text(
+            shown, palette: ctx.appearance.palette, width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         // What rv's keeper healed, or found waiting, since the person last looked.
         let since = DoctorHistoryRun.sinceBlock(
             home: home, now: Int64(Date().timeIntervalSince1970), palette: ctx.appearance.palette)
@@ -49,9 +52,24 @@ public enum BareStatus {
 enum StatusRun {
     static func text(
         _ inputs: StatusInputs, now: Date = Date(), calendar: Calendar = .current,
-        palette: Palette
+        palette: Palette, width: Int = 80
     ) -> String {
-        PrettyWriter.join(StatusRenderer().render(StatusViewModel(inputs, now: now, calendar: calendar), palette: palette))
+        PrettyWriter.join(StatusRenderer().render(
+            StatusViewModel(inputs, now: now, calendar: calendar), palette: palette, width: width))
+    }
+
+    /// `~/code/app` for a folder under home, made safe to print.
+    static func folder(_ path: String, home: HomeDirectory) -> String {
+        let root = home.rawValue.hasSuffix("/") ? String(home.rawValue.dropLast()) : home.rawValue
+        let shown: String
+        if root.count > 1, path == root {
+            shown = "~"
+        } else if root.count > 1, path.hasPrefix(root + "/") {
+            shown = "~" + path.dropFirst(root.count)
+        } else {
+            shown = path
+        }
+        return DisplayedText.field(shown)
     }
 
     /// Reads everything bare `rv` shows. rvd's snapshot runs while the
@@ -69,7 +87,10 @@ enum StatusRun {
         let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let agents = wiredAgents(home: home, paths: paths, pathEntries: pathEntries, fileManager: fileManager)
         let recorded = DenialLedgerPreferences.isEnabled(inConfigDirectory: configDirectory)
-        let events = recorded ? todayEvents(configDirectory: configDirectory, home: home, now: now) : []
+        // The week row reads the same rows as today's, six days further back.
+        let events = recorded
+            ? todayEvents(configDirectory: configDirectory, home: home, now: now, days: StatusViewModel.weekDays)
+            : []
         let secrets = (try? SecretsConfiguration.load(configDirectory: configDirectory).get())?.secrets.count ?? 0
         let console = consoleConnected(home: home, configDirectory: configDirectory, fileManager: fileManager)
         let health = ServiceHealth.inspect(
@@ -155,11 +176,15 @@ enum StatusRun {
     /// ledger's last 200 rows), the ledger adding only rows the log lacks.
     /// rv doctor's own probe rows (`DecisionRecord.doctorTag`) and the
     /// commands the lean list let run are left out.
+    /// `days` above 1 reads that many days back (today counts as one), for
+    /// the week row: the same byte-filtered scan of the day files.
     static func todayEvents(
-        configDirectory: URL, home: HomeDirectory, now: Date, calendar: Calendar = .current
+        configDirectory: URL, home: HomeDirectory, now: Date, calendar: Calendar = .current, days: Int = 1
     ) -> [StatusEvent] {
+        let startOfToday = calendar.startOfDay(for: now)
+        let since = calendar.date(byAdding: .day, value: -(max(1, days) - 1), to: startOfToday) ?? startOfToday
         var decisions = LogRun.decisionLog(
-            configDirectory: configDirectory, since: calendar.startOfDay(for: now), now: now)
+            configDirectory: configDirectory, since: since, now: now)
         // A probe row's ledger twin shares its id; drop both, or the
         // ledger would add back what the log left out.
         let isProbe = { (record: DecisionRecord) in
@@ -245,6 +270,8 @@ struct StatusRobotPayload: Encodable {
     var last: Last?
     var keys: Int
     var consoleConnected: Bool
+    /// Stops and would-stops a day, the last 7 days, today last.
+    var week: [Int]
     var next: Next
 
     struct Today: Encodable {
@@ -284,6 +311,7 @@ struct StatusRobotPayload: Encodable {
         }
         keys = model.secrets
         consoleConnected = model.consoleConnected
+        week = model.week
         next = Next(say: model.next.hint, command: model.next.command, needsYou: model.next.command.hasPrefix("rv setup"))
     }
 }
