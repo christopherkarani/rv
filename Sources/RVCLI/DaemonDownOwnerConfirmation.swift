@@ -210,7 +210,8 @@ extension CLIOwnerAuth {
     /// password on macOS) or, with rvd down, by the local confirmation.
     @discardableResult
     static func requireAuthenticatedOrLocalWhenDaemonDown(
-        reason: String, action: DaemonDownOwnerConfirmation.Action
+        reason: String, action: DaemonDownOwnerConfirmation.Action,
+        beforeDaemonAsk: () -> Void = {}
     ) async throws -> OwnerCheckedBy {
         let seams: DaemonDownOwnerConfirmation.Seams
         if let context = CLIProcess.context {
@@ -220,6 +221,7 @@ extension CLIOwnerAuth {
         }
         switch await DaemonDownOwnerConfirmation.decide(action, reason: reason, seams: seams) {
         case .useDaemonPath:
+            beforeDaemonAsk()
             try await requireAuthenticated(reason: reason)
             return .daemon
         case .proceed:
