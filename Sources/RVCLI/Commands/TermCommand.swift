@@ -55,14 +55,17 @@ struct Term: AsyncParsableCommand {
         if view?.lowercased() == "watched" { state.stopsOnly = true }
         state.hostName = Self.hostName()
         state.folder = FileManager.default.currentDirectoryPath
-        sources.refresh(&state, askBoxes: true)
+        let interactive = !once && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
+        // On a terminal the first frame does not wait for the boxes: their
+        // helpers can take seconds each, and the loop asks them right after
+        // it draws. A printed frame (and a run page opened by id) asks first.
+        sources.refresh(&state, askBoxes: !interactive || run != nil)
         if let run {
             let id = run.lowercased() == "box" ? (state.runs.first(where: \.isRunning) ?? state.runs.first)?.id : run
             guard let id, state.open(run: id) else {
                 throw ValidationError("rv term: no box run \(run). Running ones show on Glance.")
             }
         }
-        let interactive = !once && isatty(STDIN_FILENO) == 1 && isatty(STDOUT_FILENO) == 1
         let depth = ColorDepth(environment: CLIProcess.environment(), stdoutIsTTY: isatty(STDOUT_FILENO) == 1)
         let palette = TermPaint.Palette(
             depth: depth,
@@ -240,11 +243,20 @@ enum TermLoop {
         }
         var state = initial
         draw(state, palette: palette)
+        askBoxes(state)
         for await input in inputs {
             switch input {
             case .tick:
                 sources.refresh(&state)
-                if Date().timeIntervalSince(askedBoxes) >= TermBox.askEvery { askBoxes(state) }
+                // Every few seconds while an agent works; boxes where every
+                // agent waits (or rests) are asked far less, so rv term does
+                // not keep their VMs busy.
+                let busy = state.runs.contains { run in
+                    run.isRunning && (run.status == .working || run.status == .running
+                        || run.steps.last.map { Date().timeIntervalSince($0.time) < 30 } == true)
+                }
+                let every = busy ? TermBox.askEvery : TermBox.askQuiet
+                if Date().timeIntervalSince(askedBoxes) >= every { askBoxes(state) }
             case .frame:
                 guard state.animating else { continue }
                 state.tick(Date())
