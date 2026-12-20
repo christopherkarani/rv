@@ -75,7 +75,7 @@ struct PolicyF1CommandTests {
                 english: english, save: false, robot: false, home: home, workspace: workspace,
                 compiler: PlainEnglishRuleCompiler(), palette: palette)
             #expect(result.text.hasPrefix("  " + ink + glyph + palette.reset + " "), "\(english)")
-            #expect(result.text.contains(palette.muted + "→" + palette.reset))
+            #expect(result.text.contains(palette.silver + "→" + palette.reset))
         }
     }
 

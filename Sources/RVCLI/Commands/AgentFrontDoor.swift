@@ -376,8 +376,8 @@ extension BoxAgentFrontDoor {
         switch BoxClaudeLoginHost.forgetHeldToken(environment: SecretsEnvironment.live(home: home)) {
         case .success(true):
             let detail = "Claude now signs in inside the box"
-            say("\(palette.allow)\(CommandVocabulary.Glyph.done.rawValue)\(palette.reset) Removed the Claude token rv kept  "
-                + (palette.colorsEnabled ? "\(palette.muted)\(detail)\(palette.reset)" : detail) + "\n")
+            let ink = Ink(palette)
+            say("\(ink.done) Removed the Claude token rv kept  " + ink.detail(detail) + "\n")
         case .success(false):
             break
         case .failure(let failure):
