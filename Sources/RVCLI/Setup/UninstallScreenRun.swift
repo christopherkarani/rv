@@ -5,14 +5,33 @@ import Glibc
 #endif
 import Foundation
 import RVIsolation
+import RVMCP
 import RVPresentation
+import RVService
 import RVTheme
 import RVDomain
+import RVPolicy
+import RVAnalytics
+
+/// What `rv uninstall` printed above the steps (its header, what rv did,
+/// the pause line, the Touch ID step), so the header's count can be
+/// rewritten from below.
+struct UninstallOpened: Equatable, Sendable {
+    /// Rows from the header line to the next line (header included).
+    var headerRowsAbove: Int
+    var headerRight: String?
+    /// The day rv first came to this Mac, for `as rv found it on 7 Dec`.
+    var since: Date?
+    /// The screen's width for right-aligned text.
+    var width: Int
+}
 
 extension SetupRun {
-    /// `rv uninstall` for a person: the steps, what rv kept with sizes,
-    /// `Delete these too? [y/N]` (asked by `askDelete`, only at a terminal;
-    /// nil keeps everything), then the last lines. `--purge` deletes
+    /// `rv uninstall` for a person (bold pass B4–B7): the install record
+    /// played backwards with the count in the header falling to 0, a
+    /// second look, what rv kept with sizes, `Delete these too? (y/N)`
+    /// (only at a terminal; nil keeps everything), the one-key reason
+    /// (only at a terminal), then the last lines. `--purge` deletes
     /// without asking. The deletes are `--purge`'s own, run as a second
     /// pass once rv itself is gone.
     static func prettyUninstall(
@@ -23,15 +42,72 @@ extension SetupRun {
         animate: Bool,
         write: (@Sendable (String) -> Void)?,
         askDelete: (() -> Bool)?,
+        askReason: (() -> Int?)? = nil,
+        opened: UninstallOpened? = nil,
         startedAt: Date
     ) -> SetupOutcome {
         let streams = write != nil
         let moves = animate && streams && InkMotion.allowed(environment: CLIProcess.environment(), isTerminal: true)
-        var screen = UninstallScreen(steps: InkSteps(palette: palette, animate: moves, write: write ?? { _ in }))
+        var steps = InkSteps(palette: palette, animate: moves, write: write ?? { _ in })
+        steps.margin = "  "
+        steps.columns = opened?.width ?? 0
+        if moves { steps.screenRows = terminalRows(isTerminal: true) }
         let layout = OwnedPaths(home: env.home)
         let files = FileOps(fileManager: env.fileManager)
+        let home = layout.home.rawValue
+        let config = URL(fileURLWithPath: layout.configDirectory, isDirectory: true)
+        let parked = UninstallParked.live(home: env.home)
+        let plan = TakeBackPlan.make(.live(env: env))
+        let found = opened?.since ?? InstallRecord.read(configDirectory: layout.configDirectory).since
+        var screen = UninstallScreen(
+            steps: steps, plan: plan, headerRowsAbove: opened?.headerRowsAbove ?? 0, headerRight: opened?.headerRight)
+        let width = opened?.width ?? 66
         func shown() -> String { streams ? "" : screen.steps.transcript }
 
+        screen.takingBack()
+
+        // 1. Parked folders and boxes that never closed come home first;
+        //    one that can't stops everything before anything is removed.
+        if let stuck = parked.first(where: { if case .stuck = $0.kind { true } else { false } }),
+           case .stuck(let original) = stuck.kind {
+            screen.parkedStarting(1)
+            screen.parkedStuck(
+                stuck.folder,
+                why: "\(SetupScreenWords.tilde(original, home: home)) is there now; rv won't put one over the other",
+                home: home)
+            return SetupOutcome(stdout: shown(), exitCode: ExitStatus.stopped.rawValue, emitted: streams)
+        }
+        let homing = parked.filter { $0.kind != .unknown }
+        if homing.isEmpty == false {
+            screen.parkedStarting(homing.count)
+            for folder in homing {
+                if let why = bringHome(folder, home: env.home, configDirectory: config) {
+                    screen.parkedStuck(folder.folder, why: why, home: home)
+                    return SetupOutcome(stdout: shown(), exitCode: ExitStatus.stopped.rawValue, emitted: streams)
+                }
+            }
+            screen.parkedHome(homing.map { folder in
+                if case .saved(let original) = folder.kind { return original }
+                return folder.folder
+            }, home: home)
+        }
+        screen.parkedUnknown(parked.filter { $0.kind == .unknown }.map(\.folder), home: home)
+
+        // 2. MCP servers `rv mcp add` adopted go back to their apps, so no
+        //    app is left pointing at an rv that is gone.
+        let adopted = plan.items(in: .mcp)
+        if adopted.isEmpty == false {
+            screen.mcpStarting()
+            switch MCPHostSetup.undo(host: nil, servers: nil, configDirectory: config) {
+            case .success:
+                screen.mcpGivenBack(servers: adopted.count, apps: Set(adopted.map(\.label)).count)
+            case .failure(let error):
+                screen.mcpStuck(error.message)
+                return SetupOutcome(stdout: shown(), exitCode: ExitStatus.stopped.rawValue, emitted: streams)
+            }
+        }
+
+        // 3–6. Agents, services, files, the PATH line.
         let first: UninstallPerformed
         do {
             first = try uninstallPerform(
@@ -49,9 +125,11 @@ extension SetupRun {
                 stdout: shown(), stderr: output.stderr + first.leftovers.note, exitCode: output.exitCode,
                 emitted: streams)
         }
-        screen.removed(
-            bin: layout.localBinDirectory, pathLines: first.pathLinesRemoved, keptPathLines: first.pathLinesKept,
-            home: layout.home.rawValue)
+
+        // 7. A second look before it says rv is off.
+        screen.lookingAgain()
+        let left = lookAgain(env: env, layout: layout, files: files)
+        screen.lookedAgain(left)
 
         let kept = UninstallKept.measure(
             configDirectory: layout.configDirectory,
@@ -59,19 +137,21 @@ extension SetupRun {
             storedSecrets: first.leftovers.storedSecrets.count,
             keyStore: keyStoreWords,
             files: files)
-        screen.kept(kept)
+        screen.steps.line()
+        screen.verdict(
+            seconds: Date().timeIntervalSince(startedAt), found: found,
+            purged: purge || kept.rows.isEmpty, clean: left.isEmpty)
+        screen.kept(kept, width: width)
 
         var deleting = purge
         if purge == false, kept.rows.isEmpty == false, let askDelete {
-            screen.steps.line()
             deleting = askDelete()
         }
         var purged = false
         var stderr = ""
-        var exitCode: Int32 = 0
+        var exitCode: Int32 = left.isEmpty ? 0 : EX_UNAVAILABLE
         if deleting, kept.rows.isEmpty == false || purge {
-            if purge == false { screen.steps.line() }
-            screen.steps.begin("Deleting your rv data")
+            screen.steps.begin("Deleting what rv kept")
             var quiet = QuietUninstallPhases()
             let second = try? uninstallPerform(
                 env, removeModels: true, purge: true, servicesStopped: true, appearance: .robot,
@@ -89,8 +169,95 @@ extension SetupRun {
                 exitCode = EX_UNAVAILABLE
             }
         }
-        screen.goodbye(purged: purged, seconds: Date().timeIntervalSince(startedAt), hadKept: kept.rows.isEmpty == false)
+        if purged == false {
+            // What a reinstall reads back: when rv left, and what it gave back.
+            LeftNote.write(
+                LeftNote(
+                    leftAt: Date(), version: ProductVersion.semver, mcpServers: adopted.count,
+                    mcpApps: Set(adopted.map(\.label)).count),
+                configDirectory: layout.configDirectory)
+        }
+
+        // The one-key reason: a person at a terminal only, never an agent.
+        if let askReason {
+            screen.steps.line()
+            let digit = askReason()
+            let sent = digit.map { sendLeaveReason($0, env: env) } ?? false
+            screen.reason(digit, sent: sent)
+        }
+        screen.goodbye(purged: purged)
         return SetupOutcome(stdout: shown(), stderr: stderr, exitCode: exitCode, emitted: streams)
+    }
+
+    /// Brings one parked folder or unclosed box home. nil when it is home;
+    /// otherwise why it can't come home (nothing else has been touched).
+    static func bringHome(_ folder: UninstallParked, home homeDirectory: HomeDirectory, configDirectory: URL) -> String? {
+        let home = homeDirectory.rawValue
+#if os(macOS)
+        switch folder.kind {
+        case .box:
+            let now = Date()
+            guard let box = BoxRun.listings(home: homeDirectory)
+                .first(where: { $0.project == folder.folder })
+            else { return nil }
+            if case .failed(let why) = BoxCloseRun.close(box, now: now, configDirectory: configDirectory) {
+                return "its box didn't close (\(why))"
+            }
+            return nil
+        case .saved(let original):
+            return WorkspaceHosts.putBack(saved: folder.folder, original: original, home: home)
+                ? nil : "something is at \(SetupScreenWords.tilde(original, home: home)) now"
+        case .stuck(let original):
+            return "\(SetupScreenWords.tilde(original, home: home)) is there now"
+        case .unknown:
+            return nil
+        }
+#else
+        return nil
+#endif
+    }
+
+    /// What is still running or wired in after an uninstall, in a
+    /// person's words; empty when nothing is.
+    static func lookAgain(env: SetupEnvironment, layout: OwnedPaths, files: FileOps) -> [String] {
+        var left: [String] = []
+        if let snapshot = try? inspectInstallations(layout: layout, env: env),
+           HookHost.setupSlotOrder.contains(where: { snapshot.state(for: $0) == .wired }) {
+            left.append("an agent's hook")
+        }
+        let services = [evaluateServicePath(layout: layout, supervisor: env.supervisor), layout.judgeLaunchAgent,
+                        layout.custodianLaunchAgent, keeperLaunchAgent(layout), AgentWatch.plistPath(layout: layout)]
+        if services.contains(where: { files.fileExists($0) }) { left.append("a service file") }
+        if files.fileExists(layout.localRv) || files.fileExists(layout.localRvd) { left.append("rv's binaries") }
+#if os(macOS)
+        if let pids = runningRVDaemonPIDs(), pids.contains(where: { $0 != getpid() }) {
+            // rvd exits once launchd lets go of it; give it a moment.
+            var still = true
+            for _ in 0..<20 where still {
+                usleep(100_000)
+                still = runningRVDaemonPIDs()?.contains(where: { $0 != getpid() }) ?? false
+            }
+            if still { left.append("rvd") }
+        }
+#endif
+        return left
+    }
+
+    /// Sends the digit only, and only when analytics is on.
+    static func sendLeaveReason(_ digit: Int, env: SetupEnvironment) -> Bool {
+        var environment = CLIProcess.environment()
+        environment["HOME"] = env.home.rawValue
+        guard let coordinator = AnalyticsBootstrap.makeLive(productVersion: ProductVersion.semver, environment: environment)
+        else { return false }
+        let result = Locked(false)
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            let sent = await coordinator.captureLeaveReason(digit)
+            result.withLock { $0 = sent }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + 5)
+        return result.value
     }
 
     /// Where rv's stored key values live, in the words a person knows.

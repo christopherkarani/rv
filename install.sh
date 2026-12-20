@@ -80,9 +80,10 @@ ink_set() {
     eval "$1_amber=\$(printf '\\033[1;33m')"
     eval "$1_red=\$(printf '\\033[1;31m')"
     eval "$1_bold=\$(printf '\\033[1m')"
+    eval "$1_badge=\$(printf '\\033[1;7m')"
     eval "$1_reset=\$(printf '\\033[0m')"
   else
-    eval "$1_grey= $1_blue= $1_green= $1_amber= $1_red= $1_bold= $1_reset="
+    eval "$1_grey= $1_blue= $1_green= $1_amber= $1_red= $1_bold= $1_badge= $1_reset="
   fi
 }
 
@@ -116,7 +117,7 @@ if [ "$colour_ok" = 1 ] && [ -t 2 ]; then
 fi
 ink_set o "$out_colour"
 ink_set e "$err_colour"
-o_grey=${o_grey-} o_blue=${o_blue-} o_green=${o_green-} o_amber=${o_amber-} o_red=${o_red-} o_bold=${o_bold-} o_reset=${o_reset-}
+o_grey=${o_grey-} o_blue=${o_blue-} o_green=${o_green-} o_amber=${o_amber-} o_red=${o_red-} o_bold=${o_bold-} o_badge=${o_badge-} o_reset=${o_reset-}
 e_grey=${e_grey-} e_blue=${e_blue-} e_green=${e_green-} e_amber=${e_amber-} e_red=${e_red-} e_bold=${e_bold-} e_reset=${e_reset-}
 
 # A pause from InkSteps (seconds), only with motion.
@@ -182,7 +183,8 @@ say() {
 
 # A grey detail line under a step, indented two spaces.
 say_detail() {
-  say "  $o_grey$1$o_reset"
+  dirty=1
+  say "$lead  $o_grey$1$o_reset"
 }
 
 # One spinner at a time. The work runs in this shell; the spinner is a
@@ -191,6 +193,13 @@ say_detail() {
 # (download progress), rewritten by the work.
 spin_pid=""
 spin_note=""
+# The bold look (fresh installs): steps indent two, the guard's spinner
+# carries a bar, and a finished step's words sit in a 24-wide column. Any
+# line install.sh can't count (a warning) makes the screen "dirty": rv
+# then leaves the lines above its own alone.
+bold=0
+lead=""
+dirty=0
 step_open=0
 step_t0=0
 step_text=""
@@ -217,9 +226,15 @@ step_begin() {
       esac
       note=""
       if [ -n "$spin_note" ] && [ -s "$spin_note" ]; then
-        note=" $o_grey$(cat "$spin_note" 2>/dev/null)$o_reset"
+        note="$(cat "$spin_note" 2>/dev/null)"
       fi
-      printf '\r\033[2K%s%s%s %s%s…%s%s' "$o_blue" "$frame" "$o_reset" "$step_text" "$o_grey" "$o_reset" "$note"
+      if [ "$bold" = 1 ] && [ -n "$note" ]; then
+        # The bar draws its own colours.
+        printf '\r\033[2K%s%s%s%s %-20s%s' "$lead" "$o_blue" "$frame" "$o_reset" "$step_text" "$note"
+      else
+        [ -z "$note" ] || note=" $o_grey$note$o_reset"
+        printf '\r\033[2K%s%s%s%s %s%s…%s%s' "$lead" "$o_blue" "$frame" "$o_reset" "$step_text" "$o_grey" "$o_reset" "$note"
+      fi
       frame_index=$((frame_index + 1))
       sleep 0.08
     done
@@ -277,12 +292,16 @@ step_done() {
   step_hold "$worked"
   spin_stop
   done_tail=" $o_grey${2:+$2 }$(timing "$worked")$o_reset"
+  done_words="$1"
+  if [ "$bold" = 1 ]; then
+    done_words="$(printf '%-23s' "$1")"
+  fi
   if [ "$motion" = 1 ]; then
-    printf '%s✓%s %s%s' "$o_grey" "$o_reset" "$1" "$done_tail"
+    printf '%s%s✓%s %s%s' "$lead" "$o_grey" "$o_reset" "$done_words" "$done_tail"
     sleep 0.07
     printf '\r\033[2K'
   fi
-  printf '%s✓%s %s%s\n' "$o_green" "$o_reset" "$1" "$done_tail"
+  printf '%s%s✓%s %s%s\n' "$lead" "$o_green" "$o_reset" "$done_words" "$done_tail"
   step_open=0
   flush_held
   pause 0.14
@@ -293,7 +312,8 @@ step_watch() {
   worked="$(step_worked)"
   step_hold "$worked"
   spin_stop
-  printf '%s◐%s %s\n' "$o_amber" "$o_reset" "$1"
+  printf '%s%s◐%s %s\n' "$lead" "$o_amber" "$o_reset" "$1"
+  dirty=1
   step_open=0
   flush_held
   pause 0.14
@@ -312,7 +332,8 @@ detail_later() {
 # warn TEXT [DETAIL...]: `◐ TEXT` on stderr, grey details under it. Inside a
 # step it waits for the step's own line.
 warn() {
-  warned="$e_amber◐$e_reset $1
+  dirty=1
+  warned="$lead$e_amber◐$e_reset $1
 "
   shift
   for warn_detail in "$@"; do
@@ -337,7 +358,7 @@ fail() {
   fi
   # What the step held (a warning it met on the way) came first.
   flush_held
-  printf '%s✕%s %s\n' "$e_red" "$e_reset" "$1" >&2
+  printf '%s%s✕%s %s\n' "$lead" "$e_red" "$e_reset" "$1" >&2
   shift
   for fail_detail in "$@"; do
     printf '  %s%s%s\n' "$e_grey" "$fail_detail" "$e_reset" >&2
@@ -512,6 +533,10 @@ cleanup() {
 
 on_exit() {
   spin_stop || :
+  if [ -n "${box_pid:-}" ]; then
+    kill "$box_pid" 2>/dev/null || :
+  fi
+  [ -z "${box_state:-}" ] || rm -rf "$box_state" || :
   [ -z "$spin_note" ] || rm -f "$spin_note" || :
   cleanup || :
 }
@@ -548,11 +573,27 @@ normalize_size() {
 # `21 of 38 MB` after the download spinner, from real bytes.
 progress_update() {
   [ -n "$spin_pid" ] || return 0
-  if [ "$progress_total" -gt 0 ]; then
+  if [ "$bold" = 1 ] && [ "$progress_total" -gt 0 ]; then
+    spin_say "$(progress_bar "$progress_have" "$progress_total")"
+  elif [ "$progress_total" -gt 0 ]; then
     spin_say "$(megabytes "$progress_have") of $(megabytes "$progress_total") MB"
   elif [ "$progress_have" -gt 0 ]; then
     spin_say "$(megabytes "$progress_have") MB"
   fi
+}
+
+# `▇▇▇▇░░░░░░░░  4 of 9 MB`: twelve cells, the filled ones blue.
+progress_bar() {
+  bar_filled=$(($1 * 12 / $2))
+  [ "$bar_filled" -le 12 ] || bar_filled=12
+  bar_on=""
+  bar_off=""
+  bar_cell=0
+  while [ "$bar_cell" -lt 12 ]; do
+    if [ "$bar_cell" -lt "$bar_filled" ]; then bar_on="$bar_on▇"; else bar_off="$bar_off░"; fi
+    bar_cell=$((bar_cell + 1))
+  done
+  printf '%s%s%s%s%s  %s of %s MB%s' "$o_blue" "$bar_on" "$o_grey" "$bar_off" "" "$(megabytes "$1")" "$(megabytes "$2")" "$o_reset"
 }
 
 # ✕ for a download that stopped: nothing on this machine changed yet.
@@ -869,13 +910,16 @@ fetch_swift_libs() {
   refuse_unchecked "failed to unpack $name"
 }
 
-# Judge weights are wanted on macOS curl installs: not for local stages
+# Judge weights (614 MB) are opt-in: the judge is off until `rv auto`
+# turns it on, and `rv auto` fetches them itself. RV_INSTALL_MODELS=1 asks
+# for them here, on macOS curl installs only: not for local stages
 # (RV_INSTALL_BIN: tests/offline), not with RV_INSTALL_NO_MODELS=1, and not
 # when a bundle is already installed.
 models_dest="$HOME/.config/rv/models/$models_bundle"
 models_wanted() {
   [ "$os" = "Darwin" ] || return 1
   [ -z "${RV_INSTALL_BIN:-}" ] || return 1
+  [ "${RV_INSTALL_MODELS:-}" = "1" ] || return 1
   [ "${RV_INSTALL_NO_MODELS:-}" != "1" ] || return 1
   # A partial bundle does not count as installed: rv selects any bundle dir
   # that is there and sends judged calls to review until it loads, so
@@ -1513,8 +1557,50 @@ version_of() {
   rm -f "$version_out"
 }
 
+# The width rv's header uses: the terminal's, at most 66.
+header_width() {
+  header_cols=0
+  if [ "$tty_out" = 1 ] && command -v tput >/dev/null 2>&1; then
+    header_cols="$(tput cols 2>/dev/null || printf 0)"
+  fi
+  case "$header_cols" in ''|*[!0-9]*) header_cols=0 ;; esac
+  if [ "$header_cols" -le 0 ]; then
+    printf '66'
+  elif [ "$header_cols" -lt 42 ]; then
+    printf '40'
+  elif [ "$header_cols" -gt 68 ]; then
+    printf '66'
+  else
+    printf '%s' "$((header_cols - 2))"
+  fi
+}
+
+# The bold header (fresh install): ` rv   install  0.4.0` and the machine
+# pushed to the right, the look rv's own screens open with (Ink.header).
+# rv rewrites this line with its ON pill once the guard is proven.
+print_bold_header() {
+  if [ -n "$o_badge" ]; then
+    head_left="$o_badge rv $o_reset  ${o_bold}install$o_reset${new_version:+  $o_grey$new_version$o_reset}"
+    head_seen=13
+    [ -z "$new_version" ] || head_seen=$((head_seen + 2 + ${#new_version}))
+    # Counted with "·" as one character, whatever the shell's locale.
+    head_plain="$(printf '%s' "$platform" | sed 's/·/./g')"
+    head_gap=$(($(header_width) - head_seen - ${#head_plain}))
+    [ "$head_gap" -ge 2 ] || head_gap=2
+    printf '%s%*s%s%s%s\n' "$head_left" "$head_gap" "" "$o_grey" "$platform" "$o_reset"
+  else
+    printf 'rv install%s · %s\n' "${new_version:+ · $new_version}" "$platform"
+  fi
+  pause 0.11
+  say ""
+}
+
 # The one grey line every run starts with.
 print_header() {
+  if [ "$bold" = 1 ]; then
+    print_bold_header
+    return 0
+  fi
   case "$install_kind" in
     repair) header="rv $new_version is already installed · checking it instead" ;;
     upgrade) header="rv $old_version → $new_version · $platform" ;;
@@ -1528,7 +1614,11 @@ print_header() {
 # Step 1: SHA256SUMS (and its signature), then every asset, each checked
 # against SHA256SUMS as it lands and before anything is unpacked.
 download_release() {
-  step_begin "Downloading $(release_label)"
+  if [ "$bold" = 1 ]; then
+    step_begin "Getting the guard"
+  else
+    step_begin "Downloading $(release_label)"
+  fi
   fetch_checksums
   verify_checksums_signature
 
@@ -1563,6 +1653,10 @@ download_release() {
   fi
 
   progress_total=$((size_rv + size_cli + size_rvd + size_host + size_packs + size_local + size_span + size_claim + size_judge + size_microvm + size_relay + size_macvm + size_macvm_agent + size_approvals))
+  if [ "$box_later" = 1 ]; then
+    # Box parts come after the verdict (box_parts_start), not with the guard.
+    progress_total=$((progress_total - size_claim - size_microvm - size_relay - size_macvm - size_macvm_agent))
+  fi
   size_isolation=0
   size_swiftlibs=0
   size_custodian=0
@@ -1593,7 +1687,7 @@ download_release() {
     download_release_asset "$tmp_fetch" "libswiftCompatibilitySpan.dylib" "$size_span"
     chmod 755 "$tmp_fetch/libswiftCompatibilitySpan.dylib"
   fi
-  if [ "$os" = "Darwin" ] && [ "$size_claim" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ "$size_claim" -gt 0 ]; then
     download_release_asset "$tmp_fetch" "rv-pty-claim-$target" "$size_claim" "rv-pty-claim"
     chmod 755 "$tmp_fetch/rv-pty-claim"
   fi
@@ -1601,12 +1695,12 @@ download_release() {
     download_release_asset "$tmp_fetch" "rv-judge-$target" "$size_judge" "rv-judge"
     chmod 755 "$tmp_fetch/rv-judge"
   fi
-  if [ "$os" = "Darwin" ] && [ "$size_microvm" -gt 0 ] && [ "$size_relay" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ "$size_microvm" -gt 0 ] && [ "$size_relay" -gt 0 ]; then
     download_release_asset "$tmp_fetch" "rv-microvm-$target" "$size_microvm" "rv-microvm"
     download_release_asset "$tmp_fetch" "rv-guest-relay-$target" "$size_relay" "rv-guest-relay"
     chmod 755 "$tmp_fetch/rv-microvm" "$tmp_fetch/rv-guest-relay"
   fi
-  if [ "$os" = "Darwin" ] && [ "$size_macvm" -gt 0 ] && [ "$size_macvm_agent" -gt 0 ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ "$size_macvm" -gt 0 ] && [ "$size_macvm_agent" -gt 0 ]; then
     download_release_asset "$tmp_fetch" "rv-macvm-$target" "$size_macvm" "rv-macvm"
     download_release_asset "$tmp_fetch" "rv-macvm-agent-$target" "$size_macvm_agent" "rv-macvm-agent"
     chmod 755 "$tmp_fetch/rv-macvm" "$tmp_fetch/rv-macvm-agent"
@@ -1632,7 +1726,9 @@ download_release() {
   # Judge weights ride the same step. Best-effort: any failure warns and
   # the install continues packs-only.
   fetch_model_bundle
-  step_done "Downloaded $(release_label)" "$(megabytes "$progress_base") MB"
+  guard_bytes=$progress_base
+  # The bold look keeps one step open through the check and the copy.
+  [ "$bold" = 1 ] || step_done "Downloaded $(release_label)" "$(megabytes "$progress_base") MB"
 }
 
 # Refusals any stage gets before it is copied in, downloaded or local.
@@ -1655,7 +1751,7 @@ check_stage() {
 # SHA256SUMS once more right before staging; on macOS every file must also
 # carry rv's notarized Developer ID signature (verify_release_signatures).
 check_release() {
-  step_begin "Checking the signature"
+  [ "$bold" = 1 ] || step_begin "Checking the signature"
   src="$tmp_fetch"
   [ -x "$src/rv" ] && [ -x "$src/rv-cli" ] && [ -x "$src/rvd" ] && [ -x "$src/rv-workspace-host" ] || {
     refuse_unchecked "download did not produce executable rv, rv-cli, rvd, and rv-workspace-host"
@@ -1672,6 +1768,16 @@ EOF
       rv rv-cli rvd rv-workspace-host rv-hook-local rv-pty-claim rv-judge rv-microvm rv-macvm rv-macvm-agent RVApprovals.app
   fi
   check_stage
+  if [ "$bold" = 1 ]; then
+    if [ "$os" = "Darwin" ]; then
+      if [ "$release_unsigned" = 1 ]; then guard_words="not code-signed"; else guard_words="signed by Rykan, notarized"; fi
+    elif [ -z "$sums_file" ]; then
+      guard_words="checksums skipped"
+    else
+      guard_words="matched the release checksums"
+    fi
+    return 0
+  fi
   if [ "$os" = "Darwin" ]; then
     if [ "$release_unsigned" = 1 ]; then
       step_watch "$(release_label) isn't code-signed; installing it anyway"
@@ -1879,6 +1985,14 @@ restore_previous() {
 
 # Step 4.
 install_step() {
+  if [ "$bold" = 1 ]; then
+    # One step from download to placed (bold pass B13): a local stage
+    # starts it here, a download already did.
+    [ "$step_open" = 1 ] || step_begin "Getting the guard"
+    install_binaries
+    step_done "Got the guard" "$(megabytes "$guard_bytes") MB · $guard_words"
+    return 0
+  fi
   if [ "$install_kind" = "upgrade" ]; then
     step_begin "Swapping in $new_version"
     keep_aside || {
@@ -1935,7 +2049,7 @@ install_binaries() {
   fi
   # Optional: older stages and the Darwin install fixtures omit it. A present
   # helper must land next to rv-workspace-host or contained PTY launches fail closed.
-  if [ "$os" = "Darwin" ] && [ -x "$src/rv-pty-claim" ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ -x "$src/rv-pty-claim" ]; then
     tmp_claim="$bin/.rv-pty-claim.installing"
     rm -f "$tmp_claim"
     cp "$src/rv-pty-claim" "$tmp_claim"
@@ -1996,7 +2110,7 @@ install_binaries() {
   fi
   # Optional pair: rv-microvm installs rv-guest-relay into each guest from
   # beside itself. rv-guest-relay is a Linux binary and carries no signature.
-  if [ "$os" = "Darwin" ] && [ -x "$src/rv-microvm" ] && [ -x "$src/rv-guest-relay" ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ -x "$src/rv-microvm" ] && [ -x "$src/rv-guest-relay" ]; then
     for helper in rv-microvm rv-guest-relay; do
       rm -f "$bin/.$helper.installing"
       cp "$src/$helper" "$bin/.$helper.installing"
@@ -2006,7 +2120,7 @@ install_binaries() {
     done
   fi
   # Optional pair: `rv-macvm prepare` installs rv-macvm-agent from beside itself.
-  if [ "$os" = "Darwin" ] && [ -x "$src/rv-macvm" ] && [ -x "$src/rv-macvm-agent" ]; then
+  if [ "$os" = "Darwin" ] && [ "$box_later" = 0 ] && [ -x "$src/rv-macvm" ] && [ -x "$src/rv-macvm-agent" ]; then
     for helper in rv-macvm rv-macvm-agent; do
       rm -f "$bin/.$helper.installing"
       cp "$src/$helper" "$bin/.$helper.installing"
@@ -2068,16 +2182,133 @@ install_binaries() {
   tmp_rvd=""
 }
 
+# --- box parts ------------------------------------------------------------------
+# Bold pass B2: the guard comes first; what only rv's boxes need comes after
+# the verdict. The parts download (or, from a local stage, copy) in the
+# background while rv proves the guard; rv shows their bar
+# (RV_INSTALL_BOX_PARTS=<dir>: `progress` holds "<bytes> <total>", `status`
+# appears at the end as "ok <bytes> <ms>" or "failed"). Each part is checked
+# against SHA256SUMS and its signature like the guard, then staged beside
+# its place and renamed in. install.sh waits for the job after rv setup.
+box_parts="rv-pty-claim rv-microvm rv-guest-relay rv-macvm rv-macvm-agent"
+box_later=0
+box_state=""
+box_pid=""
+box_total=0
+
+box_parts_start() {
+  [ "$box_later" = 1 ] || return 0
+  box_state="$(mktemp -d "${TMPDIR:-/tmp}/rv-box-parts.XXXXXX" 2>/dev/null)" || { box_state=""; return 0; }
+  if [ -n "$sums_file" ] && [ -f "$sums_file" ]; then
+    cp "$sums_file" "$box_state/SHA256SUMS" 2>/dev/null || :
+  fi
+  box_total=0
+  if [ -z "${RV_INSTALL_BIN:-}" ]; then
+    box_total=$((size_claim + size_microvm + size_relay + size_macvm + size_macvm_agent))
+  else
+    for box_part in $box_parts; do
+      box_total=$((box_total + $(bytes_of "$src/$box_part")))
+    done
+  fi
+  printf '0 %s\n' "$box_total" > "$box_state/progress"
+  (
+    trap - EXIT INT TERM
+    if ( box_parts_job ) > "$box_state/log" 2>&1 < /dev/null; then
+      :
+    else
+      printf 'failed\n' > "$box_state/status.next" && mv -f "$box_state/status.next" "$box_state/status"
+    fi
+  ) &
+  box_pid=$!
+}
+
+# The background job. It runs in its own subshell: no spinner, no
+# terminal, and the guard's download directory is already gone.
+box_parts_job() {
+  motion=0
+  spin_pid=""
+  tmp_fetch=""
+  box_started="$(now_ms)"
+  guard_unsigned=$release_unsigned
+  progress_update() {
+    printf '%s %s\n' "$progress_have" "$progress_total" > "$box_state/progress.next" \
+      && mv -f "$box_state/progress.next" "$box_state/progress"
+  }
+  progress_base=0
+  progress_have=0
+  progress_total=$box_total
+  if [ -z "${RV_INSTALL_BIN:-}" ]; then
+    sums_file=""
+    [ ! -f "$box_state/SHA256SUMS" ] || sums_file="$box_state/SHA256SUMS"
+    if [ -z "$sums_file" ] && [ "${RV_INSTALL_SKIP_CHECKSUMS:-}" != "1" ]; then
+      exit 1
+    fi
+    part_src="$box_state/download"
+    mkdir -p "$part_src"
+    if [ "$size_claim" -gt 0 ]; then
+      download_release_asset "$part_src" "rv-pty-claim-$target" "$size_claim" "rv-pty-claim"
+    fi
+    if [ "$size_microvm" -gt 0 ] && [ "$size_relay" -gt 0 ]; then
+      download_release_asset "$part_src" "rv-microvm-$target" "$size_microvm" "rv-microvm"
+      download_release_asset "$part_src" "rv-guest-relay-$target" "$size_relay" "rv-guest-relay"
+    fi
+    if [ "$size_macvm" -gt 0 ] && [ "$size_macvm_agent" -gt 0 ]; then
+      download_release_asset "$part_src" "rv-macvm-$target" "$size_macvm" "rv-macvm"
+      download_release_asset "$part_src" "rv-macvm-agent-$target" "$size_macvm_agent" "rv-macvm-agent"
+    fi
+    for box_part in $box_parts; do
+      [ ! -f "$part_src/$box_part" ] || chmod 755 "$part_src/$box_part"
+    done
+    # rv-guest-relay is a Linux binary and carries no signature.
+    verify_release_signatures "$part_src" rv-pty-claim rv-microvm rv-macvm rv-macvm-agent
+    # Never a mix: box parts signed differently from the guard don't land.
+    [ "$release_unsigned" = "$guard_unsigned" ] || exit 1
+  else
+    part_src="$src"
+  fi
+  box_placed=0
+  for box_part in $box_parts; do
+    case "$box_part" in
+      rv-microvm|rv-guest-relay) [ -x "$part_src/rv-microvm" ] && [ -x "$part_src/rv-guest-relay" ] || continue ;;
+      rv-macvm|rv-macvm-agent) [ -x "$part_src/rv-macvm" ] && [ -x "$part_src/rv-macvm-agent" ] || continue ;;
+      *) [ -x "$part_src/$box_part" ] || continue ;;
+    esac
+    rm -f "$bin/.$box_part.installing"
+    cp "$part_src/$box_part" "$bin/.$box_part.installing"
+    chmod 755 "$bin/.$box_part.installing"
+    rm -f "$bin/$box_part"
+    mv -f "$bin/.$box_part.installing" "$bin/$box_part"
+    box_placed=$((box_placed + $(bytes_of "$bin/$box_part")))
+    if [ -n "${RV_INSTALL_BIN:-}" ]; then
+      progress_have=$box_placed
+      progress_update
+    fi
+  done
+  rm -rf "$box_state/download"
+  printf 'ok %s %s\n' "$box_placed" "$(($(now_ms) - box_started))" > "$box_state/status.next"
+  mv -f "$box_state/status.next" "$box_state/status"
+}
+
+# After rv setup: the parts finish landing before the installer ends.
+box_parts_wait() {
+  [ -n "$box_pid" ] || return 0
+  wait "$box_pid" 2>/dev/null || :
+  box_pid=""
+  [ -z "$box_state" ] || rm -rf "$box_state"
+  box_state=""
+}
+
 # Step 5: rv on PATH. When $bin is not on PATH, one line goes into the login
 # shell's own file, tagged so `rv uninstall` can take out exactly that line.
 # Never twice; RV_INSTALL_NO_PATH=1 skips it.
 path_marker="# added by rv installer"
 path_line='export PATH="$HOME/.local/bin:$PATH"'
 
+path_added=0
 path_by_hand() {
-  say "$o_amber◐$o_reset rv isn't on your PATH yet"
+  say "$lead$o_amber◐$o_reset rv isn't on your PATH yet"
   say_detail "$1"
-  say "  $o_blue$path_line$o_reset"
+  say "$lead  $o_blue$path_line$o_reset"
 }
 
 add_to_path() {
@@ -2114,15 +2345,19 @@ add_to_path() {
       path_written=1
     fi
   fi
-  if [ "$path_written" = 1 ]; then
+  if [ "$path_written" = 1 ] && [ "$bold" = 1 ]; then
+    # rv's one next step says to open a new tab (RV_INSTALL_PATH_ADDED).
+    path_added=1
+  elif [ "$path_written" = 1 ]; then
     say_detail "added it to PATH in $(tilde "$rc")"
   else
     path_by_hand "$(tilde "$rc") is read-only; add this line to your shell file:"
   fi
 }
 
-# Setup said rvd did not answer: the old version goes back, and its own
-# setup restarts the old rvd (its output is not this run's story).
+# Setup said rvd did not answer (75) or let the test stop through (70): the
+# old version goes back, and its own setup restarts the old rvd (its output
+# is not this run's story).
 put_back_previous() {
   step_begin "Putting $old_version back"
   if restore_previous && RV_FROM_INSTALL=rollback "$bin/rv" "$@" > /dev/null; then
@@ -2160,7 +2395,20 @@ finish_install() {
       RV_FROM_INSTALL=repair RV_INSTALL_STARTED_AT="$install_started_at" "$bin/rv" "$@" || setup_status=$?
       ;;
     *)
-      RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT="$install_started_at" "$bin/rv" "$@" || setup_status=$?
+      if [ "$bold" = 1 ]; then
+        # Header, blank line, the guard's step: rv rewrites the header with
+        # its ON pill and folds the guard's step into its verdict, unless
+        # something above can't be counted (RV_INSTALL_PAINTED=0,0).
+        painted="3,1"
+        [ "$dirty" = 0 ] || painted="0,0"
+        RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT="$install_started_at" RV_INSTALL_PAINTED="$painted" \
+          RV_INSTALL_NEW_VERSION="$new_version" RV_INSTALL_PLATFORM="$platform" \
+          RV_INSTALL_PATH_ADDED="$path_added" RV_INSTALL_BOX_PARTS="$box_state" \
+          "$bin/rv" "$@" || setup_status=$?
+        box_parts_wait
+      else
+        RV_FROM_INSTALL=1 RV_INSTALL_STARTED_AT="$install_started_at" "$bin/rv" "$@" || setup_status=$?
+      fi
       ;;
   esac
   if [ "$setup_status" = 0 ]; then
@@ -2169,7 +2417,10 @@ finish_install() {
     fi
     exit 0
   fi
-  if [ "$setup_status" = 75 ] && [ "$install_kind" = "upgrade" ]; then
+  # 75: the new rvd did not answer. 70: it answered but let the test stop
+  # through. Either way the new version is not guarding, so the old one
+  # goes back (never switch on a fail).
+  if [ "$install_kind" = "upgrade" ] && { [ "$setup_status" = 75 ] || [ "$setup_status" = 70 ]; }; then
     put_back_previous "$@"
   fi
   exit "$setup_status"
@@ -2203,22 +2454,43 @@ if [ -n "$old_version" ] && [ -n "$new_version" ]; then
   fi
 fi
 
-print_header
+# Fresh installs get the bold look (RV_INSTALL_PLAIN=1 keeps the old one).
+if [ "$install_kind" = "fresh" ] && [ "${RV_INSTALL_PLAIN:-}" != "1" ]; then
+  bold=1
+  lead="  "
+  [ "$os" != "Darwin" ] || box_later=1
+fi
+guard_bytes=0
+guard_words="local build"
+
+# Above the header: rv counts the rows it may rewrite from the header down.
 if [ -n "${RV_INSTALL_TRUST_MANIFEST+set}" ]; then
   warn "RV_INSTALL_TRUST_MANIFEST is set: the trust-manifest check uses test override path $trust_manifest, not the path hooks read"
 fi
+dirty=0
+print_header
 
 if [ "$install_kind" != "repair" ]; then
   if [ -z "${RV_INSTALL_BIN:-}" ]; then
     download_release
     check_release
   else
+    [ "$bold" = 0 ] || step_begin "Getting the guard"
     check_stage
+    for guard_part in "$src"/*; do
+      case "$(basename "$guard_part")" in
+        rv-pty-claim|rv-microvm|rv-guest-relay|rv-macvm|rv-macvm-agent)
+          [ "$box_later" = 0 ] || continue
+          ;;
+      esac
+      [ ! -f "$guard_part" ] || guard_bytes=$((guard_bytes + $(bytes_of "$guard_part")))
+    done
   fi
   if [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ]; then
     stop_idle_box_helpers
   fi
   install_step
+  box_parts_start
 fi
 add_to_path
 finish_install

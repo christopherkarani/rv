@@ -72,6 +72,12 @@ struct SetupEnvironment {
     /// Setup's test stop (`SetupProof`): asks rvd about `rm -rf ~`, never
     /// runs it. Nil skips the step (no rvd this run manages, tests).
     var proof: (() -> SetupProofOutcome)? = nil
+    /// Keys and MCP servers a fresh install found (`SetupFound`), said as
+    /// lines with their commands, never asked. Default none (tests).
+    var found: () -> SetupFound = { .none }
+    /// How many things rv put on this Mac (`TakeBackPlan`), for the
+    /// promise a fresh install ends with. Default nil: no line (tests).
+    var takeBackCount: () -> Int? = { nil }
     /// `ZDOTDIR` and `XDG_CONFIG_HOME`, where install.sh put its PATH line
     /// (`InstallerPathLine`). Default none: `~/.zshrc`, `~/.config`.
     var shellEnvironment: [String: String] = [:]

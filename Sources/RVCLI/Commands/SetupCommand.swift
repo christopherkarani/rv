@@ -102,6 +102,7 @@ struct Setup: AsyncParsableCommand {
             plain: plain,
             noColor: noColor
         )
+        let fromInstall = SetupCeremonyKind.fromInstallEnvironment() != .setup
         let outcome = await setupOutcome(
             intent: SetupIntent(
                 kind: .install,
@@ -115,13 +116,15 @@ struct Setup: AsyncParsableCommand {
             ),
             clock: LiveSetupCeremonyClock(),
             write: CeremonyCLI.stdoutWriter(),
-            mcpHint: Setup.liveMCPHint
+            mcpHint: fromInstall ? { _ in nil } : Setup.liveMCPHint
         )
-        // At a terminal, a good setup ends with the keys step: the keys
+        // At a terminal, a good `rv setup` ends with the keys step: the keys
         // agents can read, by name, and one question. Robot and piped
-        // output, and an agent's run, never see it (`KeysGate`).
-        if outcome.exitCode == 0, json == false, robot == false, case .pretty(let palette) = resolved.appearance,
-            let home = CLIProcess.home()
+        // output, and an agent's run, never see it (`KeysGate`). An
+        // install asks nothing (bold pass B3): its screen ends on a
+        // `Found` line with `rv setup keys` instead.
+        if outcome.exitCode == 0, json == false, robot == false, fromInstall == false,
+            case .pretty(let palette) = resolved.appearance, let home = CLIProcess.home()
         {
             CeremonyCLI.write(outcome)
             _ = await SetupKeysRun.run(

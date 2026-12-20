@@ -76,7 +76,7 @@ struct UninstallKept: Equatable, Sendable {
             restBytes = restBytes.flatMap { total in size.map { total + $0 } }
         }
         if anyRest {
-            rows.append(Row(label: "the rest", detail: "settings, audit log, caches", bytes: restBytes))
+            rows.append(Row(label: "rules and log", detail: "settings, decision log, audit log", bytes: restBytes))
         }
         return UninstallKept(rows: rows)
     }
@@ -132,88 +132,5 @@ struct DirectorySizer {
             total += (item[.size] as? NSNumber)?.int64Value ?? 0
         }
         return total
-    }
-}
-
-/// `rv uninstall`'s screen (mockup sections uninstall and purge): each
-/// removal a step with its time, what rv kept with sizes, one question, and
-/// an honest last line. No shimmer: leaving is not celebrated.
-struct UninstallScreen: UninstallPhases {
-    var steps: InkSteps
-    var ink: Ink { steps.ink }
-
-    static let minimumNs: UInt64 = 600_000_000
-
-    mutating func agentsStarting() {
-        steps.begin("Taking rv off your agents")
-    }
-
-    mutating func agentsEnded(_ removed: Set<HookHost>?) {
-        guard let removed else {
-            steps.finish(minimum: Self.minimumNs) { _ in .stopped("Couldn't take rv off your agents") }
-            return
-        }
-        let words = removed.isEmpty
-            ? "No agent had rv's hook"
-            : "Took rv off \(SetupScreenWords.commaNames(Array(removed)))"
-        steps.finish(minimum: Self.minimumNs) { .done(words, detail: Ink.worthTiming($0)) }
-    }
-
-    mutating func serviceStarting() {
-        steps.begin("Stopping rvd")
-    }
-
-    mutating func serviceEnded(judge: Bool?) {
-        guard let judge else {
-            steps.finish(minimum: Self.minimumNs) { _ in .stopped("Couldn't stop rvd") }
-            return
-        }
-        let words = judge ? "Stopped rvd and the judge" : "Stopped rvd"
-        steps.finish(minimum: Self.minimumNs) { .done(words, detail: Ink.worthTiming($0)) }
-    }
-
-    mutating func removingStarting() {
-        steps.begin("Removing rv")
-    }
-
-    mutating func removed(bin: String, pathLines: [String], keptPathLines: [String], home: String) {
-        let shown = SetupScreenWords.tilde(bin, home: home)
-        steps.finish(minimum: Self.minimumNs) { .done("Removed rv from \(shown)", detail: Ink.worthTiming($0)) }
-        for file in pathLines {
-            steps.detail("and its PATH line in \(SetupScreenWords.tilde(file, home: home))")
-        }
-        for file in keptPathLines {
-            steps.line("\(ink.watched) rv's PATH line is still in \(SetupScreenWords.tilde(file, home: home))")
-            steps.detail("take out the line that ends with \(InstallerPathLine.marker)")
-        }
-    }
-
-    /// A step that failed with the error still to come.
-    mutating func failed() {
-        guard steps.stepOpen else { return }
-        steps.finish(minimum: 0) { _ in .stopped("rv couldn't finish removing itself") }
-    }
-
-    mutating func kept(_ kept: UninstallKept) {
-        guard kept.rows.isEmpty == false else { return }
-        steps.line()
-        steps.line("Kept, in case you come back:")
-        for line in kept.lines(ink: ink) { steps.line(line) }
-    }
-
-    mutating func goodbye(purged: Bool, seconds: Double, hadKept: Bool) {
-        steps.line()
-        if purged {
-            steps.line("\(ink.done) rv is gone, with everything it kept.\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
-            steps.detail("Your agents run unguarded now.")
-        } else {
-            steps.line("\(ink.done) rv is gone. Your agents run unguarded now.\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
-        }
-        steps.line()
-        if purged == false || hadKept == false {
-            steps.line(ink.hint(
-                "Come back with everything as it was:", command: "curl -fsSL https://rykanv.com/install | sh"))
-        }
-        steps.line(ink.hint("One line on why you left helps:", command: "rykanv.com/bye"))
     }
 }

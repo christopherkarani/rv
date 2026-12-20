@@ -56,6 +56,12 @@ enum SetupScreenWords {
     static let checkMinimumNs: UInt64 = 1_000_000_000
     static let carriedOverMinimumNs: UInt64 = 700_000_000
     static let testStopMinimumNs: UInt64 = 700_000_000
+    static let provingMinimumNs: UInt64 = 600_000_000
+    /// The proof card stays on screen this long so it can be read (B1).
+    static let cardHoldNs: UInt64 = 2_000_000_000
+    static let gettingBoxParts = "Getting box parts"
+    static let proving = "Proving it"
+    static let provingLead = "Proving it. The installer asks, the way an agent would:"
 
     /// `this Mac` on macOS, `this machine` elsewhere.
     static var machine: String {
@@ -81,11 +87,6 @@ enum SetupScreenWords {
     /// `Claude · Codex · Cursor · OpenCode`, by name.
     static func names(_ hosts: [HookHost]) -> String {
         sorted(hosts).map(\.displayName).joined(separator: " · ")
-    }
-
-    /// `Claude, Codex, Cursor, OpenCode`.
-    static func commaNames(_ hosts: [HookHost]) -> String {
-        sorted(hosts).map(\.displayName).joined(separator: ", ")
     }
 
     static func sorted(_ hosts: [HookHost]) -> [HookHost] {
@@ -272,6 +273,14 @@ struct SetupFindings: Equatable, Sendable {
 struct SetupScreen: SetupPhases {
     var steps: InkSteps
     let story: SetupStory
+    /// What install.sh painted before rv took the screen (its header and
+    /// the guard download's step), so the steps fold over that step too
+    /// and the header can take its pill. nil: rv painted everything.
+    var painted: InstallPainted? = nil
+    /// install.sh drew its guard step above rv's first line (in a pipe too).
+    var fromInstaller = false
+    /// The test stop's card facts, for the folded verdict's grey line.
+    var proven: (harm: String?, ms: Int?)? = nil
     /// rv's version, for an upgrade's lines.
     let version: String
     /// The test stop rvd runs, or nil when this run has no rvd to ask.
@@ -285,7 +294,14 @@ struct SetupScreen: SetupPhases {
 
     mutating func serviceStarting() {
         switch story {
-        case .fresh: steps.begin(SetupScreenWords.startingRvd)
+        case .fresh:
+            // Four steps fold into the verdict: the guard install.sh got,
+            // rvd, the agents, the proof (bold pass B1, B2). Without the
+            // installer, three.
+            steps.beginGroup(
+                steps: fromInstaller ? 4 : 3, extraRows: painted?.stepRows ?? 0,
+                secondsAgo: painted?.startedAt.map { Date().timeIntervalSince($0) } ?? 0)
+            steps.begin(SetupScreenWords.startingRvd)
         case .upgrade: steps.begin(SetupScreenWords.restartingRvd)
         case .repair, .check: steps.begin(SetupScreenWords.checking)
         }
@@ -298,9 +314,11 @@ struct SetupScreen: SetupPhases {
             // A check's spinner runs on through the agents.
             guard story.checksAll == false else { return }
             let answering = story.upgradeVersion(version).map { "rvd \($0) is answering" } ?? "rvd is answering"
-            steps.finish(minimum: minimum) { .done(answering, detail: Ink.worthTiming($0)) }
+            let shown = story == .fresh ? SetupScreen.column(answering) : answering
+            steps.finish(minimum: minimum) { .done(shown, detail: Ink.worthTiming($0)) }
             return
         }
+        steps.dropGroup()
         guard failure.rvdDidNotAnswer else {
             steps.finish(minimum: minimum) { _ in .stopped("rvd didn't start") }
             return
@@ -328,6 +346,7 @@ struct SetupScreen: SetupPhases {
 
     /// setup threw after the service step: end whatever spinner is open.
     mutating func failed() {
+        steps.dropGroup()
         guard steps.stepOpen else { return }
         steps.finish(minimum: 0) { _ in .stopped("rv couldn't guard your agents") }
     }
@@ -345,11 +364,9 @@ struct SetupScreen: SetupPhases {
                 steps.detail(SetupScreenWords.guardsWhenInstalled)
             } else {
                 let count = findings.guarded.count
-                steps.finish(minimum: SetupScreenWords.agentsMinimumNs) {
-                    .done("Guarding \(SetupScreenWords.agents(count))", detail: Ink.worthTiming($0))
-                }
-                if findings.guarded.isEmpty == false {
-                    steps.detail(SetupScreenWords.names(findings.guarded))
+                let names = findings.guarded.isEmpty ? nil : SetupScreenWords.names(findings.guarded)
+                steps.finish(minimum: SetupScreenWords.agentsMinimumNs) { _ in
+                    .done(SetupScreen.column("Guarding \(SetupScreenWords.agents(count))"), detail: names)
                 }
             }
         case .upgrade:
@@ -389,6 +406,9 @@ struct SetupScreen: SetupPhases {
     /// `observing`: guard.mode is observe, so rv logs what it would stop
     /// instead of stopping it; the line says so rather than claim a stop.
     mutating func testStop(observing: Bool = false, _ proof: () -> SetupProofOutcome) -> Bool {
+        if story == .fresh, observing == false {
+            return provingIt(proof)
+        }
         steps.begin(SetupScreenWords.testingStop)
         let outcome = proof()
         switch outcome {
@@ -410,6 +430,126 @@ struct SetupScreen: SetupPhases {
             steps.line(ink.hint("", command: "rv doctor"))
             return true
         }
+    }
+
+    /// The install's proof (bold pass B1): the installer asks about
+    /// `rm -rf ~` the way an agent would, and rv's real stop card stays on
+    /// screen for two seconds before it folds into the verdict. Returns
+    /// false when rv let it through (fail closed).
+    mutating func provingIt(_ proof: () -> SetupProofOutcome) -> Bool {
+        steps.begin(SetupScreenWords.proving)
+        let outcome = proof()
+        switch outcome {
+        case .stopped(let harm, let ms):
+            proven = (harm, ms)
+            let lead = steps.margin + ink.detail(SetupScreenWords.provingLead)
+            steps.finish(minimum: SetupScreenWords.provingMinimumNs) { _ in .plain(lead) }
+            steps.line()
+            let margin = steps.margin
+            steps.line(margin + ink.bar(.bad, ink.pill(.stopped) + "  " + ink.name(SetupProof.command)), pause: 260_000_000)
+            steps.line(margin + ink.bar(.bad, harm ?? "rv stops it before it runs"), pause: 160_000_000)
+            let took = ms.map { "stopped in \($0) ms, before it ran" } ?? "stopped before it ran"
+            steps.line(margin + ink.bar(.bad, ink.detail(took + " · nothing was touched")), pause: 0)
+            steps.hold(ns: SetupScreenWords.cardHoldNs)
+            return true
+        case .letThrough:
+            steps.finish(minimum: SetupScreenWords.provingMinimumNs) { _ in
+                .stopped("rv let a test \(SetupProof.command) through")
+            }
+            steps.dropGroup()
+            steps.line()
+            steps.line(ink.hint("", command: "rv doctor"))
+            return false
+        case .noAnswer:
+            steps.finish(minimum: SetupScreenWords.provingMinimumNs) { _ in .watched("Couldn't run the test stop") }
+            steps.dropGroup()
+            steps.line(ink.hint("", command: "rv doctor"))
+            return true
+        }
+    }
+
+    /// `✓ rv is guarding this Mac  4 steps [4.1s]`: the install's steps,
+    /// card and all, fold into one line that shimmers once, with what was
+    /// proven in grey under it; the header takes its ON pill.
+    mutating func freshVerdict(_ findings: SetupFindings) {
+        let what: String
+        if findings.expected == 0 {
+            what = "rv is ready"
+        } else if findings.partial {
+            what = "rv is guarding \(findings.guarded.count) of \(SetupScreenWords.agents(findings.expected))"
+        } else {
+            what = "rv is guarding \(SetupScreenWords.machine)"
+        }
+        var detail: [String] = []
+        if findings.guarded.isEmpty == false { detail.append(SetupScreenWords.agents(findings.guarded.count)) }
+        if let proven {
+            detail.append("stopped a test \(SetupProof.command)" + (proven.ms.map { " in \($0) ms" } ?? "") + ", before it ran")
+        }
+        let notify = "Guarding \(SetupScreenWords.machine)"
+            + (findings.guarded.isEmpty ? "" : " · " + SetupScreenWords.agents(findings.guarded.count))
+        steps.foldGroup(what, detail: detail.isEmpty ? nil : detail.joined(separator: " · "), notify: notify)
+        if let painted, painted.headerRows > 0 {
+            // The fold took install.sh's guard step off the screen too.
+            steps.rewrite(
+                rowsUp: painted.headerRows - painted.stepRows + steps.rowsWritten, painted.header(ink: ink, pill: .on))
+        }
+    }
+
+    /// `✓ Boxes are ready  115 MB · fetched while you read [2.4s]`: the
+    /// box parts install.sh fetched while the guard was proven (B2). Waits
+    /// for its job, at most `limit` seconds.
+    mutating func boxParts(_ parts: InstallBoxParts, limit: Double = 600, poll: () -> Void = { Thread.sleep(forTimeInterval: 0.08) }) {
+        steps.line()
+        steps.beginProgress(SetupScreenWords.gettingBoxParts) { parts.progress() }
+        let started = Date()
+        var status = parts.status()
+        while status == nil, Date().timeIntervalSince(started) < limit {
+            poll()
+            status = parts.status()
+        }
+        let ink = self.ink
+        steps.finish(minimum: SetupScreenWords.provingMinimumNs) { _ in
+            switch status {
+            case .ready(let bytes, let seconds)?:
+                let time = Ink.worthTiming(seconds).map { " " + $0 } ?? ""
+                return .done(
+                    Self.column("Boxes are ready"),
+                    detail: "\(InkSteps.megabytes(bytes)) MB · fetched while you read\(time)")
+            case .failed?:
+                return .watched("Couldn't get the box parts  " + ink.detail("the guard is on; boxes need them"))
+            case nil:
+                return .watched("Box parts are still on their way  " + ink.detail("they land before the installer ends"))
+            }
+        }
+        if case .failed? = status {
+            steps.line(ink.hint("Get them:", command: "curl -fsSL rykanv.com/install | sh"))
+        }
+    }
+
+    /// The end of a fresh install (B2, B3, B14): what was found, each with
+    /// its command, the take-back promise, and exactly one next step.
+    mutating func freshEnd(found: SetupFound, things: Int?, newTab: Bool, findings: SetupFindings) {
+        let manual = SetupScreenWords.sorted(Array(findings.wrote)).compactMap(SetupScreenWords.manualStep)
+        if manual.isEmpty == false {
+            steps.line()
+            for step in manual { steps.line("\(ink.watched) \(step.replacingOccurrences(of: "/hooks", with: ink.command("/hooks")))") }
+        }
+        let lines = found.lines(ink: ink)
+        if lines.isEmpty == false {
+            steps.line()
+            for line in lines { steps.line(steps.margin + line) }
+        }
+        if let things, things > 0 {
+            steps.line()
+            steps.line(steps.margin + ink.detail("rv put \(things == 1 ? "1 thing" : "\(things) things") on \(SetupScreenWords.machine) and can take every one back."))
+        }
+        steps.line()
+        steps.line(ink.hint(newTab ? "Open a new tab, then:" : "Start an agent in its own box:", command: "rv claude"))
+    }
+
+    /// Step words sit in one column so their grey details line up.
+    static func column(_ words: String) -> String {
+        words.count >= 23 ? words : words.padding(toLength: 23, withPad: " ", startingAt: 0)
     }
 
     /// `◆ rv is guarding this Mac [5.4s]`, shimmering once.

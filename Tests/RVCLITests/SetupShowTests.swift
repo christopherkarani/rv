@@ -20,18 +20,25 @@ private func untimed(_ text: String) -> String {
 @Test func setup_pretty_freshInstall_noAgents_saysReadyAndOneNextStep() throws {
     try withTempHome { home, layout, launchctl in
         var environment = env(home: home, launchctl: launchctl)
-        environment.proof = { .stopped }
+        environment.proof = { .stopped() }
         let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
         #expect(outcome.exitCode == 0)
+        // Bold pass B1/B14: the real stop card, the steps folded into one
+        // verdict line (in a pipe they stay and the verdict follows), one
+        // next step.
         #expect(untimed(outcome.stdout) == """
             ✓ rvd is answering
             ✓ No agents on \(SetupScreenWords.machine) yet
               rv guards Claude, Codex, Cursor and 7 more as soon as you install one
-            ✓ Stopped a test rm -rf ~ before it ran
+            Proving it. The installer asks, the way an agent would:
 
-            ◆ rv is ready
+              stopped  rm -rf ~
+              rv stops it before it runs
+              stopped before it ran · nothing was touched
+            ✓ rv is ready  3 steps
+              stopped a test rm -rf ~, before it ran
 
-            > Start Claude in its own box, nothing else to install: rv claude
+            > Start an agent in its own box: rv claude
 
             """)
         #expect(outcome.stdout.contains("\u{001B}") == false)
@@ -44,21 +51,23 @@ private func untimed(_ text: String) -> String {
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: layout.piDirectory, withIntermediateDirectories: true)
         var environment = env(home: home, launchctl: launchctl)
-        environment.proof = { .stopped }
+        environment.proof = { .stopped() }
         let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
         #expect(outcome.exitCode == 0)
         #expect(untimed(outcome.stdout) == """
             ✓ rvd is answering
-            ✓ Guarding 2 agents
-              Grok · Pi
-            ✓ Stopped a test rm -rf ~ before it ran
+            ✓ Guarding 2 agents       Grok · Pi
+            Proving it. The installer asks, the way an agent would:
 
-            ◆ rv is guarding \(SetupScreenWords.machine)
+              stopped  rm -rf ~
+              rv stops it before it runs
+              stopped before it ran · nothing was touched
+            ✓ rv is guarding \(SetupScreenWords.machine)  3 steps
+              2 agents · stopped a test rm -rf ~, before it ran
 
             ◐ Grok asks once: in Grok, type /hooks and reload rv's hook
 
-            > Start Claude in its own box: rv claude
-            > Keep a key away from agents: rv keys add
+            > Start an agent in its own box: rv claude
 
             """)
         #expect(FileManager.default.fileExists(atPath: layout.grokHook))
@@ -72,7 +81,7 @@ private func untimed(_ text: String) -> String {
         environment.serviceAnswers = { false }
         environment.rvdLogTail = { "socket ~/.rv/rvd.sock is in use" }
         nonisolated(unsafe) var proofRan = false
-        environment.proof = { proofRan = true; return .stopped }
+        environment.proof = { proofRan = true; return .stopped() }
         let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
         #expect(outcome.exitCode == 75)
         #expect(untimed(outcome.stdout) == """
@@ -108,7 +117,7 @@ private func untimed(_ text: String) -> String {
         try FileManager.default.createDirectory(atPath: layout.grokDirectory, withIntermediateDirectories: true)
         _ = SetupRun.setup(env(home: home, launchctl: launchctl))
         var environment = env(home: home, launchctl: launchctl)
-        environment.proof = { .stopped }
+        environment.proof = { .stopped() }
         let outcome = SetupRun.setup(
             environment, appearance: .pretty(colorOffPalette), ceremonyKind: .upgrade(from: "0.2.0"))
         let version = ProductVersion.semver
@@ -137,7 +146,7 @@ private func untimed(_ text: String) -> String {
         try Data(#"{"guard":{"mode":"observe"}}"#.utf8).write(to: config)
         var environment = env(home: home, launchctl: launchctl)
         environment.managedEnforce = { _ in false }
-        environment.proof = { .stopped }
+        environment.proof = { .stopped() }
         let outcome = SetupRun.setup(
             environment, appearance: .pretty(colorOffPalette), ceremonyKind: .upgrade(from: "0.3.1"))
         let version = ProductVersion.semver
@@ -266,7 +275,7 @@ private func untimed(_ text: String) -> String {
         let outcome = SetupRun.setup(environment, appearance: .pretty(colorOffPalette), ceremonyKind: .install)
         #expect(outcome.exitCode == 0)
         #expect(lines(outcome.stdout).contains("◐ Couldn't run the test stop"))
-        #expect(outcome.stdout.contains("◆ rv is ready"))
+        #expect(lines(outcome.stdout).contains("✓ rv is ready"))
     }
 }
 
@@ -394,17 +403,19 @@ private func untimed(_ text: String) -> String {
         #expect(outcome.exitCode == 0)
         // What setup leaves in ~/.config/rv varies with what main writes
         // there; the kept table (if any) has its own tests. Compare the rest.
-        #expect(withoutKeptTable(untimed(outcome.stdout)) == """
-            ✓ Took rv off Grok
-            ✓ Stopped rvd
-            ✓ Removed rv from ~/.local/bin
-
-            ✓ rv is gone. Your agents run unguarded now.
-
-            > Come back with everything as it was: curl -fsSL https://rykanv.com/install | sh
-            > One line on why you left helps: rykanv.com/bye
-
-            """)
+        // Bold pass B5: everything comes back newest first, rv looks
+        // again, and the verdict says what it found.
+        let shown = lines(withoutKeptTable(untimed(outcome.stdout)))
+        let taking = try #require(shown.firstIndex { $0.hasPrefix("  Taking back ") && $0.hasSuffix(", newest first") })
+        let agents = try #require(shown.firstIndex(of: "  ✓ 1 agent                 Grok"), "\(shown)")
+        let looked = try #require(shown.firstIndex(of: "  ✓ Looked again            nothing of rv is running or wired in"), "\(shown)")
+        let verdict = try #require(shown.firstIndex { $0.hasPrefix("  ✓ rv is off \(SetupScreenWords.machine)") }, "\(shown)")
+        #expect(taking < agents && agents < looked && looked < verdict)
+        #expect(Array(shown.suffix(3)) == [
+            "  Your agents run unguarded now.",
+            "> Come back as you were: curl -fsSL rykanv.com/install | sh",
+            "",
+        ], "\(shown)")
         #expect(outcome.stdout.contains("◆") == false, "leaving is not celebrated")
         #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
     }
@@ -417,7 +428,7 @@ private func untimed(_ text: String) -> String {
         try foreign.write(toFile: layout.grokHook, atomically: true, encoding: .utf8)
         let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(outcome.exitCode == 0)
-        #expect(lines(untimed(outcome.stdout)).contains("✓ No agent had rv's hook"))
+        #expect(lines(untimed(outcome.stdout)).contains("  ✓ No agent had rv's hook"))
         #expect(try String(contentsOfFile: layout.grokHook, encoding: .utf8) == foreign)
     }
 }
@@ -431,10 +442,10 @@ private func untimed(_ text: String) -> String {
             env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette), askDelete: { false })
         #expect(outcome.exitCode == 0)
         let shown = lines(untimed(outcome.stdout))
-        #expect(shown.contains("Kept, in case you come back:"))
-        #expect(shown.contains { $0.hasPrefix("  undo") && $0.hasSuffix("2.0 KB") })
+        #expect(shown.contains { $0.hasPrefix("  Kept, in case you come back") && $0.hasSuffix("2.0 KB") }, "\(shown)")
+        #expect(shown.contains { $0.hasPrefix("  undo 2.0 KB") }, "\(shown)")
         #expect(FileManager.default.fileExists(atPath: layout.configDirectory + "/undo/snap"))
-        #expect(outcome.stdout.contains("rv is gone. Your agents run unguarded now."))
+        #expect(shown.contains("  Your agents run unguarded now."))
     }
 }
 
@@ -446,10 +457,10 @@ private func untimed(_ text: String) -> String {
             env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette), askDelete: { true })
         #expect(outcome.exitCode == 0)
         let shown = lines(untimed(outcome.stdout))
-        #expect(shown.contains { $0.hasPrefix("✓ Deleted undo") && $0.contains("freed") })
-        #expect(shown.contains("✓ rv is gone, with everything it kept."))
+        #expect(shown.contains { $0.hasPrefix("  ✓ Deleted undo") && $0.contains("freed") }, "\(shown)")
         #expect(shown.contains("  Your agents run unguarded now."))
-        #expect(outcome.stdout.contains("Come back with everything") == false)
+        #expect(shown.contains("> Come back any time: curl -fsSL rykanv.com/install | sh"), "\(shown)")
+        #expect(outcome.stdout.contains("as you were") == false)
         #expect(FileManager.default.fileExists(atPath: layout.configDirectory) == false)
     }
 }
@@ -462,7 +473,7 @@ private func untimed(_ text: String) -> String {
         let outcome = SetupRun.uninstall(env(home: home, launchctl: launchctl), appearance: .pretty(colorOffPalette))
         #expect(outcome.exitCode == 0)
         #expect(try String(contentsOfFile: zshrc, encoding: .utf8) == "alias ll='ls -l'\nexport EDITOR=vi\n")
-        #expect(lines(untimed(outcome.stdout)).contains("  and its PATH line in ~/.zshrc"))
+        #expect(lines(untimed(outcome.stdout)).contains("  ✓ 1 line                  the PATH line in ~/.zshrc"), "\(outcome.stdout)")
     }
 }
 
@@ -523,7 +534,7 @@ private func withoutKeptTable(_ text: String) -> String {
     var out: [Substring] = []
     var skipping = false
     for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-        if line == "Kept, in case you come back:" { skipping = true; continue }
+        if line.hasPrefix("  Kept, in case you come back") { skipping = true; continue }
         if skipping {
             if line.isEmpty { skipping = false }
             continue

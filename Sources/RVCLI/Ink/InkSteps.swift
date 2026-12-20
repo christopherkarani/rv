@@ -97,8 +97,15 @@ struct InkSteps {
     /// The terminal's width, to count wrapped rows when a group folds
     /// (0: assume no line wraps).
     var columns = 0
+    /// The terminal's height: a line further up than this has scrolled
+    /// away and is never rewritten (0: unknown, rewrite anyway).
+    var screenRows = 0
     /// Tab and Dock progress, title and notifications (all off by default).
     var powers = TerminalPowers.none
+    /// Spaces before every step, detail and verdict line (the install and
+    /// uninstall pages indent their steps two). Plain `line`s are the
+    /// caller's own and get none.
+    var margin = ""
     /// The open group: where its lines start, its steps, and when it began.
     private var group: OpenGroup?
 
@@ -107,6 +114,9 @@ struct InkSteps {
         var total: Int
         var finished = 0
         var started: UInt64
+        /// Rows above this writer's own lines that fold too (a step
+        /// install.sh painted before rv took the screen).
+        var extraRows = 0
     }
 
     private struct OpenStep {
@@ -132,6 +142,7 @@ struct InkSteps {
                 FileHandle.standardOutput.write(Data(chunk.utf8))
             })
         steps.columns = terminalColumns(isTerminal: tty)
+        steps.screenRows = terminalRows(isTerminal: tty)
         steps.powers = TerminalPowers(environment: environment, isTerminal: tty, quiet: steps.animate == false)
         return steps
     }
@@ -159,12 +170,13 @@ struct InkSteps {
 
     /// A grey detail line under a step, indented two spaces.
     mutating func detail(_ text: String) {
-        line("  " + ink.detail(text))
+        line(margin + "  " + ink.detail(text))
     }
 
     /// The verdict: `◆ rv is guarding this Mac [5.4s]`. With `shimmer` one
     /// faint green pass crosses it; the final paint is always `text`.
     mutating func verdict(_ text: String, shimmer: Bool = true) {
+        let text = margin + text
         if animate, shimmer, ink.colorsEnabled {
             sweep(text)
         }
@@ -242,6 +254,36 @@ struct InkSteps {
         }
     }
 
+    /// Starts a step whose spinner carries a bar that `progress` keeps
+    /// current: `⠋ Getting box parts   ▇▇▇▇░░░░░░░░  38 of 115 MB`. With
+    /// motion off nothing shows until `finish`.
+    mutating func beginProgress(_ spinning: String, progress: @escaping @Sendable () -> (done: Int64, total: Int64)?) {
+        if open != nil { abandon() }
+        let started = clock.nowNs()
+        var spinner: DispatchSourceTimer?
+        if animate {
+            let ink = self.ink
+            let padded = spinning.count >= 20 ? spinning + " " : spinning.padding(toLength: 20, withPad: " ", startingAt: 0)
+            spinner = startSpinner(spinning, began: started) { frame in
+                guard let now = progress(), now.total > 0 else { return nil }
+                let done = min(now.done, now.total)
+                return "\(ink.command(frame)) \(padded)\(ink.meter(Double(done) / Double(now.total)))"
+                    + ink.detail("  \(Self.megabytes(done)) of \(Self.megabytes(now.total)) MB")
+            }
+        }
+        open = OpenStep(started: started, spinner: spinner)
+    }
+
+    /// Megabytes as install.sh writes them: `38`, or `4.2` under ten.
+    static func megabytes(_ bytes: Int64) -> String {
+        let bytes = max(0, bytes)
+        if bytes < 10_000_000 {
+            let tenths = (bytes + 50_000) / 100_000
+            return "\(tenths / 10).\(tenths % 10)"
+        }
+        return "\((bytes + 500_000) / 1_000_000)"
+    }
+
     /// A step `begin` started is still spinning.
     var stepOpen: Bool { open != nil }
 
@@ -250,23 +292,25 @@ struct InkSteps {
         switch end {
         case .none:
             return
-        case .done(let words, let detail):
+        case .done(let padded, let detail):
+            // A column-padded word with nothing after it keeps no trailing spaces.
+            let words = detail == nil ? String(padded.reversed().drop { $0 == " " }.reversed()) : padded
             let tail = detail.map { " " + ink.detail($0) } ?? ""
-            let final = "\(ink.done) \(words)\(tail)"
+            let final = "\(margin)\(ink.done) \(words)\(tail)"
             if animate {
                 // The pop: the ✓ lands grey, then turns green.
-                emit("\r\u{1B}[2K\(ink.detail("✓")) \(words)\(tail)")
+                emit("\r\u{1B}[2K\(margin)\(ink.detail("✓")) \(words)\(tail)")
                 clock.sleep(ns: InkMotion.popNs)
                 emit("\r\u{1B}[2K")
             }
             emit(final + "\n")
             transcript += final + "\n"
         case .watched(let words):
-            let final = "\(ink.watched) \(words)"
+            let final = "\(margin)\(ink.watched) \(words)"
             emit(final + "\n")
             transcript += final + "\n"
         case .stopped(let words):
-            let final = "\(ink.stopped) \(words)"
+            let final = "\(margin)\(ink.stopped) \(words)"
             emit(final + "\n")
             transcript += final + "\n"
         case .plain(let text):
@@ -287,20 +331,50 @@ struct InkSteps {
         queue.sync { sink(chunk) }
     }
 
-    private func startSpinner(_ text: String, began: UInt64) -> DispatchSourceTimer {
+    /// `drawn`: the whole line after the margin for a frame, or nil for the
+    /// plain `⠋ text…`.
+    private func startSpinner(
+        _ text: String, began: UInt64, drawn: (@Sendable (String) -> String?)? = nil
+    ) -> DispatchSourceTimer {
         let frames = Ink.spinnerFrames
         let ink = self.ink
         let clock = self.clock
         let sink = self.sink
+        let margin = self.margin
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .nanoseconds(Int(InkMotion.frameNs)))
         timer.setEventHandler {
             let tick = Int((clock.nowNs() &- began) / InkMotion.frameNs)
             let frame = frames[tick % frames.count]
-            sink("\r\u{1B}[2K\(ink.command(frame)) \(text)\(ink.detail("…"))")
+            if let line = drawn?(frame) {
+                sink("\r\u{1B}[2K\(margin)\(line)")
+            } else {
+                sink("\r\u{1B}[2K\(margin)\(ink.command(frame)) \(text)\(ink.detail("…"))")
+            }
         }
         timer.resume()
         return timer
+    }
+
+    // MARK: Rewriting a line above
+
+    /// Screen rows this writer's finished lines take now: a folded group's
+    /// lines are gone from the screen (they stay in the transcript).
+    var rowsWritten: Int { Self.rows(transcript, columns: columns) - foldedRows }
+    private var foldedRows = 0
+
+    /// Rewrites the finished line `rowsUp` rows above the line now being
+    /// written (a header's count falling to 0), with the cursor and any
+    /// spinner left where they are. Motion only: a pipe keeps the line as
+    /// it was first written. A line that scrolled away is left alone.
+    func rewrite(rowsUp: Int, _ text: String) {
+        guard animate, rowsUp > 0, screenRows == 0 || rowsUp < screenRows else { return }
+        emit("\u{1B}7\r\u{1B}[\(rowsUp)A\u{1B}[2K\(text)\u{1B}8")
+    }
+
+    /// Holds the screen still for `ns` (a card held so it can be read).
+    func hold(ns: UInt64) {
+        if animate { clock.sleep(ns: ns) }
     }
 
     // MARK: Folding groups
@@ -308,8 +382,14 @@ struct InkSteps {
     /// Starts a group of `steps` steps that folds into one line when they
     /// all pass (the bold look). The tab's progress bar follows the steps
     /// where the terminal has one.
-    mutating func beginGroup(steps: Int, title: String? = nil) {
-        group = OpenGroup(transcriptStart: transcript.endIndex, total: max(1, steps), started: clock.nowNs())
+    /// `secondsAgo`: the group began before this process did (install.sh
+    /// got the guard first), so its time counts from then.
+    mutating func beginGroup(steps: Int, title: String? = nil, extraRows: Int = 0, secondsAgo: Double = 0) {
+        let now = clock.nowNs()
+        let ago = UInt64(max(0, min(secondsAgo, 600)) * 1_000_000_000)
+        group = OpenGroup(
+            transcriptStart: transcript.endIndex, total: max(1, steps), finished: extraRows > 0 ? 1 : 0,
+            started: now > ago ? now - ago : 0, extraRows: extraRows)
         if animate {
             if let title { emit(powers.titleSequence(title)) }
             emit(powers.progressSequence(0))
@@ -332,8 +412,10 @@ struct InkSteps {
         let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
         let line = "\(ink.done) \(ink.name(summary))  \(ink.detail(steps))\(time)"
         if animate {
-            let rows = Self.rows(String(transcript[current.transcriptStart...]), columns: columns)
+            let own = Self.rows(String(transcript[current.transcriptStart...]), columns: columns)
+            let rows = own + current.extraRows
             if rows > 0 { emit("\r\u{1B}[\(rows)A\u{1B}[J") }
+            foldedRows += own
             emit(powers.progressSequence(nil))
             if seconds >= 15, let notify {
                 emit(powers.notifySequence(title: "rv", body: notify))

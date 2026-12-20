@@ -5,6 +5,7 @@ import Glibc
 #endif
 import Foundation
 import RVDomain
+import RVHooks
 import RVIPC
 import RVPolicy
 import RVService
@@ -13,8 +14,10 @@ import Synchronization
 /// How setup's test stop ended: rvd was asked about `rm -rf ~` and the
 /// command was never run, whatever the answer.
 enum SetupProofOutcome: Equatable, Sendable {
-    /// rvd's engine denies it: rv stops it before it runs.
-    case stopped
+    /// rvd's engine denies it: rv stops it before it runs. `harm` is the
+    /// stop card's headline (`deletes your whole home folder`); `ms` the
+    /// round trip, for `stopped in 3 ms`.
+    case stopped(harm: String? = nil, ms: Int? = nil)
     /// rvd answered allow: a guard that lets this through is broken.
     case letThrough
     /// rvd did not answer in time, or answered something that is neither
@@ -56,25 +59,37 @@ enum SetupProof {
             let ack = try await transport.helloHookConsult(clientSemver: ProtocolVersion.serviceSemver)
             guard ack.protocolName == ProtocolVersion.name else { return .noAnswer }
 #endif
+            let began = ContinuousClock.now
             let reply = try await client.send(
                 ExplainCall(params: ExplainParams(
                     request: GatedEvaluate.makeRequest(command: ShellCommand(rawValue: command), home: home))),
                 using: transport,
                 timeoutMs: Int(timeout * 1000),
                 hookConsult: true)
-            return outcome(reply.result.decision)
+            let took = ContinuousClock.now - began
+            let ms = Int(took.components.seconds * 1000 + took.components.attoseconds / 1_000_000_000_000_000)
+            return outcome(reply.result.decision, ms: ms)
         } catch {
             return .noAnswer
         }
     }
 
     /// Only a deny proves the stop; only an allow proves it broken.
-    static func outcome(_ decision: Decision) -> SetupProofOutcome {
+    static func outcome(_ decision: Decision, ms: Int? = nil) -> SetupProofOutcome {
         switch decision {
-        case .deny: .stopped
+        case .deny(let deny): .stopped(harm: harm(deny), ms: ms)
         case .allow: .letThrough
         case .indeterminate: .noAnswer
         }
+    }
+}
+
+extension SetupProof {
+    /// The stop card's headline for the test stop: the harm in plain
+    /// words, the way every stop says it (`stopCard`).
+    static func harm(_ deny: Deny) -> String? {
+        let card = stopCard(command: ShellCommand(rawValue: command), deny: deny, voice: .live)
+        return card.headlineIsHarm ? card.headline : nil
     }
 }
 

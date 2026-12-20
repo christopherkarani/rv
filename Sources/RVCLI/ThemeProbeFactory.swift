@@ -89,3 +89,16 @@ private func stdoutColumns(stdoutIsTTY: Bool) -> Int {
     }
     return Int(size.ws_col)
 }
+
+/// stdout's height in rows, or 0 off a terminal or when it can't be read.
+func terminalRows(isTerminal: Bool) -> Int {
+    guard isTerminal else { return 0 }
+    var size = winsize()
+#if canImport(Glibc)
+    let request = UInt(TIOCGWINSZ)
+#else
+    let request = TIOCGWINSZ
+#endif
+    guard ioctl(CLIProcess.stdoutFileDescriptor(), request, &size) == 0 else { return 0 }
+    return Int(size.ws_row)
+}
