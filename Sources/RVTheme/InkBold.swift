@@ -118,6 +118,31 @@ extension Ink {
         colorsEnabled ? paint("▌", tone) + " " + text : "  " + text
     }
 
+    /// Plain text in lines of at most `width` characters, broken at spaces
+    /// where it can be, `maxLines` at most; the last one ends in `…` when
+    /// text is left over. A long command on a bar stays on the bar.
+    public static func wrapped(_ text: String, width: Int, maxLines: Int = 3) -> [String] {
+        let width = max(width, 10)
+        var rest = Substring(text)
+        var lines: [String] = []
+        while rest.isEmpty == false, lines.count < maxLines {
+            guard rest.count > width else {
+                lines.append(String(rest))
+                rest = ""
+                break
+            }
+            let window = rest.prefix(width)
+            let cut = window.lastIndex(of: " ").map { rest.index(after: $0) } ?? window.endIndex
+            let take = cut == rest.startIndex ? window.endIndex : cut
+            lines.append(String(rest[..<take]).trimmingTrailingSpaces)
+            rest = rest[take...].drop(while: { $0 == " " })
+        }
+        if rest.isEmpty == false, let last = lines.popLast() {
+            lines.append(String(last.prefix(width - 1)) + "…")
+        }
+        return lines
+    }
+
     /// A week as `▁▂▁▃▅▂▇`: every day grey, the last one bright. Colour
     /// off it is empty; the number beside it carries the meaning.
     public func spark(_ values: [Int]) -> String {
@@ -186,4 +211,12 @@ extension Ink {
 /// The program's name, for the colour-off header.
 enum CommandWord {
     static let program = "rv"
+}
+
+private extension String {
+    var trimmingTrailingSpaces: String {
+        var copy = self
+        while copy.last == " " { copy.removeLast() }
+        return copy
+    }
 }

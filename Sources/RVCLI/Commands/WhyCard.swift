@@ -111,7 +111,10 @@ enum WhyCard {
 
     /// The card: the command bold on a colour bar, the harm under it.
     private static func bar(_ tone: Tone, _ texts: [String], ink: Ink) -> [String] {
-        texts.enumerated().map { index, text in "  " + ink.bar(tone, index == 0 ? ink.name(text) : text) }
+        guard let command = texts.first else { return [] }
+        // A long command wraps on the bar, three lines at most.
+        return Ink.wrapped(command, width: maxWidth - 4).map { "  " + ink.bar(tone, ink.name($0)) }
+            + texts.dropFirst().map { "  " + ink.bar(tone, $0) }
     }
 
     /// `throws away changes` reads `Throws away changes.` on the card.
