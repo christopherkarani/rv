@@ -65,7 +65,10 @@ enum RVEntry {
         }
         // A new name that fails to parse says so in the words typed
         // (`rv auth login`, not `rv login connect`).
-        if let refusal = CommandAlias.parseRefusal(typed: typed, expanded: args) {
+        if let refusal = CommandAlias.parseRefusal(
+            typed: typed, expanded: args, environment: ProcessInfo.processInfo.environment,
+            stderrIsTTY: isatty(STDERR_FILENO) == 1)
+        {
             let handle = refusal.code == 0 ? FileHandle.standardOutput : FileHandle.standardError
             if refusal.text.isEmpty == false { handle.write(Data((refusal.text + "\n").utf8)) }
             exit(refusal.code)

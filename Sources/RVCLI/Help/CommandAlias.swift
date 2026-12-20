@@ -47,7 +47,9 @@ public enum CommandAlias {
     /// parse (a missing argument, a refused flag, a help request the
     /// parser answers), in the words typed; nil when it parses or no alias
     /// ran. Printed and exited with the parser's own code.
-    public static func parseRefusal(typed given: [String], expanded: [String]) -> (text: String, code: Int32)? {
+    public static func parseRefusal(
+        typed given: [String], expanded: [String], environment: [String: String] = [:], stderrIsTTY: Bool = false
+    ) -> (text: String, code: Int32)? {
         guard given != expanded else { return nil }
         let typed = CommandVocabulary.appFirst(given)
         // rv ink: `rv auth login` with no app asks which, with the ways out.
@@ -61,7 +63,14 @@ public enum CommandAlias {
             _ = try RV.parseAsRoot(expanded)
             return nil
         } catch {
-            return (inTypedWords(RV.fullMessage(for: error), typed: typed), RV.exitCode(for: error).rawValue)
+            let code = RV.exitCode(for: error).rawValue
+            // A help page the parser answers prints as it is; a mistake ends
+            // in rv ink, as the old spelling's does (`CLIErrorRender`).
+            guard code != 0 else { return (inTypedWords(RV.fullMessage(for: error), typed: typed), code) }
+            let palette = BoxInk.palette(isTerminal: stderrIsTTY, environment: environment)
+            var text = CLIErrorRender.message(for: error, arguments: expanded, palette: palette) ?? ""
+            if text.hasSuffix("\n") { text.removeLast() }
+            return (inTypedWords(text, typed: typed), code)
         }
     }
 
