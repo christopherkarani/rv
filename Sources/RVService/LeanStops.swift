@@ -344,11 +344,24 @@ enum LeanStops {
     /// Whether `segment` may move the shell: any word is a directory verb
     /// (`cd ~`, `command cd ~`, `time pushd x`), or its head is one the
     /// shell expands first (`$(echo cd)`, `c\d`, `[c]d`). Erring wide only
-    /// reads more commands in the folder the move leaves.
+    /// reads more commands in the folder the move leaves. Plain `NAME=value`
+    /// words alone run no command in this shell, whatever the value: a
+    /// `$(…)` in it runs in a subshell (`T=$(mktemp -d)`), and the commands
+    /// inside are segments of their own.
     private static func changesDirectory(_ segment: String) -> Bool {
-        if ShellPipeline.tokenize(segment).contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
+        let words = ShellPipeline.tokenize(segment)
+        if words.contains(where: { directoryVerbs.contains($0.lexeme) }) { return true }
+        if words.isEmpty == false, words.allSatisfy(isPlainAssignment) { return false }
         guard let head = segment.split(whereSeparator: { $0 == " " || $0 == "\t" }).first else { return false }
         return head.contains(where: { "$`\\*?[{'\"".contains($0) })
+    }
+
+    /// An unquoted `NAME=value` word.
+    private static func isPlainAssignment(_ word: ShellPipeline.Token) -> Bool {
+        guard word.wasQuoted == false, let equals = word.lexeme.firstIndex(of: "=") else { return false }
+        let name = word.lexeme[..<equals]
+        guard let first = name.first, first == "_" || (first.isASCII && first.isLetter) else { return false }
+        return name.allSatisfy { $0 == "_" || ($0.isASCII && ($0.isLetter || $0.isNumber)) }
     }
 
     /// A target rv can name for sure: an absolute path from no variable,
