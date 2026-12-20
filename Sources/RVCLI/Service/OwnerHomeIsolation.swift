@@ -6,10 +6,17 @@ import Foundation
 /// log the test's commands in the owner's real log) and not the owner's
 /// observe switch (it would turn every expected stop into a run).
 enum OwnerHomeIsolation {
-    /// A test handed in a home through `CLIProcess`, or `HOME` names another
-    /// folder than this account's home directory.
+    /// The test process itself (its own HOME is the owner's), a test handed
+    /// in a home through `CLIProcess`, or `HOME` names another folder than
+    /// this account's home directory (a built rv a test spawned).
     static func onScratchHome() -> Bool {
-        CLIProcess.context?.home != nil || homeIsNotTheAccountHome()
+        insideTestProcess || CLIProcess.context?.home != nil || homeIsNotTheAccountHome()
+    }
+
+    /// `swift test` runs the tests from a `.xctest` bundle: as the program
+    /// on Linux, as an argument to `xctest` / `swiftpm-testing-helper` on macOS.
+    static let insideTestProcess: Bool = ProcessInfo.processInfo.arguments.contains {
+        $0.hasSuffix(".xctest") || $0.contains(".xctest/")
     }
 
     static func homeIsNotTheAccountHome() -> Bool {
