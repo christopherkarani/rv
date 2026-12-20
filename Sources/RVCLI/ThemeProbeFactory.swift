@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVPolicy
 import RVTheme
 
 enum ThemeProbeFactory {
@@ -40,6 +41,13 @@ enum ThemeProbeFactory {
                 terminal: terminal,
                 forbid: forbid,
                 channel: asked
+            ),
+            depth: ColorDepth(environment: environment, stdoutIsTTY: stdoutIsTTY),
+            powers: TerminalPowers(
+                environment: environment,
+                isTerminal: stdoutIsTTY,
+                quiet: forbid.ci || AgentHostMarkers.underAnAgent(in: environment)
+                    || environment["RV_NO_MOTION"].map { $0.isEmpty == false && $0 != "0" } == true
             )
         )
     }
@@ -61,6 +69,11 @@ enum ThemeProbeFactory {
             terminal: CLIProcess.terminalQueryChannel()
         )
     }
+}
+
+/// stdout's width in columns, or 80 off a terminal.
+func terminalColumns(isTerminal: Bool) -> Int {
+    stdoutColumns(stdoutIsTTY: isTerminal)
 }
 
 private func stdoutColumns(stdoutIsTTY: Bool) -> Int {

@@ -467,7 +467,7 @@ struct ResidualLinuxEdgesTests {
             )
             let outcome = SetupRun.uninstall(failing)
             #expect(outcome.exitCode == EX_UNAVAILABLE)
-            #expect(outcome.stderr.contains("unable to disable systemd unit"))
+            #expect(outcome.stderr.contains("Unable to disable systemd unit"))
         }
     }
 

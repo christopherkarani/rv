@@ -393,12 +393,12 @@ extension BoxAgentFrontDoor {
         switch BoxClaudeLoginHost.forgetHeldToken(environment: SecretsEnvironment.live(home: home)) {
         case .success(true):
             let detail = "Claude now signs in inside the box"
-            say("\(palette.allow)\(CommandVocabulary.Glyph.done.rawValue)\(palette.reset) Removed the Claude token rv kept  "
-                + (palette.colorsEnabled ? "\(palette.muted)\(detail)\(palette.reset)" : detail) + "\n")
+            let ink = Ink(palette)
+            say("\(ink.done) Removed the Claude token rv kept  " + ink.detail(detail) + "\n")
         case .success(false):
             break
         case .failure(let failure):
-            say("rv: could not remove the Claude token an earlier rv kept: \(failure.message); run rv auth claude logout\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) rv could not remove the Claude token an earlier rv kept: \(failure.message). Remove it: rv auth claude logout\n")
         }
     }
 
@@ -416,7 +416,7 @@ extension BoxAgentFrontDoor {
         case .success(let ensured):
             configuration = ensured
         case .failure(let failure):
-            say("rv: git in the box has no token: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) Git in the box has no token: \(failure.message)\n")
             guard case .success(let loaded) = SecretsRun.configuration(environment) else { return [] }
             configuration = loaded
         }
@@ -442,7 +442,7 @@ extension BoxAgentFrontDoor {
             if verbose, let line = wiring.line { say("  " + line + "\n") }
             return held
         case .failure(let failure):
-            say("rv: the box starts without your logins: \(failure.message)\n")
+            say("\(CommandVocabulary.Glyph.watched.rawValue) The box starts without your logins: \(failure.message)\n")
             return []
         }
     }

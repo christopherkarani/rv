@@ -273,7 +273,7 @@ enum WorkspaceCommandRun {
     /// keyless runs (local models, `--help`) keep working. The remedy names
     /// the flag, the file that defines the IDs, and `rv init`, which writes one.
     static let missingProfileWarning =
-        "rv workspace run: no --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
+        "No --resource-profile selected; provider credentials are unstaged and agent auth will fail. Pass --resource-profile <id> to stage them (profile IDs are defined in ~/.config/rv/runtime-resources.json). Run `rv init` in the project to generate one.\n"
 
     /// Failed connect after `WorkspaceHosts.ensure` (`start`, `run`, and the
     /// workspace shell's first connect). Ensure may already have published

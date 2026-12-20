@@ -3,6 +3,7 @@ import Foundation
 import Testing
 import RVIPC
 import RVPolicy
+import RVTheme
 @testable import RVCLI
 
 struct OwnerGateRefusalTests {
@@ -128,14 +129,19 @@ struct OwnerGateRefusalTests {
     @Test(arguments: golden)
     func goldenText(refusal: OwnerGateRefusal, subject: OwnerGateRefusal.Subject, text: String) {
         #expect(refusal.text(subject: subject) == text)
-        #expect(refusal.message(command: "allow-once mint", subject: subject) == "rv allow-once mint: \(text)\n")
+        let plain = Ink(Palette(for: ColorCapability(colorsEnabled: false)))
+        let headline = refusal == .ttyRequired
+            ? "Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal"
+            : text
+        #expect(refusal.message(command: "allow-once mint", subject: subject, ink: plain)
+            == "✕ \(CLIErrorLine.sentence(headline))\n")
         #expect(OwnerGateRefusal.exitCode == 2)
     }
 
     /// Owner-check refusals exit EX_NOPERM like every other owner-gated
-    /// command; the TTY/format/store refusals keep 2.
+    /// command, and so does needing your own terminal; format/store refusals keep 2.
     @Test func ownerCheckRefusalsExitNoPerm() {
-        let noPerm: [OwnerGateRefusal] = [.authRequired, .throttled, .notApproved(Self.declined), .ownerCheckUnconfirmed]
+        let noPerm: [OwnerGateRefusal] = [.authRequired, .throttled, .notApproved(Self.declined), .ownerCheckUnconfirmed, .ttyRequired]
         for refusal in Self.everyRefusal {
             #expect(refusal.exitCode == (noPerm.contains(refusal) ? EX_NOPERM : 2))
         }
@@ -200,12 +206,12 @@ struct OwnerGateRefusalTests {
             #expect(throws: ExitCode(EX_NOPERM)) {
                 try ctx.failOwnerGate(AllowOnceAuthError.throttled, command: "egress approve", subject: .proposal)
             }
-            #expect(throws: ExitCode(2)) {
+            #expect(throws: ExitCode(EX_NOPERM)) {
                 try ctx.failOwnerGate(AllowOnceError.ttyRequired, command: "egress approve", subject: .proposal)
             }
         }
-        #expect(out.stderr == "rv egress approve: too many authentication prompts; wait and retry\n"
-            + "rv egress approve: requires an interactive TTY (stdin and stdout): rv takes this only from a person at a terminal, so an agent cannot approve itself. Run it in your own Terminal\n")
+        #expect(out.stderr == "✕ Too many authentication prompts; wait and retry.\n"
+            + "✕ Only a person at a terminal can do this (stdin and stdout), so an agent cannot approve itself. Run it in your own Terminal.\n")
     }
 
     @Test func failOwnerGateRethrowsOtherErrorsUnchanged() throws {

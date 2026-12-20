@@ -32,7 +32,9 @@ struct ReviewCommand: AsyncParsableCommand {
                 isTerminal: CLIProcess.stderrIsTTY(), environment: CLIProcess.environment())))
             throw ExitCode(refusal.exitCode)
         case .success(.show):
-            CommandContext.writeStdout(ReviewText.status(on: BoxCodeReview.isOn(configDirectory: configDirectory), ink: Ink(palette)))
+            CommandContext.writeStdout(ReviewText.status(
+                on: BoxCodeReview.isOn(configDirectory: configDirectory), ink: Ink(palette),
+                width: terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())))
         case .success(.turn(let on)):
             var steps = InkSteps.stdout(palette: palette)
             let wrote = steps.step(on ? "Turning review on" : "Turning review off", {
@@ -67,8 +69,8 @@ enum ReviewText {
     static let model = "Opus 5.5, high"
 
     static func turned(on: Bool, seconds: Double, ink: Ink) -> InkStepEnd {
-        on ? .done("Review on  " + ink.detail("\(model) · from the next box"), detail: Ink.timing(seconds))
-            : .done("Review off  " + ink.detail("from the next box"), detail: Ink.timing(seconds))
+        on ? .done("Review on  " + ink.detail("\(model) · from the next box"), detail: Ink.worthTiming(seconds))
+            : .done("Review off  " + ink.detail("from the next box"), detail: Ink.worthTiming(seconds))
     }
 
     /// What follows the ✓ line.
@@ -79,19 +81,25 @@ enum ReviewText {
             "  " + ink.detail("When Claude finishes the code for a task in a box, Opus 5.5 reviews the"),
             "  " + ink.detail("whole change and Claude fixes what it finds. Uses your Claude plan."),
             "",
-            next("rv review off", "turn it off", ink: ink),
+            ink.hint("Turn it off:", command: "rv review off"),
         ]
     }
 
-    static func status(on: Bool, ink: Ink) -> String {
+    /// Bare `rv review`: the header with its pill, what review is, and
+    /// the one switch.
+    static func status(on: Bool, ink: Ink, width: Int = 80) -> String {
+        let word = "review"
         if on {
-            return "\(ink.done) Review on  " + ink.detail("\(model) · Claude boxes") + "\n"
-                + next("rv review off", "turn it off", ink: ink) + "\n"
+            return Screen([
+                .header(word, pill: .on, right: "\(model) · Claude boxes"), .gap,
+                .result(.done, "Review on. Opus 5.5 reviews a box's finished code before Claude stops."), .gap,
+                .next("Turn it off", command: "rv review off"),
+            ]).render(ink, width: width)
         }
-        return "Review off\n" + next("rv review on", "Opus 5.5 reviews a box's finished code", ink: ink) + "\n"
-    }
-
-    static func next(_ command: String, _ what: String, ink: Ink) -> String {
-        "  " + ink.command(command.padding(toLength: 24, withPad: " ", startingAt: 0)) + ink.detail(what)
+        return Screen([
+            .header(word, pill: .off), .gap,
+            .result(.off, "Review off."), .gap,
+            .next("Have Opus 5.5 review a box's finished code", command: "rv review on"),
+        ]).render(ink, width: width)
     }
 }

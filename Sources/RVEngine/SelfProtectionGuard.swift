@@ -427,7 +427,7 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace", "proposals", "protect", "pause", "rule", "box",
+    "workspace", "proposals", "protect", "pause", "observe", "auto", "rule", "box",
 ]
 
 /// `--propose` makes the CLI send a loosen to rvd as a proposal and never
@@ -694,6 +694,14 @@ private func isWeakeningSub(
         // `rv pause <duration>` watches every host; bare `rv pause` (the
         // countdown) and `rv pause --end` (back now) carry no positional.
         return true
+    case "observe":
+        // `rv observe on` lets every command run. Off and the bare status
+        // only tighten or read, but like pause every form stays the owner's.
+        return true
+    case "auto":
+        // `rv auto on` only adds the judge's stops; bare `rv auto` reads.
+        // `off`, or any other or unmodelled word, is the owner's.
+        return sub != "on" || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,
         // unknown or unmodelled word fails closed. `--json`/`--robot` take

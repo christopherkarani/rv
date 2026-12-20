@@ -54,7 +54,8 @@ enum HelpSearch {
         return [best.2] + also.map(\.2)
     }
 
-    /// The page: `✓ rv undo  the job`, any related jobs under `also:`, or
+    /// The page: `> The job: rv undo` (a next step, not a done `✓`), any
+    /// related jobs under `also:`, or
     /// a `✕` and `rv help all`.
     static func text(_ query: String, palette: Palette) -> String {
         let ink = Ink(palette)
@@ -62,7 +63,7 @@ enum HelpSearch {
         guard let answer = found.first else {
             return ink.error("Nothing in rv does that yet.", label: "Every command:", commands: ["rv help all"])
         }
-        var lines = [ink.done + " " + ink.command(answer.command) + "  " + answer.job]
+        var lines = [ink.hint(answer.job + ":", command: answer.command)]
         for job in found.dropFirst() {
             lines.append(ink.detail("  also:") + " " + ink.command(job.command) + "  " + ink.detail(job.job))
         }

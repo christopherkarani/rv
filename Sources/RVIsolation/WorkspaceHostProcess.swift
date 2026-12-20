@@ -279,7 +279,7 @@ public enum WorkspaceHosts {
         }
         guard stopsSpawnedHost(error) else { return result }
         if seams.terminate(child) == false {
-            seams.report("rv: the workspace host this start launched (pid \(child)) did not exit after SIGKILL")
+            seams.report("The workspace host this start launched (pid \(child)) did not exit after SIGKILL")
         }
         return error == .timedOut ? .failure(.timedOutAndStopped) : result
     }

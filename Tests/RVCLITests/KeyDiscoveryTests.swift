@@ -247,9 +247,9 @@ struct KeyDiscoveryTests {
             ✓ Kept. Your agents can use it. They can't leak it.
             ✕ GITHUB_TOKEN not kept: could not store it
             ◐ ~/.zshrc:12 still exports OPENAI_API_KEY · delete that line
-            → rv run --secret OPENAI_API_KEY -- <command>
+            > Use it: rv run --secret OPENAI_API_KEY -- <command>
 
             """)
-        #expect(text.split(separator: "\n").filter { $0.hasPrefix("→") }.count == 1)
+        #expect(text.split(separator: "\n").filter { $0.hasPrefix(">") }.count == 1)
     }
 }

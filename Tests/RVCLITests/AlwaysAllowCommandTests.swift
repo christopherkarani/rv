@@ -63,7 +63,7 @@ struct AlwaysAllowCommandTests {
         try await run(stop.code, home: stop.home, client: client, out: out)
         let lines = out.stdout.split(separator: "\n").map(String.init)
         #expect(lines.count == 3, "\(out.stdout)")
-        #expect(lines.first?.hasPrefix("✓ \(OwnerAuthWording.short) [") == true)
+        #expect(lines.first?.hasPrefix("✓ \(OwnerAuthWording.short)") == true)
         #expect(lines.dropFirst().first == "✓ Always allowed in ~/code/app: rm -rf /opt/cache/pnpm [0.1s]")
         #expect(lines.last == "  take it back: rv allowlist remove 'rm -rf /opt/cache/pnpm'")
         // The attest asked rvd for always.

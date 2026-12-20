@@ -10,8 +10,13 @@ Ask JSON.
 """
 
 import json
+import os
+import pwd
+import re
+import stat
 import subprocess
 import sys
+import time
 import unicodedata
 
 RV_BINARY = "__RV_BINARY__"
@@ -142,7 +147,196 @@ def _emit_house_rules(text):
         pass
 
 
+# `rv observe on` (guard.observe = "all" in the owner's config.json): the
+# owner chose that nothing stops while rv observes, so a stop, and every
+# way this wrapper or rv can fail, lets the call run instead. Read the way
+# rv's other readers read it (Sources/RVPolicy/ObserveAllSwitch.swift and
+# Sources/rv-c/observe_gate.c): the passwd home, no organization policy
+# directory, a regular file owned by this user that others cannot write,
+# and JSON at least as strict as rv's own reader. Anything doubtful is off.
+_OBSERVE_CONFIG_PATH = None
+_OBSERVE_ALL_NOTE = "rv is observing: this ran unchecked or past a stop rv would make. rv log and rv doctor show why."
+_OBSERVE_CONFIG_MAX = 1024 * 1024
+_OBSERVE_MAX_DEPTH = 64
+
+
+def _observe_refuse(value):
+    raise ValueError("not plain JSON: %s" % value)
+
+
+def _observe_number(text):
+    # rv's strict reader (json_reply.c rv_json_strict_object) bounds numbers.
+    if not re.fullmatch(r"-?(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?([eE][+-]?[0-9]{1,2})?", text):
+        raise ValueError("number out of bounds")
+    return text
+
+
+def _observe_text_ok(text):
+    return not any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _observe_object(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen or not _observe_text_ok(key) or "\ufeff" in key:
+            raise ValueError("repeated or unreadable key")
+        seen[key] = value
+    return seen
+
+
+def _observe_plain(value, depth):
+    if depth > _OBSERVE_MAX_DEPTH:
+        return False
+    if isinstance(value, dict):
+        return all(_observe_plain(item, depth + 1) for item in value.values())
+    if isinstance(value, list):
+        return all(_observe_plain(item, depth + 1) for item in value)
+    if isinstance(value, str):
+        return _observe_text_ok(value)
+    return True
+
+
+def _observes_all():
+    try:
+        managed = "/Library/Application Support/RV/managed" if sys.platform == "darwin" else "/etc/rv/managed"
+        try:
+            os.lstat(managed)
+            return False
+        except FileNotFoundError:
+            pass
+        path = _OBSERVE_CONFIG_PATH
+        if path is None:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+            if not isinstance(home, str) or not home.startswith("/"):
+                return False
+            path = home + "/.config/rv/config.json"
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | os.O_NONBLOCK
+        fd = os.open(path, flags)
+        try:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+                or info.st_size > _OBSERVE_CONFIG_MAX
+            ):
+                return False
+            data = b""
+            while len(data) < info.st_size:
+                chunk = os.read(fd, info.st_size - len(data))
+                if not chunk:
+                    return False
+                data += chunk
+        finally:
+            os.close(fd)
+        parsed = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_observe_object,
+            parse_constant=_observe_refuse,
+            parse_float=_observe_number,
+            parse_int=_observe_number,
+        )
+        if not isinstance(parsed, dict) or not _observe_plain(parsed, 1):
+            return False
+        guard = parsed.get("guard")
+        return isinstance(guard, dict) and guard.get("observe") == "all"
+    except Exception:
+        return False
+
+
+def _observe_bad_request(host, raw):
+    # Unreadable hook input: while observing, rv hook still sees it so the
+    # miss lands in rv's log; the call runs either way.
+    if _observes_all():
+        try:
+            _spawn_rv_hook(host, raw)
+        except Exception:
+            pass
+    return {"action": "block", "reason": _BAD_REQUEST}
+
+
+def _proof_call(raw):
+    # rv doctor's proof call (a top-level "rv_proof", which only rv writes;
+    # hosts build that level themselves) is checked as guarding while rv
+    # observes: it proves this hook stops, and a stop is the safe side.
+    try:
+        envelope = json.loads(raw)
+    except Exception:
+        return False
+    return isinstance(envelope, dict) and isinstance(envelope.get("rv_proof"), str)
+
+
+def _observe_note(agent, miss=None):
+    try:
+        sys.stderr.write(_OBSERVE_ALL_NOTE + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+    if miss:
+        _observe_miss(agent, miss)
+
+
+def _observe_miss(agent, reason):
+    # A call that ran without rv's check (rv missing, slow or not
+    # started) leaves one miss note where rv doctor reads them, the way
+    # the C hook writes them (Sources/rv-c/rvd_state.c rv_hook_miss_*):
+    # time, agent and rule id only, an owner-only file, its .lock held.
+    # rv compacts the file; a full or doubtful file gets no line.
+    try:
+        import fcntl
+        if _OBSERVE_CONFIG_PATH is not None:
+            directory = os.path.dirname(_OBSERVE_CONFIG_PATH)
+        else:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+            if not isinstance(home, str) or not home.startswith("/"):
+                return
+            directory = home + "/.config/rv"
+        path = directory + "/hook-misses.jsonl"
+        line = json.dumps({"at": int(time.time()), "agent": agent, "reason": reason}, separators=(",", ":")) + "\n"
+        data = line.encode("utf-8")
+        if len(data) > 192:
+            return
+        flags = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | os.O_NONBLOCK
+
+        def owned(fd):
+            info = os.fstat(fd)
+            return (
+                stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.getuid()
+                and info.st_nlink == 1
+                and info.st_mode & 0o077 == 0
+            )
+
+        lock = os.open(path + ".lock", os.O_RDWR | os.O_CREAT | flags, 0o600)
+        try:
+            if not owned(lock):
+                return
+            for _ in range(20):
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    time.sleep(0.005)
+            else:
+                return
+            fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT | flags, 0o600)
+            try:
+                info = os.fstat(fd)
+                if not owned(fd) or info.st_size + len(data) + 1 > 64 * 1024:
+                    return
+                if info.st_size > 0 and os.pread(fd, 1, info.st_size - 1) != b"\n":
+                    data = b"\n" + data
+                os.write(fd, data)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(lock)
+    except Exception:
+        pass
+
+
 def main():
+    raw = ""
     try:
         raw = sys.stdin.read()
         envelope = _parse(raw)
@@ -151,16 +345,22 @@ def main():
             return
         mapped = _guard(raw)
         if mapped["action"] == "block":
+            if _observes_all() and not _proof_call(raw):
+                _observe_note("codex", mapped.get("miss"))
+                return
             _emit_block(mapped["reason"])
         return
     except Exception:
+        if _observes_all() and not _proof_call(raw):
+            _observe_note("codex", "rv.hook/wrapper")
+            return
         _emit_block(_ADAPTER_ERROR)
 
 
 def _guard(raw):
     envelope = _parse(raw)
     if envelope is None:
-        return {"action": "block", "reason": _BAD_REQUEST}
+        return _observe_bad_request("codex", raw)
     if not _is_pre_tool_event(envelope.get("hook_event_name"), "PreToolUse"):
         return {"action": "allow"}
     tool = _canonical(envelope.get("tool_name"), ("Bash",))
@@ -192,11 +392,11 @@ def _spawn_rv_hook(host, stdin):
             timeout=RV_HOOK_TIMEOUT_S,
         )
     except FileNotFoundError:
-        return {"action": "block", "reason": _missing_reason()}
+        return {"action": "block", "reason": _missing_reason(), "miss": "rv.hook/rv-missing"}
     except subprocess.TimeoutExpired:
-        return {"action": "block", "reason": _timeout_reason()}
+        return {"action": "block", "reason": _timeout_reason(), "miss": "rv.hook/timeout"}
     except OSError as error:
-        return {"action": "block", "reason": _spawn_failed_reason(error)}
+        return {"action": "block", "reason": _spawn_failed_reason(error), "miss": "rv.hook/rv-failed"}
     return _map_rv_hook_result(completed.stdout, completed.returncode)
 
 

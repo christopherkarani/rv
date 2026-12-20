@@ -140,7 +140,7 @@ struct DaemonDownOwnerConfirmationTests {
 
     @Test func daemonDownNotice_saysWhy() {
         #expect(Confirmation.daemonDownNotice
-            == "rv: rvd is not running, so your password cannot be checked by rvd. Confirming locally instead.")
+            == "rvd is not running, so your password cannot be checked by rvd. Confirming locally instead.")
     }
 
     // MARK: CLIOwnerAuth entry point

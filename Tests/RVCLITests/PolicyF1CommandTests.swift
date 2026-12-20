@@ -75,7 +75,7 @@ struct PolicyF1CommandTests {
                 english: english, save: false, robot: false, home: home, workspace: workspace,
                 compiler: PlainEnglishRuleCompiler(), palette: palette)
             #expect(result.text.hasPrefix("  " + ink + glyph + palette.reset + " "), "\(english)")
-            #expect(result.text.contains(palette.muted + "→" + palette.reset))
+            #expect(result.text.contains(palette.silver + "→" + palette.reset))
         }
     }
 
@@ -94,7 +94,7 @@ struct PolicyF1CommandTests {
         #expect(result.outcome == .refuse(.unsupportedPredicate))
         #expect(result.text == """
               ✕ a rule can't cover npm yet
-              → drafts cover git push, reset, clean and restore, and deleting or moving files
+              > drafts cover git push, reset, clean and restore, and deleting or moving files
             """)
     }
 
@@ -103,19 +103,19 @@ struct PolicyF1CommandTests {
     @Test(arguments: [
         ("never force push to m\u{0430}in", """
               ✕ can't read that: branch name has non-ASCII characters (m\u{0430}in)
-              → type it in plain ASCII
+              > type it in plain ASCII
             """),
         ("be careful in prod", """
               ✕ can't read that: no never, ask or allow at the start
-              → start with never, ask before, or allow, like "never force-push to main"
+              > start with never, ask before, or allow, like "never force-push to main"
             """),
         ("", """
               ✕ nothing to draft
-              → say a rule, like "never force-push to main"
+              > say a rule, like "never force-push to main"
             """),
         ("never delete branches", """
               ✕ a rule can't cover deleting branches yet
-              → try: rv policy draft "never force-push to main"
+              > try: rv policy draft "never force-push to main"
             """),
     ])
     func draft_refusalText(english: String, expected: String) async throws {
@@ -127,7 +127,7 @@ struct PolicyF1CommandTests {
         #expect(result.text == expected)
     }
 
-    /// Every refusal ends with a → line, and the ✕ is red in colour.
+    /// Every refusal ends with a > line, and the ✕ is red in colour.
     @Test(arguments: [
         "never npm publish", "never force push to main on fridays", "never push and reset", "never push tags",
         "never push except to feature", "never force push to", "never push to release/*", "never delete the project",
@@ -144,7 +144,7 @@ struct PolicyF1CommandTests {
         let lines = plain.text.split(separator: "\n").map(String.init)
         #expect(lines.count == 2, "\(plain.text)")
         #expect(lines.first?.hasPrefix("  ✕ ") == true, "\(plain.text)")
-        #expect(lines.last?.hasPrefix("  → ") == true, "\(plain.text)")
+        #expect(lines.last?.hasPrefix("  > ") == true, "\(plain.text)")
         let coloured = try await PolicyDraftRun.execute(
             english: english, save: false, robot: false, home: home, workspace: workspace,
             compiler: PlainEnglishRuleCompiler(), palette: palette)
@@ -195,7 +195,7 @@ struct PolicyF1CommandTests {
         let result = try await PolicyDraftRun.execute(
             english: "be careful in prod", save: false, robot: false, home: home, workspace: workspace,
             compiler: FakeEnglishCompiler())
-        #expect(result.text.hasPrefix("  ✕ can't read that: no never, ask or allow at the start\n  → start with never"))
+        #expect(result.text.hasPrefix("  ✕ can't read that: no never, ask or allow at the start\n  > start with never"))
     }
 
     @Test func draft_outsideTheRepo_isAlreadyOn() async throws {
@@ -245,7 +245,7 @@ struct PolicyF1CommandTests {
                 try Policy.Validate.parse([file.path]).run()
             }
         }
-        #expect(out.stderr == "  ✕ \(file.path):4  verdict \"block\" is not a verdict\n  → use one of: deny, ask, allow\n")
+        #expect(out.stderr == "  ✕ \(file.path):4  verdict \"block\" is not a verdict\n  > use one of: deny, ask, allow\n")
     }
 
     @Test func validate_missingFile_exit2() async throws {
@@ -274,7 +274,7 @@ struct PolicyF1CommandTests {
             }
         }
         #expect(out.stderr.contains("~/.config/rv/policy.toml:2  safety.level \"high\" is not a level"), "\(out.stderr)")
-        #expect(out.stderr.contains("→ use one of: normal, strict"), "\(out.stderr)")
+        #expect(out.stderr.contains("> use one of: normal, strict"), "\(out.stderr)")
     }
 
     @Test func apply_missingFile_saysNoFile() async throws {

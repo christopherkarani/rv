@@ -142,4 +142,16 @@ struct DoctorProofTests {
             CursorHooksMerge.matchesCurrentHook($0, adapterPath: paths.cursorHook)
         } == cursorCommand)
     }
+
+    /// 18 Dec: a newer doctor read an earlier rv's Pi, OpenCode, OpenClaw
+    /// and Hermes plugins as wired but couldn't find their rv, so it said
+    /// they "couldn't run". The proof goes through the rv the plugin names.
+    @Test(arguments: [HookHost.pi, .opencode, .openclaw, .hermes])
+    func anEarlierRvsPluginIsProvedThroughItsRv(_ host: HookHost) throws {
+        let paths = OwnedPaths(home: testHomeDirectory("/home/u"))
+        let earlier = try host.adapterResource().rendered(rvPath: "/home/u/.local/bin/rv")
+            + "\n# a line an older rv had and this one doesn't\n"
+        #expect(DoctorHookEntrypoints.entrypoint(host: host, adapter: Data(earlier.utf8), paths: paths, fileManager: .default)
+            == HookEntrypoint(host: host, invocation: .argv(["/home/u/.local/bin/rv", "hook", "--host", host.rawValue])))
+    }
 }

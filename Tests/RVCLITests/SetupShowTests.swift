@@ -379,7 +379,9 @@ private func untimed(_ text: String) -> String {
 }
 
 @Test func setupHelp_jsonAndRobotAreOneJSONDocument() {
-    let help = Setup.helpText()
+    #expect(Setup.helpText().contains("Robot JSON") == false)
+    // The short page leaves the flags to `rv setup --help --all`.
+    let help = HelpDispatch.text(.setup, palette: colorOffPalette, all: true)
     #expect(help.contains("Robot JSON") == false)
     #expect(help.contains("One rv.setup.v1 JSON document (same as --robot)"))
 }

@@ -30,15 +30,30 @@ import RVService
 /// no finger and does not know the password, and the hook guard refuses its
 /// attempts to run these commands in the first place.
 enum OwnerConfirmation {
-    /// The owner check refused or could not run. `message` is the whole
-    /// stderr line, without its newline.
+    /// The owner check refused or could not run. `message` is what
+    /// happened, without `rv:` or a newline; `commands` are the ways out
+    /// under `label` (docs/cli-style.md#errors).
     struct Refused: Error, CustomStringConvertible, Equatable {
         let message: String
+        let label: String?
+        let commands: [String]
         var description: String { message }
 
-        init(_ message: String) {
+        init(_ message: String, label: String? = nil, commands: [String] = []) {
             self.message = message
+            self.label = label
+            self.commands = commands
         }
+
+        /// The one look's error: `✕ What happened.`, then the way out.
+        var text: String { CLIErrorLine.text(message, label: label, commands: commands) }
+    }
+
+    /// The text a caught owner-check error prints: the one look for a
+    /// `Refused`, the error's own words for anything else.
+    static func refusalText(_ error: any Error) -> String {
+        if let refused = error as? Refused { return refused.text }
+        return CLIErrorLine.text("\(error)")
     }
 
     /// sysexits(3) EX_NOPERM: every owner-check refusal exits with it, with
@@ -58,43 +73,51 @@ enum OwnerConfirmation {
     /// Runs the owner check. A refusal prints its line on stderr and throws
     /// `ExitCode(EX_NOPERM)`, so every command it gates exits the same way.
     /// Returns how the owner was checked, for the change's audit event.
-    @discardableResult
     /// `sheet`: the few words macOS shows after "rvd is trying to", naming
     /// the action and its target (lowercase verb, no hashes or paths). Nil
     /// shows `summary`.
-    static func require(_ summary: String, sheet: String? = nil, client: ServiceClient? = nil) async throws -> String {
+    @discardableResult
+    static func require(
+        _ summary: String, sheet: String? = nil, client: ServiceClient? = nil, announce: Bool = true
+    ) async throws -> String {
         do {
-            return try await check(summary, sheet: sheet, client: client)
+            return try await check(summary, sheet: sheet, client: client, announce: announce)
         } catch let refused as Refused {
-            CommandContext.writeStderr(refused.message + "\n")
+            CommandContext.writeStderr(refused.text)
             throw ExitCode(refusalExitCode)
         }
     }
 
     /// The owner check itself; throws `Refused` (callers that word the
-    /// refusal themselves use this). Returns `authorization`.
+    /// refusal themselves use this). Returns `authorization`. `announce`
+    /// false leaves out the "approve … with Touch ID" line for a screen
+    /// that shows the wait as its own step (`rv protect … off`).
     @discardableResult
-    static func check(_ summary: String, sheet: String? = nil, client: ServiceClient? = nil) async throws -> String {
+    static func check(
+        _ summary: String, sheet: String? = nil, client: ServiceClient? = nil, announce: Bool = true
+    ) async throws -> String {
         if let context = CLIProcess.context {
             // Tests: an explicit `.authenticated` seam stands in for the
             // human; anything else fails closed and never prompts.
             guard context.ownerAuthOutcome == .authenticated else {
-                throw Refused("rv: \(summary) needs owner authentication, which was not given")
+                throw Refused("\(summary) needs owner authentication, which was not given")
             }
             return testAuthorization
         }
         #if canImport(LocalAuthentication)
-        CommandContext.writeStderr("rv: approve \"\(summary)\" with Touch ID or your password\n")
+        if announce {
+            CommandContext.writeStderr("Approve \"\(summary)\" with Touch ID or your password.\n")
+        }
         try await confirm(summary, sheet: sheet, proof: nil, client: client)
         return authorization
         #else
         // A locked or empty password can never match: say so instead of
         // prompting for a check that only adds a lockout strike.
         if let locked = refusalIfAccountLocked() {
-            throw Refused("rv: \(summary) was not done: \(locked)")
+            throw Refused("\(summary) was not done: \(locked)")
         }
-        guard let password = ownerPasswordForRvd(prompt: "rv: \(summary)\nPassword for \(UserName.current ?? "your account"): ") else {
-            throw Refused("rv: \(summary) needs your login password at an interactive terminal")
+        guard let password = ownerPasswordForRvd(prompt: "\(CLIErrorLine.sentence(summary))\nPassword for \(UserName.current ?? "your account"): ") else {
+            throw Refused("\(summary) needs your login password, typed in your own terminal")
         }
         try await confirm(summary, proof: OwnerProof(password: password), client: client)
         return authorization
@@ -137,39 +160,41 @@ enum OwnerConfirmation {
             case .approved:
                 guard answer.presence == expectedPresence else {
                     throw Refused(
-                        "rv: rvd approved \(summary) without saying it checked the owner "
-                            + "(an older rvd still running after an upgrade?); nothing was done. "
-                            + "Run rv service restart and try again.")
+                        "rvd approved \(summary) without saying it checked the owner "
+                            + "(an older rvd still running after an upgrade?); nothing was done",
+                        label: "Restart rvd, then try again:", commands: ["rv service restart"])
                 }
                 return
             case .wrongPassword:
-                throw Refused("rv: wrong password; \(summary) was not done")
+                throw Refused("Wrong password; \(summary) was not done")
             case .declined:
                 throw Refused(
-                    "rv: \(summary) was not approved (the prompt was cancelled, failed or timed out)")
+                    "\(summary) was not approved (the prompt was cancelled, failed or timed out)")
             case .lockedOut:
                 let wait = answer.retryAfterSeconds.map { " Try again in \($0 / 60 + 1) min." } ?? ""
-                throw Refused("rv: too many failed owner checks; owner actions are locked.\(wait)")
+                throw Refused("Too many failed owner checks; owner actions are locked.\(wait)")
             case .busy:
-                throw Refused("rv: another owner approval is in progress; try again when it finishes")
+                throw Refused("Another owner approval is in progress; try again when it finishes")
             case .proofRequired:
-                throw Refused("rv: rvd could not identify this caller, so \(summary) was not done")
+                throw Refused("rvd could not identify this caller, so \(summary) was not done")
             case .unavailable:
                 #if canImport(LocalAuthentication)
                 throw Refused(
-                    "rv: rvd cannot show a Touch ID or password prompt here (no passcode set or no login session)")
+                    "rvd cannot show a Touch ID or password prompt here (no passcode set or no login session)")
                 #else
-                throw Refused("rv: rvd could not check your login password (unix_chkpwd missing or not answering, or this account has no local password, such as an SSSD, LDAP or systemd-homed account)")
+                throw Refused("rvd could not check your login password (unix_chkpwd missing or not answering, or this account has no local password, such as an SSSD, LDAP or systemd-homed account)")
                 #endif
             case .auditUnwritable:
-                throw Refused("rv: " + auditUnwritableMessage("\(summary) was not done"))
+                throw Refused(auditUnwritableMessage("\(summary) was not done"))
             }
         case .failure(let error):
             switch error {
             case .noTransport, .transport:
-                throw Refused("rv: rvd is not reachable, so \(summary) cannot be approved. Run rv doctor.")
+                throw Refused(
+                    "rvd is not reachable, so \(summary) cannot be approved",
+                    label: "Find out why:", commands: ["rv doctor"])
             case .service:
-                throw Refused("rv: rvd refused \(summary)")
+                throw Refused("rvd refused \(summary)")
             }
         }
     }

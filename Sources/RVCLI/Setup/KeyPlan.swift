@@ -96,7 +96,7 @@ enum KeysScreen {
     }
 
     /// A no at the question, or no answer.
-    static let declined = "  Nothing changed.\n→ rv setup keys\n"
+    static let declined = "  Nothing changed.\n> Ask again: rv setup keys\n"
 
     /// After the move: v6c's line, a `✕` line for each key not kept, a `◐`
     /// line for each place agents can still read a kept key, and the
@@ -113,9 +113,9 @@ enum KeysScreen {
         }
         text += exposureLines(exposures, kept: false)
         if kept.isEmpty {
-            text += "→ rv doctor\n"
+            text += "> See what's wrong: rv doctor\n"
         } else {
-            text += "→ rv run " + kept.map { "--secret \($0)" }.joined(separator: " ") + " -- <command>\n"
+            text += "> Use \(kept.count == 1 ? "it" : "them"): rv run " + kept.map { "--secret \($0)" }.joined(separator: " ") + " -- <command>\n"
         }
         return text
     }

@@ -103,7 +103,7 @@ struct SetupKeysTests {
               Keep them? ⏎ ✓ Kept. Your agents can use them. They can't leak them.
             ◐ ~/.zshrc:3 still exports OPENAI_API_KEY · delete that line
             ◐ gh's login file still holds GITHUB_TOKEN · agents can read it
-            → rv run --secret OPENAI_API_KEY --secret GITHUB_TOKEN -- <command>
+            > Use them: rv run --secret OPENAI_API_KEY --secret GITHUB_TOKEN -- <command>
 
             """)
         #expect(capture.stderr.isEmpty)
@@ -145,7 +145,7 @@ struct SetupKeysTests {
         defer { unanswered.tearDown() }
         let refused = CLIOutputCapture()
         #expect(try await run(.explicit, unanswered, answer: nil, capture: refused) == 0)
-        #expect(refused.stdout.hasSuffix("from gh\n  Keep them? ⏎   Nothing changed.\n→ rv setup keys\n"))
+        #expect(refused.stdout.hasSuffix("from gh\n  Keep them? ⏎   Nothing changed.\n> Ask again: rv setup keys\n"))
         #expect(unanswered.stored("OPENAI_API_KEY") == nil)
     }
 
@@ -156,7 +156,7 @@ struct SetupKeysTests {
         defer { machine.tearDown() }
         let capture = CLIOutputCapture()
         #expect(try await run(.explicit, machine, answer: answer, capture: capture) == 0)
-        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n→ rv setup keys\n"))
+        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n> Ask again: rv setup keys\n"))
         #expect(machine.stored("OPENAI_API_KEY") == nil)
     }
 
@@ -211,7 +211,7 @@ struct SetupKeysTests {
         defer { machine.tearDown() }
         let capture = CLIOutputCapture()
         #expect(try await run(.explicit, machine, answer: answer, capture: capture) == 0)
-        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n→ rv setup keys\n"))
+        #expect(capture.stdout.hasSuffix("  Keep them? ⏎   Nothing changed.\n> Ask again: rv setup keys\n"))
         #expect(machine.stored("OPENAI_API_KEY") == nil)
         #expect(try SecretsRun.configuration(machine.environment()).get().secrets.isEmpty)
         try expectNoValue(capture, machine)

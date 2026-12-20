@@ -19,7 +19,7 @@ struct PacksPreflightTests {
                 try await enable.run()
             }
         }
-        #expect(capture.stderr == "rv: no pack, category or preset is named databse.redis. Did you mean database.redis? rv packs --all lists every pack.\n")
+        #expect(capture.stderr == "✕ No pack, category or preset is named databse.redis. Did you mean database.redis?\n\n  Every pack:\n    rv packs --all\n")
         #expect(capture.stderr.contains("owner authentication") == false)
         #expect(PacksConfigStore.isAbsent(home: home))
     }
@@ -54,11 +54,11 @@ struct PacksPreflightTests {
         }
         let path = PacksConfigStore.configURL(home: home).path
         #expect(capture.stderr == """
-        rv: [packs] has lines rv does not read, so nothing was changed:
+        ✕ [packs] has lines rv does not read, so nothing was changed:
         ✕ \(path):2  unknown key enable in [packs]
-        → did you mean enabled?
+        > did you mean enabled?
         ✕ \(path):3  no pack, category or preset is named containers.dockr
-        → did you mean containers.docker? rv packs --all lists every pack
+        > did you mean containers.docker? rv packs --all lists every pack
 
         """)
         #expect(try Data(contentsOf: PacksConfigStore.configURL(home: home)) == before)
@@ -88,8 +88,21 @@ struct PacksPreflightTests {
         try await withCLIProcess(home: home, output: capture) {
             try await Packs.List.parse(["--plain", "--no-color"]).run()
         }
-        #expect(capture.stderr.contains("warning: [packs] has lines rv does not read; rv skips them:"))
-        #expect(capture.stderr.contains("did you mean database.redis?"))
+        // Bare rv packs is the protect view: the warning is its second line.
+        #expect(capture.stdout.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
+        #expect(capture.stdout.contains("did you mean database.redis?"))
+    }
+
+    @Test func list_saysABrokenSectionHeaderIsSkipped() async throws {
+        let home = try isolatedHome()
+        try writeConfig("[packs\nenabled = [\"database.redis\"]\n", home: home)
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: capture) {
+            try await Packs.List.parse([]).run()
+        }
+        #expect(capture.stdout.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
+        #expect(capture.stdout.contains("[packs is not a section header"))
+        #expect(capture.stdout.contains("close it with ], like [packs]"))
     }
 
     @Test func cleanConfig_andCategories_passPreflight() throws {

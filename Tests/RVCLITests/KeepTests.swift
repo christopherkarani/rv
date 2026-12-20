@@ -177,7 +177,7 @@ struct KeepTests {
         #expect(outcome.text == """
             ◆ rv an OpenAI key, from your clipboard
             ✕ OpenAI turned it down (401) · nothing kept
-            → copy a fresh key, then rv keys add
+            > Copy a fresh key, then: rv keys add
 
             """)
         #expect(stored(fixture, "OPENAI_API_KEY") == nil)
@@ -208,7 +208,7 @@ struct KeepTests {
         let again = await run(clipboard: FakeClipboard(FakeKeys.stripeLive), fixture: fixture)
         #expect(again == KeepRun.Outcome(text: """
             ◐ rv already keeps STRIPE_SECRET_KEY · nothing changed
-            → rv keys add STRIPE_SECRET_KEY
+            > Replace it: rv keys add STRIPE_SECRET_KEY
 
             """, code: 1))
         #expect(stored(fixture, "STRIPE_SECRET_KEY") == Data(FakeKeys.stripeTest.utf8))
@@ -250,7 +250,7 @@ struct KeepTests {
         let unknown = await run(clipboard: FakeClipboard("zz-" + String(repeating: "q1w2", count: 8)), fixture: fixture)
         #expect(unknown == KeepRun.Outcome(text: """
             ✕ rv can't tell whose key this is · nothing kept
-            → rv secrets add NAME
+            > Name it: rv secrets add NAME
 
             """, code: 1))
         let words = await run(clipboard: FakeClipboard("meeting notes for tuesday"), fixture: fixture)

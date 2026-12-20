@@ -4,6 +4,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVPolicy
 import RVTheme
 
 /// The motion Chris approved with the install mockup
@@ -22,6 +23,10 @@ enum InkMotion {
     /// Pause after a plain line; a blank line is quicker.
     static let lineNs: UInt64 = 110_000_000
     static let blankLineNs: UInt64 = 60_000_000
+    /// The doctor mockup's pace: one report line every 60 ms.
+    static let reportLineNs: UInt64 = 60_000_000
+    /// Pause between rows of a list (`rv protect`).
+    static let rowNs: UInt64 = 30_000_000
     /// The ✓ shows dim this long, then green: the pop.
     static let popNs: UInt64 = 70_000_000
     /// One shimmer pass across the verdict line.
@@ -42,6 +47,7 @@ enum InkMotion {
         if environment["RV_NO_MOTION"].map({ $0.isEmpty == false && $0 != "0" }) == true { return false }
         if environment["CI"].map({ $0.isEmpty == false && $0 != "false" }) == true { return false }
         if (environment["TERM"] ?? "").lowercased() == "dumb" { return false }
+        if AgentHostMarkers.underAnAgent(in: environment) { return false }
         return true
     }
 }
@@ -68,6 +74,8 @@ enum InkStepEnd: Equatable, Sendable {
     case watched(String)
     /// `✕ words`.
     case stopped(String)
+    /// A line with no glyph of its own (a section heading the step found).
+    case plain(String)
     /// The step printed nothing worth keeping (the spinner just goes away).
     case none
 }
@@ -86,6 +94,20 @@ struct InkSteps {
     private(set) var transcript = ""
     /// The step `begin` started and `finish` has not ended.
     private var open: OpenStep?
+    /// The terminal's width, to count wrapped rows when a group folds
+    /// (0: assume no line wraps).
+    var columns = 0
+    /// Tab and Dock progress, title and notifications (all off by default).
+    var powers = TerminalPowers.none
+    /// The open group: where its lines start, its steps, and when it began.
+    private var group: OpenGroup?
+
+    private struct OpenGroup {
+        var transcriptStart: String.Index
+        var total: Int
+        var finished = 0
+        var started: UInt64
+    }
 
     private struct OpenStep {
         var started: UInt64
@@ -103,21 +125,36 @@ struct InkSteps {
     /// terminal and `InkMotion.allowed` says so.
     static func stdout(palette: Palette, environment: [String: String] = ProcessInfo.processInfo.environment) -> InkSteps {
         let tty = isatty(STDOUT_FILENO) == 1
-        return InkSteps(
+        var steps = InkSteps(
             palette: palette,
             animate: InkMotion.allowed(environment: environment, isTerminal: tty),
             write: { chunk in
                 FileHandle.standardOutput.write(Data(chunk.utf8))
             })
+        steps.columns = terminalColumns(isTerminal: tty)
+        steps.powers = TerminalPowers(environment: environment, isTerminal: tty, quiet: steps.animate == false)
+        return steps
     }
 
     // MARK: Lines
 
     /// A finished line, then the mockup's short pause.
     mutating func line(_ text: String = "") {
+        line(text, pause: text.isEmpty ? InkMotion.blankLineNs : InkMotion.lineNs)
+    }
+
+    /// A finished line, then `pause` (a mockup's own line pace).
+    mutating func line(_ text: String, pause: UInt64) {
         emit(text + "\n")
         transcript += text + "\n"
-        if animate { clock.sleep(ns: text.isEmpty ? InkMotion.blankLineNs : InkMotion.lineNs) }
+        if animate { clock.sleep(ns: pause) }
+    }
+
+    /// A list row: like `line`, with the mockup's shorter 30 ms stagger.
+    mutating func row(_ text: String) {
+        emit(text + "\n")
+        transcript += text + "\n"
+        if animate { clock.sleep(ns: text.isEmpty ? InkMotion.blankLineNs : InkMotion.rowNs) }
     }
 
     /// A grey detail line under a step, indented two spaces.
@@ -209,6 +246,7 @@ struct InkSteps {
     var stepOpen: Bool { open != nil }
 
     private mutating func paint(_ end: InkStepEnd) {
+        if case .stopped = end { groupStepFinished(failed: true) } else if case .none = end {} else { groupStepFinished(failed: false) }
         switch end {
         case .none:
             return
@@ -231,13 +269,16 @@ struct InkSteps {
             let final = "\(ink.stopped) \(words)"
             emit(final + "\n")
             transcript += final + "\n"
+        case .plain(let text):
+            emit(text + "\n")
+            transcript += text + "\n"
         }
         if animate { clock.sleep(ns: InkMotion.afterDoneNs) }
     }
 
-    /// `[0.4s]` in grey, for a step's detail.
-    func timing(_ seconds: Double) -> String {
-        Ink.timing(seconds)
+    /// `[0.4s]` for a step's detail, or nil under 100 ms.
+    func timing(_ seconds: Double) -> String? {
+        Ink.worthTiming(seconds)
     }
 
     // MARK: Painting
@@ -260,6 +301,72 @@ struct InkSteps {
         }
         timer.resume()
         return timer
+    }
+
+    // MARK: Folding groups
+
+    /// Starts a group of `steps` steps that folds into one line when they
+    /// all pass (the bold look). The tab's progress bar follows the steps
+    /// where the terminal has one.
+    mutating func beginGroup(steps: Int, title: String? = nil) {
+        group = OpenGroup(transcriptStart: transcript.endIndex, total: max(1, steps), started: clock.nowNs())
+        if animate {
+            if let title { emit(powers.titleSequence(title)) }
+            emit(powers.progressSequence(0))
+        }
+    }
+
+    /// Ends the group. With motion the step lines are replaced by
+    /// `✓ summary  N steps [1.2s]` (shimmer once) and the grey `detail`
+    /// under it; without motion the steps stay and the summary follows, so
+    /// a pipe keeps every line. Returns the group's seconds.
+    @discardableResult
+    mutating func foldGroup(_ summary: String, detail: String? = nil, notify: String? = nil) -> Double {
+        guard let current = group else {
+            verdict("\(ink.done) \(summary)")
+            return 0
+        }
+        group = nil
+        let seconds = Double(clock.nowNs() &- current.started) / 1_000_000_000
+        let steps = current.total == 1 ? "1 step" : "\(current.total) steps"
+        let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
+        let line = "\(ink.done) \(ink.name(summary))  \(ink.detail(steps))\(time)"
+        if animate {
+            let rows = Self.rows(String(transcript[current.transcriptStart...]), columns: columns)
+            if rows > 0 { emit("\r\u{1B}[\(rows)A\u{1B}[J") }
+            emit(powers.progressSequence(nil))
+            if seconds >= 15, let notify {
+                emit(powers.notifySequence(title: "rv", body: notify))
+            }
+        }
+        verdict(line)
+        if let detail { self.detail(detail) }
+        return seconds
+    }
+
+    /// Ends the group without folding (a step needs the person): the
+    /// steps stay as they are and the tab's bar goes away.
+    mutating func dropGroup() {
+        guard group != nil else { return }
+        group = nil
+        if animate { emit(powers.progressSequence(nil)) }
+    }
+
+    /// A group step finished: the tab's bar moves on.
+    private mutating func groupStepFinished(failed: Bool) {
+        guard animate, var current = group else { return }
+        current.finished += 1
+        group = current
+        emit(failed ? powers.progressFailed() : powers.progressSequence(Double(current.finished) / Double(current.total)))
+    }
+
+    /// Screen rows `text`'s lines take at `columns` wide.
+    static func rows(_ text: String, columns: Int) -> Int {
+        text.split(separator: "\n", omittingEmptySubsequences: false).dropLast().reduce(0) { sum, line in
+            let width = Ink.visibleWidth(String(line))
+            guard columns > 0, width > columns else { return sum + 1 }
+            return sum + (width + columns - 1) / columns
+        }
     }
 
     /// One pass of a light-green window across the line's visible text.
@@ -304,5 +411,15 @@ struct InkSteps {
             out.append(character)
         }
         return out
+    }
+}
+
+extension Ink {
+    /// `[0.4s]`, unpainted, only for work of 100 ms or more; nil for a
+    /// quicker step (the one look: never `[0ms]`). The grey comes from
+    /// whoever draws the detail; `timingIfWorthIt` paints it itself.
+    static func worthTiming(_ seconds: Double?) -> String? {
+        guard let seconds, seconds >= 0.1 else { return nil }
+        return Ink.timing(seconds)
     }
 }

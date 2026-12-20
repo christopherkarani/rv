@@ -374,7 +374,8 @@ public actor ServiceRuntime {
         case .evaluate(let params):
             result = .evaluate(await evaluate(params.request, cwd: params.cwd))
         case .hookEvaluate(let params):
-            let deadline = HookDeadline(receivedAt: receivedAt ?? .now, budget: hookBudget)
+            let deadline = HookDeadline(
+                receivedAt: receivedAt ?? .now, budget: ObserveAll.hookBudget(hookBudget, home: configHome))
             switch await makeHookEvaluateResult(params, deadline: deadline) {
             case .success(let reply): result = .hookEvaluate(reply)
             case .failure(let error): result = .error(error)

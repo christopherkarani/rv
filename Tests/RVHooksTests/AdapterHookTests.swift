@@ -11,7 +11,7 @@ private let incompleteReason =
     "rv could not finish evaluating this command. Run it in Terminal."
 
 private func adapterSource(for host: HookHost, rvPath: String) throws -> String {
-    try HostAdapterResources.load(for: host).rendered(rvPath: rvPath)
+    try HostAdapterResources.load(for: host).rendered(rvPath: rvPath).guardingTestOwner()
 }
 
 private func harnessURL() -> URL {

@@ -66,6 +66,10 @@ public enum CommandVocabulary {
         case host
         /// `rv pause 10m` (H4).
         case pause
+        /// `rv observe on|off`: every command runs; would-stops are logged.
+        case observe
+        /// `rv auto on|off`: the on-device judge (Laya) also stops risky commands.
+        case auto
         case audit
         /// `rv connect`: link this machine to an rv Console with a code (N1).
         case connect
@@ -119,8 +123,9 @@ public enum CommandVocabulary {
         case watched = "◐"
         /// It ran; success, healthy.
         case done = "✓"
-        /// The one command to type next.
-        case next = "→"
+        /// The one command to type next: a grey `>` (the one look,
+        /// 2026-12-20). rv for Mac draws its own arrow.
+        case next = ">"
         /// Waiting for a human to approve it.
         case ask = "⏺"
 

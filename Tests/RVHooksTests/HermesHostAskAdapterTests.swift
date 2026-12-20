@@ -124,7 +124,7 @@ private func resetHardEvent() -> [String: Any] {
 }
 
 private func adapterSource(for host: HookHost, rvPath: String) throws -> String {
-    try HostAdapterResources.load(for: host).rendered(rvPath: rvPath)
+    try HostAdapterResources.load(for: host).rendered(rvPath: rvPath).guardingTestOwner()
 }
 
 private enum StubRV {

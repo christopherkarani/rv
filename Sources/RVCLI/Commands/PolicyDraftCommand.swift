@@ -48,7 +48,7 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
     func run() async throws {
         let ctx = CommandContext.current(command: "policy draft", format: format)
         guard save == false || english.isEmpty == false else {
-            try ctx.fail("rv policy draft: --save needs a sentence: rv policy draft \"never force-push to main\" --save\n")
+            try ctx.failError("--save needs a sentence: rv policy draft \"never force-push to main\" --save")
         }
         let home = try ctx.requireHome()
         let workspace = URL(
@@ -69,9 +69,9 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
                 palette: ctx.appearance.palette
             )
         } catch let error as PolicyCeilingError {
-            try ctx.fail("rv policy draft: refused: \(error.refusal)\n")
+            try ctx.failError("refused: \(error.refusal)")
         } catch {
-            try ctx.fail("rv policy draft: failed\n")
+            try ctx.failError("failed")
         }
         ctx.writeStdout(result.text + "\n")
         switch result.outcome {
@@ -81,7 +81,7 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
             }
             if let savedHash = result.savedHash {
                 try await PolicyLoadWait.confirm(
-                    command: "policy draft", layer: repo ? .repo : .machine, hash: savedHash,
+                    layer: repo ? .repo : .machine, hash: savedHash,
                     flags: waitFlags, robot: ctx.explicitRobot)
             }
         case .refuse(.alreadyBuiltIn) where result.alreadyOn:
