@@ -294,6 +294,23 @@ private func processArguments() -> [String] {
         #expect(box.setupLog.contains("v=0.4.0") == false, "\(box.setupLog)")
     }
 
+    /// The version an upgrade replaced stays on the shelf, flat like a
+    /// stage, and only the two newest stay (bold pass B8).
+    @Test func upgradeKeepsTheVersionItReplaced() throws {
+        let box = try Sandbox()
+        defer { try? FileManager.default.removeItem(at: box.root) }
+        for version in ["0.3.0", "0.4.0", "0.5.0", "0.6.0"] {
+            let run = try box.run(try box.stage(version))
+            #expect(run.status == 0, "\(version): \(run.stderr)")
+        }
+        let shelf = box.bin.appendingPathComponent(".rv-versions")
+        let kept = (try? FileManager.default.contentsOfDirectory(atPath: shelf.path))?.sorted() ?? []
+        #expect(kept == ["0.4.0", "0.5.0"], "\(kept)")
+        let cli = (try? String(contentsOf: shelf.appendingPathComponent("0.5.0/rv-cli"), encoding: .utf8)) ?? ""
+        #expect(cli.contains("rv-cli 0.5.0"), "\(cli)")
+        #expect(FileManager.default.fileExists(atPath: box.bin.appendingPathComponent(".rv-previous").path) == false)
+    }
+
     /// A rehearsal that can't run leaves the decision to the test stop.
     @Test func upgradeGoesOnWhenTheRehearsalCannotRun() throws {
         let box = try Sandbox()
