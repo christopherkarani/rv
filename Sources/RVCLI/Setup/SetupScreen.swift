@@ -489,7 +489,9 @@ struct SetupScreen: SetupPhases {
             + (findings.guarded.isEmpty ? "" : " · " + SetupScreenWords.agents(findings.guarded.count))
         steps.foldGroup(what, detail: detail.isEmpty ? nil : detail.joined(separator: " · "), notify: notify)
         if let painted, painted.headerRows > 0 {
-            steps.rewrite(rowsUp: painted.headerRows + steps.rowsWritten, painted.header(ink: ink, pill: .on))
+            // The fold took install.sh's guard step off the screen too.
+            steps.rewrite(
+                rowsUp: painted.headerRows - painted.stepRows + steps.rowsWritten, painted.header(ink: ink, pill: .on))
         }
     }
 

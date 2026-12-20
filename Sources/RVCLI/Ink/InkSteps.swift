@@ -358,8 +358,10 @@ struct InkSteps {
 
     // MARK: Rewriting a line above
 
-    /// Screen rows this writer's finished lines take.
-    var rowsWritten: Int { Self.rows(transcript, columns: columns) }
+    /// Screen rows this writer's finished lines take now: a folded group's
+    /// lines are gone from the screen (they stay in the transcript).
+    var rowsWritten: Int { Self.rows(transcript, columns: columns) - foldedRows }
+    private var foldedRows = 0
 
     /// Rewrites the finished line `rowsUp` rows above the line now being
     /// written (a header's count falling to 0), with the cursor and any
@@ -410,8 +412,10 @@ struct InkSteps {
         let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
         let line = "\(ink.done) \(ink.name(summary))  \(ink.detail(steps))\(time)"
         if animate {
-            let rows = Self.rows(String(transcript[current.transcriptStart...]), columns: columns) + current.extraRows
+            let own = Self.rows(String(transcript[current.transcriptStart...]), columns: columns)
+            let rows = own + current.extraRows
             if rows > 0 { emit("\r\u{1B}[\(rows)A\u{1B}[J") }
+            foldedRows += own
             emit(powers.progressSequence(nil))
             if seconds >= 15, let notify {
                 emit(powers.notifySequence(title: "rv", body: notify))
