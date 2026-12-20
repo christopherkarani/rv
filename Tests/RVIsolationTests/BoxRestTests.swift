@@ -71,6 +71,7 @@ struct BoxRestTests {
         #expect(BoxRest.answersFromCache(.list))
         #expect(BoxRest.answersFromCache(.now))
         #expect(BoxRest.answersFromCache(.log))
+        #expect(BoxRest.answersFromCache(.steps))
         #expect(BoxRest.answersFromCache(.diff))
         #expect(BoxRest.answersFromCache(.undo) == false)
         #expect(BoxRest.answersFromCache(.rewind) == false)

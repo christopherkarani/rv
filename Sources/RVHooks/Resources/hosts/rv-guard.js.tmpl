@@ -11,9 +11,11 @@ import {
   openSync,
   readFileSync,
   readSync,
+  rmSync,
+  writeFileSync,
   writeSync,
 } from "node:fs";
-import { userInfo } from "node:os";
+import os, { userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
