@@ -58,13 +58,15 @@ enum OwnerConfirmation {
     /// Runs the owner check. A refusal prints its line on stderr and throws
     /// `ExitCode(EX_NOPERM)`, so every command it gates exits the same way.
     /// Returns how the owner was checked, for the change's audit event.
-    @discardableResult
     /// `sheet`: the few words macOS shows after "rvd is trying to", naming
     /// the action and its target (lowercase verb, no hashes or paths). Nil
     /// shows `summary`.
-    static func require(_ summary: String, sheet: String? = nil, client: ServiceClient? = nil) async throws -> String {
+    @discardableResult
+    static func require(
+        _ summary: String, sheet: String? = nil, client: ServiceClient? = nil, announce: Bool = true
+    ) async throws -> String {
         do {
-            return try await check(summary, sheet: sheet, client: client)
+            return try await check(summary, sheet: sheet, client: client, announce: announce)
         } catch let refused as Refused {
             CommandContext.writeStderr(refused.message + "\n")
             throw ExitCode(refusalExitCode)
@@ -76,7 +78,9 @@ enum OwnerConfirmation {
     /// false leaves out the "approve … with Touch ID" line for a screen
     /// that shows the wait as its own step (`rv protect … off`).
     @discardableResult
-    static func check(_ summary: String, sheet: String? = nil, client: ServiceClient? = nil) async throws -> String {
+    static func check(
+        _ summary: String, sheet: String? = nil, client: ServiceClient? = nil, announce: Bool = true
+    ) async throws -> String {
         if let context = CLIProcess.context {
             // Tests: an explicit `.authenticated` seam stands in for the
             // human; anything else fails closed and never prompts.
@@ -86,7 +90,9 @@ enum OwnerConfirmation {
             return testAuthorization
         }
         #if canImport(LocalAuthentication)
-        CommandContext.writeStderr("rv: approve \"\(summary)\" with Touch ID or your password\n")
+        if announce {
+            CommandContext.writeStderr("rv: approve \"\(summary)\" with Touch ID or your password\n")
+        }
         try await confirm(summary, sheet: sheet, proof: nil, client: client)
         return authorization
         #else

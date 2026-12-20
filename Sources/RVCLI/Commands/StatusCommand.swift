@@ -81,6 +81,7 @@ enum StatusRun {
             secrets: secrets,
             consoleConnected: console,
             weekRecap: WeekRecapSetting.isOn(inConfigDirectory: configDirectory),
+            observingAll: ManagedGate.pinsEnforce(home: home) == false && ObserveAllSwitch.isOn(home: home),
             auto: auto(home: home, paths: paths, fileManager: fileManager, now: now)
         )
     }

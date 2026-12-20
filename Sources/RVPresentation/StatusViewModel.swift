@@ -61,13 +61,16 @@ public struct StatusInputs: Equatable, Sendable {
     /// The owner opted into the Monday nudge (`week.recap`): on a Monday
     /// the next command is `rv week`.
     public var weekRecap: Bool
+    /// `rv observe on`: nothing stops; every agent is observed.
+    public var observingAll: Bool
     /// `rv auto`; nil where the judge cannot run (Linux), so no row.
     public var auto: StatusAuto?
 
     public init(
         version: String, service: StatusService, agents: [HookHost: GuardMode],
         commandsChecked: Int? = nil, events: [StatusEvent], eventsRecorded: Bool = true,
-        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false, auto: StatusAuto? = nil
+        secrets: Int, consoleConnected: Bool, weekRecap: Bool = false, observingAll: Bool = false,
+        auto: StatusAuto? = nil
     ) {
         self.observingAll = observingAll
         self.version = version

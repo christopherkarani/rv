@@ -305,11 +305,19 @@ enum ProtectFlow {
             CommandContext.writeStdout("\n\(ink.detail("○")) \(name) isn't protected. Nothing to do.\n")
             return
         }
-        guard let authorization = try await packsOffAuthorization(
-            "turn off \(target.name) protection (\(target.packID.rawValue))",
-            sheet: "turn off protection for \(target.name)",
-            packs: [target.packID.rawValue], command: "protect", propose: propose)
-        else {
+        let summary = "turn off \(name) protection"
+        let sheet = "turn off protection for \(name)"
+        guard propose || LoosenRoute.isOwnerTerminal() else {
+            try CommandContext.fail(ProtectText.onlyYou(ProtectText.protect(target, off: true), ink: ink),
+                                    exitCode: OwnerConfirmation.refusalExitCode)
+        }
+        if propose {
+            guard let authorization = try await packsOffAuthorization(
+                summary, sheet: sheet, packs: [target.packID.rawValue], command: "protect", propose: true)
+            else { return }
+            try ConfigChangeAudit.$authorization.withValue(authorization) {
+                try applyLoosening(ids: [target.packID.rawValue], home: home)
+            }
             return
         }
         let began = Date()
@@ -325,7 +333,7 @@ enum ProtectFlow {
 #if canImport(LocalAuthentication)
         steps.begin("Waiting for Touch ID")
         do {
-            authorization = try await OwnerConfirmation.check(summary, announce: false)
+            authorization = try await OwnerConfirmation.check(summary, sheet: sheet, announce: false)
         } catch let refused as OwnerConfirmation.Refused {
             steps.finish { _ in .stopped("Not approved. \(name) is still protected.") }
             CommandContext.writeStderr(refused.message + "\n")
@@ -334,7 +342,7 @@ enum ProtectFlow {
         steps.finish { .done("Approved with Touch ID", detail: Ink.timing($0)) }
 #else
         // The password is typed at this terminal: no spinner over it.
-        authorization = try await OwnerConfirmation.require(summary)
+        authorization = try await OwnerConfirmation.require(summary, sheet: sheet)
 #endif
         steps.begin("Turning off \(name)")
         try ConfigChangeAudit.$authorization.withValue(authorization) {

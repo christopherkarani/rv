@@ -24,6 +24,8 @@ enum InkMotion {
     static let blankLineNs: UInt64 = 60_000_000
     /// The doctor mockup's pace: one report line every 60 ms.
     static let reportLineNs: UInt64 = 60_000_000
+    /// Pause between rows of a list (`rv protect`).
+    static let rowNs: UInt64 = 30_000_000
     /// The ✓ shows dim this long, then green: the pop.
     static let popNs: UInt64 = 70_000_000
     /// One shimmer pass across the verdict line.
