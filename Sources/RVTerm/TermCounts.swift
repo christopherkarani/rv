@@ -56,8 +56,11 @@ public struct TermCounts: Equatable, Sendable {
         }
         dot()
         out.append(TermSpan("✕ \(TermScreen.format(stopped))" + (short ? "" : " stopped"), stopped > 0 ? .stop : .ghost))
-        if form == .full, atEdge > 0 {
-            out.append(TermSpan(atEdge == stopped ? " (at a box's edge)" : " (\(TermScreen.format(atEdge)) at a box's edge)", .mute))
+        if !short, atEdge > 0 {
+            let all = atEdge == stopped
+            let note = medium ? (all ? " (box edge)" : " (\(TermScreen.format(atEdge)) at box edge)")
+                : (all ? " (at a box's edge)" : " (\(TermScreen.format(atEdge)) at a box's edge)")
+            out.append(TermSpan(note, .mute))
         }
         if wouldStop > 0 {
             dot()

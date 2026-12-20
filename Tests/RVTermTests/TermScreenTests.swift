@@ -59,10 +59,13 @@ struct TermScreenTests {
         #expect(headline.map { $0.prefix(while: { $0 == " " }).count } == 3)
         // One tally, labelled by its window; observe mode's would-stop is ◐.
         #expect(lines.contains { $0 == "   Today   3 commands  ·  ✕ 0 stopped  ·  ◐ 1 would stop" })
-        #expect(lines.contains { $0.hasPrefix("   Last 30 minutes  ··") && $0.hasSuffix("3  ✕ 0  ◐ 1") })
-        #expect(lines.contains { $0.contains("07:30") && $0.contains("07:45") && $0.hasSuffix("now") })
-        // The strip marks the minute of the would-stop above its bar.
-        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "◐" })
+        // At 80 columns the strip is one line: the ◐ stands in its minute.
+        #expect(lines.contains { $0.hasPrefix("   Last 30 minutes  ··") && $0.contains("◐") && $0.contains(" now")
+            && $0.hasSuffix("3  ✕ 0  ◐ 1") })
+        // Wide, it is marks over bars over an axis.
+        let wide = Self.text(state, width: 132, height: 30)
+        #expect(wide.contains { $0.contains("07:30") && $0.contains("07:45") && $0.hasSuffix("now") })
+        #expect(wide.contains { $0.trimmingCharacters(in: .whitespaces) == "◐" })
         // Old words are gone.
         #expect(!lines.contains { $0.contains("way back") || $0.contains("Way back") })
         // One posture (0.4.0): no start-guarding card, no G key.

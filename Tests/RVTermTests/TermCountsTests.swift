@@ -44,7 +44,8 @@ struct TermCountsTests {
         #expect(full > 70)
         let fitted = counts.spans(fitting: 80 - 6 - TermScreen.todayLabel.count)
         let text = fitted.map(\.text).joined()
-        #expect(text == "1,204 cmds  ·  ✕ 26 stopped  ·  ◐ 9  ·  ↶ 21")
+        // Still says the stops were at a box's edge.
+        #expect(text == "1,204 cmds  ·  ✕ 26 stopped (box edge)  ·  ◐ 9  ·  ↶ 21")
         #expect(!text.contains("…"))
     }
 
@@ -57,6 +58,36 @@ struct TermCountsTests {
         let lines = TermRunTests.text(state, width: 132, height: 34)
         #expect(lines.contains { $0.contains("rv stopped it at the edge of the box") })
         #expect(!lines.contains { $0.contains("run it yourself") })
+    }
+
+    /// rv doctor's speed probe and proof calls are rv checking itself.
+    @Test func rvsOwnChecksStayOutOfStream() {
+        var state = TermState(now: Self.now, mode: .guarding, calendar: Self.calendar)
+        var probe = TermScreenTests.decision(-5, "echo rv-doctor-speed-check")
+        probe.session = "rv-doctor"
+        var proof = TermScreenTests.decision(-4, "git reset --hard", .denied, rule: "core.git:reset-hard")
+        proof.session = "rv-proof-1234"
+        state.absorb(decisions: Array(repeating: probe, count: 20) + [proof, TermScreenTests.decision(-3, "swift build")],
+                     now: Self.now, calendar: Self.calendar)
+        #expect(state.rows.map(\.text) == ["swift build"])
+        #expect(state.today.commands == 1)
+    }
+
+    /// Narrow, Stream keeps the reason and drops the folder.
+    @Test func narrowStreamKeepsTheReason() {
+        var state = TermScreenTests.watchingDay()
+        state.navigation.open(.stream)
+        let lines = TermScreenTests.text(state)
+        #expect(lines.contains { $0.contains("git reset --hard HEAD~3") && $0.contains("rewriting git history") })
+    }
+
+    /// A key the box asked for that rv doesn't hold, in words.
+    @Test func anUnknownKeyReadsAsWords() {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [TermRunTests.event(-2, .secretUse, "unknown", decision: .denied)], now: Self.now, calendar: Self.calendar)
+        state.navigation.open(.stream)
+        #expect(state.streamRows.contains { $0.text == "asked for a key rv doesn't hold" })
+        #expect(!state.streamRows.contains { $0.text.contains("key a key") })
     }
 
     @Test func underGuardAWouldAskRanWithACopy() {

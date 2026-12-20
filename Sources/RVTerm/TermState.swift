@@ -323,11 +323,19 @@ public struct TermState: Equatable, Sendable {
     }
 
     /// Folds in new decision-log rows.
+    /// rv doctor's speed probe (`echo rv-doctor-speed-check`) and its
+    /// proof calls (`rv-proof-` sessions): rv checking itself, not an
+    /// agent's command. They stay in `rv log`, never in Stream or the tally.
+    static func isRvsOwnCheck(_ record: DecisionRecord) -> Bool {
+        if let session = record.session, session.hasPrefix(HookProof.sessionPrefix) || session.hasPrefix("rv-doctor") { return true }
+        return record.command == "echo rv-doctor-speed-check"
+    }
+
     public mutating func absorb(decisions records: [DecisionRecord], now: Date, calendar: Calendar = .current) {
         tick(now, calendar: calendar)
         let dayEnd = calendar.date(byAdding: .day, value: 1, to: countedDay) ?? countedDay.addingTimeInterval(86_400)
         var checked = checkedToday ?? 0
-        for record in records {
+        for record in records where !Self.isRvsOwnCheck(record) {
             if record.time >= countedDay, record.time < dayEnd { checked += 1 }
             let event: TermEvent = record.verdict == .allowed ? .ran : .stopped
             var row = TermRow(

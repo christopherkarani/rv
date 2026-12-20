@@ -8,9 +8,17 @@ import Foundation
 ///                     ◐               ✕       ↶
 ///     Last 30 minutes ▁ ▁ ▂ ▃ ▂ ▁ ▅ ▃ ▂ ▃ ▆ ▅ ▇    64 commands · ✕ 1 · ◐ 2 · ↶ 1
 ///                     04:08         04:23     now
+///
+/// Under `wideWidth` columns it is one line: a minute with a mark shows
+/// the mark in place of its bar.
 public enum TermActivity {
-    /// Rows the strip takes.
+    /// Rows the strip takes at full width.
     public static let height = 3
+    /// Narrower than this, the strip is one line.
+    static let wideWidth = 100
+
+    /// Rows the strip takes in a `width`-column window.
+    public static func height(width: Int) -> Int { width < wideWidth ? 1 : height }
     /// How long a new row's dot and reason stay lit.
     public static let lit: TimeInterval = 2
     static let minutes = 30
@@ -111,6 +119,23 @@ public enum TermActivity {
             if rank(mark) > rank(buckets[index].mark) { buckets[index].mark = mark }
         }
         let most = max(1, buckets.map(\.commands).max() ?? 1)
+        if canvas.width < wideWidth {
+            // One line: the mark stands in for its minute's bar.
+            var pulse = [TermSpan(TermScreen.pad("Last 30 minutes", label), .mute)]
+            for (index, bucket) in buckets.enumerated() {
+                if let mark = bucket.mark {
+                    pulse.append(mark)
+                } else if bucket.commands == 0 {
+                    pulse.append(TermSpan("·", .ghost))
+                } else {
+                    let level = min(bars.count - 1, (bucket.commands * (bars.count - 1) + most - 1) / most)
+                    pulse.append(TermSpan(String(bars[level]), index >= minutes - 3 ? .soft : .mute))
+                }
+            }
+            pulse.append(TermSpan(" now", .ghost))
+            canvas.segs(3, y, TermRunScreen.aligned(pulse, right: right, width: width), limit: width)
+            return
+        }
         var marks = [TermSpan(String(repeating: " ", count: label))]
         var pulse = [TermSpan(TermScreen.pad("Last 30 minutes", label), .mute)]
         for (index, bucket) in buckets.enumerated() {

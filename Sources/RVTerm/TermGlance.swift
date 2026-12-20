@@ -44,7 +44,7 @@ enum TermGlance {
             y += 1
         }
         let groups = state.glanceGroups
-        let stripTop = bottom - TermActivity.height
+        let stripTop = bottom - TermActivity.height(width: width)
         let listBottom = stripTop - 1
         let numbers = state.runNumbers
         var index = 0
@@ -252,7 +252,7 @@ enum TermGlance {
             // No landing on record (an older box): say what changed, never
             // that nothing landed.
             let files = run.files
-            return files == 0 ? "nothing changed" : files == 1 ? "1 file changed" : "\(files) files changed"
+            return files == 0 ? "nothing landed" : files == 1 ? "1 file changed" : "\(files) files changed"
         }
         guard landing.files > 0 else { return "nothing landed" }
         return landing.files == 1 ? "1 file landed" : "\(landing.files) files landed"

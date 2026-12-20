@@ -133,8 +133,22 @@ struct TermSources: Sendable {
         let config = GuardConfig.read(home: home)
         // Observe set for the machine or for any agent (`rv setup --observe`
         // sets it per host): the header must not say rv is guarding.
-        let observing = config.machineMode == .observe || config.hosts.values.contains(.observe)
+        let observing = config.machineMode == .observe || config.hosts.values.contains(.observe) || observesAll()
         return config.activePause(at: now) != nil || observing ? .watching : .guarding
+    }
+
+    /// `rv observe on` writes `guard.observe = "all"`. Read here as well as
+    /// through GuardConfig, so the header is right on every build.
+    func observesAll() -> Bool {
+        struct File: Decodable {
+            struct Guard: Decodable { var observe: String? }
+            var `guard`: Guard?
+        }
+        let url = RVPolicyPaths.configDirectory(home: home).appendingPathComponent("config.json")
+        guard let data = try? Data(contentsOf: url), data.count < 1 << 20,
+              let file = try? JSONDecoder().decode(File.self, from: data)
+        else { return false }
+        return file.guard?.observe == "all"
     }
 
     /// When the owner's `rv pause` ends, while one is open.

@@ -193,7 +193,7 @@ extension TermRunScreen {
             // An older box kept no landing record: what changed, and how to
             // take it back if it did land.
             let files = run.files
-            guard files > 0 else { return [[TermSpan("Nothing changed", .fg, bold: true), TermSpan("  in \(place)", .mute)]] }
+            guard files > 0 else { return [[TermSpan("Nothing landed", .fg, bold: true), TermSpan("  in \(place)", .mute)]] }
             return [[TermSpan(files == 1 ? "1 file changed" : "\(files) files changed", .fg, bold: true),
                      TermSpan("  for \(place)", .mute)],
                     [TermSpan("↶ ", .back), TermSpan("rv undo", .go), TermSpan(" takes back what landed", .mute)]]

@@ -279,8 +279,15 @@ public struct TermRun: Equatable, Sendable {
     }
 
     /// How long it ran, or has run so far.
+    /// From start to end, widened to hold its own steps: the box's clock
+    /// can put a turn a few seconds outside the run's events, and the
+    /// header must never read shorter than a turn under it.
     public func duration(now: Date) -> TimeInterval {
-        max(0, (facts.ended ?? now).timeIntervalSince(facts.started))
+        let turns = stepTurns
+        let start = min(facts.started, turns.first?.began ?? facts.started)
+        var end = facts.ended ?? now
+        if facts.ended != nil, let last = turns.last { end = max(end, last.ended ?? last.lastActivity) }
+        return max(0, end.timeIntervalSince(start))
     }
 
     /// When turn `number` began: the previous turn's end, or the start.

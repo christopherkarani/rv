@@ -271,7 +271,10 @@ public enum TermScreen {
         }
         // Narrow, a failed box command keeps its exit code over its place:
         // it failed in the box, which a red ✕ alone would read as a stop.
-        var right = [!wide && row.failed ? TermSpan(pad(why?.0 ?? "", 15), .stop) : TermSpan(pad(fit(place, 14), 15), .ghost)]
+        // Narrow, the reason (or a failed box command's exit code) takes
+        // the place column: why matters more than where.
+        var right = [!wide && why != nil ? TermSpan(pad(fit(why?.0 ?? "", 22), 22), why?.1 ?? .ghost)
+                                         : TermSpan(pad(fit(place, 14), 15), .ghost)]
         if wide { right.append(TermSpan(pad(fit(why?.0 ?? "", 30), 30), why?.1 ?? .ghost)) }
         let left = [TermSpan(selected ? " › " : "   ", .fg, bold: true),
                     TermSpan(clock(row.time, calendar: calendar, seconds: true) + "  ", .ghost), mark, TermSpan("  "),

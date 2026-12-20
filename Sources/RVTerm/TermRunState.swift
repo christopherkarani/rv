@@ -244,8 +244,8 @@ extension TermState {
                 case .wouldStop: .wouldStop
                 case .stopped: .stopped
                 }
-                let text = [line.kind == .net ? nil : line.kind.rawValue, line.subject, line.note].compactMap { $0 }
-                    .joined(separator: " ")
+                // The same plain words as the run page's "Left the box".
+                let text = TermRunScreen.edgeWords(line).text
                 insertRow(TermRow(time: line.time, event: event, agent: run?.agent ?? "box", text: text,
                                   cwd: run?.project, run: run?.id ?? TermRunID.short(owner)))
             }

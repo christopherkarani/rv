@@ -59,8 +59,8 @@ struct TermCommandTests {
         #expect(lines.allSatisfy { $0.count <= 80 })
         #expect(lines.contains { $0.contains("Nothing needs you.") })
         #expect(lines.contains { $0 == "   Today   5 commands  ·  ✕ 1 stopped  ·  ◐ 1 would stop" })
-        // The strip marks the minutes of the would-stop and the stop.
-        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "◐    ✕" })
+        // The one-line strip shows the would-stop and the stop in their minutes.
+        #expect(lines.contains { $0.contains("Last 30 minutes") && $0.contains("◐····✕") })
         #expect(lines.contains { $0.hasPrefix("   Last 30 minutes") && $0.hasSuffix("5  ✕ 1  ◐ 1") })
     }
 
@@ -71,6 +71,16 @@ struct TermCommandTests {
         let config = RVPolicyPaths.configDirectory(home: home)
         try Data(#"{"guard":{"hosts":{"claude":"observe"}}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
         #expect(TermSources(home: home).mode() == .watching)
+    }
+
+    /// `rv observe on` writes `guard.observe = "all"`.
+    @Test func observeOnIsObserve() throws {
+        let home = try Self.fixture(now: Self.noon())
+        let config = RVPolicyPaths.configDirectory(home: home)
+        try Data(#"{"guard":{"observe":"all"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        #expect(TermSources(home: home).mode() == .watching)
+        try Data(#"{"guard":{"observe":"none"}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        #expect(TermSources(home: home).mode() == .guarding)
     }
 
     @Test func streamPairsTheWouldStopWithItsCommand() throws {
