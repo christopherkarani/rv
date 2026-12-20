@@ -21,6 +21,7 @@ enum HelpCatalog {
         case .status: status
         case .wait: wait
         case .undo: undo
+        case .review: review
         case .explain: explain
         case .check: check
         case .prompt: prompt

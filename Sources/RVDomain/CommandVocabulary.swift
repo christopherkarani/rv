@@ -32,6 +32,8 @@ public enum CommandVocabulary {
         case status
         case wait
         case undo
+        /// `rv review on`: Opus 5.5 reviews a box's finished code.
+        case review
         case explain
         case check
         case prompt

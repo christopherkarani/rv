@@ -223,6 +223,8 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
         /// OpenCode gets Claude Agent: the Mac's shared box Claude login
         /// exists (``BoxOpenCodeClaudeAgent``).
         var claudeAgent = false
+        /// rv's review is on (``BoxCodeReview``): box Claude gets its hooks.
+        var review = false
         public var now: Date
         /// The worthless refresh token Codex's stand-in `auth.json` holds.
         public var refreshPlaceholder: @Sendable () -> String
@@ -326,7 +328,7 @@ public struct BoxAgentLaunchPlan: Sendable, Equatable {
             home.files.append(file)
         }
         // After the mode files and MCP stand-ins, over them: each turn is recorded for `rv undo`.
-        for file in BoxTurnHooks.files(input.agent, over: home) {
+        for file in BoxTurnHooks.files(input.agent, over: home, review: input.review) {
             home.files.removeAll { $0.path == file.path }
             home.files.append(file)
         }
