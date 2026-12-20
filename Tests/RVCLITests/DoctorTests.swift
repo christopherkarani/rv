@@ -10,6 +10,7 @@ import Testing
 @testable import RVCLI
 import ArgumentParser
 import RVHooks
+import RVIsolation
 
 private func withDoctorHome(
     _ body: (URL, OwnedPaths, DoctorEnvironment) throws -> Void
@@ -1085,13 +1086,55 @@ private func runningDoctorSnapshot(packs: [PackID] = dayOnePackIDs) -> DoctorSna
 
 @Test func doctor_liveLeftoversProbeMatchesThePlatform() {
 #if os(macOS)
-    guard case .summary = DoctorEnvironment.liveLeftovers(probe: .init(sessions: { 0 }, disk: { (0, 0, []) })) else {
+    guard case .summary = DoctorEnvironment.liveLeftovers(
+        probe: .init(sessions: { [] }, disk: { (0, 0, []) }, parked: { [] })) else {
         Issue.record("macOS doctor summarizes leftovers")
         return
     }
 #else
     #expect(DoctorEnvironment.liveLeftovers() == .notApplicable)
 #endif
+}
+
+/// A parked folder reads as a command takes it, with its day when not today.
+@Test func doctor_parkedFoldersReadFromHome() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = Date(timeIntervalSince1970: 1_797_000_000)
+    let july = Date(timeIntervalSince1970: 1_783_987_200)
+    let shown = DoctorEnvironment.parked(
+        [
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-2E52", modified: july),
+            ParkedSavedFolder(path: "/Volumes/w/.rv-saved-AB", modified: now),
+            ParkedSavedFolder(path: "/Users/c/code/.rv-saved-CD", modified: nil),
+        ], home: "/Users/c", now: now, calendar: calendar)
+    #expect(shown == [
+        DoctorParkedFolder(path: "~/.rv-saved-2E52", since: "14 Jul"),
+        DoctorParkedFolder(path: "/Volumes/w/.rv-saved-AB"),
+        DoctorParkedFolder(path: "~/code/.rv-saved-CD"),
+    ])
+}
+
+/// 19 Dec: a folder whose old name rv knows and is free carries the
+/// put-back; a taken one shows its old name but stays the person's.
+@Test func doctor_parkedFoldersKnowWhereTheyWere() {
+    let now = Date(timeIntervalSince1970: 1_797_000_000)
+    let shown = DoctorEnvironment.parked(
+        [
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-2E52", modified: nil, original: "/Users/c/rv_test", originalFree: true),
+            ParkedSavedFolder(path: "/Users/c/.rv-saved-AB", modified: nil, original: "/Users/c/site", originalFree: false),
+        ], home: "/Users/c", now: now)
+    #expect(shown == [
+        DoctorParkedFolder(
+            path: "~/.rv-saved-2E52", was: "~/rv_test",
+            putBack: DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/rv_test")),
+        DoctorParkedFolder(path: "~/.rv-saved-AB", was: "~/site"),
+    ])
+    var model = KeeperPlanTests.model()
+    model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0, parked: shown))
+    let plan = DoctorRepairPlan.plan(model)
+    #expect(plan?.oneYes == [.putBackFolders([DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/rv_test")])])
+    #expect(plan?.items.last == "Put 1 folder back where it was")
 }
 
 @Test func doctor_modeWordUsesTheVocabulary() {

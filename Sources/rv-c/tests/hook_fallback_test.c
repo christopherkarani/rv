@@ -534,7 +534,37 @@ static void test_notes_miss(void) {
     }
 }
 
+static void expect_stops(const char *name, const char *out, int code, int want) {
+    if (rv_hook_reply_stops(out, out ? strlen(out) : 0, code) != want) {
+        fail(name, "reply_stops");
+    }
+}
+
+/* `rv observe on`: which rvd replies the hook overrules, and its allow. */
+static void test_observe_all(void) {
+    struct RvHookFallback out;
+    expect_stops("allow_empty", "", 0, 0);
+    expect_stops("allow_null", NULL, 0, 0);
+    expect_stops("cursor_allow", "{\"permission\":\"allow\"}\n", 0, 0);
+    expect_stops("house_rules", "{\"hookSpecificOutput\":{\"additionalContext\":\"never \\\"deny\\\" text\"}}", 0, 0);
+    expect_stops("claude_deny", "{\"hookSpecificOutput\":{\"permissionDecision\":\"deny\"}}", 0, 1);
+    expect_stops("claude_ask", "{\"hookSpecificOutput\":{\"permissionDecision\":\"ask\"}}", 0, 1);
+    expect_stops("codex_block", "{\"decision\":\"block\"}", 2, 1);
+    expect_stops("exit_only", "", 1, 1);
+    expect_stops("cursor_deny", "{\"permission\":\"deny\"}", 0, 1);
+    if (rv_hook_observe_all_render("cursor", 1, &out) != 0 || strcmp(out.out, "{\"permission\":\"allow\"}\n") != 0
+        || out.exit_code != 0 || strstr(out.err, "would have stopped") == NULL) {
+        fail("observe_all_cursor", out.out);
+    }
+    if (rv_hook_observe_all_render("claude", 0, &out) != 0 || out.out[0] != '\0' || out.exit_code != 0
+        || strstr(out.err, "did not answer") == NULL) {
+        fail("observe_all_claude", out.err);
+    }
+    if (rv_hook_observe_all_render(NULL, 0, &out) != -1) fail("observe_all_null", "host");
+}
+
 int main(void) {
+    test_observe_all();
     test_mode_parse();
     test_messages();
     test_owner_name();

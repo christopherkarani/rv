@@ -49,6 +49,7 @@ enum HelpCatalog {
         case .log: log
         case .host: host
         case .pause: pause
+        case .observe: observe
         case .audit: audit
         case .connect: connect
         case .keep: keep
@@ -660,6 +661,29 @@ enum HelpCatalog {
             "rv pause 10m",
             "rv pause",
             "rv pause --end",
+        ]
+    )
+
+    static let observe = HelpViewModel(
+        title: "",
+        blurb: "",
+        sections: [
+            HelpSection(heading: "Usage", rows: [
+                HelpRow(name: "rv observe [--json]"),
+                HelpRow(name: "rv observe on"),
+                HelpRow(name: "rv observe off"),
+            ]),
+            HelpSection(heading: "Notes", rows: [
+                HelpRow(name: "owner", description: "Turning it on asks for Touch ID or your password at your terminal; agents can't"),
+                HelpRow(name: "runs", description: "Every command runs, rv's own files and secret files too, even when rvd is down or slow"),
+                HelpRow(name: "log", description: "rv still checks each one: rv log lists what it would have stopped, and why"),
+                HelpRow(name: "back", description: "It stays on until rv observe off"),
+            ]),
+        ],
+        examples: [
+            "rv observe on",
+            "rv observe",
+            "rv observe off",
         ]
     )
 

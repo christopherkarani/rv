@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+- `rv doctor` spins while it proves rv ("Proving rv on this Mac…") and plays its report line by line, as the approved mockup does. An old box helper names the one folder it holds instead of "Boxes can't open on this Mac", rv offers to close that box itself (changes kept) instead of printing `kill <pid>`, unfinished box runs are named with what to do, the agent-image check runs from any folder, and folders rv set aside for a box that is gone (`.rv-saved-*`) and unused box disk images are shown.
+
 ## [0.3.2] - 2026-12-13
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.1.

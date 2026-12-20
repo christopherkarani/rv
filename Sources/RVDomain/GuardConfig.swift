@@ -98,6 +98,16 @@ public struct GuardConfig: Sendable, Equatable {
     /// `guard.pause`: the owner's `rv pause`. While open every host is
     /// observed.
     public var pause: GuardWindow?
+    /// `guard.observe` set to `all`: the owner's `rv observe on`. rvd
+    /// decides every hook call as it would guarding, then lets it run and
+    /// logs the stop as a would-stop (`ObserveAll`). Nothing is floored:
+    /// unlike host observe and `rv pause`, rv's own files, secret files and
+    /// commands rv cannot read run too. The hook reads the same key and
+    /// never stops a call while it is set, rvd down or slow included.
+    public var observesAll: Bool = false
+    /// `guard.observe_since`: when `rv observe on` ran (ISO 8601), for
+    /// `rv observe`'s status. Nil when unset or unreadable; never decides.
+    public var observeSince: Date?
 
     public static let empty = GuardConfig()
 
@@ -108,7 +118,8 @@ public struct GuardConfig: Sendable, Equatable {
         judgeMode: JudgeMode? = nil,
         temporaryBlocks: [HookHost: GuardWindow] = [:],
         pause: GuardWindow? = nil,
-        stops: StopList? = nil
+        stops: StopList? = nil,
+        observesAll: Bool = false
     ) {
         self.mode = mode
         self.hosts = hosts
@@ -117,6 +128,7 @@ public struct GuardConfig: Sendable, Equatable {
         self.temporaryBlocks = temporaryBlocks
         self.pause = pause
         self.stops = stops
+        self.observesAll = observesAll
     }
 
     /// The agent's block of `host` in force at `now`, if any.
@@ -170,9 +182,17 @@ public struct GuardConfig: Sendable, Equatable {
             judgeMode: Self.chosenRaw(root, object: "judge", key: "mode").flatMap { JudgeMode(rawValue: $0.lowercased()) },
             temporaryBlocks: Self.temporaryBlocks(root),
             pause: GuardWindow(json: root["guard"]?["pause"]),
-            stops: Self.chosenRaw(root, object: "guard", key: "stops").flatMap { StopList(rawValue: $0.lowercased()) }
+            stops: Self.chosenRaw(root, object: "guard", key: "stops").flatMap { StopList(rawValue: $0.lowercased()) },
+            observesAll: root["guard"]?["observe"]?.string == Self.observeAllValue
         )
+        observeSince = root["guard"]?[Self.observeSinceKey]?.string.flatMap { ISO8601DateFormatter().date(from: $0) }
     }
+
+    /// `guard.observe`'s one value. Exact and nested only, the form the C
+    /// hook reads too (`rv_guard_config_observes_all`).
+    public static let observeAllValue = "all"
+    /// The key beside `guard.observe` that dates it.
+    public static let observeSinceKey = "observe_since"
 
     /// The machine-wide mode the owner stored: no host entry, no
     /// environment, and no pause (a pause is not a posture `rv setup` keeps).

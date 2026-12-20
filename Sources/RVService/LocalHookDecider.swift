@@ -212,7 +212,7 @@ package struct LocalHookDecider: Sendable {
         // or analytics count; anything else it decided is recorded.
         let hidden = HookProofGate.quiet && live.decisionRow?.verdict == .denied
         let recorded = GatedEvaluate.performBounded(
-            HookProofGate.quieted(live.effects), home: home, deadline: deadline, auditFloor: Self.auditFloor,
+            HookProofGate.quieted(live.effects, denied: hidden), home: home, deadline: deadline, auditFloor: Self.auditFloor,
             escalateUnrecordedDeny: live.guardMode != .observe)
         if recorded.unrecordedDeny { return .escalate(.auditUnwritten) }
         let decision = hidden ? nil : live.analytics.flatMap { kind in

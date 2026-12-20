@@ -188,18 +188,86 @@ public struct DoctorLeftoversSummary: Equatable, Sendable {
     /// Folders a stranded rv image is mounted over with no session record:
     /// their own files are hidden until it is detached.
     public var hiddenFolders: [String]
+    /// The runs behind `sessions`, each by its folder, when doctor read them.
+    public var unfinished: [DoctorUnfinishedRun]
+    /// Project folders rv set aside for a box that is gone (`.rv-saved-*`).
+    public var parked: [DoctorParkedFolder]
+    /// rv's box lifecycle log was read (or there is none): `unfinished`
+    /// is the whole list. False: a run may be missing from it.
+    public var runsKnown: Bool = true
 
     /// Creates leftover counts.
-    public init(sessions: Int, strandedImages: Int?, unattachedImageFiles: Int, hiddenFolders: [String] = []) {
+    public init(
+        sessions: Int, strandedImages: Int?, unattachedImageFiles: Int, hiddenFolders: [String] = [],
+        unfinished: [DoctorUnfinishedRun] = [], parked: [DoctorParkedFolder] = []
+    ) {
         self.sessions = sessions
         self.strandedImages = strandedImages
         self.unattachedImageFiles = unattachedImageFiles
         self.hiddenFolders = hiddenFolders
+        self.unfinished = unfinished
+        self.parked = parked
     }
 
     /// Whether every count is known to be zero.
     public var isEmpty: Bool {
-        sessions == 0 && strandedImages == 0 && unattachedImageFiles == 0
+        sessions == 0 && strandedImages == 0 && unattachedImageFiles == 0 && parked.isEmpty
+    }
+}
+
+/// A project folder rv renamed aside while a box was open, whose box is
+/// gone: the files are there, hidden by the dot in the name.
+public struct DoctorParkedFolder: Equatable, Sendable {
+    /// As a command takes it: `~/.rv-saved-2E521242F740`.
+    public var path: String
+    /// When it last changed (`14 Jul`), only when that is not today.
+    public var since: String?
+    /// Its old name as a command takes it (`~/rv_test`), when rv knows it.
+    public var was: String?
+    /// One yes puts it back: rv knows its old name and nothing is there.
+    public var putBack: DoctorPutBack?
+    /// `was` comes from the folder's git remote, not rv's records.
+    public var guessed: Bool
+
+    public init(
+        path: String, since: String? = nil, was: String? = nil, putBack: DoctorPutBack? = nil, guessed: Bool = false
+    ) {
+        self.path = path
+        self.since = since
+        self.was = was
+        self.putBack = putBack
+        self.guessed = was != nil && guessed
+    }
+}
+
+/// One set-aside folder doctor may rename back, by full paths: the
+/// `.rv-saved-*` folder and the free name it had before its box.
+public struct DoctorPutBack: Equatable, Sendable {
+    public var saved: String
+    public var original: String
+
+    public init(saved: String, original: String) {
+        self.saved = saved
+        self.original = original
+    }
+}
+
+/// A box run whose changes were never kept or dropped.
+public struct DoctorUnfinishedRun: Equatable, Sendable {
+    /// Its folder, home-relative (`ncba_demo`).
+    public var place: String
+    /// The folder as a command takes it (`~/ncba_demo`).
+    public var path: String
+    /// The day it last moved (`19 Nov`), only when that is not today.
+    public var since: String?
+    /// rv can't tell which box owns it, so it won't recover it on its own.
+    public var blocked: Bool
+
+    public init(place: String, path: String, since: String? = nil, blocked: Bool = false) {
+        self.place = place
+        self.path = path
+        self.since = since
+        self.blocked = blocked
     }
 }
 
@@ -284,6 +352,8 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// Running box helpers, when the caller probed for them. A stale one
     /// (an older rv's, still running) keeps every box from opening.
     public var boxHelpers: DoctorBoxHelpersView? = nil
+    /// Project micro-VMs still on, by folder (`rv-microvm hold`).
+    public var vmsOn: [DoctorVMOn] = []
     /// How fast rvd answers hooks and what hooks noted when it did not,
     /// when the caller timed it.
     public var speed: DoctorSpeedView? = nil
@@ -299,6 +369,9 @@ public struct DoctorViewModel: Equatable, Sendable {
     public var lostHooks: [HookHost] = []
     /// The rest of doctor's checks (`DoctorMoreCheck`), each in its row.
     public var checks: [DoctorMoreCheck] = []
+    /// `agent image 2026.12.1` when this rv's agent image is prepared:
+    /// the Boxes row then reads `ready · agent image …` (doctor mockup).
+    public var agentImageReady: String? = nil
     /// The last 7 days of doctor history in one line; nil when nothing broke.
     public var week: DoctorWeekSummary? = nil
     /// rvd's own health log over the last day in one line (`1 hang
@@ -307,6 +380,14 @@ public struct DoctorViewModel: Equatable, Sendable {
     /// rvd's answer rate over the last week (`rvd, last 7 days: 99.94% ·
     /// 2 stalls`, or `... no calls yet`); nil when doctor did not read it.
     public var rvdUptime: String? = nil
+    /// Every call answered and no stall, restart or exit all week. The
+    /// glance then leaves the uptime line out, as the doctor mockup does
+    /// (`--details` still shows it).
+    public var rvdUptimePerfect: Bool = false
+    /// `rv observe on` is in force (`guard.observe = "all"`): nothing
+    /// stops, so a proof that answered allow is an agent being watched,
+    /// not a broken hook.
+    public var observingAll: Bool = false
 
     /// Creates a complete doctor health model.
     public init(
@@ -353,5 +434,108 @@ public struct DoctorViewModel: Equatable, Sendable {
             && lostHooks.isEmpty
             && (speed?.isHealthy ?? true)
             && checks.allSatisfy { $0.severity != .fail }
+    }
+}
+
+/// A project's micro-VM still on.
+public struct DoctorVMOn: Equatable, Sendable {
+    /// Its folder, home-relative (`rv-qa-box-pi`).
+    public var place: String
+    /// The folder as a command takes it (`~/rv-qa-box-pi`).
+    public var path: String
+    public var memoryMiB: Int?
+    /// The `rv-microvm hold` process and its full `--workspace`, for the
+    /// fix that turns it off (read again before the signal).
+    public var pid: Int32
+    public var workspace: String
+    /// Its holder's own seat list says nobody is in it (false: unknown or
+    /// someone is). Only an empty one is ever turned off.
+    public var empty: Bool
+    /// When it was turned on (`03:11`, `18 Dec 21:50`), for `--details`.
+    public var since: String?
+    /// An earlier rv runs it: that rv sleeps an idle VM, then stops it
+    /// after a day.
+    public var olderRv: Bool
+
+    public init(
+        place: String, path: String, memoryMiB: Int? = nil, pid: Int32 = 0, workspace: String = "", empty: Bool = false,
+        since: String? = nil, olderRv: Bool = false
+    ) {
+        self.place = place
+        self.path = path
+        self.memoryMiB = memoryMiB
+        self.pid = pid
+        self.workspace = workspace
+        self.empty = empty
+        self.since = since
+        self.olderRv = olderRv
+    }
+}
+
+extension DoctorViewModel {
+    /// Micro-VMs on whose folder no box helper runs: an earlier rv left
+    /// them on, and nothing reaches them through a box any more. Only one
+    /// whose own seat list says it is empty, only when the box leftovers
+    /// were read, and only when the helper scan finished with nothing unreadable (an unknown
+    /// scan could hide the helper of a box in use), and never one whose
+    /// folder has a run that never finished: that run's own recovery owns
+    /// it, so its changes are not put at risk here.
+    public var vmsLeftOn: [DoctorVMOn] {
+        guard case .checked(let helpers, let unreadable) = boxHelpers, unreadable == 0,
+              helpers.allSatisfy({ $0.place != nil }),
+              case .summary(let summary) = leftovers, summary.runsKnown
+        else { return [] }
+        let claimed = Set(helpers.compactMap(\.place)).union(summary.unfinished.map(\.place))
+        return vmsOn.filter { $0.empty && claimed.contains($0.place) == false }
+    }
+
+    /// Whether doctor read everything a VM's fate depends on: every
+    /// process (no helper hidden), every helper's folder, and a whole box
+    /// log (no unfinished run hidden).
+    var vmCheckComplete: Bool {
+        guard case .checked(let helpers, let unreadable) = boxHelpers, unreadable == 0,
+              helpers.allSatisfy({ $0.place != nil }),
+              case .summary(let summary) = leftovers, summary.runsKnown
+        else { return false }
+        return true
+    }
+
+    /// Micro-VMs on with no box helper and no unfinished run, all of that
+    /// read in full, whose own seat list is gone or unclear: rv can't tell
+    /// if anyone is in one, so the person is asked (default no).
+    public var vmsUnsure: [DoctorVMOn] {
+        guard vmCheckComplete else { return [] }
+        return vmsOn.filter { unclaimed($0) && $0.empty == false }
+    }
+
+    /// Micro-VMs no known box or run claims when doctor could not read
+    /// everything (a process, a helper's folder, the box log): said, left
+    /// alone, never asked about.
+    public var vmsUnchecked: [DoctorVMOn] {
+        guard vmCheckComplete == false, case .checked = boxHelpers else { return [] }
+        return vmsOn.filter(unclaimed)
+    }
+
+    private func unclaimed(_ vm: DoctorVMOn) -> Bool {
+        var claimed = Set(vmsLeftOn.map(\.place))
+        if case .checked(let helpers, _) = boxHelpers { claimed.formUnion(helpers.compactMap(\.place)) }
+        if case .summary(let summary) = leftovers { claimed.formUnion(summary.unfinished.map(\.place)) }
+        return claimed.contains(vm.place) == false
+    }
+
+    /// Micro-VMs on beside a run that never finished.
+    public var vmsWithUnfinishedRuns: [DoctorVMOn] {
+        guard case .summary(let summary) = leftovers else { return [] }
+        let runs = Set(summary.unfinished.map(\.place))
+        return vmsOn.filter { runs.contains($0.place) }
+    }
+}
+
+/// `2 GB`, `1.5 GB`, `512 MB`.
+public enum DoctorMemoryWords {
+    public static func memory(_ mib: Int) -> String {
+        guard mib >= 1024 else { return "\(mib) MB" }
+        let tenths = (mib * 10 + 512) / 1024
+        return tenths % 10 == 0 ? "\(tenths / 10) GB" : "\(tenths / 10).\(tenths % 10) GB"
     }
 }

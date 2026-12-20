@@ -66,6 +66,29 @@ struct DoctorSpeedCheckTests {
         #expect(DoctorSpeedCheck.misses(Array(notes.prefix(2)), now: now, calendar: calendar).recent == false)
     }
 
+    /// `rv observe on`: notes from its start on are commands that ran, and
+    /// an overruled stop (`rv.observe/ran`) is rvd not finishing a check,
+    /// never "too slow" or "stopped".
+    @Test func observingNotesRanUnchecked() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "UTC"))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let since = Date(timeIntervalSince1970: 1_800_000_000 - 3_600)
+        let notes = [
+            HookMissNote(at: 1_800_000_000 - 7_200, agent: "claude", reason: "rv.hook/timeout"),
+            HookMissNote(at: 1_800_000_000 - 1_200, agent: "claude", reason: "rv.hook/unreachable"),
+            HookMissNote(at: 1_800_000_000 - 600, agent: "codex", reason: HookMissNote.observeRan),
+            HookMissNote(at: 1_800_000_000 - 300, agent: "codex", reason: HookMissNote.observeRan),
+        ]
+        let view = DoctorSpeedCheck.view(
+            timing: nil, notes: notes, instances: nil, now: now, calendar: calendar, observingSince: since)
+        #expect(view.missesToday.map(\.kind) == [.slow, .down, .unchecked, .unchecked])
+        #expect(view.missesToday.map(\.ran) == [false, true, true, true])
+        let lines = view.findings.map(\.what)
+        #expect(lines == ["rvd missed 4 agent commands today, so they were stopped"], "\(lines)")
+        #expect(view.findings.first?.body == ["1 too slow, 1 not running, 2 not fully checked · last at 07:55"])
+    }
+
     // MARK: Two rvds or a stale socket
 
     final class FakeProcesses: Sendable {

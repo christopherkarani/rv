@@ -66,6 +66,8 @@ public enum CommandVocabulary {
         case host
         /// `rv pause 10m` (H4).
         case pause
+        /// `rv observe on|off`: every command runs; would-stops are logged.
+        case observe
         case audit
         /// `rv connect`: link this machine to an rv Console with a code (N1).
         case connect

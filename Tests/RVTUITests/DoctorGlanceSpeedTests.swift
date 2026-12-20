@@ -28,8 +28,22 @@ struct DoctorGlanceSpeedTests {
         #expect(lines[0] == "✕ rv is running, but 2 things need you")
         #expect(lines.contains("  rvd       slow, 3 agent commands stopped today"))
         #expect(lines.contains("  ✕ rvd is slow"))
-        #expect(lines.contains("  ✕ rvd was too slow 3 times today, so 3 agent commands were stopped"))
-        #expect(lines.contains("    at 14:40, 14:41 and 14:52 · the slowest waited 8.0s"))
+        #expect(lines.contains("  ✕ rvd missed 3 agent commands today, so they were stopped"))
+        #expect(lines.contains("    last at 14:52"))
+    }
+
+    /// 18 Dec: misses from hours ago are one grey line under rvd, not
+    /// three red findings.
+    @Test func earlierMissesAreOneGreyLineUnderRvd() {
+        let misses = (0..<22).map { _ in DoctorMiss(time: "01:18", kind: .slow, waitedMs: 2_500, ran: true) }
+            + (0..<8).map { _ in DoctorMiss(time: "01:16", kind: .down, ran: true) }
+            + [DoctorMiss(time: "03:05", kind: .unchecked, ran: true)]
+        let speed = DoctorSpeedView(
+            timing: DoctorSpeedTiming(answeredMs: Array(repeating: 12, count: 20), sent: 20), missesToday: misses)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(speed), palette: colorOffPalette)
+        #expect(lines.contains("            missed 31 earlier today, last at 03:05"))
+        #expect(lines.contains { $0.contains("rvd missed") || $0.contains("too slow") } == false)
+        #expect(lines[0] == "✓ rv is guarding this Mac")
     }
 
     @Test func slowIsRedOnlyWhenColourIsOn() {

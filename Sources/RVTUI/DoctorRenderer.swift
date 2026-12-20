@@ -41,7 +41,8 @@ public struct DoctorRenderer: FrameRenderer {
             lines.append("")
             lines.append(contentsOf: leftoversSection(leftovers, palette: palette))
         }
-        if let helpers = model.boxHelpers, let section = boxHelpersSection(helpers, palette: palette) {
+        if let helpers = model.boxHelpers, var section = boxHelpersSection(helpers, palette: palette) {
+            section += boxVMLines(model, palette: palette)
             lines.append("")
             lines.append(contentsOf: section)
         }
@@ -65,7 +66,15 @@ public struct DoctorRenderer: FrameRenderer {
         let names = proofs.map(\.host) + model.lostHooks
         let nameWidth = names.map(\.displayName.count).max() ?? 0
         var lines = [heading("Proofs  \(HookProof.command) through each agent's hook", palette: palette)]
+        let watched = model.watchedHosts
         for proof in proofs {
+            if watched.contains(proof) {
+                // `rv observe on`: rvd let it run, as observe does.
+                lines.append("\(paint("•", slot: palette.allow, reset: palette.reset))  "
+                    + "\(padRight(proof.host.displayName, to: nameWidth))  "
+                    + paint("watching · observe is on · \(proof.milliseconds) ms", slot: palette.fact, reset: palette.reset))
+                continue
+            }
             let ink = proof.isProved ? palette.allow : palette.deny
             let text = proof.isProved ? "stopped · \(proof.milliseconds) ms" : DoctorProofWords.detail(proof.outcome)
             lines.append("\(paint(proof.isProved ? "•" : "◦", slot: ink, reset: palette.reset))  "
@@ -251,17 +260,23 @@ public struct DoctorRenderer: FrameRenderer {
             body = paint("no leftovers", slot: palette.fact, reset: palette.reset)
         case .summary(let summary):
             let stranded = summary.strandedImages.map { counted($0, "stranded image") } ?? "stranded images unknown"
-            let text = [
+            let parts = [
                 counted(summary.sessions, "unfinished session"),
                 stranded,
                 counted(summary.unattachedImageFiles, "unattached image file"),
-            ].joined(separator: " · ")
+            ] + (summary.parked.isEmpty ? [] : ["\(summary.parked.count) \(summary.parked.count == 1 ? "folder" : "folders") set aside"])
+            let text = parts.joined(separator: " · ")
             body = paint(text, slot: palette.mark, reset: palette.reset)
         }
         var lines = [heading("Workspaces", palette: palette), "  \(body)"]
         if case .summary(let summary) = leftovers {
             lines += summary.hiddenFolders.map { folder in
                 "  " + paint("✕ \(folder) is hidden under a stranded rv image", slot: palette.deny, reset: palette.reset)
+            }
+            lines += summary.parked.map { folder in
+                "  " + paint("◐ \(folder.path) was set aside for a box that is gone", slot: palette.mark, reset: palette.reset)
+                    + (folder.since.map { "  " + paint("from \($0)", slot: palette.silver, reset: palette.reset) } ?? "")
+                    + (Self.parkedWas(folder).map { " " + paint("· \($0)", slot: palette.silver, reset: palette.reset) } ?? "")
             }
         }
         return lines
@@ -296,6 +311,33 @@ public struct DoctorRenderer: FrameRenderer {
             }
             return lines
         }
+    }
+
+    /// Each box micro-VM still on: folder, memory, since when, and what
+    /// doctor makes of it (19 Dec: details said "none running" while four
+    /// VMs were on).
+    private func boxVMLines(_ model: DoctorViewModel, palette: Palette) -> [String] {
+        guard model.vmsOn.isEmpty == false else { return [] }
+        let leftOn = Set(model.vmsLeftOn.map(\.pid))
+        let unsure = Set(model.vmsUnsure.map(\.pid))
+        let unchecked = Set(model.vmsUnchecked.map(\.pid))
+        let withRuns = Set(model.vmsWithUnfinishedRuns.map(\.pid))
+        var lines = ["", heading("Box VMs", palette: palette)]
+        for vm in model.vmsOn {
+            let facts = [vm.memoryMiB.map { "up to " + DoctorMemoryWords.memory($0) }, vm.since.map { "on since \($0)" },
+                         vm.olderRv ? "an earlier rv's" : nil].compactMap { $0 }
+            let state: String
+            if leftOn.contains(vm.pid) { state = "nobody in it · rv turns it off" }
+            else if withRuns.contains(vm.pid) { state = "its run never finished · left to that run" }
+            else if unsure.contains(vm.pid) { state = "no box open · rv can't tell if anyone is in it" }
+            else if unchecked.contains(vm.pid) { state = "rv couldn't check it fully · left alone" }
+            else { state = "its box is open" }
+            lines.append("•  \(paint(vm.path, slot: palette.fact, reset: palette.reset))  \(paint(state, slot: palette.silver, reset: palette.reset))")
+            if facts.isEmpty == false {
+                lines.append("   " + paint(facts.joined(separator: " · ") + " · pid \(vm.pid)", slot: palette.silver, reset: palette.reset))
+            }
+        }
+        return lines
     }
 
     static func helperState(_ helper: DoctorBoxHelper, palette: Palette) -> (String, String, String) {
@@ -449,5 +491,12 @@ public struct DoctorRenderer: FrameRenderer {
             let head = names.dropLast().joined(separator: ", ")
             return "\(head), and \(names[names.count - 1])"
         }
+    }
+
+    /// `rv can put it back at ~/Hive (named from its contents)`, `~/Clank is taken`.
+    static func parkedWas(_ folder: DoctorParkedFolder) -> String? {
+        guard let was = folder.was else { return "rv doesn't know which project it was" }
+        let how = folder.guessed ? " (named from its contents)" : ""
+        return folder.putBack != nil ? "rv can put it back at \(was)\(how)" : "\(was)\(how) is taken"
     }
 }

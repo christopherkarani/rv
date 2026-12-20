@@ -38,6 +38,13 @@ public enum DoctorRepair: String, Equatable, Sendable {
     /// The question, on one line: `Fix it now? rv runs rv setup [Y/n] `.
     public var question: String { "Fix it now? rv runs \(command) [Y/n] " }
 
+    /// A `[y/N]` question: only y or yes; Enter is no.
+    public static func acceptsOnlyYes(_ answer: String?) -> Bool {
+        guard let answer else { return false }
+        let word = answer.trimmingCharacters(in: .whitespaces).lowercased()
+        return word == "y" || word == "yes"
+    }
+
     /// Enter, `y` and `yes` say yes; anything else, and no answer, no.
     public static func accepts(_ answer: String?) -> Bool {
         guard let answer else { return false }
@@ -54,6 +61,11 @@ public enum DoctorRepair: String, Equatable, Sendable {
 public struct DoctorRepairPlan: Equatable, Sendable {
     public var service: DoctorRepair?
     public var stopHelpers: [DoctorBoxHelper]
+    /// Stale helpers with an agent in them, or maybe one: stopping one
+    /// closes its box, so they get their own question, never the one yes.
+    public var closeHelpers: [DoctorBoxHelper] = []
+    /// Box VMs rv can't tell are empty: their own question, default no.
+    public var closeVMs: [DoctorVMOn] = []
     /// A slow rvd, or two rvds / a stale socket: restart it, timed again.
     public var speed: DoctorSpeedRepair? = nil
     /// The checks' own fixes (`DoctorMoreCheck.action`): the one-yes ones run
@@ -84,10 +96,21 @@ public struct DoctorRepairPlan: Equatable, Sendable {
         // and a cleanup ends in a restart of its own.
         if service != nil, speed == .restart { speed = nil }
         if service == .restart, case .cleanup = speed { service = nil }
-        let plan = DoctorRepairPlan(
+        var plan = DoctorRepairPlan(
             service: service, stopHelpers: model.boxHelpers?.stoppable ?? [], speed: speed,
-            actions: model.checks.compactMap(\.action))
-        return plan.count == 0 && plan.admin.isEmpty ? nil : plan
+            actions: model.checks.compactMap(\.action) + putBack(model)
+                + (model.vmsLeftOn.isEmpty ? [] : [.stopVMs(model.vmsLeftOn)]))
+        plan.closeHelpers = model.boxHelpers?.needPerson ?? []
+        plan.closeVMs = model.vmsUnsure
+        return plan.count == 0 && plan.admin.isEmpty && plan.closeHelpers.isEmpty && plan.closeVMs.isEmpty ? nil : plan
+    }
+
+    /// Set-aside folders whose old name is known and free go back with the
+    /// one yes; the rest stay a finding to open.
+    static func putBack(_ model: DoctorViewModel) -> [DoctorCheckAction] {
+        guard case .summary(let summary) = model.leftovers else { return [] }
+        let folders = summary.parked.compactMap(\.putBack)
+        return folders.isEmpty ? [] : [.putBackFolders(folders)]
     }
 
     /// How many fixes the one yes runs (the password fixes ask on their own).

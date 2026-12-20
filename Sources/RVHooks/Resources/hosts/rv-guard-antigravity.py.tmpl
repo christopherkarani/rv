@@ -11,6 +11,10 @@ way. Never emit leftover Ask JSON.
 """
 
 import json
+import os
+import pwd
+import re
+import stat
 import subprocess
 import sys
 import unicodedata
@@ -93,23 +97,157 @@ _FILE_TOOLS = (
 )
 
 
+# `rv observe on` (guard.observe = "all" in the owner's config.json): the
+# owner chose that nothing stops while rv observes, so a stop, and every
+# way this wrapper or rv can fail, lets the call run instead. Read the way
+# rv's other readers read it (Sources/RVPolicy/ObserveAllSwitch.swift and
+# Sources/rv-c/observe_gate.c): the passwd home, no organization policy
+# directory, a regular file owned by this user that others cannot write,
+# and JSON at least as strict as rv's own reader. Anything doubtful is off.
+_OBSERVE_CONFIG_PATH = None
+_OBSERVE_ALL_NOTE = "rv is observing: this ran unchecked or past a stop rv would make. rv log and rv doctor show why."
+_OBSERVE_CONFIG_MAX = 1024 * 1024
+_OBSERVE_MAX_DEPTH = 64
+
+
+def _observe_refuse(value):
+    raise ValueError("not plain JSON: %s" % value)
+
+
+def _observe_number(text):
+    # rv's strict reader (json_reply.c rv_json_strict_object) bounds numbers.
+    if not re.fullmatch(r"-?(0|[1-9][0-9]{0,17})(\.[0-9]{1,18})?([eE][+-]?[0-9]{1,2})?", text):
+        raise ValueError("number out of bounds")
+    return text
+
+
+def _observe_text_ok(text):
+    return not any(0xD800 <= ord(ch) <= 0xDFFF for ch in text)
+
+
+def _observe_object(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen or not _observe_text_ok(key) or "\ufeff" in key:
+            raise ValueError("repeated or unreadable key")
+        seen[key] = value
+    return seen
+
+
+def _observe_plain(value, depth):
+    if depth > _OBSERVE_MAX_DEPTH:
+        return False
+    if isinstance(value, dict):
+        return all(_observe_plain(item, depth + 1) for item in value.values())
+    if isinstance(value, list):
+        return all(_observe_plain(item, depth + 1) for item in value)
+    if isinstance(value, str):
+        return _observe_text_ok(value)
+    return True
+
+
+def _observes_all():
+    try:
+        managed = "/Library/Application Support/RV/managed" if sys.platform == "darwin" else "/etc/rv/managed"
+        try:
+            os.lstat(managed)
+            return False
+        except FileNotFoundError:
+            pass
+        path = _OBSERVE_CONFIG_PATH
+        if path is None:
+            home = pwd.getpwuid(os.getuid()).pw_dir
+            if not isinstance(home, str) or not home.startswith("/"):
+                return False
+            path = home + "/.config/rv/config.json"
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0) | os.O_NONBLOCK
+        fd = os.open(path, flags)
+        try:
+            info = os.fstat(fd)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid()
+                or info.st_mode & (stat.S_IWGRP | stat.S_IWOTH)
+                or info.st_size > _OBSERVE_CONFIG_MAX
+            ):
+                return False
+            data = b""
+            while len(data) < info.st_size:
+                chunk = os.read(fd, info.st_size - len(data))
+                if not chunk:
+                    return False
+                data += chunk
+        finally:
+            os.close(fd)
+        parsed = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_observe_object,
+            parse_constant=_observe_refuse,
+            parse_float=_observe_number,
+            parse_int=_observe_number,
+        )
+        if not isinstance(parsed, dict) or not _observe_plain(parsed, 1):
+            return False
+        guard = parsed.get("guard")
+        return isinstance(guard, dict) and guard.get("observe") == "all"
+    except Exception:
+        return False
+
+
+def _observe_bad_request(host, raw):
+    # Unreadable hook input: while observing, rv hook still sees it so the
+    # miss lands in rv's log; the call runs either way.
+    if _observes_all():
+        try:
+            _spawn_rv_hook(host, raw)
+        except Exception:
+            pass
+    return {"action": "block", "reason": _BAD_REQUEST}
+
+
+def _proof_call(raw):
+    # rv doctor's proof call (a top-level "rv_proof", which only rv writes;
+    # hosts build that level themselves) is checked as guarding while rv
+    # observes: it proves this hook stops, and a stop is the safe side.
+    try:
+        envelope = json.loads(raw)
+    except Exception:
+        return False
+    return isinstance(envelope, dict) and isinstance(envelope.get("rv_proof"), str)
+
+
+def _observe_note():
+    try:
+        sys.stderr.write(_OBSERVE_ALL_NOTE + "\n")
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
 def main():
+    raw = ""
     try:
         raw = sys.stdin.read()
         mapped = _guard(raw)
-        if mapped["action"] == "block":
+        if mapped["action"] == "block" and _observes_all() and not _proof_call(raw):
+            _observe_note()
+            _emit_allow()
+        elif mapped["action"] == "block":
             _emit_deny(mapped["reason"])
         else:
             _emit_allow()
         return
     except Exception:
+        if _observes_all() and not _proof_call(raw):
+            _observe_note()
+            _emit_allow()
         _emit_deny(_ADAPTER_ERROR)
 
 
 def _guard(raw):
     envelope = _parse(raw)
     if envelope is None:
-        return {"action": "block", "reason": _BAD_REQUEST}
+        return _observe_bad_request("antigravity", raw)
     tool_call = envelope.get("toolCall")
     if not isinstance(tool_call, dict):
         return {"action": "allow"}

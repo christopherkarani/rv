@@ -427,7 +427,7 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
-    "workspace", "proposals", "protect", "pause", "rule", "box",
+    "workspace", "proposals", "protect", "pause", "observe", "rule", "box",
 ]
 
 /// `--propose` makes the CLI send a loosen to rvd as a proposal and never
@@ -693,6 +693,10 @@ private func isWeakeningSub(
     case "pause":
         // `rv pause <duration>` watches every host; bare `rv pause` (the
         // countdown) and `rv pause --end` (back now) carry no positional.
+        return true
+    case "observe":
+        // `rv observe on` lets every command run. Off and the bare status
+        // only tighten or read, but like pause every form stays the owner's.
         return true
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,

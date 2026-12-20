@@ -25,6 +25,15 @@ struct HouseRulesTests {
             """)
     }
 
+    /// `rv observe on`: the agent is told plainly that nothing stops and
+    /// that each would-stop is logged for its person.
+    @Test func observingAll_saysCommandsRunAndAreLogged() {
+        let rules = HouseRules(mode: .observingAll, repoRules: [Self.pushMain], keys: ["STRIPE_KEY", "GH_TOKEN"])
+        #expect(rules.text.hasPrefix(
+            "◆ rv is observing: commands run, and rv logs each one it would stop for your person to review.\n"))
+        #expect(HouseRules.estimatedTokens(rules.text) <= HouseRules.tokenBudget)
+    }
+
     @Test func guarding_withARepoRuleAndAKey_namesBoth() {
         let rules = HouseRules(mode: .guarding, repoRules: [Self.pushMain], keys: ["STRIPE_KEY"])
         #expect(rules.text == """

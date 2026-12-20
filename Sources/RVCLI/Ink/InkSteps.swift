@@ -22,8 +22,8 @@ enum InkMotion {
     /// Pause after a plain line; a blank line is quicker.
     static let lineNs: UInt64 = 110_000_000
     static let blankLineNs: UInt64 = 60_000_000
-    /// Pause between rows of a list (`rv protect`).
-    static let rowNs: UInt64 = 30_000_000
+    /// The doctor mockup's pace: one report line every 60 ms.
+    static let reportLineNs: UInt64 = 60_000_000
     /// The ✓ shows dim this long, then green: the pop.
     static let popNs: UInt64 = 70_000_000
     /// One shimmer pass across the verdict line.
@@ -119,9 +119,14 @@ struct InkSteps {
 
     /// A finished line, then the mockup's short pause.
     mutating func line(_ text: String = "") {
+        line(text, pause: text.isEmpty ? InkMotion.blankLineNs : InkMotion.lineNs)
+    }
+
+    /// A finished line, then `pause` (a mockup's own line pace).
+    mutating func line(_ text: String, pause: UInt64) {
         emit(text + "\n")
         transcript += text + "\n"
-        if animate { clock.sleep(ns: text.isEmpty ? InkMotion.blankLineNs : InkMotion.lineNs) }
+        if animate { clock.sleep(ns: pause) }
     }
 
     /// A list row: like `line`, with the mockup's shorter 30 ms stagger.
