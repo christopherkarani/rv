@@ -8,6 +8,11 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 - `rv doctor` spins while it proves rv ("Proving rv on this Mac…") and plays its report line by line, as the approved mockup does. An old box helper names the one folder it holds instead of "Boxes can't open on this Mac", rv offers to close that box itself (changes kept) instead of printing `kill <pid>`, unfinished box runs are named with what to do, the agent-image check runs from any folder, and folders rv set aside for a box that is gone (`.rv-saved-*`) and unused box disk images are shown.
 
+### Changed
+
+- rv hides more keys in the commands it keeps and shows (`rv log`, live events, stop text). It now knows 85 key prefixes from about 45 issuers (GitHub, Stripe, Slack, GitLab, AWS, Google, DigitalOcean, Vault, Fly, Supabase, Neon, PlanetScale, Netlify, Render, Tailscale, Docker, Pulumi, 1Password, Hugging Face, Groq, Replicate, Perplexity, xAI, LangSmith, SendGrid, Shopify, Linear, Notion, Postman, Databricks, Sentry, Grafana, PostHog personal keys, Figma, Square, Meta, Atlassian, Bitbucket, age, npm, PyPI, and JWTs). A long random-looking string with no known prefix is hidden too (mixed case with digits, 20+ characters, `RandomKeyShape`; hex of 32+ characters except a 40-character git commit or 64-character SHA-256 digest). Secret-named pairs in query strings, form bodies and connection strings are hidden (`?access_token=`, `-d 'a=1&password=x'`, `;AccountKey=`). On 1,179 real agent commands from a Mac, 2 changed (a hashed file name and two opaque ids).
+- `rv tune --export` leaves out any answer whose command `SecretResidue`, a second and harsher check written apart from the redactor, doubts: a row that may still hold a key never leaves as judge training data.
+
 ## [0.3.2] - 2026-12-13
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.1.
