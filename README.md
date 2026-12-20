@@ -15,8 +15,9 @@
   <a href="https://discord.gg/uZn9MDUYKx"><img src="https://img.shields.io/badge/discord-join-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
-<!-- status: rv claude/codex/agy/pi/opencode, the plain stop card and the
-     "runs after a copy" behaviour are on main, not in v0.3.0. -->
+<!-- status: on main but not in v0.3.0: rv claude/codex/agy/pi/opencode, the
+     plain stop card, run-after-a-copy. Only in the Mac test build (68epi6):
+     the box landing work back by itself + receipt, rv observe, rv usage. -->
 
 ## Install
 
@@ -24,38 +25,66 @@
 curl -fsSL https://rykanv.com/install | sh
 ```
 
-Then, in your project:
+Then start your agent from your project folder:
 
 ```sh
 rv claude
 ```
 
-Claude Code starts in a small virtual machine on your Mac, on your
-project. You sign in once, and every box on the Mac stays signed in. `rv codex`, `rv agy`, `rv pi` and
-`rv opencode` work the same way.
+Claude Code opens in a small Linux virtual machine on your Mac, pointed
+at your project. Sign in once and every box on the Mac stays signed in.
+`rv codex`, `rv agy` (Antigravity), `rv pi` and `rv opencode` work the
+same way.
 
-Needs macOS 15 or newer on Apple Silicon. On Linux, rv guards the agents
-you already run (below), but there is no box yet.
+Needs macOS 15 or newer on Apple Silicon. Linux gets the stops below,
+but not the box yet.
 
-## What you get
+## Why a box
 
-**A wall.** Inside the box the agent works on your project, but it can't
-reach the rest of your Mac. When it pushes to GitHub, rv stops a
-force-push over your main branch or deleting a repository on the way out.
+An agent running on your Mac can do anything you can: delete your home
+folder, read your SSH keys, push over your main branch. Most of the time
+it doesn't. rv is for the time it does.
 
-**Undo.** `rv undo` takes back the agent's last turn, one turn at a time.
-It can't take back pushes, API calls or uploads.
+In the box, the agent can change your project and nothing else. It
+can't see the rest of your Mac or your Keychain. Your MCP servers, `gh`
+and the keys in your `.env` still work, but the agent only holds
+stand-ins (see [Keys](#keys)). When it pushes to GitHub, rv stops a
+force-push over your main branch or the deletion of a repository on the
+way out.
 
-**Keys.** `rv keys add` keeps the key you just copied. The agent only
-ever gets a stand-in. rv swaps in the real key on its way to the service
-it belongs to.
+When the agent exits, its work lands back in your folder and rv prints
+a short receipt: what changed, how long it ran, and, for most agents,
+the tokens it used.
+If you don't like the result, `rv undo` takes it back. While the agent
+is still running, `rv undo` takes back its last turn, one turn at a time.
 
-**Stops, for the agents you already run.** The installer also adds rv's
-hook to Claude Code, Codex, Cursor, Grok, OpenCode, Pi and others on your
-machine, on macOS or Linux. rv then reads every command they run and
-stops the ones that lose work for good: `rm -rf ~`, `git reset --hard`
-over uncommitted changes, `git push --force`, `curl … | sh`, reading
-`.env` or SSH keys. The agent gets this back:
+A second agent in the same project gets its own git branch, such as
+`rv/codex-1`, so two agents don't write over each other.
+
+`rv undo` can't take back what already left your machine: pushes, API
+calls and uploads. What the box does and doesn't cover is in
+[docs/security/runtime-acceptance.md](docs/security/runtime-acceptance.md).
+
+## Stops for the agents you already run
+
+You don't have to use the box. The installer also adds rv's hook to the
+agents already on your machine (Claude Code, Codex, Cursor, Grok,
+OpenCode, Pi, Hermes, OpenClaw, Antigravity, Muse), on macOS and Linux.
+From then on rv reads every shell command they run, and every file
+Claude Code, Cursor and Grok read, before it happens.
+
+Most commands run as normal. rv stops the ones that can't be undone:
+
+| What it does | For example |
+| --- | --- |
+| Deletes your home folder, or files outside the project | `rm -rf ~`, `find / -delete` |
+| Throws away git work, or rewrites a remote | `git reset --hard`, `git clean -fd`, `git push --force` |
+| Runs code straight from the internet | `curl https://… \| sh` |
+| Reads your secrets | `cat .env`, `cat ~/.ssh/id_ed25519` |
+| Wipes a disk | `dd of=/dev/disk2`, `mkfs`, `diskutil eraseDisk` |
+| Turns rv off or edits its rules | `kill rvd`, writing to `~/.config/rv` |
+
+The agent gets a stop card instead of a result:
 
 ```text
 ✕ Stopped · throws away changes you haven't committed
@@ -64,50 +93,127 @@ over uncommitted changes, `git push --force`, `curl … | sh`, reading
 Don't retry it or reword it. Run the safer command, or tell Sam what you needed.
 ```
 
-No prompts, no codes. If you meant it, run it yourself in your terminal.
-Everything else runs, and when rv isn't sure, it keeps a copy first so
-`rv undo` can put it back. If rv can't check a command at all, for
-example because its service is down, the command is stopped.
+There are no prompts to approve and no codes to type. If you meant it,
+run the command yourself in your own terminal. rv only checks agents.
 
-## Commands
+Some risky commands can be undone, so rv lets them run after keeping a
+copy: a cleanup inside the project like `rm -rf ./build`, or
+`git checkout -- file.txt` over unsaved changes. `rv undo` brings the
+files back.
+
+rv reads what a command does, not just its first word. `npm test` is
+checked against the script in `package.json` that it would really run.
+When a command hides its intent, like a long inline Python program, rv
+scans the text for the things in the table above.
+
+If rv can't check a command at all, because its service is down or
+didn't answer in time, the command is stopped. rv never lets a command
+through because rv broke. `rv doctor` finds the problem and fixes what
+it can.
+
+## More rules when you want them
+
+The defaults above cover git, files and disks. 93 more rule packs cover
+Terraform, Kubernetes, AWS, GCP, Azure, databases, Docker, Stripe and
+others. Turn one on by name:
 
 ```sh
-rv               # what's running, and what rv stopped today
-rv undo          # take back the agent's last turn
-rv keys          # keys your agents use but never see
-rv log           # everything rv checked
-rv why '<cmd>'   # why rv stopped something, and a safer way
-rv doctor        # check rv is working, and fix what it can
+rv protect terraform     # stop terraform destroy and friends
+rv packs                 # what's on now
 ```
 
-`rv help all` lists the rest.
+To see what rv would do before it stops anything, run `rv observe on`.
+Everything runs, and `rv log` shows what rv would have stopped. Turn it
+off with `rv observe off`. Both need Touch ID or your password, so an
+agent can't flip them.
+
+## Keys
+
+```sh
+rv keys add                                            # keep the key you just copied
+rv run --secret STRIPE_SECRET_KEY -- npm run deploy    # the command gets a stand-in
+```
+
+rv keeps your keys in the macOS Keychain or the Linux keyring. The agent
+and its commands only ever see a stand-in. rv puts the real key into the
+request on its way to the service it belongs to, and strips it out of
+anything that comes back. More in the [keys guide](docs/guides/secrets-placeholders.md).
+
+## Everyday commands
+
+```sh
+rv               # what's running now, and what rv stopped today
+rv undo          # take back the agent's last turn
+rv keys          # keys your agents use but never see
+rv log           # every command rv checked, newest first
+rv why '<cmd>'   # which rule stopped it, and a safer way
+rv usage         # tokens and cost your agents used today; set a daily limit
+rv doctor        # check that rv is guarding each agent, and fix what it can
+```
+
+`rv help all` lists every command. All of them take `--json`.
+
+## How it works
+
+```text
+agent ──▶ hook ──▶ rvd ──▶ rule packs ──▶ run / run after a copy / stop
+```
+
+Each agent calls rv's hook before a shell command or a file read. The
+hook asks `rvd`, a small service on your machine, which checks the
+command against the rule packs and your settings. The box adds a wall around the agent and a gate on what
+leaves it. Nothing in this path goes over the network.
 
 ## What rv is not
 
-- Not a code reviewer. It doesn't judge the agent's work.
-- Not complete. It catches common destructive commands, misses some, and
-  sometimes stops one you wanted. See [known limits](docs/guides/known-limits.md).
-- Outside the box, it checks commands before they run but doesn't watch
-  a program once it is running.
+- **Not a full sandbox outside the box.** The hook checks a command
+  before it runs. It doesn't watch a program once it is running, so a
+  script that looks harmless and then deletes files can get through.
+  Use `rv claude` when that matters.
+- **Not complete.** The rules catch the common ways agents destroy work.
+  They will miss some, and now and then stop a command you wanted. See
+  [known limits](docs/guides/known-limits.md).
+- **Not a code reviewer.** rv doesn't judge whether the agent's code is
+  any good.
+
+## Compared with other tools
+
+[DCG](https://github.com/Dicklesworthstone/destructive_command_guard) and
+[CC Safety Net](https://github.com/kenryu42/cc-safety-net) stop
+destructive commands from an agent hook, the same way rv does. rv adds
+undo, keys the agent never holds, and the box.
+
+A plain container or VM keeps the agent off your machine, but not off
+your project: `git reset --hard` inside it still loses your work, and
+your keys are still inside with it. rv's box adds undo, stand-in keys
+and the push gate.
+
+Your agent's own permission prompts work too, if you read every one.
 
 ## Privacy
 
-<!-- status: notice line and DO_NOT_TRACK are not built; v0.3.0 ships no
-     PostHog key and sends nothing. Merge this only once both exist. -->
+<!-- status: the setup notice line and DO_NOT_TRACK are not built. v0.3.0
+     ships no PostHog key and sends nothing. Merge this only once both exist. -->
 
 rv decides everything on your machine. Your commands, file paths and
-keys never leave it. rv sends anonymous counts (version, how many
-commands ran and were stopped, which agents are wired) to PostHog. Turn
-that off with `DO_NOT_TRACK=1`.
+keys never leave it.
 
-## More
+rv sends anonymous counts to PostHog: one event at install, then at
+most one a day with the rv and OS version, how many commands ran and
+were stopped, which packs are on and which agents are wired. Setup says
+so when you install. Turn it off with `DO_NOT_TRACK=1`, or set
+`"analytics": {"enabled": false}` in `~/.config/rv/config.json`.
 
-[Install guide](docs/guides/install.md) ·
-[Keys](docs/guides/secrets-placeholders.md) ·
-[What the box covers](docs/security/runtime-acceptance.md) ·
+## Teams
+
+rv is free and open source under Apache 2.0, and stopping commands will
+stay free. rv Console is a separate paid product for teams: shared
+rules, company sign-in, and history and spend across machines. Ask on
+[Discord](https://discord.gg/uZn9MDUYKx) or at [rykanv.com](https://rykanv.com).
+
+## Links
+
+[Install guide](docs/guides/install.md) (containers, WSL, pinning a version, uninstalling) ·
 [Troubleshooting](docs/guides/troubleshooting.md) ·
 [Contributing](CONTRIBUTING.md) ·
 [Security](SECURITY.md)
-
-rv is free and open source under Apache 2.0. rv Console, for teams, is a
-separate paid product: [rykanv.com](https://rykanv.com).
