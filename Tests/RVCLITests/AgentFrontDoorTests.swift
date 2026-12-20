@@ -235,6 +235,15 @@ struct LoginCodexChatGPTTests {
         _ = unlink(CodexChatGPTLogin.accountFile(configDirectory: fixture.directory).path)
         #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
         #expect(notes.isEmpty)
+        // A sign-in ChatGPT refused (rv's recorded block): the box starts
+        // without it, with one line naming the fix.
+        let block = OAuthRefreshBlock.stateFile(item, configDirectory: fixture.directory)
+        try FileManager.default.createDirectory(at: block.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(#"{"recovery":"reauthorize","token":"old"}"#.utf8).write(to: block)
+        #expect(LoginCodexChatGPT.account(configuration: configuration, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1 && notes.first?.contains("sign in once more: rv auth login codex") == true)
+        #expect(LoginCodexChatGPT.account(configuration: empty, environment: environment, say: { notes.append($0) }) == nil)
+        #expect(notes.count == 1)
 
         // Logout takes the definition, the refresh token and the record.
         #expect(try LoginCodexChatGPT.logout(environment: environment).get() != nil)

@@ -190,6 +190,51 @@ struct SecretOAuthTests {
         }
     }
 
+    /// rv's own ChatGPT sign-in, 20 Dec 2026: Wi-Fi dropped one refresh's
+    /// answer and rv blocked the sign-in for good. No other app holds that
+    /// grant, so a dropped answer is sent once more, then left to retry.
+    @Test func rvsOwnSignInSurvivesADroppedAnswer() throws {
+        let own = try #require(CodexChatGPTLogin.source(refreshToken: CodexChatGPTLogin.refreshItem))
+        #expect(own.isRvsOwnGrant)
+        #expect(Self.source.isRvsOwnGrant == false)
+        var copied = own
+        copied.refreshToken = Self.refreshItem
+        #expect(copied.isRvsOwnGrant == false, "a user's own item is not rv's grant")
+
+        let once = try Issuer([.noAnswer])
+        defer { once.tearDown() }
+        once.keychain.withLock { $0[CodexChatGPTLogin.refreshItem] = "rt-1" }
+        #expect(token(once.minter.mint(own))?.token != nil, "sent again at once and minted")
+        #expect(once.sent.withLock { $0.map { $0["refresh_token"] } } == ["rt-1", "rt-1"])
+        #expect(once.keychain.withLock { $0[CodexChatGPTLogin.refreshItem] } == "rt-2")
+        #expect(once.stateFiles.isEmpty)
+
+        for answers: [OAuthTokenMinter.Exchange] in [[.noAnswer, .noAnswer], [.response(status: 503, body: Data())]] {
+            let issuer = try Issuer(answers)
+            defer { issuer.tearDown() }
+            issuer.keychain.withLock { $0[CodexChatGPTLogin.refreshItem] = "rt-1" }
+            #expect(message(issuer.minter.mint(own)).hasSuffix("(retry)"))
+            #expect(issuer.stateFiles.isEmpty, "not blocked")
+            #expect(token(issuer.minter.mint(own))?.token != nil, "the next request tries again")
+        }
+        // A refresh cut off mid-way (rv killed) is tried again too.
+        let killed = try Issuer()
+        defer { killed.tearDown() }
+        killed.keychain.withLock { $0[CodexChatGPTLogin.refreshItem] = "rt-1" }
+        let fingerprintKey = try #require(SecretFingerprinter.load(configDirectory: killed.directory))
+        let rt1 = try #require(SecretValue("rt-1"))
+        #expect(OAuthRefreshState(recovery: .investigate, token: fingerprintKey.fingerprint(rt1))
+            .save(killed.minter.stateFile(CodexChatGPTLogin.refreshItem)))
+        #expect(killed.stateFiles.count == 1)
+        #expect(token(killed.minter.mint(own))?.token != nil, "the cut-off refresh is sent again")
+        // Any other source stays blocked (aCrashMidExchangeBlocksThatRefreshTokenUntilItIsReplaced).
+        // A spent token still ends in a new sign-in.
+        let spent = try Issuer([.noAnswer, .response(status: 400, body: Self.json(["error": "invalid_grant"]))])
+        defer { spent.tearDown() }
+        spent.keychain.withLock { $0[CodexChatGPTLogin.refreshItem] = "rt-1" }
+        #expect(message(spent.minter.mint(own)).hasSuffix("(reauthorize)"))
+    }
+
     @Test func aRotatedRefreshTokenIsKeptEvenWhenTheAccessTokenIsRejected() throws {
         let oversized = String(repeating: "a", count: OAuthTokenMinter.maximumTokenBytes + 1)
         let bodies: [[String: Any]] = [

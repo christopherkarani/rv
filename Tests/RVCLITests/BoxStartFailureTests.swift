@@ -35,6 +35,7 @@ struct BoxStartFailureTests {
         "runtime resource profile 'claude-app' staging failed: ~/.claude.json is unusable",
         "runtime resource profile is unavailable",
         "runtime resource staging failed: ~/.claude.json is unusable",
+        "runtime resource profile 'box-opencode-5' staging failed: secret RV_CODEX_ACCESS_TOKEN: provider failed: rv will not send that refresh token again; store a new refresh token in keychain item rv.secrets / RV_CODEX_REFRESH_TOKEN, or if the issuer does not rotate refresh tokens run `rv secrets oauth-reset <secret>` (reauthorize) is unusable",
         "incompatible workspace protocol; close the workspace and retry (rv workspace close)",
         "unauthorized workspace client",
         "workspace is closing",
@@ -99,6 +100,32 @@ struct BoxStartFailureTests {
 
     /// A message no entry knows: a generic line and rv doctor, never the
     /// host's own text or the commands (with paths) it quotes.
+    /// A start that failed on one key names that key's fix, never the
+    /// profile, and never sends anyone to `rv init` (2026-12-20: a blocked
+    /// ChatGPT sign-in read as "the profile doesn't serve this project").
+    @Test func aKeyThatFailedNamesItsOwnFix() {
+        let blocked = BoxStartFailure.refusal(
+            "runtime resource profile 'box-opencode-5' staging failed: secret RV_CODEX_ACCESS_TOKEN: provider failed: "
+                + "rv will not send that refresh token again (reauthorize) is unusable")
+        #expect(blocked.fix == "sign in once more: rv auth login codex")
+        #expect(blocked.why.contains("ChatGPT"))
+        let offline = BoxStartFailure.refusal(
+            "runtime resource staging failed: secret RV_CODEX_ACCESS_TOKEN: provider unavailable: offline; "
+                + "rv tries again on the next request (retry) is unusable")
+        #expect(offline.fix == "check your connection, then run rv box again")
+        #expect(BoxStartFailure.said(offline, again: "rv opencode", agentStarted: false, agent: nil).fix
+            == "check your connection, then run rv opencode again")
+        let other = BoxStartFailure.refusal(
+            "runtime resource profile 'p' staging failed: secret GEMINI_API_KEY: not found: gone is unusable")
+        #expect(other.why.contains("GEMINI_API_KEY"))
+        #expect(other.fix == "see your keys: rv keys")
+        for message in Self.hostMessages + ["runtime resource profile 'p' staging failed: secret : x is unusable"] {
+            let refusal = BoxStartFailure.refusal(message)
+            #expect((refusal.fix ?? "").contains("rv init") == false, "\(message)")
+            Self.expectOneLineOneFix(refusal)
+        }
+    }
+
     @Test func anUnknownMessageNeverEchoesTheHost() {
         let generic = "✕ The box could not start.\n  → rv doctor\n"
         for message in ["the moon is in the way; run 'rv workspace abandon --workspace /Users/chris/secret'",

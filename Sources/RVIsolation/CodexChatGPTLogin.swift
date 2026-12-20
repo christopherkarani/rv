@@ -274,3 +274,13 @@ public enum CodexChatGPTLogin {
             && text.utf8.allSatisfy { ($0 >= 48 && $0 <= 57) || ($0 >= 65 && $0 <= 90) || ($0 >= 97 && $0 <= 122) || $0 == 45 || $0 == 95 }
     }
 }
+
+extension OAuthSource {
+    /// rv's own ChatGPT sign-in (`rv auth login codex`): Codex's client, its
+    /// token endpoint and rv's own refresh-token item. rv ran that sign-in in
+    /// its own folder, so no other app holds this grant.
+    var isRvsOwnGrant: Bool {
+        refreshToken == CodexChatGPTLogin.refreshItem && clientID == CodexChatGPTLogin.clientID
+            && tokenURL == CodexChatGPTLogin.tokenURL
+    }
+}
