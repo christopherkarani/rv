@@ -277,7 +277,7 @@ struct StatusRobotPayload: Encodable {
     // rv's JSON keys are snake_case (`pack_id`, `next_action`), and
     // docs/cli-style.md names the next step's `needs_you`.
     enum CodingKeys: String, CodingKey {
-        case schema, version, service, agents, today, last, keys, next
+        case schema, version, service, agents, today, week, last, keys, next
         case observingAll = "observing_all"
         case consoleConnected = "console_connected"
     }
