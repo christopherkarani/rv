@@ -15,7 +15,7 @@ struct TermStepsReader: Sendable {
     /// Rows kept per log; the oldest go first.
     static let rowLimit = 20_000
     /// The most read of a log the first time: its newest part.
-    static let firstRead = 4 << 20
+    static let firstRead = 1 << 20
 
     private struct Log: Sendable {
         var offset = 0
