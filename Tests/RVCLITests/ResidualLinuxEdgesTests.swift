@@ -483,7 +483,7 @@ struct ResidualLinuxEdgesTests {
             let outcome = SetupRun.uninstall(
                 env(home: home, launchctl: launchctl, touchLaunchd: false)
             )
-            #expect(outcome.stderr.contains("owned path still exists"))
+            #expect(outcome.stderr.contains("Owned path still exists"))
             #expect(outcome.exitCode == EX_SOFTWARE)
         }
     }

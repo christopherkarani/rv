@@ -377,7 +377,9 @@ actor BoxHolder {
     }
 
     /// While any agent runs: its new steps every two seconds (rv term's
-    /// live run page). Ends by itself when no session is left.
+    /// live run page). Ends by itself when no session is left. A resting
+    /// box (``BoxRest``) is left alone: its paused guest answers nothing
+    /// and has no new steps.
     private func startStepsLoop() {
         guard stepsLoop == nil else { return }
         stepsLoop = Task {

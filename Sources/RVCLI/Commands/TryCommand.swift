@@ -97,7 +97,7 @@ enum TryScreen {
     }
 
     private static func verdict(_ outcome: TryOutcome, work: TryUnsavedWork, palette: Palette, width: Int) -> [String] {
-        let discard = "would discard \(files(work.files)) · \(grouped(work.lines)) lines"
+        let discard = "would discard \(files(work.files)) · \(work.lines == 1 ? "1 line" : "\(grouped(work.lines)) lines")"
         let ink = Ink(palette)
         switch outcome {
         case .stopped:
