@@ -54,18 +54,27 @@ struct WhyCommandTests {
             now: Self.now, calendar: Self.utc, facts: { _ in facts })
 
         #expect(outcome.exitCode == 0)
+        // The one look, colour off: the header carries the pill's word
+        // and when, who and where; the bar is two spaces.
         #expect(outcome.stdout == """
+            rv why · stopped · \(Self.dayTime(record.time)) · claude · in ~/code/app
 
-              ✕ Stopped   git reset --hard origin/main
-                          \(Self.dayTime(record.time)) · claude · in ~/code/app
+                ✕ git reset --hard origin/main
+                git reset --hard destroys uncommitted changes
 
-              why     git reset --hard destroys uncommitted changes
-              rule    core.git:reset-hard
-              safer   git status
+              Rule    core.git:reset-hard
+              Safer   git status
 
-              > Every decision this week: rv log
+            > Every decision this week: rv log
 
             """)
+        let colour = try WhyRun.output(
+            code: try #require(record.code), home: home, json: false,
+            palette: Palette(for: ColorCapability(colorsEnabled: true)),
+            now: Self.now, calendar: Self.utc, facts: { _ in facts }).stdout
+        let ink = Ink(Palette(for: ColorCapability(colorsEnabled: true)))
+        #expect(colour.hasPrefix(ink.badge + "  " + ink.name("why") + "  " + ink.pill(.stopped)))
+        #expect(colour.contains("  " + ink.bad("▌") + " " + ink.bad("✕") + " " + ink.name("git reset --hard origin/main")))
     }
 
     @Test func selfProtectionSaysItsNameAndHoldsInEveryMode() throws {
@@ -79,10 +88,11 @@ struct WhyCommandTests {
             code: try #require(record.code), home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
 
-        #expect(outcome.stdout.contains("✕ Stopped   rv host mode codex off"))
-        #expect(outcome.stdout.contains("why     rv protects itself: an agent can't loosen rv"))
-        #expect(outcome.stdout.contains("holds   in every mode, watching too"))
-        #expect(outcome.stdout.contains("who     a person, in their own terminal"))
+        #expect(outcome.stdout.hasPrefix("rv why · stopped · "))
+        #expect(outcome.stdout.contains("✕ rv host mode codex off"))
+        #expect(outcome.stdout.contains("rv protects itself: an agent can't loosen rv"))
+        #expect(outcome.stdout.contains("  Holds   in every mode, watching too"))
+        #expect(outcome.stdout.contains("  Who     a person, in their own terminal"))
     }
 
     @Test func aWatchedRowFromTheLedgerSaysItRan() throws {
@@ -97,8 +107,9 @@ struct WhyCommandTests {
             code: try #require(row.code), home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
 
-        #expect(outcome.stdout.contains("◐ Would stop   Read ~/.ssh/id_ed25519"))
-        #expect(outcome.stdout.contains("ran     watch mode let it run; guarding would stop it"))
+        #expect(outcome.stdout.hasPrefix("rv why · watching · "))
+        #expect(outcome.stdout.contains("◐ Read ~/.ssh/id_ed25519"))
+        #expect(outcome.stdout.contains("  Ran     watch mode let it run; guarding would stop it"))
         #expect(outcome.stdout.contains("✕") == false)
     }
 
@@ -139,7 +150,7 @@ struct WhyCommandTests {
             code: "fff-fff", home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
         #expect(outcome.exitCode == 1)
-        #expect(outcome.stdout == "\n  ✕ No decision fff-fff in rv's log this week.\n\n  > Find its code: rv log\n")
+        #expect(outcome.stdout == "✕ No decision fff-fff in rv's log this week.\n\n> Find its code: rv log\n")
     }
 
     @Test func theStoryComesFromOneRowWhenIdsShareACode() throws {
@@ -158,10 +169,10 @@ struct WhyCommandTests {
             code: "a7c-835", home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
 
-        #expect(outcome.stdout.contains("✕ Stopped   git reset --hard origin/main"))
+        #expect(outcome.stdout.contains("✕ git reset --hard origin/main"))
         #expect(outcome.stdout.contains("· claude · in ~/code/app"))
         #expect(outcome.stdout.contains("~/code/old") == false)
-        #expect(outcome.stdout.contains("also    1 other call shares this code; this is the newest"))
+        #expect(outcome.stdout.contains("  Also    1 other call shares this code; this is the newest"))
         #expect(outcome.stdout.contains("> Find the others with this code: rv log --all"))
         let json = try WhyRun.output(
             code: "a7c-835", home: home, json: true, palette: colorOffPalette,
@@ -181,8 +192,8 @@ struct WhyCommandTests {
             code: try #require(row.code), home: home, json: false, palette: colorOffPalette,
             now: Self.now, calendar: Self.utc, facts: Self.noFacts)
 
-        #expect(outcome.stdout.contains("⏺ Asks   Read ~/code/app/.env"))
-        #expect(outcome.stdout.contains("ran     watch mode let it run; guarding would ask you first"))
+        #expect(outcome.stdout.contains("⏺ Read ~/code/app/.env"))
+        #expect(outcome.stdout.contains("  Ran     watch mode let it run; guarding would ask you first"))
         #expect(outcome.stdout.contains("◐") == false && outcome.stdout.contains("✕") == false)
     }
 

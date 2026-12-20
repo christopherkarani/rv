@@ -254,7 +254,9 @@ public enum CommandRun {
         guard kind.usesExplainFrame else {
             let lines = WhyCard.render(
                 result: result, observed: authorization, command: command, cwd: cwd, elapsed: elapsed,
-                palette: palette)
+                palette: palette,
+                word: kind.isExplain ? CommandVocabulary.Alias.why.rawValue : CommandVocabulary.Command.test.rawValue,
+                width: probe.stdoutIsTTY ? terminalColumns(isTerminal: true) : 80)
             return CLIResult(stdout: PrettyWriter.join(lines), exitCode: exitCode)
         }
         var explain = explainViewModel(

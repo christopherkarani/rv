@@ -19,7 +19,8 @@ struct ObserveWouldBeTests {
     /// The card's lines, with the `[2ms]` timing taken off the first.
     private static func cardLines(_ text: String) -> [String] {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        if let first = lines.first, let open = first.range(of: " [", options: .backwards), first.hasSuffix("]") {
+        // The header's time (`rv test · watching · [0.3s]`) depends on the machine.
+        if let first = lines.first, let open = first.range(of: " · [", options: .backwards), first.hasSuffix("]") {
             lines[0] = String(first[..<open.lowerBound])
         }
         return lines
@@ -101,8 +102,10 @@ struct ObserveWouldBeTests {
         let observe = try await Self.run(.test, "git reset --hard", observe: true, columns: 120)
         #expect(observe.exitCode == 1)
         let lines = Self.cardLines(observe.stdout)
-        #expect(lines.first == "◐ Runs · throws away changes you haven't committed", "\(observe.stdout)")
-        #expect(lines.dropFirst().first == Self.loggedLine)
+        #expect(lines.first == "rv test · watching", "\(observe.stdout)")
+        #expect(lines[2] == "    git reset --hard")
+        #expect(lines[3] == "    Throws away changes you haven't committed.")
+        #expect(lines.contains(Self.loggedLine))
         #expect(lines.contains("  Rule   core.git/reset-hard · part of rv protect git"), "\(observe.stdout)")
         #expect(!observe.stdout.contains("Stops"))
         #expect(!observe.stdout.contains("Safer"))
@@ -210,9 +213,11 @@ struct ObserveWouldBeTests {
         let observeOnly = try await Self.run(.explain, "pkill rvd", observe: true, probe: tty)
         #expect(observeOnly.stdout.contains("Decision: \(red)✕\(reset) \(bold)Stopped\(reset)"))
         let test = try await Self.run(.test, "touch /etc/rv-watch-test", observe: true, probe: tty)
-        #expect(test.stdout.hasPrefix("\(amber)◐\(reset) \(bold)Runs\(reset) · "), "\(test.stdout)")
+        #expect(test.stdout.contains(" WATCHING "), "\(test.stdout)")
+        #expect(test.stdout.contains("  \(amber)▌\(reset) \(bold)touch /etc/rv-watch-test\(reset)"), "\(test.stdout)")
         let testStop = try await Self.run(.test, "rm -rf ~", observe: true, probe: tty)
-        #expect(testStop.stdout.hasPrefix("\(red)✕\(reset) \(bold)Stops\(reset) · "), "\(testStop.stdout)")
+        #expect(testStop.stdout.contains(" STOPPED "), "\(testStop.stdout)")
+        #expect(testStop.stdout.contains("  \(red)▌\(reset) \(bold)rm -rf ~\(reset)"), "\(testStop.stdout)")
     }
 
     /// Piped (pretty forced), `NO_COLOR` and `TERM=dumb` print the same
@@ -228,7 +233,7 @@ struct ObserveWouldBeTests {
         #expect(explain.stdout.contains("Decision: ✕ Stopped, in every mode"), "\(name)")
         #expect(!explain.stdout.contains("\u{1B}"), "\(name)")
         let test = try await Self.run(.test, "touch /etc/rv-watch-test", observe: true, probe: probe, requested: .pretty)
-        #expect(test.stdout.hasPrefix("◐ Runs · "), "\(name): \(test.stdout)")
+        #expect(test.stdout.hasPrefix("rv test · watching"), "\(name): \(test.stdout)")
         #expect(test.stdout.contains(Self.loggedLine), "\(name)")
         #expect(!test.stdout.contains("\u{1B}"), "\(name)")
     }
@@ -409,7 +414,7 @@ struct ObserveWouldBeTests {
         #expect(object["mode"] as? String == "observe")
         #expect(object["effective"] as? String == "deny")
         let pretty = try await Self.run(.test, command, observe: true, columns: 200)
-        #expect(pretty.stdout.hasPrefix("✕ Stops · "), "\(pretty.stdout)")
+        #expect(pretty.stdout.hasPrefix("rv test · stopped"), "\(pretty.stdout)")
         #expect(!pretty.stdout.contains("Runs"))
         #expect(!pretty.stdout.contains("logs it"))
         #expect(!pretty.stdout.contains("in every mode"), "only explain's decision line says it")
@@ -438,7 +443,7 @@ struct ObserveWouldBeTests {
         #expect(robot["effective"] as? String == "deny")
         let test = try await Self.run(.test, "pkill rvd", observe: true, columns: 200)
         #expect(test.exitCode == 1)
-        #expect(test.stdout.hasPrefix("✕ Stops · "), "\(test.stdout)")
+        #expect(test.stdout.hasPrefix("rv test · stopped"), "\(test.stdout)")
         let enforce = try await Self.run(.explain, "pkill rvd", observe: false, robot: true)
         #expect(try Self.json(enforce.stdout)["decision"] as? String == "allow")
     }
@@ -480,12 +485,13 @@ struct ObserveWouldBeTests {
     func wouldBeIndeterminate() async throws {
         let enforce = try await Self.run(.test, Self.inlineProgram, observe: false, columns: 120)
         let observe = try await Self.run(.test, Self.inlineProgram, observe: true, columns: 120)
-        #expect(enforce.stdout.hasPrefix("✕ Stops · "), "\(enforce.stdout)")
+        #expect(enforce.stdout.hasPrefix("rv test · stopped"), "\(enforce.stdout)")
         #expect(observe.exitCode == 1)
-        let enforceHeadline = Self.cardLines(enforce.stdout).first?.dropFirst("✕ Stops · ".count)
+        let enforceHarm = Self.cardLines(enforce.stdout)[3]
         let lines = Self.cardLines(observe.stdout)
-        #expect(lines.first == "◐ Runs · " + String(enforceHeadline ?? ""), "\(observe.stdout)")
-        #expect(lines.dropFirst().first == Self.loggedLine)
+        #expect(lines.first == "rv test · watching", "\(observe.stdout)")
+        #expect(lines[3] == enforceHarm, "\(observe.stdout)")
+        #expect(lines.contains(Self.loggedLine))
         let robot = try await Self.run(.test, Self.inlineProgram, observe: true, robot: true)
         let object = try Self.json(robot.stdout)
         #expect(object["decision"] as? String == "indeterminate")

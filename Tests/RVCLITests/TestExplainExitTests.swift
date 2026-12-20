@@ -26,7 +26,8 @@ private func trimOneNewline(_ text: String) -> String {
 /// `rv test`'s card without the `[2ms]` timing on its first line.
 private func untimedCard(_ text: String) -> String {
     var lines = trimOneNewline(text).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    if let first = lines.first, first.hasSuffix("]"), let open = first.range(of: " [", options: .backwards) {
+    // The header's time (`rv test · stopped · [0.3s]`) depends on the machine.
+    if let first = lines.first, first.hasSuffix("]"), let open = first.range(of: " · [", options: .backwards) {
         lines[0] = String(first[..<open.lowerBound])
     }
     return lines.joined(separator: "\n")
@@ -74,14 +75,17 @@ private func robotProbe() -> ThemeProbe {
     )
     #expect(result.exitCode == 1)
     #expect(untimedCard(result.stdout) == """
-        ✕ Stops · throws away changes you haven't committed
+        rv test · stopped
+
+            git reset --hard
+            Throws away changes you haven't committed.
 
           Safer  git stash
                  sets them aside; git stash pop brings them back
           You    meant it? run it yourself, in your terminal
-
           Rule   core.git/reset-hard · part of rv protect git
-          More   rv why 'git reset --hard' --all
+
+        > Everything rv checked: rv why 'git reset --hard' --all
         """)
 }
 
@@ -93,7 +97,7 @@ private func robotProbe() -> ThemeProbe {
         requested: .automatic
     )
     #expect(result.exitCode == 0)
-    #expect(untimedCard(result.stdout) == "✓ Runs · nothing rv stops matches")
+    #expect(untimedCard(result.stdout) == "rv test\n\n✓ Runs · nothing rv stops matches")
     #expect(!result.stdout.localizedCaseInsensitiveContains("blocked"))
     #expect(!result.stdout.contains("denied"))
 }
@@ -167,7 +171,7 @@ private func robotProbe() -> ThemeProbe {
         requested: .pretty
     )
     #expect(pretty.exitCode == 0)
-    #expect(pretty.stdout == "✓ Runs · nothing rv stops matches\n")
+    #expect(pretty.stdout == "rv test\n\n✓ Runs · nothing rv stops matches\n")
 }
 
 @Test func hostDenyText_indeterminateNamesItsReasonNotAPackRule() {
@@ -202,7 +206,7 @@ private func robotProbe() -> ThemeProbe {
         requested: .pretty
     )
     #expect(rendered.exitCode == 1)
-    #expect(rendered.stdout.hasPrefix("✕ Stops · "), "\(rendered.stdout)")
+    #expect(rendered.stdout.hasPrefix("rv test · stopped"), "\(rendered.stdout)")
     #expect(!rendered.stdout.contains("Runs"))
 }
 
@@ -226,7 +230,7 @@ private func robotProbe() -> ThemeProbe {
         requested: .pretty
     )
     #expect(card.exitCode == 1)
-    #expect(card.stdout.hasPrefix("✕ Stops · "), "\(card.stdout)")
+    #expect(card.stdout.hasPrefix("rv test · stopped"), "\(card.stdout)")
 }
 
 /// A pipeline stops on its denying segment: the card names that rule and
@@ -235,7 +239,7 @@ private func robotProbe() -> ThemeProbe {
     let command = "rm -rf /tmp/foo && rm -rf ./src"
     let card = try await cliRun(kind: .test, command: command, probe: prettyProbe(plain: true), requested: .pretty)
     #expect(card.exitCode == 1)
-    #expect(card.stdout.hasPrefix("✕ Stops · "), "\(card.stdout)")
+    #expect(card.stdout.hasPrefix("rv test · stopped"), "\(card.stdout)")
     #expect(card.stdout.contains("  Rule   core.filesystem/rm-rf-general"), "\(card.stdout)")
     let frame = try await cliRun(kind: .testExplain, command: command, probe: prettyProbe(plain: true), requested: .pretty)
     #expect(frame.exitCode == 1)

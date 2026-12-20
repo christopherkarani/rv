@@ -96,7 +96,9 @@ enum WhyRun {
         if json {
             return Outcome(stdout: try RobotJSON.encode(DecisionStoryRobotPayload(story)) + "\n", exitCode: 0)
         }
-        return Outcome(stdout: PrettyWriter.join(DecisionStoryRenderer().render(story, palette: palette)), exitCode: 0)
+        let width = terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())
+        return Outcome(
+            stdout: PrettyWriter.join(DecisionStoryRenderer().render(story, palette: palette, width: width)), exitCode: 0)
     }
 
     /// The decision `code` names, from the same rows `rv log --all` reads
