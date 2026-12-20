@@ -69,6 +69,7 @@ extension WorkspaceCommandRun {
         closesOnInterrupt: Bool = false,
         onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false,
         onLaunched: () -> Void = {}
     ) throws {
         try runInteractiveSelection(
@@ -77,7 +78,8 @@ extension WorkspaceCommandRun {
             arguments: arguments, rows: rows, columns: columns, resourceProfileID: resourceProfileID,
             microVM: microVM, timeoutSeconds: timeoutSeconds, resumeHint: &resumeHint,
             agentGetsInterrupts: agentGetsInterrupts, interrupted: interrupted, closesOnInterrupt: closesOnInterrupt,
-            onFirstOutput: onFirstOutput, onStartNote: onStartNote, onLaunched: onLaunched
+            onFirstOutput: onFirstOutput, onStartNote: onStartNote, readyAtAgentStart: readyAtAgentStart,
+            onLaunched: onLaunched
         )
     }
 
@@ -96,6 +98,7 @@ extension WorkspaceCommandRun {
         closesOnInterrupt: Bool = false,
         onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
         onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false,
         onLaunched: () -> Void = {}
     ) throws {
         // Identity launch requires a scoped operator permit, which the
@@ -167,7 +170,8 @@ extension WorkspaceCommandRun {
                 interrupted: interrupted,
                 closesOnInterrupt: closesOnInterrupt,
                 onFirstOutput: onFirstOutput,
-                onStartNote: onStartNote
+                onStartNote: onStartNote,
+                readyAtAgentStart: readyAtAgentStart
             )
         } catch {
             // A launch the person stopped, or one the host never answered,

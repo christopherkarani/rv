@@ -255,7 +255,7 @@ public enum CodexChatGPTLogin {
     }
 
     /// `rv-stand-in`, base64url: a signature segment that is not a signature.
-    static let placeholderSignature = "cnYtc3RhbmQtaW4"
+    static let placeholderSignature = BoxHomeStage.codexStandInSignature
 
     static func base64URL(_ data: Data) -> String {
         data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")

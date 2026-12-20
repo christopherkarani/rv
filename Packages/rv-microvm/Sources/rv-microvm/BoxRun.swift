@@ -311,6 +311,7 @@ final class BoxClientSession: Sendable {
                         return
                     }
                     beginRelaying()
+                    if terminal { report(BoxSeatLines.agentStarting) }
                     send(.proceed)
                 case .reattached:
                     guard writeHandshake() else {
