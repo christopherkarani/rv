@@ -191,6 +191,38 @@ package enum BoxGuestPlan {
         return isDirectory()
     }
 
+    // MARK: Other checkouts inside the project
+
+    /// The name git gives a checkout's link to its repository.
+    package static let gitMarkerName = ".git"
+    /// The largest `.git` file read to tell a linked worktree.
+    package static let maximumGitMarkerBytes = 4096
+
+    /// Whether a `.git` file's bytes say its folder is a linked worktree
+    /// (`git worktree add`): `gitdir: <repository>/worktrees/<name>`.
+    /// Agents leave such checkouts inside a project (`.claude/worktrees`,
+    /// `.worktrees`), each a whole other copy of the source. A box copy
+    /// holds the folder but none of its contents, and every Mac-side walk
+    /// (copy, publish, review, size) reads it as empty, so the real
+    /// checkout is never written or removed. Submodules (`.../modules/<name>`)
+    /// and a project that is itself a worktree (the walk's root) keep
+    /// their contents.
+    package static func isLinkedWorktreeMarker(_ bytes: some Collection<UInt8>) -> Bool {
+        guard bytes.count <= maximumGitMarkerBytes else { return false }
+        let text = String(decoding: bytes, as: UTF8.self)
+        guard text.hasPrefix("gitdir:") else { return false }
+        let blank: Set<Character> = [" ", "\t", "\r", "\n", "\r\n"]
+        var path = Substring(text.dropFirst("gitdir:".count))
+        while let first = path.first, blank.contains(first) { path.removeFirst() }
+        while let last = path.last, blank.contains(last) { path.removeLast() }
+        guard path.isEmpty == false, path.unicodeScalars.contains(where: { $0 == "\n" || $0 == "\r" }) == false else {
+            return false
+        }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2 else { return false }
+        return parts[parts.count - 2] == "worktrees" && parts[parts.count - 1] != "." && parts[parts.count - 1] != ".."
+    }
+
     /// rv's own refs in the project's `.git` (joining seats' branches
     /// `refs/heads/rv/<seat>`, and `refs/rv/...`) and their logs: the box
     /// keeps them; they never come home with the tree.

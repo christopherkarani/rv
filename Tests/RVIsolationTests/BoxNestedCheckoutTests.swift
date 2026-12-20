@@ -1,0 +1,64 @@
+import Foundation
+import Testing
+
+@testable import RVIsolation
+
+/// Other checkouts agents leave inside a project (`.claude/worktrees`,
+/// `.worktrees`): a box copy holds each folder but none of its contents,
+/// and the review reads it as empty on both sides.
+@Suite("Box copy leaves other checkouts out")
+struct BoxNestedCheckoutTests {
+    static func marker(_ text: String) -> Bool { BoxGuestPlan.isLinkedWorktreeMarker(Array(text.utf8)) }
+
+    @Test func aLinkedWorktreesGitFileIsAMarker() {
+        #expect(Self.marker("gitdir: /Users/me/rv/.git/worktrees/feature-x\n"))
+        #expect(Self.marker("gitdir: ../../.git/worktrees/pr779\r\n"))
+        #expect(Self.marker("gitdir:/repo/.git/worktrees/a/"))
+    }
+
+    @Test func submodulesNestedClonesAndOddFilesAreNotMarkers() {
+        #expect(Self.marker("gitdir: ../.git/modules/lib\n") == false, "a submodule keeps its source")
+        #expect(Self.marker("gitdir: /repo/worktrees\n") == false)
+        #expect(Self.marker("gitdir: /repo/.git/worktrees/..\n") == false)
+        #expect(Self.marker("gitdir: \n") == false)
+        #expect(Self.marker("ref: refs/heads/main\n") == false)
+        #expect(Self.marker("gitdir: /repo/.git/worktrees/a\nmore\n") == false)
+        #expect(Self.marker("") == false)
+        let long = "gitdir: /" + String(repeating: "a", count: BoxGuestPlan.maximumGitMarkerBytes) + "/worktrees/x"
+        #expect(Self.marker(long) == false)
+    }
+
+    @Test func theSizeAndTheReviewReadAnotherCheckoutAsEmpty() throws {
+        let base = try BoxReviewFixesTests.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let saved = base.appendingPathComponent("saved")
+        let box = base.appendingPathComponent("box")
+        for root in [saved, box] {
+            try BoxReviewFixesTests.put(root, "Sources/main.swift", "print(1)\n")
+            try BoxReviewFixesTests.put(root, "lib/.git", "gitdir: ../.git/modules/lib\n")
+            try BoxReviewFixesTests.put(root, "lib/lib.swift", "let lib = 1\n")
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent(".claude/worktrees/feature"), withIntermediateDirectories: true)
+        }
+        // Your Mac holds the other checkout; the box copy holds its folder alone.
+        try BoxReviewFixesTests.put(saved, ".claude/worktrees/feature/.git", "gitdir: \(saved.path)/.git/worktrees/feature\n")
+        try BoxReviewFixesTests.put(saved, ".claude/worktrees/feature/Sources/main.swift", "print(2)\n")
+        try BoxReviewFixesTests.put(saved, ".claude/worktrees/feature/README.md", "other branch\n")
+
+        let size = BoxCopySize.measure(saved.path)
+        #expect(size.files == 3, "main.swift and the submodule's two files; nothing inside the other checkout")
+
+        let review = try BoxHomecomingScan.review(savedRoot: saved.path, boxRoot: box.path, startedAt: Date.distantPast).get()
+        let paths = Set((review.items.flatMap(\.changes) + review.yours).map(\.relative))
+        #expect(paths.contains { $0.hasPrefix(".claude/worktrees/feature/") } == false, "never listed as removed")
+    }
+
+    @Test func aProjectThatIsItselfAWorktreeKeepsItsContents() throws {
+        let base = try BoxReviewFixesTests.tree()
+        defer { try? FileManager.default.removeItem(at: base) }
+        try BoxReviewFixesTests.put(base, ".git", "gitdir: /repo/.git/worktrees/this\n")
+        try BoxReviewFixesTests.put(base, "Sources/main.swift", "print(1)\n")
+        let size = BoxCopySize.measure(base.path)
+        #expect(size.files == 2)
+    }
+}
