@@ -21,6 +21,7 @@ public struct RV: AsyncParsableCommand {
             StatusSummary.self,
             Wait.self,
             Undo.self,
+            ReviewCommand.self,
             Explain.self,
             CheckCommand.self,
             PromptCommand.self,

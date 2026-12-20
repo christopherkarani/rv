@@ -168,6 +168,7 @@ struct BoxLandingTests {
         #expect(BoxRunOnMac.when(".envrc") { nil } != nil)
         #expect(BoxRunOnMac.when("sub/.envrc") { nil } != nil)
         #expect(BoxRunOnMac.when(".claude/settings.json") { nil } != nil)
+        #expect(BoxRunOnMac.when(".rv/review.md") { nil } == "as rv's review rules")
         #expect(BoxRunOnMac.when("src/main.swift") { nil } == nil)
     }
 

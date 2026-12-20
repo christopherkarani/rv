@@ -63,7 +63,7 @@ enum BoxEndRender {
         }
         for path in record.held {
             lines.append("  \(ink.watched) \(DisplayedText.field(path)) "
-                + ink.detail("would run on your Mac · held in rv's trash"))
+                + ink.detail("\(heldWhat(path)) · held in rv's trash"))
         }
         var next = [ink.command("rv undo") + ink.detail(" takes it back")]
         if let picksUp { next.append(picksUp) }
@@ -301,8 +301,15 @@ enum BoxEndRender {
 
     /// `◐ .git/hooks/pre-commit would run on your Mac at every commit`.
     static func heldQuestion(_ hold: BoxRunOnMac.Hold, ink: Ink) -> String {
-        "\(ink.watched) \(DisplayedText.field(hold.relative)) " + ink.detail("would run on your Mac \(hold.when)") + "\n"
+        let what = hold.relative == BoxCodeReview.rulesFile ? heldWhat(hold.relative) : "would run on your Mac \(hold.when)"
+        return "\(ink.watched) \(DisplayedText.field(hold.relative)) " + ink.detail(what) + "\n"
             + "  Let it in? " + ink.detail("[y/N]") + " "
+    }
+
+    /// Why a held file was held, short: rv's review rules are not run,
+    /// they steer the review.
+    static func heldWhat(_ relative: String) -> String {
+        relative == BoxCodeReview.rulesFile ? "would change what rv review checks" : "would run on your Mac"
     }
 
     // MARK: Steps

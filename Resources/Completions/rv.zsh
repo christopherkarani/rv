@@ -17,6 +17,7 @@ _rv() {
     'wait:Wait for the answer to a stop'
     'why:Why rv stopped a command, or let it run'
     'undo:Restore what a reset or delete removed'
+    'review:Have Opus 5.5 review a box finished code'
     'pause:Pause rv for a while (owner only)'
     'explain:Explain a decision'
     'check:Check a plan before an agent runs it'
