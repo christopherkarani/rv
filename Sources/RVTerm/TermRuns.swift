@@ -14,6 +14,10 @@ public struct TermRunLedger: Equatable, Sendable {
 
     public private(set) var facts: [String: TermRunFacts] = [:]
     public private(set) var wall = TermWallStore()
+    /// What the agents did, per project folder (the holder's record).
+    public private(set) var steps: [String: [TermStep]] = [:]
+    /// What came home from each project's box (`box-landings.jsonl`).
+    public private(set) var landings: [String: [TermLanding]] = [:]
 
     public init() {}
 
@@ -54,6 +58,36 @@ public struct TermRunLedger: Equatable, Sendable {
         if let reachable { facts[key]?.reachable = reachable }
     }
 
+    /// What came home from boxes, by project folder.
+    public mutating func setLandings(_ all: [String: [TermLanding]]) {
+        landings = all
+    }
+
+    /// The landing of a finished run: the first that came home from its
+    /// folder from a little before it ended to ten minutes after.
+    static func landing(for fact: TermRunFacts, in all: [TermLanding]) -> TermLanding? {
+        guard let ended = fact.ended else { return nil }
+        return all.filter { $0.landed >= ended.addingTimeInterval(-30) && $0.landed <= ended.addingTimeInterval(600) }
+            .min { $0.landed < $1.landed }
+    }
+
+    /// Every step the box in `project` has kept, from all its agents' logs.
+    public mutating func setSteps(project: String, steps: [TermStep]) {
+        self.steps[project] = steps.sorted { $0.time < $1.time }
+    }
+
+    /// A run's own steps: its agent's, from its start to its end (a log
+    /// that goes on across runs, such as a resumed session, is split by
+    /// time). Steps from a few seconds either side count, for clocks.
+    static func steps(for fact: TermRunFacts, in all: [TermStep], now: Date) -> [TermStep] {
+        let from = fact.started.addingTimeInterval(-10)
+        let to = (fact.ended ?? now).addingTimeInterval(10)
+        let agent = fact.agent.lowercased()
+        return all.filter { step in
+            step.time >= from && step.time <= to && (agent == "agent" || step.agent == agent)
+        }
+    }
+
     /// The runs that may still be running: per folder, only the newest
     /// run without an end row (one folder holds one box), younger than
     /// `staleAfter`, and not one of rv's own self-test boxes. These are
@@ -75,9 +109,8 @@ public struct TermRunLedger: Equatable, Sendable {
         return ["/tmp/", "/private/tmp/", "/var/folders/", "/private/var/folders/"].contains { fact.project.hasPrefix($0) }
     }
 
-    /// Runs, running first, then newest first. `asks` are the requests
-    /// waiting; a box's ask names its folder, which ties it to its run.
-    public func runs(asks: [TermAsk] = [], now: Date) -> [TermRun] {
+    /// Runs, running first, then newest first.
+    public func runs(now: Date) -> [TermRun] {
         let live = Set(candidates(now: now).filter { $0.reachable != false }.map(\.runtime))
         return facts.values.filter { !Self.isSelfTest($0) }.map { fact -> TermRun in
             var fact = fact
@@ -87,19 +120,13 @@ public struct TermRunLedger: Equatable, Sendable {
                 fact.ended = max(lines.last?.time ?? fact.started, fact.turns.last?.ended ?? fact.started)
                 fact.stranded = true
             }
-            let mine = fact.ended == nil ? asks.filter { Self.ask($0, belongsTo: fact.project) } : []
-            var run = TermRun(facts: fact, lines: lines, asks: mine)
+            var run = TermRun(facts: fact, lines: lines)
+            run.steps = Self.steps(for: fact, in: steps[fact.project] ?? [], now: now)
+            run.landing = Self.landing(for: fact, in: landings[fact.project] ?? [])
             run.asOf = now
             return run
         }
         .sorted { ($0.isRunning ? 1 : 0, $0.facts.started) > ($1.isRunning ? 1 : 0, $1.facts.started) }
-    }
-
-    /// A box's ask says `in <folder>`.
-    static func ask(_ ask: TermAsk, belongsTo project: String) -> Bool {
-        guard let detail = ask.detail, ask.kind == "Egress" || ask.kind == "Request" else { return false }
-        let folder = (project as NSString).lastPathComponent
-        return !folder.isEmpty && (detail.hasSuffix("/" + folder) || detail == "in \(folder)" || detail.hasSuffix(project))
     }
 
     /// `claude`, `codex`, `agy` from a hook host's raw name.

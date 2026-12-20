@@ -109,11 +109,14 @@ import RVPresentation
     #expect(text?.hasSuffix("  Every command:\n    rv help all\n") == true)
 }
 
-@Test func helpText_allowOnce_namesRedeemNotCommandMint() {
-    let text = HelpDispatch.text(.allowOnce, palette: colorOffPalette)
-    #expect(text.contains("rv unlock a1b2c3"))
-    #expect(text.contains("six-character"))
-    #expect(text.contains("rv allow-once 'git reset --hard'") == false)
+/// `rv unlock` and `rv wait` are retired: their pages say so in one line.
+@Test func helpText_unlockAndWait_sayRvUsesNoCodes() {
+    for topic in [HelpTopic.allowOnce, .wait] {
+        let text = HelpDispatch.text(topic, palette: colorOffPalette)
+        #expect(text.contains(NoCodes.line), "\(text)")
+        #expect(text.contains("--always") == false)
+        #expect(text.contains("mint") == false)
+    }
 }
 
 @Test func helpText_setup_namesTheJSONDocument() {
@@ -231,7 +234,7 @@ import RVPresentation
 /// runs for programs (`rv hook`, `rv operator`) keep their own pages.
 @Test func helpText_all_listsEveryParserCommand() {
     let listed = Set(HelpCatalog.page(.all).sections.flatMap(\.rows).flatMap(HelpCatalog.commands(in:)))
-    let hidden = Set(UnknownCommand.internalCommands.map(\.rawValue))
+    let hidden = Set(UnknownCommand.internalCommands.map(\.rawValue)).union(UnknownCommand.retiredCommands)
     let names = RV.configuration.subcommands.compactMap { $0.configuration.commandName }
     // A command shown by its new name (`why` for `explain`) counts.
     let shownAs = Dictionary(grouping: CommandVocabulary.Alias.allCases.filter { $0.words.count == 1 }, by: { $0.runs[0] })

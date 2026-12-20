@@ -370,8 +370,8 @@ struct ClaudeAdapterHookTests {
         }
         #expect(source.contains("kDoctor[] = \"rv doctor\";"))
         #expect(source.contains("kRestart[] = \"rv service restart\";"))
-        #expect(source.contains(#""\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nwho     ask %s to run  %s""#))
-        #expect(source.contains(#""\xE2\x9C\x95 Stopped   (%s)\nwhy     %s\nagain   %s\nwho     ask %s to run  %s""#))
+        #expect(source.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\nDon't retry it yet. Ask %s to run  %s.""#))
+        #expect(source.contains(#""\xE2\x9C\x95 Stopped \xC2\xB7 %s\n%s If it stops again, ask %s to run  %s.""#))
         #expect(source.contains("    \"\(cRetryAgain)\";"))
     }
 
@@ -420,18 +420,18 @@ struct ClaudeAdapterHookTests {
 /// `kConnectionText` / `kStoppedText` in `Sources/rv-c/hook_fallback.c`,
 /// pinned by `cDownReasons_matchHookFallbackSource`).
 private let cDownTexts: [(name: String, rule: String, why: String, fix: String)] = [
-    ("kUnreachableText", "rv.hook/unreachable", "rv's daemon was down, so this command was stopped.", "kDoctor"),
-    ("kTimeoutText", "rv.hook/timeout", "rv's daemon was slow, so this command was stopped.", "kDoctor"),
-    ("kConnectionText", "rv.hook/connection", "rv lost its daemon before a verdict", "kDoctor"),
-    ("kStoppedText", "rv.hook/stopped", "rvd stopped or crashed after it last ran", "kRestart"),
+    ("kUnreachableText", "rv.hook/unreachable", "rv wasn't running, so nothing ran", "kDoctor"),
+    ("kTimeoutText", "rv.hook/timeout", "rv was too slow to answer, so nothing ran", "kDoctor"),
+    ("kConnectionText", "rv.hook/connection", "rv lost its connection before it answered", "kDoctor"),
+    ("kStoppedText", "rv.hook/stopped", "rv's background service stopped or crashed", "kRestart"),
 ]
 private let cUnreachableReason = daemonUnreachableMessage
 private let cTimeoutReason = cDownStop(
-    "rv.hook/timeout", why: "rv's daemon was slow, so this command was stopped.", fix: "rv doctor", again: cRetryAgain)
+    "rv.hook/timeout", why: "rv was too slow to answer, so nothing ran", fix: "rv doctor", again: cRetryAgain)
 private let cConnectionReason =
-    cDownStop("rv.hook/connection", why: "rv lost its daemon before a verdict", fix: "rv doctor", owner: "Chris")
+    cDownStop("rv.hook/connection", why: "rv lost its connection before it answered", fix: "rv doctor", owner: "Chris")
 private let cStoppedReason =
-    cDownStop("rv.hook/stopped", why: "rvd stopped or crashed after it last ran", fix: "rv service restart")
+    cDownStop("rv.hook/stopped", why: "rv's background service stopped or crashed", fix: "rv service restart")
 
 /// The C hook's `RV_HOOK_WHEN_DOWN=ask` reply for Claude (`render_ask`).
 private func cDownAskJSON(reason: String) -> String {

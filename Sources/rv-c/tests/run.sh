@@ -310,15 +310,13 @@ if status != expect_status:
     raise SystemExit("%s: deny exit %d, want %d" % (host, status, expect_status))
 if not reason or want not in reason:
     raise SystemExit("%s: reason %r missing %r" % (host, reason, want))
-# One shape for every stop (B1): verdict with the rule id, why, who acts;
-# the owner runs the fix, never the agent.
+# One plain card for every stop: headline with the why, then one
+# sentence naming the owner's fix. No rule id in the text.
 lines = reason.split("\n")
-if not lines[0].startswith("\u2715 Stopped   (rv.hook/") or not lines[0].endswith(")"):
-    raise SystemExit("%s: stop must name its rule id, got %r" % (host, lines[0]))
-# A down or slow rvd adds one `again` line: the stop is temporary, retry.
-if len(lines) == 4 and lines[2] == "again   rv is restarting itself. Run the same command again in about 5 seconds.":
-    lines = lines[:2] + lines[3:]
-if len(lines) != 3 or not lines[1].startswith("why     ") or not lines[2].startswith("who     ask "):
+if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "rv.hook/" in reason:
+    raise SystemExit("%s: stop must open with the plain headline, got %r" % (host, lines[0]))
+again = "rv is restarting itself. Run the same command again in about 5 seconds. If it stops again, ask "
+if len(lines) != 2 or not (lines[1].startswith("Don't retry it yet. Ask ") or lines[1].startswith(again)):
     raise SystemExit("%s: stop shape mismatch %r" % (host, reason))
 if "allow-once" in reason or "unlock" in reason or "\x1b" in reason:
     raise SystemExit("%s: stop must not offer an unlock or colour %r" % (host, reason))
@@ -326,13 +324,13 @@ PY
 }
 
 # Substrings of the hook_fallback.c messages (classified, not a generic sentence).
-REASON_INPUT="rv could not read this hook request"
-REASON_OVERSIZE="rv could not read this hook request"
-REASON_UNREACHABLE="rv's daemon was down, so this command was stopped."
-REASON_CONNECTION='rv lost its daemon before a verdict'
-REASON_REJECTED="rv's daemon failed its identity check"
-REASON_TIMEOUT="rv's daemon was slow, so this command was stopped."
-REASON_STOPPED='rvd stopped or crashed after it last ran'
+REASON_INPUT="rv couldn't read this request, so nothing ran"
+REASON_OVERSIZE="rv couldn't read this request, so nothing ran"
+REASON_UNREACHABLE="rv wasn't running, so nothing ran"
+REASON_CONNECTION='rv lost its connection before it answered'
+REASON_REJECTED="rv's background service failed its identity check"
+REASON_TIMEOUT="rv was too slow to answer, so nothing ran"
+REASON_STOPPED="rv's background service stopped or crashed"
 
 # Every host denies malformed input directly; an executable CLI sibling must
 # never receive authority-bearing fallback input.
@@ -512,7 +510,7 @@ if [[ "$down_ready" -eq 1 ]]; then
   st=$?
   set -e
   if [[ "$st" -ne 0 ]] || ! grep -q '"permissionDecision":"deny"' "$OUT/input-allow.json" \
-    || ! grep -q 'could not read this hook request' "$OUT/input-allow.json"; then
+    || ! grep -q "couldn't read this request" "$OUT/input-allow.json"; then
     printf 'rv-c tests: malformed input must deny regardless of RV_HOOK_WHEN_DOWN\n' >&2
     exit 1
   fi

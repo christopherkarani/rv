@@ -23,7 +23,18 @@ private func trimOneNewline(_ text: String) -> String {
     text.hasSuffix("\n") ? String(text.dropLast()) : text
 }
 
-private func prettyProbe(plain: Bool = false, noColor: Bool = false, ci: Bool = false, noColorEnv: Bool = false) -> ThemeProbe {
+/// `rv test`'s card without the `[2ms]` timing on its first line.
+private func untimedCard(_ text: String) -> String {
+    var lines = trimOneNewline(text).split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    if let first = lines.first, first.hasSuffix("]"), let open = first.range(of: " [", options: .backwards) {
+        lines[0] = String(first[..<open.lowerBound])
+    }
+    return lines.joined(separator: "\n")
+}
+
+private func prettyProbe(
+    plain: Bool = false, noColor: Bool = false, ci: Bool = false, noColorEnv: Bool = false, columns: Int = 80
+) -> ThemeProbe {
     ThemeProbe(
         stdinIsTTY: true,
         stdoutIsTTY: true,
@@ -33,7 +44,8 @@ private func prettyProbe(plain: Bool = false, noColor: Bool = false, ci: Bool = 
         noColorFlag: noColor,
         ci: ci,
         noColorEnv: noColorEnv,
-        termDumb: false
+        termDumb: false,
+        columns: columns
     )
 }
 
@@ -51,6 +63,8 @@ private func robotProbe() -> ThemeProbe {
     )
 }
 
+/// `rv test` prints the stop card (agreed mockup), the same one `rv why`
+/// prints; it exits 1 on a stop.
 @Test func test_prettyDeny_resetHard_exit1() async throws {
     let result = try await cliRun(
         kind: .test,
@@ -59,7 +73,16 @@ private func robotProbe() -> ThemeProbe {
         requested: .automatic
     )
     #expect(result.exitCode == 1)
-    #expect(trimOneNewline(result.stdout) == (try loadSnapshot("pretty-deny-git-reset-hard.txt")))
+    #expect(untimedCard(result.stdout) == """
+        ✕ Stops · throws away changes you haven't committed
+
+          Safer  git stash
+                 sets them aside; git stash pop brings them back
+          You    meant it? run it yourself, in your terminal
+
+          Rule   core.git/reset-hard · part of rv protect git
+          More   rv why 'git reset --hard' --all
+        """)
 }
 
 @Test func test_prettyAllow_gitStatus_exit0() async throws {
@@ -70,14 +93,14 @@ private func robotProbe() -> ThemeProbe {
         requested: .automatic
     )
     #expect(result.exitCode == 0)
-    #expect(trimOneNewline(result.stdout) == (try loadSnapshot("pretty-allow-git-status.txt")))
+    #expect(untimedCard(result.stdout) == "✓ Runs · nothing rv stops matches")
     #expect(!result.stdout.localizedCaseInsensitiveContains("blocked"))
     #expect(!result.stdout.contains("denied"))
 }
 
 @Test func explain_prettyDeny_exit0() async throws {
     let result = try await cliRun(
-        kind: .explain,
+        kind: .explainAll,
         command: "git reset --hard",
         probe: prettyProbe(plain: true),
         requested: .automatic
@@ -88,7 +111,7 @@ private func robotProbe() -> ThemeProbe {
 
 @Test func test_robotAllow_andDeny() async throws {
     let allow = try await cliRun(
-        kind: .test,
+        kind: .testExplain,
         command: "git status",
         probe: robotProbe(),
         requested: .robot
@@ -99,7 +122,7 @@ private func robotProbe() -> ThemeProbe {
     #expect(!allow.stdout.contains("reason"))
 
     let deny = try await cliRun(
-        kind: .test,
+        kind: .testExplain,
         command: "git reset --hard",
         probe: robotProbe(),
         requested: .robot
@@ -118,7 +141,7 @@ private func robotProbe() -> ThemeProbe {
 @Test func test_plainAndNoColor_haveNoEscape() async throws {
     for probe in [prettyProbe(plain: true), prettyProbe(noColor: true), prettyProbe(ci: true), prettyProbe(noColorEnv: true)] {
         let result = try await cliRun(
-            kind: .test,
+            kind: .testExplain,
             command: "git reset --hard",
             probe: probe,
             requested: .automatic
@@ -143,18 +166,17 @@ private func robotProbe() -> ThemeProbe {
         probe: prettyProbe(plain: true),
         requested: .pretty
     )
-    #expect(pretty.stdout.contains("Command: git stash drop"))
-    #expect(pretty.stdout.contains("Result: ALLOWED"))
-    #expect(!pretty.stdout.contains("Result: BLOCKED"))
+    #expect(pretty.exitCode == 0)
+    #expect(pretty.stdout == "✓ Runs · nothing rv stops matches\n")
 }
 
 @Test func hostDenyText_indeterminateNamesItsReasonNotAPackRule() {
     let result = EvaluationResult(outcome: .indeterminate(.commandTooLarge))
     let text = hostDenyText(from: result, command: ShellCommand(rawValue: "x"))
     #expect(text == """
-        ✕ Stopped   x (rv.indeterminate/commandTooLarge)
-        why     it is too large for rv to check
-        who     ask your user to run it in their own terminal
+        ✕ Stopped · it's too large for rv to check
+          x
+        Don't retry it or reword it. Only your user can run it, in their own terminal.
         """)
 }
 
@@ -180,36 +202,45 @@ private func robotProbe() -> ThemeProbe {
         requested: .pretty
     )
     #expect(rendered.exitCode == 1)
-    #expect(rendered.stdout.contains("Result: BLOCKED"))
-    #expect(!rendered.stdout.contains("Result: ALLOWED"))
+    #expect(rendered.stdout.hasPrefix("✕ Stops · "), "\(rendered.stdout)")
+    #expect(!rendered.stdout.contains("Runs"))
 }
 
 @Test func test_prettyIndeterminate_isPlanSentence() throws {
     let rendered = try CommandRun.render(
-        kind: .test,
+        kind: .testExplain,
         result: EvaluationResult(outcome: .indeterminate(.corePacksUnavailable)),
         command: ShellCommand(rawValue: "git status"),
         probe: prettyProbe(plain: true),
         requested: .pretty
     )
     #expect(rendered.exitCode == 1)
-    #expect(rendered.stdout.contains("Command: git status"))
-    #expect(rendered.stdout.contains(incompleteEvalSentence))
-    #expect(rendered.stdout.contains("Result: INCOMPLETE"))
-}
-
-@Test func test_prettyDeny_pipelineHighlightsDenyingSegment() async throws {
-    let rendered = try await cliRun(
+    #expect(rendered.stdout.contains("Decision: INCOMPLETE"), "\(rendered.stdout)")
+    #expect(rendered.stdout.contains("Input        git status"))
+    #expect(rendered.stdout.contains("rv could not finish evaluating this command."), "\(rendered.stdout)")
+    let card = try CommandRun.render(
         kind: .test,
-        command: "rm -rf /tmp/foo && rm -rf ./src",
+        result: EvaluationResult(outcome: .indeterminate(.corePacksUnavailable)),
+        command: ShellCommand(rawValue: "git status"),
         probe: prettyProbe(plain: true),
         requested: .pretty
     )
-    #expect(rendered.exitCode == 1)
-    #expect(rendered.stdout.contains("Command: rm -rf /tmp/foo && rm -rf ./src"))
-    #expect(rendered.stdout.contains("\n" + String(repeating: " ", count: 28) + "^^^^^^\n"))
-    #expect(rendered.stdout.contains("Matched: core.filesystem:rm-rf-general"))
-    #expect(!rendered.stdout.contains("\n" + String(repeating: " ", count: 9) + "^^^^^^"))
+    #expect(card.exitCode == 1)
+    #expect(card.stdout.hasPrefix("✕ Stops · "), "\(card.stdout)")
+}
+
+/// A pipeline stops on its denying segment: the card names that rule and
+/// `--explain` shows the whole input beside it.
+@Test func test_prettyDeny_pipelineNamesDenyingRule() async throws {
+    let command = "rm -rf /tmp/foo && rm -rf ./src"
+    let card = try await cliRun(kind: .test, command: command, probe: prettyProbe(plain: true), requested: .pretty)
+    #expect(card.exitCode == 1)
+    #expect(card.stdout.hasPrefix("✕ Stops · "), "\(card.stdout)")
+    #expect(card.stdout.contains("  Rule   core.filesystem/rm-rf-general"), "\(card.stdout)")
+    let frame = try await cliRun(kind: .testExplain, command: command, probe: prettyProbe(plain: true), requested: .pretty)
+    #expect(frame.exitCode == 1)
+    #expect(frame.stdout.contains("Input        rm -rf /tmp/foo && rm -rf ./src"))
+    #expect(frame.stdout.contains("Rule         core.filesystem/rm-rf-general"))
 }
 
 @Test func testExplain_sameExitAsTest() async throws {

@@ -22,6 +22,10 @@ public enum MCPHostConfigLocation: String, CaseIterable, Sendable {
     case cursorProject
     case vscodeProject
     case opencodeProject
+    /// The project config shapes OpenCode also reads (`config.mdx`, "Locations").
+    case opencodeProjectJSONC
+    case opencodeProjectDirectory
+    case opencodeProjectDirectoryJSONC
     case geminiProject
     /// Claude Code's system-wide `managed-mcp.json` (same shape as `.mcp.json`).
     case claudeCodeManagedMCP
@@ -42,7 +46,9 @@ public enum MCPHostConfigLocation: String, CaseIterable, Sendable {
         case .claudeDesktopUser: "claude-desktop"
         case .cursorUser, .cursorProject: "cursor"
         case .codexUser: "codex"
-        case .opencodeUser, .opencodeUserJSONC, .opencodeProject: "opencode"
+        case .opencodeUser, .opencodeUserJSONC, .opencodeProject, .opencodeProjectJSONC, .opencodeProjectDirectory,
+             .opencodeProjectDirectoryJSONC:
+            "opencode"
         case .geminiUser, .geminiProject: "gemini"
         case .antigravityUser, .antigravityCLIUser: "antigravity"
         case .vscodeUser, .vscodeProject: "vscode"
@@ -69,6 +75,9 @@ public enum MCPHostConfigLocation: String, CaseIterable, Sendable {
         case .cursorProject: .project([".cursor", "mcp.json"])
         case .vscodeProject: .project([".vscode", "mcp.json"])
         case .opencodeProject: .project(["opencode.json"])
+        case .opencodeProjectJSONC: .project(["opencode.jsonc"])
+        case .opencodeProjectDirectory: .project([".opencode", "opencode.json"])
+        case .opencodeProjectDirectoryJSONC: .project([".opencode", "opencode.jsonc"])
         case .geminiProject: .project([".gemini", "settings.json"])
         case .claudeCodeManagedMCP: .system(MCPHostConfigPaths.claudeCodeManagedDirectory + "/managed-mcp.json")
         case .claudeCodeManagedSettings:

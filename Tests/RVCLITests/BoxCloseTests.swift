@@ -120,3 +120,47 @@ struct BoxTidiedTests {
         #expect(BoxEndRender.tidied(0, vms: 3) == "3 VMs nobody was in · turned off")
     }
 }
+
+/// `rv box list` with resting boxes (approved 19 Dec 2026, "Lighter rv boxes").
+@Suite("rv box list: resting boxes")
+struct BoxListRestingTests {
+    static let now = Date(timeIntervalSince1970: 1_766_145_600)
+
+    @Test("working and resting counts, a dim ☾ row, and the wake hint")
+    func restingLook() {
+        let utc = TimeZone(identifier: "UTC")!
+        let boxes = [
+            BoxListing(project: "/Users/chris/api", workspace: UUID(), state: .open,
+                       lastActive: Self.now, walls: ["vm"],
+                       running: [.init(agent: "claude", place: "ttys004", seconds: 720)], runningNow: 1,
+                       memoryInUseMiB: 1_144),
+            BoxListing(project: "/Users/chris/qa-mcp", workspace: UUID(), state: .open,
+                       lastActive: Self.now, walls: ["vm"],
+                       running: [.init(agent: "pi", place: "ttys005", seconds: 4_000)], runningNow: 1,
+                       memoryInUseMiB: 1_144, restingSince: Self.now.addingTimeInterval(-2_400)),
+            BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .open,
+                       lastActive: Self.now.addingTimeInterval(-60), walls: ["vm"],
+                       running: [.init(agent: "codex", place: "ttys006", seconds: 9_000)], runningNow: 1,
+                       memoryInUseMiB: 954, restingSince: Self.now.addingTimeInterval(-7_200)),
+        ]
+        #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
+            ◆ 3 boxes · 1 working · 2 resting · 3.4 GB in use
+                ~/api       claude · working · 12 min   1.2 GB
+              ☾ ~/qa-mcp    pi · resting 40 min   1.2 GB
+              ☾ ~/rv_test   codex · resting 2 h   1.0 GB
+
+              resting boxes use no CPU · any key in their tab wakes them
+
+            """)
+        // Nothing rests: the list reads as before.
+        let awake = boxes.map { box -> BoxListing in
+            var box = box
+            box.restingSince = nil
+            return box
+        }
+        #expect(BoxListRender.text(awake, home: "/Users/chris", timeZone: utc, now: Self.now)
+            .hasPrefix("◆ 3 boxes · 3 running · 3.4 GB in use\n"))
+        // Resting boxes still count as working for rv box close.
+        #expect(boxes.allSatisfy { BoxListRender.kind($0, now: Self.now) == .working })
+    }
+}

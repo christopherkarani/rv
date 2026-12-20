@@ -92,8 +92,8 @@ linux_c_hook_proof() {
   if ! grep -q '"decision":"deny"' "$out/deny.out"; then
     fail "no-daemon deny missing decision JSON"
   fi
-  if ! grep -q '(rv.hook/connection)' "$out/deny.out"; then
-    fail "no-daemon deny missing the rv.hook/connection stop"
+  if ! grep -q "rv lost its connection before it answered" "$out/deny.out"; then
+    fail "no-daemon deny missing the lost-connection stop"
   fi
   if grep -q 'git reset --hard' "$out/deny.out"; then
     fail "no-daemon deny echoes the command"
@@ -411,12 +411,11 @@ run_argv() {
   HOME="$PROOF_HOME" PATH="/usr/bin:/bin" TERM="dumb" "$@"
 }
 
-minted_reset_hard_deny_ok() {
+plain_reset_hard_deny_ok() {
   # Property pins, not full-copy pins: exact wording lives in
-  # HostDenyTextTests. What matters end to end is mint-first shape
-  # (truncated host cards still show the paste), the reviewed-command
-  # unlock line (B-F2: grants bind the normalized command), the pack
-  # why, no command echo, and no extra host keys.
+  # HostDenyTextTests. What matters end to end is the plain stop card
+  # (harm headline, one sentence for the agent), no code or ask, and no
+  # extra host keys.
   python3 - "$1" <<'PY'
 import json
 import re
@@ -430,17 +429,15 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-# Stop card (shared text): harm headline, the agent's lines, then
-# one You line naming the owner's unlock code; never the command.
+# Stop card (shared text): harm headline, the command, then one
+# sentence for the agent. No unlock code, no ask, no --always.
 lines = reason.split("\n")
 if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "changes you haven't committed" not in lines[0]:
     raise SystemExit("headline=%r" % (lines[0],))
-if "git reset --hard" in reason:
-    raise SystemExit("reason echoes command: %r" % (reason,))
-you = [l for l in lines if l.startswith("You:     ")]
-minted_you = re.compile("^You:     rv unlock ([0-9a-f]{6})  ")
-if len(you) != 1 or not (minted_you.match(you[0]) or "earlier code" in you[0]):
-    raise SystemExit("You line=%r" % (you,))
+if not lines[-1].startswith("Don't retry it"):
+    raise SystemExit("last line=%r" % (lines[-1],))
+if re.search(r"rv unlock|allow-once|--always", reason):
+    raise SystemExit("reason offers a way past: %r" % (reason,))
 if "hookSpecificOutput" in obj or "updatedInput" in obj or "block" in obj:
     raise SystemExit("extra host keys present")
 PY
@@ -463,7 +460,7 @@ obj = json.loads(text)
 if obj.get("decision") != "deny":
     raise SystemExit("decision=%r" % (obj.get("decision"),))
 reason = obj.get("reason") or ""
-if not reason.startswith("\u2715 Stopped   (rv.hook/"):
+if not reason.startswith("\u2715 Stopped \u00b7 "):
     raise SystemExit("reason=%r" % (reason,))
 if "git reset --hard" in reason:
     raise SystemExit("reason echoes command")
@@ -476,9 +473,9 @@ expect_json() {
   local stdout_file="$1"
   local expect_decision="$2"
   if [[ "$expect_decision" != "deny" ]]; then
-    fail "expect_json only covers minted or already-pending pack deny (got $expect_decision)"
+    fail "expect_json only covers the plain pack deny (got $expect_decision)"
   fi
-  minted_reset_hard_deny_ok "$stdout_file"
+  plain_reset_hard_deny_ok "$stdout_file"
 }
 
 expect_robot_deny() {
@@ -596,7 +593,7 @@ set -e
 [[ "$st" -eq 0 ]] || fail "staged rv deny must exit 0, got $st"
 grep -q '"decision":"deny"' "$PROOF_ROOT/staged-deny.out" \
   || fail "staged rv deny missing decision JSON"
-grep -q '(rv.hook/unreachable)' "$PROOF_ROOT/staged-deny.out" \
+grep -q "rv wasn't running, so nothing ran" "$PROOF_ROOT/staged-deny.out" \
   || fail "staged rv deny missing unreachable reason"
 if grep -q 'git reset --hard' "$PROOF_ROOT/staged-deny.out"; then
   fail "staged rv deny echoes the command"

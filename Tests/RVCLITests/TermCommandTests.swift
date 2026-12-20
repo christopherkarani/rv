@@ -55,13 +55,22 @@ struct TermCommandTests {
         var state = TermState(now: now)
         sources.refresh(&state, now: now)
         let lines = Self.text(TermScreen.render(state, width: 80, height: 24))
-        print(lines.joined(separator: "\n"))
         #expect(lines.count == 24)
         #expect(lines.allSatisfy { $0.count <= 80 })
         #expect(lines.contains { $0.contains("Nothing needs you.") })
-        #expect(lines.contains { $0.contains("5 commands checked today  ·  1 stopped") })
-        #expect(lines.contains { $0.contains("Stopped       ✕ ") })
-        #expect(lines.contains { $0.contains("latest 11:55  git reset --hard") && $0.hasSuffix("w why") })
+        #expect(lines.contains { $0 == "   Today   5 commands  ·  ✕ 1 stopped  ·  ◐ 1 would stop" })
+        // The strip marks the minutes of the would-stop and the stop.
+        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "◐    ✕" })
+        #expect(lines.contains { $0.hasPrefix("   Last 30 minutes") && $0.hasSuffix("5  ✕ 1  ◐ 1") })
+    }
+
+    /// Observe set per agent (as `rv setup --observe` does) is observe:
+    /// the header must not say rv is guarding.
+    @Test func observeForAnAgentIsObserve() throws {
+        let home = try Self.fixture(now: Self.noon())
+        let config = RVPolicyPaths.configDirectory(home: home)
+        try Data(#"{"guard":{"hosts":{"claude":"observe"}}}"#.utf8).write(to: config.appendingPathComponent("config.json"))
+        #expect(TermSources(home: home).mode() == .watching)
     }
 
     @Test func streamPairsTheWouldStopWithItsCommand() throws {
@@ -70,9 +79,8 @@ struct TermCommandTests {
         var sources = TermSources(home: home)
         var state = TermState(now: now, start: .stream)
         sources.refresh(&state, now: now)
-        let lines = Self.text(TermScreen.render(state, width: 100, height: 24))
-        print(lines.joined(separator: "\n"))
-        #expect(lines.contains { $0.contains("◐  claude   rm -rf build") })
+        let lines = Self.text(TermScreen.render(state, width: 132, height: 24))
+        #expect(lines.contains { $0.contains("◐  claude        rm -rf build") && $0.contains("deleting files") })
         #expect(state.rows.first { $0.text == "rm -rf build" }?.rule == "core.filesystem:rm-rf")
         #expect(lines.contains { $0.contains("✕") && $0.contains("git reset --hard") })
         #expect(lines.filter { $0.contains("git reset --hard") }.count == 1)

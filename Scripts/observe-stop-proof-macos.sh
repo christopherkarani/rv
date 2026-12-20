@@ -93,7 +93,7 @@ expect_stopped() {
   run_hook "$name"
   [[ "$(cat "$WORK/$name.status")" == "0" ]] || fail "$name: exit $(cat "$WORK/$name.status")"
   grep -q '"permissionDecision":"ask"' "$WORK/$name.out" \
-    && grep -q 'rvd was stopped or crashed after it last ran' "$WORK/$name.out" \
+    && grep -q "rv's background service stopped or crashed" "$WORK/$name.out" \
     || { cat "$WORK/$name.out" "$WORK/$name.err" >&2; fail "$name: expected the stopped ask"; }
   if grep -q 'allowed without being checked' "$WORK/$name.err"; then
     fail "$name: took the observe step-aside"

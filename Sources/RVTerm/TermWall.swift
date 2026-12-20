@@ -15,7 +15,7 @@ public struct TermWallLine: Equatable, Sendable {
     public enum Verdict: Equatable, Sendable {
         /// ✓ It went through.
         case ran
-        /// ◐ It went through, and rv would stop it once it enforces.
+        /// ◐ It went through, and rv logged it (keeping a way back where it can).
         case wouldStop
         /// ✕ rv stopped it.
         case stopped
@@ -82,7 +82,7 @@ public enum TermWall {
                                 note: "stopped")
         case .egressObserved:
             return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .wouldStop, subject: subject,
-                                note: "would stop", foldKey: "observed:\(subject)")
+                                note: "logged", foldKey: "observed:\(subject)")
         case .egressUpload:
             guard denied else { return nil }
             return TermWallLine(owner: runtime, time: event.time, kind: .upload, verdict: .stopped, subject: subject,
@@ -100,8 +100,10 @@ public enum TermWall {
                                     detail: denied ? nil : status, foldKey: denied ? nil : "gh:\(method) \(path)")
             }
             let upstream = event.detail["upstream"].map { "→ \(TermText.clean($0))" }
+            // The gateway names a placeholder it couldn't match "unknown".
+            let key = event.subject == "unknown" ? "a key rv doesn't hold" : subject
             return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: denied ? .stopped : .ran,
-                                subject: subject, note: denied ? "refused" : upstream,
+                                subject: key, note: denied ? "refused" : upstream,
                                 detail: denied ? nil : status, foldKey: denied ? nil : "key:\(subject)")
         case .secretMisuse:
             return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: .stopped, subject: subject,

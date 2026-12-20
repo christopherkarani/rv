@@ -368,7 +368,7 @@ struct PolicyF1CommandTests {
             jsonFlag: json, robotFlag: false, plainFlag: json == false, noColorFlag: true,
             stdinIsTTY: true, stdoutIsTTY: true, environment: ["TERM": "xterm"])
         let result = try await CommandRun.run(
-            kind: .explain, command: "git push --force origin main", probe: probe,
+            kind: json ? .explain : .explainAll, command: "git push --force origin main", probe: probe,
             requested: .automatic, cwd: workspace.path, allowOnceDirectory: allowOnce, home: home)
         return result.stdout
     }

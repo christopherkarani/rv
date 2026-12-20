@@ -10,53 +10,35 @@ public enum TermMode: Equatable, Sendable {
     case watching
 }
 
-/// One request waiting on a human, as Glance and Needs you show it.
-public struct TermAsk: Equatable, Sendable {
-    /// Stable while the request waits ("proposal:p-21").
-    public var id: String
-    public var agent: String
-    /// What it wants to do, already redacted ("git push --force", "write ~/.zshrc").
-    public var summary: String
-    public var since: Date
-    /// The card's small heading ("Request", "Proposal", "Allow once", "Egress").
-    public var kind: String
-    /// The line under it ("in ~/src/rv").
-    public var detail: String?
-    /// The word on the card beside `a` ("Allow once", "Approve").
-    public var allowLabel: String
-    /// `a` and `d`.
-    public var allow: TermAnswer
-    public var deny: TermAnswer
-    /// The owner check `a` meets, shown at the card's right ("Touch ID").
-    public var check: String?
-
-    public init(
-        id: String? = nil, agent: String, summary: String, since: Date, kind: String = "Request", detail: String? = nil,
-        allowLabel: String = "Allow once",
-        allow: TermAnswer = .tell("Answer it where it asked"), deny: TermAnswer = .tell("Answer it where it asked"),
-        check: String? = nil
-    ) {
-        self.id = id ?? "\(kind):\(agent):\(since.timeIntervalSince1970)"
-        self.agent = agent
-        self.summary = summary
-        self.since = since
-        self.kind = kind
-        self.detail = detail
-        self.allowLabel = allowLabel
-        self.allow = allow
-        self.deny = deny
-        self.check = check
-    }
-}
-
 /// What one Stream row says happened.
 public enum TermEvent: Equatable, Sendable {
     /// ✓ It ran.
     case ran
-    /// ◐ It ran, and guarding would have stopped it.
+    /// ◐ It ran after rv kept a way back (`rv undo` brings it back), or
+    /// while rv was paused.
     case wouldStop
     /// ✕ rv stopped it.
     case stopped
+}
+
+/// The stop card for a ◐ or ✕ row, in the words every stop uses (the
+/// command fills it from rv's stop text, `TermState.describeStops`): the
+/// harm, one safer command and its note, and the person's line. Never a
+/// rule id.
+public struct TermStopCard: Equatable, Sendable {
+    /// "throws away changes you haven't committed".
+    public var headline: String
+    public var safer: String?
+    public var saferNote: String?
+    /// "meant it? run it yourself, in your terminal".
+    public var you: String
+
+    public init(headline: String, safer: String? = nil, saferNote: String? = nil, you: String) {
+        self.headline = headline
+        self.safer = safer
+        self.saferNote = saferNote
+        self.you = you
+    }
 }
 
 /// One command (or file action) in the Stream.
@@ -81,6 +63,20 @@ public struct TermRow: Equatable, Sendable {
     /// When rv term first showed it, for a row that was new then (nil for
     /// history read at start): Glance lights it for a moment.
     public var arrived: Date?
+    /// A command an agent ran inside a box, read from its own session log:
+    /// its exit code once it ended (nil while it runs or when the log
+    /// gave none). A failed box command failed; rv did not stop it.
+    public var exitCode: Int?
+    /// Whether this row is a box command from the agent's log, not a
+    /// command rv checked.
+    public var fromBox = false
+    /// A ◐ row rv ran after keeping a copy (`rv undo` brings it back): it
+    /// shows as ↶, not as a would-stop.
+    public var copied = false
+    /// Its stop card, for a ◐ or ✕ row the command could describe.
+    public var card: TermStopCard?
+    /// The command has looked for `card` (it may have found none).
+    public var described = false
 
     public init(
         id: Int = 0, time: Date, event: TermEvent, agent: String, text: String, cwd: String? = nil, rule: String? = nil,
@@ -96,14 +92,15 @@ public struct TermRow: Equatable, Sendable {
         self.rule = rule
     }
 
+    /// A box command that exited non-zero.
+    public var failed: Bool { fromBox && (exitCode ?? 0) != 0 }
+
     /// Whether the decision log had the command itself.
     public var isLogged: Bool { text != Self.notLogged }
 
-    /// What to print for it: the command, or the rule when the command
-    /// was never logged.
-    public var display: String {
-        isLogged ? text : (rule ?? text)
-    }
+    /// What to print for it: the command, or "(command not logged)".
+    /// Never the rule id: that shows only in `rv why` and `rv log`.
+    public var display: String { text }
 
     /// The folder's last name ("rv" for "~/src/rv").
     public var project: String? {
@@ -121,13 +118,6 @@ public enum TermSheet: Equatable, Sendable {
     case why(rowID: Int)
     /// `ctrl-k`: every action, by name.
     case palette(TermPaletteState)
-}
-
-/// Which Stream column the arrows move in, on a screen wide enough for
-/// the agents column.
-public enum TermStreamFocus: Equatable, Sendable {
-    case agents
-    case rows
 }
 
 /// A short line that takes the headline's place for a moment.
@@ -159,9 +149,6 @@ public enum TermInput: Equatable, Sendable {
     case filter
     /// `?`.
     case keys
-    /// `a`, `d`.
-    case allow
-    case deny
     /// `u`: undo a box run's newest turn (asks first).
     case undo
     /// `b`: Stream shows box lines only.
@@ -197,7 +184,7 @@ public enum TermInput: Equatable, Sendable {
 }
 
 /// Everything rv term draws, as a value. The command feeds it what it read
-/// (audit events, decision-log rows, pending asks, the mode) and the
+/// (audit events, decision-log rows, box runs, the mode) and the
 /// clock; `TermScreen` turns it into lines. No file, clock or terminal
 /// access here.
 public struct TermState: Equatable, Sendable {
@@ -206,18 +193,12 @@ public struct TermState: Equatable, Sendable {
     /// How close a `command.observed` event and an allowed decision row
     /// must be to be the same command.
     static let pairingWindow: TimeInterval = 2
-    /// An agent with a row this recent counts as working.
-    public static let workingWindow: TimeInterval = 5 * 60
     /// How long Glance leads with a would-stop or stop that just happened.
     public static let recentRiskWindow: TimeInterval = 9
     /// How long a message holds the headline.
     public static let messageWindow: TimeInterval = 3
-    /// How long Needs you shows a would-stop or stop in its corner.
-    public static let toastWindow: TimeInterval = 4.2
-    /// Stream is this wide or wider: the agents column shows.
-    public static let agentsColumnWidth = 110
-    /// Stream is this wide or wider: the details of the selected row show.
-    public static let inspectorWidth = 124
+    /// How long a line that tells you what to type stays up.
+    public static let instructionWindow: TimeInterval = 15
 
     public var mode: TermMode
     /// The owner's `rv pause` ends here; `mode` is `.watching` meanwhile.
@@ -225,25 +206,21 @@ public struct TermState: Equatable, Sendable {
     public var tally: TermTally
     /// Oldest first.
     public private(set) var rows: [TermRow] = []
-    /// Every request waiting, as last read. `waiting` is what shows.
-    public var asks: [TermAsk] = []
-    /// Requests answered or left on this screen, hidden until rvd's own
-    /// list drops them.
-    public internal(set) var dismissed: Set<String> = []
-    /// The owner is at this terminal, so `a` / `d` may run the rv command
-    /// for a request. False (a pipe, CI, `--once`): the keys only say what
-    /// to type.
+    /// The owner is at this terminal, so `h`, `e`, `n` and the box keys may
+    /// run the rv command for a run. False (a pipe, CI, `--once`): the keys
+    /// only say what to type.
     public var canAnswer = false
     /// The folder rv term was started in; `n` starts agents here when no
     /// run is picked.
     public var folder: String?
-    /// The request the command should run next (`takeRequest`).
-    public internal(set) var request: TermRequest?
     public var navigation: TermNavigation
-    /// Stream's `f`: only would-stops and stops.
-    public var wouldStopsOnly = false
+    /// Stream's `f`: only stops.
+    public var stopsOnly = false
     /// Stream's `b`: only lines that crossed a box's wall.
     public var boxOnly = false
+    /// Commands agents ran inside boxes, one per step, for Stream
+    /// (`setSteps` builds them).
+    public internal(set) var boxRows: [TermRow] = []
     /// This Mac's name, for the breadcrumb.
     public var hostName: String?
     /// Box runs, from the audit log and the guest.
@@ -254,6 +231,11 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var openRun: String?
     /// Which run Glance's ⏎ opens, counted in `glanceRuns`.
     public internal(set) var glanceRunIndex = 0
+    /// The run picked on Glance (its short id): the pick stays on it when
+    /// another box starts and the list moves (`pinGlancePick`).
+    public internal(set) var glanceRunID: String?
+    /// The person moved Glance's pick with ↑↓.
+    public internal(set) var glancePickedByHand = false
     /// `u` was pressed on this run: ⏎ undoes its newest turn.
     public internal(set) var confirmingUndo: String?
     /// The undo the command should run next (`takeUndo`).
@@ -274,9 +256,6 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var rewind: TermRewind?
     /// What the command should ask or do in a box next (`takeBoxCall`).
     public internal(set) var boxCall: TermBoxCall?
-    /// Stream's agent, from the agents column; nil is every agent.
-    public var agentFilter: String?
-    public var streamFocus: TermStreamFocus = .rows
     /// The selected Stream row; nil follows the newest.
     public var selectedRowID: Int?
     public var sheet: TermSheet?
@@ -315,17 +294,23 @@ public struct TermState: Equatable, Sendable {
         let before = runLedger.wall
         runLedger.absorb(events)
         insertBoxRows(after: before)
-        reveal.observe(runLedger.runs(asks: waiting, now: now), now: now)
+        reveal.observe(runLedger.runs(now: now), now: now)
         for event in events {
             guard let mark = TermMark(event) else { continue }
             switch mark.verdict {
             case .watched:
+                // Under guard, a would-ask ran after rv kept a copy (↶);
+                // watching, it is a would-stop like any other (◐).
+                let copied = mark.wouldAsk && mode == .guarding
                 if let index = pairableRow(for: mark, event: .ran) {
                     rows[index].event = .wouldStop
                     rows[index].rule = mark.rule
+                    rows[index].copied = copied
                 } else {
-                    insert(TermRow(time: mark.time, event: .wouldStop, agent: mark.agent ?? "terminal",
-                                   text: mark.path.map { "file \($0)" } ?? TermRow.notLogged, rule: mark.rule))
+                    var row = TermRow(time: mark.time, event: .wouldStop, agent: mark.agent ?? "terminal",
+                                      text: mark.path.map { "file \($0)" } ?? TermRow.notLogged, rule: mark.rule)
+                    row.copied = copied
+                    insert(row)
                 }
             case .stopped:
                 guard pairableRow(for: mark, event: .stopped) == nil else { continue }
@@ -334,6 +319,7 @@ public struct TermState: Equatable, Sendable {
             }
         }
         trim()
+        pinGlancePick()
     }
 
     /// Folds in new decision-log rows.
@@ -380,11 +366,21 @@ public struct TermState: Equatable, Sendable {
 
     // MARK: - What the views show
 
-    /// Stream's rows, newest first, with `f`, `b` and the agent applied.
+    /// Stream's rows, newest first, with `f` and `b` applied. Box commands
+    /// from the agents' own logs join rv's checked commands.
     public var streamRows: [TermRow] {
-        rows.reversed().filter { row in
-            (!wouldStopsOnly || row.event != .ran) && (!boxOnly || row.run != nil)
-                && (agentFilter.map { row.agent == $0 } ?? true)
+        let all = boxRows.isEmpty ? rows : (rows + boxRows).sorted { $0.time < $1.time }
+        return all.reversed().filter { row in
+            (!stopsOnly || row.event == .stopped) && (!boxOnly || row.run != nil)
+        }
+    }
+
+    /// Fills the stop card of each ◐ and ✕ row not yet described, from
+    /// the command's stop text (`describe` returns nil when it has none).
+    public mutating func describeStops(_ describe: (TermRow) -> TermStopCard?) {
+        for index in rows.indices where rows[index].event != .ran && !rows[index].described {
+            rows[index].card = describe(rows[index])
+            rows[index].described = true
         }
     }
 
@@ -399,23 +395,6 @@ public struct TermState: Equatable, Sendable {
         return row
     }
 
-    /// Agents seen in Stream, most recently active first, each with the
-    /// folder of its newest row.
-    public var agents: [(name: String, project: String?)] {
-        var seen: [String] = []
-        var projects: [String: String] = [:]
-        for row in rows.reversed() where !seen.contains(row.agent) {
-            seen.append(row.agent)
-            if let project = row.project { projects[row.agent] = project }
-        }
-        return seen.map { ($0, projects[$0]) }
-    }
-
-    /// Agents with a row in the last five minutes.
-    public var agentsWorking: Int {
-        Set(rows.filter { now.timeIntervalSince($0.time) <= Self.workingWindow }.map(\.agent)).count
-    }
-
     /// The selected row's index in `streamRows`; the newest when nothing
     /// (or something filtered away) was selected.
     public var selectedIndex: Int {
@@ -423,7 +402,7 @@ public struct TermState: Equatable, Sendable {
     }
 
     public func row(id: Int) -> TermRow? {
-        rows.first { $0.id == id }
+        id < 0 ? boxRows.first { $0.id == id } : rows.first { $0.id == id }
     }
 
     // MARK: - Keys
@@ -447,12 +426,6 @@ public struct TermState: Equatable, Sendable {
             startAgent(agent)
             return true
         }
-        // A request waiting is answered from any page, as on Stream.
-        if changes != nil || rewind != nil, !waiting.isEmpty, input == .allow || input == .deny,
-            changes?.confirming != true {
-            answer(input == .allow ? .allow : .deny)
-            return true
-        }
         if changes != nil { return pressOnChanges(input) }
         if rewind != nil { return pressOnRewind(input) }
         if openRun != nil { return pressOnRun(input, width: width) }
@@ -471,30 +444,17 @@ public struct TermState: Equatable, Sendable {
             return true
         }
         let view = navigation.current
-        let hasAgentsColumn = width >= Self.agentsColumnWidth
         switch input {
         case .quit:
             return false
-        case .navigation(.space) where view == .needsYou:
-            if let risk = recentRisk(within: Self.toastWindow) {
-                navigation.open(.stream)
-                agentFilter = nil
-                selectedRowID = risk.id
-            } else {
-                navigation.handle(.space)
-            }
         case .navigation(let key):
             navigation.handle(key)
         case .filter:
             navigation.open(.stream)
-            wouldStopsOnly.toggle()
+            stopsOnly.toggle()
             selectedRowID = nil
         case .keys:
             sheet = .keys
-        case .allow:
-            answer(.allow)
-        case .deny:
-            answer(.deny)
         case .undo:
             break
         case .bringHome:
@@ -523,33 +483,24 @@ public struct TermState: Equatable, Sendable {
                 openRun = run.id
             } else if view == .glance, let risk = recentRisk(within: Self.recentRiskWindow) {
                 sheet = .why(rowID: risk.id)
-            } else if view == .stream {
-                if hasAgentsColumn, streamFocus == .agents {
-                    streamFocus = .rows
-                } else if width < Self.inspectorWidth, let row = streamRows[safe: selectedIndex] {
-                    sheet = .why(rowID: row.id)
-                }
+            } else if view == .stream, let row = streamRows[safe: selectedIndex], row.event == .ran {
+                // A ✕ or ◐ row's card is already open in place under it.
+                sheet = .why(rowID: row.id)
             }
         case .up where view == .glance, .down where view == .glance:
             let count = glanceRuns.count
-            if count > 0 { glanceRunIndex = max(0, min(count - 1, glanceRunIndex + (input == .down ? 1 : -1))) }
+            if count > 0 {
+                glanceRunIndex = max(0, min(count - 1, glanceRunIndex + (input == .down ? 1 : -1)))
+                glanceRunID = glanceRuns[safe: glanceRunIndex]?.id
+                glancePickedByHand = true
+            }
         case .up, .down:
             guard view == .stream else { break }
-            let step = input == .down ? 1 : -1
-            if hasAgentsColumn, streamFocus == .agents {
-                let names = [nil] + agents.map { Optional($0.name) }
-                let index = names.firstIndex(of: agentFilter) ?? 0
-                agentFilter = names[max(0, min(names.count - 1, index + step))]
-                selectedRowID = nil
-            } else {
-                let list = streamRows
-                let index = selectedIndex + step
-                if list.indices.contains(index) { selectedRowID = list[index].id }
-            }
-        case .left:
-            if view == .stream, hasAgentsColumn { streamFocus = .agents }
-        case .right:
-            if view == .stream, hasAgentsColumn { streamFocus = .rows }
+            let list = streamRows
+            let index = selectedIndex + (input == .down ? 1 : -1)
+            if list.indices.contains(index) { selectedRowID = list[index].id }
+        case .left, .right:
+            break
         }
         return true
     }
