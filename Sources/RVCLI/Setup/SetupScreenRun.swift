@@ -55,6 +55,9 @@ extension SetupRun {
         if moves {
             steps.columns = terminalColumns(isTerminal: true)
             steps.screenRows = terminalRows(isTerminal: true)
+        } else if streams, isatty(STDOUT_FILENO) == 1 {
+            // No motion, but a terminal still has a width lines must fit.
+            steps.columns = terminalColumns(isTerminal: true)
         }
         // install.sh drew the bold header (B13): its steps indent two, so
         // rv's do too, in a pipe as on a terminal.
@@ -84,9 +87,13 @@ extension SetupRun {
         }
 
         let report = performed.report
-        let findings = SetupFindings.make(
+        var findings = SetupFindings.make(
             before: performed.before, report: report, recorded: recorded, story: story, layout: layout,
             hookFiles: hookFiles, now: Date())
+        let hookFilesAfter = SetupFindings.hookFiles(layout: layout, files: files)
+        findings.changedOnDisk = findings.wrote.filter { host in
+            performed.before.state(for: host) != .wired || hookFiles[host] != hookFilesAfter[host]
+        }
         let summary: String? = if case .upgrade = story {
             SetupSummary.line(agents: findings.guarded.count, layout: layout, files: files, now: Date())
         } else {

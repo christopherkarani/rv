@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 import RVTheme
 import Testing
 @testable import RVCLI
@@ -130,4 +131,16 @@ import Testing
         steps.finish { _ in .done("Boxes are ready") }
         #expect(steps.transcript == "✓ Boxes are ready\n")
     }
+}
+
+/// Build 25 on a 100-column Mac: ten agents ran past the edge (Pi cut off).
+@Test func agentNamesFitTheRowAndSayHowManyMore() {
+    let ten: [HookHost] = [.antigravity, .claude, .codex, .cursor, .grok, .hermes, .muse, .openclaw, .opencode, .pi]
+    let full = SetupScreenWords.names(ten)
+    #expect(SetupScreenWords.names(ten, width: 0) == full)
+    let fitted = SetupScreenWords.names(ten, width: 71)
+    #expect(fitted.count <= 71, "\(fitted)")
+    #expect(fitted.hasSuffix(" more"), "\(fitted)")
+    #expect(SetupScreenWords.names(ten, width: full.count) == full)
+    #expect(SetupScreenWords.names(ten, width: 5) == "10 agents")
 }
