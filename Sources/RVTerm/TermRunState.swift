@@ -38,10 +38,12 @@ extension TermState {
     /// box started, one finished). Once that run left Glance the place stays.
     mutating func pinGlancePick() {
         let all = glanceRuns
-        // A pick nobody made by hand follows the list while its run is over
-        // (a live run that starts takes the top).
+        // The pick stays on its run, also once it ended; a pick nobody made
+        // by hand moves to a run that started after its run ended.
         if let id = glanceRunID, let index = all.firstIndex(where: { $0.id == id }),
-            glancePickedByHand || all[index].isRunning
+            glancePickedByHand || all[index].isRunning || !all.contains(where: {
+                $0.isRunning && $0.facts.started > (all[index].facts.ended ?? .distantFuture)
+            })
         {
             glanceRunIndex = index
         } else {

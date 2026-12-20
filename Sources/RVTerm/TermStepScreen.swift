@@ -55,7 +55,8 @@ extension TermRunScreen {
     /// `▾ ⠹ turn 3  "now wire it to the API"   2 files · 7 commands   [1m 03s]`
     static func turnHeader(_ turn: TermStepTurn, number: Int, open: Bool, run: TermRun, state: TermState, width: Int) -> [TermSpan] {
         let working = run.isRunning && turn.ended == nil
-        let mark: TermSpan = working ? TermSpan(spin(state.now) + " ", .watch) : TermSpan("✓ ", .ok)
+        let mark: TermSpan = working ? TermSpan(spin(state.now) + " ", .watch)
+            : turn.saidError ? TermSpan("✕ ", .stop) : TermSpan("✓ ", .ok)
         let prompt = turn.prompt.map { "\"\($0)\"" } ?? "work with no prompt in the log"
         let took = (turn.ended ?? (working ? state.now : turn.lastActivity)).timeIntervalSince(turn.began)
         let right: [TermSpan] = working ? [TermSpan(duration(took), .mute)]

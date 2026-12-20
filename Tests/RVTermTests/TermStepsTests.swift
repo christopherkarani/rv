@@ -206,6 +206,12 @@ extension TermStepsTests {
         ], now: Self.now)
         #expect(state.glanceRuns.count == 2)
         #expect(state.glanceRuns[safe: state.glanceRunIndex]?.id == mine)
+        // It ends: the pick stays on it rather than jumping to another run.
+        state.absorb(audit: [
+            AuditEvent(time: Self.now, kind: .runtimeEnded, decision: .info, subject: Self.project,
+                       workspace: TermRunTests.workspace, runtime: TermRunTests.runtime, source: "test", detail: [:]),
+        ], now: Self.now)
+        #expect(state.glanceRuns[safe: state.glanceRunIndex]?.id == mine)
     }
 
     @Test("A run that ended on a model error says so")

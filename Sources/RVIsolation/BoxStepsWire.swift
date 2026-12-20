@@ -252,6 +252,9 @@ def claude(rows, entry, pending):
             elif block.get("type") == "text" and (block.get("text") or "").strip():
                 failed = False if entry.get("isApiErrorMessage") else None
                 rows.add(t=t, k="said", s=first_line(block.get("text")), ok=failed)
+        # A reply that ends the turn (newer Claude Code writes no turn_duration).
+        if message.get("stop_reason") == "end_turn":
+            rows.add(t=t, k="end")
     elif kind == "system" and entry.get("subtype") == "turn_duration":
         rows.add(t=t, k="end")
 

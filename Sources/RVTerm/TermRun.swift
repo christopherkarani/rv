@@ -309,7 +309,11 @@ public struct TermRun: Equatable, Sendable {
     /// Changed files over the run: finished turns plus the one in progress.
     /// This run's own files: turns from earlier runs in the box are not counted.
     public var files: Int {
-        max(ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0), landing?.files ?? 0)
+        // What came home is the count once the run landed; while it runs,
+        // the box's marks (a turn's files and the one in progress can name
+        // the same file twice, so never more than both together).
+        if let landing { return landing.files }
+        return ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0)
     }
     public var stops: Int { lines.filter { $0.verdict == .stopped }.count }
     public var sites: Int { Set(lines.filter { $0.kind == .net }.map(\.subject)).count }
