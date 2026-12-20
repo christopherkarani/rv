@@ -143,4 +143,16 @@ struct BoxEndFailedStartTests {
 
             """)
     }
+
+    @Test("a late error exit with nothing changed is ✕ too (build 19: Codex 401 after 41 s); Ctrl-C is not an error")
+    func lateError() {
+        let record = BoxEndRenderTests.record(files: 0, minutes: 41.0 / 60)
+        var receipt = BoxEndRender.Receipt(
+            agent: "codex", record: record, place: "~/qa-b19", tokens: nil, memoryMiB: nil, resume: nil)
+        let ink = Ink(colorOffPalette)
+        receipt.exitStatus = 1
+        #expect(BoxEndRender.receipt(receipt, ink: ink).hasPrefix("✕ rv codex · ended with an error after 41 s"))
+        receipt.exitStatus = 130
+        #expect(BoxEndRender.receipt(receipt, ink: ink) == "✓ rv codex · nothing changed · 41 s · box stopped\n")
+    }
 }
