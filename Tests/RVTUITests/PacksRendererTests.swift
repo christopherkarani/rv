@@ -90,7 +90,7 @@ private func renderGrouped(
     #expect(text.contains("● core.git"))
     #expect(text.contains("○ core.filesystem"))
     #expect(text.contains("Legend: ● = enabled, ○ = disabled"))
-    #expect(text.contains("Enable a pack: rv packs enable <id> (disable: rv packs disable <id>)"))
+    #expect(text.contains("Protect a tool: rv protect <tool> (turn it off: rv protect <tool> off)"))
     #expect(text.contains("config.toml") == false, "packs are toggled with the CLI, not by hand-editing")
 }
 

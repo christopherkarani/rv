@@ -45,7 +45,8 @@ enum HelpShort {
                 ("Ask about a command", "rv why 'git reset --hard'"),
             ])
         case .protect:
-            Spec(word: "protect", blurb: "Rules for a tool, or one in your own words", jobs: [
+            Spec(word: "protect", blurb: "What rv guards: tools, and rules in your own words", jobs: [
+                ("See what's protected", "rv protect"),
                 ("Never let terraform destroy", "rv protect terraform"),
                 ("A rule in your words", "rv protect \"never force-push to main\""),
                 ("Turn a tool's rules off", "rv protect redis off"),

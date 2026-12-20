@@ -59,9 +59,9 @@ enum OwnerConfirmation {
     /// `ExitCode(EX_NOPERM)`, so every command it gates exits the same way.
     /// Returns how the owner was checked, for the change's audit event.
     @discardableResult
-    static func require(_ summary: String, client: ServiceClient? = nil) async throws -> String {
+    static func require(_ summary: String, client: ServiceClient? = nil, announce: Bool = true) async throws -> String {
         do {
-            return try await check(summary, client: client)
+            return try await check(summary, client: client, announce: announce)
         } catch let refused as Refused {
             CommandContext.writeStderr(refused.message + "\n")
             throw ExitCode(refusalExitCode)
@@ -69,9 +69,11 @@ enum OwnerConfirmation {
     }
 
     /// The owner check itself; throws `Refused` (callers that word the
-    /// refusal themselves use this). Returns `authorization`.
+    /// refusal themselves use this). Returns `authorization`. `announce`
+    /// false leaves out the "approve … with Touch ID" line for a screen
+    /// that shows the wait as its own step (`rv protect … off`).
     @discardableResult
-    static func check(_ summary: String, client: ServiceClient? = nil) async throws -> String {
+    static func check(_ summary: String, client: ServiceClient? = nil, announce: Bool = true) async throws -> String {
         if let context = CLIProcess.context {
             // Tests: an explicit `.authenticated` seam stands in for the
             // human; anything else fails closed and never prompts.
@@ -81,7 +83,9 @@ enum OwnerConfirmation {
             return testAuthorization
         }
         #if canImport(LocalAuthentication)
-        CommandContext.writeStderr("rv: approve \"\(summary)\" with Touch ID or your password\n")
+        if announce {
+            CommandContext.writeStderr("rv: approve \"\(summary)\" with Touch ID or your password\n")
+        }
         try await confirm(summary, proof: nil, client: client)
         return authorization
         #else

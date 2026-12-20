@@ -1149,14 +1149,17 @@ enum HelpCatalog {
         blurb: "",
         sections: [
             HelpSection(heading: "Usage", rows: [
-                HelpRow(name: "rv protect <tool>", description: "Turn on the pack for a tool; asks nobody"),
-                HelpRow(name: "rv protect <tool> off", description: "Turn it off; asks for Touch ID or your password"),
-                HelpRow(name: "rv protect <tool> off --propose", description: "Send it to the owner as a proposal; rv proposals"),
+                HelpRow(name: "rv protect", description: "What rv is protecting, and tools on this Mac it could"),
+                HelpRow(name: "rv protect --all", description: "Every tool rv can protect, by kind"),
+                HelpRow(name: "rv protect <tool>", description: "Protect a tool; asks nobody, then proves it with a test stop"),
+                HelpRow(name: "rv protect <tool> --details", description: "Every command a tool's protection stops"),
+                HelpRow(name: "rv protect <tool> off", description: "Stop protecting it; you only, with Touch ID or your password"),
                 HelpRow(name: "rv protect \"<sentence>\"", description: "A rule in plain words; only ever stricter (was rv rule)"),
+                HelpRow(name: "rv protect \"<sentence>\" off", description: "Take your rule back; you only, with Touch ID"),
             ]),
         ],
         examples: [
-            "rv protect redis",
+            "rv protect",
             "rv protect terraform",
             "rv protect \"never force-push to main\"",
         ]

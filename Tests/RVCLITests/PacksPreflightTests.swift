@@ -88,8 +88,21 @@ struct PacksPreflightTests {
         try await withCLIProcess(home: home, output: capture) {
             try await Packs.List.parse(["--plain", "--no-color"]).run()
         }
-        #expect(capture.stderr.contains("warning: [packs] has lines rv does not read; rv skips them:"))
-        #expect(capture.stderr.contains("did you mean database.redis?"))
+        // Bare rv packs is the protect view: the warning is its second line.
+        #expect(capture.stdout.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
+        #expect(capture.stdout.contains("did you mean database.redis?"))
+    }
+
+    @Test func list_saysABrokenSectionHeaderIsSkipped() async throws {
+        let home = try isolatedHome()
+        try writeConfig("[packs\nenabled = [\"database.redis\"]\n", home: home)
+        let capture = CLIOutputCapture()
+        try await withCLIProcess(home: home, output: capture) {
+            try await Packs.List.parse([]).run()
+        }
+        #expect(capture.stdout.contains("◐ 1 line in ~/.config/rv/config.toml is skipped\n"))
+        #expect(capture.stdout.contains("[packs is not a section header"))
+        #expect(capture.stdout.contains("close it with ], like [packs]"))
     }
 
     @Test func cleanConfig_andCategories_passPreflight() throws {

@@ -22,6 +22,8 @@ enum InkMotion {
     /// Pause after a plain line; a blank line is quicker.
     static let lineNs: UInt64 = 110_000_000
     static let blankLineNs: UInt64 = 60_000_000
+    /// Pause between rows of a list (`rv protect`).
+    static let rowNs: UInt64 = 30_000_000
     /// The ✓ shows dim this long, then green: the pop.
     static let popNs: UInt64 = 70_000_000
     /// One shimmer pass across the verdict line.
@@ -68,6 +70,8 @@ enum InkStepEnd: Equatable, Sendable {
     case watched(String)
     /// `✕ words`.
     case stopped(String)
+    /// A line with no glyph of its own (a section heading the step found).
+    case plain(String)
     /// The step printed nothing worth keeping (the spinner just goes away).
     case none
 }
@@ -118,6 +122,13 @@ struct InkSteps {
         emit(text + "\n")
         transcript += text + "\n"
         if animate { clock.sleep(ns: text.isEmpty ? InkMotion.blankLineNs : InkMotion.lineNs) }
+    }
+
+    /// A list row: like `line`, with the mockup's shorter 30 ms stagger.
+    mutating func row(_ text: String) {
+        emit(text + "\n")
+        transcript += text + "\n"
+        if animate { clock.sleep(ns: text.isEmpty ? InkMotion.blankLineNs : InkMotion.rowNs) }
     }
 
     /// A grey detail line under a step, indented two spaces.
@@ -231,6 +242,9 @@ struct InkSteps {
             let final = "\(ink.stopped) \(words)"
             emit(final + "\n")
             transcript += final + "\n"
+        case .plain(let text):
+            emit(text + "\n")
+            transcript += text + "\n"
         }
         if animate { clock.sleep(ns: InkMotion.afterDoneNs) }
     }

@@ -62,7 +62,7 @@ struct CustomPacksCommandTests {
         let home = try isolatedHome()
         try Self.install(Self.acme, "acme.json", home: home)
         let capture = try await Self.run(home) { try await Protect.parse(["acme"]).run() }
-        #expect(capture.stdout == "  ✓ Acme is protected. 1 rule checks its commands.\n  → Undo: rv protect acme off\n")
+        #expect(capture.stdout.hasPrefix("\n✓ Turned on Acme 1 check ["), "\(capture.stdout)")
         #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "custom.acme")))
     }
 
@@ -94,7 +94,7 @@ struct CustomPacksCommandTests {
         try Self.install("{ nope", "garbled.json", home: home)
         try await withCLIProcess(home: home) { try await Protect.parse(["acme"]).run() }
         let capture = try await Self.run(home) {
-            try await Packs.List.parse(["--plain", "--no-color"]).run()
+            try await Packs.List.parse(["--enabled", "--plain", "--no-color"]).run()
         }
         let lines = capture.stdout.split(separator: "\n").map(String.init)
         let at = try #require(lines.firstIndex(of: "  custom (yours):"))
@@ -106,7 +106,7 @@ struct CustomPacksCommandTests {
     @Test func packsList_noCustomPacks_unchanged() async throws {
         let home = try isolatedHome()
         let capture = try await Self.run(home) {
-            try await Packs.List.parse(["--plain", "--no-color"]).run()
+            try await Packs.List.parse(["--enabled", "--plain", "--no-color"]).run()
         }
         #expect(capture.stdout.contains("custom") == false)
         #expect(capture.stdout.hasSuffix("3 of 89 packs on. See every pack: rv packs --all\n"))
@@ -155,11 +155,15 @@ struct CustomPacksCommandTests {
         try FileManager.default.setAttributes(
             [.posixPermissions: 0o666],
             ofItemAtPath: CustomPackDirectory.url(home: home).appendingPathComponent("acme.json").path)
-        let capture = try await Self.run(home) { try await Packs.List.parse(["--plain", "--no-color"]).run() }
+        let capture = try await Self.run(home) { try await Packs.List.parse(["--enabled", "--plain", "--no-color"]).run() }
         #expect(capture.stderr == "warning: custom.acme is on but did not load: other accounts can change it (chmod go-w); rv stops commands with acme until you fix it\n")
         #expect(capture.stdout.contains("    ✕ custom.acme - not loaded: other accounts can change it (chmod go-w)"))
         // An unrelated pack still turns on.
         let protect = try await Self.run(home) { try await Protect.parse(["redis"]).run() }
-        #expect(protect.stdout.hasPrefix("  ✓ Redis is protected."))
+        #expect(protect.stdout.hasPrefix("\n✓ Turned on Redis 13 checks"))
+        // Bare `rv protect` (and bare `rv packs`) names it with the fix.
+        let view = try await Self.run(home) { try await Protect.parse([]).run() }
+        #expect(view.stdout.contains("  ✕ acme     didn't load: other accounts can change it (chmod go-w)"), "\(view.stdout)")
+        #expect(view.stdout.contains("> See what's wrong: rv packs test custom.acme"))
     }
 }
