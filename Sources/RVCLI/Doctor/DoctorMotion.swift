@@ -54,8 +54,10 @@ struct DoctorMotion {
         var lines = report.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         if lines.last == "" { lines.removeLast() }
         if let versionLine, lines.first == versionLine { lines.removeFirst() }
+        // The verdict is the first ✓ line (under the header and its gap).
+        let verdictAt = lines.firstIndex { $0.hasPrefix(steps.ink.done) }
         for (index, line) in lines.enumerated() {
-            if index == 0, healthy {
+            if index == verdictAt, healthy {
                 steps.verdict(line)
             } else {
                 steps.line(line, pause: InkMotion.reportLineNs)

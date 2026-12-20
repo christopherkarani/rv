@@ -14,10 +14,10 @@ public struct DoctorRenderer: FrameRenderer {
         let indent = String(repeating: " ", count: serviceMark(model.service.state).count
             + Self.serviceGap.count * 2 + Self.serviceStateWidth)
         if let uptime = model.rvdUptime {
-            lines.append(indent + paint(uptime, slot: palette.silver, reset: palette.reset))
+            lines.append(indent + Ink(palette).detail(uptime))
         }
         if let health = model.rvdHealth {
-            lines.append(indent + paint("last day: " + health, slot: palette.silver, reset: palette.reset))
+            lines.append(indent + Ink(palette).detail("last day: " + health))
         }
         lines.append("")
         lines.append(contentsOf: hostsSection(model.hosts, palette: palette))
@@ -48,14 +48,16 @@ public struct DoctorRenderer: FrameRenderer {
         }
         if let box = model.box {
             lines.append("")
-            let ink = box.wall == "none" ? palette.mark : palette.fact
-            lines.append(contentsOf: [heading("Box", palette: palette), "  \(paint(box.line, slot: ink, reset: palette.reset))"])
+            let ink: Tone = box.wall == "none" ? .warn : .name
+            lines.append(contentsOf: [heading("Box", palette: palette), "  \(Ink(palette).paint(box.line, ink))"])
         }
         if let next = nextSection(model, palette: palette) {
             lines.append("")
             lines.append(contentsOf: next)
         }
-        return lines.map { $0.isEmpty ? $0 : Self.leadingPad + $0 }
+        let header = Ink(palette).header(
+            CommandVocabulary.Command.doctor.rawValue, pill: model.isHealthy ? .on : nil, note: "--details")
+        return [header, ""] + lines.map { $0.isEmpty ? $0 : Self.leadingPad + $0 }
     }
 
     /// Each proof call (`rm -rf ~` through the agent's own hook) and each
@@ -70,29 +72,29 @@ public struct DoctorRenderer: FrameRenderer {
         for proof in proofs {
             if watched.contains(proof) {
                 // `rv observe on`: rvd let it run, as observe does.
-                lines.append("\(paint("•", slot: palette.allow, reset: palette.reset))  "
+                lines.append("\(Ink(palette).good("•"))  "
                     + "\(padRight(proof.host.displayName, to: nameWidth))  "
-                    + paint("watching · observe is on · \(proof.milliseconds) ms", slot: palette.fact, reset: palette.reset))
+                    + Ink(palette).name("watching · observe is on · \(proof.milliseconds) ms"))
                 continue
             }
-            let ink = proof.isProved ? palette.allow : palette.deny
+            let ink: Tone = proof.isProved ? .good : .bad
             let text = proof.isProved ? "stopped · \(proof.milliseconds) ms" : DoctorProofWords.detail(proof.outcome)
-            lines.append("\(paint(proof.isProved ? "•" : "◦", slot: ink, reset: palette.reset))  "
-                + "\(padRight(proof.host.displayName, to: nameWidth))  \(paint(text, slot: proof.isProved ? palette.fact : ink, reset: palette.reset))")
+            lines.append("\(Ink(palette).paint(proof.isProved ? "•" : "◦", ink))  "
+                + "\(padRight(proof.host.displayName, to: nameWidth))  \(Ink(palette).paint(text, proof.isProved ? .name : ink))")
             if proof.isProved == false {
                 lines.append("   \(String(repeating: " ", count: nameWidth + 2))\(fixLine("rv setup", palette: palette))")
             }
         }
         for host in model.lostHooks {
-            lines.append("\(paint("◦", slot: palette.deny, reset: palette.reset))  "
-                + "\(padRight(host.displayName, to: nameWidth))  \(paint("lost rv's hook", slot: palette.deny, reset: palette.reset))")
+            lines.append("\(Ink(palette).bad("◦"))  "
+                + "\(padRight(host.displayName, to: nameWidth))  \(Ink(palette).bad("lost rv's hook"))")
             lines.append("   \(String(repeating: " ", count: nameWidth + 2))\(fixLine("rv setup", palette: palette))")
         }
         return lines
     }
 
     private func heading(_ text: String, palette: Palette) -> String {
-        paint(text, slot: palette.silver, reset: palette.reset)
+        Ink(palette).detail(text)
     }
 
     /// Wide enough for `not installed`; keeps meta + detail on one column.
@@ -111,11 +113,11 @@ public struct DoctorRenderer: FrameRenderer {
 
         var lines = [
             heading("Service", palette: palette),
-            "\(paint(mark, slot: ink, reset: palette.reset))\(gap)\(paint(state, slot: palette.fact, reset: palette.reset))\(gap)\(paint(serviceMeta(service), slot: palette.silver, reset: palette.reset))",
-            "\(factIndent)\(paint(serviceDetail(service), slot: palette.silver, reset: palette.reset))",
+            "\(Ink(palette).paint(mark, ink))\(gap)\(Ink(palette).name(state))\(gap)\(Ink(palette).detail(serviceMeta(service)))",
+            "\(factIndent)\(Ink(palette).detail(serviceDetail(service)))",
         ]
         if let warning = service.warning, warning.isEmpty == false {
-            lines.append("\(factIndent)\(paint(warning, slot: palette.deny, reset: palette.reset))")
+            lines.append("\(factIndent)\(Ink(palette).bad(warning))")
         }
         if let fix = service.fix {
             lines.append("\(factIndent)\(fixLine(fix, palette: palette))")
@@ -125,14 +127,14 @@ public struct DoctorRenderer: FrameRenderer {
 
     /// Every warn/fail row ends with one copy-pasteable repair line.
     private func fixLine(_ fix: String, palette: Palette) -> String {
-        paint("fix: \(fix)", slot: palette.silver, reset: palette.reset)
+        Ink(palette).detail("fix: \(fix)")
     }
 
     private func problemsSection(_ problems: [DoctorProblem], palette: Palette) -> [String] {
         var lines = [heading("Problems", palette: palette)]
         for problem in problems {
-            let ink = problem.severity == .fail ? palette.deny : palette.mark
-            lines.append("\(paint("◦", slot: ink, reset: palette.reset))  \(paint(problem.summary, slot: ink, reset: palette.reset))")
+            let ink: Tone = problem.severity == .fail ? .bad : .warn
+            lines.append("\(Ink(palette).paint("◦", ink))  \(Ink(palette).paint(problem.summary, ink))")
             lines.append("   \(fixLine(problem.fix, palette: palette))")
         }
         return lines
@@ -142,9 +144,9 @@ public struct DoctorRenderer: FrameRenderer {
     private func checksSection(_ checks: [DoctorMoreCheck], palette: Palette) -> [String] {
         var lines = [heading("Checks", palette: palette)]
         for check in checks {
-            let ink = check.severity == .fail ? palette.deny : palette.mark
-            lines.append("\(paint("◦", slot: ink, reset: palette.reset))  [\(check.row.rawValue)] "
-                + "\(paint(check.what, slot: ink, reset: palette.reset)) · \(check.detail)")
+            let ink: Tone = check.severity == .fail ? .bad : .warn
+            lines.append("\(Ink(palette).paint("◦", ink))  [\(check.row.rawValue)] "
+                + "\(Ink(palette).paint(check.what, ink)) · \(check.detail)")
             if let fix = check.fix { lines.append("   \(fixLine(fix, palette: palette))") }
         }
         return lines
@@ -178,7 +180,7 @@ public struct DoctorRenderer: FrameRenderer {
         let good = host.state == .wired
         let mark = good ? "•" : "◦"
         let ink = hostInk(host.state, palette: palette)
-        let paintedMark = paint(mark, slot: ink, reset: palette.reset)
+        let paintedMark = Ink(palette).paint(mark, ink)
         let name = padRight(host.host.displayName, to: nameWidth)
         let statusText: String
         if host.state == .wired {
@@ -193,7 +195,7 @@ public struct DoctorRenderer: FrameRenderer {
         } else {
             statusText = host.state.rawValue
         }
-        let status = paint(statusText, slot: good ? palette.fact : ink, reset: palette.reset)
+        let status = Ink(palette).paint(statusText, good ? .name : ink)
         return "\(paintedMark)  \(name)  \(status)"
     }
 
@@ -201,18 +203,18 @@ public struct DoctorRenderer: FrameRenderer {
         var lines = [heading("Packs", palette: palette)]
         switch packs.registry {
         case .broken:
-            lines.append("  \(paint("broken", slot: palette.deny, reset: palette.reset))")
+            lines.append("  \(Ink(palette).bad("broken"))")
             lines.append("  \(fixLine("run rv packs for the error; reinstall rv if core packs fail to load", palette: palette))")
         case .ready where packs.areDayOnePacksReady == false:
             let disabled = joinedList(packs.missingDayOne.map(\.rawValue).sorted())
-            lines.append("  \(paint("disabled \(disabled)", slot: palette.deny, reset: palette.reset))")
+            lines.append("  \(Ink(palette).bad("disabled \(disabled)"))")
             let ids = packs.missingDayOne.map(\.rawValue).sorted().joined(separator: " ")
             lines.append("  \(fixLine("rv packs enable \(ids)", palette: palette))")
         case .ready:
             // Day-one IDs only — extras scale via count, not a runaway · list.
             let dayOne = packs.dayOneEnabled.map(\.rawValue).joined(separator: " · ")
-            lines.append("  \(paint(dayOne, slot: palette.fact, reset: palette.reset))")
-            lines.append("  \(paint(extrasLine(packs.extrasEnabled.count), slot: palette.silver, reset: palette.reset))")
+            lines.append("  \(Ink(palette).name(dayOne))")
+            lines.append("  \(Ink(palette).detail(extrasLine(packs.extrasEnabled.count)))")
         }
         return lines
     }
@@ -229,21 +231,17 @@ public struct DoctorRenderer: FrameRenderer {
     }
 
     private func configSection(_ model: DoctorViewModel, palette: Palette) -> [String] {
-        let configInk = model.config == .readable ? palette.fact : palette.deny
+        let configInk: Tone = model.config == .readable ? .name : .bad
         let ledger = model.blocksEnabled ? "on" : "off"
-        let body = paint(
-            (model.modeWord.map { "\($0) · " } ?? "")
-                + "\(model.config.rawValue) · grade \(model.grade.rawValue) · safety \(model.safety.rawValue) · block ledger \(ledger)",
-            slot: configInk,
-            reset: palette.reset
-        )
+        let body = Ink(palette).paint((model.modeWord.map { "\($0) · " } ?? "")
+                + "\(model.config.rawValue) · grade \(model.grade.rawValue) · safety \(model.safety.rawValue) · block ledger \(ledger)", configInk)
         let judge = !model.judgeEnabled
             ? "judge  off · opt in with judge.mode"
             : (model.judgeLive ? "judge  live" : "judge  shadow · logs only")
         var lines = [
             heading("Config", palette: palette),
             "  \(body)",
-            "  \(paint(judge, slot: palette.fact, reset: palette.reset))",
+            "  \(Ink(palette).name(judge))",
         ]
         if model.config == .unreadable {
             lines.append("  \(fixLine("chmod u+rwx ~/.config/rv", palette: palette))")
@@ -255,9 +253,9 @@ public struct DoctorRenderer: FrameRenderer {
         let body: String
         switch leftovers {
         case .notApplicable:
-            body = paint("not applicable (macOS workspaces only)", slot: palette.silver, reset: palette.reset)
+            body = Ink(palette).detail("not applicable (macOS workspaces only)")
         case .summary(let summary) where summary.isEmpty:
-            body = paint("no leftovers", slot: palette.fact, reset: palette.reset)
+            body = Ink(palette).name("no leftovers")
         case .summary(let summary):
             let stranded = summary.strandedImages.map { counted($0, "stranded image") } ?? "stranded images unknown"
             let parts = [
@@ -266,17 +264,17 @@ public struct DoctorRenderer: FrameRenderer {
                 counted(summary.unattachedImageFiles, "unattached image file"),
             ] + (summary.parked.isEmpty ? [] : ["\(summary.parked.count) \(summary.parked.count == 1 ? "folder" : "folders") set aside"])
             let text = parts.joined(separator: " · ")
-            body = paint(text, slot: palette.mark, reset: palette.reset)
+            body = Ink(palette).warn(text)
         }
         var lines = [heading("Workspaces", palette: palette), "  \(body)"]
         if case .summary(let summary) = leftovers {
             lines += summary.hiddenFolders.map { folder in
-                "  " + paint("✕ \(folder) is hidden under a stranded rv image", slot: palette.deny, reset: palette.reset)
+                "  " + Ink(palette).bad("✕ \(folder) is hidden under a stranded rv image")
             }
             lines += summary.parked.map { folder in
-                "  " + paint("◐ \(folder.path) was set aside for a box that is gone", slot: palette.mark, reset: palette.reset)
-                    + (folder.since.map { "  " + paint("from \($0)", slot: palette.silver, reset: palette.reset) } ?? "")
-                    + (Self.parkedWas(folder).map { " " + paint("· \($0)", slot: palette.silver, reset: palette.reset) } ?? "")
+                "  " + Ink(palette).warn("◐ \(folder.path) was set aside for a box that is gone")
+                    + (folder.since.map { "  " + Ink(palette).detail("from \($0)") } ?? "")
+                    + (Self.parkedWas(folder).map { " " + Ink(palette).detail("· \($0)") } ?? "")
             }
         }
         return lines
@@ -289,15 +287,15 @@ public struct DoctorRenderer: FrameRenderer {
         case .notApplicable:
             return nil
         case .unknown(let why):
-            lines.append("  " + paint("unknown: \(why)", slot: palette.mark, reset: palette.reset))
+            lines.append("  " + Ink(palette).warn("unknown: \(why)"))
             return lines
         case .checked(let helpers, let unreadable):
-            if helpers.isEmpty { lines.append("  " + paint("none running", slot: palette.fact, reset: palette.reset)) }
+            if helpers.isEmpty { lines.append("  " + Ink(palette).name("none running")) }
             for helper in helpers {
                 let (mark, text, ink) = Self.helperState(helper, palette: palette)
-                lines.append("\(paint(mark, slot: ink, reset: palette.reset))  \(paint(helper.label, slot: palette.fact, reset: palette.reset))  \(paint(text, slot: ink, reset: palette.reset))")
+                lines.append("\(Ink(palette).paint(mark, ink))  \(Ink(palette).name(helper.label))  \(Ink(palette).paint(text, ink))")
                 if let path = helper.facts.executablePath {
-                    lines.append("   " + paint(path, slot: palette.silver, reset: palette.reset))
+                    lines.append("   " + Ink(palette).detail(path))
                 }
                 if helper.facts.verdict.isStale {
                     let fix = helper.needsPerson ? "quit the agent in that box, then: kill \(helper.pid)" : "rv doctor stops it"
@@ -305,9 +303,7 @@ public struct DoctorRenderer: FrameRenderer {
                 }
             }
             if unreadable > 0 {
-                lines.append("  " + paint(
-                    "\(unreadable == 1 ? "1 process" : "\(unreadable) processes") could not be read; a helper among them would not show here",
-                    slot: palette.mark, reset: palette.reset))
+                lines.append("  " + Ink(palette).warn("\(unreadable == 1 ? "1 process" : "\(unreadable) processes") could not be read; a helper among them would not show here"))
             }
             return lines
         }
@@ -332,15 +328,15 @@ public struct DoctorRenderer: FrameRenderer {
             else if unsure.contains(vm.pid) { state = "no box open · rv can't tell if anyone is in it" }
             else if unchecked.contains(vm.pid) { state = "rv couldn't check it fully · left alone" }
             else { state = "its box is open" }
-            lines.append("•  \(paint(vm.path, slot: palette.fact, reset: palette.reset))  \(paint(state, slot: palette.silver, reset: palette.reset))")
+            lines.append("•  \(Ink(palette).name(vm.path))  \(Ink(palette).detail(state))")
             if facts.isEmpty == false {
-                lines.append("   " + paint(facts.joined(separator: " · ") + " · pid \(vm.pid)", slot: palette.silver, reset: palette.reset))
+                lines.append("   " + Ink(palette).detail(facts.joined(separator: " · ") + " · pid \(vm.pid)"))
             }
         }
         return lines
     }
 
-    static func helperState(_ helper: DoctorBoxHelper, palette: Palette) -> (String, String, String) {
+    static func helperState(_ helper: DoctorBoxHelper, palette: Palette) -> (String, String, Tone) {
         let attached: String = switch helper.facts.attached {
         case true?: " · agent attached"
         case false?: ""
@@ -348,9 +344,9 @@ public struct DoctorRenderer: FrameRenderer {
         }
         switch helper.facts.verdict {
         case .current:
-            return ("•", "trusted" + attached, palette.fact)
+            return ("•", "trusted" + attached, .name)
         case .unknown:
-            return ("◦", "unknown: a check could not answer" + attached, palette.mark)
+            return ("◦", "unknown: a check could not answer" + attached, .warn)
         case .stale(let reasons):
             let why = reasons.map { reason in
                 switch reason {
@@ -359,7 +355,7 @@ public struct DoctorRenderer: FrameRenderer {
                 case .otherInstall: "not this rv's helper"
                 }
             }.joined(separator: "; ")
-            return ("◦", "not trusted: \(why)" + attached, palette.deny)
+            return ("◦", "not trusted: \(why)" + attached, .bad)
         }
     }
 
@@ -370,7 +366,7 @@ public struct DoctorRenderer: FrameRenderer {
     private func nextSection(_ model: DoctorViewModel, palette: Palette) -> [String]? {
         let actions = nextActions(for: model)
         guard actions.isEmpty == false else { return nil }
-        let arrow = paint(">  ", slot: palette.silver, reset: palette.reset)
+        let arrow = Ink(palette).detail(">  ")
         return [heading("Next", palette: palette)] + actions.map { "\(arrow)\($0)" }
     }
 
@@ -440,25 +436,25 @@ public struct DoctorRenderer: FrameRenderer {
         state == .running ? "•" : "◦"
     }
 
-    private func serviceInk(_ state: DoctorServiceState, palette: Palette) -> String {
+    private func serviceInk(_ state: DoctorServiceState, palette: Palette) -> Tone {
         switch state {
         case .running:
-            palette.allow.isEmpty ? palette.heading : palette.allow
+            .good
         case .down, .skew:
-            palette.deny
+            .bad
         case .notInstalled:
-            palette.mark
+            .warn
         }
     }
 
-    private func hostInk(_ state: DoctorHostState, palette: Palette) -> String {
+    private func hostInk(_ state: DoctorHostState, palette: Palette) -> Tone {
         switch state {
         case .wired:
-            palette.allow.isEmpty ? palette.heading : palette.allow
+            .good
         case .occupied, .missing, .absentFile:
-            palette.mark
+            .warn
         case .broken:
-            palette.deny
+            .bad
         }
     }
 

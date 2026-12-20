@@ -54,9 +54,9 @@ struct Doctor: AsyncParsableCommand {
         // The approved doctor mockup: a spinner while the checks run.
         var motion: DoctorMotion?
         if case .pretty(let palette) = ctx.appearance {
-            motion = DoctorMotion.start(
-                palette: palette,
-                version: details ? nil : "\(CommandVocabulary.program) \(ProductVersion.semver)")
+            // The version is in the glance's header now, which waits for
+            // the verdict's pill: nothing prints before the spinner.
+            motion = DoctorMotion.start(palette: palette, version: nil)
         }
         guard let outcome = await collect() else {
             motion?.abandon()

@@ -15,7 +15,11 @@ public struct DoctorGlanceRenderer: Sendable {
     /// `rv 0.4.0`, grey above the verdict.
     public var version: String?
 
-    public init(machine: String, seconds: Double? = nil, version: String? = nil) {
+    /// The header's right edge.
+    public var width = 80
+
+    public init(machine: String, seconds: Double? = nil, version: String? = nil, width: Int = 80) {
+        self.width = min(width, 80)
         self.machine = machine
         self.seconds = seconds
         self.version = version
@@ -49,8 +53,11 @@ public struct DoctorGlanceRenderer: Sendable {
     public func render(_ model: DoctorViewModel, palette: Palette) -> [String] {
         let ink = Ink(palette)
         let findings = Self.findings(model)
-        var lines: [String] = []
-        if let version { lines.append(ink.detail(version)) }
+        // ` rv  doctor  ON                 rv 0.4.0 · this Mac`: the pill only
+        // when it truly fits (healthy, or every agent observed).
+        let pill: Verdict? = model.isHealthy ? (model.observingAll ? .watching : .on) : nil
+        let right = ([version, machine].compactMap { $0 }).joined(separator: " · ")
+        var lines = [ink.header(CommandVocabulary.Command.doctor.rawValue, pill: pill, right: right, width: width), ""]
         let time = ink.timingIfWorthIt(seconds).map { " " + $0 } ?? ""
         lines.append(verdict(model, findings: findings, ink: ink) + time)
         lines.append("")

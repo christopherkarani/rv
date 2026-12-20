@@ -19,13 +19,13 @@ public struct HelpRenderer: FrameRenderer {
 
         for section in model.sections where section.rows.isEmpty == false {
             appendBlank(&lines)
-            lines.append(paint(section.heading, slot: palette.silver, reset: palette.reset))
+            lines.append(Ink(palette).detail(section.heading))
             // One long name (a full usage line) must not push every
             // description in the section far right: names past the cap get
             // their description on the next line instead.
             let fitting = section.rows.map(\.name.count).filter { $0 <= Self.nameColumnCap }
             let nameWidth = fitting.max() ?? Self.nameColumnCap
-            let nameInk = section.accentNames ? palette.allow : palette.fact
+            let nameInk: Tone = section.accentNames ? .good : .name
             for row in section.rows {
                 lines.append(contentsOf: renderRow(
                     row,
@@ -38,7 +38,7 @@ public struct HelpRenderer: FrameRenderer {
 
         if model.examples.isEmpty == false {
             appendBlank(&lines)
-            lines.append(paint("Examples", slot: palette.silver, reset: palette.reset))
+            lines.append(Ink(palette).detail("Examples"))
             for example in model.examples {
                 lines.append("  " + Ink(palette).command(example))
             }
@@ -54,12 +54,12 @@ public struct HelpRenderer: FrameRenderer {
             }
         } else if model.next.isEmpty == false {
             appendBlank(&lines)
-            lines.append(paint(model.nextHeading, slot: palette.silver, reset: palette.reset))
+            lines.append(Ink(palette).detail(model.nextHeading))
             let nameWidth = model.next.map(\.command.count).max() ?? 0
             for item in model.next {
                 let name = padRight(item.command, to: nameWidth)
-                let paintedName = paint(name, slot: palette.fact, reset: palette.reset)
-                let desc = paint(item.description, slot: palette.silver, reset: palette.reset)
+                let paintedName = Ink(palette).name(name)
+                let desc = Ink(palette).detail(item.description)
                 lines.append("  \(paintedName)  \(desc)")
             }
         }
@@ -81,30 +81,30 @@ public struct HelpRenderer: FrameRenderer {
     }
 
     private func brandLine(_ model: HelpViewModel, palette: Palette) -> String {
-        let title = paint(model.title, slot: palette.fact, reset: palette.reset)
+        let title = Ink(palette).name(model.title)
         if model.blurb.isEmpty {
             return title
         }
-        let blurb = paint(model.blurb, slot: palette.silver, reset: palette.reset)
+        let blurb = Ink(palette).detail(model.blurb)
         return "\(title)  \(blurb)"
     }
 
     private func renderRow(
         _ row: HelpRow,
         nameWidth: Int,
-        nameInk: String,
+        nameInk: Tone,
         palette: Palette
     ) -> [String] {
         if row.description.isEmpty {
             return ["  \(row.name)"]
         }
-        let desc = paint(row.description, slot: palette.silver, reset: palette.reset)
+        let desc = Ink(palette).detail(row.description)
         if row.name.count > nameWidth {
-            let paintedName = paint(row.name, slot: nameInk, reset: palette.reset)
+            let paintedName = Ink(palette).paint(row.name, nameInk)
             return ["  \(paintedName)", "  \(String(repeating: " ", count: nameWidth))  \(desc)"]
         }
         let name = padRight(row.name, to: nameWidth)
-        let paintedName = paint(name, slot: nameInk, reset: palette.reset)
+        let paintedName = Ink(palette).paint(name, nameInk)
         return ["  \(paintedName)  \(desc)"]
     }
 

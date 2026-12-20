@@ -24,7 +24,8 @@ struct DoctorGlanceRendererTests {
     @Test func healthyIsOneVerdictAndThreeRows() {
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.healthy, palette: colorOffPalette)
         #expect(lines == [
-            "rv 0.4.0",
+            "rv doctor · on · rv 0.4.0 · this Mac",
+            "",
             "✓ rv is guarding this Mac",
             "",
             "  rvd       running",
@@ -72,7 +73,7 @@ struct DoctorGlanceRendererTests {
         let model = Self.model(service: .down, hosts: [
             DoctorHostView(host: .claude, state: .wired), DoctorHostView(host: .cursor, state: .absentFile),
         ])
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ rv isn't guarding this Mac")
         #expect(lines.contains("  ✕ rvd isn't answering  launch agent loaded"))
         #expect(lines.contains("    rv service restart"))
@@ -82,13 +83,13 @@ struct DoctorGlanceRendererTests {
 
     @Test func agentsNotInstalledAreNeverAProblem() {
         let model = Self.model(hosts: [DoctorHostView(host: .claude, state: .wired), DoctorHostView(host: .muse, state: .missing)])
-        let lines = DoctorGlanceRenderer(machine: "this machine").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this machine").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✓ rv is guarding this machine")
         #expect(lines.contains { $0.contains("Muse") } == false)
     }
 
     @Test func theTimeIsBracketed() {
-        let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.42).render(Self.healthy, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.42).render(Self.healthy, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✓ rv is guarding this Mac [0.4s]")
     }
 }
@@ -114,7 +115,8 @@ struct DoctorGlanceBoxHelperTests {
     @Test func staleHelpersAreTheVerdictTheBoxesRowAndOneFinding() {
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.tonight, palette: colorOffPalette)
         #expect(lines == [
-            "rv 0.4.0",
+            "rv doctor · rv 0.4.0 · this Mac",
+            "",
             "✕ Boxes can't open on this Mac · 1 thing needs you",
             "",
             "  rvd       running",
@@ -132,13 +134,13 @@ struct DoctorGlanceBoxHelperTests {
 
     @Test func cantOpenIsRed() {
         let palette = Palette(for: ColorCapability(colorsEnabled: true))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.tonight, palette: palette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.tonight, palette: palette).belowHeader
         #expect(lines.contains { $0.contains(Ink(palette).bad("can't open")) })
     }
 
     @Test func aHelperWithAnAgentInItNeedsThePerson() {
         let model = Self.model(.checked([Self.helper(30590, place: "rv_test", attached: true)], unreadable: 0))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  ✕ A box helper from an older rv still has rv_test open"))
         #expect(lines.contains("    pid 30590, with an agent still in it. Only rv_test's box is held up."))
         // rv offers to close it after the report; never a raw pid to kill.
@@ -150,10 +152,11 @@ struct DoctorGlanceBoxHelperTests {
     @Test func aHelperHoldsOnlyItsOwnFolder() {
         let model = Self.model(.checked([Self.helper(33257, place: "rv_test", since: "11 Dec", attached: true)], unreadable: 0))
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.3.2").render(model, palette: colorOffPalette)
-        #expect(lines[1] == "✕ rv_test's box can't open · 1 thing needs you")
+        #expect(lines[0] == "rv doctor · rv 0.3.2 · this Mac")
+        #expect(lines[2] == "✕ rv_test's box can't open · 1 thing needs you")
         #expect(lines.contains("  Boxes     rv_test's box can't open · other folders can · 1 helper from an older rv"))
         let palette = Palette(for: ColorCapability(colorsEnabled: true))
-        let colored = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: palette)
+        let colored = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: palette).belowHeader
         #expect(colored.contains { $0.contains(Ink(palette).warn("rv_test's box can't open")) })
         #expect(colored.contains { $0.contains(Ink(palette).bad("can't open")) } == false)
         #expect(lines.contains("    pid 33257, from 11 Dec, with an agent still in it. Only rv_test's"))
@@ -168,7 +171,7 @@ struct DoctorGlanceBoxHelperTests {
                 DoctorUnfinishedRun(place: "ncba_demo", path: "~/ncba_demo", since: "19 Nov", blocked: true),
                 DoctorUnfinishedRun(place: "site", path: "~/site"),
             ]))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  Boxes     2 box runs never finished"))
         #expect(lines.contains("  ◐ A box run in ncba_demo never finished  from 19 Nov"))
         #expect(lines.contains("    rv workspace leftovers"))
@@ -186,7 +189,7 @@ struct DoctorGlanceBoxHelperTests {
                 DoctorParkedFolder(path: "~/.rv-saved-2E521242F740", since: "14 Jul"),
                 DoctorParkedFolder(path: "~/.rv-saved-9014AEF55102"),
             ]))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains { $0.hasPrefix("  Boxes     ") && $0.hasSuffix("2 folders set aside") })
         #expect(lines.contains("  ◐ 2 folders rv set aside were never put back"))
         #expect(lines.contains("    open ~/.rv-saved-2E521242F740  rv doesn't know its project · from 14 Jul"))
@@ -206,7 +209,7 @@ struct DoctorGlanceBoxHelperTests {
         model.leftovers = .summary(DoctorLeftoversSummary(
             sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
             parked: [DoctorParkedFolder(path: "~/.rv-saved-2E521242F740", since: "14 Jul")]))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "◐ rv isn't set up on this Mac yet")
         #expect(lines.contains("  ◐ rv isn't set up"))
         #expect(lines.contains { $0.contains("lost rv's hook") || $0.contains("rvd not found") } == false)
@@ -219,10 +222,10 @@ struct DoctorGlanceBoxHelperTests {
     @Test func boxesReadyRowAndOldImagesStayGrey() {
         var model = DoctorGlanceRendererTests.healthy
         model.agentImageReady = "agent image 2026.12.1"
-        var lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        var lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  Boxes     ready · agent image 2026.12.1"))
         model.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 28))
-        lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  Boxes     ready · agent image 2026.12.1 · 28 old disk images"))
         #expect(lines[0].hasPrefix("✓ rv is guarding this Mac"))
     }
@@ -278,7 +281,7 @@ struct DoctorGlanceBoxHelperTests {
                     putBack: DoctorPutBack(saved: "/Users/c/.rv-saved-2E52", original: "/Users/c/demo")),
                 DoctorParkedFolder(path: "~/.rv-saved-9014", was: "~/rv_test"),
             ]))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  ◐ 2 folders rv set aside were never put back"))
         #expect(lines.contains("      ~/demo · set aside 14 Jul"))
         #expect(lines.contains("    open ~/.rv-saved-9014  ~/rv_test is taken"))
@@ -297,7 +300,7 @@ struct DoctorGlanceBoxHelperTests {
                     putBack: DoctorPutBack(saved: "/Users/c/.rv-saved-9014", original: "/Users/c/Hive"), guessed: true),
                 DoctorParkedFolder(path: "~/.rv-saved-93D4", since: "20 Oct", was: "~/Clank", guessed: true),
             ]))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("      ~/Hive · named from its contents · set aside 20 Oct"))
         #expect(lines.contains("    open ~/.rv-saved-93D4  looks like Clank, ~/Clank is taken · from 20 Oct"))
     }
@@ -310,7 +313,7 @@ struct DoctorGlanceBoxHelperTests {
                 replacedSinceLaunch: false, signatureInvalid: false, otherInstall: false, attached: true),
                 place: "qa-pi-\(n)")
         }
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.checked(open, unreadable: 0)), palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.checked(open, unreadable: 0)), palette: colorOffPalette).belowHeader
         #expect(lines.contains("  Boxes     3 boxes on: qa-pi-1, qa-pi-2 +1"))
         var withVMs = Self.model(.checked(open, unreadable: 0))
         withVMs.vmsOn = [
@@ -318,7 +321,7 @@ struct DoctorGlanceBoxHelperTests {
             DoctorVMOn(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", memoryMiB: 2048, empty: true),
         ]
         withVMs.leftovers = .summary(DoctorLeftoversSummary(sessions: 0, strandedImages: 0, unattachedImageFiles: 0))
-        let vmLines = DoctorGlanceRenderer(machine: "this Mac").render(withVMs, palette: colorOffPalette)
+        let vmLines = DoctorGlanceRenderer(machine: "this Mac").render(withVMs, palette: colorOffPalette).belowHeader
         #expect(vmLines.contains("  Boxes     4 boxes on, up to 4 GB: qa-pi-1, qa-pi-2 +2"))
         #expect(vmLines.contains("  ◐ rv-qa-box-pi's box VM is still on with nobody in it"))
         #expect(vmLines.contains { $0.contains("qa-pi-1's box VM") } == false)
@@ -330,7 +333,7 @@ struct DoctorGlanceBoxHelperTests {
         var model = DoctorGlanceRendererTests.healthy
         model.observingAll = true
         model.proofs = nil
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains { $0.hasPrefix("  Agents    4 watching · ") })
         #expect(lines[0].hasPrefix("◐ rv is observing this Mac · nothing stops"))
         #expect(lines.contains { $0.contains("✕") } == false)
@@ -344,7 +347,7 @@ struct DoctorGlanceBoxHelperTests {
             sessions: 1, strandedImages: 0, unattachedImageFiles: 0,
             unfinished: [DoctorUnfinishedRun(place: "rv-qa-box-pi", path: "~/rv-qa-box-pi", since: "18 Dec")]))
         model.vmsOn = ["rv-qa-box-pi", "rv_test", "site"].map { DoctorVMOn(place: $0, path: "~/" + $0, memoryMiB: 2048, empty: true) }
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  ◐ 2 box VMs are still on with nobody in them"))
         #expect(lines.contains("      rv_test and site"))
         // The unfinished run's VM is said under the run, never turned off here.
@@ -384,7 +387,7 @@ struct DoctorGlanceBoxHelperTests {
         #expect(model.vmsLeftOn.isEmpty)
         #expect(model.vmsUnsure.map(\.place) == ["rv_test"])
         #expect(model.vmsUnchecked.isEmpty)
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         let text = prose(lines)
         #expect(lines.contains("  ◐ rv_test's box VM is still on"))
         #expect(text.contains("No box is open there, but it's still using up to 2 GB. rv can't tell if anyone is in it, so it asks before turning it off; its files stay."))
@@ -411,7 +414,7 @@ struct DoctorGlanceBoxHelperTests {
         #expect(model.vmsUnsure.isEmpty)
         #expect(model.vmsUnchecked.map(\.place) == ["rv_test"])
         #expect(DoctorRepairPlan.plan(model)?.closeVMs.isEmpty != false)
-        let unchecked = prose(DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette))
+        let unchecked = prose(DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader)
         #expect(unchecked.contains("rv couldn't read everything it needs to check it, so it leaves it alone."))
         #expect(unchecked.contains("No box is open there") == false)
         // A process rv couldn't read may be its helper: the same.
@@ -463,14 +466,14 @@ struct DoctorGlanceBoxHelperTests {
         model.leftovers = .summary(DoctorLeftoversSummary(
             sessions: 0, strandedImages: 0, unattachedImageFiles: 0,
             parked: [DoctorParkedFolder(path: "/Volumes/work/.rv-saved-ABC")]))
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  ◐ A folder rv set aside was never put back"))
         // 19 Dec: B1CC held only marker.txt; say rv doesn't know its project.
         #expect(lines.contains("    open /Volumes/work/.rv-saved-ABC  rv doesn't know its project"))
     }
 
     @Test func anUnknownScanIsShownNotHidden() {
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.unknown("no list")), palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(Self.model(.unknown("no list")), palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✓ rv is guarding this Mac")
         #expect(lines.contains("  Boxes     couldn't check running helpers"))
     }
@@ -478,7 +481,7 @@ struct DoctorGlanceBoxHelperTests {
     @Test func otherFailuresKeepTheirVerdict() {
         var model = Self.tonight
         model.config = .unreadable
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ rv is running, but 2 things need you")
     }
 
@@ -517,7 +520,8 @@ struct DoctorGlanceProofTests {
         let model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .proved, milliseconds: 40) })
         let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.9, version: "rv 0.4.1")
             .render(model, palette: colorOffPalette)
-        #expect(lines[1] == "✓ rv is guarding this Mac · proved just now [0.9s]")
+        #expect(lines[0] == "rv doctor · on · rv 0.4.1 · this Mac")
+        #expect(lines[2] == "✓ rv is guarding this Mac · proved just now [0.9s]")
         #expect(lines.contains("  Agents    10 proved · Claude, Codex, Cursor +7"))
         #expect(model.isHealthy)
     }
@@ -526,7 +530,7 @@ struct DoctorGlanceProofTests {
         var proofs = Self.ten.map { HookProofResult(host: $0, outcome: .proved, milliseconds: 40) }
         proofs[1].outcome = .timedOut
         let model = Self.model(proofs: proofs)
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ rv isn't guarding 1 agent")
         #expect(lines.contains("  Agents    9 of 10 proved · Claude, Cursor, Antigravity +6"))
         #expect(lines.contains("  ✕ Codex's hook didn't stop rm -rf ~  it timed out after 3s"))
@@ -542,7 +546,7 @@ struct DoctorGlanceProofTests {
     ])
     func eachFailureSaysWhy(outcome: HookProofOutcome, detail: String) {
         let model = Self.model(proofs: [HookProofResult(host: .claude, outcome: outcome, milliseconds: 1)])
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  ✕ Claude Code's hook didn't stop rm -rf ~  \(detail)"))
         #expect(lines.contains("  Agents    0 of 1 proved"))
     }
@@ -553,7 +557,7 @@ struct DoctorGlanceProofTests {
         var model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .answeredAllow, milliseconds: 30) })
         model.observingAll = true
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.1").render(model, palette: colorOffPalette)
-        #expect(lines[1] == "◐ rv is observing this Mac · nothing stops")
+        #expect(lines[2] == "◐ rv is observing this Mac · nothing stops")
         #expect(lines.contains("  Agents    10 watching · Claude, Codex, Cursor +7"))
         #expect(lines.contains { $0.contains("didn't stop") } == false)
         #expect(lines.contains("> Guard again: rv observe off"))
@@ -566,7 +570,7 @@ struct DoctorGlanceProofTests {
         proofs[1].outcome = .couldNotRun
         var model = Self.model(proofs: proofs)
         model.observingAll = true
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ rv is observing this Mac, but can't see 1 agent")
         #expect(lines.contains("  ✕ Codex's hook didn't stop rm -rf ~  it couldn't run"))
     }
@@ -574,7 +578,7 @@ struct DoctorGlanceProofTests {
     /// The same failure in many agents is one finding with one fix.
     @Test func manyHooksThatDidntStopAreOneFinding() {
         let model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .answeredAllow, milliseconds: 30) })
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ rv isn't guarding 10 agents")
         #expect(lines.contains("  ✕ 10 agents' hooks didn't stop rm -rf ~  it answered allow"))
         #expect(lines.filter { $0 == "    rv setup" }.count == 1)
@@ -586,7 +590,7 @@ struct DoctorGlanceProofTests {
             DoctorHostView(host: .claude, state: .missing), DoctorHostView(host: .codex, state: .wired),
         ])
         model.lostHooks = [.claude]
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ rv isn't guarding 1 agent")
         #expect(lines.contains("  ✕ Claude Code lost rv's hook  rv set it up before, and the hook is gone"))
         #expect(lines.contains("    rv setup"))
@@ -629,7 +633,7 @@ struct DoctorGlanceMoreChecksTests {
     @Test func aFailingPinIsTheBoxesVerdict() {
         var model = DoctorGlanceRendererTests.healthy
         model.checks = [Self.pin]
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "✕ Boxes can't open on this Mac · 1 thing needs you")
         #expect(lines.contains("  Boxes     can't open · the pin doesn't trust this rv"))
         #expect(lines.contains("  ✕ This Mac trusts a different rv build"))
@@ -644,7 +648,7 @@ struct DoctorGlanceMoreChecksTests {
         model.checks = [DoctorMoreCheck(
             id: "judge-pool", row: .rules, severity: .warn, what: "Judge is on but not answering",
             detail: "judge on", rowNote: "judge not answering", tier: .oneYes, action: .restartJudge)]
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines[0] == "◐ rv is guarding this Mac · 1 thing needs you")
         #expect(lines.contains("  Rules     files, git, disk · judge on · judge not answering"))
         #expect(lines.contains("  ◐ Judge is on but not answering"))
@@ -655,7 +659,7 @@ struct DoctorGlanceMoreChecksTests {
         model.checks = [DoctorMoreCheck(
             id: "login-expired-codex", row: .boxes, severity: .warn, what: "Codex's sign-in expired",
             detail: "x", rowNote: "a login expired", fix: "rv auth codex login", fixIsCommand: true, tier: .you)]
-        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette)
+        let lines = DoctorGlanceRenderer(machine: "this Mac").render(model, palette: colorOffPalette).belowHeader
         #expect(lines.contains("  Boxes     a login expired"))
         #expect(lines.contains("    rv auth codex login"))
     }
@@ -667,4 +671,9 @@ struct DoctorGlanceMoreChecksTests {
         #expect(lines.contains("  Checks"))
         #expect(lines.contains("  ◦  [boxes] This Mac trusts a different rv build · the trust file"))
     }
+}
+
+extension Array where Element == String {
+    /// The glance under its ` rv  doctor` header and the gap after it.
+    fileprivate var belowHeader: [String] { Array(dropFirst(2)) }
 }

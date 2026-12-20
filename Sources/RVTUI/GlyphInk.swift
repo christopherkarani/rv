@@ -2,16 +2,16 @@ import RVDomain
 import RVTheme
 
 extension CommandVocabulary.Glyph {
-    /// The ink this glyph takes on a colour terminal: red ✕, amber ◐,
+    /// The tone this glyph takes on a colour terminal: red ✕, amber ◐,
     /// green ✓, blue →. A colour-off palette (piped, `NO_COLOR`,
     /// `TERM=dumb`) gives the empty ink, so the glyph prints plain.
-    package func ink(_ palette: Palette) -> String {
+    package var tone: Tone {
         switch self {
-        case .stopped: palette.deny
-        case .watched, .ask: palette.mark
-        case .done: palette.allow
-        case .next: palette.trace
-        case .rv: palette.heading
+        case .stopped: .bad
+        case .watched, .ask: .warn
+        case .done: .good
+        case .next: .command
+        case .rv: .name
         }
     }
 }
@@ -19,17 +19,17 @@ extension CommandVocabulary.Glyph {
 /// Paints the vocabulary glyph that leads `words` (`✕ Stopped`,
 /// `◐ Would stop`) in its own ink and the words after it in `rest`.
 /// Words that do not start with a glyph are painted in `rest`.
-package func paintLeadingGlyph(_ words: String, rest: String, palette: Palette) -> String {
+package func paintLeadingGlyph(_ words: String, rest: Tone, palette: Palette) -> String {
     guard let first = words.first,
           let glyph = CommandVocabulary.Glyph(rawValue: String(first)) else {
-        return paint(words, slot: rest, reset: palette.reset)
+        return Ink(palette).paint(words, rest)
     }
     let tail = words.dropFirst()
     let gap = tail.prefix { $0 == " " }
     let text = String(tail.dropFirst(gap.count))
-    return paint(String(first), slot: glyph.ink(palette), reset: palette.reset)
+    return Ink(palette).paint(String(first), glyph.tone)
         + gap
-        + (text.isEmpty ? "" : paint(text, slot: rest, reset: palette.reset))
+        + (text.isEmpty ? "" : Ink(palette).paint(text, rest))
 }
 
 /// True when `words` start with one of the vocabulary glyphs.
