@@ -54,11 +54,10 @@ struct CommandContextTests {
         #expect(ctx.home == home)
         #expect(ctx.tty == TTYCapability(stdinIsTTY: true, stdoutIsTTY: true, ci: true))
         #expect(ctx.requested == .automatic)
-        // Preserved contract split: CI forces the appearance to robot, while
-        // the explicit-flags bit stays false (historical `format.json ||
-        // format.robot` behavior for JSON-or-plain-text commands).
-        #expect(ctx.appearance == .robot)
-        #expect(ctx.isRobot)
+        // The one look (2026-12-20): CI gets the words a person sees with no
+        // colour; JSON only with an explicit --json / --robot.
+        #expect(ctx.appearance == .pretty(colorOffPalette))
+        #expect(ctx.isRobot == false)
         #expect(ctx.explicitRobot == false)
     }
 

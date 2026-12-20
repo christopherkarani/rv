@@ -57,10 +57,11 @@ private struct ModeCase {
             colors: false
         ),
         ModeCase(
-            name: "stdin-only-tty",
+            // The one look (2026-12-20): a pipe gets words, not JSON.
+            name: "stdin-only-tty-pretty-no-color",
             probe: probe(stdout: false),
             requested: .automatic,
-            mode: .robot,
+            mode: .pretty,
             colors: false
         ),
         ModeCase(
@@ -71,10 +72,10 @@ private struct ModeCase {
             colors: true
         ),
         ModeCase(
-            name: "piped-automatic-robot",
+            name: "piped-automatic-pretty-no-color",
             probe: probe(stdin: false, stdout: false),
             requested: .automatic,
-            mode: .robot,
+            mode: .pretty,
             colors: false
         ),
         ModeCase(
@@ -187,7 +188,8 @@ private struct ModeCase {
     #expect(probe.columns == 120)
     #expect(probe.terminal.isBrowseEligible == false)
     #expect(forbid.canCarryColor == false)
-    #expect(resolveOutputMode(probe: probe, requested: .automatic) == .robot)
+    // CI with stdout off a terminal: the same words, no colour (the one look).
+    #expect(resolveOutputMode(probe: probe, requested: .automatic) == .pretty)
     #expect(colorCapability(probe: probe, mode: .pretty).colorsEnabled == false)
     #expect(palette(for: ColorCapability(colorsEnabled: false)) == colorOffPalette)
 }

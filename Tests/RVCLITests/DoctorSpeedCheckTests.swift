@@ -83,14 +83,14 @@ struct DoctorSpeedCheckTests {
         ]
         let view = DoctorSpeedCheck.view(
             timing: nil, notes: notes, instances: nil, now: now, calendar: calendar, observingSince: since)
-        #expect(view.missesToday.map(\.kind) == [.slow, .down, .unchecked, .unchecked])
-        #expect(view.missesToday.map(\.ran) == [false, true, true, true])
+        // rv.hook/rv-missing is a wrapper's note (6f3bfd80): the call ran
+        // unchecked, like an overruled stop.
+        #expect(view.missesToday.map(\.kind) == [.slow, .down, .unchecked, .unchecked, .unchecked])
+        #expect(view.missesToday.map(\.ran) == [false, true, true, true, true])
         let lines = view.findings.map(\.what)
-        #expect(lines == [
-            "rvd was too slow once today, so 1 agent command was stopped",
-            "rvd wasn't running once today, so 1 agent command ran unchecked",
-            "rvd couldn't finish checking 3 agent commands today; rv is observing, so they ran",
-        ], "\(lines)")
+        // Doctor shows one miss line (68ff21dd); its detail tells the kinds apart.
+        #expect(lines.count == 1, "\(lines)")
+        #expect(view.findings.first?.body == ["1 too slow, 1 not running, 3 not fully checked · last at 07:56"])
     }
 
     // MARK: Two rvds or a stale socket
@@ -212,7 +212,8 @@ struct DoctorSpeedCheckTests {
         let fast = DoctorSpeedTiming(answeredMs: Array(repeating: 9, count: 19) + [31], sent: 20)
         let lines = await Self.fix(timing: fast, sampled: sampled).perform(.restart, ink: Ink(colorOffPalette))
         #expect(lines.count == 1)
-        #expect(lines[0].hasPrefix("✓ Restarted rvd · 20 of 20 answered under 50 ms ["))
+        // The fake restart takes no time: under 100 ms no time is shown.
+        #expect(lines[0] == "✓ Restarted rvd · 20 of 20 answered under 50 ms")
         #expect(sampled.items.withLock { $0 }.isEmpty)
         #expect(DoctorSpeedFix.resultLines(fast, seconds: 1.4, ink: Ink(colorOffPalette))
             == ["✓ Restarted rvd · 20 of 20 answered under 50 ms [1.4s]"])

@@ -531,7 +531,8 @@ struct OperatorCommandRunTests {
 
     @Test func cliAppearance_liveResolver() throws {
         try withCLIProcess(environment: ["CI": "1"]) {
-            #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .robot)
+            // The one look: CI gets words without colour, not JSON.
+            #expect(CLIAppearance.resolve(json: false, robot: false, plain: false, noColor: false) == .pretty(colorOffPalette))
         }
         try withCLIProcess(environment: [:], stdoutIsTTY: false) {
             _ = CLIAppearance.resolve(json: true, robot: false, plain: false, noColor: false)

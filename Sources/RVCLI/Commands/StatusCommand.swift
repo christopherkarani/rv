@@ -274,11 +274,24 @@ struct StatusRobotPayload: Encodable {
     var week: [Int]
     var next: Next
 
+    // rv's JSON keys are snake_case (`pack_id`, `next_action`), and
+    // docs/cli-style.md names the next step's `needs_you`.
+    enum CodingKeys: String, CodingKey {
+        case schema, version, service, agents, today, last, keys, next
+        case observingAll = "observing_all"
+        case consoleConnected = "console_connected"
+    }
+
     struct Today: Encodable {
         var recorded: Bool
         var checked: Int?
         var stopped: Int
         var wouldStop: Int
+
+        enum CodingKeys: String, CodingKey {
+            case recorded, checked, stopped
+            case wouldStop = "would_stop"
+        }
     }
 
     struct Last: Encodable {
@@ -292,6 +305,11 @@ struct StatusRobotPayload: Encodable {
         var say: String
         var command: String
         var needsYou: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case say, command
+            case needsYou = "needs_you"
+        }
     }
 
     init(_ model: StatusViewModel, inputs: StatusInputs) {
@@ -301,7 +319,7 @@ struct StatusRobotPayload: Encodable {
         case .down: service = "down"
         case .notInstalled: service = "not_installed"
         }
-        agents = Dictionary(uniqueKeysWithValues: inputs.agents.map { ($0.key.rawValue, "\($0.value)") })
+        agents = Dictionary(uniqueKeysWithValues: inputs.agents.map { ($0.key.rawValue, $0.value.rawValue) })
         observingAll = model.observingAll
         today = Today(
             recorded: model.eventsRecorded, checked: model.commandsChecked,

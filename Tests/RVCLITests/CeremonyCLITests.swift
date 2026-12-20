@@ -65,7 +65,9 @@ struct CeremonyCLITests {
         }
     }
 
-    @Test func appearance_ciForcesRobot() throws {
+    /// The one look (2026-12-20): CI gets the words without colour, and
+    /// still no motion.
+    @Test func appearance_ciGetsWordsWithoutColourOrMotion() throws {
         try withCLIProcess(environment: ["CI": "1"], stdoutIsTTY: true) {
             let resolved = CeremonyCLI.appearance(
                 json: false,
@@ -73,7 +75,7 @@ struct CeremonyCLITests {
                 plain: false,
                 noColor: false
             )
-            #expect(resolved.appearance == .robot)
+            #expect(resolved.appearance == .pretty(colorOffPalette))
             #expect(resolved.animate == false)
         }
     }
