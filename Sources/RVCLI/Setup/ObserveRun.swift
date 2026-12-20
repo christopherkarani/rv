@@ -104,8 +104,7 @@ enum ObserveRun {
             if json { return document(StatusDocument(observing: false)) }
             return SetupOutcome(
                 stdout: "\(rvGlyph) rv is guarding.\n"
-                    + "  To let every command run and log what rv would stop, you type:\n"
-                    + "\(next) \(onCommand)\n",
+                    + OwnerNext.line("Let every command run and log what rv would stop", command: onCommand),
                 exitCode: 0)
         }
         let stops = wouldStops(env, since: config.observeSince, now: now)

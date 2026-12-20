@@ -110,7 +110,7 @@ struct ProtectCommandTests {
         try await withCLIProcess(home: home, output: capture) { try await Protect.parse(["Terraform"]).run() }
         #expect(capture.stdout.hasPrefix("\n✓ Terraform is already protected\n\n  Stops agents from\n  ✕ terraform destroy"), "\(capture.stdout)")
         #expect(capture.stdout.contains("  + 4 more: rv protect terraform --details\n"))
-        #expect(capture.stdout.hasSuffix("\n> Turn it off (you, with Touch ID): rv protect terraform off\n"))
+        #expect(capture.stdout.hasSuffix("\n> Turn it off: rv protect terraform off · you, with Touch ID\n"))
     }
 
     @Test func protect_off_needsTheOwner_andChangesNothingWithout() async throws {
@@ -455,7 +455,7 @@ struct ProtectRuleTests {
 
         ◆ Your rule is on [t]
 
-        > It ends on its own in an hour. To keep it, you type: rv rule keep typed.git:force-push-main
+        > It ends on its own in an hour. To keep it: rv rule keep typed.git:force-push-main · you, with Touch ID
         > Undo: rv protect "never force-push main" off
 
         """)

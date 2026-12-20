@@ -136,7 +136,7 @@ enum PauseRun {
                 exitCode: 0)
         }
         return SetupOutcome(
-            stdout: "\(rvGlyph) rv is guarding.\n  To pause it for ten minutes, you type:\n\(next) \(pauseCommand)\n",
+            stdout: "\(rvGlyph) rv is guarding.\n" + OwnerNext.line("Pause it for ten minutes", command: pauseCommand),
             exitCode: 0)
     }
 

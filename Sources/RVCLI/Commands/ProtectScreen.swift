@@ -205,8 +205,9 @@ enum ProtectRuleFlow {
         steps.verdict("\(ink.name("◆ Your rule is on")) \(ink.detail(Ink.timing(Date().timeIntervalSince(began))))")
         steps.line()
         if saved.expiresAt != nil {
-            steps.line(ink.hint("It ends on its own in an hour. To keep it, you type:",
-                                command: "rv rule keep \(DisplayedText.field(saved.id.rawValue))"))
+            steps.line(ink.hint("It ends on its own in an hour. To keep it:",
+                                command: "rv rule keep \(DisplayedText.field(saved.id.rawValue))")
+                + ink.detail(Screen.ownerTail))
         }
         steps.line(ink.hint("Undo:", command: "rv protect \"\(DisplayedText.field(sentence))\" off"))
     }

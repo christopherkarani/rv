@@ -321,9 +321,7 @@ enum HostModeRun {
             stdout: [
                 "\(host.rawValue)  block  \(wiring)  until \(until)",
                 why,
-                "  To keep it blocked, you type:",
-                "\(CommandVocabulary.Glyph.next.rawValue) \(keep)",
-            ].joined(separator: "\n") + "\n",
+            ].joined(separator: "\n") + "\n" + OwnerNext.line("To keep it blocked", command: keep),
             exitCode: 0)
     }
 
@@ -357,9 +355,7 @@ enum HostModeRun {
             stdout: [
                 "\(CommandVocabulary.Glyph.ask.rawValue) asks  \(proposal.mode.rawValue) \(host): you decide",
                 "  \(why)",
-                "  To do it, you type:",
-                "\(CommandVocabulary.Glyph.next.rawValue) \(command)",
-            ].joined(separator: "\n") + "\n",
+            ].joined(separator: "\n") + "\n" + OwnerNext.line("To do it", command: command),
             exitCode: EX_NOPERM)
     }
 

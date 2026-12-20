@@ -65,8 +65,8 @@ struct RuleCommandTests {
                 ✓ git push origin main
 
               ✓ Saved. Stricter rules apply right away.
-              It ends on its own in an hour. To keep it, you type:
-              → rv rule keep typed.git:force-push-main
+              It ends on its own in an hour.
+            > To keep it: rv rule keep typed.git:force-push-main · you, with Touch ID
 
             """)
         let rule = try #require(try Self.machineRules(home).first)
@@ -112,8 +112,7 @@ struct RuleCommandTests {
 
               ⏺ asks  this rule: you decide
               A softer rule you saved covers these commands; an agent's rule would replace it, so nothing changed.
-              To save it, you type:
-              → rv rule "never force-push main"
+            > To save it: rv rule "never force-push main" · you, with Touch ID
 
             """))
         #expect(try Self.machineRules(home).map(\.verdict) == [.ask])

@@ -272,7 +272,6 @@ enum RuleText {
     /// comes last (as F3's host block).
     static func saved(_ rule: PolicyDocumentRule, undoRecorded: Bool) -> String {
         let done = CommandVocabulary.Glyph.done.rawValue
-        let next = CommandVocabulary.Glyph.next.rawValue
         guard rule.expiresAt != nil else {
             let undo = undoRecorded
                 ? "  undo: rv \(RuleCommand.name) undo"
@@ -280,8 +279,8 @@ enum RuleText {
             return "\n  \(done) Saved. Stricter rules apply right away.\(undo)\n"
         }
         return "\n  \(done) Saved. Stricter rules apply right away.\n"
-            + "  It ends on its own in an hour. To keep it, you type:\n"
-            + "  \(next) rv \(RuleCommand.name) keep \(DisplayedText.field(rule.id.rawValue))\n"
+            + "  It ends on its own in an hour.\n"
+            + OwnerNext.line("To keep it", command: "rv \(RuleCommand.name) keep \(DisplayedText.field(rule.id.rawValue))")
     }
 
     /// Nothing changed: why it waits, and the command the owner types, last.
@@ -295,8 +294,7 @@ enum RuleText {
         let flag = repo ? " --repo" : ""
         return "\n  \(CommandVocabulary.Glyph.ask.rawValue) asks  this rule: you decide\n"
             + "  \(why)\n"
-            + "  To save it, you type:\n"
-            + "  \(CommandVocabulary.Glyph.next.rawValue) rv \(RuleCommand.name) \"\(DisplayedText.field(sentence))\"\(flag)\n"
+            + OwnerNext.line("To save it", command: "rv \(RuleCommand.name) \"\(DisplayedText.field(sentence))\"\(flag)")
     }
 
     static func unproven(_ proof: RuleProof) -> String {

@@ -128,7 +128,7 @@ public enum ProtectRenderer {
         }
         lines.append("")
         lines.append(model.on
-            ? ink.hint("Turn it off (you, with Touch ID):", command: "rv protect \(model.tool) off")
+            ? ink.hint("Turn it off:", command: "rv protect \(model.tool) off") + ink.detail(Screen.ownerTail)
             : ink.hint("Protect it:", command: "rv protect \(model.tool)"))
         return lines
     }

@@ -50,3 +50,13 @@ extension CommandContext {
         try Self.failError(what, label: label, commands: commands, exitCode: exitCode)
     }
 }
+
+/// A next step only the owner can take (docs/cli-style.md, the shape of a
+/// screen): `> Words: command · you, with Touch ID`, with a grey `>` and
+/// tail and the command in blue. Replaces "you type:" and
+/// "(you, with Touch ID)".
+enum OwnerNext {
+    static func line(_ words: String, command: String, ink: Ink = Ink(Palette(for: ColorCapability(colorsEnabled: false)))) -> String {
+        Screen([.next(words, command: command, owner: true)]).render(ink)
+    }
+}

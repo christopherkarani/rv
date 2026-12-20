@@ -205,8 +205,7 @@ struct PauseCommandTests {
             #expect(store(home).readGuardConfig()?.pause == nil)
             #expect(PauseRun.status(environment, json: false, now: Self.t0).stdout == """
                 ◆ rv is guarding.
-                  To pause it for ten minutes, you type:
-                → rv pause 10m
+                > Pause it for ten minutes: rv pause 10m · you, with Touch ID
 
                 """)
         }

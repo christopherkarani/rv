@@ -527,8 +527,7 @@ struct HostCommandTests {
             #expect(block.stdout == """
                 grok  block  wired  until 15:12
                   An agent's block ends on its own after an hour; then grok is back to observe.
-                  To keep it blocked, you type:
-                → rv host mode grok block
+                > To keep it blocked: rv host mode grok block · you, with Touch ID
 
                 """)
             #expect(probe.calls == 0)
@@ -594,8 +593,7 @@ struct HostCommandTests {
             #expect(outcome.stdout == """
                 ⏺ asks  block grok: you decide
                   Blocking grok would stop the agent that asked, so nothing changed.
-                  To do it, you type:
-                → rv host mode grok block
+                > To do it: rv host mode grok block · you, with Touch ID
 
                 """)
             #expect(probe.calls == 0)
