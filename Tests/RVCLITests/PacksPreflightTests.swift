@@ -95,7 +95,7 @@ struct PacksPreflightTests {
     @Test func cleanConfig_andCategories_passPreflight() throws {
         let home = try isolatedHome()
         try writeConfig("[packs]\nenabled = [\n  \"database\",\n  \"containers.docker\",\n]\ndisabled = []\n", home: home)
-        try PacksFacade.preflight(home: home, ids: ["core.git", "kubernetes", "careful_company_running_windows"])
+        try PacksFacade.preflight(home: home, ids: ["core.git", "kubernetes", "strict_git"])
         #expect(try PacksFacade.configProblems(home: home).isEmpty)
     }
 }

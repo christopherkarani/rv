@@ -83,8 +83,10 @@ struct CatalogTruePositiveStressTests {
 
     @Test func catalog_unverifiedAndEmptyKeyword_areExcludedNotSilent() throws {
         let packs = try PackRegistry.loadAll()
+        // The only empty-keyword packs were the Windows egress packs, gone
+        // with rv's Windows preset.
         let empty = packs.filter(\.keywords.isEmpty)
-        #expect(empty.count == 6)
+        #expect(empty.isEmpty)
         let unverified = packs.flatMap { pack in
             pack.destructive.filter { $0.pattern == "(?!)" }.map {
                 RuleID(pack: pack.id, pattern: $0.name).rawValue

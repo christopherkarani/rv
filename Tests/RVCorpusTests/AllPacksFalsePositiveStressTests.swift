@@ -4,7 +4,7 @@ import RVDomain
 import RVEngine
 import RVPacks
 
-/// Over-block net for the T9 catalog (95 packs). Pin day-one is still the
+/// Over-block net for the T9 catalog (89 packs). Pin day-one is still the
 /// 0.11.0 scoreboard; this suite asks: when an extra pack is on, does it
 /// deny quiet work or data-role text?
 ///
@@ -18,9 +18,9 @@ import RVPacks
 struct AllPacksFalsePositiveStressTests {
     static let strictGit = PackID(rawValue: "strict_git")
 
-    @Test func catalog_hasNinetyFivePacks() throws {
+    @Test func catalog_hasEightyNinePacks() throws {
         let packs = try PackRegistry.loadAll()
-        #expect(packs.count == 95)
+        #expect(packs.count == 89)
         let ids = Set(packs.map(\.id.rawValue))
         #expect(ids.contains("core.git"))
         #expect(ids.contains("core.filesystem"))
@@ -94,17 +94,11 @@ struct AllPacksFalsePositiveStressTests {
         #expect(overBlocks == 0)
     }
 
-    @Test func emptyKeywordPacks_neverScan() throws {
+    /// The only empty-keyword packs were the Windows egress packs, which
+    /// rv no longer ships: every pack left names the tools it scans for.
+    @Test func everyPackHasKeywords() throws {
         let catalog = try CatalogSession.make()
-        let empty = catalog.packs.filter(\.keywords.isEmpty)
-        #expect(empty.count == 6)
-        for pack in empty {
-            #expect(pack.id.rawValue.hasPrefix("careful_company_running_windows."))
-        }
-        let probe = "Set-MpPreference -DisableRealtimeMonitoring $true"
-        let enabled = uniquePackIDs(dayOnePackIDs + empty.map(\.id))
-        let result = catalog.run(probe, enabled: enabled)
-        #expect(result.decision == .allow, "empty-keyword packs must quick-reject, got \(describe(result))")
+        #expect(catalog.packs.filter(\.keywords.isEmpty).isEmpty)
     }
 
     @Test func perPack_keywordQuietProbes_doNotDeny() throws {

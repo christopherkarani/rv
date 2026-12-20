@@ -169,9 +169,9 @@ public enum CommandVocabulary {
         /// `rv log week` is `rv week` too.
         case logWeekWord = "log week"
         /// Chris (2026-12-11): app and agent sign-ins read as `rv auth`,
-        /// like gh. `rv auth login <app>` is `rv login connect <app>`.
+        /// like gh. `rv auth <app> login` is `rv login connect <app>`.
         case authLogin = "auth login"
-        /// `rv auth logout <app>` is `rv login logout <app>`.
+        /// `rv auth <app> logout` is `rv login logout <app>`.
         case authLogout = "auth logout"
         /// `rv auth status [<app>...]` is `rv login check`.
         case authStatus = "auth status"
@@ -249,7 +249,8 @@ public enum CommandVocabulary {
     /// the spelling it runs. The rest of the arguments keep their order;
     /// the first positional fills `hostSlot`, and a help flag stands in for
     /// a missing one, so `rv guard --help` shows `rv host mode`'s page.
-    public static func expand(_ arguments: [String]) -> Expansion {
+    public static func expand(_ typed: [String]) -> Expansion {
+        let arguments = appFirst(typed)
         guard let alias = Alias.leading(arguments) else { return .unchanged }
         let rest = Array(arguments.dropFirst(alias.words.count))
         guard let slot = alias.runs.firstIndex(of: Alias.hostSlot) else {
@@ -264,6 +265,18 @@ public enum CommandVocabulary {
         var filled = rest
         filled.insert(contentsOf: suffix, at: host + 1)
         return .expanded(prefix + filled)
+    }
+
+    /// `rv auth codex login` read as `rv auth login codex`: the app first,
+    /// then the verb, is the spelling rv shows (Chris, 2026-12-20); the
+    /// verb-first order stays a quiet alias. Only a plain app word before
+    /// `login`, `logout` or `status` moves; anything else is left as typed.
+    public static func appFirst(_ arguments: [String]) -> [String] {
+        let verbs: Set<String> = ["login", "logout", "status"]
+        guard arguments.count >= 3, arguments[0] == "auth", verbs.contains(arguments[2]),
+            arguments[1].hasPrefix("-") == false, verbs.contains(arguments[1]) == false, arguments[1] != "list"
+        else { return arguments }
+        return [arguments[0], arguments[2], arguments[1]] + arguments.dropFirst(3)
     }
 
     /// The index of the first word that is not a flag; after `--`, the word

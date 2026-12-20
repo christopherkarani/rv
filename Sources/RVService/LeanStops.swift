@@ -174,9 +174,16 @@ enum LeanStops {
         }
         // A chain whose first command a plain launcher runs (`nohup a > log
         // 2>&1 & b`) reads as that launcher around the compound: its
-        // segments decide, as for any compound.
+        // segments decide, as for any compound. So does a pipe into
+        // `xargs` of a command rv cannot name whole (`git ls-files | xargs
+        // file`): the `xargs file` segment is read on its own like the rest.
+        // So does a chain with an interpreter program the unwrap read
+        // through (`cd x && python3 - <<'EOF' … EOF`, `cd x; perl -pi -e
+        // 's/a/b/' f`): each segment is read on its own, and so is each
+        // command the program peels to.
         let compound = result.analysis.innermost == .unknown
-            && result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout].contains($0) }
+            && (result.analysis.wrappers.allSatisfy { [.nohup, .nice, .timeout, .xargs].contains($0) }
+                || result.analysis.wrappers.allSatisfy { [.python, .node, .ruby, .perl].contains($0) })
         if compound == false, wholeCut == false { return nil }
         guard let segmentVerdict else { return nil }
         // A data heredoc's lines (`<?xml …?>`) are no segments of their own.
@@ -200,7 +207,7 @@ enum LeanStops {
             guard let tracked = trackedWritesOnly(
                 command, cwd: cwd, home: home, cleanedTemporary: temporary.flatMap(\.targets))
             else { return nil }
-            cutSegment = cutSegment || (tracked && result.analysis == .unknown && isWriteRule(deny.ruleID))
+            cutSegment = cutSegment || (tracked && (result.analysis == .unknown || compound) && isWriteRule(deny.ruleID))
         }
         for segment in segments {
             if temporary.contains(where: { $0.segment == segment }) {
@@ -365,11 +372,22 @@ enum LeanStops {
         switch action {
         case .delete, .read:
             return false
+        case .move where action.targets.contains(where: movesThroughShellText):
+            // `mv f 'a;b' "$T"`: the pack's `mv-dynamic-path` reads the
+            // view, where a quoted `;`, `|` or line break ends the
+            // command before `$T`. The quote-aware parse still sees it.
+            return false
         case .create, .overwrite, .chmod, .move:
             return action.targets.allSatisfy {
                 $0.protectedMatch == nil && isGitPath($0) == false && namesStartupPlace($0.canonical) == false
             }
         }
+    }
+
+    /// A move operand the shell expands or unescapes (`$T`, `` `x` ``,
+    /// `a\b`): what `mv-dynamic-path` stops when it can see it.
+    private static func movesThroughShellText(_ target: FilesystemTarget) -> Bool {
+        target.apparent.contains(where: { "$`\\".contains($0) })
     }
 
     /// Sources at least two levels below `home`, the destination strictly

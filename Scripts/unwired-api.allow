@@ -181,3 +181,4 @@ OwnedPaths.piPackageContext  # Test view of the Pi package layout; HostArtifacts
 OwnedPaths.piLegacyGuard  # Test view of the retired single-file Pi guard; production retires it via PiPackage.legacyGuardComponents in RVWiringPaths
 BoxAgentMode.noPromptFlag  # Public spec of which agents have a no-prompt flag; the launch plan uses startFlag directly (BoxPiTests pins Pi has none)
 LogViewModel.countLabel  # UNWIRED: rv log in rv ink (#733) prints its own run count line; the TUI log list should show this "20 of 25" label or it should go
+UnwrapChain.interpreterHeredocProgram  # the program alone (no commands after its terminator); production reads interpreterHeredocChain, the reading tests pin this narrower form

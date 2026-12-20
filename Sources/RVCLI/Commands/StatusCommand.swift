@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVHistory
+import RVHooks
 import RVIsolation
 import RVPolicy
 import RVPresentation
@@ -63,9 +64,7 @@ enum StatusRun {
         let pathEntries = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
         let agents = wiredAgents(home: home, paths: paths, pathEntries: pathEntries, fileManager: fileManager)
         let recorded = DenialLedgerPreferences.isEnabled(inConfigDirectory: configDirectory)
-        let events = recorded
-            ? DenialLedger(configDirectory: configDirectory).records(asOf: now).filter { $0.lean == false }.map(event)
-            : []
+        let events = recorded ? todayEvents(configDirectory: configDirectory, home: home, now: now) : []
         let secrets = (try? SecretsConfiguration.load(configDirectory: configDirectory).get())?.secrets.count ?? 0
         let console = consoleConnected(home: home, configDirectory: configDirectory, fileManager: fileManager)
         let health = ServiceHealth.inspect(
@@ -120,11 +119,54 @@ enum StatusRun {
     /// A ledger row as status shows it: the rule, or the tool and its
     /// redacted path. The ledger holds no argv, so no command text (and no
     /// secret in one) can reach the screen from here.
+    /// Today's stops and would-stops, read as `rv log` reads them: from
+    /// rvd's decision log when it is there (the whole day, not the
+    /// ledger's last 200 rows), the ledger adding only rows the log lacks.
+    /// rv doctor's own probe rows (`DecisionRecord.doctorTag`) and the
+    /// commands the lean list let run are left out.
+    static func todayEvents(
+        configDirectory: URL, home: HomeDirectory, now: Date, calendar: Calendar = .current
+    ) -> [StatusEvent] {
+        var decisions = LogRun.decisionLog(
+            configDirectory: configDirectory, since: calendar.startOfDay(for: now), now: now)
+        // A probe row's ledger twin shares its id; drop both, or the
+        // ledger would add back what the log left out.
+        let isProbe = { (record: DecisionRecord) in
+            record.tag == DecisionRecord.doctorTag || isProofSession(record.session)
+        }
+        let probes = Set(decisions?.records.filter(isProbe).compactMap(\.id) ?? [])
+        decisions?.records.removeAll(where: isProbe)
+        let ledger = DenialLedger(configDirectory: configDirectory).records(asOf: now)
+            .filter { record in record.id.map(probes.contains) != true && isProofSession(record.session) == false }
+        let entries = LogSources.entries(
+            ledger: ledger, decisions: decisions, home: HomePath(validating: home.rawValue), leanCuts: false)
+        return entries.map(event)
+    }
+
+    /// rv's own proof call (`HookProof`): doctor and setup send `rm -rf ~`
+    /// under a `rv-proof-` session. Before doctor skipped the proof while
+    /// observing, each one logged a would-stop; they are rv's, not the
+    /// agent's, so the count leaves them out. Display only: rv log keeps them.
+    static func isProofSession(_ session: String?) -> Bool {
+        session?.hasPrefix(HookProof.sessionPrefix) == true
+    }
+
+    /// A `rv log` row as bare `rv` reads it.
+    static func event(_ entry: LogEntry) -> StatusEvent {
+        let what = entry.tool == LedgerTool.bash.rawValue
+            ? DisplayedText.field(RuleID(rawValue: entry.rule).flatMap(statusHarm) ?? entry.rule)
+            : entry.tool + " " + DisplayedText.field(entry.target)
+        return StatusEvent(
+            time: entry.time, agent: entry.agent, stopped: entry.stopped,
+            isJudgeNote: entry.stopped == false && entry.isJudge, what: what)
+    }
+
     static func event(_ record: DenialLedgerRecord) -> StatusEvent {
         let what: String
         switch record.tool {
         case .bash:
-            what = DisplayedText.field(record.ruleID.rawValue)
+            // The harm the stop card leads with, not the rule id (N15).
+            what = DisplayedText.field(statusHarm(record.ruleID) ?? record.ruleID.rawValue)
         case .file:
             what = record.tool.rawValue + " " + DisplayedText.field(record.path)
         }
@@ -135,6 +177,17 @@ enum StatusRun {
             isJudgeNote: record.observed && record.category == .pack(.coreJudge),
             what: what
         )
+    }
+
+    /// What a stop of `rule` would have done, in the stop card's words:
+    /// the pack or rv's own harm, or rv's reason for a command it could
+    /// not judge. Nil for a rule that names no harm (its id is shown).
+    static func statusHarm(_ rule: RuleID) -> String? {
+        if let harm = StopVoice.live.advice(rule)?.harm { return harm }
+        let id = rule.rawValue
+        if id.hasSuffix("selfProtection") || id.hasSuffix(":home-rv-config") { return "touches rv's own files" }
+        if id.hasPrefix("rv.indeterminate") { return "runs something rv can't read" }
+        return nil
     }
 
     /// The console counts as connected once audit forwarding is installed

@@ -1,4 +1,5 @@
 import Foundation
+import RVDomain
 
 /// File-write / print heredocs are data. Executing sinks keep the body so
 /// `cat <<EOF | bash` stays a pin true-positive.
@@ -17,12 +18,22 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     if peelExecutingSink(text, workingDirectory: nil) != nil {
         return (text, [])
     }
+    // The same program in a chain runs its body too.
+    if let split = chainHeredocSplit(text), peelExecutingSink(split.tail, workingDirectory: nil) != nil {
+        return (text, [])
+    }
     guard let range = heredoc.bodyRange else {
         return (text, [])
     }
     // A script the command writes and then runs (`cat > x.sh <<EOF … EOF
-    // bash x.sh`) is commands: its body stays visible.
-    if runsWrittenFile(header: heredoc.header, after: String(text[range.upperBound...])) {
+    // bash x.sh`) is commands: its body stays visible. A Python program
+    // only python runs, that the unwrap reads as reading alone (no write,
+    // no spawn), is data like any other body.
+    let after = String(text[range.upperBound...])
+    if runsWrittenFile(header: heredoc.header, after: after),
+       (heredoc.delimiterQuoted && runsWrittenFileOnlyWithPython(header: heredoc.header, after: after)
+           && pythonProgramOnlyReads(String(text[range]))) == false
+    {
         return (text, [])
     }
     let body = String(text[range])
@@ -32,6 +43,93 @@ func maskNonExecutingHeredocBodiesDetailed(_ text: String) -> (view: String, mas
     // substitution while the body's data never sits in command position.
     let blanked = heredoc.delimiterQuoted ? String(repeating: " ", count: body.count) : heredocSubstitutionLines(body)
     return (text.replacingCharacters(in: range, with: blanked), [body])
+}
+
+/// Whether `body`, run as a Python program, only reads: it imports only
+/// data modules (`writtenScriptReaderModules`, never `os`, `shutil`,
+/// `subprocess` or `pathlib`), writes no file and reaches no process, and
+/// the unwrap judges it whole with no effect (`.notWrapper`). Any `/` or
+/// `~` keeps it visible, division included: fails closed.
+private func pythonProgramOnlyReads(_ body: String) -> Bool {
+    let delimiter = "RV_PROGRAM_END"
+    guard body.contains(delimiter) == false else { return false }
+    // A path in the program (`open('~/.ssh/id_rsa')`, `'.env'`) stays in
+    // sight of the secret and rv-file checks: masked, they could not read it.
+    guard body.contains("/") == false, body.contains("~") == false, pythonLiteralStartsWithDot(body) == false
+    else { return false }
+    // Every line that mentions `import` must be a plain import of a data
+    // module: `__import__`, `importlib` or an import after `;` keeps it shell.
+    for line in body.split(separator: "\n") where line.contains("import") {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        let names: [Substring]
+        if text.hasPrefix("from "), let range = text.range(of: " import ") {
+            names = [text[text.index(text.startIndex, offsetBy: 5)..<range.lowerBound]]
+        } else if text.hasPrefix("import ") {
+            names = text.dropFirst(7).split(separator: ",")
+        } else {
+            return false
+        }
+        for name in names {
+            let module = name.trimmingCharacters(in: .whitespaces)
+            let head = module.split(separator: " ").first.map(String.init) ?? ""
+            let rest = module.dropFirst(head.count).trimmingCharacters(in: .whitespaces)
+            guard writtenScriptReaderModules.contains(head), rest.isEmpty || rest.hasPrefix("as ") else { return false }
+        }
+    }
+    let writes = pythonFileWrites(body)
+    return writes.paths.isEmpty && writes.opaque == false && pythonCodeCanSpawn(body) == false
+        && peelExecutingSink("python3 - <<'\(delimiter)'\n\(body)\n\(delimiter)", workingDirectory: nil) == .notWrapper
+}
+
+/// Whether a string literal in `code` starts with `.` (`'.env'`), read off
+/// the literal mask; when the mask cannot place literals, any quote
+/// before a dot counts (`''.join` too): fails closed.
+private func pythonLiteralStartsWithDot(_ code: String) -> Bool {
+    let original = Array(code.utf16)
+    let masked = Array(maskingLiteralsAndComments(code, language: .python).utf16)
+    let quotes: Set<UInt16> = [39, 34]
+    let dot: UInt16 = 46
+    for index in original.indices.dropLast() where quotes.contains(original[index]) && original[index + 1] == dot {
+        if masked == original || masked.count != original.count || masked[index + 1] != dot { return true }
+    }
+    return false
+}
+
+private let writtenScriptReaderModules: Set<String> = [
+    "json", "sys", "re", "math", "collections", "itertools", "functools", "datetime", "string", "textwrap",
+    "csv", "statistics", "html", "base64", "unicodedata", "typing", "pprint", "difflib", "fnmatch",
+]
+
+/// `text` with a quoted heredoc body blanked when an interpreter reads it
+/// as its own program (`python3 - <<'EOF'`) and the unwrap judged that
+/// program (data only, or the files it writes). Its lines are Python, not
+/// shell: `print(d[0])` is no command, and must not read as a glob head.
+package func blankingInterpreterHeredocProgram(_ text: String) -> String {
+    guard interpreterHeredocChain(text) != nil, let range = locateHeredoc(text)?.bodyRange
+    else { return text }
+    return text.replacingCharacters(in: range, with: String(repeating: " ", count: text[range].count))
+}
+
+/// `raw` split for its shell parts: a heredoc body only a non-shell reads
+/// is blanked (`maskNonExecutingHeredocBodies`), and so is a quoted one an
+/// interpreter reads as its program (`python3 - <<'E'`, `node - <<'E'`),
+/// judged or not: its lines are that language, not shell, and read as
+/// shell they only ever stop (`print(…)`, `{k for k in(…)}`). What the
+/// program does is the engine's to judge from the command as written.
+package func shellPartsView(_ raw: String) -> String {
+    let masked = maskNonExecutingHeredocBodies(raw)
+    guard let heredoc = locateHeredoc(masked), heredoc.delimiterQuoted, let range = heredoc.bodyRange,
+          let line = heredoc.header.split(separator: "\n", omittingEmptySubsequences: false).last,
+          let operatorAt = line.range(of: "<<")
+    else { return masked }
+    let before = line[..<operatorAt.lowerBound]
+    let command = before.split(whereSeparator: { ";&|({".contains($0) }).last ?? before[...]
+    let words = command.split(whereSeparator: { $0 == " " || $0 == "\t" })
+        .drop(while: { $0.contains("=") && $0.first != "-" })
+    guard let head = words.first,
+          ["python", "pypy", "node", "ruby", "perl"].contains(where: { (head.split(separator: "/").last ?? head).hasPrefix($0) })
+    else { return masked }
+    return masked.replacingCharacters(in: range, with: String(repeating: " ", count: masked[range].count))
 }
 
 /// Most substitutions read out of one heredoc body; past it the body is

@@ -63,8 +63,9 @@ struct Undo: AsyncParsableCommand {
         UndoKeeper.prune(store, now: now)
         let cwd = FileManager.default.currentDirectoryPath
         let repository = UndoKeeper.repositoryRoot(from: cwd)
-        // Copies of files outside any repository (no root) show everywhere.
-        let copies = store.list().filter { $0.repoRoot.isEmpty || (repository != nil && $0.repoRoot == repository) }
+        // A repository's copies here; copies of files outside it where the
+        // agent worked when the write ran (`UndoManifest.isOffered`).
+        let copies = store.list().filter { $0.isOffered(repository: repository, cwd: cwd) }
         // A box's landing, when it is newer than any copy: the whole landing goes back.
         if id == nil, list == false, self.copies == false,
             let landing = BoxLandingUndoRun.latest(cwd: cwd, home: home, newerThan: copies.first?.createdAt)

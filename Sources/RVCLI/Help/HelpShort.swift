@@ -32,7 +32,7 @@ enum HelpShort {
             Spec(word: "keys", blurb: "Keys your agents use but never see", jobs: [
                 ("Keep the key you just copied", "rv keys add"),
                 ("Stop agents using Stripe", "rv keys forget STRIPE_KEY"),
-                ("Sign in to GitHub instead of a key", "rv auth login github"),
+                ("Sign in to GitHub instead of a key", "rv auth github login"),
             ])
         case .log:
             Spec(word: "log", blurb: "Every run, and what rv stopped", jobs: [
