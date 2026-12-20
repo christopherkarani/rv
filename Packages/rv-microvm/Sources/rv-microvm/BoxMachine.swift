@@ -19,6 +19,8 @@ struct BoxHoldOptions: Sendable {
     let id: BoxProjectID
     let cpus: Int
     let memoryMiB: Int
+    /// Add-on toolchains attached read-only at boot (``BoxAddonMount``).
+    var addons: [BoxAddonMount] = []
 
     var boxLayout: BoxProjectVMLayout { BoxProjectVMLayout(stateRoot: layout.root.path, project: id) }
 }
@@ -86,6 +88,17 @@ final class BoxMachine: Sendable {
                 "rv's agent image \(options.image) is not on this Mac yet; "
                     + "run `rv-microvm prepare --image \(options.image)` (or `--load <oci-dir>` for a local build)")
         }
+        // Add-on toolchains (Swift): attached only once prepared. rv
+        // prepares them before the launch and says when that failed; a box
+        // without its add-on still starts (the guest's `swift` says why).
+        var addons: [(mount: BoxAddonMount, rootfs: URL)] = []
+        for addon in options.addons {
+            if let prepared = try? await AssetStatus(layout: layout).cachedRootfs(addon.image) {
+                addons.append((addon, prepared.1))
+            } else {
+                note("the \(addon.name) add-on is not on this Mac; the box starts without it")
+            }
+        }
         let imageConfig = try await image.config(for: guestPlatform).config
         let imageUser: String? = imageConfig?.user
         let user = (imageUser?.isEmpty ?? true) ? "rv" : (imageUser ?? "rv")
@@ -135,7 +148,7 @@ final class BoxMachine: Sendable {
             // gh's socket only for a gateway the VM relays anyway.
             let gatewayPort = request.gatewayPort.flatMap { plan.relayPorts.contains($0) ? $0 : nil }
             return try await bootContainer(
-                options: options, image: image, cachedRootfs: cachedRootfs, imageConfig: imageConfig,
+                options: options, image: image, cachedRootfs: cachedRootfs, addons: addons, imageConfig: imageConfig,
                 plan: plan, record: record, gatewayPort: gatewayPort, activity: activity, teardown: &teardown,
                 note: note)
         } catch {
@@ -145,7 +158,8 @@ final class BoxMachine: Sendable {
     }
 
     private static func bootContainer(
-        options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL, imageConfig: ImageConfig?,
+        options: BoxHoldOptions, image: Containerization.Image, cachedRootfs: URL,
+        addons: [(mount: BoxAddonMount, rootfs: URL)], imageConfig: ImageConfig?,
         plan: BoxVMBootPlan, record: BoxVMRecord, gatewayPort: Int?, activity: BoxActivity?, teardown: inout Cleanup,
         note: @Sendable (String) -> Void
     ) async throws -> BoxMachine {
@@ -214,6 +228,16 @@ final class BoxMachine: Sendable {
         guard clonefile(cachedRootfs.path, rootfs.path, 0) == 0 else {
             throw SetupError("cannot clone root filesystem: \(String(cString: strerror(errno)))")
         }
+        // Each add-on gets its own clone too, so no two VMs ever share a
+        // writable disk file, and the cached copy stays as unpacked.
+        var addonDisks: [(mount: BoxAddonMount, disk: URL)] = []
+        for addon in addons {
+            let disk = containerDirectory.appendingPathComponent("addon-\(addon.mount.name).ext4")
+            guard clonefile(addon.rootfs.path, disk.path, 0) == 0 else {
+                throw SetupError("cannot clone the \(addon.mount.name) add-on: \(String(cString: strerror(errno)))")
+            }
+            addonDisks.append((addon.mount, disk))
+        }
 
         var manager = try ContainerManager(
             kernel: Kernel(path: layout.kernel, platform: .linuxArm),
@@ -248,6 +272,11 @@ final class BoxMachine: Sendable {
                 config.mounts.append(.block(
                     format: "ext4", source: disk.hostPath, destination: disk.guestMount,
                     options: ["noatime"], runtimeOptions: ["vzDiskImageSynchronizationMode=fsync"]))
+            }
+            // Add-ons after the disks, so the disks keep their devices.
+            for addon in addonDisks {
+                config.mounts.append(.block(
+                    format: "ext4", source: addon.disk.path, destination: addon.mount.mount, options: ["ro", "noatime"]))
             }
             config.mounts.append(.share(
                 source: plan.bootDirectory, destination: BoxVMBoot.guestBootDirectory, options: ["ro"]))

@@ -684,7 +684,8 @@ func spawnSeatbeltProcessBody(
             nonce: nonce,
             command: BoxMCPBridge.command(request.command, configPath: homeStage.flatMap(BoxClaudeMCPConfig.guestPath(token:))),
             homeStage: homeStage,
-            gatewayPort: secretGatewayPort
+            gatewayPort: secretGatewayPort,
+            addons: guestKind == .linux ? BoxAddons.wanted(project: workspace) : []
         )
         spawnPath = command.path
         arguments = command.arguments

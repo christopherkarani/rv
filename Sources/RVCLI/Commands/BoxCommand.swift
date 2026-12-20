@@ -241,6 +241,51 @@ enum BoxRun {
     }
 
     #if os(macOS)
+    /// One add-on (Swift) before the box starts: nothing shows when it is
+    /// already on this Mac; otherwise a row downloads it once. True when
+    /// the box will have it. A stopped download is not a refusal: the box
+    /// starts without it and says so (an amber `!`), unless Ctrl-C.
+    private static func addAddon(
+        _ addon: BoxAgentImage.Addon, project: String, steps: BoxStartSteps, boxWord: String, line: InkLiveLine,
+        interrupted: () -> Bool, again: String
+    ) throws -> Bool {
+        guard let options = MicroVMLaunchOptions(image: addon.reference) else { return false }
+        let label = BoxAddons.rowLabel(addon)
+        let began = ContinuousClock.now
+        let tracked = Locked(BoxImageProgress())
+        let shown = Locked(false)
+        do throws(WorkspaceMicroVM.Unready) {
+            try WorkspaceMicroVM.ensureReady(options, project: project, stamped: false) { event in
+                if case .ready = event { return }
+                let progress = tracked.withLock { progress in
+                    progress.take(event, at: seconds(since: began))
+                    return progress
+                }
+                shown.set(true)
+                steps.showHeader()
+                steps.expand()
+                steps.update("Box", BoxAddonWords.boxWaiting(addon))
+                steps.update(label, BoxAddonWords.row(addon, progress))
+            }
+        } catch {
+            if interrupted() {
+                line.stop()
+                try refuse(BoxImageAgain.interrupted(tracked.value, again: again))
+            }
+            steps.showHeader()
+            steps.expand()
+            steps.done(label, BoxAddonWords.failed, seconds: nil, warned: true, note: BoxAddonWords.again)
+            steps.update("Box", InkLiveRow("starting the \(boxWord)"))
+            return false
+        }
+        if shown.value {
+            let bytes = max(tracked.value.imageBytes, tracked.value.total)
+            steps.done(label, BoxAddonWords.done(addon, bytes: bytes), seconds: seconds(since: began))
+            steps.update("Box", InkLiveRow("starting the \(boxWord)"))
+        }
+        return true
+    }
+
     private static func runLaunch(
         _ launch: BoxLaunch, surroundings: BoxSurroundings, verbose: Bool, presentation: BoxPresentation,
         offerSignIn: Bool = true, mayRetry: Bool = true, line: InkLiveLine, steps: BoxStartSteps,
@@ -308,6 +353,17 @@ enum BoxRun {
                 if steps.isRunning("Box") == false { steps.begin("Box", InkLiveRow("starting the \(boxWord)")) }
             }
         }
+        // Swift for a folder with a Package.swift: its own row the first
+        // time only; a failed download starts the box without it.
+        let wantedAddons = microVM == nil ? [] : BoxAddons.wanted(project: launch.project)
+        var attachedAddons: [BoxAgentImage.Addon] = []
+        for addon in wantedAddons {
+            if try addAddon(addon, project: launch.project, steps: steps, boxWord: boxWord, line: line,
+                            interrupted: { interrupt.happened }, again: again) {
+                attachedAddons.append(addon)
+            }
+        }
+        let boxMemoryMiB = BoxAddons.memoryMiB(base: microVM?.memoryMiB, addons: wantedAddons)
         if interrupt.happened {
             line.stop()
             try refuse(BoxImageAgain.interrupted(nil, again: again))
@@ -400,6 +456,7 @@ enum BoxRun {
         func frontDoorReady(wait: (Double) -> Void) {
             guard case .frontDoor(let firstStart, var summary) = presentation else { return }
             summary?.sharing = BoxStartLine.sharing(others: alreadyIn, branch: joinedBranch.value)
+            summary?.addons = attachedAddons.map(BoxAddons.readyWord)
             var next: String?
             if case .none(let command) = launch.keys { next = command }
             guard let summary, verbose == false else {
@@ -418,7 +475,7 @@ enum BoxRun {
             // Ready comes from the agent's first output; the holds that
             // let it be read are not part of the start's time.
             let total = Self.seconds(since: summary.started)
-            steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: microVM?.memoryMiB),
+            steps.done("Box", BoxStartLine.boxDetail(wall: launch.wall, cpus: microVM?.cpus, memoryMiB: boxMemoryMiB),
                        seconds: Self.seconds(since: boxStarted), short: boxWord, wait: wait)
             if let began = copyBegan.value {
                 steps.done("Folder", DisplayedText.field((launch.project as NSString).lastPathComponent),

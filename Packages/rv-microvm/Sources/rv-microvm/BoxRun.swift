@@ -173,7 +173,7 @@ struct BoxRunClient {
             "--cpus", String(options.cpus),
             "--memory-mib", String(options.memoryMiB),
             "--ready-fd", "3",
-        ]
+        ] + options.addons.flatMap { ["--addon", $0.argument] }
         var environment = ["PATH=/usr/bin:/bin:/usr/sbin:/sbin"]
         if let home = hostEnvironment["HOME"], home.hasPrefix("/"), !home.contains("\0") {
             environment.append("HOME=\(home)")

@@ -32,11 +32,15 @@ struct InkLiveRow: Equatable, Sendable {
     /// A grey line under the row (the image's layer and time left).
     var under: String?
     var underWarns: Bool
+    /// The bar after the words instead of before them (the Swift add-on's
+    /// row: `adding Swift 6.4 for this folder  ━━━──── 212 / 512 MB`).
+    var barAfterText = false
 
     init(
         _ text: String, label: String? = nil, bar: Bar? = nil, right: String = "", rightWarns: Bool = false,
-        under: String? = nil, underWarns: Bool = false
+        under: String? = nil, underWarns: Bool = false, barAfterText: Bool = false
     ) {
+        self.barAfterText = barAfterText
         self.text = text
         self.label = label
         self.bar = bar
@@ -79,7 +83,9 @@ struct InkLiveRow: Equatable, Sendable {
                 gap = -1
             }
         }
-        var out = "\(ink.command(spinner)) " + (label.map(Self.padded) ?? "") + (barText.map { $0 + " " } ?? "") + words
+        var out = "\(ink.command(spinner)) " + (label.map(Self.padded) ?? "")
+            + (barAfterText ? words + (barText.map { "  " + $0 } ?? "") : (barText.map { $0 + " " } ?? "") + words)
+        if barAfterText, barText != nil { gap -= 1 }
         if right.isEmpty == false {
             let painted = rightWarns ? ink.warn(right) : ink.detail(right)
             out += gap < 0 ? ink.detail(" · ") + painted : String(repeating: " ", count: max(2, gap)) + painted
@@ -126,13 +132,23 @@ struct InkLanded: Equatable, Sendable {
     var short: String?
     /// A step that failed: `✕` instead of `✓`.
     var failed = false
+    /// A step that went without what it was for while the start goes on:
+    /// an amber `!` instead of `✓`.
+    var warned = false
+    /// Grey words in the time's place (`next start tries again`).
+    var note: String?
 
-    init(_ label: String, _ detail: String, seconds: Double?, short: String? = nil, failed: Bool = false) {
+    init(
+        _ label: String, _ detail: String, seconds: Double?, short: String? = nil, failed: Bool = false,
+        warned: Bool = false, note: String? = nil
+    ) {
         self.label = label
         self.detail = detail
         self.seconds = seconds
         self.short = short
         self.failed = failed
+        self.warned = warned
+        self.note = note
     }
 
     /// `0.3s`, `14m 06s`; a step under a tenth of a second reads `0.1s`
@@ -145,8 +161,8 @@ struct InkLanded: Equatable, Sendable {
     /// after the words when the window is narrow.
     func text(columns: Int, ink: Ink, popped: Bool = true) -> String {
         let room = max(8, columns - 1)
-        let mark = failed ? ink.stopped : popped ? ink.done : ink.detail("✓")
-        let time = seconds.map(Self.time)
+        let mark = failed ? ink.stopped : warned ? ink.warn("!") : popped ? ink.done : ink.detail("✓")
+        let time = note ?? seconds.map(Self.time)
         let lead = 2 + 10
         let wide = columns >= InkLiveRow.wideColumns
         var detail = wide ? self.detail : short ?? self.detail

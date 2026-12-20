@@ -47,6 +47,8 @@ struct BoxStartSummary: Equatable, Sendable {
     /// Agents already in this box: `with claude, same files` (no git) or
     /// `with claude · own branch rv/codex-1`.
     var sharing: String? = nil
+    /// Add-ons attached to the box (`swift 6.4`, ``BoxAddons/readyWord(_:)``).
+    var addons: [String] = []
 }
 
 enum BoxStartLine {
@@ -195,6 +197,7 @@ enum BoxStartLine {
         if folder, let shown = summary.folder ?? summary.place {
             parts.append(DisplayedText.field((shown as NSString).lastPathComponent))
         }
+        parts += summary.addons
         if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }
         let servers = (wall == .linux ? summary.servers : []).map { DisplayedText.field($0) } + (summary.github ? ["gh"] : [])
         if servers.isEmpty == false { parts.append(servers.joined(separator: ", ")) }
