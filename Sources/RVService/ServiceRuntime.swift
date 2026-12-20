@@ -42,7 +42,7 @@ public actor ServiceRuntime {
     let clock: @Sendable () -> Date
     /// Every hook decision, for `rv term` (`DecisionLog`). Nil outside rvd.
     private let decisionLog: DecisionLogRecorder?
-    /// The budget stop (`rv budget`), over every hook call but rv's own proofs.
+    /// The budget stop (`rv usage`), over every hook call but rv's own proofs.
     private let spendGate: SpendGate?
     private let pendingApprovals: (any PendingApprovalCoordinating)?
     private let approvals: ApprovalRuntime

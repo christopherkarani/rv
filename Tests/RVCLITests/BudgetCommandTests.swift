@@ -7,7 +7,7 @@ import RVIsolation
 import RVTheme
 @testable import RVCLI
 
-/// `rv budget` (20 Dec 2026, mockup
+/// `rv usage` (20 Dec 2026, mockup
 /// https://claude.ai/artifact/Y5QAU7SWqyP4jXQeodhhnf, approved "as shown"):
 /// today's spend per agent, and one daily line only the owner can loosen.
 struct BudgetCommandTests {
@@ -59,8 +59,8 @@ struct BudgetCommandTests {
 
     @Test func registeredWithHelpTopic() {
         let names = RV.configuration.subcommands.map { $0.configuration.commandName }
-        #expect(names.contains("budget"))
-        #expect(HelpDispatch.topic(arguments: ["budget", "--help"]) == .budget)
+        #expect(names.contains("usage"))
+        #expect(HelpDispatch.topic(arguments: ["usage", "--help"]) == .usage)
     }
 
     @Test func plainWordsParse() {
@@ -77,24 +77,24 @@ struct BudgetCommandTests {
         #expect(BudgetRun.parse(["off", "now"]) == .failure(.words))
     }
 
-    /// `rv budget $20 a day` unquoted in zsh or bash arrives as `0 a day`.
+    /// `rv usage $20 a day` unquoted in zsh or bash arrives as `0 a day`.
     @Test func anAmountTheShellAteSaysTypeItWithoutDollar() {
         #expect(BudgetRun.parse(["0", "a", "day"]) == .failure(.zero))
         #expect(BudgetRun.parse(["+0", "today"]) == .failure(.zero))
-        #expect(BudgetRun.parseMessage(.zero).contains("rv budget 20 a day"))
+        #expect(BudgetRun.parseMessage(.zero).contains("rv usage 20 a day"))
     }
 
     @Test func todayShowsEachAgentWithWhoPays() throws {
         let scratch = try Scratch()
         let out = BudgetRun.view(Self.world(scratch), ink: Self.ink, json: false, width: 100).stdout
-        #expect(out.contains("rv budget · Today · Sun 20 Dec · resets in 14h 0m"))
+        #expect(out.contains("rv usage · Today · Sun 20 Dec · resets in 14h 0m"))
         #expect(out.contains("$7.50 today"))
         #expect(out.contains("rv-app"))
         #expect(out.contains("≈ $6.00  your Claude plan"))
         #expect(out.contains("$1.50  an API key"))
         #expect(out.contains("This week  $9.50 · busiest Sun, $7.50"))
         #expect(out.contains("≈ is the same work at API prices"))
-        #expect(out.contains("rv budget 20 a day"))
+        #expect(out.contains("rv usage 20 a day"))
     }
 
     @Test func nothingCountedSaysSo() throws {
@@ -169,7 +169,7 @@ struct BudgetCommandTests {
         let out = BudgetRun.view(world, ink: Self.ink, json: false).stdout
         #expect(out.contains("stopped"))
         #expect(out.contains("$7.50 of $5"))
-        #expect(out.contains("rv budget +10 today · you, with Touch ID"))
+        #expect(out.contains("rv usage +10 today · you, with Touch ID"))
     }
 
     @Test func jsonCarriesTheSameNumbers() throws {

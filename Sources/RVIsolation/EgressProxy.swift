@@ -34,7 +34,7 @@ public enum EgressDenialReason: String, Sendable, Equatable, CaseIterable {
     /// authority (or was not TLS with an SNI at all) on a credentialed
     /// proxy, which binds each tunnel to the origin it dials.
     case sniMismatch = "sni-mismatch"
-    /// Today's budget is spent (`rv budget`): a new tunnel to a model API is refused.
+    /// Today's budget is spent (`rv usage`): a new tunnel to a model API is refused.
     case budgetSpent = "budget-spent"
 }
 
@@ -635,7 +635,7 @@ public final class EgressProxy: @unchecked Sendable {
             auditsAllowlist: audit != nil
         )
         if verdict.refuses == false, SpendLine.isModelHost(target.host), modelCallsRefused.withLock({ $0 })?() == true {
-            return deny(client: client, host: target.host, port: target.port, reason: .budgetSpent) // rv budget (SpendLine)
+            return deny(client: client, host: target.host, port: target.port, reason: .budgetSpent) // rv usage (SpendLine)
         }
         execute(verdict, client: client, header: header, target: target, leftover: leftover)
     }

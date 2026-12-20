@@ -11,15 +11,15 @@ import RVPresentation
 import RVTerm
 import RVTheme
 
-/// `rv budget` (Chris approved the 17 choices "as shown", 20 Dec 2026;
+/// `rv usage` (Chris approved the 17 choices "as shown", 20 Dec 2026;
 /// mockup https://claude.ai/artifact/Y5QAU7SWqyP4jXQeodhhnf): today's spend
 /// across every agent rv can count, and one daily line.
 ///
-/// Amounts are typed without `$` (`rv budget 20 a day`, `rv budget +10
+/// Amounts are typed without `$` (`rv usage 20 a day`, `rv usage +10
 /// today`): zsh and bash read `$20` as `$2` then `0`, so the amount would
 /// never arrive. A `$` that does arrive (quoted) still parses.
 ///
-/// Who may change it: an agent's `rv budget <change>` is stopped by
+/// Who may change it: an agent's `rv usage <change>` is stopped by
 /// self-protection before it gets here. Here, lowering or setting a first
 /// line only adds stops, so it needs no owner check; a raise, a higher line
 /// or `off` takes Touch ID or the password at a terminal.
@@ -30,7 +30,7 @@ enum BudgetRun {
         case off
     }
 
-    /// What `rv budget` reads and writes; live in `World.live`, fakes in tests.
+    /// What `rv usage` reads and writes; live in `World.live`, fakes in tests.
     struct World {
         var samples: @Sendable () -> [SpendSample]
         var budgetFile: SpendBudgetFile
@@ -45,9 +45,9 @@ enum BudgetRun {
         }
     }
 
-    static let viewCommand = "rv budget"
-    static let raiseCommand = "rv budget +10 today"
-    static let offCommand = "rv budget off"
+    static let viewCommand = "rv usage"
+    static let raiseCommand = "rv usage +10 today"
+    static let offCommand = "rv usage off"
     static let weekCommand = "rv log week"
 
     // MARK: Words
@@ -80,10 +80,10 @@ enum BudgetRun {
         switch failure {
         case .words:
             CLIErrorLine.text(
-                "rv budget wants an amount", label: "Like:", commands: ["rv budget 20 a day", "rv budget +10 today", offCommand])
+                "rv usage wants an amount", label: "Like:", commands: ["rv usage 20 a day", "rv usage +10 today", offCommand])
         case .zero:
             CLIErrorLine.text(
-                "rv budget needs an amount above 0", label: "Type it without $:", commands: ["rv budget 20 a day"],
+                "rv usage needs an amount above 0", label: "Type it without $:", commands: ["rv usage 20 a day"],
                 detail: ["your shell reads $20 as $2, then 0"])
         }
     }
@@ -124,7 +124,7 @@ enum BudgetRun {
         let spend = today.spend
         let total = spend.total
         let resets = "resets in " + countdown(today.secondsToReset)
-        var screen = Screen([.header("budget", pill: pill(spend.verdict), note: dayLabel(spend.day), right: resets), .gap])
+        var screen = Screen([.header("usage", pill: pill(spend.verdict), note: dayLabel(spend.day), right: resets), .gap])
         screen.blocks.append(.raw("  " + spentLine(spend, ink: ink, meterWidth: 24)))
         if let problem = spend.budgetProblem {
             screen.blocks += [.gap, .card(.warn, ["rv can't trust budget.json, so nothing stops on it: \(problem)"])]
@@ -153,11 +153,11 @@ enum BudgetRun {
         if spend.budget.setByTeam {
             screen.blocks.append(.note("Set by your team. Ask an admin to raise it in the console."))
         } else if spend.budget.daily == nil {
-            screen.blocks.append(.next("Draw a line", command: "rv budget 20 a day"))
+            screen.blocks.append(.next("Draw a line", command: "rv usage 20 a day"))
         } else if spend.verdict.stops {
             screen.blocks.append(.next("Raise it once", command: raiseCommand, owner: true))
         } else {
-            screen.blocks.append(.next("Change it", command: "rv budget \(suggested(spend.budget)) a day"))
+            screen.blocks.append(.next("Change it", command: "rv usage \(suggested(spend.budget)) a day"))
         }
         screen.blocks.append(.next("By day", command: weekCommand))
         return screen
@@ -285,7 +285,7 @@ enum BudgetRun {
         let first = today.week.first?.day, last = today.week.last?.day
         let span = first.map { "\($0.day) \(monthName($0.month))" } ?? ""
         let right = "\(approx)\(total.display) · \(approx)\(spendTokensDisplay(tokens)) · \(runs) \(runs == 1 ? "run" : "runs")"
-        var screen = Screen([.header("spend", note: span + (last.map { "–\($0.day) \(monthName($0.month))" } ?? ""), right: right), .gap])
+        var screen = Screen([.header("usage", note: span + (last.map { "–\($0.day) \(monthName($0.month))" } ?? ""), right: right), .gap])
         let line = today.spend.budget.daily
         let top = max(line?.micros ?? 0, today.week.map(\.total.money.micros).max() ?? 0)
         let barWidth = max(10, min(40, width - 36))
@@ -392,7 +392,7 @@ enum BudgetRun {
         switch change {
         case .off:
             lines.append(ink.doneLine("Budget off. rv keeps counting, and stops nothing for spend."))
-            lines += ["", "  " + ink.hint("Draw a line again:", command: "rv budget 20 a day")]
+            lines += ["", "  " + ink.hint("Draw a line again:", command: "rv usage 20 a day")]
             return lines.joined(separator: "\n") + "\n"
         case .raise(let amount):
             let line = spend.budget.limit(on: spend.day) ?? amount
@@ -428,8 +428,8 @@ enum BudgetRun {
 
     static func words(_ change: Change) -> String {
         switch change {
-        case .daily(let amount): "rv budget \(bare(amount)) a day"
-        case .raise(let amount): "rv budget +\(bare(amount)) today"
+        case .daily(let amount): "rv usage \(bare(amount)) a day"
+        case .raise(let amount): "rv usage +\(bare(amount)) today"
         case .off: offCommand
         }
     }

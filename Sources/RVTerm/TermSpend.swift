@@ -1,6 +1,6 @@
 import Foundation
 
-/// What agents spent today, as rv term shows it (`rv budget`; mockup
+/// What agents spent today, as rv term shows it (`rv usage`; mockup
 /// https://claude.ai/artifact/Y5QAU7SWqyP4jXQeodhhnf, "rv term, near the
 /// line"): a Spent row under Today, $ on each run, and the headline says
 /// so once past 80%. Words come formatted; rv term adds tone and the bar.
@@ -77,11 +77,11 @@ public struct TermSpend: Equatable, Sendable {
     func message(at now: Date) -> TermMessage {
         switch line {
         case .spent:
-            TermMessage(text: "Today's budget is spent: \(money) of \(limit ?? "")", command: "rv budget +10 today", at: now)
+            TermMessage(text: "Today's budget is spent: \(money) of \(limit ?? "")", command: "rv usage +10 today", at: now)
         case .none:
-            TermMessage(text: "\(money) spent today, no budget set", command: "rv budget 20 a day", at: now)
+            TermMessage(text: "\(money) spent today, no budget set", command: "rv usage 20 a day", at: now)
         case .under, .warned:
-            TermMessage(text: "\(money) of \(limit ?? "") spent today", command: "rv budget", at: now)
+            TermMessage(text: "\(money) of \(limit ?? "") spent today", command: "rv usage", at: now)
         }
     }
 }

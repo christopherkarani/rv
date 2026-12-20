@@ -138,7 +138,7 @@ public enum TermScreen {
                 keys = [("space", "stream")]
             }
             // b takes ctrl-k's place once rv counts spend: six keys at most (? lists ctrl-k).
-            keys.append(state.spend == nil ? ("ctrl-k", "everything") : ("b", "budget"))
+            keys.append(state.spend == nil ? ("ctrl-k", "everything") : ("b", "usage"))
             keys.append(("?", "keys"))
         case .stream:
             // The agreed stop mockup's keys, exactly: no allow, no deny.

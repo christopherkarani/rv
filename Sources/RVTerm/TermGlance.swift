@@ -43,7 +43,7 @@ enum TermGlance {
                         limit: width - 6)
             y += 1
         }
-        // What agents spent today, under the tally (`rv budget`).
+        // What agents spent today, under the tally (`rv usage`).
         if let spend = state.spend {
             canvas.segs(3, y - 1, spend.row(width: width - 6), limit: width - 6)
             y += 1

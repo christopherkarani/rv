@@ -169,7 +169,7 @@ public struct StopCard: Sendable, Equatable {
 public let budgetSpentHeadline = "today's budget is spent"
 
 /// What the owner types to raise today's budget.
-public let budgetRaiseCommand = "rv budget +10 today"
+public let budgetRaiseCommand = "rv usage +10 today"
 
 /// The person's step when they meant it.
 public let meantItLine = "meant it? run it yourself, in your terminal"
@@ -283,7 +283,7 @@ struct StopFacts: Sendable, Equatable {
     /// Non-nil: nothing to do; true when setup proved this exact stop.
     var nothingToDo: Bool?
 
-    /// Today's budget is spent (`rv budget`). The reason carries the
+    /// Today's budget is spent (`rv usage`). The reason carries the
     /// amounts rvd read: `today's budget is spent · $20.03 of $20 today`.
     /// Only the owner raises it, in their own terminal.
     static func budget(reason: String) -> StopFacts {

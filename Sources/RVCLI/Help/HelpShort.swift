@@ -86,11 +86,11 @@ enum HelpShort {
                 ("See what it stopped", "rv auto"),
                 ("Turn it off", "rv auto off"),
             ])
-        case .budget:
-            Spec(word: "budget", blurb: "See what your agents spent today, and draw a daily line", jobs: [
-                ("Draw a line", "rv budget 20 a day"),
-                ("See today", "rv budget"),
-                ("Raise it once", "rv budget +10 today"),
+        case .usage:
+            Spec(word: "usage", blurb: "See what your agents spent today, and draw a daily line", jobs: [
+                ("Draw a line", "rv usage 20 a day"),
+                ("See today", "rv usage"),
+                ("Raise it once", "rv usage +10 today"),
             ])
         case .try:
             Spec(word: "try", blurb: "Watch rv stop a fake agent, in 30 seconds", jobs: [("Try it", "rv try")])

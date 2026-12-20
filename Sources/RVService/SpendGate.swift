@@ -5,7 +5,7 @@ import RVIsolation
 import RVPolicy
 import Synchronization
 
-/// rvd's budget stop (`rv budget`): when today's spend is at or past the
+/// rvd's budget stop (`rv usage`): when today's spend is at or past the
 /// owner's line, a command or edit rv would let run gets the plain budget
 /// stop card instead. A stop rv already made stays as it was. Observe mode
 /// doesn't relax it: the owner drew this line on purpose.

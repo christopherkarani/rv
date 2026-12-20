@@ -123,7 +123,7 @@ enum BoxEnd {
             spend: spend(session, record)), ink: ink)
     }
 
-    /// What this run cost, from the box's usage rows (`rv budget`).
+    /// What this run cost, from the box's usage rows (`rv usage`).
     private static func spend(_ session: Session, _ record: BoxLandingRecord) -> String? {
         guard let home = session.home else { return nil }
         return BudgetRun.runSpend(

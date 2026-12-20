@@ -15,7 +15,7 @@ import RVDomain
 /// (`rv host mode <host> observe|off`), moving files across a workspace's
 /// wall (`rv workspace upload|download`), bringing a box's work home
 /// (`rv box done`, `rv workspace close`), moving the spend budget
-/// (`rv budget $20 a day`, `+$10 today`, `off`), turning boxed by default on or
+/// (`rv usage $20 a day`, `+$10 today`, `off`), turning boxed by default on or
 /// off (`rv box default on|off`), switching rv to observe
 /// (`rv setup --observe`), moving found keys into rv's store
 /// (`rv setup keys`), answering the judge's calls (`rv tune`, whose
@@ -530,10 +530,10 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     }
     // `rv keep [NAME]` stores a key in rv: owner only, like `secrets set`.
     if verb == "keep" { return true }
-    // `rv budget <amount> a day`, `+$10 today`, `off`: the owner's spend
-    // line, which an agent must not move. `rv budget` and `rv budget
+    // `rv usage <amount> a day`, `+$10 today`, `off`: the owner's spend
+    // line, which an agent must not move. `rv usage` and `rv usage
     // --json` only read.
-    if verb == "budget" {
+    if verb == "usage" || verb == "budget" {
         return args[(verbIndex + 1)...].contains { $0 != "--json" || isUnmodelledWord($0) }
     }
     guard subcommandVerbs.contains(verb) else { return false }

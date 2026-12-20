@@ -32,7 +32,7 @@ public enum StatusAuto: Equatable, Sendable {
     case off
 }
 
-/// Today's spend as bare `rv`'s Spent row shows it (`rv budget`): words
+/// Today's spend as bare `rv`'s Spent row shows it (`rv usage`): words
 /// already formatted, so the renderer adds only tone and the meter.
 public struct StatusSpent: Equatable, Sendable {
     public enum Line: Equatable, Sendable {

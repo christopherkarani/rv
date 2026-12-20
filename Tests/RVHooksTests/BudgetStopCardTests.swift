@@ -2,7 +2,7 @@ import Testing
 import RVDomain
 @testable import RVHooks
 
-/// The budget stop (`rv budget`): the same plain card as every stop, with
+/// The budget stop (`rv usage`): the same plain card as every stop, with
 /// the amounts as its one fact, and only the owner can raise it.
 @Suite("Budget stop card")
 struct BudgetStopCardTests {
@@ -15,7 +15,7 @@ struct BudgetStopCardTests {
               swift test --filter Settings
               ≈ $20.03 of $20 today
 
-              You    raise it yourself, in your terminal: rv budget +10 today
+              You    raise it yourself, in your terminal: rv usage +10 today
             """)
         #expect(card.agentText == """
             ✕ Stopped · today's budget is spent

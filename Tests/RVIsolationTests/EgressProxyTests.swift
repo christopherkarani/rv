@@ -1478,7 +1478,7 @@ private func egressAllowlistGrantProxy(
     )
 }
 
-/// `rv budget`: at the line, the box's next model call is refused with
+/// `rv usage`: at the line, the box's next model call is refused with
 /// `budget-spent`; other hosts, and model calls under the line, go on.
 @Test func egressProxyRefusesModelCallsOnceTheBudgetIsSpent() throws {
     let collector = EgressDenialCollector()
@@ -1494,7 +1494,7 @@ private func egressAllowlistGrantProxy(
     let response = egressReadUntil403(client)
     #expect(response.contains("HTTP/1.1 403"))
     #expect(response.contains("budget-spent"))
-    #expect(response.contains("rv budget +10 today"))
+    #expect(response.contains("rv usage +10 today"))
     egressAwaitDenials(collector, count: 1)
     #expect(collector.all.first?.reason == .budgetSpent)
     #expect(SpendLine.isModelHost("API.Anthropic.com"))

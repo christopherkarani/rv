@@ -126,7 +126,7 @@ struct EgressDenialResponse: Sendable, Equatable {
         case .headerTooLarge, .malformed:
             return nil
         case .budgetSpent:
-            return "rv budget +10 today"
+            return "rv usage +10 today"
         }
     }
 
