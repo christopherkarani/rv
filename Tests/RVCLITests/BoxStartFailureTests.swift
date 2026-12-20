@@ -126,6 +126,17 @@ struct BoxStartFailureTests {
         }
     }
 
+    /// A start the host refused closes the box it opened unless an agent
+    /// runs there (2026-12-20: a refused rv opencode left rykan-website's
+    /// box up with nobody in it). Stopped or unanswered starts always close.
+    @Test func aRefusedStartClosesTheBoxItOpenedWhenNobodyWorksThere() {
+        let close = WorkspaceCommandRun.closesAfterFailedLaunch
+        #expect(close(false, false, { false }))
+        #expect(close(false, false, { true }) == false)
+        #expect(close(true, false, { true }))
+        #expect(close(false, true, { true }))
+    }
+
     @Test func anUnknownMessageNeverEchoesTheHost() {
         let generic = "✕ The box could not start.\n  → rv doctor\n"
         for message in ["the moon is in the way; run 'rv workspace abandon --workspace /Users/chris/secret'",
