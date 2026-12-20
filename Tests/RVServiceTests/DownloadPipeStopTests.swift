@@ -63,7 +63,7 @@ struct DownloadPipeStopTests {
             #expect(wire.contains("--always") == false, "\(host) \(command)")
             if host == .claude {
                 #expect(reply.stdout.contains("\"permissionDecision\":\"deny\""), "\(command)")
-                #expect(reply.stdout.contains("no unlock for this one"), "\(command)")
+                #expect(reply.stdout.contains("Don't retry it or reword it."), "\(command)")
                 #expect(reply.stdout.contains("runs a script nobody has read"), "\(command)")
             } else {
                 #expect(reply.exitCode == 2, "\(command)")

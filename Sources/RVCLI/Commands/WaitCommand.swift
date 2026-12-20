@@ -10,68 +10,25 @@ import RVIPC
 import RVPolicy
 import RVTheme
 
-/// `rv wait <code>`: the agent waits on rv for the person's decision on a
-/// stop, instead of on the person telling it to try again. It can wait;
-/// it can never decide.
-///
-/// What it reads, and nothing else:
-/// - the unlock ledger (`AllowOnceStore.list`, the rows `rv allow-once
-///   list` shows), to see the code turn into an unlock;
-/// - rvd's live events (`events`, I1), as its clock and to notice rvd
-///   restarting (rvd forgets the codes it issued when it restarts).
-///
-/// Its only service call is `events`; no redeem, attest, resolve, mint or
-/// owner prompt is in reach (`WaitSeparationTests`).
+/// `rv wait <code>`: retired with the plain stop (18 Dec). rv stops print
+/// no codes and nothing waits on a person's answer, so it prints one line
+/// and exits 1. Hidden from help. `WaitRun` and its read-only ports stay
+/// for the Teams approvals that come later.
 struct Wait: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "wait",
-        abstract: "Wait for the person's answer to a stop, then carry on."
+        abstract: "rv doesn't use codes. Run the command yourself, in your terminal.",
+        shouldDisplay: false
     )
 
-    @Argument(help: "The code from rv's stop message (a7c835).")
-    var code: String
+    @Argument(help: "A code from an older rv's stop.")
+    var code: String?
 
-    @Option(name: .long, help: "Give up after this many seconds (default 100, at most 3600).")
-    var timeout: Int = Int(WaitRun.defaultLimit.components.seconds)
-
-    func validate() throws {
-        guard WaitCode(code) != nil else {
-            throw ValidationError("A code is six letters and digits from rv's stop message, like a7c835.")
-        }
-        guard (1...3600).contains(timeout) else {
-            throw ValidationError("--timeout takes 1 to 3600 seconds.")
-        }
-    }
+    @Option(name: .long, help: .hidden)
+    var timeout: Int?
 
     func run() async throws {
-        guard let code = WaitCode(code), let home = CLIProcess.home() else {
-            throw ExitCode(1)
-        }
-        let probe = ThemeProbeFactory.live(jsonFlag: false, robotFlag: false, plainFlag: false, noColorFlag: false)
-        let palette = Palette(for: ColorCapability(probe: probe, mode: .pretty), background: probe.background)
-        let owner = WaitOwnerName.from(fullName: Self.accountFullName())
-        var run = WaitRun(
-            ledger: LiveWaitLedger(store: AllowOnceStore.makeLive(home: home)),
-            events: LiveWaitEvents(),
-            limit: .seconds(timeout)
-        )
-        // K2: the check words go out at once, so the person can match them
-        // against the menu bar's sheet while the agent waits.
-        run.onStart = {
-            // Unbuffered, ahead of the buffered `print`s that end the wait.
-            FileHandle.standardOutput.write(Data((WaitScreen.startLine(code: code, owner: owner, palette: palette) + "\n").utf8))
-        }
-        let (ending, waited) = await run.wait(for: code)
-        for line in WaitScreen.lines(ending, code: code, owner: owner, waited: waited, palette: palette) {
-            print(line)
-        }
-        if ending.exitCode != 0 { throw ExitCode(ending.exitCode) }
-    }
-
-    /// The passwd full name of the account running rv (gecos), if any.
-    private static func accountFullName() -> String? {
-        guard let entry = getpwuid(getuid()), let gecos = entry.pointee.pw_gecos else { return nil }
-        return String(cString: gecos)
+        try CommandContext.fail(NoCodes.line + "\n", exitCode: 1)
     }
 }
 

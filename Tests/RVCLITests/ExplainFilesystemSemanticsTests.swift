@@ -63,7 +63,7 @@ struct ExplainFilesystemSemanticsTests {
             encoding: .utf8
         )
         let result = try await CommandRun.run(
-            kind: .explain,
+            kind: .explainAll,
             command: "echo leaked > ~/.ssh/config",
             probe: ThemeProbe(
                 stdinIsTTY: true,
@@ -112,7 +112,7 @@ struct ExplainFilesystemSemanticsTests {
 
 private func explain(_ command: String, cwd: URL) async throws -> CLIResult {
     try await CommandRun.run(
-        kind: .explain,
+        kind: .explainAll,
         command: command,
         probe: ThemeProbe(
             stdinIsTTY: true,

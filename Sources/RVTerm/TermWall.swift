@@ -15,10 +15,13 @@ public struct TermWallLine: Equatable, Sendable {
     public enum Verdict: Equatable, Sendable {
         /// ✓ It went through.
         case ran
-        /// ◐ It went through, and rv would stop it once it enforces.
+        /// ◐ It went through, and rv logged it (keeping a way back where it can).
         case wouldStop
         /// ✕ rv stopped it.
         case stopped
+        /// ✕ It didn't go through, and not on a rule of rv's: a sign-in at
+        /// rv's proxy or the connection itself failed. Never "stopped".
+        case failed
     }
 
     /// The runtime it belongs to, else its workspace session (an upload
@@ -57,11 +60,22 @@ public struct TermWallLine: Equatable, Sendable {
 
 /// Audit events, read as wall lines. Only rows rv wrote for a contained
 /// runtime or workspace count; a host agent's rows stay in Stream. An
-/// egress denial names neither (rv's denial log has no ids): the ledger
-/// credits it to the one box running then, or to none.
+/// egress denial names neither (rv's denial log has no ids): it is kept
+/// under no box, never guessed onto one.
 public enum TermWall {
     /// The secret rv's GitHub relay uses for `gh` in the box.
     public static let githubSecret = "RV_GH_GITHUB"
+
+    /// What went wrong, in words, for a proxy denial that is no rule of
+    /// rv's (`egress-denials.jsonl` reasons); nil for a stop.
+    static func failure(_ reason: String?) -> String? {
+        switch reason {
+        case "dns-failed": "couldn't find"
+        case "dial-failed": "couldn't connect to"
+        case "malformed", "header-too-large": "sent a request rv's proxy couldn't read, to"
+        default: nil
+        }
+    }
 
     public static func line(_ event: AuditEvent) -> TermWallLine? {
         let owner = (event.runtime ?? event.workspace ?? "").lowercased()
@@ -78,11 +92,19 @@ public enum TermWall {
             return TermWallLine(owner: runtime, time: event.time, kind: .net, subject: subject,
                                 detail: "first call", foldKey: "net:\(subject)")
         case .egressDenied:
+            // A refused login is read by `TermRunLedger`, which tells git's
+            // login-less first request apart from a login refused.
+            if event.reason == "denied-credential" { return nil }
+            // A failed connection is not rv stopping anything.
+            if let failure = failure(event.reason) {
+                return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .failed, subject: subject,
+                                    note: failure, foldKey: "failed:\(subject)")
+            }
             return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .stopped, subject: subject,
                                 note: "stopped")
         case .egressObserved:
             return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .wouldStop, subject: subject,
-                                note: "would stop", foldKey: "observed:\(subject)")
+                                note: "logged", foldKey: "observed:\(subject)")
         case .egressUpload:
             guard denied else { return nil }
             return TermWallLine(owner: runtime, time: event.time, kind: .upload, verdict: .stopped, subject: subject,
@@ -100,8 +122,10 @@ public enum TermWall {
                                     detail: denied ? nil : status, foldKey: denied ? nil : "gh:\(method) \(path)")
             }
             let upstream = event.detail["upstream"].map { "→ \(TermText.clean($0))" }
+            // The gateway names a placeholder it couldn't match "unknown".
+            let key = event.subject == "unknown" ? "a key rv doesn't hold" : subject
             return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: denied ? .stopped : .ran,
-                                subject: subject, note: denied ? "refused" : upstream,
+                                subject: key, note: denied ? "refused" : upstream,
                                 detail: denied ? nil : status, foldKey: denied ? nil : "key:\(subject)")
         case .secretMisuse:
             return TermWallLine(owner: runtime, time: event.time, kind: .key, verdict: .stopped, subject: subject,

@@ -169,7 +169,7 @@ struct HostSpendRemovedTests {
             JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
         )
         #expect(json["decision"] as? String == "deny")
-        #expect(allowOnceUnlockCode(in: wire.stdout) == nil)
+        #expect(wire.stdout.contains("rv unlock") == false)
         #expect((await AllowOnceStore(baseDirectory: directory).list(now: now)).isEmpty)
     }
 
@@ -193,7 +193,7 @@ struct HostSpendRemovedTests {
             JSONSerialization.jsonObject(with: Data(wire.stdout.utf8)) as? [String: Any]
         )
         #expect(json["decision"] as? String == "deny")
-        #expect(allowOnceUnlockCode(in: wire.stdout) == nil)
+        #expect(wire.stdout.contains("rv unlock") == false)
         #expect(json["next"] == nil)
     }
 }

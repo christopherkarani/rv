@@ -19,13 +19,17 @@ public struct TermMark: Equatable, Hashable, Sendable {
     /// The hook host (`claude-code`, `codex`, ...); nil for a terminal.
     public var agent: String?
     public var path: String?
+    /// Guarding would have asked rather than stopped (`would_be: ask`).
+    /// Under guard that is a command rv ran after keeping a copy.
+    public var wouldAsk = false
 
-    public init(time: Date, verdict: TermVerdict, rule: String, agent: String? = nil, path: String? = nil) {
+    public init(time: Date, verdict: TermVerdict, rule: String, agent: String? = nil, path: String? = nil, wouldAsk: Bool = false) {
         self.time = time
         self.verdict = verdict
         self.rule = rule
         self.agent = agent
         self.path = path
+        self.wouldAsk = wouldAsk
     }
 
     /// The mark for a `command.observed` or `command.denied` event; nil
@@ -41,7 +45,8 @@ public struct TermMark: Equatable, Hashable, Sendable {
         } else {
             return nil
         }
-        self.init(time: event.time, verdict: verdict, rule: event.subject, agent: event.agent, path: event.detail["path"])
+        self.init(time: event.time, verdict: verdict, rule: event.subject, agent: event.agent, path: event.detail["path"],
+                  wouldAsk: verdict == .watched && event.detail["would_be"] == "ask")
     }
 }
 
@@ -71,6 +76,9 @@ public struct TermTally: Equatable, Sendable {
     public private(set) var dayStart: Date
     public private(set) var watchedToday = 0
     public private(set) var stoppedToday = 0
+    /// Of `watchedToday`, the ones guarding would have asked about: under
+    /// guard rv ran them after keeping a copy.
+    public private(set) var askedToday = 0
     public private(set) var secretMisuseToday = 0
     public private(set) var egressDeniedToday = 0
     /// Every watched and stopped mark of the last week, oldest first.
@@ -97,7 +105,9 @@ public struct TermTally: Equatable, Sendable {
             if let mark = TermMark(event) {
                 if today {
                     switch mark.verdict {
-                    case .watched: watchedToday += 1
+                    case .watched:
+                        watchedToday += 1
+                        if mark.wouldAsk { askedToday += 1 }
                     case .stopped: stoppedToday += 1
                     }
                 }
@@ -170,6 +180,7 @@ public struct TermTally: Equatable, Sendable {
         let marks = week.filter { $0.time >= start && $0.time < dayEnd }
         watchedToday = marks.filter { $0.verdict == .watched }.count
         stoppedToday = marks.filter { $0.verdict == .stopped }.count
+        askedToday = marks.filter { $0.verdict == .watched && $0.wouldAsk }.count
         secretMisuseToday = 0
         egressDeniedToday = 0
     }

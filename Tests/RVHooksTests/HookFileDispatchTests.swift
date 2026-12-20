@@ -88,7 +88,7 @@ private final class EvaluateProbe: Sendable {
     #expect(probe.files.isEmpty)
     #expect(wire.exitCode == 0)
     #expect(wire.stdout.contains("permissionDecision\":\"deny\""))
-    #expect(wire.stdout.contains("(rv.hook/no-command)"))
+    #expect(wire.stdout.contains("the request carried no command"))
 }
 
 @Test func hookDispatch_omittedEvaluateFileFailClosesIncomplete() async {
@@ -104,7 +104,7 @@ private final class EvaluateProbe: Sendable {
     #expect(probe.commands.isEmpty)
     #expect(probe.files.isEmpty)
     #expect(wire.stdout.contains(indeterminateStopWhy(.corePacksUnavailable)))
-    #expect(wire.stdout.contains("(rv.indeterminate/corePacksUnavailable)"))
+    #expect(wire.stdout.contains("rv.indeterminate") == false)
 }
 
 @Test func hookDispatch_shellResetHardStillEvaluates() async {

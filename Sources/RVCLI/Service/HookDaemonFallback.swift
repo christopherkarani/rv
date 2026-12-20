@@ -71,15 +71,15 @@ enum HookDaemonFallback {
         }
     }
 
-    /// Why, in under ten words; the C client prints the same.
+    /// Why, in plain words: the card's headline; the C client prints the same.
     static func why(for failure: HookDaemonFailure) -> String {
         switch failure {
-        case .unreachable: "rv's daemon was down, so this command was stopped."
-        case .timeout: "rv's daemon was slow, so this command was stopped."
-        case .untrusted: "rv's daemon failed its identity check"
-        case .protocol: "rv's daemon sent a reply rv cannot read"
-        case .connection: "rv lost its daemon before a verdict"
-        case .stopped: "rvd stopped or crashed after it last ran"
+        case .unreachable: "rv wasn't running, so nothing ran"
+        case .timeout: "rv was too slow to answer, so nothing ran"
+        case .untrusted: "rv's background service failed its identity check"
+        case .protocol: "rv's background service sent a reply rv can't read"
+        case .connection: "rv lost its connection before it answered"
+        case .stopped: "rv's background service stopped or crashed"
         }
     }
 
@@ -105,16 +105,16 @@ enum HookDaemonFallback {
         }
     }
 
-    /// The stop for `failure`, in the shape every stop has (B1): no command
-    /// (the hook never read one), the rule id, why, and the owner's step.
+    /// The stop for `failure`, in the card's shape: no command (the hook
+    /// never read one), why, and the agent's step (retry once for a down or
+    /// slow rvd, else the owner's fix). The rule id rides only in JSON.
     static func notice(for failure: HookDaemonFailure, owner: OwnerName) -> StopNotice {
-        StopNotice(
-            subject: nil,
-            rule: rule(for: failure),
-            why: why(for: failure),
-            who: ownerRunsLine(fix(for: failure), owner: owner),
-            again: again(for: failure)
-        )
+        let fix = fix(for: failure)
+        let who = again(for: failure).map { "\($0) If it stops again, ask \(owner.spoken) to run  \(fix)." }
+            ?? ownerRunsLine(fix, owner: owner)
+        return StopNotice(
+            subject: nil, rule: rule(for: failure), why: why(for: failure), who: who,
+            you: ownerRunsYouLine(fix))
     }
 
     /// The stop text for `failure`.
@@ -212,7 +212,7 @@ enum HookDaemonFallback {
     }
 
     private static func deny(host: HookHost, message: String) -> HookWire {
-        productionHostCodec(host).encodeDeny(reason: message, rule: nil, next: .none)
+        productionHostCodec(host).encodeDeny(reason: message, rule: nil)
     }
 
     private static func ask(host: HookHost, message: String) -> HookWire? {
