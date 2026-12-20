@@ -80,7 +80,8 @@ public enum WorkspaceTerminalSession {
         interrupted: () -> Bool = { false },
         closesOnInterrupt: Bool = false,
         onFirstOutput: (_ wait: (Double) -> Void) -> Void = { _ in },
-        onStartNote: ((String) -> Void)? = nil
+        onStartNote: ((String) -> Void)? = nil,
+        readyAtAgentStart: Bool = false
     ) throws(WorkspaceTerminalSessionFailure) -> WorkspaceTerminalOutcome {
         var restorer: LocalTerminalRestorer?
         var bridge: TerminalStdinBridge?
@@ -145,11 +146,17 @@ public enum WorkspaceTerminalSession {
         pump = out
         // The runtime's bytes as the terminal gets them: the box helper's
         // start lines and Claude's resume lines taken out.
+        // The box helper said the agent starts: with `readyAtAgentStart`
+        // that counts as its first output (a print run draws nothing until
+        // it is done). The note is the helper's, never shown.
+        var agentStarted = false
         func shown(_ bytes: Data) -> Data {
             var bytes = bytes
             if let onStartNote, notes.passing == false {
                 let taken = notes.take(bytes)
-                taken.notes.forEach(onStartNote)
+                for note in taken.notes {
+                    if note == BoxSeatLines.agentStarting { agentStarted = readyAtAgentStart } else { onStartNote(note) }
+                }
                 bytes = taken.output
             }
             return resumeHint?.pass(bytes) ?? bytes
@@ -208,7 +215,7 @@ public enum WorkspaceTerminalSession {
                     _ = drainHint()
                     return .inputEnded
                 }
-                if firstOutput, shownBytes.isEmpty == false {
+                if firstOutput, shownBytes.isEmpty == false || agentStarted {
                     // The agent's first screen waits behind whatever the
                     // caller draws first (rv's Ready line).
                     firstOutput = false

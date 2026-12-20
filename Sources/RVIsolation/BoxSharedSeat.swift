@@ -276,6 +276,11 @@ package enum BoxSeatLines {
         return BoxAgentSeat.isSeatBranch(String(branch)) ? String(branch) : nil
     }
 
+    /// The run's note as the guest command starts (terminal runs only).
+    /// A run that prints nothing until it is done (`pi -p`) is Ready at
+    /// this note rather than at its first output.
+    package static let agentStarting = "agent starting"
+
     /// Lines the run prints as they are, without its own prefix.
     package static func isStartLine(_ line: String) -> Bool { line.hasPrefix("joined · ") }
 }

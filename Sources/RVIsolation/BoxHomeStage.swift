@@ -17,6 +17,9 @@ package enum BoxHomeStage {
     package static let guestDirectory = "/run/rv/home-stage"
     package static let ownedFolder = "owned"
     package static let copiedFolder = "copied"
+    /// `rv-stand-in`, base64url: the signature segment of rv's stand-in
+    /// Codex tokens (``CodexChatGPTLogin``), which no real token carries.
+    package static let codexStandInSignature = "cnYtc3RhbmQtaW4"
 
     /// 16...64 lowercase hex digits, safe as one folder name.
     package static func isToken(_ token: String) -> Bool {
@@ -73,7 +76,7 @@ package enum BoxHomeStage {
         drop "$home/.config/opencode/service.json"
         auth="$home/.codex/auth.json"
         if [ ! -e "$stage/owned/.codex/auth.json" ] && [ -f "$auth" ] && [ ! -L "$auth" ] && unlinked "$auth" \
-            && grep -q '\#(CodexChatGPTLogin.placeholderSignature)' "$auth"; then rm -f "$auth"; fi
+            && grep -q '\#(codexStandInSignature)' "$auth"; then rm -f "$auth"; fi
         exit 0
         """#
 
