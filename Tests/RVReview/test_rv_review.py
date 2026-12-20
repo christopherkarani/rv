@@ -285,7 +285,11 @@ class Flow(Box):
         self.write("app.py", "def add(a, b):\n    return a * b\n")
         answer = self.stop(stop_hook_active=True)
         self.assertNotIn("decision", answer)
-        self.assertIn("\u25d0 1 left for you \u00b7 still wrong (app.py:2)", answer["systemMessage"])
+        self.assertRegex(answer["systemMessage"], r"^rv review \u25d0 1 left for you \u00b7 \d+s\n"
+                                                  r"  1 app\.py:2 \u00b7 bug \u00b7 high \u00b7 still wrong$")
+        # The fix round is told to look only at the fix.
+        self.assertIn("Review only what this fix changed", self.prompt(2))
+        self.assertNotIn("Review only what this fix changed", self.prompt(1))
 
     def test_agent_that_fixes_nothing_ends_the_round_and_says_so(self):
         self.hook("start")
@@ -293,14 +297,16 @@ class Flow(Box):
         self.answer(envelope([{"file": "app.py", "line": 1, "kind": "bug", "severity": "medium", "title": "t"}]))
         self.assertEqual(self.stop()["decision"], "block")
         answer = self.stop(stop_hook_active=True)
-        self.assertEqual(answer["systemMessage"], "rv review \u25d0 1 handed back, nothing changed \u00b7 rv log last")
+        self.assertEqual(answer["systemMessage"], "rv review \u25d0 1 handed back, nothing changed \u00b7 still there:\n"
+                                                  "  1 app.py:1 \u00b7 bug \u00b7 medium \u00b7 t")
         self.assertEqual(self.calls(), 1)
 
     def test_low_findings_do_not_block(self):
         self.hook("start")
         self.write("app.py", "z = 3\n")
         self.answer(envelope([{"file": "app.py", "line": 1, "kind": "other", "severity": "low", "title": "meh"}]))
-        self.assertIn("\u2713 nothing to fix", self.stop()["systemMessage"])
+        self.assertRegex(self.stop()["systemMessage"], r"^rv review \u2713 nothing to fix \u00b7 1 file \u00b7 1 small note "
+                                                       r"\u00b7 \d+s\n  1 app\.py:1 \u00b7 other \u00b7 low \u00b7 meh$")
 
     def test_stop_hook_active_from_elsewhere_is_left_alone(self):
         self.hook("start")

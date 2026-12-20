@@ -50,6 +50,16 @@ struct BoxEndRenderTests {
         #expect(text.contains("landed in ~/rv_test · box stopped\n"))
     }
 
+    @Test("rv's review rules are held as rules, not as something that runs")
+    func heldReviewRules() {
+        let text = BoxEndRender.receipt(.init(
+            agent: "claude", record: Self.record(files: 2, held: [".rv/review.md"], yours: []),
+            place: "~/rv_test", tokens: nil, memoryMiB: nil, resume: nil), ink: Self.ink)
+        #expect(text.contains("◐ .rv/review.md would change what rv review checks · held in rv's trash"))
+        #expect(BoxEndRender.heldWhat(".rv/review.md") == "would change what rv review checks")
+        #expect(BoxEndRender.heldWhat(".envrc") == "would run on your Mac")
+    }
+
     @Test("another agent still in the box: named, with its terminal and time")
     func stillHere() {
         let text = BoxEndRender.stillHere(
