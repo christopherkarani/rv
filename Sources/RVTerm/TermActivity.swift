@@ -213,6 +213,15 @@ public enum TermReasons {
         return plain(pattern)
     }
 
+    /// The short words for `row` when rv has them, nil when they would
+    /// only be its rule id spelled out.
+    public static func known(for row: TermRow) -> String? {
+        let words = words(for: row)
+        let rule = row.rule ?? ""
+        let id = String(rule.split(whereSeparator: { $0 == ":" || $0 == "/" }).last ?? "")
+        return row.run == nil && !id.isEmpty && words == plain(id) ? nil : words
+    }
+
     /// A rule id as words: `cloud-cli-delete` and `cloudCliDelete` both
     /// read "cloud cli delete", never as an id.
     static func plain(_ id: String) -> String {

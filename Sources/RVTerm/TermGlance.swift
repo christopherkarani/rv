@@ -222,7 +222,10 @@ enum TermGlance {
             right.append(TermSpan(TermScreen.pad(commands > 0 ? "\(commands) cmds" : "", 10), .mute))
             right.append(TermSpan(TermScreen.pad("✕ \(run.stops)", 6), run.stops > 0 ? .stop : .ghost))
         }
-        right.append(TermSpan(TermScreen.pad(outcome(run), 17), run.endedOnError != nil ? .stop : .mute))
+        // Right-aligned, so the list ends on the same edge as the cards.
+        let words = outcome(run)
+        right.append(TermSpan(String(repeating: " ", count: max(0, 17 - words.count)) + words,
+                              run.endedOnError != nil ? .stop : .mute))
         var left = [TermSpan(selected ? "› " : "  ", .fg, bold: true), TermSpan(TermScreen.pad(number.map(String.init) ?? "", 5), .mute),
                     TermSpan(TermScreen.pad(run.facts.agent, 10), selected ? .fg : .soft, bold: selected),
                     TermSpan(TermScreen.pad(TermScreen.fit(place(run), 14), 15), .soft)]

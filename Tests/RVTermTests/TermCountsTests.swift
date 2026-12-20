@@ -84,6 +84,24 @@ struct TermCountsTests {
         #expect(lines.contains { $0.contains("git reset --hard HEAD~3") && $0.contains("rewriting git history") })
     }
 
+    /// At 80 columns Stream's tally keeps its words, like Glance's.
+    @Test func narrowStreamTallyKeepsItsWords() {
+        var state = TermScreenTests.watchingDay()
+        let glance = TermScreenTests.text(state)
+        state.navigation.open(.stream)
+        let stream = TermScreenTests.text(state)
+        #expect(stream[2] == "   Today   3 commands  ·  ✕ 0 stopped  ·  ◐ 1 would stop")
+        #expect(glance.contains { $0 == stream[2] })
+    }
+
+    /// A running run's page names the turn it is on, as its card does.
+    @Test func aLiveRunPageShowsTheCurrentPrompt() {
+        var state = TermStepsTests.liveRun()
+        state.open(run: TermRunID.short(TermRunTests.runtime))
+        let page = TermRunTests.text(state, width: 132, height: 34)
+        #expect(page[4].contains("\u{201C}now wire it to the API\u{201D}"))
+    }
+
     /// A long reason ends at a word, never mid-word.
     @Test func reasonsAreCutAtAWord() {
         #expect(TermScreen.fitWords("a path rv could not resolve", 22) == "a path rv could not…")

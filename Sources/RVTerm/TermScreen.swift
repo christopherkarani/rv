@@ -216,7 +216,11 @@ public enum TermScreen {
     ///        ▎   Safer  …
     static func stream(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int, calendar: Calendar) {
         let width = canvas.width
-        let showing = state.stopsOnly ? "showing stops only" : state.boxOnly ? "showing boxes only" : "showing everything"
+        // Narrow, the tally gets the room: "showing everything" goes, the
+        // filters say just what they keep.
+        let narrow = width < 110
+        let showing = state.stopsOnly ? (narrow ? "stops only" : "showing stops only")
+            : state.boxOnly ? (narrow ? "boxes only" : "showing boxes only") : narrow ? "" : "showing everything"
         canvas.segs(3, top, TermRunScreen.aligned([TermSpan(todayLabel, .mute)] + state.today.spans(fitting: width - 6 - todayLabel.count - showing.count - 2),
                                                    right: [TermSpan(showing, .ghost)], width: width - 6), limit: width - 6)
         let list = state.streamRows
@@ -273,9 +277,14 @@ public enum TermScreen {
         // it failed in the box, which a red ✕ alone would read as a stop.
         // Narrow, the reason (or a failed box command's exit code) takes
         // the place column: why matters more than where.
-        var right = [!wide && why != nil ? TermSpan(pad(fitWords(why?.0 ?? "", 22), 22), why?.1 ?? .ghost)
+        // The column takes rv's own short words first ("rewriting git
+        // history"): a card's sentence cut short loses its point, and the
+        // whole sentence is on the card when the row is picked.
+        let short: String? = if row.event == .ran || row.copied || row.failed { why?.0 } else { TermReasons.known(for: row) ?? why?.0 }
+        let reason = fitWords(short ?? "", 24)
+        var right = [!wide && why != nil ? TermSpan(pad(reason, max(15, reason.count + 1)), why?.1 ?? .ghost)
                                          : TermSpan(pad(fit(place, 14), 15), .ghost)]
-        if wide { right.append(TermSpan(pad(fitWords(why?.0 ?? "", 30), 30), why?.1 ?? .ghost)) }
+        if wide { right.append(TermSpan(pad(fitWords(short ?? "", 30), 30), why?.1 ?? .ghost)) }
         let left = [TermSpan(selected ? " › " : "   ", .fg, bold: true),
                     TermSpan(clock(row.time, calendar: calendar, seconds: true) + "  ", .ghost), mark, TermSpan("  "),
                     TermSpan(pad(fit(who, 13), 14), .mute)]
