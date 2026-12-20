@@ -137,7 +137,10 @@ extension TermStepsTests {
         #expect(page.allSatisfy { $0.count <= width })
         #expect(page.contains { $0.contains("\"now wire it to the API\"") })
         #expect(page.contains { $0.contains("npm test -- settings") && $0.contains("exit 1") })
-        #expect(page.contains { $0.contains("OPENROUTER_API_KEY") && $0.contains("wall") })
+        // The key the box was refused, in the turn and under Left the box.
+        #expect(page.contains { $0.contains("key") && $0.contains("OPENROUTER_API_KEY") && $0.contains("✕ refused") })
+        #expect(page.contains { $0.contains("Left the box") })
+        #expect(page.contains { $0.contains("✕ tried to use OPENROUTER_API_KEY") && $0.hasSuffix("stopped") })
         #expect(page.contains { $0.contains("pi is running npm run build") })
     }
 

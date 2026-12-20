@@ -88,7 +88,7 @@ extension TermRunScreen {
             let word = steps.allSatisfy { $0.kind == .search } ? "find" : "read"
             return [pad, clock(steps[0].time), kind(word, .mute), TermSpan(TermScreen.fit(count + shown, width - indent - 18), .mute)]
         case .wall(let line):
-            var note = "wall · " + (line.verdict == .stopped ? (line.note ?? "stopped") : line.verdict == .wouldStop ? "would stop" : "allowed")
+            var note = line.verdict == .stopped ? "✕ " + (line.note ?? "stopped") : line.verdict == .wouldStop ? "◐ would stop" : "left the box"
             if line.count > 1 { note += "   ×\(line.count)" }
             let noteInk: TermInk = line.verdict == .stopped ? .stop : line.verdict == .wouldStop ? .watch : .mute
             let left = [pad, clock(line.time), kind(line.kind.rawValue, .mute),
@@ -147,8 +147,8 @@ extension TermRunScreen {
             head.append(turnHeader(turns[index], number: index + 1, open: false, run: run, state: state, width: width))
         }
         let open = turnHeader(turns[last], number: last + 1, open: true, run: run, state: state, width: width)
-        let lines = items(turns[last], next: nil, run: run, state: state)
-            .map { itemLine($0, run: run, state: state, width: width) }
+        let found = items(turns[last], next: nil, run: run, state: state)
+        let lines = found.map { itemLine($0, run: run, state: state, width: width) }
         // Folded turns give way first (three kept, the newest), then the
         // open turn's oldest lines.
         let space = max(2, room)
@@ -166,25 +166,30 @@ extension TermRunScreen {
         }
         out.append(open)
         if lines.count > lineRoom, lineRoom > 1 {
-            out.append([TermSpan("    … \(lines.count - lineRoom + 1) earlier \(lines.count - lineRoom + 1 == 1 ? "line" : "lines")", .ghost)])
-            out += lines.suffix(lineRoom - 1)
+            let kept = keptLines(found, room: lineRoom - 1)
+            let hidden = lines.count - kept.count
+            out.append([TermSpan("    … \(hidden) more \(hidden == 1 ? "line" : "lines")", .ghost)])
+            out += kept.map { lines[$0] }
         } else {
             out += lines.suffix(lineRoom)
         }
         return out
     }
 
-    /// `14 commands · 5 files edited · 1 stopped at the wall`.
-    static func stepStats(_ run: TermRun) -> [TermSpan] {
-        let totals = run.stepTotals
-        var parts = [totals.commands == 1 ? "1 command" : "\(totals.commands) commands"]
-        if totals.failed > 0 { parts[0] += " (\(totals.failed) failed)" }
-        parts.append(totals.files == 1 ? "1 file edited" : "\(totals.files) files edited")
-        var out = [TermSpan(parts.joined(separator: " · "), .mute)]
-        if run.stops > 0 {
-            out += [TermSpan(" · ", .mute), TermSpan("\(run.stops) stopped at the wall", .stop, bold: true)]
+    /// Which of a turn's lines to keep when they don't all fit: the newest,
+    /// but never at the cost of a failed command or a stop, which stay.
+    static func keptLines(_ found: [TermRunScreen.StepItem], room: Int) -> [Int] {
+        func alarm(_ item: TermRunScreen.StepItem) -> Bool {
+            switch item {
+            case .reads: false
+            case .wall(let line): line.verdict == .stopped
+            case .step(let step): step.ok == false
+            }
         }
-        return out
+        let newestFirst = Array(found.indices.reversed())
+        var kept = Array(newestFirst.filter { alarm(found[$0]) }.prefix(room))
+        for index in newestFirst where kept.count < room && !kept.contains(index) { kept.append(index) }
+        return kept.sorted()
     }
 
     /// The live run's verb: `running npm run build`, `editing src/a.ts`.

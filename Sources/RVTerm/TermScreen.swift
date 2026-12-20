@@ -160,6 +160,8 @@ public enum TermScreen {
         TermGlance.draw(&canvas, state, top: top, room: room)
     }
 
+    static let todayLabel = "Today   "
+
     /// Glance's headline and the line under it.
     static func sentence(_ state: TermState, width: Int) -> (head: [TermSpan], sub: [TermSpan]) {
         let risk = state.recentRisk(within: TermState.recentRiskWindow)
@@ -174,7 +176,7 @@ public enum TermScreen {
                 : [TermSpan("◐ ", .watch, bold: true), TermSpan("rv would have stopped \(risk.agent).", .fg, bold: true)]
             return (head, [TermSpan(fit(risk.display, width - 24), .soft), TermSpan("   ⏎ why", .go)])
         }
-        let sub = [TermSpan("Today   ", .mute)] + state.today.spans()
+        let sub = [TermSpan(todayLabel, .mute)] + state.today.spans()
         let groups = state.glanceGroups
         let running = groups.live
         if let first = running.first {
@@ -212,7 +214,7 @@ public enum TermScreen {
     static func stream(_ canvas: inout TermCanvas, _ state: TermState, top: Int, room: Int, calendar: Calendar) {
         let width = canvas.width
         let showing = state.stopsOnly ? "showing stops only" : state.boxOnly ? "showing boxes only" : "showing everything"
-        canvas.segs(3, top, TermRunScreen.aligned([TermSpan("Today   ", .mute)] + state.today.spans(),
+        canvas.segs(3, top, TermRunScreen.aligned([TermSpan(todayLabel, .mute)] + state.today.spans(),
                                                    right: [TermSpan(showing, .ghost)], width: width - 6), limit: width - 6)
         let list = state.streamRows
         guard !list.isEmpty else {
@@ -264,7 +266,9 @@ public enum TermScreen {
         } else {
             nil
         }
-        var right = [TermSpan(pad(fit(place, 14), 15), .ghost)]
+        // Narrow, a failed box command keeps its exit code over its place:
+        // it failed in the box, which a red ✕ alone would read as a stop.
+        var right = [!wide && row.failed ? TermSpan(pad(why?.0 ?? "", 15), .stop) : TermSpan(pad(fit(place, 14), 15), .ghost)]
         if wide { right.append(TermSpan(pad(fit(why?.0 ?? "", 30), 30), why?.1 ?? .ghost)) }
         let left = [TermSpan(selected ? " › " : "   ", .fg, bold: true),
                     TermSpan(clock(row.time, calendar: calendar, seconds: true) + "  ", .ghost), mark, TermSpan("  "),

@@ -30,25 +30,30 @@ struct TermGlanceTests {
         #expect(groups.earlier.map(\.id).contains("0a3c9"))
     }
 
-    @Test func wideGlanceSplitsWithTheLiveWallOnTheRight() {
+    /// Glance has no side pane: the live run is a card with its newest
+    /// steps, and finished runs are one numbered line each, newest first.
+    @Test func wideGlanceShowsALiveCardAndEarlierRunsAsLines() {
         let lines = TermRunTests.text(Self.withStranded(), width: 132, height: 30)
         #expect(lines.allSatisfy { $0.count <= 132 })
-        #expect(lines.contains { $0.hasPrefix("   Live") && $0.contains("│ run cc8a1  claude · ~/code/app · micro-VM") })
-        #expect(lines.contains { $0.contains("› ⠋ claude  ~/code/app") && $0.contains("12m 04s │") })
-        #expect(lines.contains { $0.contains("Never finished  1") })
-        #expect(lines.contains { $0.contains("○ claude  ~/code/site") })
-        #expect(lines.contains { $0.contains("│ ▾ ⠋ turn 4  working · 4 files so far") })
-        #expect(lines.contains { $0.contains("│   07:58:00  gh    GET /repos/a/b/pulls/731") })
-        #expect(lines.contains { $0.contains("│ Home      rv box done  when it finishes") })
+        #expect(!lines.contains { $0.contains("│") })
+        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Working" })
+        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app") && $0.contains("turn 4") && $0.hasSuffix("12m 04s  ·  ✕ 0") })
+        #expect(lines.contains { $0.contains("✓ GitHub GET /repos/a/b/pulls/731") })
+        #expect(lines.contains { $0.contains("✓ used OPENAI_API_KEY → api.openai.com") && $0.contains("×2") })
+        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Earlier today" })
+        #expect(lines.contains { $0.hasPrefix("   2    claude    site") && $0.contains("didn't finish") })
+        #expect(lines.contains { $0.hasPrefix("   3    claude    app") })
     }
 
-    @Test func pickingARunThatNeverCameHomeOffersToBringItHome() {
+    @Test func pickingARunThatNeverCameHomeOffersToLandIt() {
         var state = Self.withStranded()
         _ = state.press(.down, width: 132)
         let lines = TermRunTests.text(state, width: 132, height: 30)
-        #expect(lines.contains { $0.contains("│ run 0b3c9  claude · ~/code/site · never finished") && $0.hasSuffix("h bring home") })
-        #expect(lines.contains { $0.contains("│ Home      cd ~/code/site && rv box done") })
-        #expect(lines[29].contains("h bring home"))
+        // The picked run opens in place, with what its keys do.
+        #expect(lines.contains { $0.hasPrefix(" › 2    claude    site") && $0.contains("didn't finish") })
+        #expect(lines.contains { $0.contains("⏎ open run 2") && $0.contains("h land its files") })
+        #expect(lines[29].contains("h land its files"))
+        #expect(!lines.contains { $0.contains("bring home") || $0.contains("rv box done") || $0.contains("0b3c9") })
         // Off the owner's terminal, h shows the command to type.
         _ = state.press(.bringHome, width: 132)
         #expect(state.takeHome() == nil)
@@ -71,15 +76,18 @@ struct TermGlanceTests {
     @Test func narrowGlanceFoldsOldRunsToOneLine() {
         let lines = TermRunTests.text(Self.withStranded())
         #expect(lines.allSatisfy { $0.count <= 80 })
-        #expect(lines.contains { $0.contains("Never finished 1  ~/code/site 1h ago") && $0.hasSuffix("h bring home") })
-        #expect(lines.filter { $0.contains("╭") }.count == 1)
+        // 80 columns: the card keeps its steps; earlier runs drop the counts.
+        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app") && $0.hasSuffix("12m 04s") })
+        #expect(lines.contains { $0.hasPrefix("   2    claude    site") && $0.contains("06:01") && $0.contains("didn't finish") })
+        #expect(!lines.contains { $0.contains("╭") })
     }
 
     @Test func withRunsButNoneLiveTheSentenceSaysSo() {
         var state = Self.withStranded()
         state.runLedger.setTurns(runtime: TermRunTests.runtime, turns: nil, current: nil, reachable: false)
         let lines = TermRunTests.text(state)
-        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Nothing is running." })
+        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Nothing is running.  Nothing needs you." })
+        #expect(!lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Working" })
     }
 }
 
@@ -118,10 +126,11 @@ struct TermRunAccuracyTests {
         ], current: TermTurnNow(state: .busy, since: Self.now.addingTimeInterval(-60), files: 0, names: []))
         _ = state.press(.enter, width: 80)
         let page = TermRunTests.text(state)
-        #expect(page.contains { $0.contains("↺ turn 1  from earlier runs in this box · 4 files") })
-        // Turn 2 began when this run did, not when turn 1 ended two hours ago.
-        #expect(page.contains { $0.contains("✓ turn 2  1 file · index.html") && $0.contains("[2m 04s]") })
-        #expect(page.contains { $0.contains("turn 3  working") && $0.hasSuffix("1m 00s") })
+        #expect(page.contains { $0.contains("↺ 1 turn  from earlier runs in this box · 4 files") })
+        // This run counts its own turns from 1. Its first began when the
+        // run did, not when the box's turn ended two hours ago.
+        #expect(page.contains { $0.contains("✓ turn 1  1 file · index.html") && $0.contains("[2m 04s]") })
+        #expect(page.contains { $0.contains("turn 2  working") && $0.hasSuffix("1m 00s") })
         #expect(state.runs.first?.files == 1)
     }
 

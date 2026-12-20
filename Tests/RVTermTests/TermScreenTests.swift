@@ -41,11 +41,11 @@ struct TermScreenTests {
 
     @Test func theTopRowHasTheTabsTheModeAndTheTime() {
         let lines = Self.text(Self.watchingDay())
-        print(lines.joined(separator: "\n"))
-        #expect(lines[0].hasPrefix(" ◆ rv / this Mac"))
+        #expect(lines[0].hasPrefix(" ◆ rv     Glance"))
         #expect(lines[0].contains("Glance    Stream"))
         #expect(!lines[0].contains("Needs you"))
-        #expect(lines[0].hasSuffix("● rv on  08:00"))
+        #expect(lines[0].contains("◐ observe"))
+        #expect(lines[0].hasSuffix("● rv on   08:00"))
         #expect(lines[1].contains("━━━━━━"))
         #expect(lines.count == 24)
         #expect(lines.allSatisfy { $0.count <= 80 })
@@ -57,11 +57,14 @@ struct TermScreenTests {
         let headline = lines.first { $0.contains("Nothing needs you.") }
         #expect(headline?.trimmingCharacters(in: .whitespaces) == "Nothing needs you.")
         #expect(headline.map { $0.prefix(while: { $0 == " " }).count } == 3)
-        #expect(lines.contains { $0.contains("3 commands checked today  ·  1 ran with a way back") })
-        #expect(lines.contains { $0.hasPrefix("   Last 30 min   ··") && $0.hasSuffix("◐···•·  2 ran · 1 ◐ · 0 ✕") })
+        // One tally, labelled by its window; observe mode's would-stop is ◐.
+        #expect(lines.contains { $0 == "   Today   3 commands  ·  ✕ 0 stopped  ·  ◐ 1 would stop" })
+        #expect(lines.contains { $0.hasPrefix("   Last 30 minutes  ··") && $0.hasSuffix("3  ✕ 0  ◐ 1") })
         #expect(lines.contains { $0.contains("07:30") && $0.contains("07:45") && $0.hasSuffix("now") })
-        #expect(lines.contains { $0 == "   Way back      ◐ rewriting git history" })
-        #expect(lines.contains { $0.contains("latest 07:55  git reset --hard HEAD~3   w why") })
+        // The strip marks the minute of the would-stop above its bar.
+        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "◐" })
+        // Old words are gone.
+        #expect(!lines.contains { $0.contains("way back") || $0.contains("Way back") })
         // One posture (0.4.0): no start-guarding card, no G key.
         #expect(!lines.contains { $0.contains("Ready to guard") })
         #expect(lines[23].contains("space stream   ctrl-k everything   ? keys"))
@@ -70,7 +73,7 @@ struct TermScreenTests {
     @Test func thePulseIsOneDotPerMinuteAndReasonsAreWords() {
         var state = Self.watchingDay()
         let wide = Self.text(state, width: 132, height: 30)
-        #expect(wide.contains { $0.contains("· ◐ · · · • ·   2 ran · ◐ 1 way back · ✕ 0 stopped") })
+        #expect(wide.contains { $0.contains("Last 30 minutes  · ·") && $0.hasSuffix("3  ✕ 0  ◐ 1") })
         #expect(!wide.contains { $0.unicodeScalars.contains { (0x2800...0x28FF).contains($0.value) } })
         // A new would-stop lights up, then settles; w explains it.
         state.absorb(decisions: [Self.decision(-1, "cp a ~/elsewhere", rule: "builtin.action:out-of-repo-write")],
@@ -89,7 +92,9 @@ struct TermScreenTests {
     @Test func aQuietHalfHourSaysSo() {
         let state = TermState(now: Self.now, calendar: Self.calendar)
         let lines = Self.text(state)
-        #expect(!lines.contains { $0.contains("Last 30 min") } || lines.contains { $0.contains("Nothing risky in 30 minutes.") })
+        #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Nothing needs you." })
+        #expect(lines.contains { $0.contains("Last 30 minutes") && $0.hasSuffix("0  ✕ 0") })
+        #expect(!lines.contains { $0.contains("◐") })
     }
 
     /// No asks in the free product (plain stop, 18 Dec): no ask card, no
@@ -113,7 +118,8 @@ struct TermScreenTests {
         state.absorb(decisions: [Self.decision(-3, "rm -rf build")], now: Self.now, calendar: Self.calendar)
         state.absorb(audit: [Self.observed(-3, "core.filesystem:rm-rf")], now: Self.now, calendar: Self.calendar)
         let lines = Self.text(state)
-        #expect(lines.contains { $0.contains("◐ rv kept a way back, then let claude run it.") })
+        // Observe mode: rv would have stopped it, and says so.
+        #expect(lines.contains { $0.contains("◐ rv would have stopped claude.") })
         #expect(lines.contains { $0.contains("rm -rf build   ⏎ why") })
         #expect(state.rows.map(\.event) == [.wouldStop])
         #expect(state.rows.first?.rule == "core.filesystem:rm-rf")
@@ -122,8 +128,8 @@ struct TermScreenTests {
         #expect(pressed96)
         #expect(why.sheet == .why(rowID: state.rows[0].id))
         let sheet = Self.text(why)
-        #expect(sheet.contains { $0.contains("◐ Ran, with a way back") })
-        #expect(sheet.contains { $0.contains("rv undo  brings it back") })
+        #expect(sheet.contains { $0.contains("◐ Would stop · deleting files") })
+        #expect(sheet.contains { $0.contains("observe mode let it run") })
         // The rule id stays in rv why and rv log.
         #expect(!sheet.contains { $0.contains("core.filesystem:rm-rf") })
     }
@@ -160,22 +166,23 @@ struct TermScreenTests {
         }
         state.navigation.open(.stream)
         var lines = Self.text(state, width: 110, height: 24)
-        print(lines.joined(separator: "\n"))
-        #expect(lines[2] == " Today  ✓ 2 ran  ◐ 1 ran with a way back  ✕ 1 stopped")
-        #expect(lines[4] == "›  07:59  claude  ~/src/rv       ✕  git reset --hard origin/main")
-        #expect(lines[5] == "   07:59  claude  ~/src/rv       ✓  swift build")
-        #expect(lines[6] == "   07:55  claude  ~/src/rv       ◐  git reset --hard HEAD~3  · way back kept")
-        let card = lines.firstIndex { $0.contains("✕ Stopped · throws away changes you haven't committed") }
-        #expect(card != nil)
+        // The same tally as Glance's, with what the feed shows at the right.
+        #expect(lines[2].hasPrefix("   Today   4 commands  ·  ✕ 1 stopped  ·  ◐ 1 would stop"))
+        #expect(lines[2].hasSuffix("showing everything"))
+        #expect(lines[4].hasPrefix("  › 07:59:30  ✕  claude        git reset --hard origin/main"))
+        // The selected stop opens its card in place, edged in red.
+        let card = lines.firstIndex { $0.contains("▎ ✕ Stopped · throws away changes you haven't committed") }
+        #expect(card == 5)
         if let card {
-            #expect(lines[card - 1].allSatisfy { $0 == "─" })
-            #expect(lines[card + 1] == "     git reset --hard origin/main · claude · ~/src/rv · 07:59")
-            #expect(lines[card + 3] == "     Safer  git stash")
-            #expect(lines[card + 4] == "            sets them aside; git stash pop brings them back")
-            #expect(lines[card + 5] == "     You    meant it? run it yourself, in your terminal")
-            #expect(lines[card + 6].allSatisfy { $0 == "─" })
+            #expect(lines[card + 1].contains("▎   git reset --hard origin/main · claude · ~/src/rv · 07:59"))
+            #expect(lines[card + 2].contains("▎   Safer   git stash"))
+            #expect(lines[card + 3].contains("▎           sets them aside; git stash pop brings them back"))
+            #expect(lines[card + 4].contains("▎   You     meant it? run it yourself, in your terminal"))
+            #expect(lines[card + 5].hasPrefix("    07:59:00  ✓  claude        swift build"))
         }
-        #expect(lines[23].hasPrefix(" ↑↓ move   ⏎ why   f stops only   esc back"))
+        // A would-stop says why in plain words, never a rule id.
+        #expect(lines.contains { $0.contains("◐  claude        git reset --hard HEAD~3") && $0.hasSuffix("rewriting git history") })
+        #expect(lines[23].hasPrefix(" ↑↓ pick   ⏎ why   f stops only"))
         #expect(!lines.contains { $0.contains("core.git") })
         state.press(.filter, width: 110)
         #expect(state.streamRows.map(\.text) == ["git reset --hard origin/main"])

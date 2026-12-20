@@ -21,6 +21,8 @@ import Foundation
 enum TermGlance {
     /// Box runs that never finished, listed at most.
     static let strandedShown = 5
+    /// Finished runs listed at most; Glance shows as many as fit.
+    static let earlierShown = 10
     /// Steps a live card shows.
     static let cardSteps = 3
     /// Wide enough for the count columns on a run line.
@@ -34,6 +36,12 @@ enum TermGlance {
         canvas.segs(3, y, sentence.head, limit: width - 6)
         canvas.segs(3, y + 1, sentence.sub, limit: width - 6)
         y += 3
+        // The tally stays on Glance when the line under the headline is
+        // the command it names: one set of numbers, always in view.
+        if sentence.sub.first?.text != TermScreen.todayLabel {
+            canvas.segs(3, y - 1, [TermSpan(TermScreen.todayLabel, .mute)] + state.today.spans(), limit: width - 6)
+            y += 1
+        }
         let groups = state.glanceGroups
         let stripTop = bottom - TermActivity.height
         let listBottom = stripTop - 1
@@ -85,8 +93,11 @@ enum TermGlance {
         let width = canvas.width
         var lines = [cardHead(run, state: state, number: number, width: width - 4)]
         if full {
-            lines += cardSteps(run, state: state, width: width - 12).map { [TermSpan("      ")] + $0 }
-            lines.append([TermSpan("      ")] + nowLine(run, state: state, width: width - 12))
+            lines += cardSteps(run, state: state, width: width - 10).map { [TermSpan("      ")] + $0 }
+            // A command already spinning in the steps says what it's doing.
+            if !(run.isRunning && run.currentStep?.kind == .run) {
+                lines.append([TermSpan("      ")] + nowLine(run, state: state, width: width - 10))
+            }
         }
         var y = top
         for line in lines where y < bottom {
@@ -104,7 +115,8 @@ enum TermGlance {
         let prompt = run.stepTurns.last?.prompt
         var right = [TermSpan(TermRunScreen.duration(run.duration(now: state.now)), .mute)]
         if width >= wideWidth {
-            right += [TermSpan(" · \(run.stepTotals.commands) cmds", .mute), TermSpan("  ·  ", .ghost),
+            if run.stepTotals.commands > 0 { right.append(TermSpan(" · \(run.stepTotals.commands) cmds", .mute)) }
+            right += [TermSpan("  ·  ", .ghost),
                       TermSpan("✕ \(run.stops)", run.stops > 0 ? .stop : .ghost)]
             let would = run.lines.filter { $0.verdict == .wouldStop }.count
             if would > 0 { right += [TermSpan("  ◐ \(would)", .watch)] }
@@ -205,7 +217,8 @@ enum TermGlance {
         let wide = width >= wideWidth
         var right: [TermSpan] = [TermSpan(TermScreen.pad(when(run, state: state), 15), .mute)]
         if wide {
-            right.append(TermSpan(TermScreen.pad("\(run.stepTotals.commands) cmds", 10), .mute))
+            let commands = run.stepTotals.commands
+            right.append(TermSpan(TermScreen.pad(commands > 0 ? "\(commands) cmds" : "", 10), .mute))
             right.append(TermSpan(TermScreen.pad("✕ \(run.stops)", 6), run.stops > 0 ? .stop : .ghost))
         }
         right.append(TermSpan(TermScreen.pad(outcome(run), 17), run.endedOnError != nil ? .stop : .mute))
@@ -234,7 +247,13 @@ enum TermGlance {
     static func outcome(_ run: TermRun) -> String {
         if run.facts.stranded { return "didn't finish" }
         if run.endedOnError != nil { return "ended on an error" }
-        guard let landing = run.landing, landing.files > 0 else { return "nothing landed" }
+        guard let landing = run.landing else {
+            // No landing on record (an older box): say what changed, never
+            // that nothing landed.
+            let files = run.files
+            return files == 0 ? "nothing changed" : files == 1 ? "1 file changed" : "\(files) files changed"
+        }
+        guard landing.files > 0 else { return "nothing landed" }
         return landing.files == 1 ? "1 file landed" : "\(landing.files) files landed"
     }
 
@@ -289,7 +308,8 @@ public struct TermGlanceGroups: Equatable, Sendable {
     /// `TermGlance.strandedShown`.
     public var stranded: [TermRun]
     public var strandedTotal: Int
-    /// Finished runs from the last week, newest first, at most three.
+    /// Finished runs from the last week, newest first, at most
+    /// `TermGlance.earlierShown`.
     public var earlier: [TermRun]
 
     /// Finished runs, stranded or not, newest first: Glance lists them as

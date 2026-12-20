@@ -90,7 +90,7 @@ extension TermState {
     }
 
     /// Glance's runs: the live ones, the box runs that never finished this
-    /// week, then up to three finished ones from the week.
+    /// week, then up to `TermGlance.earlierShown` finished ones from the week.
     public var glanceGroups: TermGlanceGroups {
         let all = runs
         let week = all.filter { !$0.isRunning && now.timeIntervalSince($0.facts.started) <= TermTally.weekWindow }
@@ -101,7 +101,7 @@ extension TermState {
         let shown = week.filter { !closedRuns.contains($0.facts.runtime) }
         let stranded = shown.filter { $0.facts.stranded && !liveFolders.contains($0.facts.project) }
         return TermGlanceGroups(live: live, stranded: Array(stranded.prefix(TermGlance.strandedShown)),
-                                strandedTotal: stranded.count, earlier: Array(shown.filter { !$0.facts.stranded || liveFolders.contains($0.facts.project) }.prefix(3)))
+                                strandedTotal: stranded.count, earlier: Array(shown.filter { !$0.facts.stranded || liveFolders.contains($0.facts.project) }.prefix(TermGlance.earlierShown)))
     }
 
     /// What ↑↓ moves through on Glance, in order.

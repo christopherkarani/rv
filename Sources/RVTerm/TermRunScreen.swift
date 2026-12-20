@@ -24,16 +24,18 @@ public enum TermRunScreen {
         var out: [[TermSpan]] = []
         let filter = state.stopsOnly
         let earlier = run.earlierTurns
-        if let first = earlier.first, let last = earlier.last {
+        if !earlier.isEmpty {
+            // The box numbers turns across every run it held; this run
+            // counts its own from 1, so the earlier ones fold unnumbered.
             let files = earlier.reduce(0) { $0 + $1.files }
-            let which = earlier.count == 1 ? "turn \(first.number)" : "turns \(first.number)–\(last.number)"
+            let which = earlier.count == 1 ? "1 turn" : "\(earlier.count) turns"
             out.append([TermSpan("▸ ", .ghost), TermSpan("↺ ", .mute), TermSpan(which, .mute),
                         TermSpan("  from earlier runs in this box · \(files == 1 ? "1 file" : "\(files) files")", .ghost)])
         }
-        for turn in run.ownTurns {
+        for (index, turn) in run.ownTurns.enumerated() {
             let start = max(run.began(turn), run.facts.started)
             let took = turn.ended.timeIntervalSince(start)
-            let label = turn.kind == .start ? "start" : "turn \(turn.number)"
+            let label = turn.kind == .start ? "start" : "turn \(index + 1)"
             let wall = wallSummary(run.lines(in: turn))
             // A turn that just ended: the shimmer crosses its name, then
             // it stays bright until it settles.
@@ -120,7 +122,8 @@ public enum TermRunScreen {
         var keys: [(String, String)]
         if state.confirmingUndo != nil {
             let line: [TermSpan] = [TermSpan("Rewind the last turn?", .fg, bold: true),
-                                    TermSpan(" Its files go back inside the box; r brings them again.   ", .mute),
+                                    TermSpan(canvas.width >= 100 ? " Its files go back inside the box; r brings them again.   "
+                                                                     : " Its files go back inside the box.   ", .mute),
                                     TermSpan("⏎", .soft, bold: true), TermSpan(" yes  ", .mute), TermSpan("esc", .soft, bold: true),
                                     TermSpan(" no", .mute)]
             canvas.segs(1, row, line, limit: canvas.width - 2)
@@ -194,7 +197,7 @@ public enum TermRunScreen {
         switch line.kind {
         case .key:
             if line.subject == "a key rv doesn't hold" { return ("asked for a key rv doesn't hold", "refused") }
-            if stopped { return ("used \(line.subject) where it isn't allowed", "stopped") }
+            if stopped { return ("tried to use \(line.subject)", "stopped") }
             return ("used \(line.subject)" + (line.note.map { " " + $0 } ?? ""), times)
         case .net:
             if stopped { return ("tried to reach \(line.subject)", "stopped") }

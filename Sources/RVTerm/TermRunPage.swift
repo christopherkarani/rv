@@ -65,9 +65,13 @@ extension TermRunScreen {
     /// `22 commands · ✕ 1 stopped · 6 files landed · 1 key used`.
     static func summary(_ run: TermRun) -> [TermSpan] {
         let totals = run.stepTotals
-        var out = [TermSpan(totals.commands == 1 ? "1 command" : "\(totals.commands) commands", .mute)]
-        if totals.failed > 0 { out.append(TermSpan(" (\(totals.failed) failed)", .mute)) }
-        func dot() { out.append(TermSpan("  ·  ", .ghost)) }
+        var out: [TermSpan] = []
+        func dot() { if !out.isEmpty { out.append(TermSpan("  ·  ", .ghost)) } }
+        // A box that kept no steps has no command count to show, not zero.
+        if totals.commands > 0 || !run.steps.isEmpty {
+            out.append(TermSpan(totals.commands == 1 ? "1 command" : "\(totals.commands) commands", .mute))
+            if totals.failed > 0 { out.append(TermSpan(" (\(totals.failed) failed)", .mute)) }
+        }
         dot()
         out.append(TermSpan("✕ \(run.stops) stopped", run.stops > 0 ? .stop : .ghost))
         let would = run.lines.filter { $0.verdict == .wouldStop }.count
@@ -185,7 +189,16 @@ extension TermRunScreen {
                     [TermSpan("Its files may still be in the box.", .mute)],
                     [TermSpan("h", .soft, bold: true), TermSpan(" lands them in \(place)", .mute)]]
         }
-        guard let landing = run.landing, landing.files > 0 else {
+        guard let landing = run.landing else {
+            // An older box kept no landing record: what changed, and how to
+            // take it back if it did land.
+            let files = run.files
+            guard files > 0 else { return [[TermSpan("Nothing changed", .fg, bold: true), TermSpan("  in \(place)", .mute)]] }
+            return [[TermSpan(files == 1 ? "1 file changed" : "\(files) files changed", .fg, bold: true),
+                     TermSpan("  for \(place)", .mute)],
+                    [TermSpan("↶ ", .back), TermSpan("rv undo", .go), TermSpan(" takes back what landed", .mute)]]
+        }
+        guard landing.files > 0 else {
             return [[TermSpan("Nothing landed", .fg, bold: true), TermSpan("  in \(place)", .mute)]]
         }
         let after = run.facts.ended.map { max(0, landing.landed.timeIntervalSince($0)) }
@@ -201,14 +214,6 @@ extension TermRunScreen {
 
     static func wallLines(_ run: TermRun, state: TermState) -> [TermWallLine] {
         run.lines.filter { !state.stopsOnly || $0.verdict != .ran }
-    }
-
-    static func wallHeader(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
-        let right: [TermSpan] = run.isRunning
-            ? [TermSpan("●", .ok), TermSpan(" live", .mute)]
-            : [TermSpan("\(run.lines.count) \(run.lines.count == 1 ? "line" : "lines")", .mute)]
-        return aligned([TermSpan("Left the box", .fg, bold: true)]
-            + (state.stopsOnly ? [TermSpan(" · stops only", .watch)] : []), right: right, width: width)
     }
 
     // MARK: - The top
@@ -227,7 +232,7 @@ extension TermRunScreen {
         case .idle: return [TermSpan("○ ", .mute), agent, TermSpan(" is waiting for your prompt", .fg), place]
         case .finished:
             if run.facts.stranded {
-                return [TermSpan("◌ ", .watch), agent, TermSpan(" didn't finish", .fg), place]
+                return [TermSpan("○ ", .mute), agent, TermSpan(" didn't finish", .fg), place]
             }
             if run.endedOnError != nil {
                 return [TermSpan("✕ ", .stop, bold: true), agent, TermSpan(" ended on an error", .fg), place]
@@ -236,112 +241,7 @@ extension TermRunScreen {
         }
     }
 
-    /// `turn 5 · 15m 02s`; `4 turns · 11m 59s` once finished.
-    static func sentenceRight(_ run: TermRun, state: TermState) -> [TermSpan] {
-        let took = duration(run.duration(now: state.now))
-        if run.steps.isEmpty == false {
-            let turns = run.stepTurns.count
-            return run.isRunning ? [TermSpan("turn \(max(1, turns))", .fg), TermSpan(" · " + took, .mute)]
-                : [TermSpan("\(turns) \(turns == 1 ? "turn" : "turns")", .fg), TermSpan(" · " + took, .mute)]
-        }
-        if run.isRunning {
-            return [TermSpan("turn \(run.turnNumber)", .fg), TermSpan(" · " + took, .mute)]
-        }
-        let own = run.ownTurns.count
-        return [TermSpan("\(own) \(own == 1 ? "turn" : "turns")", .fg), TermSpan(" · " + took, .mute)]
-    }
-
-    /// `micro-VM · run c3ae4 · started 23:38 · 3 files so far · 3 sites · 1 key · 0 stopped`;
-    /// in a narrow window the run's id (already in the breadcrumb) goes first.
-    static func stats(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
-        var parts = [run.facts.wall, "run \(run.id)",
-                     "started " + TermScreen.clock(run.facts.started, calendar: state.calendar, seconds: false),
-                     (run.files == 1 ? "1 file" : "\(run.files) files") + (run.isRunning ? " so far" : " changed"),
-                     run.sites == 1 ? "1 site" : "\(run.sites) sites", run.keys == 1 ? "1 key" : "\(run.keys) keys"]
-        let stopped = TermSpan("\(run.stops) stopped", run.stops > 0 ? .stop : .mute, bold: run.stops > 0)
-        if parts.joined(separator: " · ").count + 3 + stopped.text.count > width { parts.remove(at: 1) }
-        return [TermSpan(parts.joined(separator: " · ") + " · ", .mute), stopped]
-    }
-
     // MARK: - The timeline
-
-    /// One cell per slice of the run: a turn is a grey block, waiting is
-    /// `·`, the turn in progress grows in amber with a moving head, and a
-    /// turn that just finished glows green while it is lit.
-    static func timeline(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
-        guard width > 4 else { return [] }
-        var cells = Array(repeating: ("·", TermInk.ghost), count: width)
-        for (index, (turn, from, to)) in blocks(run, state: state, width: width).enumerated() {
-            let lit = turn.map { if case .lit = state.reveal.phase(of: $0, runtime: run.facts.runtime, now: state.now) { true } else { false } }
-            // Turns side by side alternate shade, so each reads as its own.
-            let shade: TermInk = lit == true ? .ok : index % 2 == 0 ? .mute : .soft
-            for column in from..<to {
-                cells[column] = turn == nil ? ("▓", .watch) : ("█", shade)
-            }
-            if turn == nil, to - 1 >= from {
-                let heads = ["░", "▒", "▓"]
-                let frame = Int((state.now.timeIntervalSinceReferenceDate * 6).rounded(.down)) % heads.count
-                cells[to - 1] = (heads[max(0, frame)], .watch)
-            }
-        }
-        var spans: [TermSpan] = []
-        for (char, ink) in cells {
-            if let last = spans.last, last.ink == ink {
-                spans[spans.count - 1].text += char
-            } else {
-                spans.append(TermSpan(char, ink))
-            }
-        }
-        return spans
-    }
-
-    /// Turn numbers under their blocks.
-    static func axis(_ run: TermRun, state: TermState, width: Int) -> [TermSpan] {
-        var row = Array(repeating: Character(" "), count: width)
-        var inks = Array(repeating: TermInk.ghost, count: width)
-        var free = 0
-        let next = (run.facts.turns.last?.number ?? 0) + 1
-        for (turn, from, _) in blocks(run, state: state, width: width) {
-            let label = Array(String(turn?.number ?? next))
-            guard from >= free, from + label.count <= width else { continue }
-            for (offset, char) in label.enumerated() {
-                row[from + offset] = char
-                inks[from + offset] = turn == nil ? .watch : .ghost
-            }
-            free = from + label.count + 1
-        }
-        var spans: [TermSpan] = []
-        for (char, ink) in zip(row, inks) {
-            if let last = spans.last, last.ink == ink {
-                spans[spans.count - 1].text.append(char)
-            } else {
-                spans.append(TermSpan(String(char), ink))
-            }
-        }
-        return spans
-    }
-
-    /// Columns of this run's turns, oldest first; a nil turn is the one in
-    /// progress. Each block is at least one cell wide.
-    static func blocks(_ run: TermRun, state: TermState, width: Int) -> [(TermTurn?, Int, Int)] {
-        let start = run.facts.started
-        let end = run.facts.ended ?? state.now
-        let total = max(1, end.timeIntervalSince(start))
-        func column(_ time: Date) -> Int {
-            min(width, max(0, Int((time.timeIntervalSince(start) / total * Double(width)).rounded(.down))))
-        }
-        var out: [(TermTurn?, Int, Int)] = []
-        for turn in run.ownTurns {
-            let from = min(width - 1, column(max(run.began(turn), start)))
-            out.append((turn, from, max(from + 1, column(turn.ended))))
-        }
-        if run.isRunning, run.facts.current?.state == .busy {
-            let since = max(run.facts.current?.since ?? run.facts.turns.last?.ended ?? start, start)
-            let from = min(width - 1, column(since))
-            out.append((nil, from, max(from + 1, width)))
-        }
-        return out
-    }
 
     // MARK: - Motion
 

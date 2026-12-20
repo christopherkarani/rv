@@ -227,7 +227,9 @@ public struct TermRun: Equatable, Sendable {
     public var turnNumber: Int {
         let turns = stepTurns
         if !turns.isEmpty { return turns.count }
-        return (facts.turns.last?.number ?? 0) + 1
+        // The box numbers turns across every run it held; this run counts
+        // its own, so a new run starts at turn 1.
+        return ownTurns.count + 1
     }
 
     /// Commands, failed commands and changed files over the run's steps.
