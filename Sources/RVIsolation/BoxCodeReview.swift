@@ -74,7 +74,7 @@ public enum BoxCodeReview {
         }
         do {
             try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-            let staged = "\(folder)/.\(scriptName).\(getpid())"
+            let staged = "\(folder)/.\(scriptName).\(UUID().uuidString)"
             unlink(staged)
             try data.write(to: URL(fileURLWithPath: staged))
             guard chmod(staged, 0o755) == 0, rename(staged, target) == 0 else {
