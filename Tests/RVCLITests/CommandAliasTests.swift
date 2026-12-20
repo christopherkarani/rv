@@ -135,13 +135,20 @@ struct CommandAliasTests {
             let parserSpoke = HelpDispatch.topic(arguments: expanded) == nil
                 && CommandAlias.parseRefusal(typed: row.new, expanded: expanded) != nil
             let expected = { (text: String) in parserSpoke ? CommandAlias.inTypedWords(text, typed: row.new) : text }
-            #expect(new.stdout == expected(old.stdout), "rv \(row.new.joined(separator: " ")): stdout differs")
+            // A pipe gets the words a person sees (the one look), and a
+            // check that took 100 ms or more shows its time: times differ.
+            #expect(Self.untimed(new.stdout) == Self.untimed(expected(old.stdout)), "rv \(row.new.joined(separator: " ")): stdout differs")
             // Bare `rv auth login|logout` asks which app in rv ink instead.
             let asksWhich = row.new.count == 2 && row.new[0] == "auth" && ["login", "logout"].contains(row.new[1])
             if asksWhich == false {
                 #expect(new.stderr == expected(old.stderr), "rv \(row.new.joined(separator: " ")): stderr differs")
             }
         }
+    }
+
+    /// `text` with each grey `[0.1s]` / `[24ms]` / `[2m 05s]` time removed.
+    static func untimed(_ text: String) -> String {
+        text.replacing(/\ \[(\d+m \d+s|\d+(\.\d+)?m?s)\]/, with: "")
     }
 
     private func builtRV() -> URL? {

@@ -327,7 +327,8 @@ struct OpenCodeFrontendTests {
             environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"]
         )
         #expect(launched.status != 0)
-        #expect(launched.stderr.contains(ContainedRuntimeRefusal.message))
+        // Every error is one sentence with a capital first letter (CLIErrorRender).
+        #expect(launched.stderr.contains(CLIErrorRender.sentence(ContainedRuntimeRefusal.message)))
     }
 }
 #endif

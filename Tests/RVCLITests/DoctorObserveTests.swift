@@ -14,7 +14,12 @@ struct DoctorObserveTests {
         if let config {
             let dir = RVPolicyPaths.configDirectory(home: home)
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try Data(config.utf8).write(to: dir.appendingPathComponent("config.json"))
+            let file = dir.appendingPathComponent("config.json")
+            try Data(config.utf8).write(to: file)
+            // Owner-only, as rv writes it: a group- or other-writable
+            // config.json never turns observe on (ObserveAllSwitch), and a
+            // umask of 0 would otherwise make it 0666.
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         } else {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         }
