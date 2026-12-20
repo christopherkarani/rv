@@ -233,7 +233,8 @@ class Flow(Box):
         self.assertEqual(args[args.index("--allowedTools") + 1], "Read,Grep,Glob")
         self.assertIn("Bash", args[args.index("--disallowedTools") + 1])
         self.assertIn("Edit", args[args.index("--disallowedTools") + 1])
-        self.assertEqual(args[args.index("--add-dir") + 1], self.tree)
+        # macOS: /var is /private/var, and the script resolves the tree.
+        self.assertEqual(os.path.realpath(args[args.index("--add-dir") + 1]), os.path.realpath(self.tree))
         with open(os.path.join(self.fake, "cwd.1")) as f:
             cwd = f.read().strip()
         self.assertFalse(os.path.realpath(cwd).startswith(os.path.realpath(self.tree)))
