@@ -158,7 +158,7 @@ struct TermRunTests {
         var state = Self.busyRun()
         let lines = Self.text(state)
         #expect(lines.contains { $0.contains("claude is working in app.  Nothing needs you.") })
-        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app            turn 4") && $0.hasSuffix("12m 04s") })
+        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app            turn 4") && $0.trimmingCharacters(in: .whitespaces).hasSuffix("12m 04s") })
         #expect(lines.contains { $0.contains("✓ GitHub GET /repos/a/b/pulls/731") })
         #expect(lines[23].contains("⏎ open run"))
         let opened = state.press(.enter, width: 80)

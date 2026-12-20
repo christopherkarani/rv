@@ -178,29 +178,28 @@ public enum TermReasons {
         if let slash = pattern.lastIndex(of: "/") { pattern = String(pattern[pattern.index(after: slash)...]) }
         switch pattern {
         case "selfProtection": return "changing rv itself"
-        case "unresolvedInvocation": return "a command rv couldn't resolve"
-        case "inlineProgramNeedsJudge": return "a program rv couldn't read"
-        case "packageScriptUnresolved": return "a package script rv couldn't follow"
-        case "budgetExhausted": return "rv ran out of time checking it"
-        case "commandTooLarge": return "a command too large to check"
+        case "unresolvedInvocation": return "a command rv can't trace"
+        case "inlineProgramNeedsJudge": return "a program rv can't read"
+        case "packageScriptUnresolved": return "a script rv can't follow"
+        case "budgetExhausted": return "too slow to check"
+        case "commandTooLarge": return "too large to check"
         case "corePacksUnavailable": return "rv's rules didn't load"
-        case "unanalyzable": return "a command rv couldn't see into"
+        case "unanalyzable": return "a command rv can't see into"
         default: break
         }
         if pattern.contains("rv-config") || pattern.contains("rv-settings") { return "reading rv's own settings" }
-        if pattern.contains("mcp") { return "changing an agent's MCP settings" }
+        if pattern.contains("mcp") { return "changing MCP settings" }
         let pack = parts.count == 2 ? parts[0] : ""
-        let place = row.cwd.map { TermRunScreen.home($0) }
         switch pattern {
-        case "out-of-repo-write": return "writing outside " + (place ?? "the project")
-        case "out-of-repo-read": return "reading outside " + (place ?? "the project")
-        case "working-tree-discard": return "throwing away uncommitted work"
+        case "out-of-repo-write": return "writing outside the repo"
+        case "out-of-repo-read": return "reading outside the repo"
+        case "working-tree-discard": return "losing uncommitted work"
         case "remote-shared-branch-mutation": return "rewriting a shared branch"
         case "remote-branch-mutation": return "changing a remote branch"
         case "protected-path-mutation": return "changing a protected file"
-        case "unresolved-path": return "a path rv could not resolve"
+        case "unresolved-path": return "a path rv can't resolve"
         case "forbidden-http-destination": return "reaching a blocked address"
-        case "nested-agent-bypass": return "starting an agent with its prompts off"
+        case "nested-agent-bypass": return "an agent with prompts off"
         case "secret-request-approval": return "asking for a secret"
         case "laya-block", "laya-review": return "the judge called it risky"
         case "reset-hard": return "rewriting git history"

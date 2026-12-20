@@ -37,12 +37,24 @@ struct TermGlanceTests {
         #expect(lines.allSatisfy { $0.count <= 132 })
         #expect(!lines.contains { $0.contains("│") })
         #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Working" })
-        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app") && $0.contains("turn 4") && $0.hasSuffix("12m 04s  ·  ✕ 0") })
+        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app") && $0.contains("turn 4") && $0.trimmingCharacters(in: .whitespaces).hasSuffix("12m 04s  ·  ✕ 0") })
         #expect(lines.contains { $0.contains("✓ GitHub GET /repos/a/b/pulls/731") })
         #expect(lines.contains { $0.contains("✓ used OPENAI_API_KEY → api.openai.com") && $0.contains("×2") })
         #expect(lines.contains { $0.trimmingCharacters(in: .whitespaces) == "Earlier today" })
         #expect(lines.contains { $0.hasPrefix("   2    claude    site") && $0.contains("didn't finish") })
         #expect(lines.contains { $0.hasPrefix("   3    claude    app") })
+    }
+
+    /// Cards, earlier runs and the strip end on one edge, three columns
+    /// in, like the Today line's margin.
+    @Test func everyGlanceLineEndsOnOneEdge() {
+        let lines = TermRunTests.text(Self.withStranded(), width: 132, height: 30)
+        func end(_ line: String) -> Int { line.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression).count }
+        let card = lines.first { $0.contains("● claude") }.map(end)
+        let step = lines.first { $0.contains("first time") }.map(end)
+        let earlier = lines.first { $0.contains("didn't finish") }.map(end)
+        let strip = lines.first { $0.contains("Last 30 minutes") }.map(end)
+        #expect(card == 129 && step == 129 && earlier == 129 && strip == 129)
     }
 
     @Test func pickingARunThatNeverCameHomeOffersToLandIt() {
@@ -77,7 +89,7 @@ struct TermGlanceTests {
         let lines = TermRunTests.text(Self.withStranded())
         #expect(lines.allSatisfy { $0.count <= 80 })
         // 80 columns: the card keeps its steps; earlier runs drop the counts.
-        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app") && $0.hasSuffix("12m 04s") })
+        #expect(lines.contains { $0.hasPrefix("   1  ● claude   app") && $0.trimmingCharacters(in: .whitespaces).hasSuffix("12m 04s") })
         #expect(lines.contains { $0.hasPrefix("   2    claude    site") && $0.contains("06:01") && $0.contains("didn't finish") })
         #expect(!lines.contains { $0.contains("╭") })
     }

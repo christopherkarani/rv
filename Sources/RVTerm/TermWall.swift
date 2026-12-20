@@ -92,10 +92,8 @@ public enum TermWall {
             return TermWallLine(owner: runtime, time: event.time, kind: .net, subject: subject,
                                 detail: "first call", foldKey: "net:\(subject)")
         case .egressDenied:
-            // git sends its first request with no login and its login only
-            // after the 407, so every working fetch leaves one
-            // denied-credential row. A box holds only rv's own login: it is
-            // the handshake, never news for the person.
+            // A refused login is read by `TermRunLedger`, which tells git's
+            // login-less first request apart from a login refused.
             if event.reason == "denied-credential" { return nil }
             // A failed connection is not rv stopping anything.
             if let failure = failure(event.reason) {

@@ -286,10 +286,10 @@ public enum TermScreen {
         // history"): a card's sentence cut short loses its point, and the
         // whole sentence is on the card when the row is picked.
         let short: String? = if row.event == .ran || row.copied || row.failed { why?.0 } else { TermReasons.known(for: row) ?? why?.0 }
-        let reason = fitWords(short ?? "", 24)
+        let reason = fitWords(short ?? "", 26)
         var right = [!wide && why != nil ? TermSpan(pad(reason, max(15, reason.count + 1)), why?.1 ?? .ghost)
                                          : TermSpan(pad(fit(place, 14), 15), .ghost)]
-        if wide { right.append(TermSpan(pad(fitWords(short ?? "", 30), 30), why?.1 ?? .ghost)) }
+        if wide { right.append(TermSpan(pad(fitWords(short ?? "", 32), 32), why?.1 ?? .ghost)) }
         let left = [TermSpan(selected ? " › " : "   ", .fg, bold: true),
                     TermSpan(clock(row.time, calendar: calendar, seconds: true) + "  ", .ghost), mark, TermSpan("  "),
                     TermSpan(pad(fit(who, 13), 14), .mute)]

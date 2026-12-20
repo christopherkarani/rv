@@ -66,7 +66,7 @@ enum TermGlance {
             for run in groups.past where y < listBottom {
                 let selected = index == state.glanceRunIndex
                 if selected { canvas.fill(1, y, width - 2, 1, .sel) }
-                canvas.segs(1, y, runLine(run, state: state, number: numbers[run.id], selected: selected, width: width - 2),
+                canvas.segs(1, y, runLine(run, state: state, number: numbers[run.id], selected: selected, width: width - 4),
                             limit: width - 2)
                 y += 1
                 if selected {
@@ -92,12 +92,13 @@ enum TermGlance {
         selected: Bool, full: Bool
     ) -> Int {
         let width = canvas.width
-        var lines = [cardHead(run, state: state, number: number, width: width - 4)]
+        // Every line ends three columns in, like Today and the strip.
+        var lines = [cardHead(run, state: state, number: number, width: width - 6)]
         if full {
-            lines += cardSteps(run, state: state, width: width - 10).map { [TermSpan("      ")] + $0 }
+            lines += cardSteps(run, state: state, width: width - 12).map { [TermSpan("      ")] + $0 }
             // A command already spinning in the steps says what it's doing.
             if !(run.isRunning && run.currentStep?.kind == .run) {
-                lines.append([TermSpan("      ")] + nowLine(run, state: state, width: width - 10))
+                lines.append([TermSpan("      ")] + nowLine(run, state: state, width: width - 12))
             }
         }
         var y = top

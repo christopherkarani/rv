@@ -18,7 +18,7 @@ struct TermCountsTests {
         let glance = TermRunTests.text(state, width: 132, height: 34)
         #expect(glance.contains { $0.hasPrefix("   Today   ") && $0.contains("✕ 1 stopped") })
         #expect(glance.contains { $0.contains("Last 30 minutes") && $0.hasSuffix("✕ 1") })
-        #expect(glance.contains { $0.contains("● pi") && $0.hasSuffix("✕ 1") })
+        #expect(glance.contains { $0.contains("● pi") && $0.trimmingCharacters(in: .whitespaces).hasSuffix("✕ 1") })
         state.navigation.open(.stream)
         let stream = TermRunTests.text(state, width: 132, height: 34)
         #expect(stream[2].hasPrefix("   Today   ") && stream[2].contains("✕ 1 stopped"))
@@ -169,6 +169,26 @@ struct TermProxyFailureTests {
         state.absorb(audit: [Self.denial("denied-credential")], now: TermRunTests.now, calendar: TermRunTests.calendar)
         #expect(state.today.stopped == 0)
         #expect(!state.streamRows.contains { $0.text.contains("github.com") })
+    }
+
+    /// Two refusals for one host within seconds: a login was offered and
+    /// refused. That shows, as a failure, not a stop.
+    @Test func aRefusedLoginShows() throws {
+        var state = TermRunTests.busyRun()
+        let first = Self.denial("denied-credential")
+        var second = first
+        second.time = first.time.addingTimeInterval(1)
+        state.absorb(audit: [first, second], now: TermRunTests.now, calendar: TermRunTests.calendar)
+        #expect(state.today.stopped == 0)
+        let row = try #require(state.streamRows.first { $0.text.contains("github.com") })
+        #expect(row.text == "couldn't sign in to github.com")
+        #expect(row.failed && row.event == .ran)
+        // Two git fetches a minute apart are two handshakes: nothing shows.
+        var calm = TermRunTests.busyRun()
+        var later = first
+        later.time = first.time.addingTimeInterval(-60)
+        calm.absorb(audit: [later, first], now: TermRunTests.now, calendar: TermRunTests.calendar)
+        #expect(!calm.streamRows.contains { $0.text.contains("github.com") })
     }
 
     @Test func aFailedConnectionIsNotAStop() throws {

@@ -84,7 +84,7 @@ struct TermScreenTests {
         #expect(TermActivity.moving(state))
         #expect(state.animating)
         let reasons = TermActivity.reasons(state).map(\.words)
-        #expect(reasons == ["writing outside ~/src/rv", "rewriting git history"])  // newest first
+        #expect(reasons == ["writing outside the repo", "rewriting git history"])  // newest first
         state.press(.why, width: 80)
         #expect(state.sheet == .why(rowID: TermActivity.whyRow(state)?.id ?? -1))
         state.tick(Self.now.addingTimeInterval(TermActivity.lit + 0.1), calendar: Self.calendar)

@@ -18,6 +18,13 @@ public struct TermRunLedger: Equatable, Sendable {
     public private(set) var steps: [String: [TermStep]] = [:]
     /// What came home from each project's box (`box-landings.jsonl`).
     public private(set) var landings: [String: [TermLanding]] = [:]
+    /// A login-less request refused at rv's proxy, per host, waiting to
+    /// see whether a second refusal follows (`signInWindow`).
+    private var unanswered: [String: Date] = [:]
+    /// git's first request carries no login and its login follows the 407
+    /// at once: one refusal alone is that handshake. A second for the same
+    /// host this soon after means the login itself was refused.
+    static let signInWindow: TimeInterval = 5
 
     public init() {}
 
@@ -35,6 +42,17 @@ public struct TermRunLedger: Equatable, Sendable {
             case .runtimeEnded:
                 guard let runtime = event.runtime?.lowercased(), facts[runtime] != nil else { continue }
                 facts[runtime]?.ended = event.time
+            case .egressDenied where event.reason == "denied-credential":
+                let host = TermText.clean(event.subject)
+                if let first = unanswered[host], event.time.timeIntervalSince(first) <= Self.signInWindow,
+                   event.time >= first {
+                    unanswered[host] = nil
+                    wall.add(TermWallLine(owner: (event.runtime ?? event.workspace ?? "").lowercased(), time: event.time,
+                                          kind: .net, verdict: .failed, subject: host, note: "couldn't sign in to",
+                                          foldKey: "failed:\(host)"))
+                } else {
+                    unanswered[host] = event.time
+                }
             default:
                 // A line with no box id (rv's proxy denial log) stays under
                 // no box: Stream shows it, no run page claims it.
