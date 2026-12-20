@@ -157,7 +157,7 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         name: "rv-agent",
         version: "2026.12.2",
         repository: "ghcr.io/christopherkarani/rv-agent",
-        digest: nil,
+        digest: "sha256:5b94139d6800cc37160fdfd8520917f01b31a58465c82b9d41f2f5eee17b6373",
         platforms: ["linux/arm64", "linux/amd64"],
         base: "docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
         user: "rv",
@@ -179,7 +179,7 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
             Addon(
                 name: "swift", version: "6.4.4",
                 source: "docker.io/library/swift:6.4.4-bookworm@sha256:37ae0d69ba39e61cd452d1ec0f0767bbf79885a3a2049c7bb9cd81ada3831b5a",
-                repository: "ghcr.io/christopherkarani/rv-agent-swift", digest: nil,
+                repository: "ghcr.io/christopherkarani/rv-agent-swift", digest: "sha256:911ee2b5e92590da4c4d5becf43678cf69d43a5d2d5670ddc2fe24f6641fe355",
                 guestMount: "/opt/rv/swift", memoryMiB: 4096, marker: "Package.swift"),
         ]
     )
