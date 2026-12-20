@@ -7,6 +7,8 @@ public enum Verdict: String, CaseIterable, Equatable, Sendable {
     case stopped
     case on
     case watching
+    /// Observe mode: rv logs would-stops and lets every command run.
+    case observing
     case off
 
     /// The word on the pill: `STOPPED`.
@@ -84,7 +86,7 @@ extension Ink {
         switch verdict {
         case .stopped: code = palette.pillBad
         case .on: code = palette.pillGood
-        case .watching: code = palette.pillWarn
+        case .watching, .observing: code = palette.pillWarn
         case .off: code = palette.pillOff
         }
         return block(" \(verdict.pillWord) ", code)

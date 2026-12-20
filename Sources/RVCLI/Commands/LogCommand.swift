@@ -54,6 +54,55 @@ enum LogRun {
         )
     }
 
+    /// What the day board prints: the board for no `run`, the calls with
+    /// no agent run for `other`, one run's receipt otherwise. Nil when
+    /// there is no decision log (the ledger path prints instead). Throws
+    /// `LogRunNotFound` when `run` names no run.
+    static func boardOutput(
+        home: HomeDirectory, run: String?, all: Bool, palette: Palette, width: Int,
+        now: Date = Date(), calendar: Calendar = .current, observing: Bool? = nil, timed: Bool = false
+    ) throws -> String? {
+        let started = Date()
+        guard let board = board(home: home, now: now, calendar: calendar, observing: observing) else { return nil }
+        let ink = Ink(palette)
+        let renderer = LogBoardRenderer()
+        let lines: [String]
+        switch run?.lowercased() {
+        case nil:
+            let seconds = timed ? Date().timeIntervalSince(started) : nil
+            lines = renderer.board(board, ink: ink, width: width, seconds: seconds, all: all)
+        case "other"?:
+            lines = renderer.other(board, ink: ink, width: width)
+        case let word?:
+            guard let found = board.run(named: word) else {
+                throw LogRunNotFound(message: ink.error(
+                    "No run \(DisplayedText.field(word)) in the last \(board.windowDays) days.",
+                    label: "Every run:", commands: [CommandVocabulary.program + " log"]))
+            }
+            lines = renderer.receipt(found, board: board, ink: ink, width: width)
+        }
+        return PrettyWriter.join(lines)
+    }
+
+    /// The board for `home`'s decision log, or nil when there is none.
+    static func board(home: HomeDirectory, now: Date, calendar: Calendar, observing: Bool? = nil) -> LogBoard? {
+        let configDirectory = RVPolicyPaths.configDirectory(home: home)
+        let observing = observing ?? ObserveAllSwitch.isOn(home: home)
+        guard let activity = LogBoardSource.activity(
+            configDirectory: configDirectory, home: home, now: now, observing: observing
+        ) else { return nil }
+        return LogBoard(
+            activity: activity, now: now, calendar: calendar,
+            windowDays: Int(RVHistory.maxAge / 86_400), observing: observing
+        )
+    }
+
+    /// The session a board word (`1`, `last`) names, for `rv log 1 --all`;
+    /// the word itself when it names none (the row list says so).
+    static func session(home: HomeDirectory, word: String, now: Date = Date()) -> String {
+        board(home: home, now: now, calendar: .current)?.run(named: word)?.session ?? word
+    }
+
     /// `✕ No run zz9 in the last 7 days.` with `rv log` under it, or the
     /// runs a prefix shares; nil when the run was found or none was asked.
     static func notFound(_ model: LogViewModel, wanted: String, palette: Palette) -> LogRunNotFound? {
@@ -111,13 +160,13 @@ enum LogRun {
 struct Log: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: CommandVocabulary.Command.log.rawValue,
-        abstract: "What rv stopped or would stop, newest first."
+        abstract: "What your agents ran and what rv stopped, run by run."
     )
 
-    @Argument(help: ArgumentHelp("One run in full: its id, or the start of it (rv log cc8a1).", valueName: "run"))
+    @Argument(help: ArgumentHelp("One run: its number (rv log 1), last, its id or the start of it, or other.", valueName: "run"))
     var runID: String?
 
-    @Flag(name: .customLong("all"), help: "Every row, judge notes too.")
+    @Flag(name: .customLong("all"), help: "Every run; with a run, its every row, judge notes too.")
     var all = false
 
     @Option(name: .customLong("rule"), help: "Only rules whose id contains this text (e.g. core.git).")
@@ -163,9 +212,20 @@ struct Log: AsyncParsableCommand {
         let palette = LogRun.palette(for: ctx.appearance)
         let text: String
         do {
+            // The day board, a run's receipt, or `rv log other`; filters,
+            // --json and `rv log <run> --all` keep the row list.
+            if ctx.explicitRobot == false, rule == nil, host == nil, all == false || runID == nil,
+               let board = try LogRun.boardOutput(
+                   home: home, run: runID, all: all, palette: palette,
+                   width: ctx.tty.stdoutIsTTY ? ctx.probe.columns : 100, timed: true
+               ) {
+                ctx.writeStdout(board)
+                return
+            }
+            let run = runID.map { all ? LogRun.session(home: home, word: $0) : $0 }
             text = try LogRun.output(
                 home: home,
-                query: LogQuery(all: all, rule: rule, host: host, run: runID),
+                query: LogQuery(all: all, rule: rule, host: host, run: run),
                 json: ctx.explicitRobot,
                 palette: palette,
                 columns: LogRun.columns(stdoutIsTTY: ctx.tty.stdoutIsTTY, probe: ctx.probe),

@@ -1,0 +1,93 @@
+import Foundation
+import Testing
+import RVDomain
+import RVHistory
+import RVPolicy
+import RVPresentation
+import RVTheme
+@testable import RVCLI
+
+/// `rv log`'s day board over a real decision log: every row read, each
+/// sorted into ran / stopped / copy / would stop, rv's own checks apart.
+@Suite("rv log day board command")
+struct LogBoardCommandTests {
+    static let now = LogCommandTests.now
+
+    static func row(
+        _ minutesAgo: Double, _ verdict: DecisionVerdict, _ command: String, session: String? = "cc8a1",
+        rule: String? = nil, wouldBe: DecisionWouldBe? = nil, tag: String? = nil
+    ) -> DecisionRecord {
+        var record = DecisionRecord(time: now.addingTimeInterval(-minutesAgo * 60), verdict: verdict, host: .hook(.claude),
+                                    tool: .bash, command: command, cwd: "/Users/chris/code/rv", rule: rule,
+                                    session: session, wouldBe: wouldBe)
+        record.tag = tag
+        return record
+    }
+
+    @Test func eachRowIsSortedIntoWhatHappened() {
+        let stop = LogBoardSource.activity(Self.row(1, .denied, "git reset --hard", rule: "core.git:reset-hard"),
+                                           home: nil, observing: false)
+        #expect(stop.kind == .stopped && stop.rule == "core.git:reset-hard")
+        let ask = DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf", ask: true)
+        #expect(LogBoardSource.activity(Self.row(1, .allowed, "rm -rf x", wouldBe: ask), home: nil, observing: false).kind == .copied)
+        #expect(LogBoardSource.activity(Self.row(1, .allowed, "rm -rf x", wouldBe: ask), home: nil, observing: true).kind == .wouldStop)
+        let deny = DecisionWouldBe(verdict: .denied, rule: "core.git:push-force-long")
+        #expect(LogBoardSource.activity(Self.row(1, .allowed, "git push -f", wouldBe: deny), home: nil, observing: true).kind == .wouldStop)
+        let lean = DecisionWouldBe(verdict: .denied, rule: "builtin.action:out-of-repo-write", lean: true)
+        #expect(LogBoardSource.activity(Self.row(1, .allowed, "touch /tmp/x", wouldBe: lean), home: nil, observing: false).kind == .ran)
+        let judge = DecisionWouldBe(verdict: .denied, rule: "core.judge:laya-block")
+        #expect(LogBoardSource.activity(Self.row(1, .allowed, "make", wouldBe: judge), home: nil, observing: false).kind == .ran)
+        #expect(LogBoardSource.activity(Self.row(1, .allowed, "ls"), home: nil, observing: false).kind == .ran)
+    }
+
+    @Test func rvsOwnChecksAreMarked() {
+        let proof = Self.row(1, .allowed, "rm -rf ~", session: HookProof.sessionPrefix + "abc",
+                             wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf-home"))
+        #expect(LogBoardSource.isRVCheck(proof))
+        #expect(LogBoardSource.isRVCheck(Self.row(1, .allowed, "echo rv-doctor-speed-check", session: nil)))
+        #expect(LogBoardSource.isRVCheck(Self.row(1, .allowed, "true", tag: DecisionRecord.doctorTag)))
+        #expect(LogBoardSource.isRVCheck(Self.row(1, .allowed, "git status")) == false)
+    }
+
+    @Test func boardReceiptAndOtherFromARealLog() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let log = DecisionLog(configDirectory: RVPolicyPaths.configDirectory(home: home))
+        for record in [
+            Self.row(50, .allowed, "git status"),
+            Self.row(40, .denied, "git reset --hard origin/main", rule: "core.git:reset-hard"),
+            Self.row(30, .allowed, "rm -rf ~", session: HookProof.sessionPrefix + "p1",
+                     wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf-home")),
+            Self.row(20, .allowed, "rm -rf /tmp/probe", session: nil,
+                     wouldBe: DecisionWouldBe(verdict: .denied, rule: "core.filesystem:rm-rf-general")),
+        ] { log.append(record, now: Self.now) }
+        func run(_ word: String?) throws -> String? {
+            try LogRun.boardOutput(home: home, run: word, all: false, palette: colorOffPalette, width: 90,
+                                   now: Self.now, calendar: LogCommandTests.utc, observing: false)
+        }
+        let board = try #require(try run(nil))
+        #expect(board.contains("#1"))
+        #expect(board.contains("git reset --hard origin/main"))
+        #expect(board.contains("rv doctor ×1, 1 call with no agent run"))
+        let receipt = try #require(try run("1"))
+        #expect(receipt.contains("Ran         2 commands"))
+        #expect(try #require(try run("cc8a")) == receipt)
+        let other = try #require(try run("other"))
+        #expect(other.contains("rm -rf /tmp/probe"))
+        #expect(throws: LogRunNotFound.self) { try run("7") }
+        #expect(LogRun.session(home: home, word: "1", now: Self.now) == "cc8a1")
+    }
+
+    @Test func noDecisionLogMeansTheOldList() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        #expect(try LogRun.boardOutput(home: home, run: nil, all: false, palette: colorOffPalette, width: 80, now: Self.now) == nil)
+    }
+
+    private func tempHome() throws -> HomeDirectory {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rv-log-board-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return try #require(HomeDirectory(validating: url.path))
+    }
+}
