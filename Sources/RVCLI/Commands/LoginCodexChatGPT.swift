@@ -123,9 +123,20 @@ enum LoginCodexChatGPT {
     /// none, or a file removed since). Nil when rv holds no sign-in, or the
     /// record cannot be made: then `say` gets one line, because both Codex
     /// and OpenCode boxes start without the sign-in.
+    ///
+    /// A sign-in ChatGPT refused (rv's recorded block on its refresh token)
+    /// is nil with one line too: the box starts without it rather than not
+    /// at all, since its token could never be minted.
     static func account(
         configuration: SecretsConfiguration, environment: SecretsEnvironment, say: (String) -> Void
     ) -> CodexChatGPTLogin.Account? {
+        if configuration.secret(named: CodexChatGPTLogin.secretName) != nil,
+            OAuthRefreshBlock.needsSignIn(CodexChatGPTLogin.refreshItem, configDirectory: environment.configDirectory)
+        {
+            say("rv: ChatGPT no longer accepts the sign-in rv holds, so boxes start without it; "
+                + "sign in once more: rv auth codex login\n")
+            return nil
+        }
         if let stored = CodexChatGPTLogin.storedAccount(configDirectory: environment.configDirectory) { return stored }
         guard let definition = configuration.secret(named: CodexChatGPTLogin.secretName) else { return nil }
         let release = SecretRelease(resolver: environment.resolver, managed: environment.managed, now: environment.now)
