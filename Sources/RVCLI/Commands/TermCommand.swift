@@ -107,7 +107,7 @@ struct TermSources: Sendable {
     init(home: HomeDirectory) {
         self.home = home
         self.configDirectory = RVPolicyPaths.configDirectory(home: home)
-        steps = TermStepsReader(home: home.path)
+        steps = TermStepsReader(home: home.path, configDirectory: configDirectory)
     }
 
     /// Runs closed with `x`, one runtime id a line, newest last.

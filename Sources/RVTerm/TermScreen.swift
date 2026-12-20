@@ -413,6 +413,14 @@ public enum TermScreen {
             lines = [head, [TermSpan("  " + fit(row.display, width - 8), .mute)], [TermSpan("  " + fit(place, width - 8), .mute)],
                      [], [TermSpan("  inside the box, only the wall stops things", .mute)]]
         }
+        if lines.isEmpty, row.run != nil {
+            // A line that crossed a box's wall: rv's edge let it through.
+            let place = [row.agent, row.cwd.map(TermRunScreen.home), clock(row.time, calendar: calendar, seconds: false)]
+                .compactMap { $0 }.joined(separator: " · ")
+            lines = [[TermSpan("✓", .ok, bold: true), TermSpan(" Through the box wall", .fg, bold: true),
+                      TermSpan(" · allowed", .fg)],
+                     [TermSpan("  " + fit(row.display, width - 8), .mute)], [TermSpan("  " + fit(place, width - 8), .mute)]]
+        }
         if lines.isEmpty {
             let place = [row.agent, row.cwd.map(TermRunScreen.home), clock(row.time, calendar: calendar, seconds: false)]
                 .compactMap { $0 }.joined(separator: " · ")

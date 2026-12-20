@@ -23,20 +23,26 @@ struct TermStepsReader: Sendable {
     }
 
     let stateRoot: String
+    /// `box-landings.jsonl`, read again when it changes.
+    let landings: BoxLandingLog?
+    private var landingsSeen: (size: Int, modified: Int)?
     private var logs: [String: Log] = [:]
     private var boxes: [String: BoxProjectID] = [:]
 
-    init(home: String) {
+    init(home: String, configDirectory: URL? = nil) {
         stateRoot = MicroVMHelper.stateRoot(home: home)
+        landings = configDirectory.map { BoxLandingLog(configDirectory: $0) }
     }
 
-    init(stateRoot: String) {
+    init(stateRoot: String, configDirectory: URL? = nil) {
         self.stateRoot = stateRoot
+        landings = configDirectory.map { BoxLandingLog(configDirectory: $0) }
     }
 
     /// New rows of every project's logs into `state`; a project whose
     /// logs did not change keeps its steps as they are.
     mutating func refresh(_ state: inout TermState) {
+        refreshLandings(&state)
         for project in Set(state.runLedger.facts.values.map(\.project)) {
             guard let id = box(for: project) else { continue }
             let directory = BoxStepsRecord.directory(stateRoot: stateRoot, project: id)
@@ -57,6 +63,29 @@ struct TermStepsReader: Sendable {
             }
             state.setSteps(project: project, steps: steps)
         }
+    }
+
+    /// What came home from boxes, when the landing log changed: a finished
+    /// run counts what came home, also what the agent changed through the
+    /// shell (no edit step).
+    private mutating func refreshLandings(_ state: inout TermState) {
+        guard let landings else { return }
+        var info = stat()
+        guard lstat(landings.url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return }
+        #if canImport(Darwin)
+        let modified = Int(info.st_mtimespec.tv_sec)
+        #else
+        let modified = Int(info.st_mtim.tv_sec)
+        #endif
+        let seen = (size: Int(info.st_size), modified: modified)
+        if let landingsSeen, landingsSeen == seen { return }
+        landingsSeen = seen
+        var all: [String: [TermLanding]] = [:]
+        for record in landings.records() where record.undone == false && record.stuck == nil {
+            all[record.project, default: []].append(TermLanding(
+                landed: record.landedAt, files: record.files, added: record.linesAdded, removed: record.linesRemoved))
+        }
+        state.setLandings(all)
     }
 
     /// The box id of a project folder, as the box derives it.

@@ -40,7 +40,9 @@ extension TermRunScreen {
             }
         }
         if let said = turn.said {
-            out.append(.step(TermStep(time: turn.ended ?? turn.lastActivity, kind: .said, subject: said, agent: run.facts.agent)))
+            var line = TermStep(time: turn.ended ?? turn.lastActivity, kind: .said, subject: said, agent: run.facts.agent)
+            if turn.saidError { line.ok = false }
+            out.append(.step(line))
         }
         let from = turn.began.addingTimeInterval(-1)
         let to = next ?? .distantFuture
@@ -94,6 +96,10 @@ extension TermRunScreen {
             return aligned(left, right: [TermSpan(note, noteInk)], width: width)
         case .step(let step):
             switch step.kind {
+            case .said where step.ok == false:
+                // The turn ended on an error from the model's side.
+                return [pad, clock(step.time), kind("error", .stop),
+                        TermSpan(TermScreen.fit(step.subject, width - indent - 18), .stop)]
             case .said:
                 return [pad, clock(step.time), kind("said", .mute),
                         TermSpan(TermScreen.fit("\"\(step.subject)\"", width - indent - 18), .mute)]

@@ -198,6 +198,10 @@ enum TermGlance {
                     TermSpan(TermScreen.fit(step.subject, inner - 30), .fg),
                     TermSpan(" · " + (age < 180 ? TermScreen.clock(step.time, calendar: state.calendar, seconds: false)
                         : TermScreen.ago(step.time, state.now)), .mute)]
+        } else if run.isRunning, let turn = run.stepTurns.last, turn.ended == nil, let prompt = turn.prompt {
+            // Its log has the prompt and nothing done yet: the agent is thinking.
+            now += [TermSpan("now  ", .mute), TermSpan("thinking about ", .mute),
+                    TermSpan(TermScreen.fit("\"" + prompt + "\"", inner - 30), .fg)]
         } else if let last = run.lines.last {
             // "now" only while it is fresh; an older line says how old.
             let age = state.now.timeIntervalSince(last.time)
@@ -243,9 +247,13 @@ enum TermGlance {
         let left = [TermSpan(run.facts.stranded ? "○ " : "● ", .mute),
                     TermSpan(TermScreen.pad(run.facts.agent, 7) + " ", .mute),
                     TermSpan(TermScreen.pad(TermScreen.fit(TermRunScreen.home(run.facts.project), 18), 18) + "  ", .mute)]
-        let what: [TermSpan] = run.stops > 0
-            ? [TermSpan("\(run.stops) stopped", .stop)]
-            : [TermSpan(run.totals.isEmpty ? "\(run.facts.turns.count) turns" : run.totals, .mute)]
+        let what: [TermSpan] = if run.endedOnError != nil {
+            [TermSpan("ended on an error", .stop)]
+        } else if run.stops > 0 {
+            [TermSpan("\(run.stops) stopped", .stop)]
+        } else {
+            [TermSpan(run.totals.isEmpty ? "\(run.facts.turns.count) turns" : run.totals, .mute)]
+        }
         return TermRunScreen.aligned(left + what, right: [TermSpan(TermScreen.ago(run.facts.started, state.now), .mute)],
                                      width: width)
     }

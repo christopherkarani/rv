@@ -250,7 +250,8 @@ def claude(rows, entry, pending):
                 pending[block.get("id")] = t
                 tool_row(rows, t, block.get("id"), block.get("name") or "", block.get("input"))
             elif block.get("type") == "text" and (block.get("text") or "").strip():
-                rows.add(t=t, k="said", s=first_line(block.get("text")))
+                failed = False if entry.get("isApiErrorMessage") else None
+                rows.add(t=t, k="said", s=first_line(block.get("text")), ok=failed)
     elif kind == "system" and entry.get("subtype") == "turn_duration":
         rows.add(t=t, k="end")
 
@@ -269,6 +270,8 @@ def codex(rows, entry, pending):
             rows.add(t=t, k="said", s=first_line(p.get("message")))
         elif ptype in ("task_complete", "turn_complete"):
             rows.add(t=t, k="end")
+        elif ptype in ("error", "stream_error") and (p.get("message") or "").strip():
+            rows.add(t=t, k="said", s=first_line(p.get("message")), ok=False)
         return
     if kind != "response_item":
         return
@@ -288,7 +291,8 @@ def codex(rows, entry, pending):
             command = command[-1] if len(command) >= 3 and command[-2] in ("-lc", "-c") else " ".join(map(str, command))
         name = p.get("name") or "shell"
         pending[call_id] = t
-        if name in ("shell", "exec_command", "container.exec", "local_shell") or ptype == "local_shell_call":
+        if name in ("shell", "shell_command", "exec_command", "container.exec", "local_shell") \
+                or ptype == "local_shell_call":
             rows.add(t=t, k="run", id=call_id, s=command or "")
         elif name in ("write_stdin",):
             return
@@ -360,7 +364,11 @@ def pi(rows, entry, pending):
                 tool_row(rows, t, block.get("id"), block.get("name") or "", block.get("arguments"))
             elif block.get("type") == "text" and (block.get("text") or "").strip():
                 rows.add(t=t, k="said", s=first_line(block.get("text")))
-        if m.get("stopReason") in ("stop", "end_turn"):
+        if m.get("stopReason") in ("error", "aborted") and (m.get("errorMessage") or "").strip():
+            # The model call failed (no credit, a bad key): the turn ends on it.
+            rows.add(t=t, k="said", s=first_line(m.get("errorMessage")), ok=False)
+            rows.add(t=t, k="end")
+        elif m.get("stopReason") in ("stop", "end_turn"):
             rows.add(t=t, k="end")
     elif role == "toolResult":
         call_id = m.get("toolCallId")

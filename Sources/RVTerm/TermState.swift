@@ -228,6 +228,11 @@ public struct TermState: Equatable, Sendable {
     public internal(set) var openRun: String?
     /// Which run Glance's ⏎ opens, counted in `glanceRuns`.
     public internal(set) var glanceRunIndex = 0
+    /// The run picked on Glance (its short id): the pick stays on it when
+    /// another box starts and the list moves (`pinGlancePick`).
+    public internal(set) var glanceRunID: String?
+    /// The person moved Glance's pick with ↑↓.
+    public internal(set) var glancePickedByHand = false
     /// `u` was pressed on this run: ⏎ undoes its newest turn.
     public internal(set) var confirmingUndo: String?
     /// The undo the command should run next (`takeUndo`).
@@ -305,6 +310,7 @@ public struct TermState: Equatable, Sendable {
             }
         }
         trim()
+        pinGlancePick()
     }
 
     /// Folds in new decision-log rows.
@@ -473,7 +479,11 @@ public struct TermState: Equatable, Sendable {
             }
         case .up where view == .glance, .down where view == .glance:
             let count = glanceRuns.count
-            if count > 0 { glanceRunIndex = max(0, min(count - 1, glanceRunIndex + (input == .down ? 1 : -1))) }
+            if count > 0 {
+                glanceRunIndex = max(0, min(count - 1, glanceRunIndex + (input == .down ? 1 : -1)))
+                glanceRunID = glanceRuns[safe: glanceRunIndex]?.id
+                glancePickedByHand = true
+            }
         case .up, .down:
             guard view == .stream else { break }
             let list = streamRows

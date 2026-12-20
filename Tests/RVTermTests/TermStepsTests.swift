@@ -193,3 +193,49 @@ extension TermStepsTests {
         #expect(line?.note == "refused")
     }
 }
+
+extension TermStepsTests {
+    @Test("Glance's pick stays on its run when another box starts")
+    func glancePickStaysOnItsRun() {
+        var state = Self.liveRun()
+        let mine = state.glanceRuns.first?.id
+        state.absorb(audit: [
+            AuditEvent(time: Self.now.addingTimeInterval(-1), kind: .runtimeSession, decision: .info, subject: "/Users/chris/code/other",
+                       workspace: "ws-other", runtime: "microvm-other", source: "test",
+                       detail: ["backend": "microvm", "host": "claude"]),
+        ], now: Self.now)
+        #expect(state.glanceRuns.count == 2)
+        #expect(state.glanceRuns[safe: state.glanceRunIndex]?.id == mine)
+    }
+
+    @Test("A run that ended on a model error says so")
+    func aModelErrorEndsTheRunVisibly() {
+        let rows = [
+            Self.row(-30, "prompt", #""s":"run npm test""#),
+            Self.row(-28, "said", #""s":"402: This request requires more credits","ok":false"#),
+            Self.row(-28, "end"),
+        ]
+        let steps = TermSteps.decode(rows: rows, agent: "pi", seat: nil, project: Self.project)
+        let turn = TermSteps.turns(steps).last
+        #expect(turn?.saidError == true)
+        #expect(turn?.said == "402: This request requires more credits")
+        let run = TermRun(facts: TermRunFacts(
+            runtime: "r", agent: "pi", project: Self.project, wall: "micro-VM", started: Self.now.addingTimeInterval(-40),
+            ended: Self.now.addingTimeInterval(-20)), steps: steps)
+        #expect(run.endedOnError == "402: This request requires more credits")
+    }
+
+    @Test("A finished run counts what came home, also edits made through the shell")
+    func landingCountsShellEdits() {
+        var state = Self.liveRun()
+        let ended = Self.now.addingTimeInterval(-1)
+        state.absorb(audit: [
+            AuditEvent(time: ended, kind: .runtimeEnded, decision: .info, subject: Self.project,
+                       workspace: TermRunTests.workspace, runtime: TermRunTests.runtime, source: "test", detail: [:]),
+        ], now: Self.now)
+        state.setLandings([Self.project: [TermLanding(landed: ended.addingTimeInterval(5), files: 4, added: 9, removed: 1)]])
+        let run = state.runs.first { $0.facts.project == Self.project }
+        #expect(run?.isRunning == false)
+        #expect(run?.stepTotals.files == 4)
+    }
+}

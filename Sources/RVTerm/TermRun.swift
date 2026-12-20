@@ -197,6 +197,8 @@ public struct TermRun: Equatable, Sendable {
     /// What its agent did, oldest first (``TermSteps``); empty when the
     /// box kept none (an older rv, or an agent whose log rv can't read).
     public var steps: [TermStep] = []
+    /// What came home when it ended (`TermRunLedger.landings`).
+    public var landing: TermLanding?
 
     public init(facts: TermRunFacts, lines: [TermWallLine] = [], steps: [TermStep] = []) {
         self.facts = facts
@@ -206,6 +208,13 @@ public struct TermRun: Equatable, Sendable {
 
     /// The steps as turns, each titled by its prompt.
     public var stepTurns: [TermStepTurn] { TermSteps.turns(steps) }
+
+    /// The error its last turn ended on, from the agent's log (the model
+    /// had no credit, a key was refused); nil when it ended well.
+    public var endedOnError: String? {
+        guard let turn = stepTurns.last, turn.saidError else { return nil }
+        return turn.said
+    }
 
     /// The command or edit the agent is on now, while it runs.
     public var currentStep: TermStep? {
@@ -224,7 +233,10 @@ public struct TermRun: Equatable, Sendable {
     /// Commands, failed commands and changed files over the run's steps.
     public var stepTotals: (commands: Int, failed: Int, files: Int) {
         let runs = steps.filter { $0.kind == .run }
-        return (runs.count, runs.filter { $0.ok == false }.count, Set(steps.filter(\.isChange).map(\.subject)).count)
+        // An edit through the shell (`echo >> README.md`) is no edit step:
+        // the box's own count of changed files covers it.
+        let edited = Set(steps.filter(\.isChange).map(\.subject)).count
+        return (runs.count, runs.filter { $0.ok == false }.count, max(edited, files))
     }
 
     /// Working while the newest prompt's turn is open and the agent did
@@ -296,7 +308,9 @@ public struct TermRun: Equatable, Sendable {
 
     /// Changed files over the run: finished turns plus the one in progress.
     /// This run's own files: turns from earlier runs in the box are not counted.
-    public var files: Int { ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0) }
+    public var files: Int {
+        max(ownTurns.reduce(0) { $0 + $1.files } + (facts.current?.files ?? 0), landing?.files ?? 0)
+    }
     public var stops: Int { lines.filter { $0.verdict == .stopped }.count }
     public var sites: Int { Set(lines.filter { $0.kind == .net }.map(\.subject)).count }
     public var keys: Int { Set(lines.filter { $0.kind == .key }.map(\.subject)).count }
@@ -308,5 +322,20 @@ public struct TermRun: Equatable, Sendable {
         if keys > 0 { parts.append(keys == 1 ? "1 key" : "\(keys) keys") }
         if stops > 0 { parts.append("\(stops) stopped") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// One box landing as rv term needs it: when, and how much came home.
+public struct TermLanding: Equatable, Sendable {
+    public var landed: Date
+    public var files: Int
+    public var added: Int
+    public var removed: Int
+
+    public init(landed: Date, files: Int, added: Int, removed: Int) {
+        self.landed = landed
+        self.files = files
+        self.added = added
+        self.removed = removed
     }
 }

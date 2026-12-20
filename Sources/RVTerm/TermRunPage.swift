@@ -144,6 +144,9 @@ extension TermRunScreen {
             if run.facts.stranded {
                 return [TermSpan("◌ ", .watch), TermSpan("A box run", .fg), place, TermSpan(" never finished", .fg)]
             }
+            if run.endedOnError != nil {
+                return [TermSpan("✕ ", .stop, bold: true), agent, TermSpan(" ended on an error", .fg), place]
+            }
             return [TermSpan("✓ ", .ok, bold: true), agent, TermSpan(" finished", .fg), place]
         }
     }

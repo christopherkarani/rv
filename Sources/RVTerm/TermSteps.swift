@@ -81,6 +81,8 @@ public struct TermStepTurn: Equatable, Sendable {
     public var steps: [TermStep]
     /// The newest thing it said in this turn.
     public var said: String?
+    /// `said` is the error the turn ended on (no credit, a bad key).
+    public var saidError = false
     public var lastActivity: Date
 
     /// Commands run.
@@ -143,6 +145,7 @@ public enum TermSteps {
             if [.read, .edit, .write, .search].contains(kind) { subject = relative(subject, project: project, seat: seat) }
             if subject.count > subjectLimit { subject = String(subject.prefix(subjectLimit - 1)) + "…" }
             var step = TermStep(time: time, kind: kind, subject: subject, callID: id, agent: agent, seat: seat)
+            if kind == .said, object["ok"]?.bool == false { step.ok = false }
             if kind == .run, let ok = object["ok"]?.bool {
                 // A command the person ran themselves (Pi's `!`): its result is in the row.
                 step.ok = ok
@@ -180,7 +183,9 @@ public enum TermSteps {
             }
             var turn = out[out.count - 1]
             switch step.kind {
-            case .said: turn.said = step.subject
+            case .said:
+                turn.said = step.subject
+                turn.saidError = step.ok == false
             case .end: turn.ended = step.time
             default: turn.steps.append(step)
             }

@@ -31,12 +31,35 @@ extension TermState {
     public mutating func setTurns(runtime: String, turns: [TermTurn]?, current: TermTurnNow?, reachable: Bool? = nil) {
         runLedger.setTurns(runtime: runtime, turns: turns, current: current, reachable: reachable)
         reveal.observe(runLedger.runs(now: now), now: now)
+        pinGlancePick()
+    }
+
+    /// Keeps Glance's pick on the run it was on when the list moved (a new
+    /// box started, one finished). Once that run left Glance the place stays.
+    mutating func pinGlancePick() {
+        let all = glanceRuns
+        // A pick nobody made by hand follows the list while its run is over
+        // (a live run that starts takes the top).
+        if let id = glanceRunID, let index = all.firstIndex(where: { $0.id == id }),
+            glancePickedByHand || all[index].isRunning
+        {
+            glanceRunIndex = index
+        } else {
+            glanceRunIndex = max(0, min(glanceRunIndex, all.count - 1))
+            glanceRunID = all[safe: glanceRunIndex]?.id
+        }
+    }
+
+    /// What came home from boxes, by project folder.
+    public mutating func setLandings(_ all: [String: [TermLanding]]) {
+        runLedger.setLandings(all)
     }
 
     /// The box's kept steps for a project folder (`TermRunLedger.setSteps`).
     public mutating func setSteps(project: String, steps: [TermStep]) {
         runLedger.setSteps(project: project, steps: steps)
         boxRows = Self.boxRows(runLedger.runs(now: now))
+        pinGlancePick()
     }
 
     /// Most box commands Stream keeps.
@@ -144,6 +167,7 @@ extension TermState {
     mutating func close(_ run: TermRun) {
         closedRuns.insert(run.facts.runtime)
         glanceRunIndex = max(0, min(glanceRunIndex, glanceRuns.count - 1))
+        glanceRunID = glanceRuns[safe: glanceRunIndex]?.id
         message = TermMessage(text: "Closed \(run.id)", at: now)
     }
 

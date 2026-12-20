@@ -16,6 +16,8 @@ public struct TermRunLedger: Equatable, Sendable {
     public private(set) var wall = TermWallStore()
     /// What the agents did, per project folder (the holder's record).
     public private(set) var steps: [String: [TermStep]] = [:]
+    /// What came home from each project's box (`box-landings.jsonl`).
+    public private(set) var landings: [String: [TermLanding]] = [:]
 
     public init() {}
 
@@ -54,6 +56,19 @@ public struct TermRunLedger: Equatable, Sendable {
         if let turns { facts[key]?.turns = turns }
         facts[key]?.current = current
         if let reachable { facts[key]?.reachable = reachable }
+    }
+
+    /// What came home from boxes, by project folder.
+    public mutating func setLandings(_ all: [String: [TermLanding]]) {
+        landings = all
+    }
+
+    /// The landing of a finished run: the first that came home from its
+    /// folder from a little before it ended to ten minutes after.
+    static func landing(for fact: TermRunFacts, in all: [TermLanding]) -> TermLanding? {
+        guard let ended = fact.ended else { return nil }
+        return all.filter { $0.landed >= ended.addingTimeInterval(-30) && $0.landed <= ended.addingTimeInterval(600) }
+            .min { $0.landed < $1.landed }
     }
 
     /// Every step the box in `project` has kept, from all its agents' logs.
@@ -107,6 +122,7 @@ public struct TermRunLedger: Equatable, Sendable {
             }
             var run = TermRun(facts: fact, lines: lines)
             run.steps = Self.steps(for: fact, in: steps[fact.project] ?? [], now: now)
+            run.landing = Self.landing(for: fact, in: landings[fact.project] ?? [])
             run.asOf = now
             return run
         }
