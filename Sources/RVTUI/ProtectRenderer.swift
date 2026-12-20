@@ -18,11 +18,15 @@ public enum ProtectRenderer {
         public var lines: [String] { head + (macHeading.map { [$0] } ?? []) + mac + tail }
     }
 
-    public static func overview(_ model: ProtectOverview, ink: Ink) -> Overview {
+    public static func overview(_ model: ProtectOverview, ink: Ink, width: Int = 80) -> Overview {
         var head: [String] = []
         let tools = model.toolCount == 1 ? "1 tool" : "\(model.toolCount) tools"
         let rules = model.rules.count == 1 ? "1 rule of yours" : "\(model.rules.count) rules of yours"
-        head.append("\(ink.rv()) is protecting \(tools)" + (model.rules.isEmpty ? "" : " and \(rules)"))
+        // ` rv  protect  ON        12 tools and 1 rule of yours`.
+        let pill: Verdict = model.observing ? .watching : (model.toolCount == 0 && model.rules.isEmpty ? .off : .on)
+        head.append(ink.header(
+            "protect", pill: pill, right: "protecting \(tools)" + (model.rules.isEmpty ? "" : " and \(rules)"),
+            width: min(width, 80)))
         if model.observing {
             head.append("\(ink.watched) Observe mode: nothing stops; would-stops go to \(ink.command("rv log"))")
         }
@@ -73,21 +77,22 @@ public enum ProtectRenderer {
         }
 
         var tail = [""]
+        // One next step, last: what's wrong, else what to protect.
         if let broken = model.broken.first {
             tail.append(ink.hint("See what's wrong:", command: broken.command))
-        }
-        if let next = model.notYetCommand {
+        } else if let next = model.notYetCommand {
             tail.append(ink.hint("Protect one:", command: "rv protect \(next)"))
         } else if all.isEmpty {
             tail.append(ink.hint("Protect a tool:", command: "rv protect redis"))
+        } else {
+            tail.append(ink.hint("Every tool rv knows:", command: "rv protect --all"))
         }
-        tail.append(ink.hint("Every tool rv knows:", command: "rv protect --all"))
         return Overview(head: head, macHeading: macHeading, mac: mac, tail: tail)
     }
 
     /// `rv protect --all`: one screen, grouped by kind.
     public static func catalog(_ model: ProtectCatalog, ink: Ink, width: Int = 72) -> [String] {
-        var lines = ["\(ink.rv()) can protect \(model.total) tools \(ink.detail("· \(model.on) on"))", ""]
+        var lines = [ink.header("protect", note: "--all", right: "can protect \(model.total) tools · \(model.on) on", width: width + 8), ""]
         let label = (model.kinds.map(\.name.count).max() ?? 0) + 2
         for kind in model.kinds {
             let cells = kind.tools.map { ($0.on ? ink.done : ink.detail("○")) + " " + $0.name }

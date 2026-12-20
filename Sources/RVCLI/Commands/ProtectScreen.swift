@@ -27,7 +27,21 @@ struct ProtectScreen {
     var ink: Ink { Ink(palette) }
 
     func steps() -> InkSteps {
-        InkSteps(palette: palette, animate: animate, write: { CommandContext.writeStdout($0) })
+        var steps = InkSteps(palette: palette, animate: animate, write: { CommandContext.writeStdout($0) })
+        if animate {
+            let tty = CLIProcess.stdoutIsTTY()
+            steps.columns = terminalColumns(isTerminal: tty)
+            steps.powers = TerminalPowers(environment: CLIProcess.environment(), isTerminal: tty, quiet: false)
+        }
+        return steps
+    }
+
+    /// The terminal's width, for the header's right edge.
+    var width: Int { min(80, terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())) }
+
+    /// ` rv  protect`, the line every changing `rv protect` opens with.
+    func header(right: String? = nil) -> String {
+        ink.header(CommandVocabulary.Command.protect.rawValue, right: right, width: width)
     }
 
     /// Bare `rv protect`. `--json` keeps `rv packs --json`'s document.
@@ -42,9 +56,8 @@ struct ProtectScreen {
         } catch {
             try CommandContext.fail(ink.error("rv can't read what's protected", commands: ["rv doctor"]))
         }
-        let screen = ProtectRenderer.overview(model, ink: ink)
+        let screen = ProtectRenderer.overview(model, ink: ink, width: width)
         var steps = steps()
-        steps.line()
         for line in screen.head { steps.row(line) }
         if let heading = screen.macHeading {
             steps.begin("Looking for tools on this Mac")
@@ -62,8 +75,7 @@ struct ProtectScreen {
         }
         let model = try ProtectView.catalog(home: home)
         var steps = steps()
-        steps.line()
-        for line in ProtectRenderer.catalog(model, ink: ink) { steps.row(line) }
+        for line in ProtectRenderer.catalog(model, ink: ink, width: max(40, width - 8)) { steps.row(line) }
     }
 
     /// What one tool stops: `limit` rows (already on), or every row.
@@ -74,6 +86,7 @@ struct ProtectScreen {
         }
         let model = try ProtectView.details(home: home, target: target)
         var steps = steps()
+        steps.line(header())
         steps.line()
         for line in ProtectRenderer.details(model, ink: ink, limit: limit) { steps.row(line) }
     }
@@ -102,6 +115,7 @@ enum ProtectRuleFlow {
         let compiler: any EnglishCompiler = CLIProcess.context?.englishCompiler ?? EnglishCompileChain()
         let began = Date()
         var steps = screen.steps()
+        steps.line(screen.header())
         steps.line()
         steps.begin("Reading your rule")
         let compiled: EnglishCompileResult
@@ -238,6 +252,7 @@ enum ProtectRuleFlow {
         }
         let began = Date()
         var steps = screen.steps()
+        steps.line(screen.header())
         steps.line()
         steps.detail("Agents will be able to \(RuleExamples.covers(rule.predicate)) again.")
         steps.line()

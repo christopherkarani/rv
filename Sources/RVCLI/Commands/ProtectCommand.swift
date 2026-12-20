@@ -229,22 +229,26 @@ enum ProtectFlow {
         }
         let ink = screen.ink
         let name = ProtectView.name(target)
-        let began = Date()
         var steps = screen.steps()
+        let undo = ProtectText.protect(target, off: true)
+        let test = ProtectView.testCommand(home: home, packID: target.packID)
+        steps.line(screen.header())
         steps.line()
+        // Three steps fold into one line when they all pass (the bold look).
+        steps.beginGroup(steps: test == nil ? 1 : 3, title: "\(CommandVocabulary.Command.protect.invocation) \(target.tool)")
         steps.begin("Turning on \(name)")
         do {
             try applyTightening(ids: [target.packID.rawValue], home: home)
         } catch {
             steps.abandon()
+            steps.dropGroup()
             throw error
         }
         let checks = target.ruleCount == 1 ? "1 check" : "\(target.ruleCount) checks"
         steps.finish { .done("Turned on \(name)", detail: [checks, Ink.worthTiming($0)].compactMap { $0 }.joined(separator: " ")) }
         if let also = PackDisplay.alsoCovers[target.packID.rawValue] { steps.detail(also) }
-        let undo = ProtectText.protect(target, off: true)
-        guard let test = ProtectView.testCommand(home: home, packID: target.packID) else {
-            verdict(&steps, name: name, began: began, undo: undo)
+        guard let test else {
+            verdict(&steps, name: name, stops: stops(target, home: home), undo: undo)
             return
         }
         steps.begin("Waiting for rvd")
@@ -254,12 +258,14 @@ enum ProtectFlow {
             steps.finish { .done("rvd is using it", detail: Ink.worthTiming($0)) }
         case .noAnswer:
             steps.finish { _ in .watched("rvd isn't answering, so nothing is checked yet") }
+            steps.dropGroup()
             steps.detail("\(name) is saved and starts the moment rvd is back.")
             steps.line()
             steps.line(ink.hint("Find out why:", command: "rv doctor"))
             return
         case .notUsing:
             steps.finish { _ in .stopped("rvd let a test \(test) through") }
+            steps.dropGroup()
             steps.detail("\(name) is saved, but rvd isn't using it.")
             steps.line()
             steps.line(ink.hint("Fix it:", command: "rv doctor"))
@@ -276,21 +282,39 @@ enum ProtectFlow {
             steps.finish { .done(words, detail: Ink.worthTiming($0)) }
         case .stopped, .runs:
             steps.finish { _ in .stopped("rvd let a test \(test) through") }
+            steps.dropGroup()
             steps.line()
             steps.line(ink.hint("Fix it:", command: "rv doctor"))
             throw ExitCode(1)
         case .noAnswer:
+            // Not proven: the steps stay on screen, unfolded.
             steps.finish { _ in .watched("Couldn't run the test stop") }
+            steps.dropGroup()
+            steps.line()
+            steps.line(ink.hint("Undo it:", command: undo) + ink.detail(Screen.ownerTail))
+            return
         }
-        verdict(&steps, name: name, began: began, undo: undo)
+        verdict(&steps, name: name, stops: stops(target, home: home), undo: undo)
     }
 
-    private static func verdict(_ steps: inout InkSteps, name: String, began: Date, undo: String) {
+    /// `destroy, state rm and apply -auto-approve now stop`: the first few
+    /// commands the tool's pack stops, from its own examples.
+    static func stops(_ target: ProtectTarget, home: HomeDirectory) -> String? {
+        guard let checks = try? ProtectView.details(home: home, target: target).checks, checks.isEmpty == false else {
+            return nil
+        }
+        let shown = checks.prefix(3).map(\.command)
+        let list = shown.count == 1 ? shown[0] : shown.dropLast().joined(separator: ", ") + " and " + (shown.last ?? "")
+        return "\(list) now stop"
+    }
+
+    /// The steps fold into `✓ Terraform is protected  3 steps [0.9s]`, the
+    /// grey detail under it, then the undo (the owner's to type).
+    private static func verdict(_ steps: inout InkSteps, name: String, stops: String?, undo: String) {
         let ink = steps.ink
+        steps.foldGroup("\(name) is protected", detail: stops, notify: "\(name) is protected")
         steps.line()
-        steps.verdict("\(ink.name("◆ \(name) is protected"))\(ink.timingIfWorthIt(Date().timeIntervalSince(began)).map { " " + $0 } ?? "")")
-        steps.line()
-        steps.line(ink.hint("Undo:", command: undo))
+        steps.line(ink.hint("Undo it:", command: undo) + ink.detail(Screen.ownerTail))
     }
 
     /// Loosening: the owner check first, every time. Says what agents
@@ -324,6 +348,7 @@ enum ProtectFlow {
         }
         let began = Date()
         var steps = screen.steps()
+        steps.line(screen.header())
         steps.line()
         if let loss = try? ProtectView.details(home: home, target: target), loss.checks.isEmpty == false {
             let first = loss.checks.prefix(2).map(\.command).joined(separator: ", ")

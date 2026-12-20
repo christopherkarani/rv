@@ -344,6 +344,14 @@ struct InkSteps {
         return seconds
     }
 
+    /// Ends the group without folding (a step needs the person): the
+    /// steps stay as they are and the tab's bar goes away.
+    mutating func dropGroup() {
+        guard group != nil else { return }
+        group = nil
+        if animate { emit(powers.progressSequence(nil)) }
+    }
+
     /// A group step finished: the tab's bar moves on.
     private mutating func groupStepFinished(failed: Bool) {
         guard animate, var current = group else { return }
