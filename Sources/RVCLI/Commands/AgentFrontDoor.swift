@@ -309,6 +309,12 @@ enum BoxAgentFrontDoor {
             if agent == .opencode, let text = OpenCodeBoxLines.pluginOffLine(project: project, palette: palette) {
                 FileHandle.standardError.write(Data(text.utf8))
             }
+            if choice.wall == .linux, let agent, let text = BoxSkillsLine.once(
+                agent: agent, hostHome: home.rawValue,
+                configDirectory: SecretsEnvironment.live(home: home).configDirectory, palette: palette)
+            {
+                FileHandle.standardError.write(Data(text.utf8))
+            }
             let keysSeconds = BoxRun.seconds(since: wiringBegan)
             func facts(servers: [String]) -> BoxStartSummary {
                 startSummary(
