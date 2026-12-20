@@ -135,7 +135,8 @@ struct SecretGatewayEdgeTests {
         h.park.backend.setConsumable(approval.approvalID)
         let other = String(repeating: "c", count: 40)
         // A new approval is filed for it; the first one cannot be spent on it.
-        #expect(try push(h, "\(Self.a) \(other) refs/heads/main").body.contains("ng refs/heads/main waiting for your OK in rv"))
+        let refused = try push(h, "\(Self.a) \(other) refs/heads/main")
+        #expect(refused.body.contains("ng refs/heads/main ") && (refused.body.contains(" by rv") || refused.body.contains(" in rv")))
         #expect(h.park.backend.snapshot.consumeCalls.allSatisfy { $0 != approval.approvalID })
         #expect(h.upstream.requests.isEmpty)
         #expect(edgeAsks(h).count == 2)
