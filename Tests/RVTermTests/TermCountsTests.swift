@@ -45,7 +45,10 @@ struct TermCountsTests {
         let fitted = counts.spans(fitting: 80 - 6 - TermScreen.todayLabel.count)
         let text = fitted.map(\.text).joined()
         // Still says the stops were at a box's edge.
-        #expect(text == "1,204 cmds  ·  ✕ 26 stopped (box edge)  ·  ◐ 9  ·  ↶ 21")
+        #expect(text == "1,204 cmds · ✕ 26 stopped (box edge) · ◐ 9 · ↶ 21")
+        // In observe mode (nothing copied) ◐ keeps its words.
+        let observing = TermCounts(commands: 1_204, stopped: 26, wouldStop: 9, atEdge: 26)
+        #expect(observing.spans(fitting: 66).map(\.text).joined() == "1,204 cmds · ✕ 26 stopped (box edge) · ◐ 9 would stop")
         #expect(!text.contains("…"))
     }
 
@@ -79,6 +82,12 @@ struct TermCountsTests {
         state.navigation.open(.stream)
         let lines = TermScreenTests.text(state)
         #expect(lines.contains { $0.contains("git reset --hard HEAD~3") && $0.contains("rewriting git history") })
+    }
+
+    /// A long reason ends at a word, never mid-word.
+    @Test func reasonsAreCutAtAWord() {
+        #expect(TermScreen.fitWords("a path rv could not resolve", 22) == "a path rv could not…")
+        #expect(TermScreen.fitWords("short", 22) == "short")
     }
 
     /// A key the box asked for that rv doesn't hold, in words.

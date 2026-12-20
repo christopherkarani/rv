@@ -83,6 +83,16 @@ struct TermCommandTests {
         #expect(TermSources(home: home).mode() == .guarding)
     }
 
+    /// A rule with no harm line still reads in words, from its pack's
+    /// reason: never its id.
+    @Test func aRuleWithoutAHarmLineReadsInWords() throws {
+        let row = TermRow(time: Date(), event: .wouldStop, agent: "claude", text: "echo done > $LOG_FILE",
+                          cwd: "~/src/rv", rule: "core.filesystem:redirect-truncate-dynamic-path")
+        let card = try #require(TermStopCards.card(row))
+        #expect(!card.headline.isEmpty)
+        #expect(!card.headline.contains("redirect-truncate") && !card.headline.contains("redirect truncate dynamic path"))
+    }
+
     @Test func streamPairsTheWouldStopWithItsCommand() throws {
         let now = Self.noon()
         let home = try Self.fixture(now: now)

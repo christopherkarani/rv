@@ -32,14 +32,16 @@ public struct TermCounts: Equatable, Sendable {
     /// The longest form that fits `width`: every word, then shorter words,
     /// then the marks alone. Never cut mid-word.
     public func spans(fitting width: Int) -> [TermSpan] {
-        for form in [Form.full, .medium, .short] {
+        for form in [Form.full, .medium, .compact, .short] {
             let spans = spans(form)
             if TermScreen.length(spans) <= width { return spans }
         }
         return spans(.short)
     }
 
-    enum Form { case full, medium, short }
+    /// full: every word; medium: short words; compact: ◐ and ↶ as marks
+    /// and numbers, ✕ keeps "stopped" and its box-edge note; short: marks.
+    enum Form { case full, medium, compact, short }
 
     /// `279 commands · ✕ 2 stopped · ◐ 9 would stop · ↶ 14 ran with a copy`.
     /// ◐ and ↶ show only when there are some; ✕ always shows, so "0
@@ -48,9 +50,10 @@ public struct TermCounts: Equatable, Sendable {
 
     func spans(_ form: Form) -> [TermSpan] {
         let short = form == .short
-        let medium = form == .medium
+        let compact = form == .compact
+        let medium = form == .medium || compact
         var out: [TermSpan] = []
-        func dot() { if !out.isEmpty { out.append(TermSpan(short ? "  " : "  ·  ", .ghost)) } }
+        func dot() { if !out.isEmpty { out.append(TermSpan(short ? "  " : medium ? " · " : "  ·  ", .ghost)) } }
         if let commands {
             out.append(TermSpan(TermScreen.format(commands) + (short ? "" : medium ? " cmds" : commands == 1 ? " command" : " commands"), .soft))
         }
@@ -64,11 +67,11 @@ public struct TermCounts: Equatable, Sendable {
         }
         if wouldStop > 0 {
             dot()
-            out.append(TermSpan("◐ \(TermScreen.format(wouldStop))" + (short || medium ? "" : " would stop"), .watch))
+            out.append(TermSpan("◐ \(TermScreen.format(wouldStop))" + (short || compact ? "" : " would stop"), .watch))
         }
         if copied > 0 {
             dot()
-            out.append(TermSpan("↶ \(TermScreen.format(copied))" + (short || medium ? "" : " ran with a copy"), .back))
+            out.append(TermSpan("↶ \(TermScreen.format(copied))" + (short || compact ? "" : medium ? " copied" : " ran with a copy"), .back))
         }
         return out
     }

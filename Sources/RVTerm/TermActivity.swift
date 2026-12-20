@@ -121,7 +121,8 @@ public enum TermActivity {
         let most = max(1, buckets.map(\.commands).max() ?? 1)
         if canvas.width < wideWidth {
             // One line: the mark stands in for its minute's bar.
-            var pulse = [TermSpan(TermScreen.pad("Last 30 minutes", label), .mute)]
+            let start = TermScreen.clock(state.now.addingTimeInterval(-Double(minutes * 60)), calendar: state.calendar, seconds: false)
+            var pulse = [TermSpan(TermScreen.pad("Last 30 minutes", label), .mute), TermSpan(start + " ", .ghost)]
             for (index, bucket) in buckets.enumerated() {
                 if let mark = bucket.mark {
                     pulse.append(mark)

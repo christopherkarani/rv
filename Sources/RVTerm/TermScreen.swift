@@ -273,9 +273,9 @@ public enum TermScreen {
         // it failed in the box, which a red ✕ alone would read as a stop.
         // Narrow, the reason (or a failed box command's exit code) takes
         // the place column: why matters more than where.
-        var right = [!wide && why != nil ? TermSpan(pad(fit(why?.0 ?? "", 22), 22), why?.1 ?? .ghost)
+        var right = [!wide && why != nil ? TermSpan(pad(fitWords(why?.0 ?? "", 22), 22), why?.1 ?? .ghost)
                                          : TermSpan(pad(fit(place, 14), 15), .ghost)]
-        if wide { right.append(TermSpan(pad(fit(why?.0 ?? "", 30), 30), why?.1 ?? .ghost)) }
+        if wide { right.append(TermSpan(pad(fitWords(why?.0 ?? "", 30), 30), why?.1 ?? .ghost)) }
         let left = [TermSpan(selected ? " › " : "   ", .fg, bold: true),
                     TermSpan(clock(row.time, calendar: calendar, seconds: true) + "  ", .ghost), mark, TermSpan("  "),
                     TermSpan(pad(fit(who, 13), 14), .mute)]
@@ -508,6 +508,15 @@ public enum TermScreen {
         guard width > 0 else { return "" }
         guard text.count > width else { return text }
         return String(text.prefix(max(0, width - 1))) + "…"
+    }
+
+    /// `fit` at a word's end: `a path rv could not…`, never `r…`. A
+    /// first word longer than `width` is cut as `fit` cuts it.
+    static func fitWords(_ text: String, _ width: Int) -> String {
+        guard text.count > width else { return text }
+        let head = String(text.prefix(max(0, width - 1)))
+        guard let space = head.lastIndex(of: " ") else { return fit(text, width) }
+        return String(head[..<space]).trimmingCharacters(in: CharacterSet(charactersIn: " ,;·")) + "…"
     }
 
     static func pad(_ text: String, _ width: Int) -> String {

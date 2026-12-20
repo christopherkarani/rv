@@ -60,7 +60,7 @@ struct TermScreenTests {
         // One tally, labelled by its window; observe mode's would-stop is ◐.
         #expect(lines.contains { $0 == "   Today   3 commands  ·  ✕ 0 stopped  ·  ◐ 1 would stop" })
         // At 80 columns the strip is one line: the ◐ stands in its minute.
-        #expect(lines.contains { $0.hasPrefix("   Last 30 minutes  ··") && $0.contains("◐") && $0.contains(" now")
+        #expect(lines.contains { $0.hasPrefix("   Last 30 minutes  07:30 ··") && $0.contains("◐") && $0.contains(" now")
             && $0.hasSuffix("3  ✕ 0  ◐ 1") })
         // Wide, it is marks over bars over an axis.
         let wide = Self.text(state, width: 132, height: 30)
