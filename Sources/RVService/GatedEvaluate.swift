@@ -121,7 +121,7 @@ public struct GatedEvaluate: Sendable {
     /// call that would reach the judge reads it as unavailable, so it never
     /// waits on a slot or a model load, never takes an admission slot from
     /// a real call, and never logs a late answer.
-    func withoutJudge() -> GatedEvaluate {
+    package func withoutJudge() -> GatedEvaluate {
         GatedEvaluate(source: source, judge: SaferVetNoJudge())
     }
 

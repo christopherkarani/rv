@@ -425,6 +425,10 @@ private func parseXargsOptions(_ words: [String]) -> ParsedXargs? {
 /// same argv, so invoking `rv-cli` directly is the same Swift CLI.
 let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 
+/// `rv upgrade` words that only read: the rehearsal install.sh runs, the
+/// kept versions, and colour switches.
+let upgradeReadOnlyWords: Set<String> = ["--rehearse", "--list", "--plain", "--no-color"]
+
 let subcommandVerbs: Set<String> = [
     "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
     "workspace", "proposals", "protect", "pause", "observe", "auto", "rule", "box",
@@ -497,6 +501,13 @@ private func isWeakeningVerb(_ args: [String], at verbIndex: Int, literalRV: Boo
     // `secrets set`, so the agent never picks which value rv keeps.
     if verb == "setup" {
         return args[(verbIndex + 1)...].contains { $0 == "--observe" || $0 == "keys" || isUnmodelledWord($0) }
+    }
+    // `rv upgrade` switches the version that guards (and `--undo` steps
+    // back to an older one): the owner's, like uninstall. The rehearsal
+    // and the list of kept versions only read.
+    if verb == "upgrade" {
+        let rest = args[(verbIndex + 1)...]
+        return rest.isEmpty || rest.allSatisfy { upgradeReadOnlyWords.contains($0) } == false
     }
     // `rv tune` answers teach the judge (H5): the owner's, like a loosen.
     // Only the listing and the export read, and change nothing.

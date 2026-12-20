@@ -1983,6 +1983,25 @@ restore_previous() {
   return 0
 }
 
+# Upgrades on macOS: the new version answers this Mac's last 7 days of
+# commands before it guards anything (bold pass B10, B11), run from where
+# it was downloaded, so nothing is placed yet. 70: a core stop would get
+# through, and nothing switches (rv printed why). Any other failure: the
+# rehearsal couldn't run, and the test stop after the swap decides.
+# RV_INSTALL_REHEARSE=0 skips it.
+rehearse_upgrade() {
+  [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ] || return 0
+  [ "${RV_INSTALL_REHEARSE:-1}" != "0" ] || return 0
+  rehearse_status=0
+  RV_INSTALL_FROM_VERSION="$old_version" RV_INSTALL_LEAD="$lead" \
+    "$src/rv" upgrade --rehearse || rehearse_status=$?
+  case "$rehearse_status" in
+    0) ;;
+    70) exit 70 ;;
+    *) step_watch "Couldn't rehearse $new_version; the test stop decides" ;;
+  esac
+}
+
 # Step 4.
 install_step() {
   if [ "$bold" = 1 ]; then
@@ -2486,6 +2505,7 @@ if [ "$install_kind" != "repair" ]; then
       [ ! -f "$guard_part" ] || guard_bytes=$((guard_bytes + $(bytes_of "$guard_part")))
     done
   fi
+  rehearse_upgrade
   if [ "$install_kind" = "upgrade" ] && [ "$os" = "Darwin" ]; then
     stop_idle_box_helpers
   fi
