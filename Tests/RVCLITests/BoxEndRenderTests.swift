@@ -40,6 +40,16 @@ struct BoxEndRenderTests {
         #expect(text == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back\n")
     }
 
+    /// `rv budget`: the run's cost on the one line (build 25: it was missing).
+    @Test func nothingChangedStillSaysWhatTheRunCost() {
+        var receipt = BoxEndRender.Receipt(
+            agent: "claude", record: Self.record(files: 0, minutes: 6), place: "~/rv_test", tokens: nil,
+            memoryMiB: 2048, resume: nil)
+        receipt.spend = "≈ $0.19"
+        #expect(BoxEndRender.receipt(receipt, ink: Self.ink)
+            == "✓ rv claude · nothing changed · 6 min · box stopped, 2.0 GB back · ≈ $0.19\n")
+    }
+
     @Test("held and both-edited files say so under the receipt")
     func heldAndYours() {
         let text = BoxEndRender.receipt(.init(
