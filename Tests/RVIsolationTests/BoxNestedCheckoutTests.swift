@@ -1,3 +1,8 @@
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 import Testing
 
@@ -61,4 +66,45 @@ struct BoxNestedCheckoutTests {
         let size = BoxCopySize.measure(base.path)
         #expect(size.files == 2)
     }
+
+    #if os(macOS)
+    /// The walk every Mac-side copy, snapshot and publish reads names
+    /// through: the copy holds the other checkout's folder and nothing in
+    /// it, and the two trees list the same names, so publish has nothing
+    /// of the real checkout to write or remove.
+    @Test func theCopyAndTheSnapshotHoldTheFolderAlone() throws {
+        let root = try BoxReviewFixesTests.tree()
+        let destination = try BoxReviewFixesTests.tree()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: destination)
+        }
+        try BoxReviewFixesTests.put(root, "Sources/main.swift", "print(1)\n")
+        try BoxReviewFixesTests.put(root, "lib/.git", "gitdir: ../.git/modules/lib\n")
+        try BoxReviewFixesTests.put(root, "lib/lib.swift", "let lib = 1\n")
+        try BoxReviewFixesTests.put(root, ".worktrees/pr779/.git", "gitdir: \(root.path)/.git/worktrees/pr779\n")
+        try BoxReviewFixesTests.put(root, ".worktrees/pr779/Sources/main.swift", "print(2)\n")
+
+        let sourceFD = open(root.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        let destinationFD = open(destination.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        defer {
+            if sourceFD >= 0 { close(sourceFD) }
+            if destinationFD >= 0 { close(destinationFD) }
+        }
+        try #require(sourceFD >= 0 && destinationFD >= 0)
+        var rootStatus = stat()
+        try #require(fstat(sourceFD, &rootStatus) == 0)
+        let device = UInt64(rootStatus.st_dev)
+
+        let sourceTree = try #require(collectTree(root: sourceFD, checkDevice: device))
+        #expect(sourceTree[".worktrees/pr779"]?.kind == .directory)
+        #expect(sourceTree.keys.contains { $0.hasPrefix(".worktrees/pr779/") } == false)
+        #expect(sourceTree["lib/lib.swift"] != nil, "a submodule keeps its source")
+
+        #expect(copyTree(from: sourceFD, to: destinationFD, expectDevice: device))
+        let copiedTree = try #require(collectTree(root: destinationFD, checkDevice: device))
+        #expect(Set(copiedTree.keys) == Set(sourceTree.keys))
+        #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent(".worktrees/pr779/.git").path) == false)
+    }
+    #endif
 }
