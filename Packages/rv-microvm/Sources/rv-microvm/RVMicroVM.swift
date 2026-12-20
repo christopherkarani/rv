@@ -55,10 +55,14 @@ struct Prepare: AsyncParsableCommand {
         if load != nil, reference == nil { throw ValidationError("--load needs --image (the reference to store it under)") }
         if let load, !load.hasPrefix("/") { throw ValidationError("--load must be an absolute path") }
         let relay = relayBinary.map { URL(fileURLWithPath: $0) } ?? siblingExecutable(MicroVMGuest.relayName)
+        let reporter = PrepareReporter(layout: root.layout)
         do {
-            try await AssetPreparer(layout: root.layout).prepare(
+            try await AssetPreparer(layout: root.layout, reporter: reporter).prepare(
                 image: reference, relayBinary: relay, layoutDirectory: load.map { URL(fileURLWithPath: $0, isDirectory: true) })
         } catch {
+            // rv says the reason plainly from this line; the helper's own
+            // words stay for `--verbose`.
+            reporter.failed(prepareFailure(error))
             report("prepare failed: \(error)")
             throw ExitCode(1)
         }

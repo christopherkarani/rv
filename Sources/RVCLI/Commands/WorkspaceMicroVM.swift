@@ -5,6 +5,7 @@ import Darwin
 import Glibc
 #endif
 import Foundation
+import RVDomain
 import RVIsolation
 
 /// `rv workspace run --microvm`: option validation and image preparation.
@@ -58,6 +59,10 @@ enum WorkspaceMicroVM {
         case notPrepared(MicroVMLaunchOptions)
         /// Preparing the image failed with the helper's exit status.
         case prepareFailed(MicroVMLaunchOptions, status: Int32)
+        /// A download stopped (`rv-microvm prepare` said why): what arrived
+        /// is kept, and the next start picks it up. `detail` is the helper's
+        /// own words, for `--verbose`.
+        case downloadStopped(MicroVMLaunchOptions, MicroVMPrepareFailure, detail: String)
         /// The helper could not be started at all.
         case helperUnstartable(path: String, detail: String)
 
@@ -75,6 +80,8 @@ enum WorkspaceMicroVM {
                 "macOS image \(options.image) could not be prepared (\(MicroVMHelper.executableName(for: .macOS)) exit \(status))"
             case .prepareFailed(let options, let status):
                 "micro-VM image \(options.image) could not be prepared (rv-microvm exit \(status))"
+            case .downloadStopped(let options, let why, _):
+                "micro-VM image \(options.image) could not be fetched (\(why.rawValue)); what arrived is kept: run the same command again to pick it up"
             case .helperUnstartable(let path, let detail):
                 "cannot start \(path): \(detail)"
             }
@@ -92,8 +99,12 @@ enum WorkspaceMicroVM {
         }
     }
 
-    /// `ensurePrepared` with the reason kept as a value.
-    static func ensureReady(_ options: MicroVMLaunchOptions, project: String) throws(Unready) {
+    /// `ensurePrepared` with the reason kept as a value. With `observe`,
+    /// the helper's raw lines stay off the terminal: rv gets its progress
+    /// events instead (`MicroVMPrepareEvent`) and draws its own line.
+    static func ensureReady(
+        _ options: MicroVMLaunchOptions, project: String, observe: (@Sendable (MicroVMPrepareEvent) -> Void)? = nil
+    ) throws(Unready) {
         guard let helper = MicroVMHelper.locate(workspace: project, guest: options.guest) else {
             throw .helperMissing(options.guest)
         }
@@ -110,11 +121,91 @@ enum WorkspaceMicroVM {
         guard preparesImplicitly(options) else {
             throw .notPrepared(options)
         }
-        let status = try run(helper, prepareArguments(image: options.image), output: true, errors: true)
-        guard status == 0 else {
-            throw .prepareFailed(options, status: status)
+        if let observe {
+            let outcome = try runObserved(helper, prepareArguments(image: options.image), observe: observe)
+            guard outcome.status == 0 else {
+                guard let why = outcome.failure else { throw .prepareFailed(options, status: outcome.status) }
+                throw .downloadStopped(options, why, detail: outcome.detail)
+            }
+        } else {
+            let status = try run(helper, prepareArguments(image: options.image), output: true, errors: true)
+            guard status == 0 else {
+                throw .prepareFailed(options, status: status)
+            }
         }
         if let stamp { MicroVMReadyStamp.record(stamp.key, stateRoot: stamp.stateRoot) }
+    }
+
+    /// The helper's run with its progress lines handed to `observe` as
+    /// they come and everything else kept (the last 40 lines) for
+    /// `--verbose`. A Ctrl-C reaches the helper too (same process group):
+    /// it stops, and what it downloaded stays for the next start.
+    private static func runObserved(
+        _ helper: String, _ arguments: [String], observe: @escaping @Sendable (MicroVMPrepareEvent) -> Void
+    ) throws(Unready) -> (status: Int32, failure: MicroVMPrepareFailure?, detail: String) {
+        struct Seen: Sendable {
+            var pending = Data()
+            var others: [String] = []
+            var failure: MicroVMPrepareFailure?
+        }
+        let seen = Locked(Seen())
+        let take: @Sendable (String) -> Void = { line in
+            if let event = MicroVMPrepareEvent(line: line) {
+                if case .failed(let why, _, _) = event { seen.withLock { $0.failure = why } }
+                observe(event)
+            } else if line.isEmpty == false {
+                seen.withLock { seen in
+                    seen.others.append(line)
+                    if seen.others.count > 40 { seen.others.removeFirst(seen.others.count - 40) }
+                }
+            }
+        }
+        let pipe = Pipe()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: helper)
+        process.arguments = arguments
+        var environment = ProcessInfo.processInfo.environment
+        environment[MicroVMPrepareEvent.environmentKey] = "1"
+        process.environment = environment
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = pipe
+        process.standardError = pipe
+        let finished = DispatchSemaphore(value: 0)
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+                let rest: String? = seen.withLock { seen in
+                    defer { seen.pending.removeAll() }
+                    return seen.pending.isEmpty ? nil : String(decoding: seen.pending, as: UTF8.self)
+                }
+                if let rest { take(rest) }
+                finished.signal()
+                return
+            }
+            let lines: [String] = seen.withLock { seen in
+                seen.pending.append(chunk)
+                var lines: [String] = []
+                while let newline = seen.pending.firstIndex(of: 0x0A) {
+                    lines.append(String(decoding: seen.pending[seen.pending.startIndex..<newline], as: UTF8.self))
+                    seen.pending.removeSubrange(seen.pending.startIndex...newline)
+                }
+                return lines
+            }
+            lines.forEach(take)
+        }
+        do {
+            try process.run()
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            throw .helperUnstartable(path: helper, detail: error.localizedDescription)
+        }
+        // Only the helper holds the write end now: its exit is the pipe's end.
+        try? pipe.fileHandleForWriting.close()
+        process.waitUntilExit()
+        _ = finished.wait(timeout: .now() + 5)
+        let result = seen.value
+        return (process.terminationStatus, result.failure, result.others.joined(separator: "\n"))
     }
 
     /// Doctor's offline look: is the image prepared? The ready stamp

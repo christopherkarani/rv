@@ -171,6 +171,19 @@ struct BoxPiTests {
         #expect(BoxPiHome.selfUpdateCommand.last?.contains("exit 1") == true)
     }
 
+    /// Chris's Mac Pi had seen an older changelog than the image's Pi, so
+    /// every box start printed the whole changelog. The box drops the
+    /// Mac's mark (Pi then starts as a fresh install, quietly) and the
+    /// Radius intro counts as seen.
+    @Test func theMacsChangelogMarkNeverReachesTheBox() throws {
+        let plan = try Self.plan(files: [
+            BoxPiHome.settingsPath: #"{"lastChangelogVersion":"0.80.0","radiusIntroShown":false}"#,
+        ])
+        let settings = try #require(Self.json(plan.home.file(BoxPiHome.settingsPath)))
+        #expect(settings["lastChangelogVersion"] == nil)
+        #expect(settings["radiusIntroShown"] as? Bool == true)
+    }
+
     @Test func rvContextNamesBoxModeHooksKeysAndMCP() throws {
         let bridge = BoxMCPBridge.Endpoint(port: 4511, token: String(repeating: "t", count: 32), servers: ["wax", "bad.name"])
         let plan = try Self.plan(bridge: bridge)

@@ -160,7 +160,10 @@ struct OpenCodeCommandTests {
             workspacePath: FileManager.default.temporaryDirectory.path
         )
         try await CLIProcess.$context.withValue(context) {
-            var command = try openCodeCommand([])
+            // `--workspace` keeps this on the direct launch. Without it a
+            // Mac takes the box front door, which works in the real home
+            // (passwd, not HOME): sets up rv and writes its profiles there.
+            var command = try openCodeCommand(["--workspace", FileManager.default.temporaryDirectory.path])
             do {
                 try await command.run()
                 Issue.record("empty or relative PATH entries must not resolve the agent")

@@ -166,7 +166,7 @@ final class WorkspaceSessionSupervisor: Sendable {
     /// Leases profile `secrets` per launch; the gateway starts on first use.
     private let secretBroker: SecretLaunchBroker?
     /// rv's config directory: where the box VM leaves its tree to come home.
-    private let boxConfigDirectory: URL?
+    let boxConfigDirectory: URL?
 
     private init(
         id: WorkspaceSessionID,
@@ -1875,7 +1875,7 @@ final class WorkspaceSessionSupervisor: Sendable {
                     return .failure(.apply(.sessionRecordFailed))
                 }
             }
-            switch recordProcessGroup(child, lease: lease, spawnFault: request.spawnFault) {
+            switch recordProcessGroup(child, lease: lease, request: request) {
             case .failure(let error):
                 retireUnrecorded(child)
                 return .failure(error)
@@ -1938,19 +1938,19 @@ final class WorkspaceSessionSupervisor: Sendable {
     private func recordProcessGroup(
         _ child: WorkspaceChild,
         lease: SecretLease,
-        spawnFault: RuntimeSpawnFault?
+        request: IsolatedLaunchRequest
     ) -> Result<Void, WorkspaceSessionError> {
         // Request-scoped: a global flag here would fail parallel sibling
         // launches that share this process.
-        if spawnFault == .register {
+        if request.spawnFault == .register {
             return .failure(.apply(.lifetimeBoundaryFailed))
         }
         guard let fact = ProcessGroupRecovery.capture(pid: child.live.pid) else {
             return .failure(.apply(.lifetimeBoundaryFailed))
         }
         child.provenGroup = fact
-        // Before resume: the gateway honors the lease only from this runtime.
-        secretBroker?.bind(lease, processGroup: fact)
+        // Before resume: only this runtime (or the box holder it joins) spends the lease.
+        secretBroker?.bind(lease, processGroup: fact, joining: request)
         // `approve` rules ask through this runtime's admission channel.
         if let approver = child.live.admission.secretRequestApprover() {
             secretBroker?.bind(lease, approver: approver)
@@ -2270,12 +2270,14 @@ final class WorkspaceSessionSupervisor: Sendable {
                 terminal: terminal,
                 rows: terminal ? window?.rows : nil,
                 columns: terminal ? window?.columns : nil,
-                inputOwner: child.live.pty?.hasInputOwner ?? false
+                inputOwner: child.live.pty?.hasInputOwner ?? false,
+                backend: child.live.session.backend, subscribed: child.live.pty?.hasSubscribers ?? false
             )
         }
         .sorted { $0.id.uuidString < $1.id.uuidString }
     }
-
+    /// SIGHUP to a left runtime's leader, as a closed window would (WorkspaceHostSelfEnd).
+    func hangUp(_ runtime: UUID) { if let pid = state.withLock({ $0.children[RuntimeSessionID(rawValue: runtime)]?.live.pid }) { kill(pid, SIGHUP) } }
     func subscribeTerminal(
         runtime: UUID,
         client: UUID,

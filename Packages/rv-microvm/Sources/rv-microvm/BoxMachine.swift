@@ -407,6 +407,11 @@ final class BoxMachine: Sendable {
     /// image's user (`rv-box-init --home`). False when it did not finish.
     func stageHome(token: String, home: String? = nil) async -> Bool {
         guard let arguments = BoxHomeStage.guestArguments(token: token, home: home ?? plan.home) else { return false }
+        // Files an unflushed stop left as zeros go first, so the copy
+        // writes them again. Best effort: the copy runs either way.
+        if let repair = BoxHomeStage.repairArguments(token: token, home: home ?? plan.home) {
+            _ = await runQuietly(repair, name: "rv-repair")
+        }
         var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
         process.arguments = arguments
         process.workingDirectory = "/"
@@ -419,6 +424,24 @@ final class BoxMachine: Sendable {
         var status: Int32 = 1
         if (try? await copy.start()) != nil, let exit = try? await copy.wait() { status = exit.exitCode }
         try? await copy.delete()
+        return status == 0
+    }
+
+    /// Runs `arguments` in the guest as the image's user, output kept off
+    /// the terminal. True when it exited 0.
+    private func runQuietly(_ arguments: [String], name: String) async -> Bool {
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = arguments
+        process.workingDirectory = "/"
+        process.terminal = false
+        let output = CapturedOutput()
+        process.stdout = output
+        process.stderr = output
+        guard let run = try? await container.exec("\(name)-\(UInt32.random(in: 0...UInt32.max))", configuration: process)
+        else { return false }
+        var status: Int32 = 1
+        if (try? await run.start()) != nil, let exit = try? await run.wait() { status = exit.exitCode }
+        try? await run.delete()
         return status == 0
     }
 
@@ -562,6 +585,11 @@ final class BoxMachine: Sendable {
         guard stopped.exchange(true, ordering: .acquiringAndReleasing) == false else { return }
         publish.stop()
         ports.stop()
+        // `container.stop()` flushes the disks only as its last step, and
+        // skips that when an earlier step fails: homes came back with
+        // OpenCode's service.json as 64 zero bytes and every disk marked
+        // needs_recovery. The guest writes its page cache out first.
+        await syncGuest()
         try? await container.stop()
         relay.stop()
         lanes.stop()
@@ -569,6 +597,33 @@ final class BoxMachine: Sendable {
         try? FileManager.default.removeItem(atPath: relayDirectory)
         try? FileManager.default.removeItem(at: containerDirectory)
     }
+
+    /// Runs `sync` in the guest, waiting at most `syncTimeout`: a hung
+    /// guest must not hold the stop.
+    private func syncGuest() async {
+        var process = imageConfig.map { LinuxProcessConfiguration(from: $0) } ?? LinuxProcessConfiguration()
+        process.arguments = ["/bin/sync"]
+        process.workingDirectory = "/"
+        process.terminal = false
+        let container = container
+        let configured = process
+        let done = Mutex(false)
+        let task = Task {
+            if let sync = try? await container.exec("rv-sync-\(UInt32.random(in: 0...UInt32.max))", configuration: configured) {
+                if (try? await sync.start()) != nil { _ = try? await sync.wait() }
+                try? await sync.delete()
+            }
+            done.withLock { $0 = true }
+        }
+        let deadline = ContinuousClock.now + Self.syncTimeout
+        while done.withLock({ $0 }) == false, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        if done.withLock({ $0 }) == false { task.cancel() }
+    }
+
+    /// How long a stop waits for the guest's `sync`.
+    static let syncTimeout: Duration = .seconds(5)
 
     // MARK: Host files
 

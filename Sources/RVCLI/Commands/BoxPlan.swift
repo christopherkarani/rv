@@ -56,8 +56,10 @@ enum BoxTarget: Equatable, Sendable {
     case setupMac
     /// `rv box tidy [--yes]`: leftovers to the 7-day trash.
     case tidy(yes: Bool)
-    /// `rv box done`: the review on the way home.
+    /// `rv box done`: end this folder's box now.
     case done
+    /// `rv box close [<folder> | --all]`: end boxes by name, all, or picked.
+    case close(BoxCloseRequest)
     /// `rv box default [on | off]`: boxed by default.
     case defaultSwitch(BoxDefaultRequest)
 }
@@ -206,6 +208,10 @@ enum BoxPlan {
             }
             return .success(.tidy(yes: rest.contains("--yes") || rest.contains("-y")))
         }
+        if first == "close" {
+            if rest.contains(where: isWallOrProfileFlag) { return .failure(wallFlagsRefusal("rv box close")) }
+            return BoxCloseRequest.parse(rest).map(BoxTarget.close)
+        }
         if first == "done" || first == "default" {
             return homeTarget(first, rest)
         }
@@ -277,9 +283,13 @@ enum BoxPlan {
         linux: Bool, mac: Bool, profile: String?, target: BoxTarget
     ) -> BoxRefusal? {
         switch target {
-        case .done, .defaultSwitch:
+        case .done, .defaultSwitch, .close:
             guard linux || mac || profile != nil else { return nil }
-            return wallFlagsRefusal(target == .done ? "rv box done" : "rv box default")
+            switch target {
+            case .done: return wallFlagsRefusal("rv box done")
+            case .close: return wallFlagsRefusal("rv box close")
+            default: return wallFlagsRefusal("rv box default")
+            }
         case .list, .sent, .setupMac, .tidy:
             guard linux || mac || profile != nil else { return nil }
             switch target {
@@ -331,6 +341,13 @@ enum BoxPlan {
             words += yes ? ["tidy", "--yes"] : ["tidy"]
         case .done:
             words.append("done")
+        case .close(let request):
+            words.append("close")
+            switch request {
+            case .pick: break
+            case .all: words.append("--all")
+            case .folder(let folder): words.append(InitRun.shellWord(folder))
+            }
         case .defaultSwitch(let request):
             words.append("default")
             if case .turn(let on) = request { words.append(on ? "on" : "off") }
@@ -521,7 +538,7 @@ enum BoxPlan {
         switch target {
         case .shell:
             return .success(.shell(project: project))
-        case .list, .sent, .setupMac, .tidy, .done, .defaultSwitch:
+        case .list, .sent, .setupMac, .tidy, .done, .close, .defaultSwitch:
             return .failure(BoxRefusal(why: "Nothing to launch.", fix: "rv box --help", exitCode: 64))
         case .agent(let agent, let rest):
             // Claude, Codex and Antigravity start in their no-prompt mode (6.2).
@@ -640,6 +657,8 @@ enum BoxPlan {
             BoxRefusal(
                 why: "The Linux image \(DisplayedText.field(options.image)) could not be fetched (rv-microvm exit \(status)).",
                 fix: "rv doctor")
+        case .downloadStopped(_, let why, _):
+            BoxImageProgress().refusal(why, again: "rv box")
         case .helperUnstartable(let path, let detail):
             BoxRefusal(
                 why: "rv can't start \(DisplayedText.field(path)): \(DisplayedText.field(detail)).",
@@ -676,7 +695,7 @@ enum BoxPlan {
         let network = launch.wall == .cage
             ? "public HTTPS through rv · LAN closed"
             : "public HTTPS through rv · no network card"
-        var lines = ["  \(Glyph.done.rawValue) sealed    writes stay in the box until you bring them home"]
+        var lines = ["  \(Glyph.done.rawValue) sealed    writes land when the box ends · rv undo takes them back"]
         var next: String?
         switch launch.keys {
         case .placeholders(let names):
@@ -701,35 +720,16 @@ enum BoxPlan {
         return lines.joined(separator: "\n") + "\n"
     }
 
-    /// After the runtime exits: its writes are still on the volume, and
-    /// `rv box done` reviews them on the way home. It finds the box from
-    /// anywhere in the project, as `rv box` did.
-    /// `resume` is the boxed way back into the agent's session, for a box
-    /// whose home outlives the run; it stands in for the agent's own exit
-    /// hint, whose command would run unboxed on the Mac.
-    static func exitLine(project: String, workingDirectory: String, home: String?, resume: String? = nil) -> String {
-        let here = cdPrefix(project: project, workingDirectory: workingDirectory, home: home)
-        let lines = "  \(Glyph.next.rawValue) bring it home: \(here)rv box done\n"
-        guard let resume else { return lines }
-        return lines + resumeLine(project: project, workingDirectory: workingDirectory, home: home, resume: resume)
-    }
-
-    /// The resume line alone, above the review `rv box done` opens.
-    static func resumeLine(project: String, workingDirectory: String, home: String?, resume: String) -> String {
-        let here = cdPrefix(project: project, workingDirectory: workingDirectory, home: home)
-        return "  \(Glyph.next.rawValue) pick it up again: \(here)\(resume)\n"
-    }
-
-    private static func cdPrefix(project: String, workingDirectory: String, home: String?) -> String {
-        let inside = normalized(workingDirectory) == project || isInside(workingDirectory, project)
-        return inside ? "" : "cd \(shellPath(project, home: home)) && "
-    }
-
-    /// Whether `agent` gets a boxed resume line: Claude in the micro-VM,
+    /// Whether `agent` gets a boxed resume line: Claude or Codex in the micro-VM,
     /// whose home disk keeps its sessions between runs. The cage's private
     /// home is removed when the run ends, so there is nothing to resume there.
     static func offersResume(agentName: String?, wall: BoxWall) -> Bool {
-        agentName == "claude" && wall == .linux
+        (agentName == "claude" || agentName == "codex") && wall == .linux
+    }
+
+    /// `rv codex resume <id>`: Codex's own session, boxed.
+    static func codexResumeCommand(sessionID: String) -> String {
+        "rv codex resume \(sessionID)"
     }
 
     /// The boxed resume: the session Claude's own exit lines named, or

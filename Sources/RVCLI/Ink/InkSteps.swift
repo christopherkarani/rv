@@ -31,6 +31,9 @@ enum InkMotion {
     static let shimmerWidth = 4
     /// xterm-256 light green (#afffaf), the mockup's #b9f5d0.
     static let shimmerInk = "\u{1B}[38;5;157m"
+    /// xterm-256 light blue (#afd7ff): the download bar's sweep, the
+    /// box mockup's #b9dcff.
+    static let barShimmerInk = "\u{1B}[38;5;153m"
 
     /// Motion only for a person at a terminal: never in a pipe, under an
     /// agent, in CI, or when they asked for none (`RV_NO_MOTION=1`).

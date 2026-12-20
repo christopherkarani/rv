@@ -74,6 +74,46 @@ struct OpenCodeStandIn: Sendable, Equatable {
     }
 }
 
+/// rv's Codex ChatGPT sign-in lent to OpenCode for a launch: the lease's
+/// placeholder and gateway route for `RV_CODEX_ACCESS_TOKEN`, and the
+/// account id (not a secret: OpenCode sends it as `chatgpt-account-id`).
+///
+/// OpenCode 2.5.1's own ChatGPT mode (`opencode.provider.openai`) turns on
+/// for an active `openai` OAuth credential of method `chatgpt-browser`: it
+/// points the provider at `https://chatgpt.com/backend-api/codex`, adds
+/// Codex's headers and lists the subscription's models. rv's plugin stores
+/// such a credential holding only a fixed stand-in, and its `http.request`
+/// hook sends each call to the gateway route with this launch's
+/// placeholder, which the gateway swaps for the real token on the Mac.
+struct OpenCodeChatGPT: Sendable, Equatable {
+    let accountID: String
+    let placeholder: String
+    /// `http://127.0.0.1:<port>/s/RV_CODEX_ACCESS_TOKEN`: stands for
+    /// `https://chatgpt.com/backend-api/codex`.
+    let baseURL: String
+
+    /// Nil unless the lease holds a whole placeholder for the sign-in and
+    /// its base-URL variable names the sign-in's own gateway route.
+    init?(account: CodexChatGPTLogin.Account, lease: [String: String]) {
+        let name = CodexChatGPTLogin.secretName
+        guard let placeholder = lease[name], BoxAgentLaunchStaging.isPlaceholder(placeholder),
+            let route = lease[CodexChatGPTLogin.baseURLEnv], route.hasPrefix("http://127.0.0.1:"),
+            route.hasSuffix("/s/\(name)")
+        else { return nil }
+        self.accountID = account.accountID
+        self.placeholder = placeholder
+        self.baseURL = route
+    }
+
+    /// `rv-context.json`'s `chatgpt` entry, read by the plugin.
+    var context: [String: String] {
+        ["accountID": accountID, "token": placeholder, "baseURL": baseURL, "upstream": Self.upstream]
+    }
+
+    /// Where OpenCode's ChatGPT mode sends model calls.
+    static let upstream = "https://chatgpt.com/backend-api/codex"
+}
+
 /// OpenCode 2's box home (`@opencode/cli` 2.5.1), laid over the copied
 /// user config every launch:
 ///
@@ -175,8 +215,9 @@ package enum BoxOpenCodeHome {
 
     /// A local server whose program lives on the Mac.
     static func isMacOnly(_ server: [String: Any]) -> Bool {
+        if let url = server["url"] as? String, server["command"] == nil { return MacOnlyCommand.loopbackURL(url) }
         guard let command = server["command"] as? [String], let program = command.first else { return false }
-        return MacOnlyCommand.matches(program)
+        return BoxMCPReach.macOnly(command: program, arguments: Array(command.dropFirst()))
     }
 
     // MARK: MCP servers, either shape
@@ -214,27 +255,32 @@ package enum BoxOpenCodeHome {
         return count
     }
 
-    /// Names of local servers in a config whose program lives on the Mac.
-    static func macOnlyServers(_ object: [String: Any]?) -> [String] {
-        guard var object else { return [] }
-        var found: [String] = []
+    /// Names of every server in a config, and of the local ones whose
+    /// program lives on the Mac.
+    static func servers(_ object: [String: Any]?) -> (all: [String], macOnly: [String]) {
+        guard var object else { return ([], []) }
+        var all: [String] = []
+        var macOnly: [String] = []
         editServers(&object) { name, server in
-            if isMacOnly(server) { found.append(name) }
+            all.append(name)
+            if isMacOnly(server) { macOnly.append(name) }
             return (server, 0)
         }
-        return found.sorted()
+        return (all.sorted(), macOnly.sorted())
     }
 
     // MARK: The box's files
 
     /// The files to lay over `home`: rv's config, plugin and context.
     static func files(
-        over home: BoxHomeStagingPlan, keys: [OpenCodeStandIn], bridge: BoxMCPBridge.Endpoint?, wall: Wall
+        over home: BoxHomeStagingPlan, keys: [OpenCodeStandIn], bridge: BoxMCPBridge.Endpoint?, wall: Wall,
+        claudeAgent: Bool = false, chatGPT: OpenCodeChatGPT? = nil
     ) -> [BoxHomeFile] {
         let servers = bridge.map { endpoint in endpoint.servers.filter(BoxMCPBridge.isServerName) } ?? []
         var files: [BoxHomeFile] = []
-        if let config = BoxHomeStaging.json(config(user: userConfig(home), keys: keys)) {
-            files.append(BoxHomeFile(path: configPath, contents: config))
+        if let config = BoxHomeStaging.json(config(user: userConfig(home), keys: keys, chatGPT: chatGPT != nil)) {
+            files.append(BoxHomeFile(
+                path: configPath, contents: claudeAgent ? BoxOpenCodeClaudeAgent.adding(to: config) : config))
         }
         guard let plugin = try? HostAdapterResources.load(for: .opencode).rendered(rvPath: absentRVBinary) else {
             return files
@@ -244,7 +290,9 @@ package enum BoxOpenCodeHome {
         if let tui = try? HostAdapterResources.loadOpenCodeTui() {
             files.append(BoxHomeFile(path: pluginTuiPath, contents: Data(tui.utf8)))
         }
-        if let context = BoxHomeStaging.json(context(keys: keys, servers: servers, bridge: bridge, wall: wall)) {
+        var context = context(keys: keys, servers: servers, bridge: bridge, wall: wall)
+        if let chatGPT { context["chatgpt"] = chatGPT.context }
+        if let context = BoxHomeStaging.json(context) {
             files.append(BoxHomeFile(path: contextPath, contents: context))
         }
         return files
@@ -259,17 +307,22 @@ package enum BoxOpenCodeHome {
         return object(configPath).merging(object(configJSONCPath)) { _, jsonc in jsonc }
     }
 
-    /// rv's `opencode.json`: `user` with rv's keys winning.
-    static func config(user: [String: Any], keys: [OpenCodeStandIn]) -> [String: Any] {
+    /// rv's `opencode.json`: `user` with rv's keys winning. With rv's
+    /// ChatGPT sign-in, OpenAI's calls go over plain HTTP: OpenCode's
+    /// ChatGPT mode defaults to a WebSocket, which rv's plugin cannot route
+    /// to the gateway, and the user's own OpenAI URL and key would route
+    /// around it.
+    static func config(user: [String: Any], keys: [OpenCodeStandIn], chatGPT: Bool = false) -> [String: Any] {
         var config = user
         var providers = config["providers"] as? [String: Any] ?? [:]
         var legacy = config["provider"] as? [String: Any]
-        for standIn in keys {
-            let id = standIn.key.providerID
+        // rv's route and key (nil: none, the user's taken out too).
+        func edit(_ id: String, baseURL: String?, apiKey: String?, transport: String? = nil) {
             var provider = providers[id] as? [String: Any] ?? [:]
             var settings = provider["settings"] as? [String: Any] ?? [:]
-            settings["baseURL"] = standIn.baseURL
-            settings["apiKey"] = standIn.placeholder
+            settings["baseURL"] = baseURL
+            settings["apiKey"] = apiKey
+            if let transport { settings["transport"] = transport }
             provider["settings"] = settings
             providers[id] = provider
             // A V1 `provider.<id>.options` URL would route around the gateway.
@@ -280,6 +333,10 @@ package enum BoxOpenCodeHome {
                 legacy?[id] = old
             }
         }
+        for standIn in keys {
+            edit(standIn.key.providerID, baseURL: standIn.baseURL, apiKey: standIn.placeholder)
+        }
+        if chatGPT { edit("openai", baseURL: nil, apiKey: nil, transport: "http") }
         if providers.isEmpty == false { config["providers"] = providers }
         if let legacy { config["provider"] = legacy }
         // rv's plugin on, whatever this file removed; the V1 list keeps the

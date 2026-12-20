@@ -503,39 +503,27 @@ struct BoxPlanTests {
         let launch = Self.launchFor(.cage, keys: .placeholders(["ANTHROPIC_API_KEY"]))
         #expect(BoxPlan.headerLine(launch, home: Self.home) == "◆ rv · box for ~/code/app\n")
         #expect(BoxPlan.launchedLines(launch, seconds: 0.43, home: Self.home, workingDirectory: Self.app) == """
-              ✓ sealed    writes stay in the box until you bring them home
+              ✓ sealed    writes land when the box ends · rv undo takes them back
               ✓ keys      ANTHROPIC_API_KEY via rv · the value never enters
               ✓ network   public HTTPS through rv · LAN closed
               ready in 0.4 s
 
             """)
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app, home: Self.home)
-            == "  → bring it home: rv box done\n")
-        // rv box done finds the box from anywhere inside the project.
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app + "/src", home: Self.home)
-            == "  → bring it home: rv box done\n")
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home)
-            == "  → bring it home: cd ~/code/app && rv box done\n")
     }
 
     @Test("Claude in the micro-VM: the boxed resume stands in for Claude's own hint")
-    func exitLineOffersTheBoxedResume() {
+    func theBoxedResume() {
         let id = "38d18e77-4e63-4db2-a4a6-1d532ffd8332"
         let resume = BoxPlan.resumeCommand(sessionID: id)
         #expect(resume == "rv claude --resume \(id)")
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
-            == "  → bring it home: rv box done\n  → pick it up again: rv claude --resume \(id)\n")
-        #expect(BoxPlan.exitLine(project: Self.app, workingDirectory: Self.home, home: Self.home, resume: resume)
-            == "  → bring it home: cd ~/code/app && rv box done\n  → pick it up again: cd ~/code/app && rv claude --resume \(id)\n")
-        // Above the review `rv box done` opens, the resume line stands alone.
-        #expect(BoxPlan.resumeLine(project: Self.app, workingDirectory: Self.app, home: Self.home, resume: resume)
-            == "  → pick it up again: rv claude --resume \(id)\n")
         // Claude named no session: its picker, still boxed.
         #expect(BoxPlan.resumeCommand(sessionID: nil) == "rv claude --resume")
         #expect(BoxPlan.offersResume(agentName: "claude", wall: .linux))
         // The cage's home is gone after the run, and other agents print no such hint.
         #expect(BoxPlan.offersResume(agentName: "claude", wall: .cage) == false)
-        #expect(BoxPlan.offersResume(agentName: "codex", wall: .linux) == false)
+        // Codex in the micro-VM keeps its sessions too (box ending choice 11).
+        #expect(BoxPlan.offersResume(agentName: "codex", wall: .linux))
+        #expect(BoxPlan.codexResumeCommand(sessionID: id) == "rv codex resume \(id)")
         #expect(BoxPlan.offersResume(agentName: nil, wall: .linux) == false)
     }
 
@@ -544,7 +532,7 @@ struct BoxPlanTests {
         let linux = Self.launchFor(.linux, keys: .none(next: "keys need the cage: rv box claude"))
         #expect(BoxPlan.headerLine(linux, home: Self.home) == "◆ rv · linux box for ~/code/app · alpine 3.20\n")
         #expect(BoxPlan.launchedLines(linux, seconds: 1.04, home: Self.home, workingDirectory: Self.app + "/src") == """
-              ✓ sealed    writes stay in the box until you bring them home
+              ✓ sealed    writes land when the box ends · rv undo takes them back
               ◐ keys      none staged
               ✓ network   public HTTPS through rv · no network card
               ready in 1.0 s · starts in ~/code/app
@@ -650,24 +638,58 @@ struct BoxListTests {
             == "◆ rv · no boxes · boxes run on macOS only today\n")
     }
 
-    @Test("boxes newest first, one line each, the fix last")
+    @Test("working boxes first, then the ones that didn't end, then rv doctor's; one way to close")
     func rows() {
         let app = UUID(), site = UUID(), stuck = UUID()
         let boxes = [
             BoxListing(project: "/Users/chris/code/site", workspace: site, state: .unfinished,
                        lastActive: Date(timeIntervalSince1970: 1_763_510_400), walls: ["cage"]),
             BoxListing(project: "/Users/chris/code/app", workspace: app, state: .open,
-                       lastActive: Date(timeIntervalSince1970: 1_763_769_600), walls: ["cage", "vm"]),
+                       lastActive: Date(timeIntervalSince1970: 1_763_769_600), walls: ["cage", "vm"],
+                       memoryInUseMiB: 1024),
             BoxListing(project: "/tmp/try", workspace: stuck, state: .blocked,
                        lastActive: Date(timeIntervalSince1970: 1_763_337_600)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc) == """
-            ◆ rv · 3 boxes
-              ✓ ~/code/app    open · cage · vm · Nov 22
-              ◐ ~/code/site   never finished · cage · Nov 19 · rv workspace start --workspace ~/code/site
-              ✕ /tmp/try      blocked · Nov 17 · rv workspace status --workspace /tmp/try
+            ◆ 3 boxes · 1 running · 1 didn't end · 1.0 GB in use
+                ~/code/app    an agent rv can't name   1.0 GB
+              ◐ ~/code/site   didn't end · Nov 19 · work waiting
+              ✕ /tmp/try      blocked · Nov 17 · rv doctor
+
+              close: rv box close · one: rv box close ~/code/site · all: rv box close --all
 
             """)
+    }
+
+    @Test("an open box nothing runs in, a stuck start, and test boxes folded into one line (Chris, 19 Dec)")
+    func leftovers() {
+        let now = Date(timeIntervalSince1970: 1_766_145_600)
+        let boxes = [
+            BoxListing(project: "/Users/chris/rv_test", workspace: UUID(), state: .open,
+                       lastActive: now.addingTimeInterval(-60), walls: ["vm"],
+                       running: [.init(agent: "claude", place: "ttys004", seconds: 41 * 60)], runningNow: 1,
+                       memoryInUseMiB: 1024),
+            BoxListing(project: "/Users/chris/qa-pi-4", workspace: UUID(), state: .open,
+                       lastActive: now.addingTimeInterval(-3_600), walls: ["vm"],
+                       agents: [.init(agent: "pi", ordinal: 0, branch: nil, detached: false)], runningNow: 0,
+                       memoryInUseMiB: 1229),
+            BoxListing(project: "/Users/chris/qa-pi-3", workspace: UUID(), state: .unfinished,
+                       lastActive: now.addingTimeInterval(-7_200), walls: ["vm"]),
+            BoxListing(project: "/private/tmp/rv-containment-0F2D/repo/ws", workspace: UUID(), state: .starting,
+                       lastActive: now.addingTimeInterval(-9_000)),
+        ]
+        #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: Self.utc, now: now) == """
+            ◆ 3 boxes · 1 running · 2 didn't end · 1 VM on · 2.2 GB in use
+                ~/rv_test   claude · ttys004 · 41 min   1.0 GB
+              ◐ ~/qa-pi-4   pi · its window closed · Dec 19   1.2 GB
+              ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting
+              + 1 test box in a temp folder
+
+              close: rv box close · one: rv box close ~/qa-pi-4 · all: rv box close --all
+
+            """)
+        #expect(BoxListRender.kind(boxes[3], now: now) == .stuck)
+        #expect(BoxListRender.kind(boxes[3], now: boxes[3].lastActive.addingTimeInterval(5)) == .starting)
     }
 
     @Test("walls come from the runtimes started in that workspace")

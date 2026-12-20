@@ -133,7 +133,44 @@ struct BoxStartLineTests {
         #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: try #require(.of(.agy))) == ["cli"])
         #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: []) == ["cl"])
         #expect(BoxMCPPickup.bridged(entries: entries, configured: ["cli"], source: try #require(.of(.agy))) == ["cli"])
-        // rv's MCP inventory does not read Pi's mcp.json yet: no pickup.
-        #expect(BoxMCPPickup.Source.of(.pi) == nil)
+        // Pi's pickup reads Pi's own mcp.json (BoxMCPPickup.piEntries), not Claude's.
+        #expect(BoxMCPPickup.Source.of(.pi)?.name == "Pi")
+        #expect(BoxMCPPickup.candidates(entries: entries, configured: [], declined: [], source: try #require(.of(.pi))).isEmpty)
+    }
+
+    // MARK: v2 (mockup 2mRemSYPnLNsKg8ezDsR95)
+
+    @Test func theKeysStepSaysTheRealOnesStayHere() {
+        let one = BoxStartSummary(agent: "claude", logins: 1, loginNames: ["OPENAI_API_KEY"])
+        #expect(BoxStartLine.keysDetail(one, keys: 1) == "OPENAI_API_KEY as a stand-in · the real one stays here")
+        #expect(BoxStartLine.keysDetail(one, keys: 3)
+            == "OPENAI_API_KEY, 2 project keys as stand-ins · the real ones stay here")
+        #expect(BoxStartLine.keysDetail(BoxStartSummary(agent: "claude"), keys: 0) == "none needed")
+        #expect(BoxStartLine.keysDetail(one, keys: 3, short: true) == "3 keys as stand-ins")
+    }
+
+    @Test func theMCPStepNamesWhatTheBoxReachesThroughRv() {
+        let summary = BoxStartSummary(agent: "claude", servers: ["wax"], github: true)
+        #expect(BoxStartLine.serversDetail(summary, wall: .linux) == "wax, gh · through rv")
+        #expect(BoxStartLine.serversDetail(BoxStartSummary(agent: "claude"), wall: .linux) == nil)
+        #expect(BoxStartLine.boxDetail(wall: .linux, cpus: nil, memoryMiB: nil) == "micro-VM · 2 CPUs · 2 GB")
+        #expect(BoxStartLine.boxDetail(wall: .linux, cpus: 4, memoryMiB: 8192) == "micro-VM · 4 CPUs · 8 GB")
+        #expect(BoxStartLine.boxDetail(wall: .cage, cpus: nil, memoryMiB: nil) == "Mac cage")
+    }
+
+    @Test func everyStartEndsOnTheSameReadyLine() {
+        let summary = BoxStartSummary(
+            agent: "claude", servers: ["wax"], github: true, logins: 1, folder: "~/rv-qa-box")
+        let ink = Ink(plain)
+        let first = BoxStartLine.ready(
+            summary, wall: .linux, keys: 1, seconds: 871, folder: true, next: nil, columns: 80, ink: ink)
+        let lines = first.components(separatedBy: "\r\n")
+        #expect(lines[0].hasPrefix("✓ Ready     micro-VM · rv-qa-box · 1 key · wax, gh "))
+        #expect(lines[0].hasSuffix(" 14m 31s"))
+        #expect(lines[1] == "  Ctrl-] d steps away · rv undo rewinds a turn")
+        let again = BoxStartLine.ready(
+            summary, wall: .linux, keys: 1, seconds: 0.8, folder: false, next: "rv secrets add", columns: 56, ink: ink)
+        #expect(again == "✓ Ready     micro-VM · 1 key · wax, gh [0.8s]\r\n"
+            + "  Ctrl-] d steps away · rv undo rewinds a turn\r\n  > rv secrets add\r\n")
     }
 }

@@ -267,9 +267,14 @@ package enum BoxSeatLines {
     /// The joining agent's start line.
     package static func joined(branch: String) -> String { "joined · worktree \(branch)" }
 
-    /// A joining agent in a project that is not a git repository.
-    package static let sharedTree =
-        "joined · shared tree: parallel agents need git for their own worktrees, so this one works in the same files as the others"
+    /// The branch a `joined` line names; the Ready row says it instead.
+    package static func joinedBranch(_ line: String) -> String? {
+        let prefix = "joined · worktree "
+        guard line.hasPrefix(prefix) else { return nil }
+        var branch = Substring(line.dropFirst(prefix.count))
+        while let last = branch.last, last.isWhitespace { branch = branch.dropLast() }
+        return BoxAgentSeat.isSeatBranch(String(branch)) ? String(branch) : nil
+    }
 
     /// Lines the run prints as they are, without its own prefix.
     package static func isStartLine(_ line: String) -> Bool { line.hasPrefix("joined · ") }
@@ -280,7 +285,7 @@ package enum BoxSeatLines {
 /// Bookkeeping of the process that holds one project's VM: which agent
 /// sessions live in it, which seats they took, and what the VM does next.
 /// Wraps ``BoxVMLifecycle``; a session that detached still counts as
-/// attached, so the VM never sleeps under a running agent.
+/// attached, so the VM never stops under a running agent.
 ///
 /// The VM's relays to the Mac (rv's proxy and gateway ports of the run
 /// that booted it) are fixed at boot, and those ports belong to that
@@ -294,12 +299,7 @@ package enum BoxSeatLines {
 /// - A run with the VM's boot relay ports (the same rv services) starts in
 ///   a seat on the boot relays, no lane; one that matches a detached
 ///   session of its agent reattaches it.
-/// - An idle VM (no session, ``lingers``) is reused only by a run with its
-///   boot relay ports. A run with other ones stops it and boots it afresh
-///   on its own relays rather than taking a lane: nothing runs behind the
-///   old relays, and a fresh boot leaves no relay to a Mac port that may
-///   have changed hands.
-/// - Without ``lingers``, the VM stops when the last session ends.
+/// - The VM stops when the last session ends; the next run boots it.
 /// - A boot relay carries connections only while a live session relays
 ///   its port (``openRelayPorts``); the lanes only while ``relaysOpen``,
 ///   and a lane is the session's and closes with it.
@@ -319,6 +319,10 @@ package struct BoxWarmHolder: Equatable, Sendable {
         package var lane: Int? = nil
         /// The ports relayed on `lane`.
         package var lanePorts: [Int] = []
+        /// The run that stepped away stays up, parked, so the agent keeps
+        /// its rv services (proxy, gateway) while nobody watches; any run
+        /// of its agent can then take it back.
+        package var parked: Bool = false
     }
 
     package enum Admission: Equatable, Sendable {
@@ -339,16 +343,8 @@ package struct BoxWarmHolder: Equatable, Sendable {
     /// The relay ports the running VM was booted with.
     package private(set) var bootedRelayPorts: [Int]?
     private var nextSessionID = 1
-    /// Fast warm start: the last session's end leaves the VM idle (then
-    /// asleep, ``BoxVMLifecycle``) instead of stopping it, and the next run
-    /// that brings the same relay ports (``BoxWarmPorts``) gets it with no
-    /// boot. The holder keeps the VM's relays shut while ``relaysOpen`` is
-    /// false, so an idle VM never reaches a Mac port that changed hands.
-    package let lingers: Bool
 
-    package init(lingers: Bool = false) {
-        self.lingers = lingers
-    }
+    package init() {}
 
     /// Whether the VM's relays to the Mac may carry connections: only
     /// while a session (attached or detached) runs behind its rv services.
@@ -375,8 +371,10 @@ package struct BoxWarmHolder: Equatable, Sendable {
     /// relay lane when it brings other rv services than the VM booted with.
     package mutating func admit(agent: String, relayPorts: [Int], environment: [String] = [], now: Double) -> Admission {
         if let index = sessions.firstIndex(where: {
-            $0.agent == agent && $0.detached && $0.relayPorts == relayPorts && $0.environment == environment
-                && (bootedRelayPorts == relayPorts || $0.lane != nil)
+            $0.agent == agent && $0.detached
+                && ($0.parked
+                    || ($0.relayPorts == relayPorts && $0.environment == environment
+                        && (bootedRelayPorts == relayPorts || $0.lane != nil)))
         }) {
             sessions[index].detached = false
             return .reattach(session: sessions[index].id)
@@ -386,7 +384,7 @@ package struct BoxWarmHolder: Equatable, Sendable {
         var lane: Int?
         var lanePorts: [Int] = []
         if let booted = bootedRelayPorts, booted != relayPorts {
-            if sessions.allSatisfy(\.detached) {
+            if sessions.allSatisfy({ $0.detached && $0.parked == false }) {
                 // Detached sessions behind rv services that ended: they stop
                 // with the VM, which boots again on this run's relays.
                 ending = sessions.map(\.id)
@@ -408,7 +406,7 @@ package struct BoxWarmHolder: Equatable, Sendable {
         }
         let (state, action) = BoxVMLifecycle.next(warmth, .attach, now: now)
         warmth = state
-        if action == .boot || action == .wake || stopFirst { bootedRelayPorts = relayPorts }
+        if action == .boot || stopFirst { bootedRelayPorts = relayPorts }
         let session = Session(
             id: nextSessionID, agent: agent, ordinal: ordinal, detached: false, relayPorts: relayPorts,
             environment: environment, lane: lane, lanePorts: lanePorts)
@@ -450,32 +448,32 @@ package struct BoxWarmHolder: Equatable, Sendable {
     }
 
     /// The owner detached `session`; the VM stays as it is.
-    package mutating func detach(_ session: Int) {
+    package mutating func detach(_ session: Int, parked: Bool = false) {
         guard let index = sessions.firstIndex(where: { $0.id == session }) else { return }
         sessions[index].detached = true
+        if parked { sessions[index].parked = true }
+    }
+
+    /// The parked run of `session` went away, and its rv services with it.
+    package mutating func unpark(_ session: Int) {
+        guard let index = sessions.firstIndex(where: { $0.id == session }) else { return }
+        sessions[index].parked = false
     }
 
     /// The session's guest process ended (or its start failed). Returns
-    /// `.stop` when it was the last one and the holder does not linger:
-    /// the VM stops (its guest processes and relays with it) and the next
-    /// run boots it again. Its lane, if it had one, is free again.
+    /// `.stop` when it was the last one: the VM stops (its guest processes
+    /// and relays with it) and the next run boots it again. Its lane, if it
+    /// had one, is free again.
     @discardableResult
     package mutating func end(_ session: Int, now: Double) -> BoxVMAction {
         guard let index = sessions.firstIndex(where: { $0.id == session }) else { return .nothing }
         sessions.remove(at: index)
+        let wasRunning = warmth != .cold
         warmth = BoxVMLifecycle.next(warmth, .detach, now: now).state
-        guard sessions.isEmpty, warmth != .cold, lingers == false else { return .nothing }
+        guard sessions.isEmpty, wasRunning else { return .nothing }
         warmth = .cold
         bootedRelayPorts = nil
         return .stop
-    }
-
-    /// The clock moved; returns `.sleep` or `.stop` when the VM should.
-    package mutating func tick(now: Double) -> BoxVMAction {
-        let (state, action) = BoxVMLifecycle.next(warmth, .tick(now: now), now: now)
-        warmth = state
-        if action == .stop { bootedRelayPorts = nil }
-        return action
     }
 
     /// The VM died or was stopped; every session is gone with it.
@@ -483,14 +481,5 @@ package struct BoxWarmHolder: Equatable, Sendable {
         warmth = .cold
         sessions = []
         bootedRelayPorts = nil
-    }
-
-    /// When ``tick(now:)`` next has something to do, or nil.
-    package var nextDeadline: Double? {
-        switch warmth {
-        case .idle(let since): since + BoxVMLifecycle.idleSleepSeconds
-        case .sleeping(let since): since + BoxVMLifecycle.sleepStopSeconds
-        default: nil
-        }
     }
 }

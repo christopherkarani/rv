@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -568,7 +569,28 @@ function readRvContext() {
     mcp: isRecord(raw.mcp) ? raw.mcp : undefined,
     receipts: absoluteString(raw.receipts),
     keys: Array.isArray(raw.keys) ? raw.keys.filter((key) => typeof key === "string" && /^[A-Z0-9_]{1,64}$/.test(key)) : [],
+    chatgpt: chatGPTContext(raw.chatgpt),
   };
+}
+
+// rv's ChatGPT sign-in lent to OpenCode: the account id, this launch's
+// placeholder and the gateway route standing for RV_CHATGPT_UPSTREAM. A
+// route that is not the box's loopback gateway is no lend at all.
+function chatGPTContext(raw) {
+  if (!isRecord(raw)) {
+    return undefined;
+  }
+  const { accountID, token, baseURL } = raw;
+  if (typeof accountID !== "string" || !/^[A-Za-z0-9._:-]{1,128}$/.test(accountID)) {
+    return undefined;
+  }
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{1,256}$/.test(token)) {
+    return undefined;
+  }
+  if (typeof baseURL !== "string" || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/s\/RV_CODEX_ACCESS_TOKEN$/.test(baseURL)) {
+    return undefined;
+  }
+  return { accountID, token, baseURL };
 }
 
 // ---- host mode ------------------------------------------------------------
@@ -821,6 +843,7 @@ async function setupBox(ctx, box, rvRun) {
       });
     }
   }
+  await lendChatGPT(ctx, box.chatgpt);
   const run = createRunState(box);
   if (ctx.tool && typeof ctx.tool.hook === "function") {
     await ctx.tool.hook("execute.after", (event) => {
@@ -846,6 +869,167 @@ async function setupBox(ctx, box, rvRun) {
     run.endAll("unload");
     disposeQuietly(rpc);
   };
+}
+
+// ---- rv's ChatGPT sign-in, lent to OpenCode --------------------------------
+//
+// OpenCode 2.5.1 turns on its own ChatGPT mode (Codex's models, headers and
+// endpoint) for an active `openai` OAuth credential of method
+// `chatgpt-browser`. rv stores one that holds only RV_CHATGPT_STAND_IN, so
+// the box never has a real token, and moves each call to rv's gateway with
+// this launch's placeholder; the gateway puts the real token on, on the Mac.
+// The credential is stored once (through `opencode auth import`, the
+// service's own API) and taken out again when rv stops lending.
+
+const RV_CHATGPT_UPSTREAM = "https://chatgpt.com/backend-api/codex";
+const RV_CHATGPT_CREDENTIAL = "cred_rv_chatgpt";
+const RV_CHATGPT_STAND_IN = "rv-held-login";
+// Never refreshed in the box: rv refreshes the real token on the Mac.
+const RV_CHATGPT_EXPIRES = 4102444800000;
+const RV_CHATGPT_MARKER = "rv-chatgpt.json";
+const RV_CHATGPT_IMPORT_DELAY_MS = 1500;
+const RV_CHATGPT_IMPORT_TRIES = 3;
+const RV_CHATGPT_CLI_TIMEOUT_MS = 20000;
+// This OpenCode's own binary: the plugin runs inside its service.
+const RV_OPENCODE_CLI = process.execPath;
+
+// The request to send for OpenCode's `request` when it goes to ChatGPT's
+// Codex endpoint: the same call to rv's gateway route, with the placeholder
+// as its bearer. Any other request: undefined, left as it is.
+function routedChatGPTRequest(request, lend) {
+  if (!lend || !request || typeof request.url !== "string") {
+    return undefined;
+  }
+  const url = request.url;
+  if (url !== RV_CHATGPT_UPSTREAM && !url.startsWith(RV_CHATGPT_UPSTREAM + "/") && !url.startsWith(RV_CHATGPT_UPSTREAM + "?")) {
+    return undefined;
+  }
+  const routed = new Request(lend.baseURL + url.slice(RV_CHATGPT_UPSTREAM.length), request);
+  routed.headers.set("authorization", `Bearer ${lend.token}`);
+  return routed;
+}
+
+function chatGPTCredential(lend) {
+  return [
+    {
+      id: RV_CHATGPT_CREDENTIAL,
+      integrationID: "openai",
+      label: "ChatGPT via rv",
+      active: true,
+      value: {
+        type: "oauth",
+        methodID: "chatgpt-browser",
+        access: RV_CHATGPT_STAND_IN,
+        refresh: RV_CHATGPT_STAND_IN,
+        expires: RV_CHATGPT_EXPIRES,
+        metadata: { accountID: lend.accountID },
+      },
+    },
+  ];
+}
+
+function chatGPTMarkerPath() {
+  const data = absoluteString(process.env.XDG_DATA_HOME) ?? path.join(os.homedir(), ".local", "share");
+  return path.join(data, "opencode", RV_CHATGPT_MARKER);
+}
+
+function readChatGPTMarker() {
+  try {
+    const raw = JSON.parse(readFileSync(chatGPTMarkerPath(), "utf8"));
+    return isRecord(raw) && typeof raw.accountID === "string" ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function lendChatGPT(ctx, lend) {
+  const marker = readChatGPTMarker();
+  if (!lend) {
+    if (marker) {
+      void afterSetup(async () => {
+        if (await runOpenCode(["auth", "logout", "openai", RV_CHATGPT_CREDENTIAL])) {
+          rmSync(chatGPTMarkerPath(), { force: true });
+        }
+      });
+    }
+    return;
+  }
+  if (ctx.session && typeof ctx.session.hook === "function") {
+    try {
+      await ctx.session.hook(
+        "http.request",
+        (event) => {
+          const routed = routedChatGPTRequest(event && event.request, lend);
+          if (routed) event.request = routed;
+        },
+        { providerID: "openai" },
+      );
+    } catch {
+      return;
+    }
+  } else {
+    return;
+  }
+  if (marker && marker.accountID === lend.accountID) {
+    return;
+  }
+  void afterSetup(async () => {
+    if (marker) {
+      await runOpenCode(["auth", "logout", "openai", RV_CHATGPT_CREDENTIAL]);
+    }
+    const file = path.join(os.tmpdir(), `rv-chatgpt-${randomUUID()}.json`);
+    try {
+      writeFileSync(file, JSON.stringify(chatGPTCredential(lend)), { mode: 0o600 });
+      for (let attempt = 0; attempt < RV_CHATGPT_IMPORT_TRIES; attempt += 1) {
+        if (await runOpenCode(["auth", "import", file])) {
+          mkdirSync(path.dirname(chatGPTMarkerPath()), { recursive: true });
+          writeFileSync(chatGPTMarkerPath(), JSON.stringify({ accountID: lend.accountID }));
+          if (ctx.credential && typeof ctx.credential.activate === "function") {
+            await ctx.credential.activate({ credentialID: RV_CHATGPT_CREDENTIAL }).catch(() => undefined);
+          }
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, RV_CHATGPT_IMPORT_DELAY_MS * (attempt + 2)));
+      }
+    } finally {
+      rmSync(file, { force: true });
+    }
+  });
+}
+
+// After OpenCode's service is up and serving: the CLI reaches it over its API.
+function afterSetup(work) {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      Promise.resolve()
+        .then(work)
+        .catch(() => undefined)
+        .finally(resolve);
+    }, RV_CHATGPT_IMPORT_DELAY_MS);
+    if (timer && typeof timer.unref === "function") timer.unref();
+  });
+}
+
+// `opencode <args>` with this process's own binary; true when it exits 0.
+function runOpenCode(args) {
+  return new Promise((resolve) => {
+    let child;
+    try {
+      child = spawn(RV_OPENCODE_CLI, args, { stdio: "ignore", env: process.env });
+    } catch {
+      resolve(false);
+      return;
+    }
+    const timer = setTimeout(() => child.kill("SIGKILL"), RV_CHATGPT_CLI_TIMEOUT_MS);
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(false);
+    });
+    child.on("exit", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0);
+    });
+  });
 }
 
 async function pumpEvents(ctx, signal, handle) {
@@ -1383,12 +1567,12 @@ async function registerRvRpc(ctx, run, turns) {
     registration = await rpc.register(RV_RPC, {
       state: async (input) => {
         const sessionID = isRecord(input) ? stringCommand(input.sessionID) : undefined;
-        return run.snapshot(sessionID, turns ? await turns.list() : undefined);
+        return jsonOnly(run.snapshot(sessionID, turns ? await turns.list() : undefined));
       },
       undo: async (input) => {
         if (!turns) return { done: false, undone: 0, message: RV_V2_UNDO_HOST };
         const step = isRecord(input) && Number.isInteger(input.step) ? input.step : undefined;
-        return await turns.undo(step);
+        return jsonOnly(await turns.undo(step));
       },
     });
   } catch {
@@ -1407,6 +1591,20 @@ async function registerRvRpc(ctx, run, turns) {
       if (registration && typeof registration.dispose === "function") await registration.dispose();
     },
   };
+}
+
+// OpenCode 2 checks an RPC answer as JSON and refuses one with an
+// `undefined` field (no session, an unpriced step, no steps outside a box)
+// as `rpc.invalid_output`, a 500 the footer shows as "rv ✕ not answering".
+// Fields that are undefined are left out; an answer that is not an object
+// becomes an empty one.
+function jsonOnly(value) {
+  try {
+    const plain = JSON.parse(JSON.stringify(value ?? {}));
+    return isRecord(plain) ? plain : {};
+  } catch {
+    return {};
+  }
 }
 
 function disposeQuietly(registration) {
