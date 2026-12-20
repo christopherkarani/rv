@@ -71,7 +71,7 @@ struct Policy: AsyncParsableCommand {
                     : nil
             } catch {
                 try ctx.fail(PolicyFileErrorText.layers(
-                    PolicyWorkspace(home: home, workspace: workspace).documentFailures(), command: "policy show"))
+                    PolicyWorkspace(home: home, workspace: workspace).documentFailures()))
             }
             let effectiveRules: [TypedRule]?
             do {
@@ -82,7 +82,7 @@ struct Policy: AsyncParsableCommand {
                 try ctx.failError("refused: \(error.refusal)")
             } catch {
                 try ctx.fail(PolicyFileErrorText.layers(
-                    PolicyWorkspace(home: home, workspace: workspace).documentFailures(), command: "policy show"))
+                    PolicyWorkspace(home: home, workspace: workspace).documentFailures()))
             }
             let exemptions = PolicyShowRun.loadExemptions(home: home, workspace: workspace)
             let text: String
@@ -234,7 +234,7 @@ struct Policy: AsyncParsableCommand {
                     ? try session.loadRepoDocument()
                     : try session.loadMachineDocument()
             } catch {
-                try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures(), command: "policy export"))
+                try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures()))
             }
             // A rule `rv rule` saved for an hour stays on this machine: a
             // share is permanent, and `policy apply` refuses `expires_at`.
@@ -307,13 +307,13 @@ struct Policy: AsyncParsableCommand {
                     ? try session.loadRepoDocument()
                     : try session.loadMachineDocument()
             } catch {
-                try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures(), command: "policy apply"))
+                try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures()))
             }
             let merged: PolicyDocument
             do {
                 merged = try session.mergeIncoming(incoming, layer: layer, save: false)
             } catch {
-                try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures(), command: "policy apply"))
+                try CommandContext.fail(PolicyFileErrorText.layers(session.documentFailures()))
             }
             // Share-ask risk, not post-merge outcome: the merge is tighten-only,
             // so diffing the merged result could never flag a relaxation. A
@@ -344,7 +344,7 @@ struct Policy: AsyncParsableCommand {
                     try CommandContext.failError("write failed")
                 }
                 try await PolicyLoadWait.confirm(
-                    command: "policy apply", layer: layer, hash: PolicyRevisionIdentity.hash(saved),
+                    layer: layer, hash: PolicyRevisionIdentity.hash(saved),
                     flags: waitFlags, robot: false)
             }
         }
@@ -657,7 +657,7 @@ enum PolicyValidateRun {
             return PolicyDocumentRun.failureText(error, path: path ?? "")
         case .machine(let home):
             return PolicyFileErrorText.layers(
-                PolicyWorkspace(home: home).documentFailures(), command: "policy validate")
+                PolicyWorkspace(home: home).documentFailures())
         }
     }
 

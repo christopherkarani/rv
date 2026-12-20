@@ -81,7 +81,7 @@ struct PolicyDraftCommand: AsyncParsableCommand, CommandUsage {
             }
             if let savedHash = result.savedHash {
                 try await PolicyLoadWait.confirm(
-                    command: "policy draft", layer: repo ? .repo : .machine, hash: savedHash,
+                    layer: repo ? .repo : .machine, hash: savedHash,
                     flags: waitFlags, robot: ctx.explicitRobot)
             }
         case .refuse(.alreadyBuiltIn) where result.alreadyOn:

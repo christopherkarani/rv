@@ -460,13 +460,13 @@ func packsOffAuthorization(
     } catch PacksCommandError.unknownID(let token) {
         try CommandContext.fail("unknown pack id: \(DisplayedText.field(token.rawValue))\n")
     } catch {
-        try CommandContext.fail("rv \(command): the bundled packs cannot be read. Run rv doctor.\n")
+        try CommandContext.failError("the bundled packs cannot be read", label: "See why:", commands: ["rv doctor"])
     }
     guard ids.isEmpty == false else { return nil }
     let change: PolicyLoosen = ids.count == 1
         ? .packOff(pack: ids[0].rawValue)
         : .packsOff(packs: ids.map(\.rawValue))
-    _ = try await LoosenRoute.propose(change, command: command)
+    _ = try await LoosenRoute.propose(change)
     return nil
 }
 

@@ -37,12 +37,12 @@ enum LoosenRoute {
     /// `propose` (`--propose`): always a proposal, even on a terminal. The
     /// self-protection guard lets an agent run only this form.
     static func ownerOrProposal(
-        _ change: PolicyLoosen, summary: String, sheet: String? = nil, command: String, propose: Bool = false
+        _ change: PolicyLoosen, summary: String, sheet: String? = nil, propose: Bool = false
     ) async throws -> Outcome {
         if propose == false, isOwnerTerminal() {
             return .owner(authorization: try await OwnerConfirmation.require(summary, sheet: sheet))
         }
-        return .proposed(try await Self.propose(change, command: command))
+        return .proposed(try await Self.propose(change))
     }
 
     /// stdin and stdout are a terminal and this is not CI: the only place
@@ -56,7 +56,7 @@ enum LoosenRoute {
 
     /// Files `change` and prints what happened. Throws `ExitCode` when rvd
     /// did not take it.
-    static func propose(_ change: PolicyLoosen, command: String) async throws -> ProposalItem {
+    static func propose(_ change: PolicyLoosen) async throws -> ProposalItem {
         let params = ProposeLoosenParams(
             change: change, from: proposer(), cwd: ProposalText.home(CLIProcess.workspacePath()),
             clientSemver: ProtocolVersion.serviceSemver)
@@ -64,28 +64,27 @@ enum LoosenRoute {
         let reply: ProposeLoosenReply
         switch answer {
         case .success(let value): reply = value
-        case .failure: try refuse(command, "rvd is not reachable to save it as a proposal")
+        case .failure: try refuse("rvd is not reachable to save it as a proposal")
         }
         switch reply.outcome {
         case .filed:
-            guard let item = reply.proposal else { try refuse(command, "rvd did not return the proposal") }
+            guard let item = reply.proposal else { try refuse("rvd did not return the proposal") }
             CommandContext.writeStdout(ProposalText.filed(item, created: reply.created))
             return item
         case .invalid:
-            try CommandContext.fail(
-                "rv \(command): \(DisplayedText.field(reply.problem ?? "rvd refused this change")); nothing was sent\n",
-                exitCode: 2)
+            try CommandContext.failError(
+                "\(DisplayedText.field(reply.problem ?? "rvd refused this change")); nothing was sent", exitCode: 2)
         case .full:
-            try refuse(command, "\(LoosenProposalLedger.maxPending) proposals already wait for \(ProposalText.ownerName)")
+            try refuse("\(LoosenProposalLedger.maxPending) proposals already wait for \(ProposalText.ownerName)")
         case .unavailable:
-            try refuse(command, "rvd could not save the proposal")
+            try refuse("rvd could not save the proposal")
         }
     }
 
-    private static func refuse(_ command: String, _ why: String) throws -> Never {
-        try CommandContext.fail(
-            "rv \(command): this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal (\(why)). Nothing changed\n",
-            exitCode: OwnerConfirmation.refusalExitCode)
+    private static func refuse(_ why: String) throws -> Never {
+        try CommandContext.failError(
+            "this makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal",
+            detail: ["\(why). Nothing changed"], exitCode: OwnerConfirmation.refusalExitCode)
     }
 
     /// rvd, or the test context's stand-in. An installed context without

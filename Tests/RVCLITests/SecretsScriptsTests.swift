@@ -91,7 +91,7 @@ struct SecretsScriptsTests {
         // Text output is the line it always was.
         let text = CLIOutputCapture()
         #expect(try run(SecretsCheck.self, ["STRIPE_KEY"], home: home, capture: text) == 1)
-        #expect(text.stderr == "rv secrets check: STRIPE_KEY is not defined in secrets.json\n")
+        #expect(text.stderr == "✕ STRIPE_KEY is not defined in secrets.json.\n")
     }
 
     @Test func errorCodes_areStable() {
@@ -152,7 +152,7 @@ struct SecretsScriptsTests {
         #expect(try run(SecretsScan.self, [root.appendingPathComponent(".env.local").path], home: home, capture: clean) == 0)
         let bad = CLIOutputCapture()
         #expect(try run(SecretsScan.self, ["/nonexistent-rv-scan"], home: home, capture: bad) == 2)
-        #expect(bad.stderr == "rv secrets scan: /nonexistent-rv-scan does not exist\n")
+        #expect(bad.stderr == "✕ /nonexistent-rv-scan does not exist.\n")
         let badJSON = CLIOutputCapture()
         #expect(try run(SecretsScan.self, ["/nonexistent-rv-scan", "--json"], home: home, capture: badJSON) == 2)
         #expect(try compactSorted(badJSON.stdout) == #"""
@@ -224,7 +224,7 @@ struct SecretsScriptsTests {
         try bigFile(big)
         let capture = CLIOutputCapture()
         #expect(try run(SecretsScan.self, [big.path], home: home, capture: capture) == 2)
-        #expect(capture.stderr == "rv secrets scan: \(big.path) is over 8 MiB, so rv did not scan it\n")
+        #expect(capture.stderr == "✕ \(big.path) is over 8 MiB, so rv did not scan it.\n")
     }
 
     @Test func scanText_escapesWhatItShows() {

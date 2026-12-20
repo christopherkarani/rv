@@ -1314,7 +1314,7 @@ struct SecretsHookInstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets hook install", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch SecretGitHook.install(workTree: workTree, rvPath: SecretsRun.rvPath()) {
-        case .failure(let error): try ctx.fail("rv secrets hook install: \(error.message)\n")
+        case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1328,7 +1328,7 @@ struct SecretsHookUninstall: AsyncParsableCommand {
         let ctx = CommandContext.current(command: "secrets hook uninstall", json: false, robot: false, plain: true, noColor: true)
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch SecretGitHook.uninstall(workTree: workTree) {
-        case .failure(let error): try ctx.fail("rv secrets hook uninstall: \(error.message)\n")
+        case .failure(let error): try ctx.failError(error.message)
         case .success(let text): ctx.writeStdout(text)
         }
     }
@@ -1353,7 +1353,7 @@ struct SecretsHookRun: AsyncParsableCommand {
         let environment = SecretsEnvironment.live(home: try Self.passwdHome() ?? ctx.requireHome())
         let workTree = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         switch await LeakKeep.hookRun(secrets: environment, seams: .live(workTree: workTree, secrets: environment, palette: palette)) {
-        case .failure(let failure): try ctx.fail("rv secrets hook run: \(failure.message)\n")
+        case .failure(let failure): try ctx.failError(failure.message)
         case .success(let result):
             if result.failed { try ctx.emit(stdout: result.text, exitCode: 1) }
             else { ctx.writeStdout(result.text) }

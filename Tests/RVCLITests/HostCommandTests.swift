@@ -148,7 +148,7 @@ struct HostCommandTests {
                     mode, for: .grok, env: environment, json: true, authenticate: probe.authenticate)
                 #expect(outcome.exitCode == 77)
                 #expect(outcome.stdout.isEmpty)
-                #expect(outcome.stderr.contains("device-owner authentication required"))
+                #expect(outcome.stderr.contains("Device-owner authentication required"))
                 #expect(probe.calls == 1)
             }
             #expect(store(home).read() == .entries([:]))
@@ -232,7 +232,7 @@ struct HostCommandTests {
                 .block, for: .grok, env: environment, json: true, authenticate: probe.authenticate)
             #expect(block.exitCode == EX_DATAERR)
             #expect(block.stdout.isEmpty)
-            #expect(block.stderr.contains("fix config.json by hand"))
+            #expect(block.stderr.contains("Fix config.json by hand"))
             #expect(probe.calls == 0)
             #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
             #expect(try Data(contentsOf: config) == unreadable)
@@ -262,14 +262,14 @@ struct HostCommandTests {
             let refused = await HostModeRun.setMode(
                 .block, for: .grok, env: untrusted, json: true, authenticate: AuthProbe(allow: false).authenticate)
             #expect(refused.exitCode != 0)
-            #expect(refused.stderr.contains("hooks would reject the installed rvd"))
+            #expect(refused.stderr.contains("Hooks would reject the installed rvd"))
             #expect(try Data(contentsOf: config) == unreadable)
             #expect(try Data(contentsOf: URL(fileURLWithPath: layout.grokHook)) == hook)
 
             let block = await HostModeRun.setMode(
                 .block, for: .grok, env: base, json: true, authenticate: AuthProbe(allow: false).authenticate)
             #expect(block.exitCode == EX_DATAERR)
-            #expect(block.stderr.contains("fix config.json by hand"))
+            #expect(block.stderr.contains("Fix config.json by hand"))
             #expect(try Data(contentsOf: URL(fileURLWithPath: layout.grokHook)) == hook)
             #expect(try Data(contentsOf: config) == unreadable)
         }
@@ -307,7 +307,7 @@ struct HostCommandTests {
                 .off, for: .grok, env: environment, json: true, authenticate: probe.authenticate)
             #expect(off.exitCode == 73)
             #expect(off.stdout.isEmpty)
-            #expect(off.stderr.hasPrefix("rv host mode failed: unable to remove grok hook"))
+            #expect(off.stderr.hasPrefix("✕ Unable to remove grok hook"))
             #expect(FileManager.default.fileExists(atPath: layout.grokHook))
             #expect(store(home).read() == .entries([:]))
             let retry = AuthProbe(allow: false)
@@ -331,7 +331,7 @@ struct HostCommandTests {
             let off = await HostModeRun.setMode(
                 .off, for: .grok, env: base, json: true, authenticate: AuthProbe(allow: true).authenticate)
             #expect(off.exitCode == 74)
-            #expect(off.stderr.hasPrefix("rv host mode: the audit log could not record the guard.hosts.grok change"))
+            #expect(off.stderr.hasPrefix("✕ The audit log could not record the guard.hosts.grok change"))
             #expect(FileManager.default.fileExists(atPath: layout.grokHook))
             #expect(store(home).read() == .entries([:]))
         }
@@ -341,15 +341,15 @@ struct HostCommandTests {
         let output = setupFailureOutput(
             .guardModeUnrecorded(ConfigChangeUnrecorded(subject: "guard.mode")), command: .setup)
         #expect(output.exitCode == ConfigChangeRefusal.exitCode)
-        #expect(output.stderr.hasPrefix("rv setup failed: the audit log could not record the guard.mode change"))
+        #expect(output.stderr.hasPrefix("✕ The audit log could not record the guard.mode change"))
     }
 
     @Test func setupObserve_whenConfigCannotBeRewritten_exitsDataErrAndNamesTheFix() {
         let output = setupFailureOutput(.guardConfigUnreadable, command: .setup)
         #expect(output.exitCode == EX_DATAERR)
-        #expect(output.stderr.hasPrefix("rv setup failed: config.json cannot be rewritten safely"))
-        #expect(output.stderr.contains("no hooks were wired"))
-        #expect(output.stderr.contains("fix config.json by hand"))
+        #expect(output.stderr.hasPrefix("✕ config.json cannot be rewritten safely"))
+        #expect(output.stderr.contains("No hooks were wired"))
+        #expect(output.stderr.contains("Fix config.json by hand"))
     }
 
     /// Leaving `off` stores the tighter mode before re-wiring: a re-wire
@@ -368,7 +368,7 @@ struct HostCommandTests {
                 .block, for: .grok, env: environment, json: true, requester: Self.owner,
                 authenticate: AuthProbe(allow: true).authenticate)
             #expect(block.exitCode == 73)
-            #expect(block.stderr.hasPrefix("rv host mode failed: unable to write grok hook"))
+            #expect(block.stderr.hasPrefix("✕ Unable to write grok hook"))
             #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
             #expect(store(home).read() == .entries([.grok: .block]))
             #expect(SetupRun.setup(base).exitCode == 0)
@@ -398,7 +398,7 @@ struct HostCommandTests {
                     authenticate: AuthProbe(allow: true).authenticate)
                 #expect(outcome.exitCode != 0)
                 #expect(outcome.stdout.isEmpty)
-                #expect(outcome.stderr.contains("hooks would reject the installed rvd"))
+                #expect(outcome.stderr.contains("Hooks would reject the installed rvd"))
                 #expect(FileManager.default.fileExists(atPath: layout.grokHook) == false)
                 #expect(store(home).read() == .entries([.grok: .off]))
             }
@@ -417,7 +417,7 @@ struct HostCommandTests {
                 .off, for: .grok, env: environment, json: true, authenticate: probe.authenticate)
             #expect(off.exitCode == 77)
             #expect(off.stdout.isEmpty)
-            #expect(off.stderr == "rv host mode failed: organization policy requires rv on grok\n")
+            #expect(off.stderr == "✕ Organization policy requires rv on grok.\n")
             #expect(probe.calls == 0)
             #expect(store(home).read() == .entries([:]))
             #expect(try Data(contentsOf: URL(fileURLWithPath: layout.grokHook)) == hook)
@@ -481,8 +481,8 @@ struct HostCommandTests {
                 .block, for: .claude, env: environment, json: true, authenticate: probe.authenticate)
             #expect(outcome.exitCode == EX_DATAERR)
             #expect(outcome.stdout.isEmpty)
-            #expect(outcome.stderr.hasPrefix("rv host mode failed:"))
-            #expect(outcome.stderr.contains("fix config.json by hand"))
+            #expect(outcome.stderr.hasPrefix("✕ config.json cannot be rewritten safely"))
+            #expect(outcome.stderr.contains("Fix config.json by hand"))
             #expect(probe.calls == 0)
             #expect(try Data(contentsOf: file) == text)
         }
@@ -495,7 +495,7 @@ struct HostCommandTests {
             let outcome = await HostModeRun.setMode(
                 .block, for: .grok, env: environment, json: true, authenticate: AuthProbe(allow: true).authenticate)
             #expect(outcome.exitCode == 64)
-            #expect(outcome.stderr.hasPrefix("rv host mode failed:"))
+            #expect(outcome.stderr.hasPrefix("✕ /somewhere/else/rv-cli is not the installed rv"))
         }
     }
 

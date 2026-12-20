@@ -271,7 +271,7 @@ extension SetupRun {
             AgentWatch.Note.record(changes: lines, layout: layout, files: files)
             return SetupOutcome(stdout: "", exitCode: 0)
         } catch {
-            AgentWatch.Note.record(problem: "the agent watch stopped: \(setupFailureOutput(error, command: .setup).stderr.split(separator: "\n").first ?? "")", layout: layout, files: files)
+            AgentWatch.Note.record(problem: "the agent watch stopped: \(setupFailurePhrase(error, command: .setup))", layout: layout, files: files)
             return SetupOutcome(stdout: "", exitCode: 1)
         }
     }

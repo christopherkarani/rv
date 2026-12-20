@@ -1129,8 +1129,19 @@ def check_comparable_law(_: bool) -> list[str]:
 
 CLI_STYLE_MODULES = ["RVCLI", "RVTUI", "RVPresentation", "RVIsolation", "RVMCP"]
 CLI_STYLE_KINDS = {
-    # "rv: …" / "rv connect: …" at the start of a string a person reads.
-    "errors": re.compile(r'"rv(?: [a-z][a-z-]*){0,2}: '),
+    # "rv: …" / "rv connect: …" / "rv policy ceiling set: …" at the start of
+    # a string a person reads; the same with the command interpolated
+    # ("rv \(command): …", "rv service \(verb): …"); and "rv pause failed: …" /
+    # "rv \(command) failed".
+    # "rv \(word)" with no colon or "failed" after it is a name, not a prefix.
+    # A sentence that starts with rv ("rv is observing: …", "rv was not
+    # paused: …") is not a prefix: its first word is a verb.
+    "errors": re.compile(
+        r'"rv(?! (?:is|was|needs|wants|paused|protects|would|could|can|did|has|kept|let|stopped)\b)'
+        r'(?: [a-z][a-z-]*){0,3}: '
+        r'|"rv(?: [a-z][a-z-]*){0,2} \\\([^)"]*\)(?: [a-z][a-z-]*){0,2}: '
+        r'|"rv(?: [a-z][a-z-]*){1,3} failed\b'
+        r'|"rv(?: [a-z][a-z-]*){0,2} \\\([^)"]*\) failed\b'),
     "next-mark": re.compile(r"→"),
     "escapes": re.compile(r"\\u\{0*1[Bb]\}\["),
     "palette": re.compile(r"\bpalette\.(?:heading|trace|deny|allow|mark|silver|fact|command|muted)\b"),

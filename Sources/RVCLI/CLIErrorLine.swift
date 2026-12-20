@@ -14,9 +14,23 @@ import Synchronization
 /// throw `CLIUsageError` instead; this is for every other refusal.
 enum CLIErrorLine {
     /// The error as text, every line ending in a newline. `what` becomes
-    /// one sentence: a capital first letter and a closing stop.
-    static func text(_ what: String, label: String? = nil, commands: [String] = [], ink: Ink = stderrInk) -> String {
-        Screen([.error(sentence(what), label: label, commands: commands)]).render(ink)
+    /// one sentence: a capital first letter and a closing stop. `detail`
+    /// lines (why, what was left alone) sit grey under a blank line, each a
+    /// sentence, before the label and the ways out.
+    static func text(
+        _ what: String, label: String? = nil, commands: [String] = [], detail: [String] = [], ink: Ink = stderrInk
+    ) -> String {
+        guard detail.isEmpty == false else {
+            return Screen([.error(sentence(what), label: label, commands: commands)]).render(ink)
+        }
+        var blocks: [Screen.Block] = [.error(sentence(what)), .gap]
+        blocks += detail.map { .note(sentence($0)) }
+        if commands.isEmpty == false {
+            blocks.append(.gap)
+            if let label { blocks.append(.note(label)) }
+            blocks += commands.map { .raw("    " + ink.command($0)) }
+        }
+        return Screen(blocks).render(ink)
     }
 
     /// Colour only when `rv` itself started on a terminal's stderr
@@ -38,11 +52,15 @@ enum CLIErrorLine {
     }
 
     /// A capital first letter and, on a one-line text, one closing stop;
-    /// the rest unchanged.
+    /// the rest unchanged. A text that opens with a name written lower
+    /// case (`rv`, `rvd`, a path, a flag, a file name) keeps it as it is.
     static func sentence(_ text: String) -> String {
         var line = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = line.first else { return line }
-        line = first.uppercased() + line.dropFirst()
+        let word = line.prefix { $0.isWhitespace == false && $0 != ":" && $0 != "," && $0 != ";" }
+        let name = ["rv", "rvd", "rv's", "rvd's"].contains(word) || "/~-.".contains(first)
+            || word.dropLast().contains(".")
+        if name == false { line = first.uppercased() + line.dropFirst() }
         if line.contains("\n") == false, let last = line.last, ".?!".contains(last) == false { line += "." }
         return line
     }
@@ -51,16 +69,16 @@ enum CLIErrorLine {
 extension CommandContext {
     /// Writes the error to stderr and exits with `exitCode`.
     static func failError(
-        _ what: String, label: String? = nil, commands: [String] = [], exitCode: Int32 = 1
+        _ what: String, label: String? = nil, commands: [String] = [], detail: [String] = [], exitCode: Int32 = 1
     ) throws -> Never {
-        writeStderr(CLIErrorLine.text(what, label: label, commands: commands))
+        writeStderr(CLIErrorLine.text(what, label: label, commands: commands, detail: detail))
         throw ExitCode(exitCode)
     }
 
     func failError(
-        _ what: String, label: String? = nil, commands: [String] = [], exitCode: Int32 = 1
+        _ what: String, label: String? = nil, commands: [String] = [], detail: [String] = [], exitCode: Int32 = 1
     ) throws -> Never {
-        try Self.failError(what, label: label, commands: commands, exitCode: exitCode)
+        try Self.failError(what, label: label, commands: commands, detail: detail, exitCode: exitCode)
     }
 }
 

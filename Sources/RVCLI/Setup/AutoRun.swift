@@ -154,7 +154,7 @@ enum AutoRun {
         }
         let store = world.store
         guard let config = store.readGuardConfig() else {
-            return emit(failure(ConfigUnreadableRefusal.message(prefix: "rv auto failed"), ConfigUnreadableRefusal.exitCode))
+            return emit(failure(ConfigUnreadableRefusal.message, ConfigUnreadableRefusal.exitCode))
         }
         if state(config) == .on {
             return emit(status(world, ink: ink, json: json))
@@ -262,7 +262,7 @@ enum AutoRun {
     ) async -> SetupOutcome {
         let store = world.store
         guard let config = store.readGuardConfig() else {
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv auto failed"), ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, ConfigUnreadableRefusal.exitCode)
         }
         guard state(config) != .off else {
             if json { return document(StatusDocument(state: .off, supported: world.supported)) }
@@ -275,7 +275,7 @@ enum AutoRun {
         do {
             authorization = try await authenticate("turn auto off")
         } catch {
-            return failure("rv auto off failed: device-owner authentication required; auto is still on\n", EX_NOPERM)
+            return failure(CLIErrorLine.text("auto is still on: turning it off needs the device owner"), EX_NOPERM)
         }
         let now = world.now()
         let activity = activity(home: world.home, since: config.judgeSince, now: now, timeZone: world.timeZone)
@@ -424,7 +424,7 @@ enum AutoRun {
     private static func writeFailure(_ error: ObserveConfigWriteError) -> SetupOutcome {
         switch error {
         case .unreadable:
-            failure(ConfigUnreadableRefusal.message(prefix: "rv auto failed"), ConfigUnreadableRefusal.exitCode)
+            failure(ConfigUnreadableRefusal.message, ConfigUnreadableRefusal.exitCode)
         case .unrecorded(let unrecorded):
             failure(ConfigChangeRefusal.message(command: "auto", unrecorded), ConfigChangeRefusal.exitCode)
         case .unwritable:

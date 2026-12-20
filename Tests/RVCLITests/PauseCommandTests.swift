@@ -238,7 +238,7 @@ struct PauseCommandTests {
             let outcome = await PauseRun.pause(
                 for: 600, env: environment, requester: Self.owner, now: { Self.t0 }, authenticate: probe.check)
             #expect(outcome.exitCode == EX_DATAERR)
-            #expect(outcome.stderr.hasPrefix("rv pause failed: config.json cannot be rewritten safely"))
+            #expect(outcome.stderr.hasPrefix("✕ config.json cannot be rewritten safely"))
             #expect(probe.summaries.isEmpty)
             #expect(try Data(contentsOf: file) == text)
         }

@@ -79,8 +79,8 @@ import Testing
             let outcome = SetupRun.setup(environment)
             #expect(outcome.exitCode == EX_UNAVAILABLE)
             #expect(outcome.stderr.hasPrefix(
-                "rv setup failed: unable to start rvd (no systemd user manager is running, so rv starts rvd itself)\n"))
-            #expect(outcome.stderr.contains("no hooks were wired"))
+                "✕ Unable to start rvd (no systemd user manager is running, so rv starts rvd itself).\n"))
+            #expect(outcome.stderr.contains("No hooks were wired"))
             #expect(outcome.stderr.contains("\(environment.rvdPath) --socket --idle-exit-seconds=31536000"))
             #expect(FileManager.default.fileExists(atPath: layout.claudeSettings) == false)
         }
@@ -116,12 +116,12 @@ import Testing
             let outcome = SetupRun.setup(environment)
             #expect(outcome.exitCode == EX_UNAVAILABLE)
             #expect(outcome.stderr.hasPrefix(
-                "rv setup failed: XDG_RUNTIME_DIR is unset and /run/user/4242 does not exist: "
+                "✕ XDG_RUNTIME_DIR is unset and /run/user/4242 does not exist: "
                     + "no login manager (logind) created it, and only root can"), "\(outcome.stderr)")
-            #expect(outcome.stderr.contains("no hooks were wired"), "\(outcome.stderr)")
+            #expect(outcome.stderr.contains("No hooks were wired"), "\(outcome.stderr)")
             #expect(outcome.stderr.contains(
-                "fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o 4242 /run/user/4242; "
-                    + "or set XDG_RUNTIME_DIR to a directory only you can access, for rvd and for your agents\n"),
+                "Fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o 4242 /run/user/4242; "
+                    + "or set XDG_RUNTIME_DIR to a directory only you can access, for rvd and for your agents.\n"),
                 "\(outcome.stderr)")
             #expect(outcome.stderr.contains("did not answer") == false, "\(outcome.stderr)")
             #expect(direct.events.isEmpty)
@@ -139,10 +139,10 @@ import Testing
             let outcome = ServiceRestart.run(environment, onlyIfStopped: true)
             #expect(outcome.exitCode == EX_UNAVAILABLE)
             #expect(outcome.stderr.hasPrefix(
-                "rv service start failed: XDG_RUNTIME_DIR is unset and /run/user/4242 does not exist: "),
+                "✕ XDG_RUNTIME_DIR is unset and /run/user/4242 does not exist:"),
                 "\(outcome.stderr)")
             #expect(outcome.stderr.contains(
-                "fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o 4242 /run/user/4242"))
+                "Fix: as root, install -d -m 0755 /run/user && install -d -m 0700 -o 4242 /run/user/4242"))
             #expect(direct.events.isEmpty)
         }
     }
@@ -194,7 +194,7 @@ import Testing
                 direct: direct, answersNow: true)
             let outcome = ServiceRestart.run(environment)
             #expect(outcome.exitCode == 0)
-            #expect(outcome.stdout == "rv service restart: rvd is running\n")
+            #expect(outcome.stdout == "✓ rvd is running\n")
             #expect(outcome.stderr.contains("rv service restart: no systemd user manager is running"))
             #expect(direct.events == ["stop \(environment.rvdPath)", "start \(environment.rvdPath)"])
         }
@@ -218,7 +218,7 @@ import Testing
                     direct: stopped, answersNow: false),
                 onlyIfStopped: true)
             #expect(down.exitCode == 0)
-            #expect(down.stdout == "rv service start: rvd is running\n")
+            #expect(down.stdout == "✓ rvd is running\n")
             #expect(stopped.events.count == 2)
         }
     }
@@ -256,9 +256,9 @@ import Testing
             let environment = linuxEnv(home: home, launchctl: launchctl, systemctl: systemctl, direct: direct)
             let restart = ServiceRestart.run(environment)
             #expect(restart == SetupOutcome(
-                stdout: "rv service restart: restarted dev.rv.evaluate.service (systemctl --user)\n", exitCode: 0))
+                stdout: "✓ Restarted dev.rv.evaluate.service (systemctl --user)\n", exitCode: 0))
             let start = ServiceRestart.run(environment, onlyIfStopped: true)
-            #expect(start.stdout == "rv service start: started dev.rv.evaluate.service (systemctl --user)\n")
+            #expect(start.stdout == "✓ Started dev.rv.evaluate.service (systemctl --user)\n")
             #expect(systemctl.restarted == [SystemdUserTemplate.unitName])
             #expect(systemctl.started == [SystemdUserTemplate.unitName])
             #expect(direct.events.isEmpty)
@@ -273,12 +273,12 @@ import Testing
             environment.systemctl = FailingSystemctl()
             let failed = ServiceRestart.run(environment)
             #expect(failed.exitCode == EX_UNAVAILABLE)
-            #expect(failed.stderr.hasPrefix("rv service restart failed: unable to restart systemd unit\n"))
+            #expect(failed.stderr.hasPrefix("✕ Unable to restart systemd unit.\n"))
 
             environment.touchSystemd = false
             let foreign = ServiceRestart.run(environment)
             #expect(foreign.exitCode == EX_USAGE)
-            #expect(foreign.stderr.contains("refusing to touch the service"))
+            #expect(foreign.stderr == "✕ HOME is not this user's login home, so rv did not touch the service.\n")
         }
     }
 

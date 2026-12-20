@@ -48,27 +48,25 @@ struct RuleAdd: AsyncParsableCommand {
         do {
             compiled = try await compiler.compile(sentence)
         } catch {
-            try CommandContext.fail("rv \(command): rv could not read that sentence. Nothing changed.\n")
+            try CommandContext.failError("rv could not read that sentence", detail: ["Nothing changed"])
         }
         let preview: TypedRulePreview
         switch compiled {
         case .refuse(let reason):
-            try CommandContext.fail(
-                "rv \(command): \(PolicyDraftRun.refusalReason(reason, english: sentence)). Nothing changed.\n")
+            try CommandContext.failError(PolicyDraftRun.refusalReason(reason, english: sentence), detail: ["Nothing changed"])
         case .preview(let compiledPreview):
             preview = compiledPreview
         }
         let rule = preview.rule
         guard preview.allowedToSave else {
-            try CommandContext.fail(
-                "rv \(command): rv cannot save that rule as it reads. Nothing changed.\n"
-                    + "  \(CommandVocabulary.Glyph.next.rawValue) See the draft: "
-                    + "rv policy draft \"\(DisplayedText.field(sentence))\"\n")
+            try CommandContext.failError(
+                "rv cannot save that rule as it reads", label: "See the draft:",
+                commands: ["rv policy draft \"\(DisplayedText.field(sentence))\""], detail: ["Nothing changed"])
         }
         guard rule.verdict != .allow else {
-            try CommandContext.fail(
-                "rv \(command): an allow rule is looser, so the owner saves it at a terminal: "
-                    + "rv policy draft \"\(DisplayedText.field(sentence))\" --save. Nothing changed.\n",
+            try CommandContext.failError(
+                "an allow rule is looser, so the owner saves it at a terminal", label: "The owner saves it:",
+                commands: ["rv policy draft \"\(DisplayedText.field(sentence))\" --save"], detail: ["Nothing changed"],
                 exitCode: OwnerConfirmation.refusalExitCode)
         }
         let proof = RuleProof.run(rule)
@@ -97,13 +95,13 @@ struct RuleAdd: AsyncParsableCommand {
                 try session.saveRule(rule, layer: layer, confirmed: confirmed)
             }
         } catch let error as PolicyCeilingError {
-            try CommandContext.fail("rv \(command): refused: \(error.refusal). Nothing changed.\n")
+            try CommandContext.failError("refused: \(error.refusal)", detail: ["Nothing changed"])
         } catch TypedRuleStoreError.documentTooLarge {
-            try CommandContext.fail("rv \(command): refused: \(PolicySaveRefusal.tooLarge). Nothing changed.\n")
+            try CommandContext.failError("refused: \(PolicySaveRefusal.tooLarge)", detail: ["Nothing changed"])
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
-            try CommandContext.fail("rv \(command): the policy file cannot be written. Nothing changed.\n")
+            try CommandContext.failError("the policy file cannot be written", detail: ["Nothing changed"])
         }
         switch result {
         case .alreadyOn:
@@ -141,15 +139,14 @@ struct RuleKeep: AsyncParsableCommand {
         let command = "\(RuleCommand.name) keep"
         let home = try CommandContext.requireHome(command: command)
         guard let ruleID = RuleID(rawValue: id) else {
-            try CommandContext.fail("rv \(command): \(DisplayedText.field(id)) is not a rule id (pack:name). Nothing changed.\n")
+            try CommandContext.failError("\(DisplayedText.field(id)) is not a rule id (pack:name)", detail: ["Nothing changed"])
         }
         // A rule kept for good can stop every agent for good: the owner's,
         // at a terminal, with rv's owner check (Q4).
         guard LoosenRoute.isOwnerTerminal() else {
-            try CommandContext.fail(
-                "rv \(command): keeping a rule for good can stop every agent, so it needs "
-                    + "\(ProposalText.ownerName) at a terminal. Nothing changed.\n",
-                exitCode: OwnerConfirmation.refusalExitCode)
+            try CommandContext.failError(
+                "keeping a rule for good can stop every agent, so it needs \(ProposalText.ownerName) at a terminal",
+                detail: ["Nothing changed"], exitCode: OwnerConfirmation.refusalExitCode)
         }
         let authorization = try await OwnerConfirmation.require("keep the policy rule \(ruleID.rawValue) for good")
         let workspace = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
@@ -162,10 +159,10 @@ struct RuleKeep: AsyncParsableCommand {
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
-            try CommandContext.fail("rv \(command): the policy file cannot be written. Nothing changed.\n")
+            try CommandContext.failError("the policy file cannot be written", detail: ["Nothing changed"])
         }
         guard let kept else {
-            try CommandContext.fail("rv \(command): no rule \(ruleID.rawValue) is waiting to end. Nothing changed.\n")
+            try CommandContext.failError("no rule \(ruleID.rawValue) is waiting to end", detail: ["Nothing changed"])
         }
         CommandContext.writeStdout(
             "  \(CommandVocabulary.Glyph.done.rawValue) Kept: \(DisplayedText.field(RuleText.covers(kept))). "
@@ -183,15 +180,14 @@ struct RuleUndo: AsyncParsableCommand {
         let command = "\(RuleCommand.name) undo"
         let home = try CommandContext.requireHome(command: command)
         guard let last = LastRule.load(home: home) else {
-            try CommandContext.fail("rv \(command): no rule to take back. Nothing changed.\n")
+            try CommandContext.failError("no rule to take back", detail: ["Nothing changed"])
         }
         // Taking a rule away makes rv less strict: only the owner, at a
         // terminal, with rv's owner check. Never a prompt for a script.
         guard LoosenRoute.isOwnerTerminal() else {
-            try CommandContext.fail(
-                "rv \(command): taking a rule away makes rv less strict, so it needs "
-                    + "\(ProposalText.ownerName) at a terminal. Nothing changed.\n",
-                exitCode: OwnerConfirmation.refusalExitCode)
+            try CommandContext.failError(
+                "taking a rule away makes rv less strict, so it needs \(ProposalText.ownerName) at a terminal",
+                detail: ["Nothing changed"], exitCode: OwnerConfirmation.refusalExitCode)
         }
         // last-rule.json is only a pointer; any same-user process can write
         // it. What undo does comes from the layer's revision log: the save
@@ -204,9 +200,9 @@ struct RuleUndo: AsyncParsableCommand {
         do {
             plan = try session.planRuleUndo(last.rule, revision: last.revision, hash: last.hash, layer: layer)
         } catch {
-            try CommandContext.fail(
-                "rv \(command): the policy changed since rv rule saved, so there is nothing to take back. "
-                    + "Nothing changed.\n  \(CommandVocabulary.Glyph.next.rawValue) See the history: rv policy list\n")
+            try CommandContext.failError(
+                "the policy changed since rv rule saved, so there is nothing to take back",
+                label: "See the history:", commands: ["rv policy list"], detail: ["Nothing changed"])
         }
         let authorization = try await OwnerConfirmation.require(
             RuleText.undoSummary(plan, last: last), sheet: ruleSheet("take back", plan.rule))
@@ -215,12 +211,11 @@ struct RuleUndo: AsyncParsableCommand {
                 try session.applyRuleUndo(plan, layer: layer)
             }
         } catch RuleUndoRefusal.notTheLastSave {
-            try CommandContext.fail(
-                "rv \(command): the policy changed while you were asked. Nothing changed.\n")
+            try CommandContext.failError("the policy changed while you were asked", detail: ["Nothing changed"])
         } catch let unrecorded as ConfigChangeUnrecorded {
             try ConfigChangeRefusal.fail(command: command, unrecorded)
         } catch {
-            try CommandContext.fail("rv \(command): the policy file cannot be written. Nothing changed.\n")
+            try CommandContext.failError("the policy file cannot be written", detail: ["Nothing changed"])
         }
         LastRule.clear(home: home)
         var text = "  \(CommandVocabulary.Glyph.done.rawValue) Took back: \(RuleText.covers(last.rule)).\n"

@@ -52,10 +52,10 @@ struct WeekCommand: AsyncParsableCommand {
         if card {
             let folder = URL(fileURLWithPath: CLIProcess.workspacePath(), isDirectory: true)
             if WeekCard.isInside(folder, configDirectory) {
-                try ctx.fail("rv \(Self.name): not inside rv's own folder; run it from another folder. Nothing written.\n")
+                try ctx.failError("not inside rv's own folder; run it from another folder", detail: ["Nothing written"])
             }
             guard WeekCard.write(report.card, to: folder.appendingPathComponent(report.cardFileName, isDirectory: false)) else {
-                try ctx.fail("rv \(Self.name): could not save \(report.cardFileName) here (is one there already?). Nothing written.\n")
+                try ctx.failError("could not save \(report.cardFileName) here (is one there already?)", detail: ["Nothing written"])
             }
             saved = report.cardFileName
         }

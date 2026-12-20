@@ -87,7 +87,7 @@ enum PauseRun {
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         // Refuse a file no writer may rewrite before asking the owner.
         guard store.readGuardConfig() != nil else {
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv pause failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         }
         let authorization: String
         do {
@@ -159,7 +159,7 @@ enum PauseRun {
         let back = (try? RobotJSON.encode(StatusDocument(paused: false))).map { $0 + "\n" } ?? ""
         let store = HostModeStore(configDirectory: RVPolicyPaths.configDirectory(home: env.home))
         guard let config = store.readGuardConfig() else {
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv pause failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         }
         guard config.pause != nil else {
             return SetupOutcome(stdout: json ? back : "\(rvGlyph) rv is guarding.\n", exitCode: 0)
@@ -178,7 +178,7 @@ enum PauseRun {
     private static func writeFailure(_ error: Error) -> SetupOutcome {
         switch error {
         case OwnerConfigWriteError.unreadable:
-            return failure(ConfigUnreadableRefusal.message(prefix: "rv pause failed"), exitCode: ConfigUnreadableRefusal.exitCode)
+            return failure(ConfigUnreadableRefusal.message, exitCode: ConfigUnreadableRefusal.exitCode)
         case let unrecorded as ConfigChangeUnrecorded:
             return failure(ConfigChangeRefusal.message(command: "pause", unrecorded), exitCode: ConfigChangeRefusal.exitCode)
         default:

@@ -45,11 +45,14 @@ The API lives in `Sources/RVTheme`: `Ink` (colours, marks, lines),
 
 ## errors
 
-**Checked** (`rv:` prefixes in text a person reads).
+**Checked** (`rv:`, `rv \(command):` and `rv … failed:` prefixes in text
+a person reads).
 
 An error is `✕ What happened.` in bold, a blank line, a grey label, then
 each way out indented four, in blue (`Ink.error`, `CLIUsageError`,
-`Screen.Block.error`). Never `rv:`, `rv connect:`, `Error:`. Throw and let
+`Screen.Block.error`, `CommandContext.failError`). Why it happened and
+what was left alone go grey between the two (`failError(_:detail:)`).
+Never `rv:`, `rv connect:`, `rv setup failed:`, `Error:`. Throw and let
 `CLIErrorRender` print it; under an agent's markers with stderr off a
 terminal, the error is one JSON line instead (approved 11 Dec 2026).
 
