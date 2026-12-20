@@ -1,0 +1,16 @@
+import Testing
+@testable import RVCLI
+import RVTheme
+
+/// Skills too large for a box are named once, in one dim line.
+@Suite("rv box names the skills that stay on the Mac")
+struct BoxSkillsLineTests {
+    @Test func oneLineNamesThemAndNothingWhenNone() {
+        let plain = colorOffPalette
+        #expect(BoxSkillsLine.text([], palette: plain) == nil)
+        #expect(BoxSkillsLine.text(["gstack"], palette: plain)
+            == "  gstack skill stays on your Mac · too large for a box\n")
+        #expect(BoxSkillsLine.text(["a", "b", "c", "d", "e"], palette: plain)
+            == "  a, b, c and 2 more skills stay on your Mac · too large for a box\n")
+    }
+}
