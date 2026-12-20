@@ -15,6 +15,10 @@
 #                            for `rv-microvm prepare --image <ref> --load DIR`
 #                            on a Mac before the image is published
 #   build.sh --print-args    print the build arguments and exit (no docker)
+#   build.sh --addon NAME ...
+#                            the same, for an add-on in agent-image.json's
+#                            "addons" (addons/NAME/Containerfile), pushed
+#                            to the add-on's own repository: today `swift`
 #
 # Reproducibility: the base image is pinned by digest, the four npm agents
 # by exact version, apt packages come from the base's Debian release, and
@@ -32,19 +36,36 @@ agent_version() { field "next(a['version'] for a in d['agents'] if a['command']=
 # The npm package of an `npm:<package>` source.
 agent_package() { field "next(a['source'] for a in d['agents'] if a['command']=='$1').removeprefix('npm:')"; }
 
-base=$(field "d['base']")
-repository=$(field "d['repository']")
-version=$(field "d['version']")
 platforms=$(field "','.join(d['platforms'])")
-args=(
-  --build-arg "BASE=$base"
-  --build-arg "CLAUDE_CODE_VERSION=$(agent_version claude)"
-  --build-arg "CODEX_VERSION=$(agent_version codex)"
-  --build-arg "OPENCODE_PACKAGE=$(agent_package opencode)"
-  --build-arg "OPENCODE_VERSION=$(agent_version opencode)"
-  --build-arg "PI_VERSION=$(agent_version pi)"
-  --build-arg "RV_IMAGE_VERSION=$version"
-)
+containerfile="$here/Containerfile"
+context="$here"
+if [ "${1:-}" = "--addon" ]; then
+  addon="${2:?--addon needs a name}"
+  shift 2
+  case "$addon" in *[!a-z0-9-]*|"") echo "bad add-on name: $addon" >&2; exit 64 ;; esac
+  addon_field() { field "next(a['$1'] for a in d['addons'] if a['name']=='$addon')"; }
+  repository=$(addon_field repository) || { echo "no add-on $addon in agent-image.json" >&2; exit 64; }
+  version=$(addon_field version)
+  containerfile="$here/addons/$addon/Containerfile"
+  context="$here/addons/$addon"
+  args=(
+    --build-arg "SOURCE=$(addon_field source)"
+    --build-arg "ADDON_VERSION=$version"
+  )
+else
+  base=$(field "d['base']")
+  repository=$(field "d['repository']")
+  version=$(field "d['version']")
+  args=(
+    --build-arg "BASE=$base"
+    --build-arg "CLAUDE_CODE_VERSION=$(agent_version claude)"
+    --build-arg "CODEX_VERSION=$(agent_version codex)"
+    --build-arg "OPENCODE_PACKAGE=$(agent_package opencode)"
+    --build-arg "OPENCODE_VERSION=$(agent_version opencode)"
+    --build-arg "PI_VERSION=$(agent_version pi)"
+    --build-arg "RV_IMAGE_VERSION=$version"
+  )
+fi
 
 case "${1:-}" in
   --print-args)
@@ -56,9 +77,9 @@ esac
 epoch=$(git -C "$here" log -1 --format=%ct -- agent-image.json 2>/dev/null || true)
 export SOURCE_DATE_EPOCH="${epoch:-0}"
 
-common=(buildx build -f "$here/Containerfile" "${args[@]}"
+common=(buildx build -f "$containerfile" "${args[@]}"
   --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH"
-  --provenance=false -t "$repository:$version" "$here")
+  --provenance=false -t "$repository:$version" "$context")
 
 case "${1:-}" in
   "")

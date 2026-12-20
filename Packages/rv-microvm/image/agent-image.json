@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "name": "rv-agent",
-  "version": "2026.12.1",
+  "version": "2026.12.2",
   "repository": "ghcr.io/christopherkarani/rv-agent",
-  "digest": "sha256:5cad53aef8acd34395439b26249f1770fc19aac615c02dee3073205638d3fd16",
+  "digest": null,
   "platforms": [
     "linux/arm64",
     "linux/amd64"
@@ -54,15 +54,36 @@
     "git",
     "jq",
     "less",
+    "libcurl4-openssl-dev",
+    "libedit-dev",
+    "libncurses-dev",
+    "libpam0g-dev",
+    "libsqlite3-dev",
+    "libxml2-dev",
     "node",
     "npm",
+    "pkg-config",
     "procps",
     "python3",
     "python3-pip",
     "python3-venv",
     "ripgrep",
+    "tzdata",
     "unzip",
     "util-linux",
+    "uuid-dev",
     "xz-utils"
+  ],
+  "addons": [
+    {
+      "name": "swift",
+      "version": "6.4.4",
+      "source": "docker.io/library/swift:6.4.4-bookworm@sha256:37ae0d69ba39e61cd452d1ec0f0767bbf79885a3a2049c7bb9cd81ada3831b5a",
+      "repository": "ghcr.io/christopherkarani/rv-agent-swift",
+      "digest": null,
+      "guestMount": "/opt/rv/swift",
+      "memoryMiB": 4096,
+      "marker": "Package.swift"
+    }
   ]
 }

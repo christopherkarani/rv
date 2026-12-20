@@ -103,7 +103,8 @@ enum WorkspaceMicroVM {
     /// the helper's raw lines stay off the terminal: rv gets its progress
     /// events instead (`MicroVMPrepareEvent`) and draws its own line.
     static func ensureReady(
-        _ options: MicroVMLaunchOptions, project: String, observe: (@Sendable (MicroVMPrepareEvent) -> Void)? = nil
+        _ options: MicroVMLaunchOptions, project: String, stamped: Bool = true,
+        observe: (@Sendable (MicroVMPrepareEvent) -> Void)? = nil
     ) throws(Unready) {
         guard let helper = MicroVMHelper.locate(workspace: project, guest: options.guest) else {
             throw .helperMissing(options.guest)
@@ -111,7 +112,9 @@ enum WorkspaceMicroVM {
         let warns = options.guest == .macOS
         // A Linux image the last launch found ready with this same helper
         // skips the probe's process launch (`MicroVMReadyStamp`).
-        let stamp = readyStamp(options, helper: helper)
+        // One stamp per state root: an add-on (`stamped: false`) asks the
+        // helper each time rather than push the agent image's stamp out.
+        let stamp = stamped ? readyStamp(options, helper: helper) : nil
         if let stamp, MicroVMReadyStamp.isFresh(stamp.key, stateRoot: stamp.stateRoot) { return }
         if try run(helper, statusArguments(image: options.image), output: false, errors: warns) == 0 {
             if let stamp { MicroVMReadyStamp.record(stamp.key, stateRoot: stamp.stateRoot) }

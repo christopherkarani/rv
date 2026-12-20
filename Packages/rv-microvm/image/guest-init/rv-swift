@@ -1,0 +1,13 @@
+#!/bin/sh
+# swift / swiftc in an rv box: runs the Swift add-on rv attaches read-only
+# at /opt/rv/swift. The toolchain finds its own parts next to the real
+# binary, so exec it by its full path under the name it was called by.
+addon=/opt/rv/swift/usr/bin
+name=$(basename "$0")
+if [ -x "$addon/$name" ]; then
+    exec "$addon/$name" "$@"
+fi
+echo "$name: Swift isn't in this box." >&2
+echo "rv adds Swift when a box starts in a folder with a Package.swift." >&2
+echo "Close this box (rv box close) and start it again in that folder." >&2
+exit 127
