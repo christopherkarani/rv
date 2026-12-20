@@ -152,3 +152,42 @@ struct TermCountsTests {
         #expect(!words.isEmpty && !words.contains(":") && !words.contains(id) && !words.contains("rv.indeterminate"))
     }
 }
+
+/// A failed sign-in at rv's proxy (20 Dec: Chris's "why is GitHub not
+/// working?") is not a stop, and a line with no box id is not guessed
+/// onto a box.
+@Suite("rv term proxy failures")
+struct TermProxyFailureTests {
+    static func denial(_ reason: String) -> AuditEvent {
+        AuditEvent(time: TermRunTests.now.addingTimeInterval(-10), kind: .egressDenied, decision: .denied,
+                   subject: "github.com:443", reason: reason, source: "egress-denials.jsonl")
+    }
+
+    @Test func aFailedSignInIsNotAStop() throws {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [Self.denial("denied-credential")], now: TermRunTests.now, calendar: TermRunTests.calendar)
+        #expect(state.today.stopped == 0)
+        // No box id: no run page claims it.
+        #expect(!(state.runs.first?.lines.contains { $0.subject == "github.com:443" } ?? true))
+        let row = try #require(state.streamRows.first { $0.text.contains("github.com") })
+        #expect(row.text == "couldn't sign in to github.com")
+        #expect(row.event == .ran && row.failed && row.agent == "a box")
+        state.navigation.open(.stream)
+        let lines = TermRunTests.text(state, width: 132, height: 30)
+        #expect(lines.contains { $0.contains("couldn't sign in to github.com") && $0.contains("failed, not stopped") })
+        #expect(!lines.contains { $0.contains("github.com") && $0.contains("stopped") && !$0.contains("not stopped") })
+    }
+
+    @Test func aPolicyDenialIsStillAStop() {
+        var state = TermRunTests.busyRun()
+        state.absorb(audit: [Self.denial("denied-policy")], now: TermRunTests.now, calendar: TermRunTests.calendar)
+        #expect(state.today.stopped == 1)
+    }
+
+    @Test func observeModeHasOneHeaderWord() {
+        let lines = TermScreenTests.text(TermScreenTests.watchingDay())
+        #expect(lines[0].hasSuffix("◐ rv observing   08:00"))
+        #expect(!lines[0].contains("rv on"))
+        #expect(TermScreenTests.text(TermRunTests.busyRun())[0].hasSuffix("● rv on   08:00"))
+    }
+}

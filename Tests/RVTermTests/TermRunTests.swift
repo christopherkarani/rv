@@ -111,13 +111,17 @@ struct TermRunTests {
         #expect(state.runs.first?.duration(now: Self.now) == 719)
     }
 
-    @Test func anUntaggedDenialGoesToTheOneOpenBoxOnly() {
+    /// rv's proxy denial log has no box id. It is never guessed onto a
+    /// box, even the only one open (20 Dec: a stray guess blamed a run):
+    /// it counts and shows in Stream under "a box".
+    @Test func anUntaggedDenialGoesToNoBox() {
         var one = TermState(now: Self.now, calendar: Self.calendar)
         let denial = Self.event(-10, .egressDenied, "paste.rs:443", decision: .denied, runtime: nil, workspace: nil,
                                 source: "egress-denials.jsonl")
         one.absorb(audit: [Self.started(), denial], now: Self.now, calendar: Self.calendar)
-        #expect(one.runs.first?.lines.map(\.verdict) == [.stopped])
-        #expect(one.runs.first?.stops == 1)
+        #expect(one.runs.first?.lines.isEmpty == true)
+        #expect(one.today.stopped == 1)
+        #expect(one.streamRows.contains { $0.agent == "a box" && $0.event == .stopped })
 
         var two = TermState(now: Self.now, calendar: Self.calendar)
         two.absorb(audit: [Self.started(), Self.started(runtime: "BBBB0000-0000-4000-8000-000000000003",

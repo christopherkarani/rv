@@ -36,12 +36,9 @@ public struct TermRunLedger: Equatable, Sendable {
                 guard let runtime = event.runtime?.lowercased(), facts[runtime] != nil else { continue }
                 facts[runtime]?.ended = event.time
             default:
-                guard var line = TermWall.line(event) else { continue }
-                if line.owner.isEmpty {
-                    let open = facts.values.filter { $0.started <= line.time && ($0.ended ?? .distantFuture) >= line.time }
-                    guard open.count == 1, let only = open.first else { continue }
-                    line.owner = only.runtime
-                }
+                // A line with no box id (rv's proxy denial log) stays under
+                // no box: Stream shows it, no run page claims it.
+                guard let line = TermWall.line(event) else { continue }
                 wall.add(line)
             }
         }

@@ -192,7 +192,7 @@ enum TermGlance {
         let mark: TermSpan = switch line.verdict {
         case .ran: TermSpan("✓ ", .ok)
         case .wouldStop: TermSpan("◐ ", .watch)
-        case .stopped: TermSpan("✕ ", .stop)
+        case .stopped, .failed: TermSpan("✕ ", .stop)
         }
         let right = [TermSpan(words.detail, line.verdict == .stopped ? .stop : .mute)]
         let room = width - 2 - TermScreen.length(right) - 2

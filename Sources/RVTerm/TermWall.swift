@@ -19,6 +19,9 @@ public struct TermWallLine: Equatable, Sendable {
         case wouldStop
         /// ✕ rv stopped it.
         case stopped
+        /// ✕ It didn't go through, and not on a rule of rv's: a sign-in at
+        /// rv's proxy or the connection itself failed. Never "stopped".
+        case failed
     }
 
     /// The runtime it belongs to, else its workspace session (an upload
@@ -57,11 +60,23 @@ public struct TermWallLine: Equatable, Sendable {
 
 /// Audit events, read as wall lines. Only rows rv wrote for a contained
 /// runtime or workspace count; a host agent's rows stay in Stream. An
-/// egress denial names neither (rv's denial log has no ids): the ledger
-/// credits it to the one box running then, or to none.
+/// egress denial names neither (rv's denial log has no ids): it is kept
+/// under no box, never guessed onto one.
 public enum TermWall {
     /// The secret rv's GitHub relay uses for `gh` in the box.
     public static let githubSecret = "RV_GH_GITHUB"
+
+    /// What went wrong, in words, for a proxy denial that is no rule of
+    /// rv's (`egress-denials.jsonl` reasons); nil for a stop.
+    static func failure(_ reason: String?) -> String? {
+        switch reason {
+        case "denied-credential": "couldn't sign in to"
+        case "dns-failed": "couldn't find"
+        case "dial-failed": "couldn't connect to"
+        case "malformed", "header-too-large": "sent a request rv's proxy couldn't read, to"
+        default: nil
+        }
+    }
 
     public static func line(_ event: AuditEvent) -> TermWallLine? {
         let owner = (event.runtime ?? event.workspace ?? "").lowercased()
@@ -78,6 +93,11 @@ public enum TermWall {
             return TermWallLine(owner: runtime, time: event.time, kind: .net, subject: subject,
                                 detail: "first call", foldKey: "net:\(subject)")
         case .egressDenied:
+            // A failed sign-in or connection is not rv stopping anything.
+            if let failure = failure(event.reason) {
+                return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .failed, subject: subject,
+                                    note: failure, foldKey: "failed:\(subject)")
+            }
             return TermWallLine(owner: runtime, time: event.time, kind: .net, verdict: .stopped, subject: subject,
                                 note: "stopped")
         case .egressObserved:

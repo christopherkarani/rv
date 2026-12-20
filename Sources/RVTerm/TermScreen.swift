@@ -104,9 +104,11 @@ public enum TermScreen {
             let minutes = max(1, Int((until.timeIntervalSince(state.now) + 59) / 60))
             pill = [TermSpan("◐", .watch), TermSpan(" paused · \(minutes) min", .soft)]
         } else {
-            // Observe mode lets everything run: say so on every screen.
-            if state.mode == .watching { pill = [TermSpan("◐ observe", .watch), TermSpan("   ·   ", .ghost)] }
-            pill += [TermSpan("●", .ok), TermSpan(" rv on", .soft)]
+            // One word for what rv is doing. Observe lets everything run,
+            // so it never sits beside a green "on" that reads as guarding.
+            pill = state.mode == .watching
+                ? [TermSpan("◐", .watch), TermSpan(" rv observing", .soft)]
+                : [TermSpan("●", .ok), TermSpan(" rv on", .soft)]
         }
         let right = pill + [TermSpan("   " + clock(state.now, calendar: calendar, seconds: false), .mute)]
         canvas.segs(width - length(right) - 2, 0, right)
@@ -260,11 +262,14 @@ public enum TermScreen {
     static func streamLine(
         _ row: TermRow, numbers: [String: Int], selected: Bool, wide: Bool, width: Int, calendar: Calendar
     ) -> [TermSpan] {
-        let mark: TermSpan = boxMark(row) ?? (row.copied ? TermSpan("↶", .back, bold: true) : glyph(row.event, ranMark: "✓"))
+        let mark: TermSpan = row.trouble ? TermSpan("✕", .stop)
+            : boxMark(row) ?? (row.copied ? TermSpan("↶", .back, bold: true) : glyph(row.event, ranMark: "✓"))
         let who = row.agent + (row.run.map { numbers[$0].map { " · \($0)" } ?? "" } ?? "")
         let place = row.run == nil ? row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? ""
             : row.cwd.map { (TermRunScreen.home($0) as NSString).lastPathComponent } ?? "box"
-        let why: (String, TermInk)? = if row.failed {
+        let why: (String, TermInk)? = if row.trouble {
+            ("failed, not stopped", .mute)
+        } else if row.failed {
             ("exit \(row.exitCode ?? 1)", .stop)
         } else if row.event == .stopped {
             (row.card?.headline ?? TermReasons.words(for: row), .stop)
@@ -443,6 +448,14 @@ public enum TermScreen {
             }
             lines = [head, [TermSpan("  " + fit(row.display, width - 8), .mute)], [TermSpan("  " + fit(place, width - 8), .mute)],
                      [], [TermSpan("  inside the box, rv stops only what leaves it", .mute)]]
+        }
+        if lines.isEmpty, row.trouble {
+            // A sign-in or connection that failed: no rule of rv's.
+            let place = [row.agent, clock(row.time, calendar: calendar, seconds: false)].joined(separator: " · ")
+            lines = [[TermSpan("✕", .stop, bold: true), TermSpan(" Didn't go through", .fg, bold: true),
+                      TermSpan(" · not stopped by rv", .fg)],
+                     [TermSpan("  " + fit(row.display, width - 8), .mute)], [TermSpan("  " + fit(place, width - 8), .mute)],
+                     [], [TermSpan("  " + fit("the sign-in or connection failed at rv's proxy; no rule of rv's stopped it", width - 8), .mute)]]
         }
         if lines.isEmpty, row.run != nil {
             // A line that crossed a box's wall: rv's edge let it through.

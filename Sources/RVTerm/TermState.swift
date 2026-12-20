@@ -92,8 +92,12 @@ public struct TermRow: Equatable, Sendable {
         self.rule = rule
     }
 
-    /// A box command that exited non-zero.
-    public var failed: Bool { fromBox && (exitCode ?? 0) != 0 }
+    /// Something from a box that failed without rv stopping it: a sign-in
+    /// at rv's proxy or a connection (`TermWallLine.Verdict.failed`).
+    public var trouble = false
+
+    /// A box command that exited non-zero, or a box line that failed.
+    public var failed: Bool { fromBox && (exitCode ?? 0) != 0 || trouble }
 
     /// Whether the decision log had the command itself.
     public var isLogged: Bool { text != Self.notLogged }

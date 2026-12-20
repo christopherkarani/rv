@@ -240,14 +240,17 @@ extension TermState {
             for line in lines where !old.contains(where: { $0.foldKey != nil && $0.foldKey == line.foldKey }) && !old.contains(line) {
                 let run = runLedger.facts[owner] ?? runLedger.facts.values.first { $0.workspace == owner }
                 let event: TermEvent = switch line.verdict {
-                case .ran: .ran
+                case .ran, .failed: .ran
                 case .wouldStop: .wouldStop
                 case .stopped: .stopped
                 }
                 // The same plain words as the run page's "Left the box".
                 let text = TermRunScreen.edgeWords(line).text
-                insertRow(TermRow(time: line.time, event: event, agent: run?.agent ?? "box", text: text,
-                                  cwd: run?.project, run: run?.id ?? TermRunID.short(owner)))
+                // A line with no box id is "a box", never a guessed run.
+                var row = TermRow(time: line.time, event: event, agent: run?.agent ?? "a box", text: text,
+                                  cwd: run?.project, run: owner.isEmpty ? "" : run?.id ?? TermRunID.short(owner))
+                row.trouble = line.verdict == .failed
+                insertRow(row)
             }
         }
     }

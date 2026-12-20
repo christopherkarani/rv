@@ -93,6 +93,7 @@ public enum TermRunScreen {
         case .ran: TermSpan("  ", .ghost)
         case .wouldStop: TermSpan("◐ ", .watch, bold: true)
         case .stopped: TermSpan("✕ ", .stop, bold: true)
+        case .failed: TermSpan("✕ ", .stop)
         }
         var right: [TermSpan] = []
         var detail = line.detail ?? ""
@@ -200,6 +201,10 @@ public enum TermRunScreen {
             if stopped { return ("tried to use \(line.subject)", "stopped") }
             return ("used \(line.subject)" + (line.note.map { " " + $0 } ?? ""), times)
         case .net:
+            if line.verdict == .failed {
+                let host = line.subject.hasSuffix(":443") ? String(line.subject.dropLast(4)) : line.subject
+                return ("\(line.note ?? "couldn't reach") \(host)", times.isEmpty ? "failed, not stopped" : "failed " + times)
+            }
             if stopped { return ("tried to reach \(line.subject)", "stopped") }
             return ("reached \(line.subject)", line.verdict == .wouldStop ? "noted" : times.isEmpty ? "first time" : times)
         case .gh:
