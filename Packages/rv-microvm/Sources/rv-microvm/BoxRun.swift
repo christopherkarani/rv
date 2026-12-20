@@ -21,7 +21,14 @@ struct BoxRunClient {
     let box: BoxRunRequest
     let hostEnvironment: [String: String]
 
-    private static let connectAttempts = 50
+    /// How long a start keeps trying to reach its project's holder. The
+    /// host waits 45 s for the handshake; a Mac busy with a build can take
+    /// many seconds to boot a holder or finish stopping the last one.
+    private static let connectSeconds: Double = 30
+    /// While connects fail, the holder is started again this often: a
+    /// holder that answered `busy` may be one that is stopping, and only a
+    /// new one will listen once it is gone.
+    private static let restartSeconds: Double = 2
 
     func run() async -> Int32 {
         signal(SIGPIPE, SIG_IGN)
@@ -100,8 +107,14 @@ struct BoxRunClient {
             return .failure(SetupError("\(BoxHolderPaths.directory(uid: uid)) is not a private directory of this user"))
         }
         if let fd = connectUnix(path: socketPath) { return .success(fd) }
-        if case .failure(let error) = startHolder() { return .failure(error) }
-        for _ in 0..<Self.connectAttempts {
+        let deadline = Date().addingTimeInterval(Self.connectSeconds)
+        var nextStart = Date.distantPast
+        while Date() < deadline {
+            if Date() >= nextStart {
+                // A real refusal (`error: …`) ends the start at once.
+                if case .failure(let error) = startHolder() { return .failure(error) }
+                nextStart = Date().addingTimeInterval(Self.restartSeconds)
+            }
             if let fd = connectUnix(path: socketPath) { return .success(fd) }
             usleep(100_000)
         }

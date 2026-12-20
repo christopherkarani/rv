@@ -175,9 +175,20 @@ enum BoxStartFailure {
         if let staleHostPID, mayBeTrust(trimmed) { return staleHost(pid: staleHostPID) }
         if hostTrustReason != nil, mayBeTrust(trimmed) { return trustPin }
         if let secret = secretRefusal(trimmed) { return secret }
+        if trimmed.hasPrefix("invalid workspace request"), trimmed.contains("seatbeltNotEstablished") {
+            return notReadyInTime
+        }
         if let entry = entries.first(where: { trimmed.hasPrefix($0.prefix) }) { return entry.refusal }
         return fallback
     }
+
+    /// The box's own start never checked in with the helper
+    /// (`apply(seatbeltNotEstablished)`): on a Mac busy with other work the
+    /// box can miss its moment. Nothing is wrong with rv, so the fix is to
+    /// start again, not `rv doctor`.
+    static let notReadyInTime = BoxRefusal(
+        why: "The box didn't get going in time, likely because your Mac was busy.",
+        fix: "start it again: rv box")
 
     static let outdatedProfile = BoxRefusal(
         why: "The settings rv keeps for this folder's box are out of date.",
@@ -241,6 +252,9 @@ enum BoxStartFailure {
     static func said(_ refusal: BoxRefusal, again: String, agentStarted: Bool, agent: String?) -> BoxRefusal {
         var said = refusal
         said.fix = said.fix?.replacingOccurrences(of: "run rv box again", with: "run \(again) again")
+        if let fix = said.fix, fix.hasSuffix(": rv box") {
+            said.fix = String(fix.dropLast("rv box".count)) + again
+        }
         guard agentStarted else { return said }
         let why = said.why.replacingOccurrences(of: " before the agent started", with: "")
         said.why = "\(agent ?? "The agent")'s box stopped talking to this window. \(why)"

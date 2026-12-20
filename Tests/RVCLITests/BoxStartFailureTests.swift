@@ -211,6 +211,22 @@ struct BoxStartFailureTests {
         }
     }
 
+    /// Build 19 (20 Dec): a second `rv claude` on a Mac busy with a build
+    /// missed its handshake, and the screen said the helper "did not
+    /// understand this start → rv doctor". It is a start to try again.
+    @Test func aBoxThatMissedItsHandshakeIsStartedAgainNotDoctored() {
+        let message = "invalid workspace request: apply(RVIsolation.IsolationApplyError.seatbeltNotEstablished)"
+        let refusal = BoxStartFailure.refusal(message)
+        #expect(refusal == BoxStartFailure.notReadyInTime)
+        Self.expectOneLineOneFix(refusal)
+        let said = BoxStartFailure.said(refusal, again: "rv claude", agentStarted: false, agent: "Claude")
+        #expect(said.fix == "start it again: rv claude")
+        #expect(said.text.contains("rv doctor") == false)
+        // Any other apply failure is still the helper's.
+        #expect(BoxStartFailure.refusal("invalid workspace request: apply(RVIsolation.IsolationApplyError.backendMismatch)")
+            .why == "The box helper did not understand this start.")
+    }
+
     /// Every refusal the box front door itself can give, too.
     @Test func everyBoxRefusalIsOneLineAndOneFix() {
         var refusals: [BoxRefusal] = [
