@@ -29,7 +29,9 @@ public struct LogActivity: Equatable, Sendable {
     public var session: String?
     /// The working directory, home as `~`.
     public var cwd: String?
-    /// The redacted command, or a file tool's `Read ~/x`; nil when none.
+    /// The command as logged (rvd redacted it when writing; a renderer
+    /// redacts it again before printing), or a file tool's `Read ~/x`; for
+    /// a plain run only its program (`git`). Nil when none.
     public var command: String?
     public var kind: Kind
     /// The rule behind a stop, copy or would-stop.
@@ -237,8 +239,11 @@ public struct LogBoard: Equatable, Sendable {
             .sorted { ($0.1.last?.time ?? .distantPast) > ($1.1.last?.time ?? .distantPast) }
         runs = ordered.enumerated().map { index, pair in
             let (session, calls) = pair
-            let folders = Dictionary(grouping: calls.compactMap(\.cwd), by: { $0 }).mapValues(\.count)
+            // rv's saved copy of a box (`.rv-saved-…`) is never the project.
+            let folders = Dictionary(grouping: calls.compactMap(\.cwd).filter { Self.isSavedCopy($0) == false }, by: { $0 })
+                .mapValues(\.count)
             let folder = folders.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
+                ?? (calls.contains { $0.cwd.map(Self.isSavedCopy) == true } ? Self.savedCopyLabel : nil)
             let programs = Dictionary(grouping: calls.compactMap { Self.program($0.command) }, by: { $0 }).mapValues(\.count)
             return LogBoardRun(
                 number: index + 1, session: session, agent: calls.last?.agent ?? "agent", folder: folder,
@@ -299,6 +304,35 @@ public struct LogBoard: Equatable, Sendable {
 
     static let weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
+    /// What a run that only worked in rv's saved copy shows as its folder.
+    public static let savedCopyLabel = "saved box copy"
+
+    /// A folder under rv's saved copy of a box: `~/.rv-saved-B6342C5588A4/…`.
+    static func isSavedCopy(_ folder: String) -> Bool {
+        folder.split(separator: "/").contains { $0.hasPrefix(".rv-saved-") }
+    }
+
+    /// `21:30` today; `Yesterday 21:30`, `Saturday 21:30` or
+    /// `Mon 14 Dec 21:30` on another day.
+    public static func when(_ time: Date, now: Date, calendar: Calendar) -> String {
+        let clock = LogViewModel.timeLabel(time, calendar: calendar)
+        let day = dayHeading(time, now: now, calendar: calendar)
+        return day == "Today" ? clock : day + " " + clock
+    }
+
+    /// A run's span: `21:03 → 21:40 · 37m` within one day, else
+    /// `Saturday 21:03 → Today 04:14 · 55h`.
+    public static func span(_ first: Date, _ last: Date, now: Date, calendar: Calendar) -> String {
+        let length = length(last.timeIntervalSince(first))
+        if calendar.isDate(first, inSameDayAs: last) {
+            return dayHeading(last, now: now, calendar: calendar) + " " + LogViewModel.timeLabel(first, calendar: calendar)
+                + " → " + LogViewModel.timeLabel(last, calendar: calendar) + " · " + length
+        }
+        return dayHeading(first, now: now, calendar: calendar) + " " + LogViewModel.timeLabel(first, calendar: calendar)
+            + " → " + dayHeading(last, now: now, calendar: calendar) + " " + LogViewModel.timeLabel(last, calendar: calendar)
+            + " · " + length
+    }
+
     /// `36m`, `2h`, `1h 5m`, `<1m`.
     public static func length(_ seconds: TimeInterval) -> String {
         let minutes = Int(seconds / 60)
@@ -330,7 +364,7 @@ public struct LogBoard: Equatable, Sendable {
 
     /// The first word of a shell command, without a path or env prefix:
     /// `git`, `npm`. Nil for file tools and empty commands.
-    static func program(_ command: String?) -> String? {
+    public static func program(_ command: String?) -> String? {
         guard let command else { return nil }
         let segments = command.split(whereSeparator: { ";&|\n".contains($0) })
         for segment in segments {

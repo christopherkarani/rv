@@ -15,26 +15,27 @@ public struct LogBoardRenderer {
     /// Events a receipt lists before `… N more`.
     static let receiptEvents = 6
 
-    public init() {}
+    /// Makes a logged command safe to print: the CLI passes rv's redactor,
+    /// so only the handful of commands a screen shows are redacted again
+    /// on read, not every row of the week.
+    let shown: @Sendable (String) -> String
+
+    public init(shown: @escaping @Sendable (String) -> String = { $0 }) {
+        self.shown = shown
+    }
 
     // MARK: - The board
 
     public func board(_ board: LogBoard, ink: Ink, width: Int, seconds: Double? = nil, all: Bool = false) -> [String] {
         let width = max(60, min(width, 110))
         var lines: [String] = []
-        let right: String
-        if board.observing {
-            right = "nothing stops · last \(board.windowDays) days"
-        } else {
-            right = "last \(board.windowDays) days · this Mac"
-        }
-        let timing = ink.timingIfWorthIt(seconds).map { "  " + $0 } ?? ""
-        lines.append(ink.header("log", pill: board.observing ? .observing : nil, right: right, width: width) + timing)
+        let right = "last \(board.windowDays) days · this Mac" + (ink.timingIfWorthIt(seconds).map { "  " + $0 } ?? "")
+        lines.append(ink.header("log", pill: board.observing ? .observing : nil, right: right, width: width))
         lines.append("")
         guard board.runs.isEmpty == false || board.other.isEmpty == false else {
             lines.append("  " + "No agent commands in the last \(board.windowDays) days.")
             if board.rvChecks > 0 {
-                lines.append("  " + ink.detail("rv's own checks are hidden: rv doctor ×\(board.rvChecks)"))
+                lines.append("  " + ink.detail("· Hidden: rv's own checks ×" + Self.count(board.rvChecks)))
             }
             lines.append("")
             lines.append(ink.hint("Check rv is guarding:", command: CommandVocabulary.program + " doctor"))
@@ -66,8 +67,13 @@ public struct LogBoardRenderer {
 
         // One line per run, under day headings.
         let shown = all ? board.runs : Array(board.runs.prefix(LogBoard.shownRuns))
-        let folderWidth = min(22, max(8, shown.compactMap { $0.folderName?.count }.max() ?? 8))
         let agentWidth = max(6, shown.map(\.agent.count).max() ?? 6)
+        // Everything but the folder is a fixed width; the folder takes
+        // what is left so the widest row fits `width`.
+        let countsWidth = shown.map { Ink.visibleWidth(Self.counts(stopped: $0.stopped, copied: $0.copied, wouldStop: $0.wouldStop, ink: ink)) }.max() ?? 1
+        let stripWidth = ink.colorsEnabled ? Self.stripCells + 3 : 0
+        let fixed = 2 + 4 + 7 + (agentWidth + 2) + 2 + 7 + 8 + stripWidth + countsWidth
+        let folderWidth = max(6, min(22, shown.compactMap { $0.folderName?.count }.max() ?? 8, width - fixed))
         var heading: String?
         for run in shown {
             let day = LogBoard.dayHeading(run.last, now: board.now, calendar: board.calendar)
@@ -86,20 +92,24 @@ public struct LogBoardRenderer {
         // The newest stop, on a red bar.
         if let (stop, number) = board.newestStop {
             lines.append("")
-            let what = Self.cut(DisplayedText.field(stop.command ?? "a command"), to: width - 30)
             let context = (number.map { ink.link("#\($0)", url: "") + " " } ?? "") + stop.agent + " · " + LogBoard.ago(stop.time, now: board.now)
+            let what = Self.cut(DisplayedText.field(stop.command.map(self.shown) ?? "a command"), to: width - 10 - Ink.visibleWidth(context))
             lines.append(Self.spread("  " + ink.bar(.bad, ink.mark(.stopped) + " " + ink.name(what)), ink.detail(context), width: width))
             lines.append("  " + ink.bar(.bad, "  " + ink.detail(Self.sentence(RuleWords.words(rule: stop.rule ?? "")))))
         }
 
         // What is left out.
         var hidden: [String] = []
-        if board.rvChecks > 0 { hidden.append("rv doctor ×\(board.rvChecks)") }
-        if board.other.isEmpty == false { hidden.append("\(board.other.count) \(board.other.count == 1 ? "call" : "calls") with no agent run") }
+        if board.rvChecks > 0 { hidden.append("rv's own checks ×" + Self.count(board.rvChecks)) }
+        if board.other.isEmpty == false { hidden.append("\(Self.count(board.other.count)) \(board.other.count == 1 ? "call" : "calls") with no agent run") }
         if hidden.isEmpty == false {
             lines.append("")
-            let left = "  " + ink.detail("· rv's own checks and scripts are hidden: " + hidden.joined(separator: ", "))
-            lines.append(board.other.isEmpty ? left : Self.spread(left, ink.command(CommandVocabulary.program + " log other"), width: width))
+            let left = "  " + ink.detail("· Hidden: " + hidden.joined(separator: " · "))
+            if board.other.isEmpty {
+                lines.append(left)
+            } else {
+                lines += Self.fit(left, ink.command(CommandVocabulary.program + " log other"), width: width)
+            }
         }
         lines.append("")
         if let first = board.runs.first {
@@ -125,11 +135,12 @@ public struct LogBoardRenderer {
     public func receipt(_ run: LogBoardRun, board: LogBoard, ink: Ink, width: Int) -> [String] {
         let width = max(60, min(width, 110))
         var lines: [String] = []
-        let span = LogViewModel.timeLabel(run.first, calendar: board.calendar) + " → "
-            + LogViewModel.timeLabel(run.last, calendar: board.calendar) + " · " + run.lengthLabel
-        let day = LogBoard.dayHeading(run.last, now: board.now, calendar: board.calendar)
+        let span = LogBoard.span(run.first, run.last, now: board.now, calendar: board.calendar)
         let title = "#\(run.number) " + DisplayedText.field(run.agent)
-        lines.append(ink.header(title, note: run.folder.map { DisplayedText.field($0) }, right: day + " " + span, width: width))
+        // The folder gives way first: cut from the left, its name kept.
+        let room = width - 4 - 2 - title.count - 2 - span.count - 2
+        let note = run.folder.map { Self.cutLeft(DisplayedText.field($0), to: room) }
+        lines.append(ink.header(title, note: note, right: span, width: width))
         lines.append("")
 
         var ran = Self.count(run.commands) + (run.commands == 1 ? " command" : " commands")
@@ -139,7 +150,8 @@ public struct LogBoardRenderer {
         lines.append("  " + Self.label("Ran", ink) + ran)
         let strip = Self.strip(run.strip(cells: Self.receiptStripCells, all: board.callsByRun[run.session] ?? []), ink: ink)
         if strip.isEmpty == false { lines.append("  " + Self.label("Activity", ink) + strip) }
-        lines.append("  " + Self.label("Stopped", ink) + (run.stopped == 0 ? ink.detail("nothing") : ink.bad("\(run.stopped)")))
+        lines.append("  " + Self.label("Stopped", ink) + (run.stopped == 0 ? ink.detail("nothing")
+            : ink.bad("\(run.stopped)") + ink.detail("  ·  these did not run")))
         if run.copied > 0 { lines.append("  " + Self.label("Copies", ink) + ink.command("\(run.copied)") + ink.detail("  ·  rv undo takes them back")) }
         if run.wouldStop > 0 { lines.append("  " + Self.label("Would stop", ink) + ink.warn("\(run.wouldStop)") + ink.detail("  ·  observe mode let them run")) }
 
@@ -187,8 +199,8 @@ public struct LogBoardRenderer {
             mark = ink.mark(.done)
             note = "ran"
         }
-        let when = LogViewModel.timeLabel(event.time, calendar: board.calendar)
-        let what = Self.cut(DisplayedText.field(event.command ?? "a command"), to: width - 30)
+        let when = LogBoard.when(event.time, now: board.now, calendar: board.calendar)
+        let what = Self.cut(DisplayedText.field(event.command.map(self.shown) ?? "a command"), to: width - 14 - when.count - note.count)
         return [
             Self.spread("  " + ink.bar(tone, mark + " " + ink.name(what)), ink.detail(when + " · " + note), width: width),
             "  " + ink.bar(tone, "  " + ink.detail(Self.sentence(RuleWords.words(rule: event.rule ?? "")))),
@@ -222,13 +234,13 @@ public struct LogBoardRenderer {
             let when = first == last ? first : first + "–" + last
             let agents = burst.agents.map { DisplayedText.field($0) }.joined(separator: ", ")
             lines.append("  " + ink.detail(Self.pad(when, 13)) + Self.pad(agents, 24) + Self.pad("\(burst.count)", 5, right: true) + "  "
-                + ink.detail(Self.cut(burst.commands.prefix(3).map { DisplayedText.field($0) }.joined(separator: ", "), to: width - 48)))
+                + ink.detail(Self.cut(burst.commands.prefix(3).map { DisplayedText.field(self.shown($0)) }.joined(separator: ", "), to: width - 48)))
             if let folder = burst.folders.first {
                 lines.append("  " + String(repeating: " ", count: 13) + ink.detail("in " + Self.cut(DisplayedText.field(folder), to: width - 20)))
             }
         }
         lines.append("")
-        lines.append(ink.hint("Every call, with rule names:", command: CommandVocabulary.program + " log --all"))
+        lines.append(ink.hint("Every row, with rule names:", command: CommandVocabulary.program + " log --json"))
         return lines
     }
 
@@ -288,6 +300,19 @@ public struct LogBoardRenderer {
     static func sentence(_ words: String) -> String {
         guard let first = words.first else { return "" }
         return first.uppercased() + words.dropFirst() + "."
+    }
+
+    /// `…ts/.rv-wave1/combined-1218`: the end of a path kept.
+    static func cutLeft(_ text: String, to width: Int) -> String {
+        let width = max(4, width)
+        return text.count <= width ? text : "…" + String(text.suffix(width - 1))
+    }
+
+    /// `spread` when both fit on one line; else `left`, and `right` on its
+    /// own line pushed to the edge.
+    static func fit(_ left: String, _ right: String, width: Int) -> [String] {
+        if Ink.visibleWidth(left) + 2 + Ink.visibleWidth(right) <= width { return [spread(left, right, width: width)] }
+        return [left, String(repeating: " ", count: max(2, width - Ink.visibleWidth(right))) + right]
     }
 
     /// `left` and `right` on one line of `width`, right pushed to the edge.

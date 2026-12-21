@@ -65,7 +65,7 @@ enum LogRun {
         let started = Date()
         guard let board = board(home: home, now: now, calendar: calendar, observing: observing) else { return nil }
         let ink = Ink(palette)
-        let renderer = LogBoardRenderer()
+        let renderer = LogBoardRenderer(shown: { DecisionRedaction.command($0, home: home) })
         let lines: [String]
         switch run?.lowercased() {
         case nil:

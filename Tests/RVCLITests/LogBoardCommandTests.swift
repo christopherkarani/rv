@@ -68,7 +68,7 @@ struct LogBoardCommandTests {
         let board = try #require(try run(nil))
         #expect(board.contains("#1"))
         #expect(board.contains("git reset --hard origin/main"))
-        #expect(board.contains("rv doctor ×1, 1 call with no agent run"))
+        #expect(board.contains("Hidden: rv's own checks ×1 · 1 call with no agent run"))
         let receipt = try #require(try run("1"))
         #expect(receipt.contains("Ran         2 commands"))
         #expect(try #require(try run("cc8a")) == receipt)
@@ -76,6 +76,20 @@ struct LogBoardCommandTests {
         #expect(other.contains("rm -rf /tmp/probe"))
         #expect(throws: LogRunNotFound.self) { try run("7") }
         #expect(LogRun.session(home: home, word: "1", now: Self.now) == "cc8a1")
+    }
+
+    @Test func aSecretInAnOlderRowIsRedactedWhenPrinted() throws {
+        let home = try tempHome()
+        defer { try? FileManager.default.removeItem(atPath: home.rawValue) }
+        let log = DecisionLog(configDirectory: RVPolicyPaths.configDirectory(home: home))
+        let secret = "curl -H 'Authorization: Bearer sk-live-4f9a8b7c6d5e' https://api.example.com/v1/charges"
+        log.append(Self.row(5, .denied, secret, rule: "core.network:pipe-to-shell"), now: Self.now)
+        for word in [nil, "1"] as [String?] {
+            let text = try #require(try LogRun.boardOutput(home: home, run: word, all: false, palette: colorOffPalette,
+                                                           width: 200, now: Self.now, calendar: LogCommandTests.utc))
+            #expect(text.contains("curl"))
+            #expect(text.contains("sk-live-4f9a8b7c6d5e") == false)
+        }
     }
 
     @Test func noDecisionLogMeansTheOldList() throws {

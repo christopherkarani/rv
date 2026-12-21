@@ -40,7 +40,7 @@ struct LogBoardRendererTests {
         #expect(text.contains("#1"))
         #expect(text.contains("rv"))
         #expect(text.contains("git reset --hard"))
-        #expect(text.contains("rv doctor ×1, 1 call with no agent run"))
+        #expect(text.contains("Hidden: rv's own checks ×1 · 1 call with no agent run"))
         #expect(text.contains("rv log other"))
         #expect(text.contains("rv log 1"))
         #expect(text.contains("\u{1B}") == false)
@@ -52,7 +52,7 @@ struct LogBoardRendererTests {
                              now: Self.now, calendar: Self.utc, observing: true)
         let first = LogBoardRenderer().board(board, ink: Self.plain, width: 90)[0]
         #expect(first.contains("observing"))
-        #expect(first.contains("nothing stops"))
+        #expect(first.contains("last 7 days"))
     }
 
     @Test func anEmptyLogPointsAtDoctor() {
@@ -91,5 +91,61 @@ struct LogBoardRendererTests {
     @Test func countsUseCommas() {
         #expect(LogBoardRenderer.count(2477) == "2,477")
         #expect(LogBoardRenderer.count(12) == "12")
+    }
+
+    /// 21 Dec Mac captures: at 80 columns rows ran to 82, the hidden line
+    /// to 101 and a receipt header to 84.
+    @Test func everyScreenFitsItsWidth() throws {
+        var calls: [LogActivity] = []
+        for index in 0..<300 {
+            calls.append(LogActivity(
+                time: Self.now.addingTimeInterval(-Double(index) * 600), agent: "claude", session: "s\(index % 3)",
+                cwd: "~/CodingProjects/.rv-wave1/box-launch-ids2rz-with-a-long-name",
+                command: "python3 ../qa-2026-12-14/rec.py c1218b_term 100 --timeout 15 and then some more words",
+                kind: index % 9 == 0 ? .stopped : index % 2 == 0 ? .wouldStop : .ran, rule: "core.git:reset-hard"))
+        }
+        for index in 0..<4_000 {
+            calls.append(LogActivity(time: Self.now.addingTimeInterval(-Double(index)), agent: "claude", session: "rv-doctor",
+                                     command: "echo", origin: .rvCheck))
+        }
+        for index in 0..<47 {
+            calls.append(LogActivity(time: Self.now.addingTimeInterval(-Double(index) * 30), agent: "codex", session: nil,
+                                     cwd: "/tmp", command: "git reset --hard origin/main && git push origin main --force",
+                                     kind: .wouldStop))
+        }
+        let board = LogBoard(activity: calls, now: Self.now, calendar: Self.utc, observing: true)
+        let run = try #require(board.run(named: "1"))
+        for width in [80, 110] {
+            for ink in [Self.plain, Ink(Palette(for: ColorCapability(colorsEnabled: true)))] {
+                let renderer = LogBoardRenderer()
+                let screens = [renderer.board(board, ink: ink, width: width, seconds: 15),
+                               renderer.receipt(run, board: board, ink: ink, width: width),
+                               renderer.other(board, ink: ink, width: width)]
+                for line in screens.joined() where ink.colorsEnabled || line.hasPrefix("rv ") == false {
+                    #expect(Ink.visibleWidth(line) <= width, "\(width): \(line)")
+                }
+            }
+        }
+    }
+
+    @Test func aRunOverDaysSaysBothDays() {
+        let first = Self.now.addingTimeInterval(-55 * 3600)
+        #expect(LogBoard.span(first, Self.now, now: Self.now, calendar: Self.utc) == "Friday 07:30 → Today 14:30 · 55h")
+        #expect(LogBoard.span(Self.now.addingTimeInterval(-600), Self.now, now: Self.now, calendar: Self.utc)
+            == "Today 14:20 → 14:30 · 10m")
+        #expect(LogBoard.when(first, now: Self.now, calendar: Self.utc) == "Friday 07:30")
+    }
+
+    @Test func aSavedBoxCopyIsNeverTheProject() {
+        let saved = LogBoard(activity: [
+            LogActivity(time: Self.now, agent: "claude", session: "x", cwd: "~/.rv-saved-B6342C5588A4"),
+        ], now: Self.now, calendar: Self.utc)
+        #expect(saved.runs.first?.folderName == LogBoard.savedCopyLabel)
+        let mixed = LogBoard(activity: [
+            LogActivity(time: Self.now, agent: "claude", session: "x", cwd: "~/.rv-saved-B6342C5588A4"),
+            LogActivity(time: Self.now, agent: "claude", session: "x", cwd: "~/.rv-saved-B6342C5588A4/sub"),
+            LogActivity(time: Self.now, agent: "claude", session: "x", cwd: "~/code/rv"),
+        ], now: Self.now, calendar: Self.utc)
+        #expect(mixed.runs.first?.folderName == "rv")
     }
 }
