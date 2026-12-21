@@ -71,7 +71,7 @@ public enum PiPackage {
             case "\t":
                 out.append("\\t")
             case "\u{0}"..."\u{1F}", "\u{7F}", "\u{2028}", "\u{2029}":
-                out.append(String(format: "\\u%04X", scalar.value))
+                out.append("\\u" + scalar.value.paddedDigits(width: 4, radix: 16, uppercase: true))
             default:
                 out.unicodeScalars.append(scalar)
             }

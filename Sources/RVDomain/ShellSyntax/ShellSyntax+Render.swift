@@ -108,9 +108,11 @@ extension ShellSyntax {
             case .group(let script, let bounds):
                 return "{ " + body(script) + "}" + redirects(bounds.redirects)
             case .function(let name, let script, let bounds):
-                // `x=() {` reads as an array assignment and `x?()` as a
-                // glob; the keyword form keeps any other name a name.
-                let head = (ShellSyntax.quoted(name) == name ? "" : "function ") + name + "() "
+                // `x=() {` reads as an array assignment, `x?()` as a glob
+                // and `while() {` as a loop; the keyword form keeps any
+                // other name a name.
+                let plain = ShellSyntax.quoted(name) == name && Parser.reservedWords.contains(name) == false
+                let head = (plain ? "" : "function ") + name + "() "
                 return head + self.script(script).text + redirects(bounds.redirects)
             case .compound(let keyword, let words, let parts, let bounds):
                 return compound(keyword, words, parts) + redirects(bounds.redirects)

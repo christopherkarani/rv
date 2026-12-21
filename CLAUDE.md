@@ -20,6 +20,9 @@ before claiming done. Done claims follow VERIFY.md when it exists.
 - Observe mode never relaxes rv's self-protection, rv's config dir, known
   secret files, or the commit check.
 - A type two modules need belongs in the lower module (usually RVDomain).
+- `description` is diagnostic text for logs and test failures. Text a person
+  reads goes through RVPresentation or `DisplayedText` (RVDomain), not a
+  `description`.
 - Never wipe `.build` or run `swift package clean` to prove a compile.
 - Spec-named symbols are constraints: report a bad name, don't rename it.
 

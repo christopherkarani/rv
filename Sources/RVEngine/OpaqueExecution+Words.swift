@@ -6,15 +6,15 @@ extension ShellLexer {
     /// (`<`, `<<`, `<<-`, `<<<`, `<&`, `<>`, `>`, `>>`, `>&`, `>|`, `&>`,
     /// `&>>`, with its fd digits or `{name}`) its own word, so its target
     /// is the next.
-    static func words(_ text: String) -> [CommandToken] {
+    static func words(_ text: String) -> [ShellPipeline.Token] {
         var reader = WordReader(Array(text.unicodeScalars))
         return reader.run()
     }
 
     /// An operator word `words` split out.
-    static func isRedirectOperator(_ token: CommandToken) -> Bool {
+    static func isRedirectOperator(_ token: ShellPipeline.Token) -> Bool {
         guard token.wasQuoted == false else { return false }
-        return redirectOperators.contains(String(OpaqueExecution.redirectOperator(token.decoded)))
+        return redirectOperators.contains(String(OpaqueExecution.redirectOperator(token.lexeme)))
     }
 
     private static let redirectOperators: Set<String> = [
@@ -25,7 +25,7 @@ extension ShellLexer {
 
     private struct WordReader {
         let s: [Unicode.Scalar]
-        var tokens: [CommandToken] = []
+        var tokens: [ShellPipeline.Token] = []
         var word = String.UnicodeScalarView()
         var inWord = false
         var quoted = false
@@ -34,7 +34,7 @@ extension ShellLexer {
 
         init(_ s: [Unicode.Scalar]) { self.s = s }
 
-        mutating func run() -> [CommandToken] {
+        mutating func run() -> [ShellPipeline.Token] {
             while index < s.count {
                 let c = s[index]
                 let next: Unicode.Scalar? = index + 1 < s.count ? s[index + 1] : nil
@@ -79,7 +79,7 @@ extension ShellLexer {
         }
 
         private mutating func end() {
-            if inWord { tokens.append(CommandToken(decoded: String(word), wasQuoted: quoted, wasAnsiC: ansiC)) }
+            if inWord { tokens.append(ShellPipeline.Token(lexeme: String(word), wasQuoted: quoted, wasAnsiC: ansiC)) }
             word = String.UnicodeScalarView()
             inWord = false
             quoted = false
@@ -87,7 +87,7 @@ extension ShellLexer {
         }
 
         private mutating func emit(_ op: String) {
-            tokens.append(CommandToken(decoded: op, wasQuoted: false))
+            tokens.append(ShellPipeline.Token(lexeme: op, wasQuoted: false))
         }
 
         /// A redirect operator; digits or a `{name}` just read (`2>`,

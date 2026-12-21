@@ -5,13 +5,25 @@
 /// stage-level use. `Normalize` and `CommandPeelCore` are thin adapters
 /// over this pipeline.
 public enum ShellPipeline {
-    /// Splits `input` into tokens with quoting/ANSI-C provenance.
+    /// The grant-key tokenizer. FROZEN: the matching view is built from
+    /// these tokens, and the matching view's exact bytes are the key of
+    /// every allow-once grant, allowlist entry and M-07 digest, so any
+    /// change here silently invalidates grants users already hold. Only
+    /// the matching derivation (`deriveMatching`) may call it; everything
+    /// else reads `tokenize`, which follows the shell parse.
     ///
-    /// Byte-loop behavior matches the legacy `tokenizeCommand` exactly:
-    /// whitespace-delimited, quotes concatenate with adjacent runs, `$(...)`
-    /// and backticks are captured literally, `$'...'` keeps its `$` marker,
-    /// and unquoted newline runs collapse to one `"\n"` token.
-    public static func tokenize(_ input: String) -> [Token] {
+    /// Whitespace-delimited (Unicode whitespace too), quotes concatenate
+    /// with adjacent runs without regard to backslashes, `$(...)` and
+    /// backticks are captured literally, `$'...'` keeps its `$` marker, and
+    /// unquoted newline runs collapse to one `"\n"` token.
+    ///
+    /// `keepingQuotedOperators` is for `analysisView` only (never a key): a
+    /// quoted span holding a shell operator character, a backslash or a
+    /// quote keeps its quotes in the lexeme (`tee -- ';' f`, `rm '\' x`),
+    /// so a single-command analyzer, which tokenizes the view again, does
+    /// not read it as a separator, an escape or an opening quote. Off, the
+    /// loop is the frozen one, byte for byte.
+    public static func grantKeyTokens(_ input: String, keepingQuotedOperators: Bool = false) -> [Token] {
         var tokens: [Token] = []
         let utf8 = input.utf8
         var index = utf8.startIndex
@@ -96,7 +108,15 @@ public enum ShellPipeline {
                     while index < utf8.endIndex, utf8[index] != byte {
                         utf8.formIndex(after: &index)
                     }
-                    decoded.append(contentsOf: input[innerStart..<index])
+                    let inner = input[innerStart..<index]
+                    if keepingQuotedOperators, index < utf8.endIndex,
+                       inner.unicodeScalars.contains(where: { ";&|<>()\n\r\\'\"".unicodeScalars.contains($0) }) {
+                        decoded.append(Character(Unicode.Scalar(byte)))
+                        decoded.append(contentsOf: inner)
+                        decoded.append(Character(Unicode.Scalar(byte)))
+                    } else {
+                        decoded.append(contentsOf: inner)
+                    }
                     if index < utf8.endIndex {
                         utf8.formIndex(after: &index)
                     }
@@ -146,7 +166,7 @@ public enum ShellPipeline {
 /// is redirect structure even when quoting elsewhere in the word sets
 /// `wasQuoted` (`hi>"/tmp/eve"`). Fully quoted `>` data (`"a>b"`,
 /// `$'a>b'`, `a\>b`) returns false and stays maskable.
-private func rawWordCarriesUnquotedRedirectOut(_ raw: Substring) -> Bool {
+func rawWordCarriesUnquotedRedirectOut(_ raw: Substring) -> Bool {
     let chars = Array(raw)
     var index = 0
     var singleQuoted = false
@@ -188,7 +208,7 @@ private func rawWordCarriesUnquotedRedirectOut(_ raw: Substring) -> Bool {
 /// `&>`, `&>>`, each with optional fd digits (`2>`, `10>>`, `2>&`).
 /// Dup/close gluings (`>&2`, `2>&1`), quoted words, dynamic words, and
 /// input-only words (`<`, `<<`, `<&`) never match: no file target follows.
-private func isBareRedirectOutWord(_ raw: Substring) -> Bool {
+func isBareRedirectOutWord(_ raw: Substring) -> Bool {
     if raw.contains("'") || raw.contains("\"") || raw.contains("\\")
         || raw.contains("$") || raw.contains("`")
     {

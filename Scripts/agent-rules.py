@@ -946,8 +946,225 @@ def check_modern_idioms(rebaseline: bool) -> list[str]:
             sites.setdefault(m, [])
         errors += _module_ratchet(name, f"`{kind}` sites per module (only goes down)", sites, rebaseline,
                                   f"{advice}; {SWIFT_GUIDE}#idioms")
+# ─── memory-safety: strict memory safety only spreads (SE-0458) ──────────────
+#
+# Modules built with `memorySafe` in Package.swift (strictMemorySafety, its
+# warnings as errors) are listed in memory-safe-modules.txt and must stay so.
+# In them every `unsafe` expression and `@safe` attribute sits under an
+# `// unsafe:` comment that says why it holds. Modules not converted yet get a
+# per-module cap on unsafe-API spellings, which only goes down.
+
+MEMORY_SAFE_LIST = BASELINES / "memory-safe-modules.txt"
+MEMORY_SAFE_SETTINGS = (".strictMemorySafety()", '.treatWarning("StrictMemorySafety", as: .error)')
+UNSAFE_API = re.compile(
+    r"\b(?:Unsafe\w*Pointer|withUnsafe\w*|unsafeBitCast|unsafeDowncast|OpaquePointer|Unmanaged"
+    r"|withMemoryRebound|assumingMemoryBound|bindMemory|unsafeAddress)\b|\.pointee\b"
+)
+# The `unsafe` effect marker anywhere in an expression, and `@safe`, which
+# vouches for a whole declaration. Not `@unsafe`, `nonisolated(unsafe)`
+# (removed before matching) or identifiers such as `unsafeFlags`.
+UNSAFE_MARK = re.compile(r"(?<![\w@.$])unsafe\b|@safe\b")
+NONISOLATED_UNSAFE = re.compile(r"nonisolated\s*\(\s*unsafe\s*\)")
+# A `//` comment (not a `///` doc comment) that starts with `unsafe:` and says something.
+UNSAFE_REASON = re.compile(r"(?<!/)//(?!/)\s*unsafe:\s*\S")
+UNSAFE_REASON_REACH = 30
+
+
+def _swift_code_lines(text: str, blank_strings: bool = True) -> list[tuple[str, str]]:
+    """(code, comment) per line: string literal contents blanked (multi-line
+    included), `/* */` comments dropped, `//` comment text split off."""
+    out = []
+    in_block = in_multi = False
+    for line in text.splitlines():
+        code, comment, i = [], "", 0
+        while i < len(line):
+            if in_block:
+                end = line.find("*/", i)
+                if end < 0:
+                    i = len(line)
+                    break
+                in_block, i = False, end + 2
+            elif in_multi:
+                end = line.find('"""', i)
+                if end < 0:
+                    i = len(line)
+                    break
+                in_multi, i = False, end + 3
+                code.append('""')
+            elif line.startswith('"""', i):
+                in_multi, i = True, i + 3
+            elif line[i] == '"':
+                j = i + 1
+                while j < len(line) and line[j] != '"':
+                    j += 2 if line[j] == "\\" else 1
+                code.append('""' if blank_strings else line[i:j + 1])
+                i = j + 1
+            elif line.startswith("/*", i):
+                in_block, i = True, i + 2
+            elif line.startswith("//", i):
+                comment = line[i:]
+                break
+            else:
+                code.append(line[i])
+                i += 1
+        out.append(("".join(code), comment))
+    return out
+
+
+def _target_blocks() -> dict[str, str]:
+    """Each target's declaration in Package.swift, comments and strings blanked,
+    from `.target(` to its closing paren."""
+    raw = (ROOT / "Package.swift").read_text(encoding="utf-8")
+    text = "\n".join(code for code, _ in _swift_code_lines(raw, blank_strings=False))
+    blocks = {}
+    for m in re.finditer(r"\.(?:target|executableTarget|testTarget)\(\s*name:\s*\"([^\"]+)\"", text):
+        name, depth, i = m.group(1), 0, text.index("(", m.start())
+        while i < len(text):
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            if depth == 0:
+                break
+            i += 1
+        blocks[name] = text[m.start():i + 1]
+    return blocks
+
+
+def check_memory_safety(rebaseline: bool) -> list[str]:
+    errors = []
+    package = (ROOT / "Package.swift").read_text(encoding="utf-8")
+    definition = re.search(r"let\s+memorySafe\s*:\s*\[SwiftSetting\]\s*=\s*\[(.*?)\]\s*\n", package, re.S)
+    if definition is None or not all(setting in definition.group(1) for setting in MEMORY_SAFE_SETTINGS):
+        errors.append("Package.swift: `memorySafe` must be [" + ", ".join(MEMORY_SAFE_SETTINGS) + "]")
+    listed = [l.strip() for l in MEMORY_SAFE_LIST.read_text().splitlines()
+              if l.strip() and not l.startswith("#")] if MEMORY_SAFE_LIST.exists() else []
+    strict = {name for name, block in _target_blocks().items() if re.search(r"\bmemorySafe\b", block)}
+    errors += [f"{m}: listed in Scripts/agent-rules/memory-safe-modules.txt but its target in Package.swift "
+               f"lacks `memorySafe` — strict memory safety never comes off a module" for m in listed if m not in strict]
+    errors += [f"{m}: builds with `memorySafe` but is not in Scripts/agent-rules/memory-safe-modules.txt — add it"
+               for m in sorted(strict - set(listed))]
+    counts: dict[str, int] = {}
+    for module_dir in sorted(p for p in SOURCES.iterdir() if p.is_dir()):
+        module = module_dir.name
+        for p in swift_files(module_dir):
+            lines = _swift_code_lines(p.read_text(encoding="utf-8", errors="replace"))
+            if module in strict:
+                last_reason = -UNSAFE_REASON_REACH - 1
+                for i, (code, comment) in enumerate(lines):
+                    if UNSAFE_REASON.search(comment):
+                        last_reason = i
+                    if UNSAFE_MARK.search(NONISOLATED_UNSAFE.sub("", code)) and i - last_reason > UNSAFE_REASON_REACH:
+                        errors.append(f"{rel(p)}:{i + 1}: `unsafe` without an `// unsafe: <why>` comment in the "
+                                      f"{UNSAFE_REASON_REACH} lines above — say why it holds")
+            else:
+                counts[module] = counts.get(module, 0) + sum(len(UNSAFE_API.findall(code)) for code, _ in lines)
+    counts = {k: v for k, v in counts.items() if v > 0}
+    base = read_baseline("memory-safety")
+    if rebaseline:
+        # Never loosen, never admit a module the baseline did not cap.
+        write_baseline("memory-safety", "unsafe-API spellings per module not yet strict (only goes down)",
+                       {k: min(v, base[k]) if base else v for k, v in counts.items() if k in base or not base})
+        return errors
+    for module, n in sorted(counts.items()):
+        cap = base.get(module, 0)
+        if n > cap:
+            errors.append(f"{module}: {n} unsafe-API uses, cap {cap} — use Span/RawSpan or a safe API, or mark the "
+                          f"module strict")
+        elif n < cap:
+            errors.append(f"{module}: {n} unsafe-API uses, cap {cap} — lower the cap: "
+                          f"python3 Scripts/agent-rules.py memory-safety --rebaseline")
+    for module, cap in sorted(base.items()):
+        if module not in counts and cap > 0:
+            errors.append(f"{module}: 0 unsafe-API uses, cap {cap} — lower the cap: "
+                          f"python3 Scripts/agent-rules.py memory-safety --rebaseline")
     return errors
 
+
+# ─── comparable-law: every hand-written `<` is tested for its laws ───────────
+#
+# Swift's sort/min/max and Set-then-sort assume `<` is a strict total order
+# that agrees with `==`. A `<` that skips a field `==` compares makes unequal
+# values tie, and their order then hangs on input (or Set) order. Each type
+# with a hand-written `<` needs a test that runs
+# RVTestLaws.strictTotalOrderViolations on samples of it.
+
+TESTS = ROOT / "Tests"
+# `static func < (lhs: T`, `func <(_ a: T`, `borrowing T`, across newlines.
+LESS_THAN = re.compile(r"\bfunc\s*<\s*\(\s*(?:_\s+)?\w+\s*:\s*(?:(?:borrowing|consuming|inout)\s+)?([\w.]+)")
+# Any modifiers or attributes may precede the keyword; only the name matters.
+TYPE_DECL = re.compile(r"(?<![\w.])(?:struct|enum|class|actor|extension)\s+([A-Za-z_][\w.]*)")
+COMPARABLE_LAW_HELP = """
+  every hand-written `<` needs a law test in its module's test target
+  (Tests/<Module>Tests, kit: Tests/RVTestLaws/ComparableLaws.swift):
+    bad:  static func < (l: Self, r: Self) -> Bool { (l.kind, l.detail) < (r.kind, r.detail) }
+          // == also compares severity: two unequal findings tie
+    good: static func < (l: Self, r: Self) -> Bool {
+              (l.kind, l.detail, l.severity) < (r.kind, r.detail, r.severity)
+          }
+          @Test func laws() { #expect(strictTotalOrderViolations(samples) == []) }
+  Name the type as the test must spell it (nested: Outer.Inner). Add
+  "RVTestLaws" to the test target and include near-equal samples (pairs
+  that differ in one field). See Tests/RVPolicyTests/ComparableLawTests.swift."""
+
+
+def _code_only(text: str) -> str:
+    """Blank out // comments and string literals, keeping offsets and newlines."""
+    return re.sub(r'//[^\n]*|"(?:\\.|[^"\\\n])*"', lambda m: " " * len(m.group(0)), text)
+
+
+def comparable_types() -> list[tuple[str, str, str]]:
+    """(module, qualified type name, file:line) for each hand-written `<` in Sources."""
+    found = []
+    for p in swift_files(SOURCES):
+        module = p.relative_to(SOURCES).parts[0]
+        code = _code_only(p.read_text(encoding="utf-8", errors="replace"))
+        # Type nesting by brace depth: a declaration's name applies from its
+        # first `{` to the matching `}`.
+        opens = {m.start(): m.group(1) for m in TYPE_DECL.finditer(code)
+                 if m.group(1) not in ("func", "var", "let", "subscript", "init")}
+        stack: list[tuple[str, int]] = []
+        depth, pending, path_at = 0, None, {}
+        for i, ch in enumerate(code):
+            if i in opens:
+                pending = opens[i]
+            if ch == "{":
+                depth += 1
+                if pending is not None:
+                    stack.append((pending, depth))
+                    pending = None
+            elif ch == "}":
+                if stack and stack[-1][1] == depth:
+                    stack.pop()
+                depth -= 1
+            path_at[i] = ".".join(name for name, _ in stack)
+        for m in LESS_THAN.finditer(code):
+            enclosing = path_at.get(m.start(), "")
+            name = m.group(1)
+            if name == "Self":
+                name = enclosing
+            elif enclosing and enclosing.split(".")[-1] == name.split(".")[0]:
+                # `Health` inside `MCPGlance.Health` -> `MCPGlance.Health`.
+                outer = enclosing.rsplit(".", 1)[0] if "." in enclosing else ""
+                name = f"{outer}.{name}".strip(".")
+            line = code.count("\n", 0, m.start()) + 1
+            found.append((module, name, f"{rel(p)}:{line}"))
+    return found
+
+
+def check_comparable_law(_: bool) -> list[str]:
+    law_text: dict[str, str] = {}
+    for p in swift_files(TESTS):
+        parts = p.relative_to(TESTS).parts
+        text = p.read_text(encoding="utf-8", errors="replace")
+        if parts[0] != "RVTestLaws" and "strictTotalOrderViolations(" in text:
+            law_text[parts[0]] = law_text.get(parts[0], "") + "\n" + text
+    errors = []
+    for module, name, where in comparable_types():
+        text = law_text.get(f"{module}Tests", "")
+        if re.search(rf"(?<![\w.]){re.escape(name)}\b", text) is None:
+            errors.append(f"{where}: {name} has a hand-written < and no strictTotalOrderViolations "
+                          f"test in Tests/{module}Tests naming {name}")
+    if errors:
+        errors.append(COMPARABLE_LAW_HELP)
+    return errors
 
 CHECKS = {
     "file-lines": check_file_lines,
@@ -971,6 +1188,8 @@ CHECKS = {
     "engine-regex": check_engine_regex,
     "verdict-default": check_verdict_default,
     "modern-idioms": check_modern_idioms,
+    "memory-safety": check_memory_safety,
+    "comparable-law": check_comparable_law,
 }
 
 

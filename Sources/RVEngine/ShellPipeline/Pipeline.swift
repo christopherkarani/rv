@@ -514,6 +514,19 @@ extension ShellPipeline {
         return deriveMatching(peeled: peeled, heredocMasked: heredoc, revealSearchOperands: revealSearchOperands)
     }
 
+    /// The view the single-command analyzers (`analyzeFilesystem`,
+    /// `analyzeGit`) read: the matching view, except that a quoted word
+    /// holding a shell operator keeps its quotes (`tee -- ';' ~/.bashrc`).
+    /// The matching view drops them, so the analyzer split one command in
+    /// two and returned unknown. Chain checks keep reading the matching
+    /// view, so this only adds analyses. Never a grant key.
+    static func analysisView(of input: String) -> String {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.isEmpty == false else { return "" }
+        let (peeled, heredoc) = maskNonExecutingHeredocBodiesDetailed(trimmed)
+        return deriveMatching(peeled: peeled, heredocMasked: heredoc, keepingQuotedOperators: true).view.rawValue
+    }
+
     /// The matching view with search and data-reader operands left visible
     /// (`applyRoleAwareQuotesDetailed(tokens:revealSearchOperands:)`). Only
     /// the secret-path guard reads it; it is never a grant key.
@@ -529,7 +542,8 @@ extension ShellPipeline {
     /// `$'sudo'` only surfaces as a wrapper *after* masking, so the strip
     /// loop runs on the masked text, exactly as the legacy pipeline did.
     static func deriveMatching(
-        peeled: String, heredocMasked: [String] = [], revealSearchOperands: Bool = false
+        peeled: String, heredocMasked: [String] = [], revealSearchOperands: Bool = false,
+        keepingQuotedOperators: Bool = false
     ) -> MatchingDerivation {
         var prefix: [InvocationPiece] = []
         var assignmentValues: [String] = []
@@ -542,7 +556,8 @@ extension ShellPipeline {
             return part.stripped
         }
         let (maskedView, quoteMasked) = applyRoleAwareQuotesDetailed(
-            tokens: tokenize(stripped), revealSearchOperands: revealSearchOperands)
+            tokens: grantKeyTokens(stripped, keepingQuotedOperators: keepingQuotedOperators),
+            revealSearchOperands: revealSearchOperands)
         var current = maskedView
         var iteration = 0
         while iteration < Normalize.maxWrapperIterations {

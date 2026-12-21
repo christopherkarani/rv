@@ -14,8 +14,7 @@ public enum RuntimeAdmissionCodec {
         guard body.count <= maxBodyBytes, body.isEmpty == false else {
             return .failure(body.isEmpty ? .malformed : .oversized)
         }
-        var header = UInt32(body.count).bigEndian
-        var frame = Data(bytes: &header, count: 4)
+        var frame = lengthPrefix(body.count)
         frame.append(body)
         return .success(frame)
     }
@@ -26,9 +25,7 @@ public enum RuntimeAdmissionCodec {
         from buffer: inout Data
     ) -> Result<Data, RuntimeAdmissionDecodeError>? {
         guard buffer.count >= 4 else { return nil }
-        let declared = buffer.prefix(4).withUnsafeBytes { raw -> UInt32 in
-            raw.loadUnaligned(as: UInt32.self).bigEndian
-        }
+        let declared = buffer.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
         if declared == 0 {
             buffer.removeFirst(4)
             return .failure(.malformed)
@@ -345,10 +342,15 @@ public enum RuntimeAdmissionCodec {
         guard body.count <= limit, body.isEmpty == false else {
             return .failure(body.isEmpty ? .malformed : .oversized)
         }
-        var header = UInt32(body.count).bigEndian
-        var frame = Data(bytes: &header, count: 4)
+        var frame = lengthPrefix(body.count)
         frame.append(body)
         return .success(frame)
+    }
+
+    /// The 4-byte big-endian body length that opens every frame.
+    private static func lengthPrefix(_ count: Int) -> Data {
+        let length = UInt32(count)
+        return Data([24, 16, 8, 0].map { UInt8(truncatingIfNeeded: length >> $0) })
     }
 
     private static func keys(in data: Data) -> Set<String>? {

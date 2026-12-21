@@ -40,7 +40,7 @@ enum OpaqueExecution {
     /// The command's words, its heredoc, its stdin (`piped`: a pipe feeds
     /// it), the scan depth.
     struct Context {
-        let segment: [CommandToken]
+        let segment: [ShellPipeline.Token]
         let heredoc: ShellLexer.Heredoc?
         let piped: Bool
         let feed: () -> Feed
@@ -67,10 +67,10 @@ enum OpaqueExecution {
         }
     }
 
-    private static func commandRunsOpaque(_ tokens: [CommandToken], _ context: Context, state: inout ScanState) -> Bool {
+    private static func commandRunsOpaque(_ tokens: [ShellPipeline.Token], _ context: Context, state: inout ScanState) -> Bool {
         guard let headToken = tokens.first else { return false }
         if isDynamic(headToken) { return true }
-        let head = commandName(headToken.decoded)
+        let head = commandName(headToken.lexeme)
         let arguments = Array(tokens.dropFirst())
         let depth = context.depth
         if state.definedNames.contains(head) {
@@ -79,7 +79,7 @@ enum OpaqueExecution {
         }
         if head == "eval" {
             if arguments.contains(where: isDynamic) { return true }
-            return scan(arguments.map(\.decoded).joined(separator: " "), depth: depth + 1, inherited: context.stdin, state: &state)
+            return scan(arguments.map(\.lexeme).joined(separator: " "), depth: depth + 1, inherited: context.stdin, state: &state)
         }
         if head == "source" || head == "." {
             return sourcesOpaque(arguments, context, state: &state)
@@ -128,11 +128,11 @@ enum OpaqueExecution {
     /// words, case patterns and transparent wrappers. `.opaque` when a
     /// wrapper splits a string into a command (`env -S`) or a word in
     /// wrapper position is dynamic.
-    static func commandStart(_ tokens: [CommandToken]) -> Start {
+    static func commandStart(_ tokens: [ShellPipeline.Token]) -> Start {
         var index = 0
         while index < tokens.count {
             let token = tokens[index]
-            let word = token.decoded
+            let word = token.lexeme
             if ShellLexer.isRedirectOperator(token) {
                 index += 2
                 continue
@@ -143,7 +143,7 @@ enum OpaqueExecution {
                     continue
                 }
                 if word == "case" {
-                    guard let found = tokens.dropFirst(index + 1).firstIndex(where: { $0.decoded == "in" }) else { return .none }
+                    guard let found = tokens.dropFirst(index + 1).firstIndex(where: { $0.lexeme == "in" }) else { return .none }
                     index = found + 1
                     continue
                 }
@@ -152,7 +152,7 @@ enum OpaqueExecution {
             let name = commandName(word)
             guard let options = wrapperValueOptions[name] else { return .at(index) }
             if name == "command",
-               tokens.dropFirst(index + 1).first.map({ $0.decoded == "-v" || $0.decoded == "-V" }) == true
+               tokens.dropFirst(index + 1).first.map({ $0.lexeme == "-v" || $0.lexeme == "-V" }) == true
             {
                 // `command -v`: prints, runs nothing.
                 return .at(index)
@@ -162,7 +162,7 @@ enum OpaqueExecution {
             while index < tokens.count {
                 let option = tokens[index]
                 if isDynamic(option) { return .opaque }
-                let text = option.decoded
+                let text = option.lexeme
                 if name == "env", text == "-S" || text.hasPrefix("-S") || text.hasPrefix("--split-string") {
                     return .opaque
                 }
@@ -172,7 +172,7 @@ enum OpaqueExecution {
             }
             if name == "timeout" || name == "repeat", index < tokens.count { index += 1 }
             if name == "env" {
-                while index < tokens.count, tokens[index].wasQuoted == false, isAssignment(tokens[index].decoded) {
+                while index < tokens.count, tokens[index].wasQuoted == false, isAssignment(tokens[index].lexeme) {
                     index += 1
                 }
             }
@@ -211,12 +211,12 @@ enum OpaqueExecution {
 
     // MARK: Runners
 
-    private static func sourcesOpaque(_ arguments: [CommandToken], _ context: Context, state: inout ScanState) -> Bool {
+    private static func sourcesOpaque(_ arguments: [ShellPipeline.Token], _ context: Context, state: inout ScanState) -> Bool {
         let operands = droppingRedirects(arguments)
-        guard let operand = operands.first(where: { $0.decoded.hasPrefix("-") == false || $0.decoded == "-" }) else {
+        guard let operand = operands.first(where: { $0.lexeme.hasPrefix("-") == false || $0.lexeme == "-" }) else {
             return arguments.contains(where: isDynamic)
         }
-        if operand.decoded == "-" { return true }
+        if operand.lexeme == "-" { return true }
         switch scriptOperand(operand, context) {
         case .opaque: return true
         case .fileOnly: return false
@@ -227,7 +227,7 @@ enum OpaqueExecution {
         }
     }
 
-    private static func shellRunsOpaque(_ rawArguments: [CommandToken], _ context: Context, state: inout ScanState) -> Bool {
+    private static func shellRunsOpaque(_ rawArguments: [ShellPipeline.Token], _ context: Context, state: inout ScanState) -> Bool {
         // A startup file the line may name (`BASH_ENV`, `ENV`) runs first.
         if state.setsShellStartup || feedsOpaqueInput(rawArguments) { return true }
         let arguments = droppingRedirects(rawArguments)
@@ -235,7 +235,7 @@ enum OpaqueExecution {
         var command = false
         var stdin = false
         while index < arguments.count {
-            let text = arguments[index].decoded
+            let text = arguments[index].lexeme
             if text == "--" { index += 1; break }
             guard text.hasPrefix("-") || text.hasPrefix("+"), text.count > 1, arguments[index].wasQuoted == false else {
                 break
@@ -248,7 +248,7 @@ enum OpaqueExecution {
                 break
             }
             if text.hasPrefix("--command=") || text.hasPrefix("--init-command=") {
-                let payload = CommandToken(decoded: String(text.drop(while: { $0 != "=" }).dropFirst()), wasQuoted: true)
+                let payload = ShellPipeline.Token(lexeme: String(text.drop(while: { $0 != "=" }).dropFirst()), wasQuoted: true)
                 return payloadRunsOpaque(payload, context, state: &state)
             }
             if text.hasPrefix("--") == false {
@@ -288,9 +288,9 @@ enum OpaqueExecution {
     }
 
     /// What a script operand (`sh x.sh`, `at -f job`, `source f`) runs.
-    static func scriptOperand(_ operand: CommandToken, _ context: Context) -> ScriptOperand {
-        if operand.decoded == "-" { return .readsStdin }
-        if isDynamic(operand) || namesDescriptor(operand.decoded) { return .opaque }
+    static func scriptOperand(_ operand: ShellPipeline.Token, _ context: Context) -> ScriptOperand {
+        if operand.lexeme == "-" { return .readsStdin }
+        if isDynamic(operand) || namesDescriptor(operand.lexeme) { return .opaque }
         return redirectsInput(context.segment) ? .readsStdin : .fileOnly
     }
 
@@ -307,30 +307,30 @@ enum OpaqueExecution {
 
     /// A shell's `-c` script: dynamic or escaped text is unreadable; a
     /// literal one is scanned, inheriting the shell's stdin.
-    private static func payloadRunsOpaque(_ payload: CommandToken, _ context: Context, state: inout ScanState) -> Bool {
+    private static func payloadRunsOpaque(_ payload: ShellPipeline.Token, _ context: Context, state: inout ScanState) -> Bool {
         if payload.wasAnsiC { return true }
         if payload.wasQuoted == false, isDynamic(payload) { return true }
-        if splitSegments(payload.decoded).contains(where: { decodes(ShellLexer.words($0)) }) { return true }
-        return scan(payload.decoded, depth: context.depth + 1, inherited: context.stdin, state: &state)
+        if splitSegments(payload.lexeme).contains(where: { decodes(ShellLexer.words($0)) }) { return true }
+        return scan(payload.lexeme, depth: context.depth + 1, inherited: context.stdin, state: &state)
     }
 
     private static func interpreterRunsOpaque(
-        _ head: String, _ rawArguments: [CommandToken], _ context: Context, state: inout ScanState
+        _ head: String, _ rawArguments: [ShellPipeline.Token], _ context: Context, state: inout ScanState
     ) -> Bool {
         if feedsOpaqueInput(rawArguments) { return true }
         let arguments = droppingRedirects(rawArguments)
         let inline = inlineFlags(head)
-        var payloads: [CommandToken] = []
-        var operand: CommandToken?
+        var payloads: [ShellPipeline.Token] = []
+        var operand: ShellPipeline.Token?
         var loopsOverInput = false
         var index = 0
-        if head == "deno", arguments.first?.decoded == "eval" {
+        if head == "deno", arguments.first?.lexeme == "eval" {
             payloads = Array(arguments.dropFirst().prefix(1))
             index = arguments.count
         }
         while index < arguments.count {
             let token = arguments[index]
-            let text = head == "pwsh" ? token.decoded.lowercased() : token.decoded
+            let text = head == "pwsh" ? token.lexeme.lowercased() : token.lexeme
             if text == "--" {
                 operand = arguments.dropFirst(index + 1).first
                 break
@@ -360,19 +360,19 @@ enum OpaqueExecution {
         }
         if payloads.isEmpty == false {
             return payloads.contains { payload in
-                recordStrings(payload.decoded, state: &state)
-                if payload.wasAnsiC || carriesSubstitution(payload.decoded) || payload.decoded.hasPrefix("$")
-                    || (payload.wasQuoted == false && payload.decoded.contains("$"))
+                recordStrings(payload.lexeme, state: &state)
+                if payload.wasAnsiC || carriesSubstitution(payload.lexeme) || payload.lexeme.hasPrefix("$")
+                    || (payload.wasQuoted == false && payload.lexeme.contains("$"))
                 {
                     return true
                 }
-                guard execsCode(payload.decoded) else { return false }
+                guard execsCode(payload.lexeme) else { return false }
                 // Code that runs a command over text rv cannot read: its
                 // own decode or input, stdin from an unreadable producer,
                 // or a dynamic argument or environment word it is handed.
-                return readsUnseen(payload.decoded) || loopsOverInput
+                return readsUnseen(payload.lexeme) || loopsOverInput
                     || context.stdin().literal == false
-                    || context.segment.contains { isDynamic($0) && $0.decoded != payload.decoded }
+                    || context.segment.contains { isDynamic($0) && $0.lexeme != payload.lexeme }
             }
         }
         if let operand {
@@ -434,10 +434,10 @@ enum OpaqueExecution {
 
     /// A here-string with dynamic or ANSI-C content, or a process
     /// substitution as an operand: what the program reads is unseen.
-    static func feedsOpaqueInput(_ arguments: [CommandToken]) -> Bool {
+    static func feedsOpaqueInput(_ arguments: [ShellPipeline.Token]) -> Bool {
         for (index, token) in arguments.enumerated() {
-            if token.wasQuoted == false, isProcessSubstitution(token.decoded) { return true }
-            guard ShellLexer.isRedirectOperator(token), redirectOperator(token.decoded) == "<<<" else { continue }
+            if token.wasQuoted == false, isProcessSubstitution(token.lexeme) { return true }
+            guard ShellLexer.isRedirectOperator(token), redirectOperator(token.lexeme) == "<<<" else { continue }
             guard let content = arguments.dropFirst(index + 1).first else { return true }
             if content.wasAnsiC || isDynamic(content) { return true }
         }
@@ -446,8 +446,8 @@ enum OpaqueExecution {
 
     /// The arguments without redirects and their targets (`2>/dev/null`,
     /// `< in`, `<<EOF`), so a redirect is never read as an operand.
-    static func droppingRedirects(_ arguments: [CommandToken]) -> [CommandToken] {
-        var kept: [CommandToken] = []
+    static func droppingRedirects(_ arguments: [ShellPipeline.Token]) -> [ShellPipeline.Token] {
+        var kept: [ShellPipeline.Token] = []
         var index = 0
         while index < arguments.count {
             if ShellLexer.isRedirectOperator(arguments[index]) {
@@ -465,13 +465,13 @@ enum OpaqueExecution {
     /// without a value), so an option the table lacks cannot hide the
     /// verb. Empty when a separator (`:::`) comes first: no verb.
     private static func optionReadings(
-        _ rawArguments: [CommandToken], valueOptions: Set<String>, flags: Set<String>, separators: Set<String>
-    ) -> [[CommandToken]] {
+        _ rawArguments: [ShellPipeline.Token], valueOptions: Set<String>, flags: Set<String>, separators: Set<String>
+    ) -> [[ShellPipeline.Token]] {
         let arguments = droppingRedirects(rawArguments)
         var index = 0
         var sawUnknown = false
         while index < arguments.count {
-            let text = arguments[index].decoded
+            let text = arguments[index].lexeme
             if separators.contains(text) { break }
             if text == "--" { index += 1; break }
             guard text.hasPrefix("-"), text.count > 1 else { break }
@@ -482,7 +482,7 @@ enum OpaqueExecution {
         }
         let starts = sawUnknown ? [index, index + 1] : [index]
         return starts.compactMap { start in
-            let verb = arguments.dropFirst(start).prefix { separators.contains($0.decoded) == false }
+            let verb = arguments.dropFirst(start).prefix { separators.contains($0.lexeme) == false }
             return verb.isEmpty ? nil : Array(verb)
         }
     }
@@ -522,9 +522,9 @@ enum OpaqueExecution {
     ]
 
     /// The commands after each `-exec`/`-execdir`/`-ok`/`-okdir`.
-    private static func findExecVerbs(_ arguments: [CommandToken]) -> [[CommandToken]] {
+    private static func findExecVerbs(_ arguments: [ShellPipeline.Token]) -> [[ShellPipeline.Token]] {
         arguments.indices.compactMap { index in
-            ["-exec", "-execdir", "-ok", "-okdir"].contains(arguments[index].decoded)
+            ["-exec", "-execdir", "-ok", "-okdir"].contains(arguments[index].lexeme)
                 ? Array(arguments.dropFirst(index + 1)) : nil
         }
     }
@@ -534,7 +534,7 @@ enum OpaqueExecution {
     /// A process or service control verb (`xargs launchctl`, `parallel
     /// kill ::: …`) is fed its operands from input rv cannot read, so it
     /// may stop rvd whatever the input's source.
-    private static func verbRunsOpaque(_ verb: [CommandToken]) -> Bool {
+    private static func verbRunsOpaque(_ verb: [ShellPipeline.Token]) -> Bool {
         switch commandStart(verb) {
         case .none:
             return false
@@ -542,8 +542,8 @@ enum OpaqueExecution {
             return true
         case .at(let index):
             let token = verb[index]
-            if isDynamic(token) || token.decoded.contains("{}") || token.decoded == "%" { return true }
-            let head = commandName(token.decoded)
+            if isDynamic(token) || token.lexeme.contains("{}") || token.lexeme == "%" { return true }
+            let head = commandName(token.lexeme)
             let arguments = Array(verb.dropFirst(index + 1))
             switch head {
             case "awk", "gawk", "mawk", "nawk":
@@ -565,11 +565,11 @@ enum OpaqueExecution {
     /// The segment turns unreadable bytes into text: a decoder, an escape
     /// expansion, or a fetch. An extra signal for `-c` scripts only; it
     /// never decides that a command is readable.
-    private static func decodes(_ tokens: [CommandToken]) -> Bool {
-        if tokens.contains(where: { $0.wasAnsiC && $0.decoded.contains("\\") }) { return true }
+    private static func decodes(_ tokens: [ShellPipeline.Token]) -> Bool {
+        if tokens.contains(where: { $0.wasAnsiC && $0.lexeme.contains("\\") }) { return true }
         guard case .at(let index) = commandStart(tokens) else { return false }
-        let head = commandName(tokens[index].decoded)
-        let arguments = tokens.dropFirst(index + 1).map(\.decoded)
+        let head = commandName(tokens[index].lexeme)
+        let arguments = tokens.dropFirst(index + 1).map(\.lexeme)
         let flags = arguments.filter { $0.hasPrefix("-") }
         func hasShortFlag(_ letters: Set<Character>) -> Bool {
             flags.contains { $0.hasPrefix("--") == false && $0.dropFirst().contains(where: letters.contains) }
@@ -669,9 +669,9 @@ enum OpaqueExecution {
 
     /// Text rv cannot read: an expansion, a substitution, or a process
     /// substitution (`<(…)`, `>(…)`, zsh `=(…)`).
-    static func isDynamic(_ token: CommandToken) -> Bool {
-        token.decoded.contains("$") || token.decoded.contains("`")
-            || token.wasQuoted == false && isProcessSubstitution(token.decoded)
+    static func isDynamic(_ token: ShellPipeline.Token) -> Bool {
+        token.lexeme.contains("$") || token.lexeme.contains("`")
+            || token.wasQuoted == false && isProcessSubstitution(token.lexeme)
     }
 
     static func isProcessSubstitution(_ word: String) -> Bool {
