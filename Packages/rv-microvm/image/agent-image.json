@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "name": "rv-agent",
-  "version": "2026.12.2",
+  "version": "2026.12.3",
   "repository": "ghcr.io/christopherkarani/rv-agent",
-  "digest": "sha256:5b94139d6800cc37160fdfd8520917f01b31a58465c82b9d41f2f5eee17b6373",
+  "digest": null,
   "platforms": [
     "linux/arm64",
     "linux/amd64"
@@ -15,19 +15,19 @@
     {
       "command": "claude",
       "source": "npm:@anthropic-ai/claude-code",
-      "version": "2.1.332",
+      "version": "2.1.354",
       "guestPath": "/usr/local/bin/claude"
     },
     {
       "command": "codex",
       "source": "npm:@openai/codex",
-      "version": "0.174.0",
+      "version": "0.179.0",
       "guestPath": "/usr/local/bin/codex"
     },
     {
       "command": "opencode",
       "source": "npm:@opencode/cli",
-      "version": "2.5.1",
+      "version": "2.6.6",
       "guestPath": "/usr/local/bin/opencode"
     },
     {
@@ -39,7 +39,7 @@
     {
       "command": "pi",
       "source": "npm:@earendil-works/pi-coding-agent",
-      "version": "1.9.1",
+      "version": "1.10.0",
       "guestPath": "/usr/local/bin/pi"
     }
   ],
