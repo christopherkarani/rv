@@ -54,7 +54,8 @@ Parity gap, by design: the C fallback reads only the stored
 `guard.temporary_blocks.<host>` (an agent's one-hour block, F3). With rvd
 down, a host an agent blocked over a stored `observe` still steps aside
 here, while the Swift path enforces it. This errs toward the owner's stored
-mode, never toward a lockout.
+mode, never toward a lockout. It ignores `guard.timed_watches.<host>`
+(`rv hooks <agent> watch 30m`) too.
 
 Not an SPM target by design (plain `clang -std=c11`). Constraints, all
 enforced by `tests/run.sh`:

@@ -431,7 +431,7 @@ let rvProgramNames: Set<String> = ["rv", "rv-cli"]
 let upgradeReadOnlyWords: Set<String> = ["--rehearse", "--list", "--plain", "--no-color"]
 
 let subcommandVerbs: Set<String> = [
-    "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host",
+    "packs", "safety", "allowlist", "allow-once", "policy", "egress", "mcp", "secrets", "managed", "host", "hooks", CommandVocabulary.Alias.agents.rawValue,
     "workspace", "proposals", "protect", "pause", "observe", "auto", "rule", "box",
 ]
 
@@ -720,6 +720,19 @@ private func isWeakeningSub(
         // `rv auto on` only adds the judge's stops; bare `rv auto` reads.
         // `off`, or any other or unmodelled word, is the owner's.
         return sub != "on" || tail.contains { $0.hasPrefix("-") == false || isUnmodelledWord($0) }
+    case "hooks", CommandVocabulary.Alias.agents.rawValue:
+        // `rv hooks` and `rv hooks <agent>` read, `fix` writes rv's own
+        // hook back, `<agent> on` tightens. Every other word (watch, off, a
+        // time) or an unmodelled one is the owner's, and so is all of `all`,
+        // as every form of `rv pause` and `rv observe` is.
+        if tail.contains(where: isUnmodelledWord) { return true }
+        let words = ([sub] + tail).filter { $0.hasPrefix("-") == false }.map { $0.lowercased() }
+        switch words.count {
+        case 0: return false
+        case 1: return ["watch", "off"].contains(words[0])
+        case 2: return words[0] == "all" || words[1] != "on"
+        default: return true
+        }
     case "host":
         // `mode <host> block` is the one tightening form; a missing, extra,
         // unknown or unmodelled word fails closed. `--json`/`--robot` take

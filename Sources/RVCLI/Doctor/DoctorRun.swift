@@ -72,7 +72,9 @@ struct DoctorEnvironment {
         let uptime = RVDUptime.make(events: health, misses: missNotes, now: Date())
         let observing = observingAll(home: home)
         let liveProve: @Sendable (HostAdapterInstallationSnapshot, OwnedPaths) async -> [HookProofResult] = { snapshot, paths in
-            await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+            let results = await DoctorHookEntrypoints.prove(snapshot, paths: paths, fileManager: .default)
+            HookProofTimes(configDirectory: URL(fileURLWithPath: paths.configDirectory, isDirectory: true)).record(results)
+            return results
         }
         return DoctorEnvironment(
             home: home,

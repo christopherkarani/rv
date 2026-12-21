@@ -42,7 +42,7 @@ extension HelpCatalog {
                 ]
             ),
             HelpSection(heading: "Also", rows: [
-                "log", "why", "protect", "mcp", "doctor", "connect", "pause", "uninstall", "try",
+                "log", "why", "protect", "hooks", "mcp", "doctor", "connect", "uninstall", "try",
             ].map { HelpRow(name: $0, description: "") }, compact: true),
         ],
         nextHeading: "",
@@ -86,7 +86,7 @@ extension HelpCatalog {
             ]),
             HelpSection(heading: "Set the rules", rows: [
                 HelpRow(name: "protect, rule, packs, allowlist", description: "A tool, a rule, the catalog, exceptions"),
-                HelpRow(name: "host, safety", description: "Each agent rv guards; how strict rv is"),
+                HelpRow(name: "hooks, host, safety", description: "Stops on, watching or off per agent; how strict"),
                 HelpRow(name: "policy, tune", description: "Rules as files; teach the judge (off)"),
             ]),
             HelpSection(heading: "Keys and MCP", rows: [

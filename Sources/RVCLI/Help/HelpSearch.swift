@@ -30,6 +30,7 @@ enum HelpSearch {
         Job(words: ["fix", "broken", "check", "doctor", "working", "health"], job: "Check everything, and fix what it can", command: "rv doctor"),
         Job(words: ["team", "console", "connect", "dashboard", "company"], job: "Link this machine to your team's console", command: "rv connect"),
         Job(words: ["pause", "off", "disable", "hour", "stop"], job: "Pause rv for an hour", command: "rv pause"),
+        Job(words: ["hooks", "hook", "agents", "active", "watch", "on", "off", "blocking", "per"], job: "See which agents rv guards, and turn one on or off", command: "rv hooks"),
         Job(words: ["uninstall", "remove", "delete", "rv"], job: "Remove rv", command: "rv uninstall"),
         Job(words: ["try", "demo", "see", "test"], job: "Watch rv stop a fake agent, in 30 seconds", command: "rv try"),
     ]

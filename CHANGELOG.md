@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.
 
 ## [Unreleased]
 
+### Added
+
+- `rv hooks`: every agent on one board, with whether rv's hook is live there. `rv hooks codex` opens one agent, `rv hooks codex watch 30m` lets it run and logs what rv would have stopped, then turns itself back on. `rv hooks fix` puts a lost hook back. An agent can read the board and turn blocking on, never off.
+
+### Fixed
+
+- `rv setup` keeps an agent you set to watch.
+
 ## [0.3.3] - 2026-12-21
 
 The first published release since 0.3.0: it also carries everything listed under 0.3.2 and 0.3.1, which were tagged but never published.

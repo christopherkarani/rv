@@ -269,6 +269,19 @@ struct SelfProtectionGuardTests {
         "rv allow-once 12345",
         "rv allow-once 1234567",
         // `rv host mode <host> <mode>`: anything but `block` sheds oversight.
+        // `rv hooks`: reading, `fix` and `<agent> on` are open; the rest is
+        // the owner's.
+        "rv hooks claude off",
+        "rv hooks claude watch",
+        "rv hooks claude watch 30m",
+        "rv hooks all watch",
+        "rv hooks all on",
+        "rv hooks off",
+        "rv hooks watch 30m",
+        "rv hooks $AGENT on",
+        "rv hooks claude $MODE",
+        "rv hooks --json claude off",
+        "rv agents claude off",
         "rv host mode claude off",
         "rv host mode claude observe",
         "rv host mode claude",
@@ -443,6 +456,12 @@ struct SelfProtectionGuardTests {
         "rv host mode claude block --json",
         "rv host mode --json claude block",
         "rv host mode $HOST block",
+        "rv hooks",
+        "rv hooks --json",
+        "rv hooks claude",
+        "rv hooks claude on",
+        "rv hooks fix",
+        "rv agents",
     ]
 
     @Test("agent-issued rv commands that weaken policy are flagged", arguments: weakening)

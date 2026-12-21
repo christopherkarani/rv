@@ -389,7 +389,7 @@ extension HostAdapterInstallation {
 
     /// Hosts whose adapter is a program rv writes whole (never a config
     /// another tool also edits, like Grok's hooks JSON).
-    private static let wholeProgramHosts: Set<HookHost> = [.pi, .opencode, .openclaw, .hermes, .codex, .cursor]
+    static let wholeProgramHosts: Set<HookHost> = [.pi, .opencode, .openclaw, .hermes, .codex, .cursor]
 
     private static func inspectExclusive(
         path: OwnedHostAdapterPath,

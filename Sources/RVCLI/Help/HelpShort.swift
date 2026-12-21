@@ -80,6 +80,12 @@ enum HelpShort {
                 ("See the would-stops", "rv observe"),
                 ("Guard again", "rv observe off"),
             ])
+        case .hooks:
+            Spec(word: "hooks", blurb: "See each agent's hook, and turn stops on, to watch, or off", jobs: [
+                ("Every agent", "rv hooks"),
+                ("Only watch one for a while", "rv hooks codex watch 30m"),
+                ("Stop again", "rv hooks codex on"),
+            ])
         case .auto:
             Spec(word: "auto", blurb: "Let rv's on-device model also stop risky commands", jobs: [
                 ("Turn it on", "rv auto on"),

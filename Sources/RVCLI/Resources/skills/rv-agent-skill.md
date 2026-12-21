@@ -8,7 +8,8 @@ description: How to behave when rv blocks you. Use when a tool call or shell com
 rv is a policy gate the human installed on this machine. It checks your shell
 commands, file edits, and network requests before they run, and blocks the
 ones its policy does not allow. A block is a decision by the human's policy,
-not an error to work around.
+not an error to work around. `rv hooks` shows which agents it stops; turning
+one to `watch` or `off` is the human's.
 
 ## Reading a denial
 
