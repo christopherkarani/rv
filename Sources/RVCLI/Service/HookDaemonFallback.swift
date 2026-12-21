@@ -14,9 +14,11 @@ import RVXPC
 
 /// `RV_HOOK_WHEN_DOWN`: how a hook renders when rvd is down or hung
 /// (`.unreachable` / `.timeout` / `.connection` / `.stopped`). Unset or any
-/// value but `ask` and `deny` is `.allow`, the default (SPEC build 29): the
-/// call runs on the host's allow wire and leaves a miss note, so rv can
-/// show how long it wasn't checking. That is the loosest rendering, so no
+/// value but `ask` and `deny` is `.allow`, the default (SPEC build 29): when
+/// rvd is not running (`.unreachable`, `.stopped`) the call runs on the
+/// host's allow wire and leaves a miss note, so rv can show how long it
+/// wasn't checking; a running rvd that did not answer (`.timeout`,
+/// `.connection`) stops. That is the loosest rendering, so no
 /// value an agent writes into project-scoped host config loosens anything.
 /// The owner may opt into stricter: exactly `ask` is `.ask` (the agent's
 /// own prompt, for a daemon positively absent only; a slow, dropped or
@@ -62,10 +64,10 @@ enum HookDaemonFailure: Sendable, Equatable, CaseIterable {
 /// hooks. Allow and deny reuse each host codec's wire; Claude, Cursor, Pi
 /// and OpenCode have a native ask, every other host falls back to its deny.
 enum HookDaemonFallback {
-    /// The stderr notice on the default down allow; the C client prints the
-    /// same (`kDownAllowMessage`).
+    /// The stderr notice on the default allow when rvd is not running; the C
+    /// client prints the same (`kDownAllowMessage`).
     static let downAllowMessage =
-        "rv did not check this: rvd did not answer, so it ran unchecked. rv doctor shows why."
+        "rv did not check this: rvd is not running, so it ran unchecked. rv doctor shows why."
 
     /// The stop's rule id (`rv.hook/<class>`); the C client prints the same.
     static func rule(for failure: HookDaemonFailure) -> String {
@@ -135,7 +137,8 @@ enum HookDaemonFallback {
     /// `.ask`); an unreachable daemon then steps aside. A slow or dropped one
     /// does not: it may be live and would still have enforced rv's
     /// self-protection, and an agent can cause either. Under `.allow` (the
-    /// default) every down class runs with `downAllowMessage`.
+    /// default) `.unreachable` and `.stopped` run with `downAllowMessage`;
+    /// `.timeout` and `.connection` stop.
     static func wire(
         host: HookHost,
         failure: HookDaemonFailure,
@@ -152,7 +155,12 @@ enum HookDaemonFallback {
         if ownerObserves, failure == .unreachable {
             return allow(host: host, notice: HookObserveFallback.message)
         }
-        if mode == .allow {
+        // The default runs the call only when rvd is proven absent or known
+        // stopped. A running rvd that did not answer (a timeout, or a
+        // connection failure that proves nothing) stops: a command rv takes
+        // too long to read must not run because it was slow (padding
+        // attack, review of build 29).
+        if mode == .allow, failure == .unreachable || failure == .stopped {
             return allow(host: host, notice: downAllowMessage)
         }
         guard mode == .ask, failure == .unreachable else {

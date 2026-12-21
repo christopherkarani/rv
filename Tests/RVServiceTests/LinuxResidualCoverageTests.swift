@@ -314,9 +314,9 @@ struct LinuxResidualCoverageTests {
             Issue.record("classify huge command must reply")
             return
         }
-        // Build 29: on the host's lean list an oversize command runs and is
-        // logged, so there is no Terminal hand-off to suggest.
-        #expect(classifyReply.suggestions.isEmpty)
+        // An oversize command stops on the host's lean list too (review of
+        // build 29: padding attack), with the Terminal hand-off.
+        #expect(classifyReply.suggestions == ["Run it in Terminal."])
 
         let explained = await runtime.dispatch(
             IPCRequest(
@@ -334,7 +334,7 @@ struct LinuxResidualCoverageTests {
             Issue.record("explain huge command must reply")
             return
         }
-        #expect(explainReply.suggestion == nil)
+        #expect(explainReply.suggestion == "Run it in Terminal.")
 
         let denyExplain = await runtime.dispatch(
             IPCRequest(

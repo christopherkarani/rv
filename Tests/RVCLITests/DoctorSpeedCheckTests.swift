@@ -259,9 +259,10 @@ struct DoctorSpeedCheckTests {
         let stdin = #"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf ~/secret"}}"#
         let wire = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .deny)
         #expect(wire.exitCode == 2)
-        // The default runs the call and notes it the same way.
+        // No transport proves nothing about rvd (`.connection`): the
+        // default stops it too, and notes it the same way.
         let ran = await client.hookEvaluate(host: .codex, stdin: stdin, whenDown: .allow)
-        #expect(ran.exitCode == 0)
+        #expect(ran.exitCode == 2)
         let noted = notes.withLock { $0 }
         #expect(noted.count == 2)
         #expect(noted.last?.reason == "rv.hook/connection")

@@ -976,9 +976,11 @@ public struct GatedEvaluate: Sendable {
         guard case .deny = result.decision, AskTier.of(result) == .ask,
               let read = segmentVerdict(.shell(request, inputs: inputs, isPeek: false), cwd: cwd, home: home, now: now)
         else { return nil }
-        let segments = ObserveFloor.catastropheSegments(request.command, inTime: { true }) ?? []
+        guard let segments = ObserveFloor.catastropheSegments(request.command, inTime: { HookCutoff.passed == false })
+        else { return HookCutoff.result }
         let lean = HostStopList.Reader(cwd: cwd, home: home, segmentVerdict: read, command: request.command.rawValue)
         for segment in segments where segment != request.command.rawValue {
+            if HookCutoff.passed { return HookCutoff.result }
             let verdict = read(ShellCommand(rawValue: segment))
             if case .allow = verdict.decision { continue }
             if case .deny = verdict.decision, AskTier.of(verdict) == .ask { continue }

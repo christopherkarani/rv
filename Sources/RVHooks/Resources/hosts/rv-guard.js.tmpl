@@ -527,37 +527,13 @@ function observeMiss(agent, value) {
 }
 
 // While observing, a call rv did not clear runs anyway (see observesAll).
-// rv missing, failing to start or hung runs too, noted (downAllows).
 function mapRvHookResult(value, binary = RV_BINARY, host = "opencode") {
   const mapped = rvHookDecision(value, binary);
   if (mapped.action !== "allow" && observesAll()) {
     observeMiss(host, value);
     return { action: "allow", observed: true };
   }
-  if (mapped.action !== "allow" && downAllows(value, binary)) {
-    downNote(host, value);
-    return { action: "allow", unchecked: true };
-  }
   return mapped;
-}
-
-// rv missing, failing to start or hung past RV_HOOK_TIMEOUT_MS: the call
-// runs and leaves a miss note, the way observe does (SPEC build 29, "rvd
-// down or hung"; the C hook does the same for a down rvd). A missing rv
-// and a down rvd stay distinct notes (rv.hook/rv-missing, rv.hook/rv-failed,
-// rv.hook/timeout here; rv.hook/unreachable and friends from the C hook).
-// Output rv did not write still stops. The owner's RV_HOOK_WHEN_DOWN=ask or
-// deny opts back into the stop; any other value is this default, already
-// the loosest.
-function downAllows(value, binary = RV_BINARY) {
-  const mode = process.env.RV_HOOK_WHEN_DOWN;
-  return transportFailureReason(value, binary) !== undefined && mode !== "ask" && mode !== "deny";
-}
-
-// Like observe, nothing is printed: the plugin runs inside the host's own
-// process and screen. The miss note is the record.
-function downNote(host, value) {
-  observeMiss(host, value);
 }
 
 function rvHookDecision(value, binary = RV_BINARY) {
@@ -752,9 +728,8 @@ async function invokeShowToast(ctx, payload) {
 //
 // Host mode (the default) gates every agent tool call that runs a command or
 // touches a file through `rv hook --host opencode`, exactly like OpenCode 1:
-// output rv did not write rejects the call; a missing rv, a spawn error or
-// a timeout runs it with a miss note unless the owner set
-// RV_HOOK_WHEN_DOWN=ask or deny (downAllows). An rv ask goes to OpenCode's own permission prompt (Allow once
+// a missing rv, a spawn error, a timeout or output rv did not write rejects
+// the call. An rv ask goes to OpenCode's own permission prompt (Allow once
 // / Reject): only a person's "once" for that very request runs the call;
 // Esc, Reject, five minutes without an answer, an unattended session or any
 // error stop it. Without a prompt to show, an ask rejects like a deny.

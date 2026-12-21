@@ -11,8 +11,8 @@ import RVDomain
 /// the use. Its assignment is a top-level command of its own (`NAME=v` or
 /// `export NAME=v`, never a prefix of another command, never inside a
 /// group, subshell, loop or conditional), the value is plain text (no
-/// substitution, expansion, glob or blank; a leading `~` only with a known
-/// home), and the assignment runs before the use: it starts its `&&`/`||`
+/// substitution, expansion, glob or blank; a leading `~`, `$HOME` or
+/// `${HOME}` only with a known home), and the assignment runs before the use: it starts its `&&`/`||`
 /// list, or only `&&` joins them. The name appears nowhere else but in
 /// `$NAME` / `${NAME}` uses, so nothing reassigns it (`read`, `for`, a
 /// second assignment), and the command has no construct that can assign a
@@ -141,6 +141,14 @@ private func literalAssignments(
                   let home, home.hasPrefix("/"), home.allSatisfy(isLiteralValueCharacter)
             else { continue }
             value = home + value.dropFirst()
+        } else if let rest = homeReference(value) {
+            // `H=$HOME`, `H="${HOME}/x"`: home, as `H=~` reads, when the
+            // shell expands it (unquoted or in double quotes; a piece with a
+            // single quote may hold it as text) and nothing reassigns HOME.
+            guard word.wasQuoted == false || piece.contains("'") == false, homeReassigned == false,
+                  let home, home.hasPrefix("/"), home.allSatisfy(isLiteralValueCharacter)
+            else { continue }
+            value = home + rest
         }
         guard value.isEmpty == false, value.allSatisfy(isLiteralValueCharacter),
               shellManagedNames.contains(name) == false
@@ -148,6 +156,16 @@ private func literalAssignments(
         found.append((name, value))
     }
     return found
+}
+
+/// What follows `$HOME` or `${HOME}` at the start of `value` (empty, or
+/// `/…`), or nil when `value` does not start with home.
+private func homeReference(_ value: String) -> Substring? {
+    for spelling in ["${HOME}", "$HOME"] where value.hasPrefix(spelling) {
+        let rest = value.dropFirst(spelling.count)
+        if rest.isEmpty || rest.hasPrefix("/") { return rest }
+    }
+    return nil
 }
 
 /// `S=$(mktemp -d)` (or `$(mktemp)`): a name for a fresh file or folder

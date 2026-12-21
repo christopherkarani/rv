@@ -136,10 +136,13 @@ struct HookDeadlineTests {
         let env = try DeadlineEnv()
         defer { env.tearDown() }
         let deadline = HookDeadline(receivedAt: .now, budget: .milliseconds(200))
+        // The evaluation outlives the budget: it ends only once the reply is in.
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let finished = Mutex(false)
         var world = hookWorld(
             evaluate: { command, _ in
-                // The evaluation itself outlives the budget.
-                try? await Task.sleep(for: .milliseconds(400))
+                for await _ in gate { break }
+                defer { finished.withLock { $0 = true } }
                 return EvaluationResult(
                     outcome: .deny(
                         Deny(ruleID: RuleID(pack: .coreGit, pattern: "reset-hard"), reason: "x"),
@@ -159,13 +162,72 @@ struct HookDeadlineTests {
             return 1
         }
         let gated = HookEvaluateWorld.deadlineGuarded(world)
+        // rvd answers at the deadline, not when the evaluation ends: the
+        // evaluation cannot end before this returns.
         let reply = try await HookDoor.run(
             host: .pi, stdin: Self.askStdin, world: gated, deadline: deadline)
+        #expect(finished.withLock { $0 } == false)
         #expect(deadline.hasTripped)
         let json = try #require(
             JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any])
         #expect(json["decision"] as? String == "deny")
-        #expect(reply.stdout.contains(lateWords))
+        #expect(reply.stdout.contains(lateReadWords))
+        // The evaluation still finishes in the background: it commits nothing.
+        open.yield()
+        open.finish()
+        while finished.withLock({ $0 }) == false { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: .milliseconds(100))
+    }
+
+    /// Review of build 29: a padded command (`f() { :; }; ` or `ls a b c |
+    /// wc; ` repeated, then the real command) took rvd 30 to 90 s to read,
+    /// past the C hook's 8 s wait, so the hook's down path ran it. rvd now
+    /// answers the stop at its deadline, whatever the command costs to read.
+    @Test(arguments: [
+        String(repeating: "f() { :; }; ", count: 1500) + "git reset --hard",
+        String(repeating: "ls a b c | wc; ", count: 1500) + "rm -rf ~",
+    ])
+    func aPaddedCommandIsStoppedAtTheDeadline(command: String) async throws {
+        let budget: Duration = .seconds(2)
+        let env = try DeadlineEnv(hookBudget: budget)
+        defer { env.tearDown() }
+        // Warm: the packs compile on the first call, not in the budget tested.
+        _ = await env.runtime.dispatch(
+            IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: Self.askStdin))),
+            context: peerHookContext(), receivedAt: .now)
+        let body: [String: Any] = ["toolName": "bash", "cwd": "/tmp/ws", "sessionId": "s", "input": ["command": command]]
+        let stdin = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+        let start = ContinuousClock.now
+        let wire = await env.runtime.dispatch(
+            IPCRequest(method: .hookEvaluate(HookEvaluateParams(host: .pi, stdin: stdin))),
+            context: peerHookContext(), receivedAt: start)
+        #expect(start.duration(to: .now) < budget + .seconds(3))
+        guard case .hookEvaluate(let reply) = wire.result else {
+            Issue.record("expected hookEvaluate, got \(wire.result)")
+            return
+        }
+        let json = try #require(JSONSerialization.jsonObject(with: Data(reply.stdout.utf8)) as? [String: Any])
+        #expect(json["decision"] as? String == "deny")
+        #expect(reply.stdout.contains(lateReadWords))
+    }
+
+    /// `HookDoor.firstOf`: the evaluation's answer when it comes first,
+    /// nil once the deadline does.
+    @Test func theReplyRaceTakesTheFirstAnswer() async {
+        let fast = Task { HookWire(stdout: "fast", exitCode: 0, stderr: "") }
+        let won = await HookDoor.firstOf(fast, orDeadline: .now + .seconds(5)) {
+            try await Task.sleep(until: $0, clock: .continuous)
+        }
+        #expect(won?.stdout == "fast")
+        let slow = Task {
+            try? await Task.sleep(for: .seconds(5))
+            return HookWire(stdout: "slow", exitCode: 0, stderr: "")
+        }
+        let lost = await HookDoor.firstOf(slow, orDeadline: .now + .milliseconds(50)) {
+            try await Task.sleep(until: $0, clock: .continuous)
+        }
+        #expect(lost == nil)
+        slow.cancel()
     }
 
     /// The budget runs out after the pre-spend check but before the spend:
@@ -203,7 +265,9 @@ struct HookDeadlineTests {
 
         #expect(deadline.hasTripped)
         #expect(await env.grantStillLive())
-        #expect(reply.stdout.contains(lateWords))
+        // The timeout stop; or, when the evaluation outlives the real 7 s on
+        // a loaded machine, the stop rvd answers at its deadline.
+        #expect(reply.stdout.contains(lateWords) || reply.stdout.contains(lateReadWords))
     }
 
     @Test func inTimeHookEvaluateStillConsumesTheGrant() async throws {
@@ -227,6 +291,8 @@ struct HookDeadlineTests {
 
 /// The hook-call stop's words when rvd's answer comes too late.
 private let lateWords = "rv didn't answer in time, so nothing ran"
+/// The words when rvd was still reading the command at its deadline.
+private let lateReadWords = "rv couldn't finish reading this in time, so nothing ran"
 
 private func assertDeny(_ wire: IPCResponse) throws {
     guard case .hookEvaluate(let reply) = wire.result else {

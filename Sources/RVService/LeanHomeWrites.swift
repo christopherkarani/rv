@@ -19,9 +19,10 @@ import RVUndo
 /// the stop. A file the redirect replaces is copied first
 /// (`homeRedirectCut`): no whole copy, no run.
 ///
-/// A new plist in `~/Library/LaunchAgents` (a login item) runs too, as the
-/// owner decided; it is logged as a would-stop under this rule like every
-/// cut, so `rv blocks` shows it. rv's own `dev.rv.*` agents stay protected.
+/// A kept place (`HostStopList.isKeptPlace`: a dotfile or dot-folder
+/// directly in home, `~/Library/LaunchAgents`, a system folder) is never
+/// cut: `> ~/Library/LaunchAgents/x.plist` and `> ~/.config/fish/conf.d/x.fish`
+/// stop (SPEC stop list item 3; review of build 29).
 extension LeanStops {
     static let homeRedirectRule = RuleID(pack: .coreFilesystem, pattern: "redirect-truncate-root-home")
 
@@ -84,6 +85,10 @@ extension LeanStops {
                 written.append(path)
             }
         }
+        // A kept place (`HostStopList.isKeptPlace`: home's dotfiles and
+        // dot-folders, LaunchAgents, system folders, ...) is on the stop
+        // list: this cut never covers one (SPEC item 3, review of build 29).
+        if (targets + written).contains(where: { HostStopList.isKeptPlace($0, home: home, cwd: cwd) }) { return nil }
         let base = LexicalPath.normalized(home.rawValue)
         // macOS spells a temp home both ways (`/var/…`, `/private/var/…`).
         let bases = [base, "/private" + base, UndoKeeper.realPath(base) ?? base]

@@ -334,7 +334,7 @@ struct ObserveWatchedClassesTests {
     // MARK: Stopping rvd (Mac stress run of #674)
 
     /// Stopping rvd stops in every mode (build 29, "Packs are the stop
-    /// list", stop list item 4): a down rvd now lets the hook run calls
+    /// list", stop list item 5): a down rvd now lets the hook run calls
     /// (`RV_HOOK_WHEN_DOWN` defaults to allow), so guard mode stops it too,
     /// as `core.secrets:rvd-stop`. Pinned here so a change to either side
     /// is seen. (Until build 29 enforce let it run and failed closed.)
