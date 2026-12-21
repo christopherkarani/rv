@@ -263,9 +263,11 @@ private func egressStrictIPv6(_ text: String) -> [UInt8]? {
         else { return nil }
     }
     var address = in6_addr()
-    let parsed = text.withCString { inet_pton(AF_INET6, $0, &address) }
+    // unsafe: inet_pton writes the 16 address bytes into the local in6_addr;
+    // they are then copied out. No pointer outlives either closure.
+    let parsed = text.withCString { unsafe inet_pton(AF_INET6, $0, &address) }
     guard parsed == 1 else { return nil }
-    return withUnsafeBytes(of: &address) { Array($0) }
+    return withUnsafeBytes(of: &address) { unsafe Array($0) }
 }
 
 /// RFC 5952 text, the same on every platform (`inet_ntop` spells embedded

@@ -10,6 +10,8 @@ import RVPolicy
 import RVTheme
 import Testing
 @testable import RVCLI
+import ArgumentParser
+import RVPresentation
 
 /// Bare `rv mcp` on a terminal: one line per server, a health dot, the fix
 /// on the row (v2 Reimagined scene 09, the W3 `mcp` frame).

@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// Honest watch mode (North Star C1, Chris's Q5): under observe only
 /// catastrophic commands and rv's own protection stop. An unresolved path,

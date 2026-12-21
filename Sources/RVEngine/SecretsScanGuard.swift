@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 /// The pre-commit secrets scan (`rv secrets hook install`) is the owner's
 /// check on what leaves the machine, so only the owner may switch it off or

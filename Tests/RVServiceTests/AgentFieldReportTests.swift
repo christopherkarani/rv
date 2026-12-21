@@ -4,6 +4,7 @@ import RVDomain
 @testable import RVEngine
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// An agent's field report (2026-12-11), working in a worktree of rv's own
 /// source on a Mac in observe mode:

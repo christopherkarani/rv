@@ -579,7 +579,7 @@ private func encodePath(_ bytes: [UInt8]) -> String {
         if byte == UInt8(ascii: "/") || isUnreserved(byte) {
             text.append(Character(UnicodeScalar(byte)))
         } else {
-            text += String(format: "%%%02X", byte)
+            text += "%" + byte.paddedDigits(width: 2, radix: 16, uppercase: true)
         }
     }
     return text.isEmpty ? "/" : text
@@ -591,7 +591,7 @@ private func encodeQuery(_ bytes: [UInt8]) -> String {
         if isUnreserved(byte) || isQuerySafe(byte) {
             text.append(Character(UnicodeScalar(byte)))
         } else {
-            text += String(format: "%%%02X", byte)
+            text += "%" + byte.paddedDigits(width: 2, radix: 16, uppercase: true)
         }
     }
     return text

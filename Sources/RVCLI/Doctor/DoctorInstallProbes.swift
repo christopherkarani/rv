@@ -7,6 +7,7 @@ import Foundation
 import RVPolicy
 import RVPresentation
 import RVService
+import RVDomain
 #if os(macOS)
 import RVIsolation
 #endif

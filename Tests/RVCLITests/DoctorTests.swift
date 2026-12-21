@@ -8,6 +8,8 @@ import RVService
 import Synchronization
 import Testing
 @testable import RVCLI
+import ArgumentParser
+import RVHooks
 
 private func withDoctorHome(
     _ body: (URL, OwnedPaths, DoctorEnvironment) throws -> Void
