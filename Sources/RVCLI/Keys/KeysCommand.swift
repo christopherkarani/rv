@@ -3,6 +3,8 @@ import Foundation
 import RVDomain
 import RVHistory
 import RVPolicy
+import RVIsolation
+import RVTheme
 
 /// `rv keys`: every key rv keeps, at a glance (`KeysGlance`).
 struct Keys: AsyncParsableCommand {

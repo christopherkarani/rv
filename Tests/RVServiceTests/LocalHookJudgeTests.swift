@@ -6,6 +6,7 @@ import RVPolicy
 import Synchronization
 import Testing
 @testable import RVService
+import RVIPC
 
 /// A pool client with fixed scores: each command always gets the same
 /// verdict, so the evaluator and rvd see the same answer. Records every

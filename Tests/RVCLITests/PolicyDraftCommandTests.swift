@@ -3,6 +3,8 @@ import Testing
 import RVDomain
 import RVPolicy
 @testable import RVCLI
+import ArgumentParser
+import RVIPC
 
 struct PolicyDraftCommandTests {
     @Test func helpListsPolicyDraft() {

@@ -6,6 +6,7 @@ import RVHistory
 import RVPolicy
 import RVTheme
 @testable import RVCLI
+import RVIPC
 
 struct OperatorCommandRunTests {
     @Test func testAndExplain_emptyAndAllowAndDeny() async throws {

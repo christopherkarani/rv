@@ -7,6 +7,7 @@ import RVTerm
 import Synchronization
 import Testing
 @testable import RVCLI
+import RVTheme
 
 // MARK: - rv check
 

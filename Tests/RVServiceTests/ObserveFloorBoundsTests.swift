@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// Observe-floor inputs under 64 KB that crashed rvd or blew the hook's
 /// 8 s budget. Either leaves rvd unreachable, and an observe hook then

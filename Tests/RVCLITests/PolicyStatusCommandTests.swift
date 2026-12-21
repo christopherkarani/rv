@@ -7,6 +7,7 @@ import RVPresentation
 import RVTheme
 import Synchronization
 @testable import RVCLI
+import RVIPC
 
 /// `rv policy status` and `--wait`: rvd's own typed-policy load, reported;
 /// a failed load is reported as failed (evaluation denies), never replaced.

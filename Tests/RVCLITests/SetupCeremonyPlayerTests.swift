@@ -2,6 +2,7 @@ import Testing
 import RVPresentation
 import RVTheme
 @testable import RVCLI
+import RVDomain
 
 @Test func setupCeremonyPlayer_zeroClock_emitsFinalCloserOnly() {
     let frames = setupCeremonyFrames(

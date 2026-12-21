@@ -4,6 +4,7 @@ import RVIsolation
 import RVPolicy
 import Testing
 @testable import RVCLI
+import Synchronization
 
 /// `rv keys forget NAME` (v6b "Forget, with a safety net", Q1 name) and
 /// the typo check `rv secrets remove` gained.
