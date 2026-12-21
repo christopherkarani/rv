@@ -187,7 +187,7 @@ extension KeysForgetRun {
             examples: names.prefix(8).map { "\(command) \(DisplayedText.field($0))" })
     }
 
-    /// The picker over key names: ` rv  keys forget  pick a key`.
+    /// The picker over key names: `◆ rv keys forget  pick a key`.
     static func pick(_ names: [String], palette: Palette) -> String? {
         let ink = Ink(palette)
         let width = min(80, terminalColumns(isTerminal: true))

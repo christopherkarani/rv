@@ -5,8 +5,8 @@ import RVTheme
 
 /// `rv log` as the day board, `rv log <run>` as that run's receipt, and
 /// `rv log other` as the calls that came with no agent run, in the bold
-/// one look (badge header, bars on what matters, text charts). Colour off
-/// (a pipe, an agent, `NO_COLOR`) the same words print with no badge,
+/// one look (`◆ rv` header, bars on what matters, text charts). Colour off
+/// (a pipe, an agent, `NO_COLOR`) the same words print with no pill,
 /// bars, charts or escapes.
 public struct LogBoardRenderer {
     /// Cells in a run's activity strip on the board; on its receipt.

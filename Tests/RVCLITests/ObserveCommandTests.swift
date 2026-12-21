@@ -145,7 +145,7 @@ struct ObserveCommandTests {
 
             let status = ObserveRun.status(environment, json: false, now: Self.t0.addingTimeInterval(60), timeZone: Self.utc)
             #expect(status.stdout == """
-                rv observe · watching · since 18:40 · 0 would-stops
+                ◆ rv observe · watching · since 18:40 · 0 would-stops
 
                 ◐ Observing. rv stops nothing.
 
@@ -165,7 +165,7 @@ struct ObserveCommandTests {
             let after = try #require(store(home).readGuardConfig())
             #expect(after.observesAll == false)
             #expect(after.observeSince == nil)
-            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("rv observe · off · rv is guarding\n"))
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv observe · off · rv is guarding\n"))
         }
     }
 
@@ -213,7 +213,7 @@ struct ObserveCommandTests {
                 authenticate: OwnerProbe(allow: true).check)
             try FileManager.default.setAttributes(
                 [.posixPermissions: 0o664], ofItemAtPath: store(home).configFile.path)
-            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("rv observe · off · rv is guarding\n"))
+            #expect(ObserveRun.status(environment, json: false).stdout.hasPrefix("◆ rv observe · off · rv is guarding\n"))
         }
     }
 

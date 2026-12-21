@@ -160,9 +160,9 @@ struct StatusCommandTests {
         #expect(lines.last?.hasSuffix(": rv log") == true)
     }
 
-    /// The bold look in colour: the white badge and the folder bold, the
+    /// The bold look in colour: the ◆ green, the folder beside it, the
     /// stop on a red bar, the week as a sparkline beside its number.
-    @Test func colourDrawsTheBadgeTheBarAndTheWeek() {
+    @Test func colourDrawsTheMarkTheBarAndTheWeek() {
         let colour = Palette(for: ColorCapability(colorsEnabled: true))
         var events = [StatusEvent(time: Self.now.addingTimeInterval(-240), agent: "claude", stopped: true,
                                   what: "rewrites history others pulled")]
@@ -174,7 +174,7 @@ struct StatusCommandTests {
         ), now: Self.now, calendar: Self.utc, palette: colour, width: 96)
         let ink = Ink(colour)
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        #expect(lines[0].hasPrefix(ink.badge + "  " + ink.name("~/code/app")))
+        #expect(lines[0].hasPrefix(ink.good("◆") + " " + ink.name("rv") + "  " + ink.detail("~/code/app")))
         #expect(Ink.visibleWidth(lines[0]) == 96)
         #expect(lines.contains { $0.hasPrefix("  " + ink.bad("▌") + " " + ink.bad("✕")) })
         #expect(text.contains(ink.spark([0, 0, 0, 1, 0, 0, 1])))

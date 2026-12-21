@@ -35,10 +35,10 @@ struct InstallPainted: Equatable, Sendable {
         return painted
     }
 
-    /// ` rv   install  0.4.0  ON            macOS 27 · Apple Silicon`: the
+    /// `◆ rv install  0.4.0  ON             macOS 27 · Apple Silicon`: the
     /// same header install.sh drew, with the verdict's pill after the note.
     func header(ink: Ink, pill: Verdict?) -> String {
-        var left = ink.badge + "  " + ink.name(word)
+        var left = ink.title(word, state: pill)
         if let note { left += "  " + ink.detail(note) }
         if let pill { left += "  " + ink.pill(pill) }
         guard let right else { return left }

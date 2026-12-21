@@ -602,17 +602,20 @@ struct SetupScreen: SetupPhases {
 
     /// `◆ rv is guarding this Mac [5.4s]`, shimmering once.
     mutating func verdict(_ findings: SetupFindings, seconds: Double) {
-        let who = story.verdictVersion(version).map { "◆ rv \($0)" } ?? "◆ rv"
+        let who = story.verdictVersion(version).map { "rv \($0)" } ?? "rv"
         let what: String
+        var state: Verdict? = .on
         if findings.expected == 0 {
+            state = nil
             what = "is ready"
         } else if findings.partial {
+            state = .watching
             what = "is guarding \(findings.guarded.count) of \(SetupScreenWords.agents(findings.expected))"
         } else {
             what = "is guarding \(SetupScreenWords.machine)"
         }
         if story != .check || findings.changes.isEmpty == false || findings.partial { steps.line() }
-        steps.verdict("\(ink.name(who)) \(what)\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
+        steps.verdict("\(ink.brand(state)) \(ink.name(who)) \(what)\(ink.timingIfWorthIt(seconds).map { " " + $0 } ?? "")")
     }
 
     /// `◐ Watch mode is gone. …` with its grey line: a stored watch mode

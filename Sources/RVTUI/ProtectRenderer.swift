@@ -22,7 +22,7 @@ public enum ProtectRenderer {
         var head: [String] = []
         let tools = model.toolCount == 1 ? "1 tool" : "\(model.toolCount) tools"
         let rules = model.rules.count == 1 ? "1 rule of yours" : "\(model.rules.count) rules of yours"
-        // ` rv  protect  ON        12 tools and 1 rule of yours`.
+        // `◆ rv protect  ON        12 tools and 1 rule of yours`.
         let pill: Verdict = model.observing ? .watching : (model.toolCount == 0 && model.rules.isEmpty ? .off : .on)
         head.append(ink.header(
             "protect", pill: pill, right: "protecting \(tools)" + (model.rules.isEmpty ? "" : " and \(rules)"),

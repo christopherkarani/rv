@@ -34,7 +34,7 @@ struct LogBoardRendererTests {
 
     @Test func theBoardSaysWhatHappenedInWords() {
         let text = LogBoardRenderer().board(Self.board, ink: Self.plain, width: 90).joined(separator: "\n")
-        #expect(text.hasPrefix("rv log"))
+        #expect(text.hasPrefix("◆ rv log"))
         #expect(text.contains("Today       3 commands  ·  1 stopped  ·  1 kept a copy\n"))
         #expect(text.contains("This week   1 stopped  ·  1 copy you can take back"))
         #expect(text.contains("#1"))
@@ -66,7 +66,7 @@ struct LogBoardRendererTests {
         let run = try #require(Self.board.run(named: "1"))
         let lines = LogBoardRenderer().receipt(run, board: Self.board, ink: Self.plain, width: 90)
         let text = lines.joined(separator: "\n")
-        #expect(lines[0].hasPrefix("rv #1 claude"))
+        #expect(lines[0].hasPrefix("◆ rv #1 claude"))
         #expect(text.contains("Ran         3 commands"))
         #expect(text.contains("Stopped     1"))
         let stop = try #require(text.range(of: "git reset --hard"))
@@ -121,7 +121,7 @@ struct LogBoardRendererTests {
                 let screens = [renderer.board(board, ink: ink, width: width, seconds: 15),
                                renderer.receipt(run, board: board, ink: ink, width: width),
                                renderer.other(board, ink: ink, width: width)]
-                for line in screens.joined() where ink.colorsEnabled || line.hasPrefix("rv ") == false {
+                for line in screens.joined() where ink.colorsEnabled || line.hasPrefix("◆ rv ") == false {
                     #expect(Ink.visibleWidth(line) <= width, "\(width): \(line)")
                 }
             }

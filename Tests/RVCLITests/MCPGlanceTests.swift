@@ -54,7 +54,7 @@ struct MCPGlanceTests {
     @Test func theGlanceMatchesTheFrame() {
         let text = MCPGlance.text(MCPGlance.glance(Self.frameInput, home: Self.home))
         #expect(text == """
-            rv mcp · 3 of 4 servers through rv
+            ◆ rv mcp · 3 of 4 servers through rv
 
               ● github               12 tools   sandboxed
               ● context7              2 tools   remote · key in Keychain
@@ -69,7 +69,7 @@ struct MCPGlanceTests {
         var input = Self.frameInput
         input.rows.removeLast()
         let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
-        #expect(text.hasPrefix("rv mcp · 3 servers through rv\n"))
+        #expect(text.hasPrefix("◆ rv mcp · 3 servers through rv\n"))
         #expect(MCPGlance.heading(.init(rows: [.init(health: .ready, name: "a", state: "ready")], routed: 1, unreadable: []))
             == "1 server through rv")
     }
@@ -84,14 +84,14 @@ struct MCPGlanceTests {
             servers: [.init(name: "github", kind: .sealed, usesKey: false), .init(name: "wax", kind: .remote, usesKey: false)],
             keyStore: "Keychain")
         let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
-        #expect(text.hasPrefix("rv mcp · 2 servers through rv\n"))
+        #expect(text.hasPrefix("◆ rv mcp · 2 servers through rv\n"))
         #expect(text.contains("● github") && text.contains("● wax"))
         #expect(text.contains(" rv ") == false)
     }
 
     @Test func nothingYetPointsAtAdd() {
         let text = MCPGlance.text(MCPGlance.glance(.init(rows: [], servers: [], keyStore: "Keychain"), home: Self.home))
-        #expect(text == "rv mcp\n\n> Nothing here yet. Add one: rv mcp add\n")
+        #expect(text == "◆ rv mcp\n\n> Nothing here yet. Add one: rv mcp add\n")
     }
 
     // MARK: Health
@@ -170,7 +170,7 @@ struct MCPGlanceTests {
             keyStore: "Keychain")
         let text = MCPGlance.text(MCPGlance.glance(input, home: Self.home))
         #expect(text == """
-            rv mcp · 2 servers through rv
+            ◆ rv mcp · 2 servers through rv
 
               ● github      9 tools sandboxed
               ◐ filesystem  off     not sealed: it has no sandbox
@@ -317,7 +317,7 @@ struct MCPGlanceTests {
     @Test func untrustedMCPJSONPausesEveryRoutedServer() throws {
         let fixture = try Fixture()
         let text = try fixture.text()
-        #expect(text.hasPrefix("rv mcp · 2 of 3 servers through rv\n"))
+        #expect(text.hasPrefix("◆ rv mcp · 2 of 3 servers through rv\n"))
         #expect(text.contains("◐ wax                  paused     edited outside rv > rv mcp trust"))
         #expect(text.contains("◐ context7             paused     edited outside rv > rv mcp trust"))
         #expect(text.contains("○ sequential-thinking  not routed > rv mcp add cursor"))
@@ -362,7 +362,7 @@ struct MCPGlanceTests {
             configDirectory: config, home: home, processEnvironment: [:], keychain: FakeKeychain().writer,
             approvalSigning: .file(configDirectory: config, honorsGrants: true), oauthTokens: .file(configDirectory: config))
         let input = try MCPGlanceRun.gather(environment, project: home, rvExecutable: "/usr/local/bin/rv").get()
-        #expect(MCPGlance.text(MCPGlance.glance(input, home: home)) == "rv mcp\n\n> Nothing here yet. Add one: rv mcp add\n")
+        #expect(MCPGlance.text(MCPGlance.glance(input, home: home)) == "◆ rv mcp\n\n> Nothing here yet. Add one: rv mcp add\n")
         #expect(Self.snapshot(home).isEmpty)
     }
 

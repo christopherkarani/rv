@@ -33,7 +33,7 @@ struct ReviewCommandTests {
     @Test func statusNamesTheNextWord() {
         let ink = Ink(colorOffPalette)
         #expect(ReviewText.status(on: false, ink: ink) == """
-            rv review · off
+            ◆ rv review · off
 
             ○ Review off.
 
@@ -41,7 +41,7 @@ struct ReviewCommandTests {
 
             """)
         #expect(ReviewText.status(on: true, ink: ink) == """
-            rv review · on · Opus 5.5, high · Claude boxes
+            ◆ rv review · on · Opus 5.5, high · Claude boxes
 
             ✓ Review on. Opus 5.5 reviews a box's finished code before Claude stops.
 

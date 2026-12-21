@@ -229,7 +229,7 @@ enum MCPGlance {
 
     // MARK: Render
 
-    /// The frame: the ` rv  mcp ` header with the count on the right, a
+    /// The frame: the `◆ rv mcp` header with the count on the right, a
     /// blank line, then one row per server. A fix that would run past
     /// `width` goes on its own line under the row, so the command stays
     /// whole and ready to copy.
