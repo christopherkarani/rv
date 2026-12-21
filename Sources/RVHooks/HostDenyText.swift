@@ -3,7 +3,7 @@ import Foundation
 
 // MARK: - One shape for every stop
 //
-// Every stop reads as one card (`StopCard`): `✕ Stopped · <harm>`, the
+// Every stop reads as one card (`StopCard`): `✕ rv stopped this · <harm>`, the
 // command, one safer command when there is one, and what the person can
 // do. Stops that are not one rule's deny (rv could not finish, rv protects
 // itself, the hook call failed) use the same lines (`StopNotice`). The
@@ -122,7 +122,7 @@ extension StopVoice {
 /// A stop that is not one rule's deny (rv could not finish checking, rv
 /// protects itself, the hook call itself failed), in the card's shape.
 public struct StopNotice: Sendable, Equatable {
-    /// The verdict word after the glyph: `Stopped`.
+    /// The verdict word after the glyph: `rv stopped this`.
     public var verdict: String
     /// The command (first line, escaped) or path; nil for a stop that has
     /// no command (an unreadable hook request).
@@ -145,7 +145,7 @@ public struct StopNotice: Sendable, Equatable {
     public var cause: String?
 
     public init(
-        verdict: String = CommandVocabulary.Glyph.stopped.word,
+        verdict: String = CommandVocabulary.stopCardVerdict,
         subject: String?, rule: String, why: String, safer: String? = nil, who: String,
         you: String = meantItLine, again: String? = nil, cause: String? = nil
     ) {
@@ -160,7 +160,7 @@ public struct StopNotice: Sendable, Equatable {
         self.again = again
     }
 
-    /// `✕ Stopped · <why>`.
+    /// `✕ rv stopped this · <why>`.
     public var verdictLine: String {
         "\(CommandVocabulary.Glyph.stopped.rawValue) \(verdict) · \(why)"
     }

@@ -85,7 +85,7 @@ struct OneShotEvaluateClientTests {
     }
 
     @Test func hookEvaluateReplyStderr_isForwardedOnWire() async throws {
-        let reason = "✕ Stopped   git reset --hard (core.git/reset-hard)"
+        let reason = "✕ rv stopped this   git reset --hard (core.git/reset-hard)"
         let transport = ScriptedTransport(
             ack: HelloAckView(protocolName: "rv.ipc.v1", serviceSemver: "1.0.0", status: .ok),
             responseResult: .hookEvaluate(
@@ -266,7 +266,7 @@ struct OneShotEvaluateClientTests {
         #expect(outcome.stdout.contains("\"decision\":\"block\""))
         #expect(outcome.stdout == daemon.stdout)
         #expect(outcome.stderr == daemon.stderr)
-        #expect(outcome.stderr.contains("✕ Stopped · "))
+        #expect(outcome.stderr.contains("✕ rv stopped this · "))
         #expect(why.isEmpty == false)
     }
 

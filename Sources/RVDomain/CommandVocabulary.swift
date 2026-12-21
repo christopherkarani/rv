@@ -113,6 +113,11 @@ public enum CommandVocabulary {
         public static let blocked = "blocked"
     }
 
+    /// The verdict on a stop an agent's own screen shows: `✕ rv stopped
+    /// this · <why>`. There the person did not type rv, so the card says
+    /// who is talking (Chris, 22 Dec 2026). rv's own screens say `Stopped`.
+    public static let stopCardVerdict = "rv stopped this"
+
     /// The six glyphs every rv screen is built from (North Star v2,
     /// "The language", with the v5c rv term cut's event words that Q1
     /// chose: `✓ ran`, `◐ would stop`, `✕ stopped`, `⏺ asks`). Not

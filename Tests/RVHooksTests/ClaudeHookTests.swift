@@ -188,9 +188,9 @@ func claudeDecode_fileToolsExtractPath(_ file: String, kind: FileToolKind, path:
     #expect(parsed.permissionDecisionReason == resetHardAgentText)
     #expect(parsed.systemMessage != parsed.permissionDecisionReason)
     #expect(parsed.systemMessage.hasPrefix("Error:") == false)
-    #expect(parsed.systemMessage.components(separatedBy: "✕ Stopped").count == 2)
+    #expect(parsed.systemMessage.components(separatedBy: "✕ rv stopped this").count == 2)
     // The agent reads the same card head, then one sentence.
-    #expect(parsed.permissionDecisionReason.hasPrefix("✕ Stopped · "))
+    #expect(parsed.permissionDecisionReason.hasPrefix("✕ rv stopped this · "))
     assertHookDenyHasNoBypassOrEssay(wire.stdout)
 }
 

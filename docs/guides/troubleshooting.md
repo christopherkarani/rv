@@ -73,7 +73,7 @@ holds:
 The host got a block with no reason; rv puts this text in when a reason
 is empty. Run `rv doctor` and look at the Problems section.
 
-**`✕ Stopped   (rv.hook/unreachable)` · `why     rv's daemon was down, so this command was stopped.`**
+**`✕ rv stopped this · rv wasn't running, so nothing ran`**
 `rvd` is not running. The stop's `again` line tells the agent to run the
 same command again in about 5 seconds, while rvd's supervisor brings it
 back. Each such stop is noted (time, agent, reason; never the command) in
@@ -92,7 +92,7 @@ reboot; `rv setup` says so and names the line to add to your shell
 profile (`rv service start >/dev/null`). In observe mode a host lets the
 call run unchecked instead, with a notice on stderr.
 
-**`✕ Stopped   (rv.hook/timeout)` · `why     rv's daemon was slow, so this command was stopped.`**
+**`✕ rv stopped this · rv was too slow to answer, so nothing ran`**
 **`rv did not answer within 15s; the daemon may be busy or stopped. Run `rv doctor`.`**
 `rvd` is busy or hung. The command was stopped, and the agent is told to
 retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
@@ -103,8 +103,8 @@ retry in about 5 seconds. If it keeps happening, `rv doctor` times rvd
 rv service restart
 ```
 
-**`✕ Stopped   (rv.hook/untrusted)` · `why     rv's daemon failed its identity check`**
-**`✕ Stopped   (rv.hook/protocol)` · `why     rv's daemon sent a reply rv cannot read`**
+**`✕ rv stopped this · rv's background service failed its identity check`**
+**`✕ rv stopped this · rv's background service sent a reply rv can't read`**
 An old `rvd` is still running after an upgrade. `rv service restart`;
 if that does not fix it, `rv setup`.
 

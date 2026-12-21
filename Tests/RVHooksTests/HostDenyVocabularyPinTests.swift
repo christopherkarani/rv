@@ -17,6 +17,6 @@ struct HostDenyVocabularyPinTests {
 
     @Test func verdictWordsAreTheTableGlyph() {
         let notice = StopNotice(subject: "x", rule: "a.b/c", why: "w", who: "o")
-        #expect(notice.verdictLine == "\(CommandVocabulary.Glyph.stopped.rawValue) \(CommandVocabulary.Glyph.stopped.word) · w")
+        #expect(notice.verdictLine == "\(CommandVocabulary.Glyph.stopped.rawValue) \(CommandVocabulary.stopCardVerdict) · w")
     }
 }

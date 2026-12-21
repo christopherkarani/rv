@@ -160,7 +160,7 @@ struct JudgeLateHookDoorTests {
         // The plain stop, not the timeout deny: it landed in time.
         #expect(rig.deadline.requiresTimeoutReply == false)
         #expect(reply.stdout.contains("rv didn't answer in time") == false)
-        #expect(reply.stdout.contains("✕ Stopped · "), "\(reply.stdout)")
+        #expect(reply.stdout.contains("✕ rv stopped this · "), "\(reply.stdout)")
         #expect(try await rig.pending.list(now: Self.now).isEmpty)
         #expect(Self.unlockRows(rig).isEmpty)
         let home = try #require(HomeDirectory(validating: rig.homeURL.path))

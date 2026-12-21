@@ -457,6 +457,8 @@ enum BoxRun {
             guard case .frontDoor(let firstStart, var summary) = presentation else { return }
             summary?.sharing = BoxStartLine.sharing(others: alreadyIn, branch: joinedBranch.value)
             summary?.addons = attachedAddons.map(BoxAddons.readyWord)
+            let leftOut = summary?.leftOut ?? []
+            defer { leftOut.forEach { $0.remember() } }
             var next: String?
             if case .none(let command) = launch.keys { next = command }
             guard let summary, verbose == false else {
@@ -469,7 +471,9 @@ enum BoxRun {
                 line.stop()
                 writeTerminal(BoxFrontDoorLines.readyLines(
                     wall: launch.wall, seconds: launchedSeconds ?? elapsed(), firstStart: firstStart, next: next,
-                    palette: stderrPalette), painted: true)
+                    palette: stderrPalette)
+                    + BoxLeftOut.lines(leftOut, columns: InkLiveLine.window().columns, ink: Ink(stderrPalette))
+                    .map { $0 + "\n" }.joined(), painted: true)
                 return
             }
             // Ready comes from the agent's first output; the holds that

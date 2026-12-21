@@ -168,11 +168,11 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     #expect(json["rule"] as? String == "core.git/reset-hard")
     #expect(json["next"] as? String == cardNext(resetHardAskCard()))
     #expect(wire.exitCode == expected.exit)
-    #expect(text == "✕ Stopped · destroys uncommitted changes\n  git reset --hard\n"
+    #expect(text == "✕ rv stopped this · destroys uncommitted changes\n  git reset --hard\n"
         + "Don't retry it or reword it. Tell your user what you needed. Only your user can run it, in their own terminal.")
     #expect(text.contains("Terminal") == false)
     #expect(text.contains("allow-once") == false)
-    #expect(text.components(separatedBy: "✕ Stopped").count == 2)
+    #expect(text.components(separatedBy: "✕ rv stopped this").count == 2)
 }
 
 @Test func hookRun_grokDenyThroughDaemonForwardsTheStop() async throws {
@@ -214,7 +214,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let json = try denyJSON(outcome.stdout)
     #expect(json["decision"] as? String == "deny")
     let reason = try #require(json["reason"] as? String)
-    #expect(reason.hasPrefix("✕ Stopped · destroys uncommitted changes\n"))
+    #expect(reason.hasPrefix("✕ rv stopped this · destroys uncommitted changes\n"))
     #expect(reason.contains("rv unlock") == false)
     #expect(json["next"] as? String == meantItLine)
     #expect(outcome.exitCode == 0)
@@ -232,7 +232,7 @@ private let daemonDownReason = HookDaemonFallback.message(for: .connection, owne
     let expected = try grokExpected("deny-indeterminate-oversize")
     let wire = try await runHook(stdin: grokOversizeHookStdin())
     let reason = try #require(try denyJSON(wire.stdout)["reason"] as? String)
-    #expect(reason.hasPrefix("✕ Stopped · \(indeterminateStopWhy(.commandTooLarge))\n"))
+    #expect(reason.hasPrefix("✕ rv stopped this · \(indeterminateStopWhy(.commandTooLarge))\n"))
     #expect(reason.contains("rv.indeterminate") == false)
     #expect(wire.exitCode == expected.exit)
     #expect(wire.stdout.contains("core.git") == false)
@@ -955,7 +955,7 @@ private func assertClaudeAskDenyWire(stdout: String, exitCode: Int32) throws {
     let output = try #require(json["hookSpecificOutput"] as? [String: Any])
     #expect(output["permissionDecision"] as? String == "deny")
     #expect((json["systemMessage"] as? String)?.contains("\n  You    ") == true)
-    #expect((output["permissionDecisionReason"] as? String)?.hasPrefix("✕ Stopped · ") == true)
+    #expect((output["permissionDecisionReason"] as? String)?.hasPrefix("✕ rv stopped this · ") == true)
     #expect(output["ruleId"] as? String == "core.git:reset-hard")
     #expect(exitCode == 0)
     #expect(stdout.contains("hostNative") == false)

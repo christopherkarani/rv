@@ -67,7 +67,7 @@ _INFRA_ASK_TEXT = (
 _SUBJECT_MAX = 300
 # rv's ask-tier native ask (Sources/RVHooks/HookDispatch.swift
 # `nativeAskWire`) prefixes rv's reason with this; the C hook's down texts
-# start with "\u2715 Stopped".
+# start with "\u2715 rv stopped this".
 _RV_ASK_PREFIX = "rv: "
 _TOO_LONG_TO_ASK = (
     "The command or path is too long to show in full for approval, so rv "
@@ -124,7 +124,7 @@ def _down_layer(reason):
     if len(lines) != 2:
         return None
     for _rule, (why, fix, layer, again) in _DOWN_LAYERS.items():
-        if lines[0] != "\u2715 Stopped \u00b7 " + why:
+        if lines[0] != "\u2715 rv stopped this \u00b7 " + why:
             continue
         if again:
             prefix = again + " If it stops again, ask "

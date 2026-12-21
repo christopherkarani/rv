@@ -8,7 +8,7 @@ import RVDomain
 // minutes of the last), the stop says
 // so, calmly, on its own line before the agent's sentence:
 //
-//     ✕ Stopped · discards uncommitted changes
+//     ✕ rv stopped this · discards uncommitted changes
 //       git checkout .
 //     Again: 3 tries stopped by this rule. Rephrasing won't get through.
 //     Don't retry it or reword it. Tell Chris what you needed. ...

@@ -319,7 +319,7 @@ if not reason or want not in reason:
 # One plain card for every stop: headline with the why, then one
 # sentence naming the owner's fix. No rule id in the text.
 lines = reason.split("\n")
-if not lines[0].startswith("\u2715 Stopped \u00b7 ") or "rv.hook/" in reason:
+if not lines[0].startswith("\u2715 rv stopped this \u00b7 ") or "rv.hook/" in reason:
     raise SystemExit("%s: stop must open with the plain headline, got %r" % (host, lines[0]))
 again = "rv is restarting itself. Run the same command again in about 5 seconds. If it stops again, ask "
 if len(lines) != 2 or not (lines[1].startswith("Don't retry it yet. Ask ") or lines[1].startswith(again)):
