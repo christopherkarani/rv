@@ -98,7 +98,7 @@ struct BoxCloseTests {
                        lastActive: Self.now.addingTimeInterval(-7_200), holds: [12159], memoryInUseMiB: 1100),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
-            rv box list · 2 boxes · 1 didn't end · 2 VMs on · 2.1 GB in use
+            ◆ rv box list · 2 boxes · 1 didn't end · 2 VMs on · 2.1 GB in use
 
               ◐ ~/qa-pi-3   didn't end · Dec 19 · work waiting · VM still on   1.1 GB
               ◐ ~/rv_test   ended · its VM is still on   1.1 GB
@@ -145,7 +145,7 @@ struct BoxListRestingTests {
                        memoryInUseMiB: 1_024, restingSince: Self.now.addingTimeInterval(-7_200)),
         ]
         #expect(BoxListRender.text(boxes, home: "/Users/chris", timeZone: utc, now: Self.now) == """
-            rv box list · 3 boxes · 1 working · 2 resting · 3.4 GB in use
+            ◆ rv box list · 3 boxes · 1 working · 2 resting · 3.4 GB in use
 
                 ~/api       claude · working · 12 min   1.2 GB
               ☾ ~/qa-mcp    pi · resting 40 min   1.2 GB
@@ -161,7 +161,7 @@ struct BoxListRestingTests {
             return box
         }
         #expect(BoxListRender.text(awake, home: "/Users/chris", timeZone: utc, now: Self.now)
-            .hasPrefix("rv box list · 3 boxes · 3 running · 3.4 GB in use\n\n"))
+            .hasPrefix("◆ rv box list · 3 boxes · 3 running · 3.4 GB in use\n\n"))
         // Resting boxes still count as working for rv box close.
         #expect(boxes.allSatisfy { BoxListRender.kind($0, now: Self.now) == .working })
     }

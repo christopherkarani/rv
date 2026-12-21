@@ -48,7 +48,7 @@ struct StatusCommandTests {
             secrets: 2, consoleConnected: true
         ))
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        #expect(lines[0] == "rv · ◐ watching 6 agents · 0.3.0")
+        #expect(lines[0] == "◆ rv · ◐ watching 6 agents · 0.3.0")
         #expect(lines[1] == "")
         #expect(lines[2] == "  Today       3 would stop  ·  0 stopped")
         #expect(lines[3] == "  This week   0 stopped  ·  3 would stop")
@@ -66,7 +66,7 @@ struct StatusCommandTests {
             events: [Self.watchedPush], secrets: 0, consoleConnected: false, observingAll: true
         ))
         #expect(text.contains("nothing stops · end it: rv observe off"), "\(text)")
-        #expect(text.hasPrefix("rv · watching · nothing stops"), "\(text)")
+        #expect(text.hasPrefix("◆ rv · watching · nothing stops"), "\(text)")
         #expect(text.contains("rv log"), "\(text)")
     }
 
@@ -90,7 +90,7 @@ struct StatusCommandTests {
         // The one look, colour off: the header reads as one line, the
         // bar is two spaces, and a stop today points at its story.
         #expect(text == """
-            rv · ● on · guarding 1 agent · 0.3.0
+            ◆ rv · ● on · guarding 1 agent · 0.3.0
 
               Today       412 checked  ·  1 stopped
               This week   1 stopped
@@ -109,7 +109,7 @@ struct StatusCommandTests {
             version: "0.3.0", service: .running, agents: [.claude: .enforce, .codex: .enforce, .cursor: .observe],
             events: [], secrets: 1, consoleConnected: false
         ))
-        #expect(text.hasPrefix("rv · ● guarding 2 agents · ◐ watching 1 · 0.3.0\n"))
+        #expect(text.hasPrefix("◆ rv · ● guarding 2 agents · ◐ watching 1 · 0.3.0\n"))
         #expect(text.contains("  This week   nothing stopped this week"))
         #expect(text.hasSuffix("\n> Check every part of rv: rv doctor\n"))
     }
@@ -119,7 +119,7 @@ struct StatusCommandTests {
             version: "0.3.0", service: .down, agents: [.claude: .observe],
             events: [Self.watchedPush], secrets: 0, consoleConnected: false
         ))
-        #expect(text.hasPrefix("rv · off · ✕ rvd is not running"))
+        #expect(text.hasPrefix("◆ rv · off · ✕ rvd is not running"))
         #expect(text.contains("Agents") == false)
         #expect(text.hasSuffix("\n> rv can't check commands until it runs: rv service restart\n"))
     }
@@ -128,7 +128,7 @@ struct StatusCommandTests {
         let text = Self.render(StatusInputs(
             version: "0.3.0", service: .notInstalled, agents: [:], events: [], secrets: 0, consoleConnected: false
         ))
-        #expect(text.hasPrefix("rv · off · ○ not set up"))
+        #expect(text.hasPrefix("◆ rv · off · ○ not set up"))
         #expect(text.hasSuffix("\n> Cover your agents: rv setup\n"))
     }
 
@@ -160,9 +160,9 @@ struct StatusCommandTests {
         #expect(lines.last?.hasSuffix(": rv log") == true)
     }
 
-    /// The bold look in colour: the white badge and the folder bold, the
+    /// The bold look in colour: the ◆ green, the folder beside it, the
     /// stop on a red bar, the week as a sparkline beside its number.
-    @Test func colourDrawsTheBadgeTheBarAndTheWeek() {
+    @Test func colourDrawsTheMarkTheBarAndTheWeek() {
         let colour = Palette(for: ColorCapability(colorsEnabled: true))
         var events = [StatusEvent(time: Self.now.addingTimeInterval(-240), agent: "claude", stopped: true,
                                   what: "rewrites history others pulled")]
@@ -174,7 +174,7 @@ struct StatusCommandTests {
         ), now: Self.now, calendar: Self.utc, palette: colour, width: 96)
         let ink = Ink(colour)
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        #expect(lines[0].hasPrefix(ink.badge + "  " + ink.name("~/code/app")))
+        #expect(lines[0].hasPrefix(ink.good("◆") + " " + ink.name("rv") + "  " + ink.detail("~/code/app")))
         #expect(Ink.visibleWidth(lines[0]) == 96)
         #expect(lines.contains { $0.hasPrefix("  " + ink.bad("▌") + " " + ink.bad("✕")) })
         #expect(text.contains(ink.spark([0, 0, 0, 1, 0, 0, 1])))

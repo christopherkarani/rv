@@ -201,7 +201,7 @@ enum KeysGlance {
 
     /// The one look (bolder, 2026-12-20), `vercel env ls` shaped:
     ///
-    ///      rv   keys                          4 keys kept by rv · 1 needs you
+    ///     ◆ rv keys                           4 keys kept by rv · 1 needs you
     ///
     ///         Name               Provider   Last used
     ///       ✓ OPENAI_API_KEY   openai     claude · 2m ago · 41 calls

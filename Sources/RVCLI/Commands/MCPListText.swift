@@ -5,7 +5,7 @@ import RVTheme
 
 extension MCPRun {
     /// `rv mcp list` (and bare `rv mcp` off a person's terminal): the
-    /// ` rv  mcp ` header with mcp.json's counts on the right, each host
+    /// `◆ rv mcp` header with mcp.json's counts on the right, each host
     /// file in bold with its entries under it, the summary, then the fix
     /// for every `off` row as the `>` lines last. A pipe gets the same
     /// words with no colour.

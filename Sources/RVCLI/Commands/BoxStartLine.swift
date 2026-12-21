@@ -131,7 +131,7 @@ enum BoxStartLine {
     /// `◆ rv claude ~/code/app`: the steps' header. Said before the image
     /// download's ✓ when there is one, so the steps stay under it.
     static func header(_ summary: BoxStartSummary, ink: Ink) -> String {
-        ink.header(summary.agent, right: summary.folder.map { DisplayedText.field($0) })
+        ink.header(summary.agent, note: summary.folder.map { DisplayedText.field($0) })
     }
 
     /// `Box       `: a step's name, padded so the details line up.

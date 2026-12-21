@@ -62,7 +62,7 @@ struct CustomPacksCommandTests {
         let home = try isolatedHome()
         try Self.install(Self.acme, "acme.json", home: home)
         let capture = try await Self.run(home) { try await Protect.parse(["acme"]).run() }
-        #expect(capture.stdout.hasPrefix("rv protect\n\n✓ Turned on Acme 1 check"), "\(capture.stdout)")
+        #expect(capture.stdout.hasPrefix("◆ rv protect\n\n✓ Turned on Acme 1 check"), "\(capture.stdout)")
         #expect(try PacksFacade.effectiveIDs(home: home).contains(PackID(rawValue: "custom.acme")))
     }
 
@@ -160,7 +160,7 @@ struct CustomPacksCommandTests {
         #expect(capture.stdout.contains("    ✕ custom.acme - not loaded: other accounts can change it (chmod go-w)"))
         // An unrelated pack still turns on.
         let protect = try await Self.run(home) { try await Protect.parse(["redis"]).run() }
-        #expect(protect.stdout.hasPrefix("rv protect\n\n✓ Turned on Redis 13 checks"))
+        #expect(protect.stdout.hasPrefix("◆ rv protect\n\n✓ Turned on Redis 13 checks"))
         // Bare `rv protect` (and bare `rv packs`) names it with the fix.
         let view = try await Self.run(home) { try await Protect.parse([]).run() }
         #expect(view.stdout.contains("  ✕ acme     didn't load: other accounts can change it (chmod go-w)"), "\(view.stdout)")

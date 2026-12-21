@@ -32,7 +32,7 @@ private let doctorRendererFixture = DoctorViewModel(
     let lines = DoctorRenderer().render(doctorRendererFixture, palette: colorOffPalette)
 
     #expect(lines == [
-        "rv doctor · on · --details",
+        "◆ rv doctor · on · --details",
         "",
         "  Service",
         "  •  running        rv.ipc.v1 · api 1.0.0",

@@ -30,8 +30,8 @@ struct WhyCardTests {
         let why = try Self.render(.explain, Self.resetHard, "git reset --hard")
         let test = try Self.render(.test, Self.resetHard, "git reset --hard")
         // Only the header's word differs: `rv why` and `rv test`.
-        #expect(why.stdout.hasPrefix("rv why · stopped\n"))
-        #expect(test.stdout.hasPrefix("rv test · stopped\n"))
+        #expect(why.stdout.hasPrefix("◆ rv why · stopped\n"))
+        #expect(test.stdout.hasPrefix("◆ rv test · stopped\n"))
         #expect(why.stdout.drop { $0 != "\n" } == test.stdout.drop { $0 != "\n" })
         // rv why reports; rv test fails on a stop.
         #expect(why.exitCode == 0)
@@ -41,7 +41,7 @@ struct WhyCardTests {
     @Test func stopCardHasTheMockupLines() throws {
         let lines = try Self.render(.explain, Self.resetHard, "git reset --hard").stdout
             .split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        #expect(lines.first == "rv why · stopped")
+        #expect(lines.first == "◆ rv why · stopped")
         #expect(lines[2] == "    git reset --hard")
         #expect(lines[3] == "    Throws away changes you haven't committed.")
         #expect(lines.contains { $0.hasPrefix("  You    meant it? run it yourself, in your terminal") })
@@ -55,7 +55,7 @@ struct WhyCardTests {
 
     @Test func allowSaysItRuns() throws {
         let out = try Self.render(.explain, EvaluationResult(outcome: .plain), "ls").stdout
-        #expect(out == "rv why\n\n✓ Runs · nothing rv stops matches\n")
+        #expect(out == "◆ rv why\n\n✓ Runs · nothing rv stops matches\n")
         #expect(try Self.render(.test, EvaluationResult(outcome: .plain), "ls").exitCode == 0)
     }
 
@@ -66,14 +66,14 @@ struct WhyCardTests {
         #expect(frame.contains("Decision: "))
     }
 
-    /// In colour: the white badge, the STOPPED pill and the red bar.
+    /// In colour: the red ◆, the STOPPED pill and the red bar.
     @Test func colourDrawsThePillAndTheBar() {
         let colour = Palette(for: ColorCapability(colorsEnabled: true))
         let lines = WhyCard.render(
             result: Self.resetHard, observed: nil, command: ShellCommand(rawValue: "git reset --hard"), cwd: nil,
             elapsed: nil, palette: colour, protectTool: { _ in nil })
         let ink = Ink(colour)
-        #expect(lines[0].hasPrefix(ink.badge + "  " + ink.name("why") + "  " + ink.pill(.stopped)))
+        #expect(lines[0].hasPrefix(ink.title("why", state: .stopped) + "  " + ink.pill(.stopped)))
         #expect(lines[2] == "  " + ink.bar(.bad, ink.name("git reset --hard")))
     }
 }

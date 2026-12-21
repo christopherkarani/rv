@@ -53,7 +53,7 @@ public struct DoctorGlanceRenderer: Sendable {
     public func render(_ model: DoctorViewModel, palette: Palette) -> [String] {
         let ink = Ink(palette)
         let findings = Self.findings(model)
-        // ` rv  doctor  ON                 rv 0.4.0 · this Mac`: the pill only
+        // `◆ rv doctor  ON                 rv 0.4.0 · this Mac`: the pill only
         // when it truly fits (healthy, or every agent observed).
         let pill: Verdict? = model.isHealthy ? (model.observingAll ? .watching : .on) : nil
         let right = ([version, machine].compactMap { $0 }).joined(separator: " · ")

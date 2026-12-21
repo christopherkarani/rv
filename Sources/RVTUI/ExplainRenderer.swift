@@ -208,7 +208,7 @@ private func outlineEmphasis(_ tone: DecisionTone) -> OutlineEmphasis {
 /// and where; the command and its harm sit on a bar; then Title-case rows;
 /// the next command last.
 ///
-///      rv   why   STOPPED            Sat 21 Nov 14:02 · claude · in ~/code/app
+///     ◆ rv why   STOPPED            Sat 21 Nov 14:02 · claude · in ~/code/app
 ///
 ///       ▌ ✕ git push --force origin main
 ///       ▌ Rewrites main on the remote.

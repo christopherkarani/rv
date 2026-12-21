@@ -271,7 +271,7 @@ struct UndoScreen {
         ]
     }
 
-    /// ` rv  undo  pick a moment            ↑↓ move  ⏎ rewind  esc`.
+    /// `◆ rv undo  pick a moment            ↑↓ move  ⏎ rewind  esc`.
     func pickerHeader(width: Int) -> String {
         ink.header(CommandVocabulary.Command.undo.rawValue, note: "pick a moment", right: "↑↓ move  ⏎ rewind  esc", width: width)
     }

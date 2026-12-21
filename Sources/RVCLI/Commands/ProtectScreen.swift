@@ -39,7 +39,7 @@ struct ProtectScreen {
     /// The terminal's width, for the header's right edge.
     var width: Int { min(80, terminalColumns(isTerminal: CLIProcess.stdoutIsTTY())) }
 
-    /// ` rv  protect`, the line every changing `rv protect` opens with.
+    /// `◆ rv protect`, the line every changing `rv protect` opens with.
     func header(right: String? = nil) -> String {
         ink.header(CommandVocabulary.Command.protect.rawValue, right: right, width: width)
     }

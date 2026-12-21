@@ -24,7 +24,7 @@ struct DoctorGlanceRendererTests {
     @Test func healthyIsOneVerdictAndThreeRows() {
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.healthy, palette: colorOffPalette)
         #expect(lines == [
-            "rv doctor · on · rv 0.4.0 · this Mac",
+            "◆ rv doctor · on · rv 0.4.0 · this Mac",
             "",
             "✓ rv is guarding this Mac",
             "",
@@ -115,7 +115,7 @@ struct DoctorGlanceBoxHelperTests {
     @Test func staleHelpersAreTheVerdictTheBoxesRowAndOneFinding() {
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.4.0").render(Self.tonight, palette: colorOffPalette)
         #expect(lines == [
-            "rv doctor · rv 0.4.0 · this Mac",
+            "◆ rv doctor · rv 0.4.0 · this Mac",
             "",
             "✕ Boxes can't open on this Mac · 1 thing needs you",
             "",
@@ -152,7 +152,7 @@ struct DoctorGlanceBoxHelperTests {
     @Test func aHelperHoldsOnlyItsOwnFolder() {
         let model = Self.model(.checked([Self.helper(33257, place: "rv_test", since: "11 Dec", attached: true)], unreadable: 0))
         let lines = DoctorGlanceRenderer(machine: "this Mac", version: "rv 0.3.2").render(model, palette: colorOffPalette)
-        #expect(lines[0] == "rv doctor · rv 0.3.2 · this Mac")
+        #expect(lines[0] == "◆ rv doctor · rv 0.3.2 · this Mac")
         #expect(lines[2] == "✕ rv_test's box can't open · 1 thing needs you")
         #expect(lines.contains("  Boxes     rv_test's box can't open · other folders can · 1 helper from an older rv"))
         let palette = Palette(for: ColorCapability(colorsEnabled: true))
@@ -520,7 +520,7 @@ struct DoctorGlanceProofTests {
         let model = Self.model(proofs: Self.ten.map { HookProofResult(host: $0, outcome: .proved, milliseconds: 40) })
         let lines = DoctorGlanceRenderer(machine: "this Mac", seconds: 0.9, version: "rv 0.4.1")
             .render(model, palette: colorOffPalette)
-        #expect(lines[0] == "rv doctor · on · rv 0.4.1 · this Mac")
+        #expect(lines[0] == "◆ rv doctor · on · rv 0.4.1 · this Mac")
         #expect(lines[2] == "✓ rv is guarding this Mac · proved just now [0.9s]")
         #expect(lines.contains("  Agents    10 proved · Claude, Codex, Cursor +7  rv hooks"))
         #expect(model.isHealthy)

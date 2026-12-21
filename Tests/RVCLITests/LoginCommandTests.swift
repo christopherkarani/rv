@@ -56,7 +56,7 @@ struct LoginCommandTests {
         #expect(listText.contains("GitHub"))
         #expect(listText.contains("○ GitHub "))
         #expect(listText.contains("not connected  rv auth github login"))
-        #expect(listText.hasPrefix("rv auth · 1 of 6 connected\n"))
+        #expect(listText.hasPrefix("◆ rv auth · 1 of 6 connected\n"))
         #expect(listText.hasSuffix("> Connect another: rv auth github login\n"))
         #expect(listText.contains("vercel-token-123") == false)
         let json = SecretsRun.robotJSON(report)
