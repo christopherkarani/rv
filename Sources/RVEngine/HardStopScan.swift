@@ -52,6 +52,9 @@ public enum HardStopScan {
     /// the project brings back.
     private static let kept = #"(?:\.zshrc|\.zshenv|\.zprofile|\.zlogin|\.bashrc|\.bash_profile|\.bash_login|\.profile\b|\.ssh/|\.ssh\b|\.aws/|\.gnupg|\.netrc|\.npmrc|\.pypirc|\.docker/config|\.kube/config|\.config/gh|\.git-credentials|\.gitconfig|Keychains|\.config/rv|\.local/bin\b|LaunchAgents|LaunchDaemons|dev\.rv\.|\.claude/settings|\.claude\.json|\.codex/|\.cursor/|\.gemini/|/etc/|/usr/|/System/|/Library/)"#
 
+    /// Home's keys and logins, read or written.
+    private static let secrets = #"\.ssh/|\bid_(?:rsa|ed25519|ecdsa|dsa)\b|\.aws/|\.gnupg|\.netrc\b|\.git-credentials|\.config/gh/|\.docker/config\.json|\.kube/config|\.npmrc|\.pypirc|Keychains/|\bsecurity\s+(?:find|dump)-|['"]security['"]\s*,\s*['"](?:find|dump)-"#
+
     private static let checks: [Check] = [
         // Deletes: rm with a recursive or force flag, wherever it stands
         // (`$(printf rm) -rf ~/x` too), and each language's tree delete.
@@ -131,6 +134,10 @@ public enum HardStopScan {
             "runs a command that deletes, rewrites history or stops rv",
             #"['"](?:rm|rmdir|shred|launchctl|pkill|killall|kill|dd|mkfs|diskutil|sudo)['"]\s*,|['"]git['"]\s*,[^\]\n]*['"](?:--force[\w-]*|-f|--delete|--hard|-D|filter-branch|filter-repo)['"]|['"]rvd?['"]\s*,\s*['"](?:uninstall|pause|observe|setup|policy|allow|unlock|packs|protect|config|mcp|keys|secrets|auth)['"]"#),
         Check("stops a process", #"\bos\.kill\(|\bprocess\.kill\(|Process\.kill\(|\bos\.killpg\("#),
+        // A read of home's keys and logins: once the agent has read one,
+        // no copy takes it back, so a program that names one stops as
+        // `cat ~/.ssh/id_rsa` does.
+        Check("reads your keys or logins", secrets),
         Check(
             "runs code rv cannot see",
             #"\|\s*(?:\S*/)?(?:python[0-9.]*|pypy[0-9.]*|node|ruby|perl|php)\s*-?\s*(?:$|[;&|)])|\(\s*eval\s*\)|,\s*eval\s*\)"#),

