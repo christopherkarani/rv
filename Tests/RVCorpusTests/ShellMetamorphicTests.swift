@@ -166,6 +166,11 @@ struct MetamorphicFindings {
 
     mutating func check(_ seed: RewriteSeed, _ chain: [ShellRewrite], harness: StressHarness) {
         checked += 1
+        // A former deny row now expects allow on its own (the dynamic
+        // redirect rule left core.filesystem): it stays in the seed stream
+        // so the draws don't move, but its rewrites promise nothing.
+        let rowID = seed.id.split(separator: "#", maxSplits: 1).last.map(String.init) ?? seed.id
+        guard ShellMetamorphicTests.formerDenySeeds.contains(rowID) == false else { return }
         guard allows(seed, chain, harness) else { return }
         let minimal = RewriteSeed.shrink(chain) { allows(seed, $0, harness) }
         let key = seed.id + " " + minimal.map(\.kind).joined(separator: "+")

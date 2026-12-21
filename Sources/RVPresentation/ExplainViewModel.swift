@@ -329,7 +329,8 @@ public struct DecisionStory: Equatable, Sendable {
             self.who = Self.personInTerminal
             self.holdsInEveryMode = entry.stopped
         case .rule:
-            self.why = facts.reason.map(DisplayedText.field) ?? "a rule in \(DisplayedText.field(Self.pack(of: entry.rule))) matched"
+            self.why = facts.reason.map(DisplayedText.field) ?? Self.builtinWhy(rule: entry.rule)
+                ?? "a rule in \(DisplayedText.field(Self.pack(of: entry.rule))) matched"
             self.safer = facts.saferCommand
             self.who = facts.whoActs ?? (facts.saferCommand == nil ? Self.personInTerminal : nil)
             self.holdsInEveryMode = false
@@ -364,6 +365,13 @@ public struct DecisionStory: Equatable, Sendable {
             return "rv protects itself: an agent can't stop rv's service, which checks every command"
         }
         return "rv protects itself: an agent can't loosen rv, unlock itself or change rv's settings"
+    }
+
+    /// Why, for rv's own rules no pack JSON carries.
+    private static func builtinWhy(rule: String) -> String? {
+        rule.hasSuffix(":program-reads-secret")
+            ? "a program named your keys or logins, and once read they can't be taken back"
+            : nil
     }
 
     private static func selfProtectionSafer(rule: String) -> String? {

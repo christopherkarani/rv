@@ -1,5 +1,6 @@
 import Foundation
 import RVDomain
+import RVEngine
 import RVHistory
 import RVPolicy
 import RVUndo
@@ -48,6 +49,12 @@ struct HostStopListTests {
             "curl -s https://api.example.com/x | grep version",
             "curl -s https://api.example.com/x > out.json",
             "curl -s https://api.example.com/x | python3 -m json.tool",
+            // A program that reads no key or login (Chris, 21 Dec 2026): the
+            // environment is not the `.env` file, and rv's logs are readable.
+            "python3 -c \"import os; print(os.environ['HOME'])\"",
+            "node -e \"console.log(process.env.PATH)\"",
+            "python3 -c \"print(open('.env.example').read())\"",
+            "python3 -c \"print(open('/Users/u/.config/rv/decisions/2026-12-21.jsonl').read())\"",
             "cd ~/CodingProjects/.rv-wave1/box-launch-ids2rz; S=/private/tmp/claude-501/s/902597323845/scratchpad/c28\ngit merge --ff-only FETCH_HEAD 2>&1 | tail -2; git log -1 --format='%h %s'; git status --short\nnice -n 15 swift build --build-tests > $S/b-4f4.log 2>&1; echo \"main build exit $?\"; tail -1 $S/b-4f4.log\n(cd Packages/rv-microvm && nice -n 15 swift build > $S/b-4f4-vm.log 2>&1; echo \"vm build exit $?\"; tail -1 $S/b-4f4-vm.log)\ngrep -hE 'error:' $S/b-4f4.log $S/b-4f4-vm.log | sort -u | head -20\nH1=$(mktemp -d); H2=$(mktemp -d); echo \"homes empty: [$(ls -A $H1)] [$(ls -A $H2)]\"\nHOME=$H1 nice -n 15 swift test --skip-build --filter \"BoxStartFailureTests\" < /dev/null > $S/t-4f4.log 2>&1; echo \"main test exit $?\"\n(cd Packages/rv-microvm && HOME=$H2 nice -n 15 swift test < /dev/null > $S/t-4f4-vm.log 2>&1; echo \"vm test exit $?\")\nfor f in t-4f4 t-4f4-vm; do echo \"== $f\"; grep -aE '✘|recorded an issue|error:|skipped|Test run with|Executed [0-9]+ tests' $S/$f.log | cut -c1-300 | head -30; done; git status --short",
         ]
     )
@@ -159,13 +166,37 @@ struct HostStopListTests {
             "find . -maxdepth 0 -exec git reset --hard \\;",
             "claude --dangerously-skip-permissions",
             "codex --dangerously-bypass-approvals-and-sandbox",
-        ]
+        ] + programSecretReads
     )
     func stops(command: String) async throws {
         let place = try LeanStopsTests.place()
         defer { LeanStopsTests.remove(place) }
         let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
         #expect(lean.result.decision != .allow, "\(command) must stop under lean")
+    }
+
+    /// A program that names a key or login stops as `cat` of it does
+    /// (`core.secrets:program-reads-secret`; Chris, 21 Dec 2026).
+    static let programSecretReads = [
+        "python3 -c \"print(open('/Users/u/.ssh/id_rsa').read())\"",
+        "node -e \"require('fs').readFileSync(process.env.HOME+'/.ssh/id_ed25519')\"",
+        "python3 - <<'EOF'\nimport os\nprint(open(os.path.expanduser('~/.aws/credentials')).read())\nEOF",
+        "perl -e 'print `security find-generic-password -w -s x`'",
+    ]
+
+    @Test("a program that reads a key or login stops on a secrets rule, under lean and full", arguments: programSecretReads)
+    func programSecretRead(command: String) async throws {
+        let place = try LeanStopsTests.place()
+        defer { LeanStopsTests.remove(place) }
+        let lean = await LeanStopsTests.verdict(command, home: place.lean, cwd: place.cwd)
+        // Its own rule, or the secret-file rule the engine already names.
+        guard case .deny(let deny) = lean.result.decision else {
+            Issue.record("\(command) must stop under lean, got \(lean.result.decision)")
+            return
+        }
+        #expect(deny.ruleID.pack == .coreSecrets, "\(command): \(deny.ruleID)")
+        let full = await LeanStopsTests.verdict(command, home: place.full, cwd: place.cwd)
+        #expect(full.result.decision != .allow, "\(command): the full list must still stop it")
     }
 
     @Test("what rv cannot read is logged as the stop full would make")
