@@ -43,29 +43,47 @@ Apple.
 
 ## The box
 
-An agent running on your Mac can do anything you can: delete your home
-folder, read your SSH keys, push over your main branch. Most of the time
-it doesn't. rv is for the time it does.
+`rv claude` boots a Linux micro-VM for your project with Apple's
+[Containerization](https://github.com/apple/containerization) framework,
+on top of Virtualization.framework. One VM per project. The agent runs
+inside it as an ordinary user. Here is what that means in practice.
 
-In the box, the agent can change your project and nothing else. It
-can't see the rest of your Mac or your Keychain. Your MCP servers, `gh`
-and the keys in your `.env` still work, but the agent only holds
-stand-ins (see [Keys](#keys) and [MCP servers](#mcp-servers)). When it pushes to GitHub, rv stops a
-force-push over your main branch or the deletion of a repository on the
-way out.
+**Your folder is copied in, not mounted.** The VM gets three sparse ext4
+disks: a private copy of your project, a home folder that survives
+between runs (so logins and caches stick), and a build disk where
+`node_modules`, `.venv`, `target` and `.build` live. Your real folder is
+never mounted into the guest and the guest never writes to it. Keys in
+`.env` become placeholders in the copy, and the real values stay on the
+Mac.
 
-When the agent exits, its work lands back in your folder and rv prints
-a short receipt: what changed, how long it ran, and, for most agents,
-the tokens it used.
-If you don't like the result, `rv undo` takes it back. While the agent
-is still running, `rv undo` takes back its last turn, one turn at a time.
+**Every turn is a checkpoint.** After each agent turn (Claude Code's Stop
+hook, Codex's notify), the guest commits the tree to a shadow git repo
+next to your project. `rv undo` rewinds one turn. You can do it as many
+times as you like, while the agent is still running.
 
-A second agent in the same project gets its own git branch, such as
-`rv/codex-1`, so two agents don't write over each other.
+**The network goes through rv.** Outbound traffic leaves through rv's
+proxy on the Mac: public hosts on ports 80 and 443. Private ranges,
+link-local addresses and the cloud metadata address are refused, and
+names are resolved by the proxy, not the guest. Requests that carry a
+stand-in key go through rv's gateway, which swaps in the real key only
+for the service that key belongs to. `gh` talks to GitHub through a relay that applies
+rv's GitHub rules, so a force-push over your main branch or deleting a
+repository is stopped.
 
-`rv undo` can't take back what already left your machine: pushes, API
-calls and uploads. What the box does and doesn't cover is in
-[docs/security/runtime-acceptance.md](docs/security/runtime-acceptance.md).
+**Work comes home when the agent exits.** rv lands the changes in your
+folder, keeps what it overwrote for 7 days, and prints a receipt: files
+changed, run time, and tokens for agents that report them. `rv undo`
+takes the whole landing back. The VM stops when the last agent leaves,
+and pauses while every agent is idle.
+
+**Two agents, one project.** A second agent gets its own git worktree on
+a branch such as `rv/codex-1`, in the same VM.
+
+**Limits.** macOS 15+ on Apple Silicon only; Linux has no box yet. What
+has left the machine (pushes, API calls, uploads) can't be undone. An
+agent with a stand-in can still use that key through rv for the service
+it belongs to, which is the point, so give it only the keys the task
+needs.
 
 ## Keys
 
