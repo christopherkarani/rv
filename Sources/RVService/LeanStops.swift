@@ -165,7 +165,11 @@ enum LeanStops {
         var copies: [CopyFirst] = []
         var wholeCut = isCut(result, command: command.rawValue, cwd: cwd, home: home)
         if wholeCut, deny.ruleID == homeRedirectRule {
-            copies += homeRedirectCopies(command.rawValue, cwd: cwd, home: home)
+            // Every file the command replaces, the writes beside the
+            // redirect too (`cp … ~/Documents/x > ~/logs/a.log`), is copied
+            // first; when rv can't list them, the cut doesn't hold.
+            guard let kept = homeRedirectCut(command.rawValue, cwd: cwd, home: home, verdict: nil) else { return nil }
+            copies += kept
         }
         if let target = copyFirstTarget(result, segment: command.rawValue) {
             guard let cwd else { return nil }

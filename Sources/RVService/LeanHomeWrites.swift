@@ -17,7 +17,7 @@ import RVUndo
 /// A variable, glob, substitution or quoted `>` in a redirect, a target at
 /// home itself, in `/etc`, `/usr` or `/`, and anything rv cannot place keep
 /// the stop. A file the redirect replaces is copied first
-/// (`homeRedirectCopies`): no whole copy, no run.
+/// (`homeRedirectCut`): no whole copy, no run.
 ///
 /// A new plist in `~/Library/LaunchAgents` (a login item) runs too, as the
 /// owner decided; it is logged as a would-stop under this rule like every
@@ -95,18 +95,6 @@ extension LeanStops {
             kept.append(path)
         }
         let paths = kept.map { UndoPath(path: $0, isSecret: false) }
-        return paths.isEmpty ? [] : [CopyFirst(cwd: cwd.rawValue, target: .outsidePaths(paths))]
-    }
-
-    /// The files the redirects in `command` replace, copied before it runs
-    /// (`UndoTarget.outsidePaths` keeps only the ones that exist). Empty
-    /// when every target is a device or below a temp folder.
-    static func homeRedirectCopies(_ command: String, cwd: WorkingDirectory?, home: HomePath?) -> [CopyFirst] {
-        guard let cwd, let home,
-              let targets = homeRedirectTargets(command, cwd: cwd.rawValue, home: home.rawValue)
-        else { return [] }
-        let paths = targets.filter { $0.hasPrefix("/dev/") == false && isBelowTemporaryRoot($0) == false }
-            .map { UndoPath(path: $0, isSecret: false) }
         return paths.isEmpty ? [] : [CopyFirst(cwd: cwd.rawValue, target: .outsidePaths(paths))]
     }
 
