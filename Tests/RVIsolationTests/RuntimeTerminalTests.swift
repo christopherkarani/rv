@@ -267,8 +267,12 @@ struct RuntimeTerminalTests {
         terminal.startReader()
         let steady = NoticeBox()
         let id = UUID()
+        // 2 ms a notice: far slower than the burst, which lands at once,
+        // yet a full queue (PTY reads come in ~1 KB) drains well inside
+        // the stall time even on a loaded CI Mac, where a 10 ms sleep
+        // overslept past it.
         #expect(terminal.subscribe(client: id, emit: { notice in
-            if case .output = notice { usleep(10_000) }
+            if case .output = notice { usleep(2_000) }
             return steady.append(notice)
         }).isSuccess)
         terminal.activate(client: id)
