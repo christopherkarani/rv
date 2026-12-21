@@ -31,10 +31,19 @@ enum RehearsalLive {
                 cwd: cwd.flatMap(WorkingDirectory.init(validating:)),
                 host: host
             )
-            switch verdict.shown.decision {
-            case .allow: return false
-            case .deny, .indeterminate: return true
-            }
+            return stops(verdict)
+        }
+    }
+
+    /// Whether the new version stops what `verdict` answers. A lean cut
+    /// runs once rv keeps its copies, and the log counts one as ran
+    /// (`Rehearsal.rows`), so it runs here too; reading its would-be deny
+    /// listed every copy-first command as "now stops".
+    static func stops(_ verdict: GatedVerdict) -> Bool {
+        if case .leanWatched = verdict.disposition { return false }
+        switch verdict.shown.decision {
+        case .allow: return false
+        case .deny, .indeterminate: return true
         }
     }
 

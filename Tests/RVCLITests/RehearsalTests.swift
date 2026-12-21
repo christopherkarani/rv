@@ -1,6 +1,7 @@
 import Foundation
 import RVDomain
 import RVHistory
+import RVService
 import RVTheme
 import Testing
 @testable import RVCLI
@@ -143,5 +144,25 @@ struct RehearsalTests {
         #expect(Upgrade.margin([:]) == "  ")
         #expect(Upgrade.margin(["RV_INSTALL_LEAD": ""]) == "")
         #expect(Upgrade.margin(["RV_INSTALL_LEAD": "\u{1B}[2J"]) == "  ")
+    }
+
+    /// A copy-first cut runs once its copies are kept; the log counts it
+    /// as ran, so the rehearsal must too, or every one reads "now stops".
+    @Test func aLeanCutRunsInTheRehearsalAsInTheLog() {
+        let deny = EvaluationResult(
+            outcome: .deny(Deny(ruleID: RuleID(pack: PackID(rawValue: "builtin.action"), pattern: "unresolved-path"),
+                                reason: "no"), matched: nil))
+        let cut = GatedVerdict(
+            result: EvaluationResult(outcome: .plain),
+            disposition: .leanWatched(wouldBe: GatedVerdict.WouldBe(result: deny, authorization: .denyPinned)))
+        #expect(RehearsalLive.stops(cut) == false)
+        #expect(RehearsalLive.stops(GatedVerdict(result: deny)))
+        #expect(RehearsalLive.stops(GatedVerdict(result: EvaluationResult(outcome: .indeterminate(.budgetExhausted)))))
+        #expect(RehearsalLive.stops(GatedVerdict(result: EvaluationResult(outcome: .plain))) == false)
+        // Under observe the would-be deny is what enforce stops: a stop.
+        let watched = GatedVerdict(
+            result: EvaluationResult(outcome: .plain),
+            disposition: .observed(wouldBe: GatedVerdict.WouldBe(result: deny, authorization: .denyPinned)))
+        #expect(RehearsalLive.stops(watched))
     }
 }
