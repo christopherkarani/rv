@@ -76,7 +76,7 @@ enum HooksRequest: Equatable {
 struct HooksCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: CommandVocabulary.Command.hooks.rawValue,
-        abstract: "See each agent's hook, and turn stops on, to watch, or off for one."
+        abstract: "See each agent's hook, and turn stopping on or off for one."
     )
 
     @Argument(help: ArgumentHelp(
