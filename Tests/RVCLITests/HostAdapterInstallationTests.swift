@@ -4,6 +4,7 @@ import RVPolicy
 import RVPresentation
 import Testing
 @testable import RVCLI
+import RVHooks
 
 private func withInstallationHome(
     _ body: (URL, OwnedPaths) throws -> Void

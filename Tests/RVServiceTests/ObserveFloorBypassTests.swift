@@ -4,6 +4,7 @@ import RVDomain
 import RVEngine
 import RVPolicy
 @testable import RVService
+import RVHistory
 
 /// Observe-mode floor bypasses found live on v0.2.2.
 ///

@@ -1,3 +1,4 @@
+import Foundation
 /// Words: quotes, escapes, expansions, braces, globs, assignments,
 /// redirects and heredoc bodies.
 extension ShellSyntax.Parser {

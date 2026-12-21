@@ -2,6 +2,7 @@ import Foundation
 import Testing
 import RVDomain
 @testable import RVCLI
+import ArgumentParser
 
 @Suite("rv setup --dry-run")
 struct SetupDryRunTests {
