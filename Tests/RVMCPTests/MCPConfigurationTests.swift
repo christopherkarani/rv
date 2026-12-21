@@ -6,6 +6,11 @@ import Glibc
 import Foundation
 import Testing
 @testable import RVMCP
+import RVDomain
+import RVPolicy
+
+// RVDomain has a JSONValue too; these tests are about RVMCP's (SE-0491).
+private typealias JSONValue = RVMCP::JSONValue
 
 @Suite("MCPConfiguration")
 struct MCPConfigurationTests {

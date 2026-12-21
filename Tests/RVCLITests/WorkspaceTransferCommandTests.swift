@@ -8,6 +8,7 @@ import Foundation
 import Testing
 import RVIsolation
 @testable import RVCLI
+import RVDomain
 
 struct WorkspaceTransferCommandTests {
     @Test func transfersAreRefusedWithoutOwnerAuthenticationBeforeTouchingAnyPath() async throws {

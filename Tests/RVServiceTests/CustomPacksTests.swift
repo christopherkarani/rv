@@ -4,6 +4,7 @@ import RVDomain
 import RVPacks
 import RVPolicy
 @testable import RVService
+import RVIPC
 
 /// G5: the owner's packs in `~/.config/rv/packs`, loaded beside the
 /// bundled catalog. They only add stops; a bad one is refused alone.

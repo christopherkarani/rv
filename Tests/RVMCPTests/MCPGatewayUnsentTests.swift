@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVMCP
+import Synchronization
 
 /// `.upstreamUnsent`: a request the runtime did not post because its remote
 /// had its most requests in flight. Each kind ends once, as the docs say.

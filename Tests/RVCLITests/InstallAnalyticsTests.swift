@@ -4,6 +4,7 @@ import RVPresentation
 import Synchronization
 import Testing
 @testable import RVCLI
+import RVDomain
 
 final class RecordingInstallAnalytics: InstallAnalyticsCapturing, Sendable {
     private let box = Mutex<[[String: String]]>([])

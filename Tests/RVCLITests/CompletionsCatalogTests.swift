@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import RVCLI
+import ArgumentParser
 
 @Test func completions_listEveryParserCommand() throws {
     let root = URL(fileURLWithPath: #filePath)

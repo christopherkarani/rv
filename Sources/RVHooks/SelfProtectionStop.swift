@@ -1,4 +1,5 @@
 import RVDomain
+import Foundation
 
 // MARK: - Self-protection says its name (North Star B2, S3)
 //

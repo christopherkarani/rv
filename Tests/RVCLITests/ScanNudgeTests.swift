@@ -6,6 +6,8 @@ import RVScan
 import RVTheme
 import Testing
 @testable import RVCLI
+import ArgumentParser
+import RVHooks
 
 private func scanFixtureURL(_ relativePath: String) throws -> URL {
     let base = URL(fileURLWithPath: #filePath)
