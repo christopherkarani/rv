@@ -157,7 +157,7 @@ public struct BoxAgentImage: Sendable, Equatable, Codable {
         name: "rv-agent",
         version: "2026.12.3",
         repository: "ghcr.io/christopherkarani/rv-agent",
-        digest: nil,
+        digest: "sha256:7c1419e0307ed36c764f0b81808b6867af60cb2016031a7c0ec8413e60bb45a0",
         platforms: ["linux/arm64", "linux/amd64"],
         base: "docker.io/library/node:22-bookworm-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb",
         user: "rv",

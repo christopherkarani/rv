@@ -3,7 +3,7 @@
   "name": "rv-agent",
   "version": "2026.12.3",
   "repository": "ghcr.io/christopherkarani/rv-agent",
-  "digest": null,
+  "digest": "sha256:7c1419e0307ed36c764f0b81808b6867af60cb2016031a7c0ec8413e60bb45a0",
   "platforms": [
     "linux/arm64",
     "linux/amd64"
