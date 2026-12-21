@@ -303,6 +303,7 @@ enum BoxRun {
         }
         defer { interrupt.end() }
         let opensNewBox = WorkspaceHosts.inspect(project: launch.project) == .absent
+        let launchBegan = Date()
         let again = BoxImageAgain.command(agent: launch.agentName, presentation: presentation)
         if case .frontDoor = presentation { steps.showHeader() }
         #if os(macOS)
@@ -598,6 +599,14 @@ enum BoxRun {
             // The project's own host from before the last update (main's
             // check) still names its pid when the scan found nothing.
             let stalePID = mayBeTrust && stale.isEmpty ? WorkspaceCommandRun.staleHostPID(project: launch.project) : nil
+            // A box that stopped while starting says why in its own note.
+            if BoxStartFailure.neverCheckedIn(error.message),
+               let reason = BoxStartFailureNote.read(home: surroundings.home, project: launch.project, since: launchBegan) {
+                let stopped = BoxStartFailure.stoppedWhileStarting(reason)
+                try refuse(BoxStartFailure.said(stopped.refusal, again: again, agentStarted: finished.value,
+                                                agent: launch.agentName.map(BoxStartSteps.agentLabel)),
+                           detail: stopped.detail + (verbose ? BoxStartFailure.detail(error.message) : ""))
+            }
             let refusal = stale.isEmpty
                 ? BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHostPID: stalePID)
                 : BoxStartFailure.refusal(error.message, hostTrustReason: trust, staleHelpers: stale.count)
