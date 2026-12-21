@@ -267,8 +267,8 @@ struct KeysScreensTests {
 
     @Test func theWordsAfterAKey() {
         #expect(KeysWordsRun.ask([]) == .page)
-        #expect(KeysWordsRun.ask(["allow", "refunds"]) == .allow("refunds"))
-        #expect(KeysWordsRun.ask(["allow", "POST", "/v1/x"]) == .allow("POST /v1/x"))
+        #expect(KeysWordsRun.ask(["allow", "refunds"]) == .permit("refunds"))
+        #expect(KeysWordsRun.ask(["allow", "POST", "/v1/x"]) == .permit("POST /v1/x"))
         #expect(KeysWordsRun.ask(["live"]) == .live(true))
         #expect(KeysWordsRun.ask(["test"]) == .live(false))
         #expect(KeysWordsRun.ask(["allow"]) == nil)
