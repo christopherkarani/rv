@@ -539,10 +539,10 @@ if HOST_CAGES:
     # Where the cage is enforced (macOS, Linux with Landlock ABI 4 and
     # seccomp) a local server needs a sandbox with the network closed.
     r = rv("mcp", "serve", "--server", "bare")
-    step("7.4 a local server without a sandbox is refused", "not starting MCP server bare: sandbox: bare needs a sandbox" in r.stderr,
+    step("7.4 a local server without a sandbox is refused", "Not starting MCP server bare: sandbox: bare needs a sandbox" in r.stderr,
          r.stderr.strip()[:140])
     r = rv("mcp", "serve", "--server", "open")
-    step("7.4 open network is refused", "not starting MCP server open: sandbox: open stays off the network" in r.stderr,
+    step("7.4 open network is refused", "Not starting MCP server open: sandbox: open stays off the network" in r.stderr,
          r.stderr.strip()[:140])
     g = Gateway(args=["--server", "proxied"])
     reply = g.call(43, "query", {"sql": "caged"})
