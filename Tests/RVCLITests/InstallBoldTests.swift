@@ -66,6 +66,41 @@ import Testing
         #expect(InstallPainted.fromEnvironment([:], columns: 80) == nil)
     }
 
+    /// An upgrade through install.sh (B13): rv's steps sit in the column,
+    /// the test stop names the new version, every step (install.sh's three
+    /// included) folds into one verdict, and the one next step is the way
+    /// back.
+    @Test func upgradeFromTheInstallerFoldsIntoOneVerdict() throws {
+        let painted = try #require(InstallPainted.fromEnvironment(
+            ["RV_INSTALL_PAINTED": "6,4,3", "RV_INSTALL_CHANGED": "2"], columns: 100))
+        #expect(painted.priorSteps == 3 && painted.changed == 2)
+        var steps = InkSteps(palette: colorOffPalette, animate: false, write: { _ in })
+        steps.margin = "  "
+        var screen = SetupScreen(steps: steps, story: .upgrade(from: "0.3.0"), version: "0.3.3")
+        screen.fromInstaller = true
+        screen.installSteps = painted.priorSteps
+        screen.changedAnswers = painted.changed
+        screen.serviceStarting()
+        screen.serviceEnded(nil)
+        screen.agentsStarting()
+        let findings = SetupFindings(guarded: [.claude], occupied: [], unrunnable: [], wrote: [], changes: [])
+        #expect(screen.agentsFound(findings, summary: "1 agent · 3 keys") == false)
+        #expect(screen.testStop { .stopped(harm: "deletes your whole home folder", ms: 3) })
+        screen.upgradeVerdict(findings, summary: "1 agent · 3 keys")
+        screen.after(findings)
+        let shown = Self.untimed(screen.steps.transcript)
+        #expect(shown.hasPrefix("  ✓ rvd 0.3.3 is answering"), "\(shown)")
+        #expect(shown.contains("  ✓ Test stop               rm -rf ~ stopped by 0.3.3 in 3 ms\n"), "\(shown)")
+        #expect(shown.contains("rv 0.3.3 is guarding \(SetupScreenWords.machine)  6 steps\n"), "\(shown)")
+        #expect(shown.contains("1 agent · 3 keys · 2 answers changed\n"), "\(shown)")
+        #expect(shown.hasSuffix("> Changed your mind: rv upgrade --undo\n"), "\(shown)")
+        #expect(shown.contains("changelog") == false, "\(shown)")
+    }
+
+    static func untimed(_ text: String) -> String {
+        text.replacing(/\ \[(\d+m \d+s|\d+(\.\d+)?m?s)\]/, with: "")
+    }
+
     @Test func installHeaderGetsItsPillAndKeepsTheMachineRight() throws {
         var painted = InstallPainted(headerRows: 3, stepRows: 1)
         painted.note = "0.4.0"
